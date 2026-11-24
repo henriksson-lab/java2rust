@@ -288,3 +288,40 @@ fn raw_and_generic_type_renderers_cannot_peel_optional_or_emit_native_any_sam_ar
         }
     }
 }
+
+#[test]
+fn world_raw_gate_accepts_complete_jvm_value_origin_image() {
+    let source = "class Owner { int echo(int value){return value + value;} }";
+    let native = crate::parser::parse_java_source(source);
+    let jvm = crate::parser::parse_java_source_for_jvm(source);
+    assert!(!native.diagnostics.has_errors());
+    assert!(!jvm.diagnostics.has_errors());
+    assert_ne!(native.program, jvm.program);
+    for program in [&native.program, &jvm.program] {
+        let world = WorldPlan::for_raw_units(ExecutionWorld::Jvm, &[(program, source)]).unwrap();
+        assert!(world.is_jvm());
+        assert_eq!(world.raw_source_sha256().len(), 1);
+    }
+}
+
+#[test]
+fn world_raw_gate_rejects_hybrid_origins_and_changed_algorithm() {
+    use crate::java_ir::{Expr, Member, Stmt};
+    let source = "class Owner { int echo(int value){return value + value;} }";
+    let parsed = crate::parser::parse_java_source_for_jvm(source);
+    assert!(!parsed.diagnostics.has_errors());
+    let mut hybrid = parsed.program.clone();
+    let Member::Method(method) = &mut hybrid.types[0].members[0] else { panic!("method") };
+    let Stmt::Return(Some(Expr::Binary { right, .. })) = &mut method.body.as_mut().unwrap().statements[0] else { panic!("binary return") };
+    let Expr::Var(_, origin) = right.as_mut() else { panic!("right variable") };
+    *origin = Default::default();
+    assert_ne!(hybrid, parsed.program);
+    assert!(WorldPlan::for_raw_units(ExecutionWorld::Jvm, &[(&hybrid, source)]).is_err());
+
+    let mut changed = parsed.program.clone();
+    let Member::Method(method) = &mut changed.types[0].members[0] else { panic!("method") };
+    let Stmt::Return(Some(Expr::Binary { right, .. })) = &mut method.body.as_mut().unwrap().statements[0] else { panic!("binary return") };
+    let Expr::Var(name, _) = right.as_mut() else { panic!("right variable") };
+    *name = "different".into();
+    assert!(WorldPlan::for_raw_units(ExecutionWorld::Jvm, &[(&changed, source)]).is_err());
+}

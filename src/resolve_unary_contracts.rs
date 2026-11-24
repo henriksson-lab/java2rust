@@ -49,7 +49,7 @@ fn source_unary_primitive_result_table_is_shared_with_typeenv_inference() {
         let mut env = TypeEnv::new(); env.insert_local("value", JavaType::Primitive(primitive));
         for op in [UnaryOp::Pos, UnaryOp::Neg] {
             let expected = if matches!(primitive, PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Char) { PrimitiveType::Int } else { primitive };
-            assert_eq!(infer_expr_type(&Expr::Unary { op, expr: Box::new(Expr::Var("value".into())) }, &env), JavaType::Primitive(expected));
+            assert_eq!(infer_expr_type(&Expr::Unary { op, expr: Box::new(Expr::Var("value".into(), Default::default())) }, &env), JavaType::Primitive(expected));
         }
         for op in [UnaryOp::PreInc, UnaryOp::PreDec, UnaryOp::PostInc, UnaryOp::PostDec] {
             assert_eq!(crate::types::unary_result_type(op, &JavaType::Primitive(primitive), None), Some(JavaType::Primitive(primitive)));

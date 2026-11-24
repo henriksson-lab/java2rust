@@ -225,6 +225,7 @@ fn provenance_fixture() -> ProvenanceFixture {
     let census = MetadataCensus {
         classes: vec![SourceClass {
             original_owner: owner.clone(),
+            original_owner_with_value_origins: crate::parser::parse_java_source_for_jvm(source).program.types[0].clone(),
             key: ClassKey {
                 descriptor: "Lproof/Body;".into(),
                 module: String::new(),
@@ -302,10 +303,17 @@ fn prebuild_literal_mutation_cannot_borrow_raw_or_prepared_body() {
         build_flag(&fixture, &raw, None).unwrap_err().code(),
         "jvm_body_provenance"
     );
-    let prepared =
-        replay_primary_preparation(&fixture.census, &fixture.environment, &fixture.world).unwrap();
-    let facts =
-        crate::effective_external_facts_with_stdlib(&crate::facts::FactSet::default(), None);
+    // Bootstrap the opaque publication through the same real compiler preparation
+    // as the selected callback entry; replay then validates its captured policy.
+    let request = crate::jvm_component::Request {
+        source_files: vec![fixture.unit.clone()],
+        jdk_home: std::env::var_os("JAVA_HOME").map(PathBuf::from).unwrap_or_else(|| "/usr/lib/jvm/java-19-openjdk-amd64".into()),
+        workspace: fixture.unit.parent().unwrap().join("canonical-preparation"),
+        canonical_owner: "proof.Body".into(), methods: vec![],
+    };
+    let (built, _) = crate::jvm_component::prepare_context(&request, &std::sync::Arc::new(fixture.environment.clone()), &[fixture.census.original_units[0].source().to_owned()], crate::execution_world::ExecutionWorld::Jvm).unwrap();
+    let prepared = built.context.callable_context.prepared_original_types().unwrap().clone();
+    let facts = built.context.external_facts.clone();
     let current = replay_resolved_body(&prepared, &facts).unwrap();
     let proof = CurrentBodyProvenance::for_prepared_program(
         &current,

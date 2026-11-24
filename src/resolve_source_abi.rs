@@ -49,16 +49,20 @@ impl InputMembers {
         }
         for t in &input.types{sources(t,&mut texts)}
         if texts.is_empty()||prepared.is_some_and(|p|p.namespace()!=input){return Self{keys:vec![],owners:vec![]}}
-        let parsed=texts.iter().map(|t|crate::parser::parse_java_source(t)).collect::<Vec<_>>();
-        if parsed.iter().any(|p|p.diagnostics.has_errors()){return Self{keys:vec![],owners:vec![]}}
-        if prepared.is_none(){
-            let mut merged=parsed[0].program.clone();for p in &parsed[1..]{crate::merge_program_context(&mut merged,p.program.clone())}
-            if merged!=*input{return Self{keys:vec![],owners:vec![]}}
-        }
+        let programs=if prepared.is_some() {
+            let parsed=texts.iter().map(|t|crate::parser::parse_java_source(t)).collect::<Vec<_>>();
+            if parsed.iter().any(|p|p.diagnostics.has_errors()){return Self{keys:vec![],owners:vec![]}}
+            parsed.into_iter().map(|p|p.program).collect::<Vec<_>>()
+        } else {
+            let Some(units)=crate::original_string_type_binding::exact_raw_unit_images(input,crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput) else{return Self{keys:vec![],owners:vec![]}};
+            let mut programs=Vec::new();
+            for source in &texts {let Some((_,program))=units.iter().find(|(text,_)|text==source) else{return Self{keys:vec![],owners:vec![]}};programs.push(program.clone());}
+            programs
+        };
         fn owners_in(ty:&TypeDecl,out:&mut Vec<Owner>){if let Some(o)=owner(ty){out.push(o)}for m in &ty.members{if let Member::Type(t)=m{owners_in(t,out)}}}
-        let mut keys=Vec::new();let mut owners=Vec::new();for p in &parsed{
-            visit(&p.program,|t,m|if let Some(k)=key(t,m){keys.push(k)});
-            for t in &p.program.types{owners_in(t,&mut owners)}
+        let mut keys=Vec::new();let mut owners=Vec::new();for p in &programs{
+            visit(p,|t,m|if let Some(k)=key(t,m){keys.push(k)});
+            for t in &p.types{owners_in(t,&mut owners)}
         }
         if keys.iter().enumerate().any(|(i,k)|keys[..i].contains(k))||owners.iter().enumerate().any(|(i,o)|owners[..i].iter().any(|p|p.id==o.id)){keys.clear();owners.clear()}
         Self{keys,owners}

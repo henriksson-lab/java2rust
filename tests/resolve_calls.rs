@@ -15319,7 +15319,7 @@ fn collect_calls<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
             collect_calls(then_expr, out);
             collect_calls(else_expr, out);
         }
-        Expr::FieldAccess(receiver, _) => collect_calls(receiver, out),
+        Expr::FieldAccess(receiver, _, _) => collect_calls(receiver, out),
         Expr::ArrayAccess(array, index) => {
             collect_calls(array, out);
             collect_calls(index, out);

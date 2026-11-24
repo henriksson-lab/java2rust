@@ -67,7 +67,7 @@ fn replaced_character_provider_never_aliases_a_bare_codeunit_as_equals_argument(
     let mut object = RustSlotShape::for_storage(crate::parser::parse_type("java.lang.Object"));
     object.erased_reference_storage.require_canonical_at(&[]);
     env.insert_local_shape("receiver", object);
-    let value = lower_erased_object_equals_call_for_op(BinaryOp::Eq, &Expr::Var("receiver".into()),
+    let value = lower_erased_object_equals_call_for_op(BinaryOp::Eq, &Expr::Var("receiver".into(), Default::default()),
         &crate::parser::parse_expr("'A'"), &env, ctx, &ExprRefinements::default()).unwrap();
     let text = emit::emit_expr(&value);
     assert!(text.contains("compile_error!"), "unproved provider must fail closed: {text}");

@@ -1,3 +1,120 @@
+A930 VERIFIED FIELD/STORAGE CHECKPOINT — goal ACTIVE / full CLI UNFULFILLED
+2026-11-24. This leading note supersedes in-progress A930 notes below; older
+sections are historical. Code checkpoint is the commit containing this note.
+
+Current concrete evidence:
+- docs/commons-cli-jvm-field-storage-checkpoint.txt contains scope, hashes,
+  exact recipes and limitations. R3 terminal FAIL_PRESERVED (two failures),
+  R4 focused PASS_BOUNDED_CHECKPOINT57tests; all guards equal/children reaped.
+- R4 original-Java/generated-Rust component compiles/runs52callbacks,
+  0unbound,7SOURCEclasses,19matching rows. This is fixture parity only.
+- R4 Native allocation_order1/1PASS, exact same3926frozen rows, authentic
+  normalCLI+regular pair. R2 Numbers/RNG/CSV6+6 remains R2-only. R3 broader
+  contracts/runtime passed except the two explicitly repaired failures.
+- No running root job: R3session69308 and R4session43728 are terminal;
+  Native controller8512 terminal. Source guards released. Agent writers closed.
+
+Batch includes value origins (Native default absent / JVM opt-in), strict48col
+javac field authority, declared-storage capture receipts, foreign/inherited/
+outer field support, exact logical JVM reference stores/local/parameter slots,
+mutable parameters, typed throw IR, and19rowfield/alias fixture. Canonical raw
+policy/index/namespace replay accepts only complete genuine parser products.
+Final two repairs: static blocks bind/resolve ONLY in synthetic <clinit>, with
+strict pass-local inverse copying back to exact original endpoints; constructor
+parameter mutations after LAST final-store cut stay in one terminal callback.
+Writes before/between cuts and in final RHS still need a shared-frame design.
+
+Next delivery step: real Option.Builder→private Option(Builder) verification,
+reusing existing ignored src/jvm_cli_callback_tests.rs in one context build.
+Plan .tmp/a930-builder-milestone/PLAN.txt:12added core callbacks (38total),
+51for meaningful setters/privatecopies/defaulttype/snapshot coverage. Select
+exact immutable declarations/descriptors, never historical callback numbers.
+Actual Builder/fullCLI has NOT been rerun/currently accepted. A929full420audit
+is historical diagnostic baseline, not generated Rust/parity acceptance.
+Class<?> toType conditional215 / type setter235 remain known historical
+blockers; require focused genuine conditional authority before assuming fixed.
+Detailed conditional plan .tmp/a930-conditional-authority-audit/PLAN.txt:
+owned javac exact TYPE+arm assignability, exact per-arm witnesses, lazyselected
+arm; mixed Integer/Long numeric conditionals must not be treated as refs.
+Full goal all26production/allmembers/actual closure unchanged. Interfaces,
+functional creation, Try and constructor argument frames remain real work.
+
+Current verifier supports focused --contract-cohort scopes, explicitly records
+omissions as unaccepted and retains mandatory owned preparation+fixture parity;
+--actual-cli requires complete contracts. Default full checkpoints unchanged.
+No temporary outputs/pins/.tmp in commits. No push. Treat all earlier source
+and producer measurements as historical unless explicitly tied to current R4.
+
+----- Earlier handover epochs (historical; latest note above takes priority) -----
+
+A930 FIELD/ASSIGNMENT BATCH IN PROGRESS — goalACTIVE/UNFULFILLED
+Lastcommitted b4e0624 (code8bc2165). LargeUNCOMMITTED AST/valueorigin+field/assignment
+batch (~140files) compilingbeforelatestsmallrepairs. DoNOTclaimBuilder/fullCLI pass.
+Ownership/writers: fieldauthority/fieldplan/backend/fixture CLOSED; date_lower_review
+currentlyboundedrawnamespacepolicy repairs inancestry +originalStringTypeBinding,
+checkactualagentstatus beforebuild. NoactivefrozenSourceguard/process atthisnote.
+
+Work nowimplemented:
+- Expr::Var(String,ValueExprOrigin), FieldAccess(Box, String,ValueExprOrigin),
+  genuineoriginscarriedthroughrewrites, synthetickeepsDefaultabsent. Bulkhelper AST
+  aware: .tmp/a930-field-origin-migration,131file mechanical+review receipts.
+- Nativeparse defaultneworiginsabsent (preserves values.removeAll(values) equality);
+  explicitparse_java_source_for_jvm stampsites. Indeximmutablepolicy, subtree
+  parsersfollowit; opaqueTYPEreceiptrecordsactualperunitpolicy; replayfollowsit;
+  dualgenuineRawimages acceptedonlycompleteexactmatches, neverstripmetadata.
+- Owned48columnEXECUTABLE_FIELD_V1 genuineVariableElement targets/declaringOwner/
+  module/source IDs/qualifierroles/flags/typedConstantValue/declared+usegraphs.
+  Last3columns publicTypes.isAssignable(use,declared)+same-erasure+storageviewkind.
+  NewFieldPlan requirescanonicalpreparedproof, descriptorchangealwaysfrontier,
+  capturegraphdifferenceonlygenuine declared-storage-view receipt. Sourceenum
+  unprovedidentity/volatile/Super/unsupportedJNIlanes remainexplicitfrontiers.
+- selectedfieldNamespace exemptions onlyexact TYPE/PACKAGEreceiversubtree; VALUE
+  evaluatedonce. Fieldgetter/store onactualreceiver+declowner/logicalSourceFieldty;
+  staticconst VALUEeval/discard/noNPE/noFieldID/init; instanceconstactualnullcheck.
+  Plainstore RHSbeforecheck/store; compoundoldreadbeforeRHS; finalwritekeepsscaffold.
+- OpaqueAssignmentBoundaries addslocals/params/imperativestores/finalRHS, exactIDs,
+  SourceFieldTarget identityjoin, noarray/finalimperativewrite/deferredbody grants.
+- JVMlocaldeclaration andassignment usescanonicaldeclaredheader/binding/liveness,
+  bypassNativepayloadrefiners; mutableparamwrites useactualbindingfacts.
+- throwhelperUTF16classname nowstructuredIR (wasRawinspectorlimitation).
+
+Evidence/pending:
+Cheap --lib --bins --tests checks r1PASS(migration),r2FAIL2testhookcompileerrors,
+r3PASS,r4PASS afterfieldviewcode; logs /tmp/a930-field-preflight-r*.stderr.
+Frozen .tmp/a930-focused-r1 terminalFAIL_PRESERVED; allguardsEqual/childrenreaped.
+Failedcohorts raw-origin-policy,field-authority,operation,assignment,primitive,
+callback-audit,callback-parity; runtime4hosts+docsPASSED. MostsharedWorldPlan raw
+compareNative-vsJvmimage mismatch; EXTRArawnamespace ancestry1756 defaultparsegate
+foundbyrawpolicytest. Fieldauthorityhelper pickedmethoddeclarationNAME instead
+ofsame-spelling bodyField (productionguardscorrect), fixedbodyrangehelper.
+AppliedscratchWorldPlan dualrawgate+2tests, collision-safeJvmReferenceNameread fix,
+strictLexicalassignmentfacts+compound noNativeplacefallback, actualaliasoracle row.
+
+Currentsharedfixture19rows (previous10+8fields+collision=C), fullautoallcallbacks
+7SOURCEclasses+Bridge. IndependentoriginalJDKpreflightPASS19 with8MB/reaped/guards:
+.tmp/a930-alias-oracle-candidate/RESULT.json. Earlier18oracle
+.tmp/a930-field-fixture-original/RESULT.json. NoRust19rowPASSyet (R1stoppedworldgate).
+Updatedmaintainedcheckpoint CORE addsOrigin5/rawpolicy/fieldauthority2/fieldplan1/
+namespace3 andassignmentminimum6; addminima fornewworld+lowercontracts beforeR2.
+FreshR2 afterallwritersclosed (noactualCLI45/full420 rerunyet; preserveR9/A929).
+
+OriginalJava fielddiagnostics all26/116pinrows guarded/reaped:
+.tmp/a930-cli-field-type-diagnostic shows531fields/14wildcardcapturegraphdifferences/
+0erasurechanges; actualOption(Builder)Class<?>+Converter<?,?> wouldfailgraphEq.
+.tmp/a930-cli-field-storage-view-diagnostic verifiesall14genuineassignable/sameerasure.
+DoNOTinfergenericresultcasts orconditionalconversionfromstorageview. Fourreference
+ternaryreturn boundaries remainunfixed; needgenuineconditionalTYPE/use proof
+(boxedInteger/Longbothrefs mayunbox/promote). Newgeneralfields doNOTclaimfullBuilder
+closure untilactualproductioncomponentparity andthoseothercontractsverified.
+VolatileJNIorderingnotproved; CLIhas0volatile. Review .tmp/a930-field-runtime-review.
+
+Next: finishrawnamespacepolicysweep, centralcheapcheck, frozenfocusedR2 (new19row
+oracle), diagnoseactualemittedcode; stage/commitoncecoherentverified. NativeSource
+preservationimportantbecausebroadASTmigration, originpolicytestguardsconcreteself-
+removeAll semantics; justifiedNumber/RNG/CSV checksstillneededwhenbatchready.
+Keepfull26/allmembers/fullRust+actualbehavior goalunchanged, nofakeconstants/noops/
+generatedbodyedits. No push, pause orgoalcompletion.
+
 LATEST COMMITTED AUDIT:8bc2165. Worktreecode matches verifiednormalproducer.
 Nextbatch generalforeign/lexical fieldreceipts+JVMstores/returns/constants; actual
 Option.Builder->privateOption(Builder) isexecutiontest, notnewgoal/scopewaiver.

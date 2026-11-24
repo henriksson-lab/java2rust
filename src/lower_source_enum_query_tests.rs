@@ -82,7 +82,7 @@ fn actual_source_enum_query_erasure_uses_original_token_operation_once_and_keeps
         let mut target = RustSlotShape::for_storage(JavaType::Named { name:"java.lang.Object".into(),args:vec![] });
         target.java_ty = crate::types::nullable_java_type(target.java_ty);
         target.erased_reference_storage.require_canonical_at(&[]);
-        let lowered = lower_canonical_erased_reference_for_slot(&Expr::Var("value".into()), &env, &Slot::Argument(target), ctx, &ExprRefinements::default())
+        let lowered = lower_canonical_erased_reference_for_slot(&Expr::Var("value".into(), Default::default()), &env, &Slot::Argument(target), ctx, &ExprRefinements::default())
             .expect("actual emitted SOURCE enum endpoint has a canonical operation");
         let text = crate::emit::emit_expr(&lowered);
         assert_eq!(text.matches("from_source_enum_with_object_equals").count(), 1, "{text}");

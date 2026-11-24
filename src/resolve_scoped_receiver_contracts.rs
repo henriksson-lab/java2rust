@@ -9,7 +9,7 @@ fn resolved(source:&str)->ResolvedProgram{
 }
 fn visit_block<'a>(block:&'a Block,name:&str,out:&mut Vec<Option<&'a ResolvedCall>>){
     fn expr<'a>(e:&'a Expr,name:&str,out:&mut Vec<Option<&'a ResolvedCall>>){
-        match e{Expr::Call{receiver,name:called,args,resolved,..}=>{if let Some(r)=receiver{expr(r,name,out)}for a in args{expr(a,name,out)}if called==name{out.push(resolved.as_ref())}},Expr::FieldAccess(r,_)=>expr(r,name,out),Expr::Binary{left,right,..}=>{expr(left,name,out);expr(right,name,out)},_=>{}}
+        match e{Expr::Call{receiver,name:called,args,resolved,..}=>{if let Some(r)=receiver{expr(r,name,out)}for a in args{expr(a,name,out)}if called==name{out.push(resolved.as_ref())}},Expr::FieldAccess(r,_, _)=>expr(r,name,out),Expr::Binary{left,right,..}=>{expr(left,name,out);expr(right,name,out)},_=>{}}
     }
     for stmt in &block.statements{match stmt{
         Stmt::Expr(e)|Stmt::Return(Some(e))=>expr(e,name,out),

@@ -105,7 +105,7 @@ fn body_type_demands(program:&Program)->HashSet<String> {
         Stmt::Return(None)|Stmt::Break(_)|Stmt::Continue(_)|Stmt::Unsupported(_)=>{},
     }}
     fn expr(e:&Expr,out:&mut HashSet<String>){match e {
-        Expr::FieldAccess(e,_)|Expr::Unary{expr:e,..}=>expr(e,out),
+        Expr::FieldAccess(e,_, _)|Expr::Unary{expr:e,..}=>expr(e,out),
         Expr::ArrayAccess(a,i)|Expr::Binary{left:a,right:i,..}=>{expr(a,out);expr(i,out)},
         Expr::ArrayCreation{element_type,dimensions,initializer}=>{ty(element_type,out);for e in dimensions{expr(e,out)}if let Some(es)=initializer{for e in es{expr(e,out)}}},
         Expr::ArrayInitializer(es)=>for e in es{expr(e,out)},
@@ -123,7 +123,7 @@ fn body_type_demands(program:&Program)->HashSet<String> {
             if method=="new"{ty(&crate::parser::parse_hierarchy_type(target),out)}
         },
         Expr::ClassLiteral(t)=>ty(t,out),
-        Expr::Literal(_)|Expr::Var(_)|Expr::This|Expr::Super|Expr::Raw(_)|Expr::Unsupported{..}=>{},
+        Expr::Literal(_)|Expr::Var(_, _)|Expr::This|Expr::Super|Expr::Raw(_)|Expr::Unsupported{..}=>{},
     }}
     fn method(m:&MethodDecl,out:&mut HashSet<String>){ty(&m.return_type,out);for p in &m.params{ty(&p.ty,out)}for t in m.type_param_bounds.iter().flatten().chain(m.throws.iter()){ty(t,out)}if let Some(b)=&m.body{block(b,out)}}
     fn member(m:&Member,out:&mut HashSet<String>){match m{

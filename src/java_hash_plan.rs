@@ -104,7 +104,7 @@ mod tests {
             let expr = crate::parser::parse_expr("value.hashCode()");
             let planned = plan_java_hash_call(&expr, &types, &FactSet::default()).unwrap();
             assert_eq!(planned.kind, expected, "{ty}");
-            assert!(matches!(planned.receiver, Expr::Var(name) if name == "value"));
+            assert!(matches!(planned.receiver, Expr::Var(name, _) if name == "value"));
             assert!(
                 plan_java_hash_call(
                     &crate::parser::parse_expr("value.hashCode(1)"),

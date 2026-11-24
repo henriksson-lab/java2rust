@@ -52,7 +52,7 @@ enum StableArgument {
 fn stable_argument(expr: &Expr) -> Option<StableArgument> {
     Some(match expr {
         Expr::This => StableArgument::This,
-        Expr::Var(name) => StableArgument::Variable(name.clone()),
+        Expr::Var(name, _) => StableArgument::Variable(name.clone()),
         Expr::Literal(Literal::Int(value)) => StableArgument::Int(*value),
         Expr::Literal(Literal::Long(value)) => StableArgument::Long(*value),
         Expr::Literal(Literal::Bool(value)) => StableArgument::Bool(*value),
@@ -169,7 +169,7 @@ fn collect_method(
     {
         return None;
     }
-    let Expr::Var(written) = receiver.as_ref() else {
+    let Expr::Var(written, _) = receiver.as_ref() else {
         return None;
     };
     let key = collision_key(written);
@@ -342,7 +342,7 @@ pub(crate) fn closed_action_uses(
             args,
             ..
         } => {
-            if matches!(receiver.as_ref(),Expr::Var(name)if name==&action.name)
+            if matches!(receiver.as_ref(),Expr::Var(name, _)if name==&action.name)
                 && name == "accept"
                 && args.len() == 1
             {
@@ -354,9 +354,9 @@ pub(crate) fn closed_action_uses(
                 && discarded_expressions.contains(&(expr as *const Expr))
                 && !args.is_empty()
                 && args.len() <= 2
-                && matches!(&args[0],Expr::Var(name)if name==&action.name)
+                && matches!(&args[0],Expr::Var(name, _)if name==&action.name)
             {
-                if let Expr::Var(written) = receiver.as_ref() {
+                if let Expr::Var(written, _) = receiver.as_ref() {
                     let collision = collision_key(written);
                     let hidden=local_names.contains(&collision)||method.params.iter().any(|p|collision_key(&p.source_name)==collision)
                         ||all.iter().any(|(ty,_)|ty.members.iter().any(|m|matches!(m,Member::Field(f)if collision_key(&f.name)==collision)));
@@ -390,7 +390,7 @@ pub(crate) fn closed_action_uses(
         }
     });
     crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
-        if matches!(expr,Expr::Var(name)if name==&action.name)
+        if matches!(expr,Expr::Var(name, _)if name==&action.name)
             && !allowed.contains(&(expr as *const Expr))
         {
             unsupported = true;
@@ -1318,7 +1318,7 @@ impl KnownSourceFactorySite {
         else {
             return None;
         };
-        if receiver.as_ref() != &Expr::Var(self.static_receiver.clone())
+        if !matches!(receiver.as_ref(), Expr::Var(name, _) if name == &self.static_receiver)
             || name != &self.factory_method
             || !type_args.is_empty()
             || args.len() != 2

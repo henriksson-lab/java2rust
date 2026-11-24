@@ -1632,7 +1632,7 @@ impl ShapeEnv {
 }
 
 fn is_this_expr(expr: &Expr) -> bool {
-    matches!(expr, Expr::This) || matches!(expr, Expr::Var(name) if name == "this")
+    matches!(expr, Expr::This) || matches!(expr, Expr::Var(name, _) if name == "this")
 }
 
 fn java_type_erased_occurrence_key(ty: &JavaType) -> String {
@@ -1821,14 +1821,14 @@ pub fn infer_assignment_target_shape_with_context(
     ctx: ExprShapeContext<'_>,
 ) -> Option<RustSlotShape> {
     match expr {
-        Expr::Var(name) => env
+        Expr::Var(name, _) => env
             .local_shape(name)
             .cloned()
             .or_else(|| env.field_shape(name).cloned()),
-        Expr::FieldAccess(receiver, field) if is_this_expr(receiver) => {
+        Expr::FieldAccess(receiver, field, _) if is_this_expr(receiver) => {
             env.field_shape(field).cloned()
         }
-        Expr::FieldAccess(receiver, field) => infer_field_access_shape(receiver, field, env, ctx),
+        Expr::FieldAccess(receiver, field, _) => infer_field_access_shape(receiver, field, env, ctx),
         Expr::ArrayAccess(array, _) if matches!(array.as_ref(), Expr::ArrayAccess(_, _)) => {
             infer_indexed_assignment_target_shape(array, env, ctx)
         }
@@ -1861,7 +1861,7 @@ pub(crate) fn native_map_entry_accessor_shape(
     name: &str,
     env: &ShapeEnv,
 ) -> Option<(usize, RustSlotShape)> {
-    let Expr::Var(name_of_entry) = receiver else {
+    let Expr::Var(name_of_entry, _) = receiver else {
         return None;
     };
     let binding = env.binding_ids.get(name_of_entry)?;
@@ -2078,7 +2078,7 @@ fn selected_native_stream_factory_owner(receiver:&Expr,env:&ShapeEnv,ctx:ExprSha
                 scope.map_or(physical,|scope|scope.lexical_owner),physical,env.type_env(),imports.as_deref().unwrap_or(&[]))?
         }
     }else{
-        let written=match receiver{Expr::Var(name)=>name.clone(),
+        let written=match receiver{Expr::Var(name, _)=>name.clone(),
             receiver=>crate::stdlib::qualified_static_owner_java_name(receiver)?};
         let root=written.split('.').next()?;
         if env.type_env().local_type(root).is_some() || env.type_env().field_type(root).is_some()
@@ -2407,7 +2407,7 @@ fn infer_expr_shape_with_context_and_external_index(
     }
     match expr {
         Expr::Literal(lit) => RustSlotShape::conservative(crate::types::literal_type(lit)),
-        Expr::Var(name) => env
+        Expr::Var(name, _) => env
             .local_shape(name)
             .cloned()
             .or_else(|| {
@@ -2427,16 +2427,16 @@ fn infer_expr_shape_with_context_and_external_index(
             })
             .or_else(|| {
                 let owner = env.type_env().static_member_import_owner(name)?;
-                let receiver = Expr::Var(owner.to_string());
+                let receiver = Expr::Var(owner.to_string(), Default::default());
                 infer_field_access_shape(&receiver, name, env, ctx)
                     .or_else(|| planned_member_access_shape(&receiver, name, env, ctx))
             })
             .unwrap_or_else(|| RustSlotShape::conservative(JavaType::Unknown(name.clone()))),
-        Expr::FieldAccess(receiver, field) if is_this_expr(receiver) => env
+        Expr::FieldAccess(receiver, field, _) if is_this_expr(receiver) => env
             .field_shape(field)
             .cloned()
             .unwrap_or_else(|| RustSlotShape::conservative(infer_expr_type(expr, env.type_env()))),
-        Expr::FieldAccess(receiver, field) => infer_field_access_shape(receiver, field, env, ctx)
+        Expr::FieldAccess(receiver, field, _) => infer_field_access_shape(receiver, field, env, ctx)
             .or_else(|| planned_member_access_shape(receiver, field, env, ctx))
             .unwrap_or_else(|| RustSlotShape::conservative(infer_expr_type(expr, env.type_env()))),
         Expr::ArrayAccess(array, _) => infer_indexed_expr_shape(array, env, ctx, external_index),
@@ -4160,7 +4160,7 @@ fn map_entry_value_initializer_receiver(
     if iterator_name != "iterator" || !iterator_args.is_empty() {
         return None;
     }
-    let Expr::Var(local_name) = entry_set_expr.as_ref() else {
+    let Expr::Var(local_name, _) = entry_set_expr.as_ref() else {
         return None;
     };
     env.map_entry_set_view_receiver(local_name).cloned()
@@ -4366,7 +4366,7 @@ fn infer_field_access_shape(
     if let Some(shape) = source_java_enum_static_field_shape(receiver, field, env, ctx) {
         return Some(shape);
     }
-    if let Expr::Var(owner) = receiver
+    if let Expr::Var(owner, _) = receiver
         && env.local_type(owner).is_none()
         && env.field_type(owner).is_none()
         && let Some((declaring, name, _)) = ctx
@@ -4470,7 +4470,7 @@ fn static_storage_field_access_shape(
     env: &ShapeEnv,
     ctx: ExprShapeContext<'_>,
 ) -> Option<RustSlotShape> {
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return None;
     };
     if env.local_type(receiver_name).is_some() || env.field_type(receiver_name).is_some() {
@@ -4494,7 +4494,7 @@ fn source_java_enum_static_field_shape(
     env: &ShapeEnv,
     ctx: ExprShapeContext<'_>,
 ) -> Option<RustSlotShape> {
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return None;
     };
     if env.local_type(receiver_name).is_some() || env.field_type(receiver_name).is_some() {
@@ -4723,8 +4723,8 @@ mod tests {
         let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
         let shadow = ExprShapeContext::new(None, Some(&representations), Some(&resolved.facts));
         env.insert_local_shape("source", RustSlotShape::for_storage(parse("Optional<Value>")));
-        assert!(native_optional_or_else_value_shape(&Expr::Var("source".into()),
-            &Expr::Var("required".into()), &env, shadow).is_none());
+        assert!(native_optional_or_else_value_shape(&Expr::Var("source".into(), Default::default()),
+            &Expr::Var("required".into(), Default::default()), &env, shadow).is_none());
     }
 
     #[test]
@@ -4782,8 +4782,8 @@ mod tests {
         let mut env = ShapeEnv::new();
         env.insert_local_shape("supplier", supplier);
         let expr = Expr::Call { origin: Default::default(),
-            receiver: Some(Box::new(Expr::Var("Stream".into()))), name: "generate".into(),
-            type_args: vec![parse("java.util.Optional<Value>")], args: vec![Expr::Var("supplier".into())],
+            receiver: Some(Box::new(Expr::Var("Stream".into(), Default::default()))), name: "generate".into(),
+            type_args: vec![parse("java.util.Optional<Value>")], args: vec![Expr::Var("supplier".into(), Default::default())],
             resolved: Some(ResolvedCall {
                 invocation: None,
                 declaring_type: "java.util.stream.Stream".into(), rust_name: "generate".into(),
@@ -4807,11 +4807,11 @@ mod tests {
         assert_eq!(limited_shape.java_ty, shape.java_ty);
         assert_eq!(limited_shape.nominal_java_type(), shape.nominal_java_type());
         let mut list = native_cursor_shape_with_element("List",
-            native_stream_generate_supplier_result_shape(&Expr::Var("supplier".into()), &env, ctx).unwrap());
+            native_stream_generate_supplier_result_shape(&Expr::Var("supplier".into(), Default::default()), &env, ctx).unwrap());
         list.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, false);
         env.insert_local_shape("values", list);
         let get = Expr::Call { origin: Default::default(),
-            receiver: Some(Box::new(Expr::Var("values".into()))), name: "get".into(),
+            receiver: Some(Box::new(Expr::Var("values".into(), Default::default()))), name: "get".into(),
             type_args: Vec::new(), args: vec![Expr::Literal(crate::java_ir::Literal::Int(0))], resolved: None,
         };
         let read = infer_expr_shape_with_context(&get, &env, ctx);
@@ -4829,7 +4829,7 @@ mod tests {
         let mut env = ShapeEnv::new();
         env.insert_local_shape("supplier", supplier);
         let ctx = ExprShapeContext::new(None, Some(&representations), Some(&facts));
-        let result = native_stream_generate_supplier_result_shape(&Expr::Var("supplier".into()), &env, ctx).unwrap();
+        let result = native_stream_generate_supplier_result_shape(&Expr::Var("supplier".into(), Default::default()), &env, ctx).unwrap();
         assert_eq!(result.java_ty, generic("Supplier", vec![nullable(parse("Integer"))]));
         assert_eq!(result.nominal_java_type(), &parse("Supplier<Integer>"));
         assert!(native_stream_generate_supplier_result_shape(
@@ -4845,7 +4845,7 @@ mod tests {
         let expr = Expr::Ternary {
             condition: Box::new(Expr::Literal(crate::java_ir::Literal::Bool(true))),
             then_expr: Box::new(Expr::Literal(crate::java_ir::Literal::Null)),
-            else_expr: Box::new(Expr::Var("empty".into())),
+            else_expr: Box::new(Expr::Var("empty".into(), Default::default())),
         };
         let facts = FactSet::default();
         let shape = infer_expr_shape_with_context(&expr, &env, ExprShapeContext::new(None, None, Some(&facts)));
@@ -4909,7 +4909,7 @@ mod tests {
                 assert_eq!(actual.ownership, crate::slot_shape::OwnershipShape::Owned);
                 let invoke = Expr::Call { origin: Default::default(),
                     receiver: Some(Box::new(get)), name: "applyAsInt".into(),
-                    args: vec![Expr::Var("child".into()), Expr::Literal(crate::java_ir::Literal::Null)],
+                    args: vec![Expr::Var("child".into(), Default::default()), Expr::Literal(crate::java_ir::Literal::Null)],
                     type_args: vec![], resolved: None,
                 };
                 let result = native_functional_call_result_shape(&invoke, &env, ctx).unwrap();
@@ -4965,11 +4965,11 @@ mod tests {
         let mut env = ShapeEnv::new();
         env.insert_static_member_import("CURRENT", "example.Widget");
         let ctx = ExprShapeContext::new(None, None, Some(parsed.facts()));
-        let imported = infer_expr_shape_with_context(&Expr::Var("CURRENT".into()), &env, ctx);
+        let imported = infer_expr_shape_with_context(&Expr::Var("CURRENT".into(), Default::default()), &env, ctx);
         let qualified = infer_expr_shape_with_context(
             &Expr::FieldAccess(
-                Box::new(Expr::Var("example.Widget".into())),
-                "CURRENT".into(),
+                Box::new(Expr::Var("example.Widget".into(), Default::default())),
+                "CURRENT".into(), Default::default(),
             ),
             &env,
             ctx,
@@ -4979,13 +4979,13 @@ mod tests {
         let field = RustSlotShape::for_storage(JavaType::String);
         env.insert_field_shape("CURRENT", field.clone());
         assert_eq!(
-            infer_expr_shape_with_context(&Expr::Var("CURRENT".into()), &env, ctx),
+            infer_expr_shape_with_context(&Expr::Var("CURRENT".into(), Default::default()), &env, ctx),
             field
         );
         let local = RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int));
         env.insert_local_shape("CURRENT", local.clone());
         assert_eq!(
-            infer_expr_shape_with_context(&Expr::Var("CURRENT".into()), &env, ctx),
+            infer_expr_shape_with_context(&Expr::Var("CURRENT".into(), Default::default()), &env, ctx),
             local
         );
     }
@@ -5010,7 +5010,7 @@ mod tests {
             env.insert_local_shape("value", original.clone());
             for null_first in [false, true] {
                 let null = Expr::Literal(crate::java_ir::Literal::Null);
-                let value = Expr::Var("value".into());
+                let value = Expr::Var("value".into(), Default::default());
                 let (then_expr, else_expr) = if null_first {
                     (null, value)
                 } else {
@@ -5064,7 +5064,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
             let expected = signatures
                 .field_shape_for_receiver_type(&bound, field)
                 .unwrap();
-            let access = Expr::FieldAccess(Box::new(Expr::Var("receiver".into())), field.into());
+            let access = Expr::FieldAccess(Box::new(Expr::Var("receiver".into(), Default::default())), field.into(), Default::default());
             assert_eq!(infer_expr_shape_with_context(&access, &env, ctx), expected);
             assert_eq!(
                 infer_assignment_target_shape_with_context(&access, &env, ctx),
@@ -5083,7 +5083,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
             crate::parser::parse_hierarchy_type("BoundFieldHolder<?>"),
         );
         for field in ["item", "items"] {
-            let access = Expr::FieldAccess(Box::new(Expr::Var("captured".into())), field.into());
+            let access = Expr::FieldAccess(Box::new(Expr::Var("captured".into(), Default::default())), field.into(), Default::default());
             let expected = signatures
                 .field_shape_for_receiver_type(&captured, field)
                 .unwrap();
@@ -5100,7 +5100,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
         let mut env = ShapeEnv::new();
         env.insert_local("items", JavaType::Array(Box::new(JavaType::String)));
         let target = Expr::ArrayAccess(
-            Box::new(Expr::Var("items".to_string())),
+            Box::new(Expr::Var("items".to_string(), Default::default())),
             Box::new(Expr::Literal(crate::java_ir::Literal::Int(0))),
         );
         assert_eq!(
@@ -5142,7 +5142,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
             crate::storage_strategy::StoragePlacement::new(true, true, false),
         );
         env.insert_local_shape("entry", entry.clone());
-        let receiver = Expr::Var("entry".into());
+        let receiver = Expr::Var("entry".into(), Default::default());
         assert!(native_map_entry_accessor_shape(&receiver, "getValue", &env).is_none());
         env.mark_native_map_entry_tuple_local("entry");
         let (index, value) = native_map_entry_accessor_shape(&receiver, "getValue", &env).unwrap();
@@ -5475,7 +5475,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
             var_type: java_ty.clone(),
             var_name: "item".to_string(),
             source_var_name: "item".to_string(),
-            iterable: Expr::Var("items".to_string()),
+            iterable: Expr::Var("items".to_string(), Default::default()),
             body: crate::java_ir::Block::default(),
             label: None,
             binding: Some(BindingId::new(BindingKind::Local, "item".to_string(), 1)),
@@ -5566,7 +5566,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
             var_type: java_ty,
             var_name: "item".to_string(),
             source_var_name: "item".to_string(),
-            iterable: Expr::Var("items".to_string()),
+            iterable: Expr::Var("items".to_string(), Default::default()),
             body: crate::java_ir::Block::default(),
             label: None,
             binding: None,
@@ -5594,10 +5594,10 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
             shape.java_ty.clone(),
             Some(first),
         );
-        env.insert_map_entry_set_view_receiver("entries", Expr::Var("first_map".to_string()));
+        env.insert_map_entry_set_view_receiver("entries", Expr::Var("first_map".to_string(), Default::default()));
         assert_eq!(
             env.map_entry_set_view_receiver("entries"),
-            Some(&Expr::Var("first_map".to_string()))
+            Some(&Expr::Var("first_map".to_string(), Default::default()))
         );
 
         env.insert_local_shape_with_java_type_and_binding(
@@ -5630,19 +5630,19 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
             shape.java_ty.clone(),
             Some(first),
         );
-        env.insert_unmodifiable_collection_view_source("view", Expr::Var("values".to_string()));
-        env.insert_fixed_size_list_view_args("view", vec![Expr::Var("value".to_string())]);
+        env.insert_unmodifiable_collection_view_source("view", Expr::Var("values".to_string(), Default::default()));
+        env.insert_fixed_size_list_view_args("view", vec![Expr::Var("value".to_string(), Default::default())]);
         env.insert_immutable_collection_view_local(
             "view",
             ImmutableCollectionViewMutationProfile::Empty,
         );
         assert_eq!(
             env.unmodifiable_collection_view_source("view"),
-            Some(&Expr::Var("values".to_string()))
+            Some(&Expr::Var("values".to_string(), Default::default()))
         );
         assert_eq!(
             env.fixed_size_list_view_args("view"),
-            Some(&[Expr::Var("value".to_string())][..])
+            Some(&[Expr::Var("value".to_string(), Default::default())][..])
         );
         assert_eq!(
             env.immutable_collection_view_local("view"),
@@ -5674,7 +5674,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
                 source_name: "self".to_string(),
                 initializer: Some(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
-                    receiver: Some(Box::new(Expr::Var("map".to_string()))),
+                    receiver: Some(Box::new(Expr::Var("map".to_string(), Default::default()))),
                     name: name.to_string(),
                     args: Vec::new(),
                     resolved: None,
@@ -5694,7 +5694,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
         );
         assert_eq!(
             key_env.map_key_set_view_receiver("self__"),
-            Some(&Expr::Var("map".to_string()))
+            Some(&Expr::Var("map".to_string(), Default::default()))
         );
 
         let mut values_env = ShapeEnv::new();
@@ -5707,7 +5707,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
         );
         assert_eq!(
             values_env.map_values_view_receiver("self__"),
-            Some(&Expr::Var("map".to_string()))
+            Some(&Expr::Var("map".to_string(), Default::default()))
         );
 
         let mut entries_env = ShapeEnv::new();
@@ -5720,7 +5720,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
         );
         assert_eq!(
             entries_env.map_entry_set_view_receiver("self__"),
-            Some(&Expr::Var("map".to_string()))
+            Some(&Expr::Var("map".to_string(), Default::default()))
         );
     }
 
@@ -5750,7 +5750,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
 
         assert_eq!(
             env.map_entry_value_receiver("self__"),
-            Some(&Expr::Var("map".to_string()))
+            Some(&Expr::Var("map".to_string(), Default::default()))
         );
 
         let simple_binding = BindingId::new(BindingKind::Local, "entry".to_string(), 0);
@@ -5878,9 +5878,9 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
     #[test]
     fn loop_variable_insert_clears_shadowed_collection_side_facts() {
         let mut env = ShapeEnv::new();
-        env.insert_map_key_set_view_receiver("crate", Expr::Var("source".to_string()));
-        env.insert_map_values_view_receiver("crate__", Expr::Var("access".to_string()));
-        env.insert_unmodifiable_collection_view_source("crate", Expr::Var("values".to_string()));
+        env.insert_map_key_set_view_receiver("crate", Expr::Var("source".to_string(), Default::default()));
+        env.insert_map_values_view_receiver("crate__", Expr::Var("access".to_string(), Default::default()));
+        env.insert_unmodifiable_collection_view_source("crate", Expr::Var("values".to_string(), Default::default()));
         env.insert_nested_array2_local("crate__");
 
         env.insert_loop_variable_shape_with_access_name_and_binding(
@@ -5934,8 +5934,8 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
     #[test]
     fn catch_param_insert_clears_shadowed_collection_side_facts() {
         let mut env = ShapeEnv::new();
-        env.insert_map_entry_set_view_receiver("type", Expr::Var("entries".to_string()));
-        env.insert_map_entry_value_receiver("type__", Expr::Var("entry".to_string()));
+        env.insert_map_entry_set_view_receiver("type", Expr::Var("entries".to_string(), Default::default()));
+        env.insert_map_entry_value_receiver("type__", Expr::Var("entry".to_string(), Default::default()));
         env.insert_simple_map_entry_value(
             "type",
             Expr::Literal(crate::java_ir::Literal::String("k".to_string())),

@@ -58,10 +58,10 @@ fn expression_type<'a>(expr:&'a Expr,role:&str,index:usize)->Option<(&'a JavaTyp
     }
 }
 fn qualifier(expr:&Expr,reference:bool)->Option<Expr>{match expr {
-    Expr::FieldAccess(value,_) if !reference=>Some(value.as_ref().clone()),
+    Expr::FieldAccess(value,_, _) if !reference=>Some(value.as_ref().clone()),
     Expr::Call{receiver:Some(value),..} if !reference=>Some(value.as_ref().clone()),
     Expr::MethodReference{receiver:Some(value),..} if reference=>Some(value.as_ref().clone()),
-    Expr::MethodReference{receiver:None,target,..} if reference&&!target.is_empty()=>Some(Expr::Var(target.clone())),
+    Expr::MethodReference{receiver:None,target,..} if reference&&!target.is_empty()=>Some(Expr::Var(target.clone(), Default::default())),
     _=>None,
 }}
 fn selected_graph(row:&OwnedType,written:&JavaType,diamond:bool)->Option<OriginalJavaTypeSelection>{
@@ -210,7 +210,7 @@ impl CallableBodySelection {
         }
         let mut qualifiers=BTreeMap::new();
         for q in &self.selected.qualifiers {
-            let string=matches!(&q.original,Expr::Var(name)if name=="String")||matches!(&q.original,Expr::FieldAccess(_,leaf)if leaf=="String");
+            let string=matches!(&q.original,Expr::Var(name, _)if name=="String")||matches!(&q.original,Expr::FieldAccess(_,leaf, _)if leaf=="String");
             if !string{continue;}
             let owner=if q.type_qualifier {Some(initializer_types::selected_qualifier_owner(q.selected.as_ref()?,&names)?)}else{None};
             // A canonical SOURCE qualifier may be intercepted by a VALUE
@@ -229,16 +229,16 @@ impl CallableBodySelection {
                 match expr{Expr::Cast{ty,..}=>apply(TypePosition::Cast,ty),Expr::InstanceOf{ty,..}=>apply(TypePosition::InstanceOf,ty),Expr::ArrayCreation{element_type,..}=>apply(TypePosition::ArrayElement,element_type),Expr::New{ty,..}=>apply(TypePosition::NewOwner,ty),Expr::ClassLiteral(ty)=>apply(TypePosition::ClassLiteral,ty),Expr::Call{type_args,..}=>for(i,t)in type_args.iter_mut().enumerate(){apply(TypePosition::CallWitness(i),t)},_=>{}}
                 if let Some((original,owner))=qualifiers.get(&path){
                     if let Expr::MethodReference{receiver:None,target,..}=expr {
-                        if original!=&Expr::Var(target.clone())||!used_q.insert(path.clone()){good=false;}
+                        if original!=&Expr::Var(target.clone(), Default::default())||!used_q.insert(path.clone()){good=false;}
                         else if mask{*target="__CoveredOriginalCallableQualifier".into();}
                         else if let Some(owner)=owner{if owner!="java.lang.String"{*target=owner.clone();}}
                         return;
                     }
-                    let receiver=match expr{Expr::Call{receiver:Some(r),..}|Expr::FieldAccess(r,_)=>Some(r.as_mut()),Expr::MethodReference{receiver:Some(r),..}=>Some(r.as_mut()),_=>None};
+                    let receiver=match expr{Expr::Call{receiver:Some(r),..}|Expr::FieldAccess(r,_, _)=>Some(r.as_mut()),Expr::MethodReference{receiver:Some(r),..}=>Some(r.as_mut()),_=>None};
                     if let Some(receiver)=receiver {
                         if receiver!=original||!used_q.insert(path.clone()){good=false;}
-                        else if mask{*receiver=Expr::Var("__CoveredOriginalCallableQualifier".into());}
-                        else if let Some(owner)=owner {if owner!="java.lang.String"{*receiver=Expr::Var(owner.clone());}}
+                        else if mask{*receiver=Expr::Var("__CoveredOriginalCallableQualifier".into(), receiver.value_origin().cloned().unwrap_or_default());}
+                        else if let Some(owner)=owner {if owner!="java.lang.String"{*receiver=Expr::Var(owner.clone(), receiver.value_origin().cloned().unwrap_or_default());}}
                     }else{good=false;}
                 }
             });

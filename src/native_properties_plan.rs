@@ -135,7 +135,7 @@ pub(crate) fn select<'a>(expr:&'a Expr,types:&TypeEnv,facts:&FactSet)->Option<Na
             return Some(plan);
         }
         Expr::Call{receiver:Some(receiver),name,args,resolved,..}=>{
-            if let Expr::Var(name)=receiver.as_ref(){if types.local_type(name).is_none()&&types.field_type(name).is_none(){return None;}}
+            if let Expr::Var(name, _)=receiver.as_ref(){if types.local_type(name).is_none()&&types.field_type(name).is_none(){return None;}}
             selected_owner(&crate::types::infer_expr_type(receiver,types),types,facts)?;
             let operation=match(name.as_str(),args.len()){
                 ("getProperty"|"get_property",1|2)=>GetProperty,("put",2)=>Put,

@@ -183,7 +183,7 @@ fn external_instance_field_type(
 }
 
 fn receiver_is_static_type_name(receiver: &Expr) -> bool {
-    matches!(receiver, Expr::Var(owner) if owner.chars().next().is_some_and(|ch| ch.is_ascii_uppercase()))
+    matches!(receiver, Expr::Var(owner, _) if owner.chars().next().is_some_and(|ch| ch.is_ascii_uppercase()))
 }
 
 pub fn plan_member_access_with_facts(
@@ -238,7 +238,7 @@ fn mapped_static_value(
     let owner = env.static_type_alias(&owner).unwrap_or(&owner);
     if crate::call_plan::java_type_owner_is_parsed_source(owner, env, facts)
         || !external_type_is_rust_crate_mapped(owner, facts)
-        || matches!(receiver, Expr::Var(name) if env.local_type(name).is_some() || env.field_type(name).is_some())
+        || matches!(receiver, Expr::Var(name, _) if env.local_type(name).is_some() || env.field_type(name).is_some())
     {
         return None;
     }
@@ -285,8 +285,8 @@ fn member_access_shape(kind: JavaMemberAccessKind, java_ty: JavaType) -> RustSlo
 
 fn static_constant_owner(receiver: &Expr, member: &str, env: &TypeEnv) -> Option<String> {
     let owner = match receiver {
-        Expr::Var(owner) => owner,
-        Expr::FieldAccess(_, _) => {
+        Expr::Var(owner, _) => owner,
+        Expr::FieldAccess(_, _, _) => {
             let owner = static_receiver_java_name(receiver)?;
             return Some(crate::java_naming::rust_name_for_java_named_type(&owner));
         }
@@ -511,8 +511,8 @@ fn java_type_is_rust_crate_mapped(java_ty: &JavaType, facts: &FactSet) -> bool {
 
 fn static_receiver_java_name(receiver: &Expr) -> Option<String> {
     match receiver {
-        Expr::Var(name) => Some(crate::stdlib::canonical_external_receiver_type_key(name)),
-        Expr::FieldAccess(inner, field) => {
+        Expr::Var(name, _) => Some(crate::stdlib::canonical_external_receiver_type_key(name)),
+        Expr::FieldAccess(inner, field, _) => {
             Some(format!("{}.{}", static_receiver_java_name(inner)?, field))
         }
         _ => None,

@@ -2498,12 +2498,12 @@ impl ConstructorPublicationScan {
         self.record_exception_prefix(locals);
         match expr {
             Expr::This => { self.mentions_this = true; true }
-            Expr::Var(name) => {
+            Expr::Var(name, _) => {
                 if let Some(value) = locals.get(name).copied() { self.mentions_this |= value; value }
                 else { self.mentions_this |= self.fields.contains(name); false }
             },
             Expr::Cast { expr, .. } => self.expression(expr, locals),
-            Expr::FieldAccess(receiver, _) | Expr::InstanceOf { expr: receiver, .. } => {
+            Expr::FieldAccess(receiver, _, _) | Expr::InstanceOf { expr: receiver, .. } => {
                 self.expression(receiver, locals); false
             }
             Expr::ArrayAccess(array, index) => { self.expression(array, locals); self.expression(index, locals); false }
@@ -2517,8 +2517,8 @@ impl ConstructorPublicationScan {
             Expr::Unary { op, expr } => {
                 if matches!(op, crate::java_ir::UnaryOp::PreInc | crate::java_ir::UnaryOp::PreDec | crate::java_ir::UnaryOp::PostInc | crate::java_ir::UnaryOp::PostDec) {
                     match expr.as_ref() {
-                        Expr::Var(name) if !locals.contains_key(name) && self.fields.contains(name) => self.writes_self = true,
-                        Expr::FieldAccess(receiver, field) => { let receiver_is_self = self.expression(receiver, locals); self.writes_self |= receiver_is_self && self.fields.contains(field); },
+                        Expr::Var(name, _) if !locals.contains_key(name) && self.fields.contains(name) => self.writes_self = true,
+                        Expr::FieldAccess(receiver, field, _) => { let receiver_is_self = self.expression(receiver, locals); self.writes_self |= receiver_is_self && self.fields.contains(field); },
                         _ => {},
                     }
                 }
@@ -2577,12 +2577,12 @@ impl ConstructorPublicationScan {
         }
     }
     fn assignment(&mut self, target: &Expr, value: &Expr, locals: &mut BTreeMap<String, bool>) -> bool {
-        let local = match target { Expr::Var(name) if locals.contains_key(name) => Some(name.clone()), _ => None };
+        let local = match target { Expr::Var(name, _) if locals.contains_key(name) => Some(name.clone()), _ => None };
         // Evaluate the Java place before the RHS, once. Alias rebinding by the
         // RHS must not change which owner the already evaluated place denotes.
         let stored = if local.is_some() { false } else { match target {
-            Expr::Var(name) => { self.writes_self |= self.fields.contains(name); true },
-            Expr::FieldAccess(receiver, field) => { let receiver_is_self = self.expression(receiver, locals); self.writes_self |= receiver_is_self && self.fields.contains(field); true },
+            Expr::Var(name, _) => { self.writes_self |= self.fields.contains(name); true },
+            Expr::FieldAccess(receiver, field, _) => { let receiver_is_self = self.expression(receiver, locals); self.writes_self |= receiver_is_self && self.fields.contains(field); true },
             Expr::ArrayAccess(array, index) => { self.expression(array, locals); self.expression(index, locals); true },
             _ => { self.expression(target, locals); false },
         }};
@@ -3131,7 +3131,7 @@ fn native_sequence_source_actual_type(
     let actual=match value {
         Expr::New {ty,body:None,..}=>ty.clone(),
         Expr::This=>return Some(JavaType::Named {name:owner.name.clone(),args:vec![]}),
-        Expr::Var(name)=>locals.get(name).cloned().or_else(||owner.members.iter().find_map(|m|match m { Member::Field(f) if f.name==*name=>Some(f.ty.clone()), _=>None }))?,
+        Expr::Var(name, _)=>locals.get(name).cloned().or_else(||owner.members.iter().find_map(|m|match m { Member::Field(f) if f.name==*name=>Some(f.ty.clone()), _=>None }))?,
         Expr::Call {resolved:Some(call),..}=>{
             let returned=crate::types::without_nullable(&call.return_type);
             if let Some(decl)=source_type_decl(program,&call.declaring_type,declared)
@@ -3141,9 +3141,9 @@ fn native_sequence_source_actual_type(
             { return None; }
             call.return_type.clone()
         },
-        Expr::FieldAccess(receiver,field)=>{
+        Expr::FieldAccess(receiver,field, _)=>{
             let receiver_ty=if matches!(receiver.as_ref(),Expr::This) {JavaType::Named {name:owner.name.clone(),args:vec![]}}
-                else if let Expr::Var(name)=receiver.as_ref() {
+                else if let Expr::Var(name, _)=receiver.as_ref() {
                     locals.get(name).cloned().unwrap_or_else(||JavaType::Named{name:name.clone(),args:vec![]})
                 } else {native_sequence_source_actual_type(receiver,owner,program,declared,locals)?};
             let name=declared_type_name(&receiver_ty,&owner.name,declared)?;
@@ -3322,7 +3322,7 @@ fn collect_stmt_facts(
                     //
                     // The field's declared type is available right here, and it
                     // is the correct answer rather than a cheaper one.
-                    Expr::FieldAccess(receiver, field_name)
+                    Expr::FieldAccess(receiver, field_name, _)
                         if matches!(receiver.as_ref(), Expr::This) =>
                     {
                         if let Some(name) = field_type_name(owner, field_name, declared)
@@ -3337,7 +3337,7 @@ fn collect_stmt_facts(
                     // the owner here turned ordinary copies into shared
                     // storage merely because the source expression was a bare
                     // handle.
-                    Expr::FieldAccess(receiver, field_name) => {
+                    Expr::FieldAccess(receiver, field_name, _) => {
                         let receiver_ty = handle_type_name(receiver, owner, declared, locals)
                             .and_then(|name| source_type_decl(program, &name, declared));
                         if let Some(receiver_ty) = receiver_ty {
@@ -3375,7 +3375,7 @@ fn collect_stmt_facts(
             // the harder tier: a `final`-field class whose only writes are
             // `this.v = v` was reported `SharedLocal`
             // ([0002b](../claude_audits/0002b-shared-representation-design.md)).
-            if let Expr::FieldAccess(receiver, _) = target
+            if let Expr::FieldAccess(receiver, _, _) = target
                 && !(in_constructor && matches!(receiver.as_ref(), Expr::This))
             {
                 record_receiver_mutation(receiver, owner, declared, locals, into);
@@ -3617,11 +3617,11 @@ fn argument_rebinds_local(expr: &Expr, local: &str) -> bool {
     match expr {
         Expr::Binary { op, left, right } => {
             (*op == crate::java_ir::BinaryOp::Assign
-                && matches!(left.as_ref(), Expr::Var(name) if name == local))
+                && matches!(left.as_ref(), Expr::Var(name, _) if name == local))
                 || child(left)
                 || child(right)
         }
-        Expr::FieldAccess(receiver, _) | Expr::Unary { expr: receiver, .. }
+        Expr::FieldAccess(receiver, _, _) | Expr::Unary { expr: receiver, .. }
         | Expr::Cast { expr: receiver, .. } | Expr::InstanceOf { expr: receiver, .. } => child(receiver),
         Expr::ArrayAccess(array, index) => child(array) || child(index),
         Expr::ArrayCreation { dimensions, initializer, .. } => {
@@ -3642,7 +3642,7 @@ fn argument_rebinds_local(expr: &Expr, local: &str) -> bool {
         // Capturing a method-reference receiver evaluates that expression,
         // whereas a lambda or anonymous method body executes at another call.
         Expr::MethodReference { receiver, .. } => receiver.as_deref().is_some_and(child),
-        Expr::Lambda { .. } | Expr::Literal(_) | Expr::Var(_) | Expr::This | Expr::Super
+        Expr::Lambda { .. } | Expr::Literal(_) | Expr::Var(_, _) | Expr::This | Expr::Super
         | Expr::ClassLiteral(_) | Expr::Unsupported { .. } | Expr::Raw(_) => false,
     }
 }
@@ -3769,7 +3769,7 @@ fn collect_anonymous_body_facts_from_expr(
                 | crate::java_ir::UnaryOp::PostDec,
             expr,
         } => {
-            if let Expr::FieldAccess(receiver, _) = expr.as_ref() {
+            if let Expr::FieldAccess(receiver, _, _) = expr.as_ref() {
                 record_receiver_mutation(receiver, owner, declared, locals, into);
             }
             collect_anonymous_body_facts_from_expr(expr, owner, program, declared, locals, into);
@@ -3778,7 +3778,7 @@ fn collect_anonymous_body_facts_from_expr(
             record_erased_reference_storage(ty, expr, owner, program, declared, locals, into);
             collect_anonymous_body_facts_from_expr(expr, owner, program, declared, locals, into);
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -3893,7 +3893,7 @@ fn collect_anonymous_body_facts_from_expr(
             if let Some(call) = resolved {
                 if call.kind == CallKind::Instance
                     && source_type_decl(program, &call.declaring_type, declared).is_some()
-                    && let Some(Expr::Var(local)) = receiver.as_deref()
+                    && let Some(Expr::Var(local, _)) = receiver.as_deref()
                     && locals.contains_key(local)
                     && args.iter().any(|arg| argument_rebinds_local(arg, local))
                     && let Some(name) = handle_type_name(receiver.as_deref().unwrap(), owner, declared, locals)
@@ -4024,7 +4024,7 @@ fn collect_anonymous_body_facts_from_expr(
             }
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -4089,13 +4089,13 @@ fn mark_anonymous_field_member_mutations(
                 _ => {}
             }
             let Stmt::Assign {
-                target: Expr::FieldAccess(receiver, _),
+                target: Expr::FieldAccess(receiver, _, _),
                 ..
             } = statement
             else {
                 continue;
             };
-            let Expr::FieldAccess(this, field) = receiver.as_ref() else {
+            let Expr::FieldAccess(this, field, _) = receiver.as_ref() else {
                 continue;
             };
             if matches!(this.as_ref(), Expr::This)
@@ -4365,8 +4365,8 @@ fn mark_captures_in_expr(
     into: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
     match expr {
-        Expr::Var(name) => mark_captured_local(name, owner, declared, outer_locals, bound, into),
-        Expr::FieldAccess(receiver, _)
+        Expr::Var(name, _) => mark_captured_local(name, owner, declared, outer_locals, bound, into),
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -4478,7 +4478,7 @@ fn mark_captures_in_expr(
 /// another place. A fresh constructor alone does not establish sharing, but
 /// `a[i] = new Node()` both stores and returns the reference to that object.
 fn expr_reuses_handle(expr: &Expr, owner: &TypeDecl, locals: &BTreeMap<String, JavaType>) -> bool {
-    matches!(expr, Expr::Var(_) | Expr::FieldAccess(..) | Expr::This)
+    matches!(expr, Expr::Var(_, _) | Expr::FieldAccess(..) | Expr::This)
         || (matches!(
             expr,
             Expr::Binary {
@@ -4517,10 +4517,10 @@ fn handle_type_name(
 ) -> Option<String> {
     match expr {
         Expr::This => declared.contains(&owner.name).then(|| owner.name.clone()),
-        Expr::Var(name) => locals
+        Expr::Var(name, _) => locals
             .get(name)
             .and_then(|ty| declared_type_name(ty, &owner.name, declared)),
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             field_type_name(owner, field, declared)
         }
         Expr::Binary {

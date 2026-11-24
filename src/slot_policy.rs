@@ -680,7 +680,7 @@ fn expr_assigns_to_binding(expr: &Expr, binding_name: &str, binding_shadowed: bo
                         .any(|expr| expr_assigns_to_binding(expr, binding_name, binding_shadowed))
                 })
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -707,7 +707,7 @@ fn expr_assigns_to_binding(expr: &Expr, binding_name: &str, binding_shadowed: bo
         }
         Expr::MethodReference { .. }
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -734,7 +734,7 @@ fn members_assign_to_binding(
 }
 
 fn expr_is_binding_assignment_target(expr: &Expr, binding_name: &str) -> bool {
-    matches!(expr, Expr::Var(name) if name == binding_name)
+    matches!(expr, Expr::Var(name, _) if name == binding_name)
 }
 
 fn expr_declares_binding_name_for_true_branch(expr: &Expr, binding_name: &str) -> bool {
@@ -958,7 +958,7 @@ fn expr_return_param_scan(
     binding_shadowed: bool,
 ) -> ReturnParamScan {
     match expr {
-        Expr::Var(name) if !binding_shadowed && name == binding_name => {
+        Expr::Var(name, _) if !binding_shadowed && name == binding_name => {
             ReturnParamScan::exact_return()
         }
         Expr::Switch { cases, .. } => {
@@ -1086,12 +1086,12 @@ mod tests {
                                 binding: Some(BindingId::new(BindingKind::Local, "value", 0)),
                             },
                             Stmt::Assign {
-                                target: Expr::Var("value".to_string()),
+                                target: Expr::Var("value".to_string(), Default::default()),
                                 value: Expr::Literal(Literal::String("shadow".to_string())),
                             },
                         ],
                     }),
-                    Stmt::Return(Some(Expr::Var("value".to_string()))),
+                    Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
                 ],
             }),
             span: Span::default(),
@@ -1245,12 +1245,12 @@ mod tests {
     #[test]
     fn idless_borrowed_return_policy_accepts_all_exact_branch_returns() {
         let method = private_static_idless_method_with_body(vec![Stmt::If {
-            condition: Expr::Var("flag".to_string()),
+            condition: Expr::Var("flag".to_string(), Default::default()),
             then_block: Block {
-                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string())))],
+                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string(), Default::default())))],
             },
             else_block: Some(Block {
-                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string())))],
+                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string(), Default::default())))],
             }),
         }]);
         let ty = owner_type();
@@ -1273,14 +1273,14 @@ mod tests {
     #[test]
     fn idless_borrowed_return_policy_rejects_mixed_non_param_return() {
         let method = private_static_idless_method_with_body(vec![Stmt::If {
-            condition: Expr::Var("copy".to_string()),
+            condition: Expr::Var("copy".to_string(), Default::default()),
             then_block: Block {
                 statements: vec![Stmt::Return(Some(Expr::Literal(Literal::String(
                     "copy".to_string(),
                 ))))],
             },
             else_block: Some(Block {
-                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string())))],
+                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string(), Default::default())))],
             }),
         }]);
         let ty = owner_type();
@@ -1305,9 +1305,9 @@ mod tests {
         let method = private_static_idless_method_with_body(vec![
             Stmt::Expr(Expr::Unary {
                 op: UnaryOp::PostInc,
-                expr: Box::new(Expr::Var("value".to_string())),
+                expr: Box::new(Expr::Var("value".to_string(), Default::default())),
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1340,7 +1340,7 @@ mod tests {
             params: vec![param.clone()],
             modifiers: vec![Modifier::Static],
             body: Some(Block {
-                statements: vec![Stmt::Return(Some(Expr::Var("type".to_string())))],
+                statements: vec![Stmt::Return(Some(Expr::Var("type".to_string(), Default::default())))],
             }),
             span: Span::default(),
         };
@@ -1369,7 +1369,7 @@ mod tests {
                 condition: None,
                 update: vec![Expr::Binary {
                     op: BinaryOp::Assign,
-                    left: Box::new(Expr::Var("value".to_string())),
+                    left: Box::new(Expr::Var("value".to_string(), Default::default())),
                     right: Box::new(Expr::Literal(Literal::String("next".to_string()))),
                 }],
                 body: Block {
@@ -1377,7 +1377,7 @@ mod tests {
                 },
                 label: None,
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1405,12 +1405,12 @@ mod tests {
                 },
                 condition: Expr::Binary {
                     op: BinaryOp::Assign,
-                    left: Box::new(Expr::Var("value".to_string())),
+                    left: Box::new(Expr::Var("value".to_string(), Default::default())),
                     right: Box::new(Expr::Literal(Literal::String("next".to_string()))),
                 },
                 label: None,
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1436,12 +1436,12 @@ mod tests {
                 kind: crate::java_ir::ConstructorInvocationKind::This,
                 args: vec![Expr::Binary {
                     op: BinaryOp::Assign,
-                    left: Box::new(Expr::Var("value".to_string())),
+                    left: Box::new(Expr::Var("value".to_string(), Default::default())),
                     right: Box::new(Expr::Literal(Literal::String("next".to_string()))),
                 }],
                 resolved: None,
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1468,14 +1468,14 @@ mod tests {
                 ty: JavaType::Unknown("Outer.Inner".to_string()),
                 qualifier: Some(Box::new(Expr::Binary {
                     op: BinaryOp::Assign,
-                    left: Box::new(Expr::Var("value".to_string())),
+                    left: Box::new(Expr::Var("value".to_string(), Default::default())),
                     right: Box::new(Expr::Literal(Literal::String("next".to_string()))),
                 })),
                 args: Vec::new(),
                 body: None,
                 resolved: None,
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1499,16 +1499,16 @@ mod tests {
         let method = private_static_idless_method_with_body(vec![
             Stmt::Assign {
                 target: Expr::ArrayAccess(
-                    Box::new(Expr::Var("items".to_string())),
+                    Box::new(Expr::Var("items".to_string(), Default::default())),
                     Box::new(Expr::Binary {
                         op: BinaryOp::Assign,
-                        left: Box::new(Expr::Var("value".to_string())),
+                        left: Box::new(Expr::Var("value".to_string(), Default::default())),
                         right: Box::new(Expr::Literal(Literal::String("next".to_string()))),
                     }),
                 ),
                 value: Expr::Literal(Literal::String("stored".to_string())),
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1533,16 +1533,16 @@ mod tests {
             Stmt::Expr(Expr::Binary {
                 op: BinaryOp::Assign,
                 left: Box::new(Expr::ArrayAccess(
-                    Box::new(Expr::Var("items".to_string())),
+                    Box::new(Expr::Var("items".to_string(), Default::default())),
                     Box::new(Expr::Binary {
                         op: BinaryOp::Assign,
-                        left: Box::new(Expr::Var("value".to_string())),
+                        left: Box::new(Expr::Var("value".to_string(), Default::default())),
                         right: Box::new(Expr::Literal(Literal::String("next".to_string()))),
                     }),
                 )),
                 right: Box::new(Expr::Literal(Literal::String("stored".to_string()))),
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1567,15 +1567,15 @@ mod tests {
             Stmt::Expr(Expr::Unary {
                 op: UnaryOp::PostInc,
                 expr: Box::new(Expr::ArrayAccess(
-                    Box::new(Expr::Var("items".to_string())),
+                    Box::new(Expr::Var("items".to_string(), Default::default())),
                     Box::new(Expr::Binary {
                         op: BinaryOp::Assign,
-                        left: Box::new(Expr::Var("value".to_string())),
+                        left: Box::new(Expr::Var("value".to_string(), Default::default())),
                         right: Box::new(Expr::Literal(Literal::String("next".to_string()))),
                     }),
                 )),
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1602,13 +1602,13 @@ mod tests {
                 expr: Box::new(Expr::FieldAccess(
                     Box::new(Expr::Binary {
                         op: BinaryOp::Assign,
-                        left: Box::new(Expr::Var("value".to_string())),
+                        left: Box::new(Expr::Var("value".to_string(), Default::default())),
                         right: Box::new(Expr::Literal(Literal::String("next".to_string()))),
                     }),
-                    "length".to_string(),
+                    "length".to_string(), Default::default(),
                 )),
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1645,14 +1645,14 @@ mod tests {
                     modifiers: Vec::new(),
                     initializer: Some(Expr::Binary {
                         op: BinaryOp::Assign,
-                        left: Box::new(Expr::Var("value".to_string())),
+                        left: Box::new(Expr::Var("value".to_string(), Default::default())),
                         right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
                     }),
                     span: Span::default(),
                 })]),
                 resolved: None,
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1693,7 +1693,7 @@ mod tests {
                     modifiers: Vec::new(),
                     body: Some(Block {
                         statements: vec![Stmt::Assign {
-                            target: Expr::Var("value".to_string()),
+                            target: Expr::Var("value".to_string(), Default::default()),
                             value: Expr::Literal(Literal::String("changed".to_string())),
                         }],
                     }),
@@ -1701,7 +1701,7 @@ mod tests {
                 })]),
                 resolved: None,
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1735,12 +1735,12 @@ mod tests {
                         binding: None,
                     },
                     Stmt::Assign {
-                        target: Expr::Var("value".to_string()),
+                        target: Expr::Var("value".to_string(), Default::default()),
                         value: Expr::Literal(Literal::String("changed".to_string())),
                     },
                 ],
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1771,7 +1771,7 @@ mod tests {
                 initializer: Some(Expr::Literal(Literal::String("local".to_string()))),
                 binding: None,
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1804,7 +1804,7 @@ mod tests {
                     source_name: "value".to_string(),
                     body: Block {
                         statements: vec![Stmt::Assign {
-                            target: Expr::Var("value".to_string()),
+                            target: Expr::Var("value".to_string(), Default::default()),
                             value: Expr::Literal(Literal::String("changed".to_string())),
                         }],
                     },
@@ -1812,7 +1812,7 @@ mod tests {
                 }],
                 finally_block: None,
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1843,7 +1843,7 @@ mod tests {
                 name: "value".to_string(),
                 source_name: "value".to_string(),
                 body: Block {
-                    statements: vec![Stmt::Return(Some(Expr::Var("value".to_string())))],
+                    statements: vec![Stmt::Return(Some(Expr::Var("value".to_string(), Default::default())))],
                 },
                 binding: None,
             }],
@@ -1881,14 +1881,14 @@ mod tests {
                 }],
                 body: Block {
                     statements: vec![Stmt::Assign {
-                        target: Expr::Var("value".to_string()),
+                        target: Expr::Var("value".to_string(), Default::default()),
                         value: Expr::Literal(Literal::String("changed".to_string())),
                     }],
                 },
                 catches: Vec::new(),
                 finally_block: None,
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1920,7 +1920,7 @@ mod tests {
                 binding: None,
             }],
             body: Block {
-                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string())))],
+                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string(), Default::default())))],
             },
             catches: Vec::new(),
             finally_block: None,
@@ -1947,19 +1947,19 @@ mod tests {
         let method = private_static_idless_method_with_body(vec![
             Stmt::If {
                 condition: Expr::InstanceOf {
-                    expr: Box::new(Expr::Var("input".to_string())),
+                    expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
                 },
                 then_block: Block {
                     statements: vec![Stmt::Assign {
-                        target: Expr::Var("value".to_string()),
+                        target: Expr::Var("value".to_string(), Default::default()),
                         value: Expr::Literal(Literal::String("changed".to_string())),
                     }],
                 },
                 else_block: None,
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -1983,18 +1983,18 @@ mod tests {
         let method = private_static_idless_method_with_body(vec![
             Stmt::Expr(Expr::Ternary {
                 condition: Box::new(Expr::InstanceOf {
-                    expr: Box::new(Expr::Var("input".to_string())),
+                    expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
                 }),
                 then_expr: Box::new(Expr::Binary {
                     op: BinaryOp::Assign,
-                    left: Box::new(Expr::Var("value".to_string())),
+                    left: Box::new(Expr::Var("value".to_string(), Default::default())),
                     right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
                 }),
                 else_expr: Box::new(Expr::Literal(Literal::String("unchanged".to_string()))),
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -2019,17 +2019,17 @@ mod tests {
             Stmt::Expr(Expr::Binary {
                 op: BinaryOp::And,
                 left: Box::new(Expr::InstanceOf {
-                    expr: Box::new(Expr::Var("input".to_string())),
+                    expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
                 }),
                 right: Box::new(Expr::Binary {
                     op: BinaryOp::Assign,
-                    left: Box::new(Expr::Var("value".to_string())),
+                    left: Box::new(Expr::Var("value".to_string(), Default::default())),
                     right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
                 }),
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -2056,18 +2056,18 @@ mod tests {
                 left: Box::new(Expr::Unary {
                     op: UnaryOp::Not,
                     expr: Box::new(Expr::InstanceOf {
-                        expr: Box::new(Expr::Var("input".to_string())),
+                        expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                         ty: JavaType::String,
                         binding: Some("value".to_string()),
                     }),
                 }),
                 right: Box::new(Expr::Binary {
                     op: BinaryOp::Assign,
-                    left: Box::new(Expr::Var("value".to_string())),
+                    left: Box::new(Expr::Var("value".to_string(), Default::default())),
                     right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
                 }),
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -2090,12 +2090,12 @@ mod tests {
     fn idless_borrowed_return_policy_rejects_pattern_binding_return() {
         let method = private_static_idless_method_with_body(vec![Stmt::If {
             condition: Expr::InstanceOf {
-                expr: Box::new(Expr::Var("input".to_string())),
+                expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                 ty: JavaType::String,
                 binding: Some("value".to_string()),
             },
             then_block: Block {
-                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string())))],
+                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string(), Default::default())))],
             },
             else_block: None,
         }]);
@@ -2124,14 +2124,14 @@ mod tests {
                 expr: Box::new(Expr::Unary {
                     op: UnaryOp::Not,
                     expr: Box::new(Expr::InstanceOf {
-                        expr: Box::new(Expr::Var("input".to_string())),
+                        expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                         ty: JavaType::String,
                         binding: Some("value".to_string()),
                     }),
                 }),
             },
             then_block: Block {
-                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string())))],
+                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string(), Default::default())))],
             },
             else_block: None,
         }]);
@@ -2159,7 +2159,7 @@ mod tests {
                 condition: Expr::Unary {
                     op: UnaryOp::Not,
                     expr: Box::new(Expr::InstanceOf {
-                        expr: Box::new(Expr::Var("input".to_string())),
+                        expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                         ty: JavaType::String,
                         binding: Some("value".to_string()),
                     }),
@@ -2169,12 +2169,12 @@ mod tests {
                 },
                 else_block: Some(Block {
                     statements: vec![Stmt::Assign {
-                        target: Expr::Var("value".to_string()),
+                        target: Expr::Var("value".to_string(), Default::default()),
                         value: Expr::Literal(Literal::String("changed".to_string())),
                     }],
                 }),
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -2199,7 +2199,7 @@ mod tests {
             condition: Expr::Unary {
                 op: UnaryOp::Not,
                 expr: Box::new(Expr::InstanceOf {
-                    expr: Box::new(Expr::Var("input".to_string())),
+                    expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
                 }),
@@ -2208,7 +2208,7 @@ mod tests {
                 statements: Vec::new(),
             },
             else_block: Some(Block {
-                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string())))],
+                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string(), Default::default())))],
             }),
         }]);
         let ty = owner_type();
@@ -2233,19 +2233,19 @@ mod tests {
         let method = private_static_idless_method_with_body(vec![
             Stmt::While {
                 condition: Expr::InstanceOf {
-                    expr: Box::new(Expr::Var("input".to_string())),
+                    expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
                 },
                 body: Block {
                     statements: vec![Stmt::Assign {
-                        target: Expr::Var("value".to_string()),
+                        target: Expr::Var("value".to_string(), Default::default()),
                         value: Expr::Literal(Literal::String("changed".to_string())),
                     }],
                 },
                 label: None,
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -2268,12 +2268,12 @@ mod tests {
     fn idless_borrowed_return_policy_rejects_while_pattern_binding_return() {
         let method = private_static_idless_method_with_body(vec![Stmt::While {
             condition: Expr::InstanceOf {
-                expr: Box::new(Expr::Var("input".to_string())),
+                expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                 ty: JavaType::String,
                 binding: Some("value".to_string()),
             },
             body: Block {
-                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string())))],
+                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string(), Default::default())))],
             },
             label: None,
         }]);
@@ -2300,20 +2300,20 @@ mod tests {
             Stmt::For {
                 init: Vec::new(),
                 condition: Some(Expr::InstanceOf {
-                    expr: Box::new(Expr::Var("input".to_string())),
+                    expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
                 }),
                 update: Vec::new(),
                 body: Block {
                     statements: vec![Stmt::Assign {
-                        target: Expr::Var("value".to_string()),
+                        target: Expr::Var("value".to_string(), Default::default()),
                         value: Expr::Literal(Literal::String("changed".to_string())),
                     }],
                 },
                 label: None,
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -2337,13 +2337,13 @@ mod tests {
         let method = private_static_idless_method_with_body(vec![Stmt::For {
             init: Vec::new(),
             condition: Some(Expr::InstanceOf {
-                expr: Box::new(Expr::Var("input".to_string())),
+                expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                 ty: JavaType::String,
                 binding: Some("value".to_string()),
             }),
             update: Vec::new(),
             body: Block {
-                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string())))],
+                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string(), Default::default())))],
             },
             label: None,
         }]);
@@ -2387,13 +2387,13 @@ mod tests {
                     crate::java_ir::SwitchCase {
                         labels: vec![crate::java_ir::SwitchLabel::Default],
                         statements: vec![Stmt::Assign {
-                            target: Expr::Var("value".to_string()),
+                            target: Expr::Var("value".to_string(), Default::default()),
                             value: Expr::Literal(Literal::String("changed".to_string())),
                         }],
                     },
                 ],
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -2433,7 +2433,7 @@ mod tests {
                 },
                 crate::java_ir::SwitchCase {
                     labels: vec![crate::java_ir::SwitchLabel::Default],
-                    statements: vec![Stmt::Return(Some(Expr::Var("value".to_string())))],
+                    statements: vec![Stmt::Return(Some(Expr::Var("value".to_string(), Default::default())))],
                 },
             ],
         }]);
@@ -2458,20 +2458,20 @@ mod tests {
     fn idless_borrowed_return_policy_ignores_switch_pattern_case_assignment() {
         let method = private_static_idless_method_with_body(vec![
             Stmt::Switch {
-                selector: Expr::Var("input".to_string()),
+                selector: Expr::Var("input".to_string(), Default::default()),
                 cases: vec![crate::java_ir::SwitchCase {
                     labels: vec![crate::java_ir::SwitchLabel::Expr(Expr::InstanceOf {
-                        expr: Box::new(Expr::Var("input".to_string())),
+                        expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                         ty: JavaType::String,
                         binding: Some("value".to_string()),
                     })],
                     statements: vec![Stmt::Assign {
-                        target: Expr::Var("value".to_string()),
+                        target: Expr::Var("value".to_string(), Default::default()),
                         value: Expr::Literal(Literal::String("changed".to_string())),
                     }],
                 }],
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -2493,14 +2493,14 @@ mod tests {
     #[test]
     fn idless_borrowed_return_policy_rejects_switch_pattern_case_return() {
         let method = private_static_idless_method_with_body(vec![Stmt::Switch {
-            selector: Expr::Var("input".to_string()),
+            selector: Expr::Var("input".to_string(), Default::default()),
             cases: vec![crate::java_ir::SwitchCase {
                 labels: vec![crate::java_ir::SwitchLabel::Expr(Expr::InstanceOf {
-                    expr: Box::new(Expr::Var("input".to_string())),
+                    expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
                 })],
-                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string())))],
+                statements: vec![Stmt::Return(Some(Expr::Var("value".to_string(), Default::default())))],
             }],
         }]);
         let ty = owner_type();
@@ -2524,21 +2524,21 @@ mod tests {
     fn idless_borrowed_return_policy_ignores_switch_expression_pattern_case_assignment() {
         let method = private_static_idless_method_with_body(vec![
             Stmt::Expr(Expr::Switch {
-                selector: Box::new(Expr::Var("input".to_string())),
+                selector: Box::new(Expr::Var("input".to_string(), Default::default())),
                 cases: vec![crate::java_ir::SwitchExprCase {
                     labels: vec![crate::java_ir::SwitchLabel::Expr(Expr::InstanceOf {
-                        expr: Box::new(Expr::Var("input".to_string())),
+                        expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                         ty: JavaType::String,
                         binding: Some("value".to_string()),
                     })],
                     value: Expr::Binary {
                         op: BinaryOp::Assign,
-                        left: Box::new(Expr::Var("value".to_string())),
+                        left: Box::new(Expr::Var("value".to_string(), Default::default())),
                         right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
                     },
                 }],
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -2561,10 +2561,10 @@ mod tests {
     fn idless_borrowed_return_policy_accepts_switch_expression_returning_param() {
         let method =
             private_static_idless_method_with_body(vec![Stmt::Return(Some(Expr::Switch {
-                selector: Box::new(Expr::Var("input".to_string())),
+                selector: Box::new(Expr::Var("input".to_string(), Default::default())),
                 cases: vec![crate::java_ir::SwitchExprCase {
                     labels: vec![crate::java_ir::SwitchLabel::Default],
-                    value: Expr::Var("value".to_string()),
+                    value: Expr::Var("value".to_string(), Default::default()),
                 }],
             }))]);
         let ty = owner_type();
@@ -2588,19 +2588,19 @@ mod tests {
     fn idless_borrowed_return_policy_rejects_switch_expression_pattern_case_return() {
         let method =
             private_static_idless_method_with_body(vec![Stmt::Return(Some(Expr::Switch {
-                selector: Box::new(Expr::Var("input".to_string())),
+                selector: Box::new(Expr::Var("input".to_string(), Default::default())),
                 cases: vec![
                     crate::java_ir::SwitchExprCase {
                         labels: vec![crate::java_ir::SwitchLabel::Expr(Expr::InstanceOf {
-                            expr: Box::new(Expr::Var("input".to_string())),
+                            expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                             ty: JavaType::String,
                             binding: Some("value".to_string()),
                         })],
-                        value: Expr::Var("value".to_string()),
+                        value: Expr::Var("value".to_string(), Default::default()),
                     },
                     crate::java_ir::SwitchExprCase {
                         labels: vec![crate::java_ir::SwitchLabel::Default],
-                        value: Expr::Var("value".to_string()),
+                        value: Expr::Var("value".to_string(), Default::default()),
                     },
                 ],
             }))]);
@@ -2625,13 +2625,13 @@ mod tests {
     fn idless_borrowed_return_policy_rejects_switch_expression_mixed_return() {
         let method =
             private_static_idless_method_with_body(vec![Stmt::Return(Some(Expr::Switch {
-                selector: Box::new(Expr::Var("input".to_string())),
+                selector: Box::new(Expr::Var("input".to_string(), Default::default())),
                 cases: vec![
                     crate::java_ir::SwitchExprCase {
                         labels: vec![crate::java_ir::SwitchLabel::Expr(Expr::Literal(
                             Literal::Int(0),
                         ))],
-                        value: Expr::Var("value".to_string()),
+                        value: Expr::Var("value".to_string(), Default::default()),
                     },
                     crate::java_ir::SwitchExprCase {
                         labels: vec![crate::java_ir::SwitchLabel::Default],
@@ -2663,12 +2663,12 @@ mod tests {
                 params: Vec::new(),
                 body: LambdaBody::Block(Block {
                     statements: vec![Stmt::Assign {
-                        target: Expr::Var("value".to_string()),
+                        target: Expr::Var("value".to_string(), Default::default()),
                         value: Expr::Literal(Literal::String("changed".to_string())),
                     }],
                 }),
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();
@@ -2699,11 +2699,11 @@ mod tests {
                 }],
                 body: LambdaBody::Expr(Box::new(Expr::Binary {
                     op: BinaryOp::Assign,
-                    left: Box::new(Expr::Var("value".to_string())),
+                    left: Box::new(Expr::Var("value".to_string(), Default::default())),
                     right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
                 })),
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let ty = owner_type();
         let facts = FactSet::default();

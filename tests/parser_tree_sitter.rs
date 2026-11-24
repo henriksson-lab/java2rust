@@ -83,10 +83,10 @@ class Holder {
             add.body.as_ref().map(|body| body.statements.as_slice()),
             Some([
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, field),
+                    target: Expr::FieldAccess(receiver, field, _),
                     value: Expr::Binary { op: BinaryOp::Add, .. },
                 },
-                Stmt::Return(Some(Expr::Var(returned))),
+                Stmt::Return(Some(Expr::Var(returned, _))),
             ]) if matches!(receiver.as_ref(), Expr::This) && field == "total" && returned == "total"
         ),
         "{add:#?}"
@@ -130,10 +130,10 @@ class Holder {
             add.body.as_ref().map(|body| body.statements.as_slice()),
             Some([
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, field),
+                    target: Expr::FieldAccess(receiver, field, _),
                     value: Expr::Binary { op: BinaryOp::Add, .. },
                 },
-                Stmt::Return(Some(Expr::Var(returned))),
+                Stmt::Return(Some(Expr::Var(returned, _))),
             ]) if matches!(receiver.as_ref(), Expr::This) && field == "total" && returned == "total"
         ),
         "{add:#?}"
@@ -205,7 +205,7 @@ class MapKeySetSize {
     };
     assert_eq!(name, "keySet");
     assert!(args.is_empty());
-    assert!(matches!(map_receiver.as_ref(), Expr::Var(name) if name == "values"));
+    assert!(matches!(map_receiver.as_ref(), Expr::Var(name, _) if name == "values"));
 }
 
 #[test]
@@ -560,7 +560,7 @@ class CastedConditionTernary {
             args: Vec::new(),
         }
     );
-    assert!(matches!(expr.as_ref(), Expr::Var(name) if name == "value"));
+    assert!(matches!(expr.as_ref(), Expr::Var(name, _) if name == "value"));
     assert!(
         matches!(then_expr.as_ref(), Expr::Literal(Literal::String(value)) if value.is_empty())
     );
@@ -1520,7 +1520,7 @@ class StaticUtilityReceiverUse {
     };
 
     assert_eq!(name, "toArray");
-    assert!(matches!(receiver.as_ref(), Expr::Var(owner) if owner == "Ints"));
+    assert!(matches!(receiver.as_ref(), Expr::Var(owner, _) if owner == "Ints"));
 }
 
 #[test]
@@ -1636,7 +1636,7 @@ fn parses_super_constructor_invocation_without_parser_diagnostic() {
             kind: ConstructorInvocationKind::Super,
             args,
             ..
-        }] if matches!(args.as_slice(), [Expr::Var(name)] if name == "count")
+        }] if matches!(args.as_slice(), [Expr::Var(name, _)] if name == "count")
     ));
 }
 
@@ -1824,7 +1824,7 @@ fn collect_expr_fallbacks(expr: &Expr, out: &mut Vec<String>) {
     match expr {
         Expr::Raw(raw) => out.push(format!("expr raw: {raw}")),
         Expr::Unsupported { reason, .. } => out.push(format!("expr unsupported: {reason}")),
-        Expr::FieldAccess(receiver, _) => collect_expr_fallbacks(receiver, out),
+        Expr::FieldAccess(receiver, _, _) => collect_expr_fallbacks(receiver, out),
         Expr::ArrayAccess(array, index) => {
             collect_expr_fallbacks(array, out);
             collect_expr_fallbacks(index, out);
@@ -1959,7 +1959,7 @@ fn stmt_has_unary(stmt: &Stmt, op: UnaryOp) -> bool {
 fn expr_has_unary(expr: &Expr, op: UnaryOp) -> bool {
     match expr {
         Expr::Unary { op: actual, expr } => *actual == op || expr_has_unary(expr, op),
-        Expr::FieldAccess(receiver, _) => expr_has_unary(receiver, op),
+        Expr::FieldAccess(receiver, _, _) => expr_has_unary(receiver, op),
         Expr::ArrayAccess(array, index) => expr_has_unary(array, op) || expr_has_unary(index, op),
         Expr::Binary { left, right, .. } => expr_has_unary(left, op) || expr_has_unary(right, op),
         Expr::Cast { expr, .. } | Expr::InstanceOf { expr, .. } => expr_has_unary(expr, op),
@@ -2049,7 +2049,7 @@ fn stmt_has_lambda(stmt: &Stmt) -> bool {
 fn expr_has_lambda(expr: &Expr) -> bool {
     match expr {
         Expr::Lambda { .. } => true,
-        Expr::FieldAccess(receiver, _) => expr_has_lambda(receiver),
+        Expr::FieldAccess(receiver, _, _) => expr_has_lambda(receiver),
         Expr::ArrayAccess(array, index) => expr_has_lambda(array) || expr_has_lambda(index),
         Expr::Binary { left, right, .. } => expr_has_lambda(left) || expr_has_lambda(right),
         Expr::Unary { expr, .. } | Expr::Cast { expr, .. } | Expr::InstanceOf { expr, .. } => {

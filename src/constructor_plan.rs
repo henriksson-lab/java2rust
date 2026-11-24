@@ -332,7 +332,7 @@ pub(crate) fn prepublication_cause_initialization_candidate<'a>(
         return None;
     };
     if !matches!(cause, Expr::Literal(crate::java_ir::Literal::Null))
-        && !matches!(cause, Expr::Var(name) if ctor.params.iter().any(|param| {
+        && !matches!(cause, Expr::Var(name, _) if ctor.params.iter().any(|param| {
             param.name == *name || param.source_name == *name
         }))
     {
@@ -535,7 +535,7 @@ pub(crate) fn instance_field_initializer_statement<'a>(
 ) -> DelegatedConstructorTrailingStmt<'a> {
     DelegatedConstructorTrailingStmt::OwnedStatement {
         stmt: Stmt::Assign {
-            target: Expr::FieldAccess(Box::new(Expr::This), field_name.to_string()),
+            target: Expr::FieldAccess(Box::new(Expr::This), field_name.to_string(), Default::default()),
             value: value.clone(),
         },
         lexical_declaring_type: Some(ty),
@@ -697,7 +697,7 @@ fn is_constructor_field_assignment_stmt(stmt: &Stmt) -> bool {
     matches!(
         stmt,
         Stmt::Assign {
-            target: Expr::FieldAccess(receiver, _),
+            target: Expr::FieldAccess(receiver, _, _),
             ..
         } if matches!(receiver.as_ref(), Expr::This)
     )
@@ -715,7 +715,7 @@ pub(crate) fn delegated_constructor_trailing_stmts_for_lowering(
         .iter()
         .map(|stmt| match stmt {
             Stmt::Assign { target, value } => match target {
-                Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+                Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
                     Some(DelegatedConstructorTrailingStmt::FieldAssignment {
                         field_name: crate::parser::to_snake_case_unescaped(field),
                         value,
@@ -726,7 +726,7 @@ pub(crate) fn delegated_constructor_trailing_stmts_for_lowering(
                 // normal statement so lowering can use the binding-aware shape
                 // environment to distinguish the cases. Explicit `this.field`
                 // assignments remain on the constructor-field fast path above.
-                Expr::Var(_) => Some(DelegatedConstructorTrailingStmt::Statement { stmt }),
+                Expr::Var(_, _) => Some(DelegatedConstructorTrailingStmt::Statement { stmt }),
                 _ => Some(DelegatedConstructorTrailingStmt::Statement { stmt }),
             },
             Stmt::Expr(Expr::Call {
@@ -947,7 +947,7 @@ fn constructor_field_assignments(body: Option<&Block>) -> Vec<(String, &Expr)> {
             .iter()
             .filter_map(|stmt| match stmt {
                 Stmt::Assign { target, value } => match target {
-                    Expr::FieldAccess(receiver, field)
+                    Expr::FieldAccess(receiver, field, _)
                         if matches!(receiver.as_ref(), Expr::This) =>
                     {
                         // Use the parser's declaration key, which preserves
@@ -961,7 +961,7 @@ fn constructor_field_assignments(body: Option<&Block>) -> Vec<(String, &Expr)> {
                     // where the binding-aware environment can distinguish the
                     // cases. Claiming it here as a field assignment lowers the
                     // same RHS twice (and can move `this` on the first copy).
-                    Expr::Var(_) => None,
+                    Expr::Var(_, _) => None,
                     _ => None,
                 },
                 // A compound write reads the field's default/initialized old
@@ -1111,7 +1111,7 @@ enum E {
             ("A".into(), crate::parser::parse_hierarchy_type("B")),
             ("B".into(), crate::java_ir::JavaType::String),
         ]);
-        let value = Expr::Var("argument".into());
+        let value = Expr::Var("argument".into(), Default::default());
         let mut plans = [
             ConstructorFieldValuePlan::Assigned {
                 field_name: "item".into(),

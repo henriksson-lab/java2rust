@@ -303,12 +303,12 @@ pub(crate) fn trivial_returned_instance_field_name(method: &MethodDecl) -> Optio
         return None;
     };
     match expr {
-        Expr::Var(name) => Some(crate::parser::to_snake_case(
+        Expr::Var(name, _) => Some(crate::parser::to_snake_case(
             name.strip_prefix("this.").unwrap_or(name),
         )),
-        Expr::FieldAccess(receiver, field)
+        Expr::FieldAccess(receiver, field, _)
             if matches!(receiver.as_ref(), Expr::This)
-                || matches!(receiver.as_ref(), Expr::Var(name) if name == "this") =>
+                || matches!(receiver.as_ref(), Expr::Var(name, _) if name == "this") =>
         {
             Some(crate::parser::to_snake_case(field))
         }

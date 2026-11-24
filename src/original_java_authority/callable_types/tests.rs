@@ -63,7 +63,7 @@ fn value_qualifier_and_source_string_and_type_binder_cannot_borrow_native_select
  assert!(types.iter().any(|ty|matches!(ty,JavaType::Named{name,..}if name=="OpenBody.String")),"SOURCE String array remains SOURCE: {types:?}");
  let mut saw_value=false;let mut saw_binder=false;
  crate::semantic_analysis::walk_program_exprs(&programs[0],&mut|expr|match expr{
-  Expr::Call{receiver:Some(r),name,..}if name=="length"=>saw_value=matches!(r.as_ref(),Expr::Var(name)if name=="String"),
+  Expr::Call{receiver:Some(r),name,..}if name=="length"=>saw_value=matches!(r.as_ref(),Expr::Var(name, _)if name=="String"),
   Expr::Cast{ty,..}=>saw_binder=matches!(ty,JavaType::Named{name,..}if name=="String"),_=>{}});
  assert!(saw_value&&saw_binder,"VALUE qualifier stays a value and method binder is not java.lang.String");
 }

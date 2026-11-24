@@ -427,7 +427,7 @@ fn expr_has_integer_div_rem_expr(expr: &Expr) -> bool {
         }
         Expr::Unary { expr, .. }
         | Expr::Cast { expr, .. }
-        | Expr::FieldAccess(expr, _)
+        | Expr::FieldAccess(expr, _, _)
         | Expr::MethodReference {
             receiver: Some(expr),
             ..
@@ -506,7 +506,7 @@ fn expr_has_integer_div_rem_expr(expr: &Expr) -> bool {
         },
         Expr::MethodReference { .. } => false,
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -535,7 +535,7 @@ fn expr_has_throwing_integer_div_rem_expr(expr: &Expr, env: &TypeEnv) -> bool {
         }
         Expr::Unary { expr, .. }
         | Expr::Cast { expr, .. }
-        | Expr::FieldAccess(expr, _)
+        | Expr::FieldAccess(expr, _, _)
         | Expr::MethodReference {
             receiver: Some(expr),
             ..
@@ -630,7 +630,7 @@ fn expr_has_throwing_integer_div_rem_expr(expr: &Expr, env: &TypeEnv) -> bool {
         Expr::Lambda { .. } => false,
         Expr::MethodReference { .. }
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -880,7 +880,7 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
         facts,
         signatures,
         representations,
-        |expr| matches!(expr, Expr::FieldAccess(_, field) if field == "length"),
+        |expr| matches!(expr, Expr::FieldAccess(_, field, _) if field == "length"),
         None,
         block_has_unhandled_nullable_array_length,
     );
@@ -1921,7 +1921,7 @@ fn expr_has_checked_native_arithmetic_call(expr: &Expr) -> bool {
                             .any(switch_label_has_checked_native_arithmetic_call)
                 })
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -1984,7 +1984,7 @@ fn expr_has_checked_native_arithmetic_call(expr: &Expr) -> bool {
         | Expr::Unsupported { .. }
         | Expr::Raw(_)
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super => false,
     }
@@ -1998,8 +1998,8 @@ fn call_is_checked_native_arithmetic(
     if arg_count == 1
         && matches!(name, "toString" | "to_string")
         && receiver.is_some_and(|receiver| match receiver {
-            Expr::Var(owner) => matches!(owner.as_str(), "Character" | "java.lang.Character"),
-            Expr::FieldAccess(_, owner) => owner == "Character",
+            Expr::Var(owner, _) => matches!(owner.as_str(), "Character" | "java.lang.Character"),
+            Expr::FieldAccess(_, owner, _) => owner == "Character",
             _ => false,
         })
     {
@@ -2025,16 +2025,16 @@ fn call_is_checked_native_arithmetic(
             "divideUnsigned" | "divide_unsigned" | "remainderUnsigned" | "remainder_unsigned"
         ) && arg_count == 2
             && receiver.is_none_or(|receiver| match receiver {
-                Expr::Var(owner) => matches!(owner.rsplit('.').next(), Some("Integer" | "Long")),
-                Expr::FieldAccess(_, owner) => matches!(owner.as_str(), "Integer" | "Long"),
+                Expr::Var(owner, _) => matches!(owner.rsplit('.').next(), Some("Integer" | "Long")),
+                Expr::FieldAccess(_, owner, _) => matches!(owner.as_str(), "Integer" | "Long"),
                 _ => false,
             })
 }
 
 fn expr_is_math_static_owner(expr: &Expr) -> bool {
     match expr {
-        Expr::Var(name) => matches!(name.as_str(), "Math" | "StrictMath"),
-        Expr::FieldAccess(owner, field) => {
+        Expr::Var(name, _) => matches!(name.as_str(), "Math" | "StrictMath"),
+        Expr::FieldAccess(owner, field, _) => {
             if matches!(field.as_str(), "Math" | "StrictMath") {
                 return true;
             }
@@ -2680,7 +2680,7 @@ fn block_has_unhandled_nullable_array_length(
     let expression = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
         let mut found = false;
         crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |expr| {
-            if let Expr::FieldAccess(receiver, field) = expr
+            if let Expr::FieldAccess(receiver, field, _) = expr
                 && field == "length"
             {
                 let shape = crate::expr_shape::infer_expr_shape_with_context(receiver, env, ctx);
@@ -2717,7 +2717,7 @@ fn array_creation_may_throw_negative_size(
         let shape=crate::expr_shape::infer_expr_shape_with_context(dimension,env,ctx);
         if shape.java_ty==JavaType::Primitive(crate::java_ir::PrimitiveType::Char)
             && shape.nominal_java_type()==&shape.java_ty{return false;}
-        if let Expr::FieldAccess(receiver,name)=dimension && name=="length"{
+        if let Expr::FieldAccess(receiver,name, _)=dimension && name=="length"{
             let receiver=crate::expr_shape::infer_expr_shape_with_context(receiver,env,ctx);
             if matches!(crate::types::without_nullable(&receiver.java_ty),JavaType::Array(_))
                 && matches!(crate::types::without_nullable(receiver.nominal_java_type()),JavaType::Array(_)){return false;}
@@ -3146,7 +3146,7 @@ pub(crate) fn qualified_new_qualifier_may_be_null(
     fn present(expr: &Expr, env: &crate::expr_shape::ShapeEnv) -> bool {
         match expr {
             Expr::This | Expr::Super | Expr::New { .. } => true,
-            Expr::Var(name) => env.local_is_proven_non_null(name),
+            Expr::Var(name, _) => env.local_is_proven_non_null(name),
             Expr::Cast { expr, .. } => present(expr, env),
             _ => false,
         }
@@ -3783,7 +3783,7 @@ fn source_field_receiver_is_opaque(
         Expr::This | Expr::Super => opaque |= scope.opaque_this,
         Expr::Call { receiver: None, resolved, .. } => opaque |= scope.opaque_this
             && !resolved.as_ref().is_some_and(|call| call.kind == crate::java_ir::CallKind::Static),
-        Expr::Var(name) if scope.opaque_fields.contains(name)
+        Expr::Var(name, _) if scope.opaque_fields.contains(name)
             || scope.opaque_fields.contains(&crate::parser::to_snake_case(name)) => {
             opaque |= !env.binding_id(name).is_some_and(|binding| scope.lexical_bindings.contains(binding));
         }
@@ -4058,9 +4058,9 @@ fn source_field_receiver_is_proven_present(
 ) -> bool {
     match receiver {
         Expr::New { .. } | Expr::This | Expr::Super => true,
-        Expr::Var(name) => env.local_is_proven_non_null(name),
+        Expr::Var(name, _) => env.local_is_proven_non_null(name),
         Expr::Cast { expr, .. } => source_field_receiver_is_proven_present(expr, env, ctx, symbols, types),
-        Expr::FieldAccess(selector, field) => {
+        Expr::FieldAccess(selector, field, _) => {
             // Enum constants are non-null Java values even when their legacy
             // physical carrier is an Option token. A self-typed static alias
             // is not enough: require the actual declaration's constant flag.
@@ -4071,7 +4071,7 @@ fn source_field_receiver_is_proven_present(
             let value_owner = if let JavaType::Named { name, .. } = selected_type {
                 exact_source_field_owner_decl(types, name)
             } else { None };
-            let type_owner = if let Expr::Var(name) = selector.as_ref()
+            let type_owner = if let Expr::Var(name, _) = selector.as_ref()
                 && env.local_type(name).is_none() && env.field_type(name).is_none()
                 && !env.type_env().is_type_parameter_name(name)
             { exact_source_field_owner_decl(types, name) } else { None };
@@ -4167,7 +4167,7 @@ fn block_has_unhandled_typed_source_field_deref(
         let mut found = false;
         crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
             found |= match node {
-                Expr::FieldAccess(receiver, field) =>
+                Expr::FieldAccess(receiver, field, _) =>
                     !source_field_receiver_is_opaque(receiver, env, scope)
                         && nullable_source_instance_field_deref(receiver, field, env, ctx, symbols, types),
                 Expr::Call { receiver: Some(receiver), resolved, .. } =>
@@ -4663,7 +4663,7 @@ fn expr_has_unhandled_direct_throw(expr: &Expr, facts: &FactSet, handled: &[Java
                         })
                 })
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -4711,7 +4711,7 @@ fn expr_has_unhandled_direct_throw(expr: &Expr, facts: &FactSet, handled: &[Java
         | Expr::Unsupported { .. }
         | Expr::Raw(_)
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super => false,
     }
@@ -4758,7 +4758,7 @@ fn catch_types_handle_throw_expr(catch_types: &[JavaType], expr: &Expr, facts: &
 fn thrown_expr_type_name(expr: &Expr) -> Option<String> {
     match expr {
         Expr::New { ty, .. } | Expr::Cast { ty, .. } => Some(exception_class_name(ty)),
-        Expr::Var(name) => Some(name.clone()),
+        Expr::Var(name, _) => Some(name.clone()),
         _ => None,
     }
 }
@@ -4955,7 +4955,7 @@ fn switch_label_has_nullable_receiver_deref(
 
 fn expr_has_nullable_receiver_deref(expr: &Expr, names: &HashSet<String>) -> bool {
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -5043,7 +5043,7 @@ fn expr_has_nullable_receiver_deref(expr: &Expr, names: &HashSet<String>) -> boo
             }
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -5074,7 +5074,7 @@ fn member_has_nullable_receiver_deref(member: &Member, names: &HashSet<String>) 
 
 fn expr_is_nullable_param_ref(expr: &Expr, names: &HashSet<String>) -> bool {
     match expr {
-        Expr::Var(name) => names.contains(name),
+        Expr::Var(name, _) => names.contains(name),
         Expr::Cast { expr, .. } => expr_is_nullable_param_ref(expr, names),
         _ => false,
     }
@@ -5743,7 +5743,7 @@ pub(crate) fn plan_throw_expr(expr: &Expr) -> ThrowExprPlan<'_> {
                 class_names: vec![class_name],
             }
         }
-        Expr::Var(_) => ThrowExprPlan::ExistingException(expr),
+        Expr::Var(_, _) => ThrowExprPlan::ExistingException(expr),
         _ => ThrowExprPlan::FallbackValue(expr),
     }
 }
@@ -6902,7 +6902,7 @@ class CopySource { static byte[] run(byte[] input) { return Arrays.copyOf(input,
     #[test]
     fn integer_div_rem_scan_sees_array_index() {
         let expr = Expr::ArrayAccess(
-            Box::new(Expr::Var("items".to_string())),
+            Box::new(Expr::Var("items".to_string(), Default::default())),
             Box::new(Expr::Binary {
                 op: BinaryOp::Rem,
                 left: Box::new(Expr::Literal(Literal::Int(5))),
@@ -6917,9 +6917,9 @@ class CopySource { static byte[] run(byte[] input) { return Arrays.copyOf(input,
     fn checked_native_arithmetic_scan_sees_qualified_new_receiver() {
         let expr = qualified_new_expr(Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
-            receiver: Some(Box::new(Expr::Var("Math".to_string()))),
+            receiver: Some(Box::new(Expr::Var("Math".to_string(), Default::default()))),
             name: "toIntExact".to_string(),
-            args: vec![Expr::Var("value".to_string())],
+            args: vec![Expr::Var("value".to_string(), Default::default())],
             resolved: None,
         });
 
@@ -6929,8 +6929,8 @@ class CopySource { static byte[] run(byte[] input) { return Arrays.copyOf(input,
     #[test]
     fn nullable_receiver_deref_scan_sees_qualified_new_receiver() {
         let expr = qualified_new_expr(Expr::FieldAccess(
-            Box::new(Expr::Var("maybe".to_string())),
-            "value".to_string(),
+            Box::new(Expr::Var("maybe".to_string(), Default::default())),
+            "value".to_string(), Default::default(),
         ));
         let names = HashSet::from(["maybe".to_string()]);
 
@@ -7846,7 +7846,7 @@ class Use {
                 args: Vec::new(),
             },
             qualifier: None,
-            args: vec![Expr::Var("message".to_string())],
+            args: vec![Expr::Var("message".to_string(), Default::default())],
             body: None,
             resolved: None,
         };
@@ -7854,17 +7854,17 @@ class Use {
             plan_throw_expr(&thrown_new),
             ThrowExprPlan::NewException {
                 class_name: "IllegalArgumentException".to_string(),
-                args: &[Expr::Var("message".to_string())],
+                args: &[Expr::Var("message".to_string(), Default::default())],
             }
         );
         assert_eq!(
-            plan_throw_expr(&Expr::Var("err".to_string())),
-            ThrowExprPlan::ExistingException(&Expr::Var("err".to_string()))
+            plan_throw_expr(&Expr::Var("err".to_string(), Default::default())),
+            ThrowExprPlan::ExistingException(&Expr::Var("err".to_string(), Default::default()))
         );
 
         let cause_expr = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
-            receiver: Some(Box::new(Expr::Var("ce".to_string()))),
+            receiver: Some(Box::new(Expr::Var("ce".to_string(), Default::default()))),
             name: "getCause".to_string(),
             args: Vec::new(),
             resolved: None,
@@ -7885,12 +7885,12 @@ class Use {
                 },
                 expr: Box::new(cause_expr),
             }),
-            else_expr: Box::new(Expr::Var("ce".to_string())),
+            else_expr: Box::new(Expr::Var("ce".to_string(), Default::default())),
         };
         assert_eq!(
             plan_throw_expr(&cause_runtime_rethrow),
             ThrowExprPlan::CauseOrSelfIfInstance {
-                wrapper: &Expr::Var("ce".to_string()),
+                wrapper: &Expr::Var("ce".to_string(), Default::default()),
                 class_names: vec!["RuntimeException".to_string()],
             }
         );
@@ -8192,7 +8192,7 @@ mod typed_source_field_npe_contracts {
                 .with_source_context(&symbols, Some(&owner.name));
             let seen = std::cell::Cell::new(false);
             crate::semantic_analysis::walk_block_exprs(method.body.as_ref().unwrap(), &mut |expr| {
-                if let Expr::FieldAccess(receiver, field) = expr
+                if let Expr::FieldAccess(receiver, field, _) = expr
                     && matches!(receiver.as_ref(), Expr::Call { .. }) {
                     assert!(nullable_source_instance_field_deref(receiver, field, &env, ctx, &symbols, &types));
                     seen.set(true);
@@ -8406,36 +8406,36 @@ mod typed_source_field_npe_contracts {
         for ownership in [crate::slot_shape::OwnershipShape::SharedBorrow, crate::slot_shape::OwnershipShape::MutableBorrow] {
             let mut borrowed = parameter_shape.clone(); borrowed.ownership = ownership;
             env.insert_local_shape("cell", borrowed);
-            assert!(nullable_source_instance_field_deref(&Expr::Var("cell".into()), "value", &env, ctx, &symbols, &types), "actual borrowed nullable receiver remains checked");
-            assert!(!nullable_source_instance_field_deref(&Expr::Var("cell".into()), "shared", &env, ctx, &symbols, &types), "same borrowed nullable receiver's static field is not a dereference");
+            assert!(nullable_source_instance_field_deref(&Expr::Var("cell".into(), Default::default()), "value", &env, ctx, &symbols, &types), "actual borrowed nullable receiver remains checked");
+            assert!(!nullable_source_instance_field_deref(&Expr::Var("cell".into(), Default::default()), "shared", &env, ctx, &symbols, &types), "same borrowed nullable receiver's static field is not a dereference");
         }
         let foreign = crate::slot_shape::RustSlotShape::for_storage(JavaType::Nullable(Box::new(JavaType::Named { name: "foreign.Child".into(), args: vec![] })));
         env.insert_local_shape("foreign", foreign);
         let ctx = crate::expr_shape::ExprShapeContext::new(Some(&signatures), Some(&reps), Some(&facts))
             .with_source_context(&symbols, Some(&owner.name));
-        assert!(!nullable_source_instance_field_deref(&Expr::Var("foreign".into()), "value", &env, ctx, &symbols, &types), "foreign same-simple owner has no source-field receipt");
+        assert!(!nullable_source_instance_field_deref(&Expr::Var("foreign".into(), Default::default()), "value", &env, ctx, &symbols, &types), "foreign same-simple owner has no source-field receipt");
         let named = |name: &str| JavaType::Named { name: name.into(), args: vec![] };
         let mut carrier = parameter_shape.clone();
         carrier.java_ty = JavaType::Nullable(Box::new(named("InstanceChild")));
         carrier.nominal_java_ty = None;
         env.insert_local_shape("carrier", carrier.clone());
-        assert!(nullable_source_instance_field_deref(&Expr::Var("carrier".into()), "hidden", &env, ctx, &symbols, &types), "actual instance child field is positive before surface masking");
+        assert!(nullable_source_instance_field_deref(&Expr::Var("carrier".into(), Default::default()), "hidden", &env, ctx, &symbols, &types), "actual instance child field is positive before surface masking");
         carrier.retain_nominal_java_type(&named("StaticParent"));
         env.insert_local_shape("carrier", carrier);
-        assert!(!nullable_source_instance_field_deref(&Expr::Var("carrier".into()), "hidden", &env, ctx, &symbols, &types), "declared static parent field cannot become subclass instance permission");
+        assert!(!nullable_source_instance_field_deref(&Expr::Var("carrier".into(), Default::default()), "hidden", &env, ctx, &symbols, &types), "declared static parent field cannot become subclass instance permission");
         let mut generic = parameter_shape.clone();
         generic.java_ty = JavaType::Nullable(Box::new(named("T")));
         generic.nominal_java_ty = None;
         env.insert_local_shape("generic", generic);
         env.insert_type_param_declaration("T", Some(named("Child")));
-        assert!(nullable_source_instance_field_deref(&Expr::Var("generic".into()), "value", &env, ctx, &symbols, &types), "actual scoped source upper bound selects inherited instance declaration");
+        assert!(nullable_source_instance_field_deref(&Expr::Var("generic".into(), Default::default()), "value", &env, ctx, &symbols, &types), "actual scoped source upper bound selects inherited instance declaration");
         env.insert_type_param_declaration("T", None);
-        assert!(!nullable_source_instance_field_deref(&Expr::Var("generic".into()), "value", &env, ctx, &symbols, &types), "unbounded binder does not borrow a global source owner");
+        assert!(!nullable_source_instance_field_deref(&Expr::Var("generic".into(), Default::default()), "value", &env, ctx, &symbols, &types), "unbounded binder does not borrow a global source owner");
         let mut malformed = parameter_shape.clone();
         malformed.java_ty = JavaType::Nullable(Box::new(JavaType::Nullable(Box::new(named("Child")))));
         malformed.nominal_java_ty = None;
         env.insert_local_shape("malformed", malformed);
-        assert!(!nullable_source_instance_field_deref(&Expr::Var("malformed".into()), "value", &env, ctx, &symbols, &types), "raw double shell must not normalize into admission");
+        assert!(!nullable_source_instance_field_deref(&Expr::Var("malformed".into(), Default::default()), "value", &env, ctx, &symbols, &types), "raw double shell must not normalize into admission");
     }
 }
 
@@ -8450,7 +8450,7 @@ mod qualified_new_receiver_effect_contracts {
         env.insert_local_shape("outer",crate::slot_shape::RustSlotShape::for_storage(
             crate::types::nullable_java_type(outer.clone())));
         let ctx=crate::expr_shape::ExprShapeContext::new(None,None,Some(&facts));
-        let variable=Expr::Var("outer".into());
+        let variable=Expr::Var("outer".into(), Default::default());
         assert!(qualified_new_qualifier_may_be_null(&variable,&env,ctx));
         assert!(qualified_new_qualifier_may_be_null(&Expr::Literal(crate::java_ir::Literal::Null),&env,ctx));
         let null=Expr::Cast{ty:outer,expr:Box::new(Expr::Literal(crate::java_ir::Literal::Null))};

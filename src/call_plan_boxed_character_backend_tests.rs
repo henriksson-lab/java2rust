@@ -28,7 +28,7 @@ fn receiver_env(nullable: bool) -> (Expr, TypeEnv) {
     env.insert_local("ch", if nullable {
         JavaType::Nullable(Box::new(java_character()))
     } else { java_character() });
-    (Expr::Var("ch".into()), env)
+    (Expr::Var("ch".into(), Default::default()), env)
 }
 
 #[test]

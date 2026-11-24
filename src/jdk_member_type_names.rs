@@ -446,7 +446,7 @@ mod audited_empty_member_type_binding_contracts {
         let Stmt::Return(Some(Expr::Call { receiver: Some(receiver), name, .. })) =
             &text.body.as_ref().unwrap().statements[0]
         else { panic!("original static qualifier call") };
-        assert_eq!(receiver.as_ref(), &Expr::Var("String".into()));
+        assert_eq!(receiver.as_ref(), &Expr::Var("String".into(), Default::default()));
         assert_eq!(name, "format");
     }
 
@@ -621,7 +621,7 @@ mod audited_io_member_type_binding_contracts {
         let Expr::ArrayCreation { element_type, initializer: Some(values), .. } = returned(&program, "make")
         else { panic!("source String array") };
         assert_eq!(element_type, &JavaType::String);
-        assert_eq!(values, &vec![Expr::Var("value".into())]);
+        assert_eq!(values, &vec![Expr::Var("value".into(), Default::default())]);
     }
 
     #[test]

@@ -21,7 +21,7 @@ fn refined_nullable_string_borrows_the_original_option_once() {
     for ownership in [OwnershipShape::Owned, OwnershipShape::SharedBorrow, OwnershipShape::MutableBorrow] {
         let mut env = ShapeEnv::new();
         env.insert_local_shape("header", string_shape(true, ownership));
-        let expr = Expr::Var("header".into());
+        let expr = Expr::Var("header".into(), Default::default());
         let target = string_shape(true, OwnershipShape::SharedBorrow);
         let slot = Slot::Argument(target.clone());
         let mut refinements = ExprRefinements::default();
@@ -42,7 +42,7 @@ fn refined_nullable_string_borrows_the_original_option_once() {
 fn refined_required_header_loan_keeps_null_policy_at_one_carrier_projection() {
     let base = context();
     let mut env = ShapeEnv::new(); env.insert_local_shape("header", string_shape(true, OwnershipShape::Owned));
-    let expr = Expr::Var("header".into());
+    let expr = Expr::Var("header".into(), Default::default());
     let target = string_shape(false, OwnershipShape::SharedBorrow);
     let mut refinements = ExprRefinements::default(); refinements.non_null_locals.insert("header".into());
     for mode in [ResultPropagationMode::Propagate, ResultPropagationMode::UncaughtPanic] {
@@ -61,7 +61,7 @@ fn refined_required_header_loan_keeps_null_policy_at_one_carrier_projection() {
 fn borrowed_carrier_permission_and_mutability_do_not_expand() {
     let ctx = context();
     let mut env = ShapeEnv::new(); env.insert_local_shape("header", string_shape(true, OwnershipShape::SharedBorrow));
-    let expr = Expr::Var("header".into());
+    let expr = Expr::Var("header".into(), Default::default());
     let mut refinements = ExprRefinements::default(); refinements.non_null_locals.insert("header".into());
     let mutable = string_shape(true, OwnershipShape::MutableBorrow);
     assert!(lower_generic_carrier_borrow(&expr, &env, &Slot::Argument(mutable), ctx, &refinements).is_none(), "a shared loan never becomes mutable");

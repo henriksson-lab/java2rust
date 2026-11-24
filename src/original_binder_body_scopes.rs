@@ -1186,7 +1186,7 @@ impl Capture<'_, '_> {
                 LambdaBody::Expr(e) => self.expression(e, u, o, env)?,
                 LambdaBody::Block(b) => self.block(b, u, o, env)?,
             },
-            Expr::FieldAccess(e, _)
+            Expr::FieldAccess(e, _, _)
             | Expr::Unary { expr: e, .. }
             | Expr::Cast { expr: e, .. }
             | Expr::InstanceOf { expr: e, .. } => self.expression(e, u, o, env)?,

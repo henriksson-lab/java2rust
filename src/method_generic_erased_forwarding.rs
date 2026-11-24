@@ -77,8 +77,8 @@ impl Check<'_>{
     }
     fn expr(&mut self,expr:&Expr)->bool {
         match expr {
-            Expr::Literal(_)|Expr::This|Expr::Super|Expr::Var(_)=>true,
-            Expr::FieldAccess(e,_)|Expr::Unary{expr:e,..}=>self.expr(e),
+            Expr::Literal(_)|Expr::This|Expr::Super|Expr::Var(_, _)=>true,
+            Expr::FieldAccess(e,_, _)|Expr::Unary{expr:e,..}=>self.expr(e),
             Expr::ArrayAccess(a,b)|Expr::Binary{left:a,right:b,..}=>self.expr(a)&&self.expr(b),
             Expr::ArrayCreation{element_type,dimensions,initializer}=>!contains(element_type,self.binder)
                 &&dimensions.iter().all(|e|self.expr(e))&&initializer.as_ref().is_none_or(|xs|xs.iter().all(|e|self.expr(e))),

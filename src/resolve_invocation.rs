@@ -1199,7 +1199,7 @@ fn native_static_poly_proof(
     let mut local = env.clone();
     let argument_name = "__java_native_poly_argument";
     local.insert_local(argument_name, inputs[0].clone());
-    let argument = Expr::Var(argument_name.into());
+    let argument = Expr::Var(argument_name.into(), Default::default());
     let lexical = crate::parser::parse_expr(owner);
     let index = facts.external_lookup_index();
     let planned = crate::call_plan::plan_call_target_with_external_index_and_args(

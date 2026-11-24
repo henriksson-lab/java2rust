@@ -555,10 +555,10 @@ pub struct ResolvedConstructor {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Literal(Literal),
-    Var(String),
+    Var(String, crate::original_java_authority::ValueExprOrigin),
     This,
     Super,
-    FieldAccess(Box<Expr>, String),
+    FieldAccess(Box<Expr>, String, crate::original_java_authority::ValueExprOrigin),
     ArrayAccess(Box<Expr>, Box<Expr>),
     ArrayCreation {
         element_type: JavaType,
@@ -639,6 +639,17 @@ pub enum Expr {
         span: Span,
     },
     Raw(String),
+}
+
+impl Expr {
+    /// Parser provenance only; lookup in the owned original environment is
+    /// still required before a name or member can authorize a field operation.
+    pub(crate) fn value_origin(&self) -> Option<&crate::original_java_authority::ValueExprOrigin> {
+        match self {
+            Expr::Var(_, origin) | Expr::FieldAccess(_, _, origin) => Some(origin),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -747,7 +758,7 @@ fn stmt_mentions_this_or_super(stmt: &Stmt) -> bool {
 fn expr_mentions_this_or_super(expr: &Expr) -> bool {
     match expr {
         Expr::This | Expr::Super => true,
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -828,7 +839,7 @@ fn expr_mentions_this_or_super(expr: &Expr) -> bool {
             LambdaBody::Block(block) => block_mentions_this_or_super(block),
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::MethodReference { .. }
         | Expr::ClassLiteral(_)
         | Expr::Raw(_)

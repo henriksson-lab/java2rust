@@ -209,7 +209,7 @@ fn assignment_compared_to_null<'a>(
     else {
         return None;
     };
-    let Expr::Var(local_name) = left.as_ref() else {
+    let Expr::Var(local_name, _) = left.as_ref() else {
         return None;
     };
     Some((local_name.as_str(), right.as_ref(), null_test))

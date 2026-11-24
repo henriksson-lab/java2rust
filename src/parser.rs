@@ -36,7 +36,7 @@ mod expression_type_site_shape_contracts {
             JavaType::Named { name: "java.io.Serializable".into(), args: vec![] },
             JavaType::Named { name: "Cloneable".into(), args: vec![] },
         ]);
-        assert_eq!(*expr, Expr::Var("value".into()));
+        assert_eq!(*expr, Expr::Var("value".into(), Default::default()));
 
         let single = returned("class Probe { Object run(Object value) { return (java.util.List<? extends String[]>[]) value; } }");
         let Expr::Cast { ty, .. } = single else { panic!("single array cast") };
@@ -75,7 +75,7 @@ mod expression_type_site_shape_contracts {
         assert_eq!(cases.len(), 2);
         assert_eq!(cases[0].labels.len(), 2);
         assert!(matches!(&cases[0].value, Expr::Cast { ty: JavaType::String, expr }
-            if matches!(expr.as_ref(), Expr::Var(name) if name == "value")));
+            if matches!(expr.as_ref(), Expr::Var(name, _) if name == "value")));
         assert!(matches!(cases[1].value, Expr::Literal(Literal::Null)));
     }
 }
@@ -87,7 +87,43 @@ pub struct ParsedProgram {
     pub original_syntax: crate::original_java_authority::OriginalSyntaxIndex,
 }
 
+thread_local! {
+    static CAPTURE_JVM_VALUE_ORIGINS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+struct ValueOriginMode(bool);
+impl ValueOriginMode {
+    fn enter(enabled: bool) -> Self {
+        Self(CAPTURE_JVM_VALUE_ORIGINS.with(|mode| mode.replace(enabled)))
+    }
+}
+impl Drop for ValueOriginMode {
+    fn drop(&mut self) { CAPTURE_JVM_VALUE_ORIGINS.with(|mode| mode.set(self.0)); }
+}
+fn parsed_value_origin(span: Span, field: bool) -> crate::original_java_authority::ValueExprOrigin {
+    if CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get) {
+        if field { crate::original_java_authority::ValueExprOrigin::parsed_field(span) }
+        else { crate::original_java_authority::ValueExprOrigin::parsed_name(span) }
+    } else { Default::default() }
+}
+/// Native parsing retains value-based name/member equality. Field-use identity
+/// is enabled explicitly by the JVM compiler and its independent source replay.
 pub fn parse_java_source(source: &str) -> ParsedProgram {
+    parse_java_source_in_mode(source, false)
+}
+pub(crate) fn parse_java_source_for_jvm(source: &str) -> ParsedProgram {
+    parse_java_source_in_mode(source, true)
+}
+/// Return a genuine raw parser image only when its complete Program equals
+/// the supplied raw input. No optional origin is stripped to obtain a match.
+/// If the two images are indistinguishable, prefer the legacy Native policy.
+pub(crate) fn parse_exact_original(source: &str, current: &Program) -> Option<ParsedProgram> {
+    let native = parse_java_source(source);
+    if !native.diagnostics.has_errors() && native.program == *current { return Some(native); }
+    let jvm = parse_java_source_for_jvm(source);
+    (!jvm.diagnostics.has_errors() && jvm.program == *current).then_some(jvm)
+}
+fn parse_java_source_in_mode(source: &str, value_origins: bool) -> ParsedProgram {
+    let _mode = ValueOriginMode::enter(value_origins);
     let mut diagnostics = DiagnosticBag::new();
     let normalized = match crate::java_literal::normalize_unicode_escape_spelling(source) {
         Ok(normalized) => normalized,
@@ -109,7 +145,8 @@ pub fn parse_java_source(source: &str) -> ParsedProgram {
     };
     normalized.restore_tree_ranges(&mut tree);
     let root = tree.root_node();
-    let original_syntax = crate::original_java_authority::OriginalSyntaxIndex::capture(root, source);
+    let mut original_syntax = crate::original_java_authority::OriginalSyntaxIndex::capture(root, source);
+    original_syntax.set_value_origin_capture(value_origins);
     collect_syntax_diagnostics(root, &mut diagnostics);
 
     let imports = parse_imports(root, source);
@@ -327,7 +364,7 @@ fn qualify_java_sql_member(member: &mut Member, imported: &JavaSqlImports) {
                 qualify_java_sql_expr(initializer, imported);
             }
         }
-        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             let imported = imported.without_names(method.type_params.iter().map(String::as_str));
             let imported = &imported;
             for bound in &mut method.type_param_bounds {
@@ -493,12 +530,12 @@ fn qualify_java_sql_stmt(stmt: &mut Stmt, imported: &JavaSqlImports) {
 fn qualify_java_sql_expr(expr: &mut Expr, imported: &JavaSqlImports) {
     match expr {
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -1011,7 +1048,7 @@ fn record_component_members(component: &Param, node: tree_sitter::Node) -> Vec<M
         body: Some(Block {
             statements: vec![Stmt::Return(Some(Expr::FieldAccess(
                 Box::new(Expr::This),
-                component.name.clone(),
+                component.name.clone(), Default::default(),
             )))],
         }),
         span: span(node),
@@ -1058,8 +1095,8 @@ fn record_component_assignment_stmts(components: &[Param]) -> Vec<Stmt> {
     components
         .iter()
         .map(|component| Stmt::Assign {
-            target: Expr::FieldAccess(Box::new(Expr::This), component.name.clone()),
-            value: Expr::Var(component.name.clone()),
+            target: Expr::FieldAccess(Box::new(Expr::This), component.name.clone(), Default::default()),
+            value: Expr::Var(component.name.clone(), Default::default()),
         })
         .collect()
 }
@@ -2295,7 +2332,7 @@ fn parse_expr_node(node: tree_sitter::Node, source: &str) -> Expr {
         "parenthesized_expression" => first_named_non_comment_child(node)
             .map(|child| parse_expr_node(child, source))
             .unwrap_or_else(|| unsupported_expr_node(node, "empty parenthesized expression")),
-        "identifier" => Expr::Var(expression_identifier_name(text(node, source))),
+        "identifier" => Expr::Var(expression_identifier_name(text(node, source)), parsed_value_origin(span(node), false)),
         "this" => Expr::This,
         "super" => Expr::Super,
         "decimal_integer_literal"
@@ -2319,16 +2356,16 @@ fn parse_expr_node(node: tree_sitter::Node, source: &str) -> Expr {
                         .next()
                         .is_some_and(|ch| ch.is_ascii_uppercase())
                     {
-                        return Expr::Var(ident.to_string());
+                        return Expr::Var(ident.to_string(), parsed_value_origin(span(n), false));
                     }
                 }
                 parse_expr_node(n, source)
             });
             let field = field_text(node, "field", source).unwrap_or_else(|| "unknown".to_string());
             if let Some(object) = object {
-                Expr::FieldAccess(Box::new(object), field)
+                Expr::FieldAccess(Box::new(object), field, parsed_value_origin(span(node), true))
             } else {
-                Expr::Var(expression_identifier_name(&field))
+                Expr::Var(expression_identifier_name(&field), Default::default())
             }
         }
         "array_access" => {
@@ -2543,7 +2580,7 @@ fn interface_super_method_owner_expr(node: tree_sitter::Node, source: &str) -> O
     }
     Some(Expr::FieldAccess(
         Box::new(parse_static_owner_expr_text(owner)),
-        "super".to_string(),
+        "super".to_string(), Default::default(),
     ))
 }
 
@@ -2563,11 +2600,11 @@ fn parse_static_owner_expr_text(owner: &str) -> Expr {
                 to_snake_case_unescaped(segment)
             };
             Some(match expr {
-                Some(expr) => Expr::FieldAccess(Box::new(expr), segment),
-                None => Expr::Var(segment),
+                Some(expr) => Expr::FieldAccess(Box::new(expr), segment, Default::default()),
+                None => Expr::Var(segment, Default::default()),
             })
         })
-        .unwrap_or_else(|| Expr::Var(to_snake_case_unescaped(owner)))
+        .unwrap_or_else(|| Expr::Var(to_snake_case_unescaped(owner), Default::default()))
 }
 
 fn unsupported_expr_node(node: tree_sitter::Node, reason: &str) -> Expr {
@@ -4442,21 +4479,21 @@ mod update_expression_tests {
     #[test]
     fn update_expression_postfix_cast_updates_original_place_before_conversion() {
         for (name,primitive) in [("int",PrimitiveType::Int),("double",PrimitiveType::Double),("byte",PrimitiveType::Byte)] {
-            assert_eq!(parse_expr(&format!("({name}) value++")),cast(primitive,update(UnaryOp::PostInc,Expr::Var("value".into()))));
-            assert_eq!(parse_expr(&format!("({name}) value--")),cast(primitive,update(UnaryOp::PostDec,Expr::Var("value".into()))));
+            assert_eq!(parse_expr(&format!("({name}) value++")),cast(primitive,update(UnaryOp::PostInc,Expr::Var("value".into(), Default::default()))));
+            assert_eq!(parse_expr(&format!("({name}) value--")),cast(primitive,update(UnaryOp::PostDec,Expr::Var("value".into(), Default::default()))));
         }
     }
     #[test]
     fn update_expression_direct_cast_chain_and_prefix_keep_order() {
-        assert_eq!(parse_expr("(int) (long) value++"),cast(PrimitiveType::Int,cast(PrimitiveType::Long,update(UnaryOp::PostInc,Expr::Var("value".into())))));
-        assert_eq!(parse_expr("(int) ++value"),cast(PrimitiveType::Int,update(UnaryOp::PreInc,Expr::Var("value".into()))));
-        assert_eq!(parse_expr("(double) --value"),cast(PrimitiveType::Double,update(UnaryOp::PreDec,Expr::Var("value".into()))));
+        assert_eq!(parse_expr("(int) (long) value++"),cast(PrimitiveType::Int,cast(PrimitiveType::Long,update(UnaryOp::PostInc,Expr::Var("value".into(), Default::default())))));
+        assert_eq!(parse_expr("(int) ++value"),cast(PrimitiveType::Int,update(UnaryOp::PreInc,Expr::Var("value".into(), Default::default()))));
+        assert_eq!(parse_expr("(double) --value"),cast(PrimitiveType::Double,update(UnaryOp::PreDec,Expr::Var("value".into(), Default::default()))));
     }
     #[test]
     fn update_expression_parenthesized_cast_is_not_repaired_into_valid_lvalue() {
-        assert_eq!(parse_expr("((int) value)++"),update(UnaryOp::PostInc,cast(PrimitiveType::Int,Expr::Var("value".into()))));
-        assert_eq!(parse_expr("(int) ((long) value)++"),cast(PrimitiveType::Int,update(UnaryOp::PostInc,cast(PrimitiveType::Long,Expr::Var("value".into())))));
-        assert_eq!(parse_expr("(int) (value++)"),cast(PrimitiveType::Int,update(UnaryOp::PostInc,Expr::Var("value".into()))));
+        assert_eq!(parse_expr("((int) value)++"),update(UnaryOp::PostInc,cast(PrimitiveType::Int,Expr::Var("value".into(), Default::default()))));
+        assert_eq!(parse_expr("(int) ((long) value)++"),cast(PrimitiveType::Int,update(UnaryOp::PostInc,cast(PrimitiveType::Long,Expr::Var("value".into(), Default::default())))));
+        assert_eq!(parse_expr("(int) (value++)"),cast(PrimitiveType::Int,update(UnaryOp::PostInc,Expr::Var("value".into(), Default::default()))));
     }
     #[test]
     fn update_expression_nested_index_operator_does_not_choose_outer_operator() {
@@ -4467,7 +4504,7 @@ mod update_expression_tests {
             ("values[index++]--",UnaryOp::PostDec,UnaryOp::PostInc),
             ("--values[index++]",UnaryOp::PreDec,UnaryOp::PostInc),
         ] {
-            assert_eq!(parse_expr(source),update(outer,Expr::ArrayAccess(Box::new(Expr::Var("values".into())),Box::new(update(inner,Expr::Var("index".into()))))),"{source}");
+            assert_eq!(parse_expr(source),update(outer,Expr::ArrayAccess(Box::new(Expr::Var("values".into(), Default::default())),Box::new(update(inner,Expr::Var("index".into(), Default::default()))))),"{source}");
         }
     }
     #[test]
@@ -4484,9 +4521,9 @@ mod update_expression_tests {
     }
     #[test]
     fn update_expression_comments_are_not_operand_or_operator_tokens() {
-        assert_eq!(parse_expr("value /* -- */ ++"),update(UnaryOp::PostInc,Expr::Var("value".into())));
-        assert_eq!(parse_expr("++ /* -- */ value"),update(UnaryOp::PreInc,Expr::Var("value".into())));
-        assert_eq!(parse_expr("(int) value /* -- */ ++"),cast(PrimitiveType::Int,update(UnaryOp::PostInc,Expr::Var("value".into()))));
+        assert_eq!(parse_expr("value /* -- */ ++"),update(UnaryOp::PostInc,Expr::Var("value".into(), Default::default())));
+        assert_eq!(parse_expr("++ /* -- */ value"),update(UnaryOp::PreInc,Expr::Var("value".into(), Default::default())));
+        assert_eq!(parse_expr("(int) value /* -- */ ++"),cast(PrimitiveType::Int,update(UnaryOp::PostInc,Expr::Var("value".into(), Default::default()))));
     }
 }
 
@@ -4634,5 +4671,152 @@ mod compound_parser_public_pipeline_contracts {
         // CallSiteUse intentionally has no original source span: distinct
         // original occurrences above are proved by parser-owned New origins,
         // not a fabricated call-span receipt or text/ordinal-based authority.
+    }
+}
+
+#[cfg(test)]
+mod value_origin_policy_contracts {
+    use super::*;
+
+    const SELF_REMOVE: &str =
+        "class P { void run(java.util.List values) { values.removeAll(values); } }";
+    fn self_remove(parsed: &ParsedProgram) -> (&Expr, &Expr) {
+        let method = parsed.program.types[0]
+            .members
+            .iter()
+            .find_map(|member| match member {
+                Member::Method(method) if method.name == "run" => Some(method),
+                _ => None,
+            })
+            .unwrap();
+        let Stmt::Expr(Expr::Call {
+            receiver: Some(receiver),
+            args,
+            ..
+        }) = &method.body.as_ref().unwrap().statements[0]
+        else {
+            panic!("actual self removeAll call")
+        };
+        (receiver, &args[0])
+    }
+
+    #[test]
+    fn native_self_remove_all_keeps_original_same_expression_equality() {
+        let parsed = parse_java_source(SELF_REMOVE);
+        assert!(!parsed.diagnostics.has_errors());
+        let (receiver, argument) = self_remove(&parsed);
+        // Both Native self-removeAll consumer paths use this exact equality
+        // to retain one carrier/clear the original collection.
+        assert_eq!(receiver, argument);
+        assert_eq!(receiver.value_origin().unwrap(), &Default::default());
+        assert!(!parsed.original_syntax.captures_value_origins());
+        assert!(!parsed.original_syntax.field_sites().is_empty());
+    }
+
+    #[test]
+    fn jvm_mentions_retain_distinct_sites_and_foreign_rebind_revokes_origin() {
+        let parsed = parse_java_source_for_jvm(SELF_REMOVE);
+        let (receiver, argument) = self_remove(&parsed);
+        assert_ne!(receiver, argument);
+        let left = receiver.value_origin().unwrap();
+        let right = argument.value_origin().unwrap();
+        assert_ne!(
+            left.original_site().unwrap().source_span(),
+            right.original_site().unwrap().source_span()
+        );
+        assert!(parsed.original_syntax.captures_value_origins());
+        let foreign = parse_java_source_for_jvm(&SELF_REMOVE.replace("class P", "class Q"));
+        let mut transplanted = left.clone();
+        transplanted.attach(&foreign.original_syntax);
+        assert!(transplanted.original_site().is_none());
+    }
+
+    #[test]
+    fn nested_parser_modes_restore_after_return_and_unwind() {
+        assert!(!CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get));
+        {
+            let _mode = ValueOriginMode::enter(true);
+            assert!(
+                !parse_java_source(SELF_REMOVE)
+                    .original_syntax
+                    .captures_value_origins()
+            );
+            assert!(CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get));
+            let failure = std::panic::catch_unwind(|| {
+                let _nested = ValueOriginMode::enter(false);
+                panic!("deliberate parser policy unwind");
+            });
+            assert!(failure.is_err());
+            assert!(CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get));
+        }
+        assert!(!CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get));
+        assert!(
+            !parse_java_source(SELF_REMOVE)
+                .original_syntax
+                .captures_value_origins()
+        );
+    }
+
+    #[test]
+    fn raw_body_type_census_uses_originating_index_policy() {
+        let source = "class P { Object value; { String copy = (String) value; value = copy; } Object run() { return this.value; } }";
+        for parsed in [parse_java_source(source), parse_java_source_for_jvm(source)] {
+            assert!(!parsed.diagnostics.has_errors());
+            let owner = &parsed.program.types[0];
+            let initializer = owner
+                .members
+                .iter()
+                .find_map(|member| match member {
+                    Member::InstanceInitializer(initializer) => Some(initializer),
+                    _ => None,
+                })
+                .unwrap();
+            let span = initializer.span();
+            let syntax =
+                original_initializer_syntax(&parsed.original_syntax, (span.start(), span.end()))
+                    .unwrap();
+            assert_eq!(&syntax.body, initializer.body());
+            assert!(!syntax.expressions.is_empty());
+            let method = owner
+                .members
+                .iter()
+                .find_map(|member| match member {
+                    Member::Method(method) if method.name == "run" => Some(method),
+                    _ => None,
+                })
+                .unwrap();
+            let (_, syntax) = original_callable_body_syntax(
+                &parsed.original_syntax,
+                (method.span.start(), method.span.end()),
+                "method_declaration",
+            )
+            .unwrap();
+            assert_eq!(&syntax.body, method.body.as_ref().unwrap());
+        }
+    }
+
+    #[test]
+    fn exact_raw_policy_selection_does_not_launder_changed_body() {
+        for parsed in [
+            parse_java_source(SELF_REMOVE),
+            parse_java_source_for_jvm(SELF_REMOVE),
+        ] {
+            let matched = parse_exact_original(SELF_REMOVE, &parsed.program).unwrap();
+            assert_eq!(
+                matched.original_syntax.captures_value_origins(),
+                parsed.original_syntax.captures_value_origins()
+            );
+            let mut changed = parsed.program.clone();
+            let method = changed.types[0]
+                .members
+                .iter_mut()
+                .find_map(|member| match member {
+                    Member::Method(method) => Some(method),
+                    _ => None,
+                })
+                .unwrap();
+            method.body.as_mut().unwrap().statements.clear();
+            assert!(parse_exact_original(SELF_REMOVE, &changed).is_none());
+        }
     }
 }

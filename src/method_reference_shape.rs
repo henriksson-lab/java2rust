@@ -71,7 +71,7 @@ pub(crate) fn single_input_reference_has_nullable_receiver(
     let mut types = env.type_env().clone();
     let name = "__java_method_ref_receiver";
     types.insert_local(name.to_string(), receiver_ty);
-    let receiver = Expr::Var(name.to_string());
+    let receiver = Expr::Var(name.to_string(), Default::default());
     matches!(
         crate::call_plan::plan_call_target_with_facts_and_arity(
             Some(&receiver),
@@ -124,7 +124,7 @@ fn infer_method_reference_output_shape_from_call_plan(
         env,
     ) {
         lambda_env.insert_local("__java_method_ref_value".to_string(), receiver_ty);
-        let receiver = Expr::Var("__java_method_ref_value".to_string());
+        let receiver = Expr::Var("__java_method_ref_value".to_string(), Default::default());
         let target_plan = crate::call_plan::plan_call_target_with_facts_and_arity(
             Some(&receiver),
             method,
@@ -144,7 +144,7 @@ fn infer_method_reference_output_shape_from_call_plan(
             return Some(shape);
         }
     }
-    let owner = Expr::Var(target.to_string());
+    let owner = Expr::Var(target.to_string(), Default::default());
     let target_plan = crate::call_plan::plan_call_target_with_facts_and_arity(
         Some(&owner),
         method,

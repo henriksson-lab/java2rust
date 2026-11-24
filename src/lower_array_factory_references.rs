@@ -84,7 +84,7 @@ fn checked_store_body(
     // This is a local operation parameter, not a new stored Object allocation.
     erased.dispatch = DispatchShape::ErasedObject;
     let value = lower_expr_for_slot(
-        &Expr::Var(item_name.into()),
+        &Expr::Var(item_name.into(), Default::default()),
         env,
         Slot::Argument(erased),
         ctx,
@@ -468,7 +468,7 @@ pub(super) fn lower_stream_generator(
     let mut allocator_env = local.clone();
     allocator_env.insert_local_shape(array_name.clone(), array_shape.clone());
     let length = lower_expr(
-        &Expr::FieldAccess(Box::new(Expr::Var(array_name.clone())), "length".into()),
+        &Expr::FieldAccess(Box::new(Expr::Var(array_name.clone(), Default::default())), "length".into(), Default::default()),
         &allocator_env,
         propagate,
     );

@@ -11,6 +11,9 @@ use crate::{
         VerifiedOriginalEnvironment,
     },
 };
+#[path = "jvm_field_plan.rs"]
+mod field_ops;
+pub(crate) use field_ops::FieldPlan;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -89,7 +92,8 @@ pub(crate) struct FieldKey {
     descriptor: String,
     is_static: bool,
     is_final: bool,
-    original: OriginalDeclarationId,
+    is_volatile: bool,
+    original: Option<OriginalDeclarationId>,
     constant: Option<ConstantValue>,
 }
 impl FieldKey {
@@ -102,9 +106,10 @@ impl FieldKey {
     pub(crate) fn descriptor(&self) -> &str {
         &self.descriptor
     }
-    pub(crate) fn original(&self) -> &OriginalDeclarationId {
-        &self.original
+    pub(crate) fn original(&self) -> Option<&OriginalDeclarationId> {
+        self.original.as_ref()
     }
+    pub(crate) fn is_volatile(&self) -> bool { self.is_volatile }
     pub(crate) fn is_static(&self) -> bool {
         self.is_static
     }
@@ -163,6 +168,7 @@ impl MemberKey {
 #[derive(Debug, Clone)]
 struct SourceClass {
     original_owner: TypeDecl,
+    original_owner_with_value_origins: TypeDecl,
     key: ClassKey,
     header: ClassHeader,
     fields: Vec<(FieldDecl, FieldKey)>,
@@ -178,8 +184,17 @@ impl MetadataCensus {
     ) -> Result<Self, Frontier> {
         closure.plan().validate_unchanged()?;
         let mut classes = vec![];
+        fn originated_owner<'a>(types: &'a [TypeDecl], original: &OriginalDeclarationId, out: &mut Vec<&'a TypeDecl>) {
+            for owner in types {
+                if owner_id(owner).is_ok_and(|id| id == original) { out.push(owner); }
+                for member in &owner.members { if let Member::Type(child) = member {
+                    originated_owner(std::slice::from_ref(child), original, out);
+                }}
+            }
+        }
         fn visit(
             types: &[TypeDecl],
+            value_origin_types: &[TypeDecl],
             closure: &ExpectedDefinitionClosure,
             classes: &mut Vec<SourceClass>,
         ) -> Result<(), Frontier> {
@@ -229,10 +244,11 @@ impl MetadataCensus {
                         let actual = header.field(id.original_name())?;
                         if actual.is_static() != field.modifiers.contains(&Modifier::Static)
                             || actual.is_final() != field.modifiers.contains(&Modifier::Final)
+                            || (actual.flags() & 0x0040 != 0) != field.modifiers.contains(&Modifier::Volatile)
                         {
                             return Err(Frontier::new(
                                 "jvm_field_flags",
-                                "source/header static-final disagreement",
+                                "source/header static-final-volatile disagreement",
                             ));
                         }
                         fields.push((
@@ -243,7 +259,8 @@ impl MetadataCensus {
                                 descriptor: actual.descriptor().into(),
                                 is_static: actual.is_static(),
                                 is_final: actual.is_final(),
-                                original: id.clone(),
+                                is_volatile: actual.flags() & 0x0040 != 0,
+                                original: Some(id.clone()),
                                 constant: actual.constant().cloned(),
                             },
                         ));
@@ -258,15 +275,21 @@ impl MetadataCensus {
                         "duplicate source binary descriptor",
                     ));
                 }
+                let mut originated = Vec::new();
+                originated_owner(value_origin_types, original, &mut originated);
+                let [with_origins] = originated.as_slice() else {
+                    return Err(Frontier::new("jvm_original_parse", "raw parser policies disagree on original declaration census"));
+                };
                 classes.push(SourceClass {
                     original_owner: owner.clone(),
+                    original_owner_with_value_origins: (*with_origins).clone(),
                     key,
                     header,
                     fields,
                 });
                 for member in &owner.members {
                     if let Member::Type(child) = member {
-                        visit(std::slice::from_ref(child), closure, classes)?;
+                        visit(std::slice::from_ref(child), value_origin_types, closure, classes)?;
                     }
                 }
             }
@@ -280,7 +303,11 @@ impl MetadataCensus {
                     "expected unit no longer parses",
                 ));
             }
-            visit(&parsed.program.types, closure, &mut classes)?;
+            let with_origins = crate::parser::parse_java_source_for_jvm(unit.source());
+            if with_origins.diagnostics.has_errors() {
+                return Err(Frontier::new("jvm_original_parse", "expected JVM origin unit no longer parses"));
+            }
+            visit(&parsed.program.types, &with_origins.program.types, closure, &mut classes)?;
         }
         classes.sort_by_key(|class| class.key.sort_key());
         Ok(Self {
@@ -315,7 +342,7 @@ impl MetadataCensus {
             .ok_or_else(|| {
                 Frontier::new("jvm_field_origin", "current field has wrong lexical origin")
             })?;
-        let mut rows = class.fields.iter().filter(|(_, key)| &key.original == id);
+        let mut rows = class.fields.iter().filter(|(_, key)| key.original.as_ref() == Some(id));
         let (raw, key) = rows.next().ok_or_else(|| {
             Frontier::new(
                 "jvm_field_origin",
@@ -331,6 +358,7 @@ impl MetadataCensus {
         if crate::parser::expression_identifier_name(id.original_name()) != field.name
             || key.is_static != field.modifiers.contains(&Modifier::Static)
             || key.is_final != field.modifiers.contains(&Modifier::Final)
+            || key.is_volatile != field.modifiers.contains(&Modifier::Volatile)
         {
             return Err(Frontier::new(
                 "jvm_field_origin",
@@ -529,6 +557,7 @@ fn replay_primary_preparation(
     census: &MetadataCensus,
     environment: &VerifiedOriginalEnvironment,
     world: &WorldPlan,
+    prepared: &crate::original_string_type_binding::PreparedOriginalTypeReplay,
 ) -> Result<crate::original_string_type_binding::PreparedOriginalTypeReplay, Frontier> {
     use crate::original_java_authority::OriginalTypeUnitRole as Role;
     use crate::original_string_type_binding::{OriginalTypeContextBinding, PreparedNamespaceMerge};
@@ -550,11 +579,15 @@ fn replay_primary_preparation(
             "prepared body SOURCE order/content differs from upfront JVM world",
         ));
     }
-    let mut parsed = census
-        .original_units
-        .iter()
-        .map(|unit| crate::parser::parse_java_source(unit.source()))
-        .collect::<Vec<_>>();
+    let policies = prepared.raw_value_origin_policies();
+    if policies.len() != census.original_units.len()
+        || policies.iter().zip(&census.original_units).any(|((source, _), unit)| source != unit.source()) {
+        return Err(Frontier::new("jvm_body_preparation", "raw parser policy census differs from original SOURCE order/content"));
+    }
+    let mut parsed = census.original_units.iter().zip(policies).map(|(unit, (_, enabled))| {
+        if *enabled { crate::parser::parse_java_source_for_jvm(unit.source()) }
+        else { crate::parser::parse_java_source(unit.source()) }
+    }).collect::<Vec<_>>();
     if parsed.iter().any(|unit| unit.diagnostics.has_errors()) {
         return Err(Frontier::new(
             "jvm_body_preparation",
@@ -680,7 +713,7 @@ impl CurrentBodyProvenance {
         prepared: &crate::original_string_type_binding::PreparedOriginalTypeReplay,
         facts: &crate::facts::FactSet,
     ) -> Result<Self, Frontier> {
-        let replay = replay_primary_preparation(census, environment, world)?;
+        let replay = replay_primary_preparation(census, environment, world, prepared)?;
         if replay.namespace() != prepared.namespace() || replay.units() != prepared.units() {
             return Err(Frontier::new(
                 "jvm_body_preparation",
@@ -716,9 +749,10 @@ impl CurrentBodyProvenance {
         Ok(())
     }
 }
-fn validate_body_provenance(input: &BodyInput<'_>) -> Result<(), Frontier> {
+fn validate_body_provenance<'a>(input: &BodyInput<'a>) -> Result<Option<&'a TypeDecl>, Frontier> {
     if let Some(provenance) = input.provenance {
-        return provenance.validate(input);
+        provenance.validate(input)?;
+        return Ok(None);
     }
     // Without the canonical prepared certificate this tier admits exact raw
     // parser bodies only, including their already-normalized Java names.
@@ -726,13 +760,14 @@ fn validate_body_provenance(input: &BodyInput<'_>) -> Result<(), Frontier> {
         .census
         .source(owner_id(input.owner)?)
         .ok_or_else(|| Frontier::new("jvm_body_provenance", "original raw owner absent"))?;
-    if input.owner != &original.original_owner {
-        return Err(Frontier::new(
-            "jvm_body_provenance",
-            "changed/prepared body needs a canonical prepared-program certificate",
-        ));
+    if input.owner == &original.original_owner { return Ok(Some(&original.original_owner)); }
+    if input.owner == &original.original_owner_with_value_origins {
+        return Ok(Some(&original.original_owner_with_value_origins));
     }
-    Ok(())
+    Err(Frontier::new(
+        "jvm_body_provenance",
+        "changed/prepared body needs a canonical prepared-program certificate",
+    ))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -911,6 +946,10 @@ pub(crate) enum Operation {
     Null,
     StringLiteral(Vec<u16>),
     Field(FieldKey),
+    SelectedField(FieldPlan),
+    /// A subtree proved to be a TYPE/package qualifier of an exact selected
+    /// field. It has no standalone value interpretation or Native fallback.
+    NamespaceQualifier,
     ClassLiteral(ClassKey),
     Call(CallPlan),
     New(CallPlan),
@@ -936,6 +975,31 @@ struct ExpressionPlan<'a> {
     snapshot: Expr,
     route: Route,
 }
+fn namespace_field_role(role: crate::original_java_authority::FieldReceiverRole) -> bool {
+    matches!(role, crate::original_java_authority::FieldReceiverRole::Type | crate::original_java_authority::FieldReceiverRole::Package)
+}
+fn mark_namespace_subtree(entries: &mut [ExpressionPlan<'_>], receiver: &Expr) {
+    let mut nodes = Vec::new();
+    collect_expression(receiver, &mut nodes);
+    let pointers = nodes.iter().map(|node| *node as *const Expr as usize).collect::<BTreeSet<_>>();
+    for entry in entries {
+        if pointers.contains(&(entry.expression as *const Expr as usize)) {
+            entry.route = Route::Planned(Operation::NamespaceQualifier);
+        }
+    }
+}
+fn classify_field_namespaces(entries: &mut [ExpressionPlan<'_>]) {
+    // Only an actual selected FIELD receipt can establish a namespace root.
+    // A same-spelled Var, unknown field, or VALUE qualifier grants no waiver.
+    let roots = entries.iter().filter_map(|entry| {
+        let Route::Planned(Operation::SelectedField(field)) = &entry.route else { return None; };
+        if !namespace_field_role(field.receiver_role()) { return None; }
+        let Expr::FieldAccess(receiver, _, _) = entry.expression else { return None; };
+        Some(receiver.as_ref())
+    }).collect::<Vec<_>>();
+    for root in roots { mark_namespace_subtree(entries, root); }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum AlgorithmProvenance<'a> {
     Raw(&'a TypeDecl),
@@ -1003,16 +1067,10 @@ impl<'a> BodyPlan<'a> {
                 "context absent from exact original syntax",
             ));
         }
-        validate_body_provenance(&input)?;
+        let raw_original = validate_body_provenance(&input)?;
         let provenance = match input.provenance {
             Some(proof) => AlgorithmProvenance::Prepared(proof),
-            None => AlgorithmProvenance::Raw(
-                &input
-                    .census
-                    .source(original)
-                    .ok_or_else(|| Frontier::new("jvm_body_provenance", "raw source owner absent"))?
-                    .original_owner,
-            ),
+            None => AlgorithmProvenance::Raw(raw_original.ok_or_else(|| Frontier::new("jvm_body_provenance", "exact raw parser image absent"))?),
         };
         let (result, roots) = validate_fragment(input.owner, input.fragment, input.context)?;
         input
@@ -1122,7 +1180,7 @@ impl<'a> BodyPlan<'a> {
             }
         }
         for expr in &expressions {
-            if let Expr::Var(name) = expr {
+            if let Expr::Var(name, _) = expr {
                 identifiers.insert(name.clone());
             }
         }
@@ -1136,18 +1194,18 @@ impl<'a> BodyPlan<'a> {
         let receiver_name = fresh("__jvm_receiver");
         let context_name = fresh("__jvm_context");
         let mut planned = vec![];
-        let mut frontiers = vec![];
         for expression in expressions {
             let route = plan_expression(&input, expression, &fields);
-            if let Route::Unsupported(reason) = &route {
-                frontiers.push(reason.clone());
-            }
             planned.push(ExpressionPlan {
                 expression,
                 snapshot: expression.clone(),
                 route,
             });
         }
+        classify_field_namespaces(&mut planned);
+        let frontiers = planned.iter().filter_map(|entry| match &entry.route {
+            Route::Unsupported(reason) => Some(reason.clone()), _ => None,
+        }).collect();
         input.environment.validate_unchanged()?;
         Ok(Self {
             unit: input.unit.to_path_buf(),
@@ -1236,20 +1294,7 @@ impl<'a> BodyPlan<'a> {
             })
     }
     pub(crate) fn own_field(&self, name: &str) -> Result<Option<&FieldKey>, Frontier> {
-        let mut rows = self
-            .fields
-            .iter()
-            .filter(|(current, original, _)| current == name || original == name);
-        let Some((_, _, field)) = rows.next() else {
-            return Ok(None);
-        };
-        if rows.next().is_some() {
-            return Err(Frontier::new(
-                "jvm_ambiguous_field",
-                "multiple original fields match current spelling",
-            ));
-        }
-        Ok(Some(field))
+        own_field(&self.fields, name)
     }
 }
 
@@ -1291,6 +1336,32 @@ impl<'plan, 'body> CertifiedCurrentBody<'plan, 'body> {
             }
             _ => None,
         }
+    }
+    /// Exact current SOURCE declaration of a checked field place. This does not
+    /// grant a store, final write, reference conversion or platform field access.
+    pub(crate) fn source_field_target(&self, expression: &Expr) -> Option<&'body FieldDecl> {
+        if !self.matches_current() { return None; }
+        let operation = self.body.operation(expression);
+        let key = match &operation {
+            Route::Planned(Operation::Field(key)) => key,
+            Route::Planned(Operation::SelectedField(field)) => field.key(),
+            _ => return None,
+        };
+        let original = key.original()?;
+        fn collect<'p>(types: &'p [TypeDecl], id: &OriginalDeclarationId, fields: &mut Vec<&'p FieldDecl>) {
+            for owner in types {
+                for member in &owner.members {
+                    match member {
+                        Member::Field(field) if field.original_type_use.as_ref().is_some_and(|ty| ty.declaration() == id) => fields.push(field),
+                        Member::Type(child) => collect(std::slice::from_ref(child), id, fields),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let mut fields=Vec::new();
+        collect(&self.body.program.types,original,&mut fields);
+        (fields.len()==1).then(|| fields[0])
     }
     pub(crate) fn return_target(&self, expression: &Expr) -> Option<&'body JavaType> {
         if !self.matches_current() {
@@ -1420,7 +1491,7 @@ fn statement_roots<'a>(statements: &'a [Stmt], out: &mut Vec<&'a Expr>) {
 fn collect_expression<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
     out.push(expr);
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::Unary { expr: receiver, .. }
         | Expr::Cast { expr: receiver, .. }
         | Expr::InstanceOf { expr: receiver, .. } => collect_expression(receiver, out),
@@ -1761,7 +1832,11 @@ fn own_field<'a>(
             "multiple original fields match",
         ));
     }
-    Ok(row.map(|(_, _, key)| key))
+    let key = row.map(|(_, _, key)| key);
+    if key.is_some_and(|key| key.is_volatile()) {
+        return Err(Frontier::new("jvm_volatile_field", "JNI field access Java volatile ordering has not been established"));
+    }
+    Ok(key)
 }
 /// Component identities cannot be inferred from the selected method's module.
 /// These two bootstrap language identities are fixed; SOURCE identities come
@@ -2170,6 +2245,9 @@ fn plan_expression(
     fields: &[(String, String, FieldKey)],
 ) -> Route {
     let planned: Result<Option<Operation>, Frontier> = (|| {
+        if let Some(field) = field_ops::selected_field(input, expr)? {
+            return Ok(Some(Operation::SelectedField(field)));
+        }
         Ok(match expr {
             Expr::Literal(Literal::Null) => Some(Operation::Null),
             Expr::Literal(Literal::String(value)) => {
@@ -2182,9 +2260,9 @@ fn plan_expression(
             Expr::Binary {
                 op: BinaryOp::Add, ..
             } => closed_literal_string_add(expr).map(Operation::StringLiteral),
-            Expr::Var(_) => Some(Operation::Name),
+            Expr::Var(_, _) => Some(Operation::Name),
             Expr::This => Some(Operation::This),
-            Expr::FieldAccess(receiver, name) if matches!(receiver.as_ref(), Expr::This) => {
+            Expr::FieldAccess(receiver, name, _) if matches!(receiver.as_ref(), Expr::This) => {
                 Some(Operation::Field(
                     own_field(fields, name)?
                         .ok_or_else(|| {
@@ -2193,7 +2271,7 @@ fn plan_expression(
                         .clone(),
                 ))
             }
-            Expr::FieldAccess(_, name) if name == "length" => Some(Operation::ArrayLength),
+            Expr::FieldAccess(_, name, _) if name == "length" => Some(Operation::ArrayLength),
             Expr::FieldAccess(..) => {
                 return Err(Frontier::new(
                     "jvm_field_selection",
@@ -2505,7 +2583,21 @@ impl MetadataPlan {
                     Route::Planned(Operation::StringLiteral(_)) => {
                         member(codec_member(Codec::StringIntern))
                     }
+                    Route::Planned(Operation::SelectedField(selected)) => {
+                        let field = selected.key();
+                        if field.is_volatile() {
+                            return Err(Frontier::new("jvm_volatile_field", "volatile field cannot bind without a checked ordering contract"));
+                        }
+                        if field.constant.is_none() {
+                            fields.insert(field.sort_key(), field.clone());
+                        } else if matches!(field.constant, Some(ConstantValue::String(_))) {
+                            member(codec_member(Codec::StringIntern));
+                        }
+                    }
                     Route::Planned(Operation::Field(field)) => {
+                        if field.is_volatile() {
+                            return Err(Frontier::new("jvm_volatile_field", "volatile field cannot bind without a checked ordering contract"));
+                        }
                         if field.constant.is_none() {
                             fields.insert(field.sort_key(), field.clone());
                         } else if matches!(field.constant, Some(ConstantValue::String(_))) {
@@ -2513,7 +2605,10 @@ impl MetadataPlan {
                         }
                     }
                     Route::Planned(Operation::Name) => {
-                        if let Expr::Var(name) = entry.expression {
+                        if let Expr::Var(name, _) = entry.expression {
+                            // Parameters are lexical throughout this exact body;
+                            // a same-spelled own field is not read at these sites.
+                            if body.parameters().iter().any(|parameter| parameter.name == *name || parameter.source_name == *name) { continue; }
                             if let Some(field) = body.own_field(name)? {
                                 if field.constant.is_none() {
                                     fields.insert(field.sort_key(), field.clone());
@@ -2542,6 +2637,14 @@ impl MetadataPlan {
                         .and_then(|expanded| expanded.component.as_ref())
                     {
                         classes.insert(component.sort_key(), component.clone());
+                    }
+                }
+                if let Route::Planned(Operation::SelectedField(selected)) = &entry.route {
+                    // Constant instance reads still need their actual Class for
+                    // receiver/null checking; constants never bind/read a FieldID.
+                    if selected.key().constant().is_none() || !selected.key().is_static() {
+                        let class = selected.key().owner();
+                        classes.insert(class.sort_key(), class.clone());
                     }
                 }
                 if let Route::Planned(Operation::ClassLiteral(class)) = &entry.route {
@@ -2651,6 +2754,10 @@ impl<'a, 'body> BoundBodyPlan<'a, 'body> {
                 Route::Planned(Operation::New(call)) => {
                     metadata.constructor_index(call.member())?;
                 }
+                Route::Planned(Operation::SelectedField(selected)) => {
+                    if selected.key().constant().is_none() || !selected.key().is_static() { metadata.class_index(selected.key().owner())?; }
+                    if selected.key().constant.is_none() { metadata.field_index(selected.key())?; }
+                }
                 Route::Planned(Operation::Field(field)) if field.constant.is_none() => {
                     metadata.field_index(field)?;
                 }
@@ -2669,3 +2776,100 @@ impl<'a, 'body> BoundBodyPlan<'a, 'body> {
 #[cfg(test)]
 #[path = "jvm_operation_plan_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod selected_field_namespace_contracts {
+    use super::*;
+
+    #[test]
+    fn only_positive_type_or_package_receiver_roles_can_classify_namespaces() {
+        use crate::original_java_authority::FieldReceiverRole::*;
+        assert!(namespace_field_role(Type));
+        assert!(namespace_field_role(Package));
+        for role in [Value, Implicit, Super] {
+            assert!(!namespace_field_role(role));
+        }
+    }
+
+    #[test]
+    fn legacy_own_volatile_field_lookup_cannot_bypass_selected_field_gate() {
+        let fields = vec![(
+            "flag".into(),
+            "flag".into(),
+            FieldKey {
+                owner: ClassKey::platform("fixture.Owner", ""),
+                name: "flag".into(),
+                descriptor: "I".into(),
+                is_static: false,
+                is_final: false,
+                is_volatile: true,
+                original: None,
+                constant: None,
+            },
+        )];
+        assert_eq!(
+            own_field(&fields, "flag").unwrap_err().code(),
+            "jvm_volatile_field"
+        );
+        // The negative test grants no field from an absent spelling.
+        assert!(own_field(&fields, "other").unwrap().is_none());
+    }
+
+    #[test]
+    fn namespace_rewrite_is_limited_to_exact_receiver_subtree_pointers() {
+        let receiver = Expr::FieldAccess(
+            Box::new(Expr::Var("pkg".into(), Default::default())),
+            "Owner".into(),
+            Default::default(),
+        );
+        let field = Expr::FieldAccess(Box::new(receiver), "VALUE".into(), Default::default());
+        let identical_other = Expr::FieldAccess(
+            Box::new(Expr::Var("pkg".into(), Default::default())),
+            "Owner".into(),
+            Default::default(),
+        );
+        let Expr::FieldAccess(receiver, _, _) = &field else {
+            unreachable!()
+        };
+        let mut expressions = Vec::new();
+        collect_expression(&field, &mut expressions);
+        collect_expression(&identical_other, &mut expressions);
+        let mut entries = expressions
+            .into_iter()
+            .map(|expression| ExpressionPlan {
+                expression,
+                snapshot: expression.clone(),
+                route: Route::Unsupported(Frontier::new("fixture", "unproved value")),
+            })
+            .collect::<Vec<_>>();
+        mark_namespace_subtree(&mut entries, receiver);
+        for entry in &entries {
+            if std::ptr::eq(entry.expression, &field)
+                || std::ptr::eq(entry.expression, &identical_other)
+            {
+                assert!(matches!(entry.route, Route::Unsupported(_)));
+            }
+            assert_eq!(entry.expression, &entry.snapshot);
+        }
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| matches!(
+                    entry.route,
+                    Route::Planned(Operation::NamespaceQualifier)
+                ))
+                .count(),
+            2
+        );
+        // An identical-looking separate receiver remains an unproved value.
+        let Expr::FieldAccess(other_root, _, _) = &identical_other else {
+            unreachable!()
+        };
+        assert!(
+            entries
+                .iter()
+                .find(|entry| std::ptr::eq(entry.expression, other_root.as_ref()))
+                .is_some_and(|entry| matches!(entry.route, Route::Unsupported(_)))
+        );
+    }
+}

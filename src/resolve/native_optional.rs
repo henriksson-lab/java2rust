@@ -599,7 +599,7 @@ impl Walker<'_> {
     }
     fn expr(&self, expr: &mut Expr) {
         match expr {
-            Expr::FieldAccess(expr, _) | Expr::Unary { expr, .. } => self.expr(expr),
+            Expr::FieldAccess(expr, _, _) | Expr::Unary { expr, .. } => self.expr(expr),
             Expr::Binary {
                 op: op @ (BinaryOp::And | BinaryOp::Or),
                 left,
@@ -670,7 +670,7 @@ impl Walker<'_> {
                     self.ty(ty);
                 }
                 if let Some(expr) = receiver {
-                    if let Expr::Var(name) = expr.as_mut() {
+                    if let Expr::Var(name, _) = expr.as_mut() {
                         if !self.values.contains(name) {
                             if let Some(owner) = self.selected(name) {
                                 *name = owner;
@@ -732,8 +732,8 @@ impl Walker<'_> {
                 if !self.values.contains(target) {
                     if let Some(owner) = self.selected(target) {
                         if let Some(expr) = receiver {
-                            if matches!(expr.as_ref(), Expr::Var(name) if name == target) {
-                                **expr = Expr::Var(owner.clone());
+                            if matches!(expr.as_ref(), Expr::Var(name, _) if name == target) {
+                                **expr = Expr::Var(owner.clone(), expr.value_origin().cloned().unwrap_or_default());
                             }
                         }
                         *target = owner;
@@ -745,7 +745,7 @@ impl Walker<'_> {
             }
             Expr::ClassLiteral(ty) => self.ty(ty),
             Expr::Literal(_)
-            | Expr::Var(_)
+            | Expr::Var(_, _)
             | Expr::This
             | Expr::Super
             | Expr::Raw(_)
@@ -926,7 +926,7 @@ mod tests {
         else {
             panic!("value call");
         };
-        assert_eq!(receiver.as_ref(), &Expr::Var("Optional".into()));
+        assert_eq!(receiver.as_ref(), &Expr::Var("Optional".into(), Default::default()));
     }
 }
 
@@ -967,7 +967,7 @@ mod canonical_symbol_tests {
         else {
             panic!("selected native factory");
         };
-        assert_eq!(receiver.as_ref(), &Expr::Var("java.util.Optional".into()));
+        assert_eq!(receiver.as_ref(), &Expr::Var("java.util.Optional".into(), Default::default()));
         assert_eq!(call.declaring_type, "java.util.Optional");
         // The foreign original unit did not import Optional. Canonical-only
         // resolution must not borrow the Native compilation unit's imports.
@@ -1028,7 +1028,7 @@ mod value_shadow_tests {
             let owner = program.types.iter().find(|t| t.name == "Host").unwrap();
             assert_eq!(
                 returned_receiver(method(owner, "run")),
-                &Expr::Var("Optional".into())
+                &Expr::Var("Optional".into(), Default::default())
             );
             let Member::Field(field) = &owner.members[0] else {
                 panic!("type");
@@ -1058,7 +1058,7 @@ mod value_shadow_tests {
         let owner = program.types.iter().find(|ty| ty.name == "Host").unwrap();
         assert_eq!(
             returned_receiver(method(owner, "inherited")),
-            &Expr::Var("Optional".into())
+            &Expr::Var("Optional".into(), Default::default())
         );
         let Stmt::Return(Some(Expr::New {
             body: Some(members),
@@ -1070,7 +1070,7 @@ mod value_shadow_tests {
         let Member::Method(run) = &members[0] else {
             panic!("run");
         };
-        assert_eq!(returned_receiver(run), &Expr::Var("Optional".into()));
+        assert_eq!(returned_receiver(run), &Expr::Var("Optional".into(), Default::default()));
         let pattern_owner = program
             .types
             .iter()
@@ -1091,7 +1091,7 @@ mod value_shadow_tests {
         else {
             panic!("pattern receiver");
         };
-        assert_eq!(receiver.as_ref(), &Expr::Var("Optional".into()));
+        assert_eq!(receiver.as_ref(), &Expr::Var("Optional".into(), Default::default()));
     }
 }
 
@@ -1136,7 +1136,7 @@ mod lexical_import_order_tests {
         else {
             panic!("inherited call");
         };
-        assert_eq!(receiver.as_ref(), &Expr::Var("Optional".into()));
+        assert_eq!(receiver.as_ref(), &Expr::Var("Optional".into(), Default::default()));
         let method = host
             .members
             .iter()
@@ -1162,6 +1162,6 @@ mod lexical_import_order_tests {
         else {
             panic!("anonymous call");
         };
-        assert_eq!(receiver.as_ref(), &Expr::Var("Optional".into()));
+        assert_eq!(receiver.as_ref(), &Expr::Var("Optional".into(), Default::default()));
     }
 }

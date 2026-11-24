@@ -2321,7 +2321,7 @@ fn static_owner_result_type_candidates(
         owners.push(owner);
     }
 
-    if let Some(Expr::Var(receiver_name)) = receiver {
+    if let Some(Expr::Var(receiver_name, _)) = receiver {
         if let Some(alias) = types.static_type_alias(receiver_name) {
             owners.push(alias.to_string());
             owners.push(crate::stdlib::canonical_external_receiver_type_key(alias));
@@ -3245,7 +3245,7 @@ pub(crate) fn plan_external_call_exception_propagation(
 
 fn receiver_source_type_name<'a>(receiver: &'a Expr, types: &'a TypeEnv) -> Option<&'a str> {
     match receiver {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             if let Some(local_type) = types.local_type(name) {
                 return java_type_name(local_type);
             }
@@ -3258,9 +3258,9 @@ fn receiver_source_type_name<'a>(receiver: &'a Expr, types: &'a TypeEnv) -> Opti
         // foreign/static receiver can share the same leaf name while having a
         // different semantic type (including nullable enum publication slots).
         // Its owner-aware inferred type is the caller's authority instead.
-        Expr::FieldAccess(owner, field)
+        Expr::FieldAccess(owner, field, _)
             if matches!(owner.as_ref(), Expr::This)
-                || matches!(owner.as_ref(), Expr::Var(name) if matches!(name.as_str(), "this" | "self" | "__java_self")) =>
+                || matches!(owner.as_ref(), Expr::Var(name, _) if matches!(name.as_str(), "this" | "self" | "__java_self")) =>
         {
             java_type_name(types.field_type(field)?)
         }
@@ -3652,7 +3652,7 @@ fn infer_external_field_access_type_with_index(
     external_index: &ExternalFactLookupIndex<'_>,
     types: &TypeEnv,
 ) -> Option<JavaType> {
-    let Expr::FieldAccess(receiver, field) = expr else {
+    let Expr::FieldAccess(receiver, field, _) = expr else {
         return None;
     };
     let receiver_ty =
@@ -3683,7 +3683,7 @@ fn external_pack_or_fact_field_type_with_index(
 
 fn weak_unknown_field_access_receiver(receiver: &Expr, inferred: &JavaType) -> bool {
     match (receiver, inferred) {
-        (Expr::FieldAccess(_, field), JavaType::Unknown(name)) => {
+        (Expr::FieldAccess(_, field, _), JavaType::Unknown(name)) => {
             name == field
                 || crate::parser::to_snake_case(name) == crate::parser::to_snake_case(field)
         }
@@ -3867,7 +3867,7 @@ fn plan_native_system_print_stream_statement<'a>(
     if !resolved_call_can_use_native_system_print_stream(resolved) {
         return None;
     }
-    let Expr::FieldAccess(owner,field)=receiver? else{return None;};
+    let Expr::FieldAccess(owner,field, _)=receiver? else{return None;};
     let stream=native_system_stream_field(owner,field,types,facts)?;
     let method = match (name, args.len()) {
         ("print", 1) => NativePrintStreamMethod::Print,
@@ -3894,10 +3894,10 @@ fn source_system_print_stream_field_shadows_native_receiver(
     receiver: &Expr,
     types: &TypeEnv,
 ) -> bool {
-    let Expr::FieldAccess(owner, field) = receiver else {
+    let Expr::FieldAccess(owner, field, _) = receiver else {
         return false;
     };
-    let Expr::Var(owner_name) = owner.as_ref() else {
+    let Expr::Var(owner_name, _) = owner.as_ref() else {
         return false;
     };
     if crate::stdlib::canonical_external_receiver_type_key(owner_name) != "System" {
@@ -3920,10 +3920,10 @@ fn source_system_print_stream_field_shadows_native_receiver(
 }
 
 fn system_print_stream_receiver(receiver: &Expr) -> Option<NativeSystemStream> {
-    let Expr::FieldAccess(owner, field) = receiver else {
+    let Expr::FieldAccess(owner, field, _) = receiver else {
         return None;
     };
-    let Expr::Var(owner_name) = owner.as_ref() else {
+    let Expr::Var(owner_name, _) = owner.as_ref() else {
         return None;
     };
     if crate::stdlib::canonical_external_receiver_type_key(owner_name) != "System" {
@@ -4040,7 +4040,7 @@ fn native_utility_static_owner(
     native_owner: &str,
 ) -> Option<()> {
     let written_owner = match receiver? {
-        Expr::Var(owner) => owner.clone(),
+        Expr::Var(owner, _) => owner.clone(),
         receiver => crate::stdlib::qualified_static_owner_java_name(receiver)?,
     };
     let owner=native_static_namespace_owner(&written_owner,types,native_owner)?;
@@ -4576,7 +4576,7 @@ fn plan_call_target_with_external_index_impl<'a>(
     // a source field named `logger`, even though the imported type alias is the
     // syntactic receiver. Locals still shadow imports; a normalized field name
     // does not shadow the exact imported type spelling.
-    if let Some(Expr::Var(receiver_name)) = receiver
+    if let Some(Expr::Var(receiver_name, _)) = receiver
         && types.local_type(receiver_name).is_none()
         && receiver_name
             .chars()
@@ -5007,8 +5007,8 @@ fn receiver_declared_source_object_type<'a>(
     types: &'a TypeEnv,
 ) -> Option<&'a str> {
     let receiver_ty = match receiver {
-        Expr::Var(name) => types.local_type(name).or_else(|| types.field_type(name))?,
-        Expr::FieldAccess(_, field) => types.field_type(field)?,
+        Expr::Var(name, _) => types.local_type(name).or_else(|| types.field_type(name))?,
+        Expr::FieldAccess(_, field, _) => types.field_type(field)?,
         Expr::This => return None,
         _ => return None,
     };
@@ -5025,8 +5025,8 @@ fn receiver_declared_source_hash_code_type<'a>(
     types: &'a TypeEnv,
 ) -> Option<&'a str> {
     let receiver_ty = match receiver {
-        Expr::Var(name) => types.local_type(name).or_else(|| types.field_type(name))?,
-        Expr::FieldAccess(_, field) => types.field_type(field)?,
+        Expr::Var(name, _) => types.local_type(name).or_else(|| types.field_type(name))?,
+        Expr::FieldAccess(_, field, _) => types.field_type(field)?,
         Expr::This => return None,
         _ => return None,
     };
@@ -5132,7 +5132,7 @@ fn plan_declared_external_static_call<'a>(
     let call = resolved?;
     if types.scoped_type_prefix_bindings().is_some_and(|scope|scope.committed_source_static_call(call)){return None;}
     let imported_owner = match receiver {
-        Expr::Var(receiver_name) => types.static_type_alias(receiver_name),
+        Expr::Var(receiver_name, _) => types.static_type_alias(receiver_name),
         _ => None,
     }
     .filter(|owner| crate::external_packs::external_pack_api_is_static(owner, name, arg_count));
@@ -5240,7 +5240,7 @@ fn plan_external_facade_receiver_call<'a>(
     {
         return None;
     }
-    if let Expr::Var(receiver_name) = receiver
+    if let Expr::Var(receiver_name, _) = receiver
         && types.local_type(receiver_name).is_none()
         && types.field_type(receiver_name).is_none()
     {
@@ -5313,8 +5313,8 @@ fn plan_java_logging_facade_call<'a>(receiver: &'a Expr, name: &str) -> Option<C
 
 fn java_logging_receiver_name(receiver: &Expr) -> Option<&str> {
     match receiver {
-        Expr::Var(receiver_name) => Some(receiver_name),
-        Expr::FieldAccess(_, field) => Some(field),
+        Expr::Var(receiver_name, _) => Some(receiver_name),
+        Expr::FieldAccess(_, field, _) => Some(field),
         _ => None,
     }
 }
@@ -5329,7 +5329,7 @@ fn static_utility_owner_call_target<'a>(
     external_index: &ExternalFactLookupIndex<'_>,
     types: &TypeEnv,
 ) -> Option<CallTargetPlan<'a>> {
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return None;
     };
     // This utility shortcut runs before the ordinary native-call planner.
@@ -5694,7 +5694,7 @@ fn static_owner_expr_type_name(
     facts: &FactSet,
 ) -> Option<String> {
     match receiver {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             if types.local_type(name).is_some() || types.field_type(name).is_some() {
                 return None;
             }
@@ -5704,7 +5704,7 @@ fn static_owner_expr_type_name(
                 .unwrap_or_else(|| upper_camel_from_snake_or_preserved(name));
             Some(rust_static_owner_type_name_with_facts(&owner, facts))
         }
-        Expr::FieldAccess(inner, field) => {
+        Expr::FieldAccess(inner, field, _) => {
             if is_static_constant_member(field) {
                 return None;
             }
@@ -5733,7 +5733,7 @@ fn static_owner_field_access_resolves_to_source_field(
 
 fn static_owner_expr_java_type_name(receiver: &Expr, types: &TypeEnv) -> Option<String> {
     match receiver {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             if types.local_type(name).is_some() || types.field_type(name).is_some() {
                 return None;
             }
@@ -5744,7 +5744,7 @@ fn static_owner_expr_java_type_name(receiver: &Expr, types: &TypeEnv) -> Option<
                     .unwrap_or_else(|| name.clone()),
             )
         }
-        Expr::FieldAccess(inner, field) => {
+        Expr::FieldAccess(inner, field, _) => {
             if is_static_constant_member(field)
                 || static_owner_field_access_resolves_to_source_field(inner, field, types)
             {
@@ -5798,7 +5798,7 @@ pub(crate) fn plan_native_collection_static_call<'a>(
 ) -> Option<CallTargetPlan<'a>> {
     let receiver = receiver?;
     let written_owner = match receiver {
-        Expr::Var(name) => name.clone(),
+        Expr::Var(name, _) => name.clone(),
         receiver => crate::stdlib::qualified_static_owner_java_name(receiver)?,
     };
     let root = written_owner.split('.').next()?;
@@ -6213,7 +6213,7 @@ mod list_remove_selection_contracts {
     #[test]
     fn nested_index_of_and_resolved_argument_returns_drive_the_same_remove_product() {
         let list = JavaType::Named { name: "java.util.List".into(), args: vec![named("Item")] };
-        let receiver = Expr::Var("values".into());
+        let receiver = Expr::Var("values".into(), Default::default());
         let mut env = TypeEnv::new(); env.insert_local("values", list.clone());
         let index = Expr::Call { origin: Default::default(), receiver: Some(Box::new(receiver.clone())), name: "indexOf".into(), type_args: vec![], args: vec![Expr::Literal(Literal::Null)], resolved: None };
         assert_eq!(infer_expr_type(&index, &env), JavaType::Primitive(PrimitiveType::Int));
@@ -6222,12 +6222,12 @@ mod list_remove_selection_contracts {
         let boxed = Expr::Call { origin: Default::default(), receiver: None, name: "identity".into(), type_args: vec![], args: vec![Expr::Literal(Literal::Int(1))], resolved: Some(ResolvedCall { invocation: None, declaring_type: "P".into(), rust_name: "identity".into(), kind: CallKind::Static, type_args: vec![], return_type: named("java.lang.Integer"), arg_target_types: vec![], arg_coercions: vec![] }) };
         let arguments = [boxed];
         assert!(matches!(plan_native_collection_receiver_call_for_type(&receiver,"remove",Some(&arguments),&list,&env), Some(CallTargetPlan::NativeCollectionMethod { method: NativeCollectionMethod::ListRemoveObject, .. })));
-        let arguments = [Expr::Var("unknown".into())];
+        let arguments = [Expr::Var("unknown".into(), Default::default())];
         assert!(plan_native_collection_receiver_call_for_type(&receiver,"remove",Some(&arguments),&list,&env).is_none());
     }
     #[test]
     fn removal_uses_the_static_java_api_instead_of_the_shared_list_storage_kind() {
-        let receiver = Expr::Var("values".into()); let env = TypeEnv::new();
+        let receiver = Expr::Var("values".into(), Default::default()); let env = TypeEnv::new();
         let arguments = [Expr::Literal(Literal::Int(0))];
         for owner in ["Collection", "Queue", "Deque", "ArrayDeque", "PriorityQueue", "java.util.concurrent.ArrayBlockingQueue"] {
             let ty = JavaType::Named { name: owner.into(), args: vec![named("java.lang.Integer")] };
@@ -6270,7 +6270,7 @@ fn plan_native_print_stream_format_call<'a>(
         return None;
     }
     let native_stream = crate::stdlib::canonical_external_receiver_type_key(owner) == "PrintStream";
-    let system_stream = matches!(receiver,Expr::FieldAccess(owner,field) if native_system_stream_field(owner,field,types,facts).is_some());
+    let system_stream = matches!(receiver,Expr::FieldAccess(owner,field, _) if native_system_stream_field(owner,field,types,facts).is_some());
     if !native_stream && !system_stream {
         return None;
     }
@@ -6903,7 +6903,7 @@ fn plan_native_java_static_call<'a>(
     if resolved.is_some_and(|call|types.scoped_type_prefix_bindings().is_some_and(|scope|scope.committed_source_static_call(call))){return None;}
     let qualified_owner;
     let receiver_name = match receiver? {
-        Expr::Var(name) => name.as_str(),
+        Expr::Var(name, _) => name.as_str(),
         expr @ Expr::FieldAccess(..) => {
             qualified_owner = static_owner_expr_java_type_name(expr, types)?;
             let key = crate::stdlib::canonical_external_receiver_type_key(&qualified_owner);
@@ -7690,7 +7690,7 @@ fn plan_java_class_static_call<'a>(
     receiver: Option<&'a Expr>,
     name: &str,
 ) -> Option<CallTargetPlan<'a>> {
-    let Some(Expr::Var(receiver_name)) = receiver else {
+    let Some(Expr::Var(receiver_name, _)) = receiver else {
         return None;
     };
     if crate::stdlib::canonical_external_receiver_type_key(receiver_name) == "Class"
@@ -7789,7 +7789,7 @@ fn plan_external_crate_static_call(
     external_index: &ExternalFactLookupIndex<'_>,
     types: &TypeEnv,
 ) -> Option<CallTargetPlan<'static>> {
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return None;
     };
     if types.local_type(receiver_name).is_some()
@@ -8482,7 +8482,7 @@ pub(crate) fn plan_native_collection_constructor_for_args(
                 Some(NativeCollectionNewTarget::PriorityQueueComparator { kind })
             }
         }
-        [Expr::FieldAccess(owner, field)]
+        [Expr::FieldAccess(owner, field, _)]
             if kind == crate::stdlib::JavaCollectionKind::SortedMap
                 && field == "CASE_INSENSITIVE_ORDER"
                 && native_utility_static_owner(Some(owner), None, types, facts, "String")
@@ -8644,7 +8644,7 @@ fn priority_queue_comparator_constructor_arg_is_callback_param(
     arg: &Expr,
     types: &TypeEnv,
 ) -> bool {
-    let Expr::Var(name) = arg else {
+    let Expr::Var(name, _) = arg else {
         return false;
     };
     types.is_param(name)
@@ -8655,7 +8655,7 @@ fn priority_queue_comparator_constructor_arg_is_callable_facade(
     arg: &Expr,
     types: &TypeEnv,
 ) -> bool {
-    let Expr::Var(name) = arg else {
+    let Expr::Var(name, _) = arg else {
         return false;
     };
     types.is_callable_local(name)
@@ -8667,10 +8667,10 @@ fn priority_queue_comparator_constructor_arg_is_comparator_object_binding(
     types: &TypeEnv,
 ) -> bool {
     let comparator_object_binding = match arg {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             types.is_comparator_object_local(name) || types.is_comparator_object_field(name)
         }
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             types.is_comparator_object_field(field)
         }
         _ => false,
@@ -10817,7 +10817,7 @@ fn static_utility_argument_owner_key(
     facts: &FactSet,
     types: &TypeEnv,
 ) -> Option<String> {
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return None;
     };
     if types.local_type(receiver_name).is_some()
@@ -10863,7 +10863,7 @@ fn static_call_argument_owner_key(receiver: &Expr, types: &TypeEnv) -> Option<St
 }
 
 fn imported_static_owner_for_call<'a>(receiver: &Expr, types: &'a TypeEnv) -> Option<&'a str> {
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return None;
     };
     if types.local_type(receiver_name).is_some()
@@ -10945,10 +10945,10 @@ fn static_field_shape_for_expr<'a>(
     signatures: &'a SignaturePlan,
     types: &TypeEnv,
 ) -> Option<&'a RustSlotShape> {
-    let Expr::FieldAccess(receiver, field) = arg else {
+    let Expr::FieldAccess(receiver, field, _) = arg else {
         return None;
     };
-    let Expr::Var(owner) = receiver.as_ref() else {
+    let Expr::Var(owner, _) = receiver.as_ref() else {
         return None;
     };
     let owner_upper = upper_camel_from_snake_or_preserved(owner);
@@ -11193,12 +11193,12 @@ mod tests {
         let mut types = TypeEnv::new();
         for owner in ["Stream", "java.util.stream.Stream"] {
             let receiver = owner.split('.').map(str::to_string).fold(None, |tree, part| {
-                Some(match tree { None => Expr::Var(part), Some(tree) => Expr::FieldAccess(Box::new(tree), part) })
+                Some(match tree { None => Expr::Var(part, Default::default()), Some(tree) => Expr::FieldAccess(Box::new(tree), part, Default::default()) })
             }).unwrap();
             assert!(matches!(plan_native_collection_static_call(Some(&receiver), "generate", None, &types, &facts),
                 Some(CallTargetPlan::NativeCollectionStatic { method: NativeCollectionStaticMethod::StreamGenerate })));
         }
-        let receiver = Expr::Var("Stream".into());
+        let receiver = Expr::Var("Stream".into(), Default::default());
         types.insert_static_type_alias("Stream", "other.Stream");
         assert!(plan_native_collection_static_call(Some(&receiver), "generate", None, &types, &facts).is_none());
         types.insert_static_type_alias("Stream", "java.util.stream.Stream");
@@ -11214,7 +11214,7 @@ mod tests {
         use super::*;
         let facts = crate::stdlib::rust_stdlib_signature_facts();
         let nullable = crate::types::optional_java_type(crate::parser::parse_hierarchy_type("Integer"));
-        let args = vec![Expr::Var("start".into()), Expr::Var("end".into())];
+        let args = vec![Expr::Var("start".into(), Default::default()), Expr::Var("end".into(), Default::default())];
         let mut types = TypeEnv::new();
         types.insert_local("start", nullable.clone());
         types.insert_local("end", nullable.clone());
@@ -11230,8 +11230,8 @@ mod tests {
         use super::*;
         let ty = crate::parser::parse_hierarchy_type("java.util.TreeMap<String, Integer>");
         let comparator = Expr::FieldAccess(
-            Box::new(Expr::Var("String".into())),
-            "CASE_INSENSITIVE_ORDER".into(),
+            Box::new(Expr::Var("String".into(), Default::default())),
+            "CASE_INSENSITIVE_ORDER".into(), Default::default(),
         );
         let facts = FactSet::default();
         let mut types = TypeEnv::new();
@@ -11253,7 +11253,7 @@ mod tests {
         assert!(matches!(
             plan_native_collection_constructor_for_args(
                 &ty,
-                &[Expr::Var("customComparator".into())],
+                &[Expr::Var("customComparator".into(), Default::default())],
                 &TypeEnv::new(),
                 &facts
             ),
@@ -11285,7 +11285,7 @@ mod tests {
         types.insert_type_field("Holder", "choice", optional.clone());
         types.insert_field("choice", JavaType::String);
         let real_optional =
-            Expr::FieldAccess(Box::new(Expr::Var("holder".into())), "choice".into());
+            Expr::FieldAccess(Box::new(Expr::Var("holder".into(), Default::default())), "choice".into(), Default::default());
         assert!(matches!(
             plan_native_java_receiver_call(&real_optional, "get", 0, None, &types, &facts),
             Some(CallTargetPlan::NativeJavaInstance {
@@ -11295,7 +11295,7 @@ mod tests {
         ));
         types.insert_field("FIRST", optional);
         let foreign_constant =
-            Expr::FieldAccess(Box::new(Expr::Var("Mode".into())), "FIRST".into());
+            Expr::FieldAccess(Box::new(Expr::Var("Mode".into(), Default::default())), "FIRST".into(), Default::default());
         assert!(
             plan_native_java_receiver_call(&foreign_constant, "get", 0, None, &types, &facts)
                 .is_none()
@@ -11385,7 +11385,7 @@ mod tests {
         let shapes = super::external_constructor_arg_shapes_with_args(
             &crate::parser::parse_type("dep.Value"),
             "new",
-            &[crate::java_ir::Expr::Var("value".into())],
+            &[crate::java_ir::Expr::Var("value".into(), Default::default())],
             &crate::signature::SignaturePlan::default(),
             parsed.facts(),
             &env,
@@ -11409,7 +11409,7 @@ mod tests {
         let shapes = super::external_constructor_arg_shapes_with_args(
             &crate::parser::parse_type("dep.Value"),
             "new",
-            &[crate::java_ir::Expr::Var("value".into())],
+            &[crate::java_ir::Expr::Var("value".into(), Default::default())],
             &crate::signature::SignaturePlan::default(),
             &facts,
             &env,
@@ -11441,7 +11441,7 @@ mod tests {
         let mut env = crate::types::TypeEnv::new();
         env.insert_local("value", crate::parser::parse_type("Value"));
         env.insert_static_type_alias("Value", "dep.Value");
-        let receiver = crate::java_ir::Expr::Var("value".into());
+        let receiver = crate::java_ir::Expr::Var("value".into(), Default::default());
         assert!(matches!(
             super::plan_call_target_with_facts_and_arity(Some(&receiver), "copy", 0, None, &facts, &env),
             super::CallTargetPlan::ExternalCrateReceiver { receiver_type, crate_name, .. }
@@ -11454,14 +11454,14 @@ mod tests {
         use super::*;
         let qualified = Expr::FieldAccess(
             Box::new(Expr::FieldAccess(
-                Box::new(Expr::Var("java".to_string())),
-                "util".to_string(),
+                Box::new(Expr::Var("java".to_string(), Default::default())),
+                "util".to_string(), Default::default(),
             )),
-            "Arrays".to_string(),
+            "Arrays".to_string(), Default::default(),
         );
         let mut types = TypeEnv::default();
         let facts = FactSet::default();
-        for receiver in [&qualified, &Expr::Var("java.util.Arrays".to_string())] {
+        for receiver in [&qualified, &Expr::Var("java.util.Arrays".to_string(), Default::default())] {
             assert!(matches!(
                 plan_native_collection_static_call(Some(receiver), "asList", None, &types, &facts),
                 Some(CallTargetPlan::NativeCollectionStatic {
@@ -11469,7 +11469,7 @@ mod tests {
                 })
             ));
         }
-        let alias = Expr::Var("arrays".to_string());
+        let alias = Expr::Var("arrays".to_string(), Default::default());
         types.insert_static_type_alias("arrays", "java.util.Arrays");
         assert!(
             plan_native_collection_static_call(Some(&alias), "asList", None, &types, &facts)
@@ -11490,8 +11490,8 @@ mod tests {
     #[test]
     fn bulk_collection_name_metadata_matches_native_receiver_planning() {
         use super::*;
-        let receiver = Expr::Var("target".to_string());
-        let args = [Expr::Var("source".to_string())];
+        let receiver = Expr::Var("target".to_string(), Default::default());
+        let args = [Expr::Var("source".to_string(), Default::default())];
         for name in [
             "addAll",
             "removeAll",
@@ -11602,7 +11602,7 @@ mod tests {
 
     #[test]
     fn declared_pack_static_recovery_targets_the_shared_facade_owner() {
-        let receiver = Expr::Var("allele".to_string());
+        let receiver = Expr::Var("allele".to_string(), Default::default());
         let mut types = TypeEnv::default();
         types.insert_static_type_alias("allele", "htsjdk.variant.variantcontext.Allele");
         let resolved = resolved_instance_call("Array", "would_be_symbolic_allele");
@@ -11623,7 +11623,7 @@ mod tests {
 
     #[test]
     fn imported_pack_static_owner_outranks_same_normalized_field_name() {
-        let receiver = Expr::Var("log".to_string());
+        let receiver = Expr::Var("log".to_string(), Default::default());
         let mut types = TypeEnv::default();
         types.insert_static_type_alias("log", "htsjdk.samtools.util.Log");
         types.insert_field(
@@ -11651,7 +11651,7 @@ mod tests {
 
     #[test]
     fn lowercase_string_format_owner_requires_an_unbound_name() {
-        let receiver = Expr::Var("string".to_string());
+        let receiver = Expr::Var("string".to_string(), Default::default());
         let facts = FactSet::default();
         let mut types = TypeEnv::default();
 
@@ -11678,7 +11678,7 @@ mod tests {
 
     #[test]
     fn lowercase_imported_objects_owner_keeps_native_static_dispatch() {
-        let receiver = Expr::Var("objects".to_string());
+        let receiver = Expr::Var("objects".to_string(), Default::default());
         let facts = FactSet::default();
         let mut types = TypeEnv::default();
         types.insert_static_type_alias("objects", "java.util.Objects");
@@ -11761,7 +11761,7 @@ mod tests {
                 alias_policy: ExternalArgumentAliasPolicy::Borrowed,
                 provenance: FactProvenance::UserOverride,
             });
-        let args = vec![Expr::Var("value".to_string())];
+        let args = vec![Expr::Var("value".to_string(), Default::default())];
         let mut types = TypeEnv::new();
         types.insert_local("value", JavaType::String);
 
@@ -11897,8 +11897,8 @@ mod tests {
         let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::FieldAccess(
-                Box::new(Expr::Var("System".to_string())),
-                "out".to_string(),
+                Box::new(Expr::Var("System".to_string(), Default::default())),
+                "out".to_string(), Default::default(),
             ))),
             name: "println".to_string(),
             args: vec![Expr::Literal(Literal::String("x".to_string()))],
@@ -11916,8 +11916,8 @@ mod tests {
         let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::FieldAccess(
-                Box::new(Expr::Var("System".to_string())),
-                "out".to_string(),
+                Box::new(Expr::Var("System".to_string(), Default::default())),
+                "out".to_string(), Default::default(),
             ))),
             name: "println".to_string(),
             args: vec![Expr::Literal(Literal::String("x".to_string()))],
@@ -11949,8 +11949,8 @@ mod tests {
         let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::FieldAccess(
-                Box::new(Expr::Var("System".to_string())),
-                "err".to_string(),
+                Box::new(Expr::Var("System".to_string(), Default::default())),
+                "err".to_string(), Default::default(),
             ))),
             name: "println".to_string(),
             args: vec![Expr::Literal(Literal::String("x".to_string()))],
@@ -12076,7 +12076,7 @@ mod tests {
 
         assert!(matches!(
             external_call_lowered_type_with_external_index(
-                Some(&Expr::Var("value".to_string())),
+                Some(&Expr::Var("value".to_string(), Default::default())),
                 "toBuilder",
                 0,
                 &facts,
@@ -12124,7 +12124,7 @@ mod tests {
         );
 
         assert!(external_call_returns_rust_result(
-            Some(&Expr::Var("reader".to_string())),
+            Some(&Expr::Var("reader".to_string(), Default::default())),
             "read",
             0,
             &facts,
@@ -12150,7 +12150,7 @@ mod tests {
         };
 
         assert!(!external_call_returns_rust_result(
-            Some(&Expr::Var("reader".to_string())),
+            Some(&Expr::Var("reader".to_string(), Default::default())),
             "getName",
             0,
             &facts,
@@ -12172,7 +12172,7 @@ mod tests {
             },
         );
         assert!(external_call_returns_rust_result(
-            Some(&Expr::Var("Files".to_string())),
+            Some(&Expr::Var("Files".to_string(), Default::default())),
             "readAllLines",
             1,
             &facts,
@@ -12195,7 +12195,7 @@ mod tests {
             },
         );
         assert!(external_call_returns_rust_result(
-            Some(&Expr::Var("input".to_string())),
+            Some(&Expr::Var("input".to_string(), Default::default())),
             "read",
             3,
             &facts,
@@ -12203,7 +12203,7 @@ mod tests {
             None,
         ));
         assert!(external_call_returns_rust_result(
-            Some(&Expr::Var("output".to_string())),
+            Some(&Expr::Var("output".to_string(), Default::default())),
             "write",
             3,
             &facts,
@@ -12211,7 +12211,7 @@ mod tests {
             None,
         ));
         assert!(external_call_returns_rust_result(
-            Some(&Expr::Var("output".to_string())),
+            Some(&Expr::Var("output".to_string(), Default::default())),
             "write",
             1,
             &facts,
@@ -12371,7 +12371,7 @@ mod tests {
         assert!(NativeQueueReceiverKind::ArrayDeque.offer_always_inserts());
         assert!(NativeQueueReceiverKind::LinkedList.offer_always_inserts());
 
-        let receiver = Expr::Var("queue".to_string());
+        let receiver = Expr::Var("queue".to_string(), Default::default());
         let args = vec![Expr::Literal(Literal::Int(1))];
         let mut types = TypeEnv::new();
         types.insert_local(
@@ -12406,7 +12406,7 @@ mod tests {
             name: "java.util.PriorityQueue".to_string(),
             args: vec![JavaType::Primitive(PrimitiveType::Int)],
         };
-        let comparator_arg = vec![Expr::Var("comparator".to_string())];
+        let comparator_arg = vec![Expr::Var("comparator".to_string(), Default::default())];
         let comparator_ty = JavaType::Named {
             name: "java.util.Comparator".to_string(),
             args: vec![JavaType::Primitive(PrimitiveType::Int)],
@@ -12432,7 +12432,7 @@ mod tests {
             Some(NativeCollectionNewTarget::PriorityQueueComparatorFacade { .. })
         ));
         types.insert_param("param_comparator", comparator_ty);
-        let comparator_param_arg = vec![Expr::Var("param_comparator".to_string())];
+        let comparator_param_arg = vec![Expr::Var("param_comparator".to_string(), Default::default())];
         assert!(matches!(
             plan_native_collection_constructor_for_args(
                 &receiver_ty,
@@ -12460,7 +12460,7 @@ mod tests {
                 args: vec![JavaType::String],
             },
         );
-        let blocking = Expr::Var("blocking".to_string());
+        let blocking = Expr::Var("blocking".to_string(), Default::default());
         let value_arg = vec![Expr::Literal(Literal::String("x".to_string()))];
         assert!(matches!(
             plan_native_collection_receiver_call(&blocking, "put", Some(&value_arg), &types),
@@ -12508,7 +12508,7 @@ mod tests {
 
     #[test]
     fn fallback_rust_name_adapters_preserve_overload_boundaries() {
-        let receiver = crate::java_ir::Expr::Var("out".to_string());
+        let receiver = crate::java_ir::Expr::Var("out".to_string(), Default::default());
         let overload_safe_target = apply_fallback_receiver_rust_name(
             CallExprPlan::Target(CallTargetPlan::FallbackReceiver {
                 receiver: &receiver,
@@ -12634,7 +12634,7 @@ mod tests {
 
     #[test]
     fn platform_display_type_to_string_uses_object_display_plan() {
-        let receiver = Expr::Var("value".to_string());
+        let receiver = Expr::Var("value".to_string(), Default::default());
         let mut types = TypeEnv::new();
         types.insert_local(
             "value",
@@ -12708,7 +12708,7 @@ mod tests {
 
     #[test]
     fn open_and_native_object_string_plans_have_distinct_result_contracts() {
-        let receiver = Expr::Var("value".to_string());
+        let receiver = Expr::Var("value".to_string(), Default::default());
         let mut types = TypeEnv::new();
         types.insert_type_param_declaration("T", None);
         types.insert_local(
@@ -12784,7 +12784,7 @@ mod tests {
                 args: vec![JavaType::String],
             },
         );
-        for receiver in [Expr::This, Expr::Var("value".into())] {
+        for receiver in [Expr::This, Expr::Var("value".into(), Default::default())] {
             assert!(matches!(
                 plan_call_target_with_facts_and_arity(
                     Some(&receiver),
@@ -12828,7 +12828,7 @@ mod tests {
 
     #[test]
     fn erased_equals_owns_checked_boolean_abi_without_stealing_source_object() {
-        let receiver = Expr::Var("value".into());
+        let receiver = Expr::Var("value".into(), Default::default());
         let mut types = TypeEnv::new();
         types.insert_local(
             "value",
@@ -12906,7 +12906,7 @@ mod tests {
     fn fallback_static_owner_receiver_uses_type_spelling_not_value_module() {
         assert!(matches!(
             plan_call_target_with_facts_and_arity(
-                Some(&Expr::Var("product".to_string())),
+                Some(&Expr::Var("product".to_string(), Default::default())),
                 "newBuilder",
                 0,
                 None,
@@ -12925,7 +12925,7 @@ mod tests {
         for receiver in ["IntervalUtils", "interval_utils"] {
             assert!(matches!(
                 plan_call_target_with_facts_and_arity(
-                    Some(&Expr::Var(receiver.to_string())),
+                    Some(&Expr::Var(receiver.to_string(), Default::default())),
                     "getSpanningIntervals",
                     2,
                     None,
@@ -12951,7 +12951,7 @@ mod tests {
 
     #[test]
     fn boxed_character_char_value_uses_original_header_unboxing_plan() {
-        let receiver = Expr::Var("value".to_string());
+        let receiver = Expr::Var("value".to_string(), Default::default());
         let mut types = TypeEnv::new();
         types.insert_local(
             "value",
@@ -13209,7 +13209,7 @@ mod indexed_call_naming_equivalence_tests {
         );
         let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
         let index = resolved.facts.external_lookup_index();
-        let receiver = Expr::Var("Math".into());
+        let receiver = Expr::Var("Math".into(), Default::default());
         let types = TypeEnv::new();
         assert!(!matches!(
             plan_call_target_with_external_index_and_arity(
@@ -13267,7 +13267,7 @@ mod indexed_call_naming_equivalence_tests {
         assert_eq!(selected.declaring_type, "CustomFactory");
         assert_eq!(selected.kind, CallKind::Static);
         let mut types = TypeEnv::new();
-        let Expr::Var(local_name) = receiver.as_ref() else {
+        let Expr::Var(local_name, _) = receiver.as_ref() else {
             panic!("local receiver");
         };
         types.insert_local(
@@ -13347,7 +13347,7 @@ mod source_static_value_owner_tests {
             };
             assert_eq!(selected.declaring_type, "CustomFactory");
             assert_eq!(selected.kind, CallKind::Static);
-            let Expr::Var(local) = receiver.as_ref() else {
+            let Expr::Var(local, _) = receiver.as_ref() else {
                 panic!("local");
             };
             let mut types = TypeEnv::new();
@@ -13395,7 +13395,7 @@ mod source_static_value_owner_tests {
         else {
             panic!("native call");
         };
-        let Expr::Var(local) = receiver.as_ref() else {
+        let Expr::Var(local, _) = receiver.as_ref() else {
             panic!("local");
         };
         let mut types = TypeEnv::new();
@@ -13547,7 +13547,7 @@ mod whole_carrier_facade_contracts {
         abi.args[0]=FacadeSlot::BorrowedCarrier;
         let mut types=TypeEnv::new();
         types.insert_local("chars",JavaType::Nullable(Box::new(JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Char))))));
-        let args=[Expr::Var("chars".into())];
+        let args=[Expr::Var("chars".into(), Default::default())];
         let plan=facade_abi_argument_lowering_plan(&abi,1,Some(&args),&types,None,&FactSet::default()).unwrap();
         assert!(matches!(plan,ArgumentLoweringPlan::Slotted(ref slots)if matches!(slots.as_slice(),[Slot::BorrowedCarrier(JavaType::Nullable(_))])),"{plan:?}");
         let args=[Expr::Literal(crate::java_ir::Literal::Null)];
@@ -13580,7 +13580,7 @@ mod native_system_field_contracts {
         let mut emission=crate::source_emission::SourceEmissionPlan::default();emission.add_program(&parsed.program);
         let mut env=TypeEnv::new();env.set_source_emission(std::sync::Arc::new(emission));
         assert!(native_system_stream_field(&crate::parser::parse_expr("java.lang.System"),"out",&env,&FactSet::default()).is_none());
-        assert!(native_system_stream_field(&Expr::Var("System".into()),"out",&env,&FactSet::default()).is_none());
+        assert!(native_system_stream_field(&Expr::Var("System".into(), Default::default()),"out",&env,&FactSet::default()).is_none());
     }
 }
 
@@ -13708,7 +13708,7 @@ mod construction_native_physical_abi_contracts {
         let owner=&program.types[0];let method=owner.members.iter().find_map(|m|match m{crate::java_ir::Member::Method(m)if m.name=="run"=>Some(m),_=>None}).unwrap();
         let local=signatures.method_signature(owner,method).unwrap().locals().iter().find(|local|local.name()=="values").expect("actual body-bound local slot");
         let actual=local.shape();assert!(!actual.native_allocation.shared());
-        let receiver=Expr::Var("values".into());let mut types=TypeEnv::new();types.insert_local("values",actual.java_ty.clone());
+        let receiver=Expr::Var("values".into(), Default::default());let mut types=TypeEnv::new();types.insert_local("values",actual.java_ty.clone());
         let insert=plan_call_target_with_facts_and_arity(Some(&receiver),"add",1,None,facts,&types);
         assert!(matches!(insert,CallTargetPlan::NativeCollectionMethod{method:NativeCollectionMethod::SetInsert,..}));
         assert_eq!(construction_native_operation_result_abi(&insert,actual,facts,&representations),Some(ResultAbi::Plain));
@@ -13769,10 +13769,10 @@ mod native_integer_compare_reference_contracts {
         assert!(native_boxed_compare_method_reference("java.lang.Integer","compareTo",&env,&mapped).is_none());
         let mut direct = TypeEnv::default();
         direct.insert_local("left", JavaType::Named { name:"java.lang.Integer".into(), args:vec![] });
-        assert!(matches!(plan_native_java_receiver_call(&Expr::Var("left".into()), "compareTo",1,None,&direct,&facts),
+        assert!(matches!(plan_native_java_receiver_call(&Expr::Var("left".into(), Default::default()), "compareTo",1,None,&direct,&facts),
             Some(CallTargetPlan::NativeJavaInstance { method: NativeJavaInstanceMethod::BoxedPrimitiveCompareTo { source: PrimitiveType::Int }, .. })));
         direct.insert_local("foreign", JavaType::Named { name:"foreign.Integer".into(), args:vec![] });
-        assert!(plan_native_java_receiver_call(&Expr::Var("foreign".into()),"compareTo",1,None,&direct,&facts).is_none());
+        assert!(plan_native_java_receiver_call(&Expr::Var("foreign".into(), Default::default()),"compareTo",1,None,&direct,&facts).is_none());
         let mut env = env; env.insert_local("Integer", JavaType::Primitive(PrimitiveType::Int));
         assert!(native_boxed_compare_method_reference("Integer","compareTo",&env,&facts).is_none());
         let mut env = TypeEnv::default(); env.insert_type_param_declaration("Integer", None);
@@ -13808,7 +13808,7 @@ mod selected_arrays_as_list_null_contracts {
         assert!(!method.requires_nonnull_argument(1,&[crate::parser::parse_expr("null")],&env));
         let parsed=crate::parser::parse_java_source("class Arrays {static Object asList(Object value){return value;}}");
         let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
-        assert!(plan_native_collection_static_call(Some(&Expr::Var("Arrays".into())),"asList",None,&env,&resolved.facts).is_none(),"SOURCE namesake does not acquire native operand-null contract");
+        assert!(plan_native_collection_static_call(Some(&Expr::Var("Arrays".into(), Default::default())),"asList",None,&env,&resolved.facts).is_none(),"SOURCE namesake does not acquire native operand-null contract");
     }
 }
 

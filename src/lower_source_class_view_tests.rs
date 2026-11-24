@@ -92,10 +92,10 @@ fn constructor_transport_anchors_typed_header_once_and_preserves_completion(){
     let mapped=source_class_views::lower_conversion(&RustExpr::Var("original".into()),&nullable_actual,&nullable,ctx,&env).expect("map nullable headers without unwrap");
     let text=emit::emit_expr(&mapped);assert!(text.contains(".map(")&&!text.contains("expect("),"{text}");
     let mut locals=env.clone();locals.insert_local_shape("typed",actual.clone());locals.insert_local_shape("hidden",target.clone());
-    let identity=lower_generic_reference_identity(BinaryOp::Eq,&Expr::Var("typed".into()),&actual,&Expr::Var("hidden".into()),&target,&locals,ctx,&ExprRefinements::default()).expect("typed and wildcard views compare original header");
+    let identity=lower_generic_reference_identity(BinaryOp::Eq,&Expr::Var("typed".into(), Default::default()),&actual,&Expr::Var("hidden".into(), Default::default()),&target,&locals,ctx,&ExprRefinements::default()).expect("typed and wildcard views compare original header");
     let text=emit::emit_expr(&identity);assert!(text.contains("java_reference_equals")&&!text.contains("Rc::ptr_eq"),"{text}");
     let erased=crate::shape_projection::storage_shape_for_java_type(ctx.representations,crate::parser::parse_hierarchy_type("Object"));
-    let refused=source_class_views::refuse_slot(&Expr::Var("hidden".into()),&locals,&Slot::Return(erased),ctx).expect("Object transport explicitly unimplemented, never box proxy");
+    let refused=source_class_views::refuse_slot(&Expr::Var("hidden".into(), Default::default()),&locals,&Slot::Return(erased),ctx).expect("Object transport explicitly unimplemented, never box proxy");
     assert!(emit::emit_expr(&refused).contains("compile_error!"));
     let same=source_class_views::lower_conversion(&view,&target,&target,ctx,&env).unwrap();assert_eq!(same,view);
 }
@@ -110,9 +110,9 @@ fn local_only_array_demand_projects_one_view_through_store_read_and_null() {
     let signature=ctx.signatures.method_signature(owner,method).unwrap();
     let mut env=shape_env_for_method(owner,method,signature,ctx.signatures);
     for stmt in method.body.as_ref().unwrap().statements.iter().take(3){learn_stmt_shapes(stmt,&mut env,&[],ctx.signatures);}
-    let array=infer_expr_shape_with_context(&Expr::Var("a".into()),&env,ctx.expr_shape_context());
+    let array=infer_expr_shape_with_context(&Expr::Var("a".into(), Default::default()),&env,ctx.expr_shape_context());
     let stored=crate::shape_projection::indexed_assignment_shape_with_representations(&array,ctx.facts,ctx.representations).unwrap();
-    let read_expr=Expr::ArrayAccess(Box::new(Expr::Var("a".into())),Box::new(Expr::Literal(Literal::Int(0))));
+    let read_expr=Expr::ArrayAccess(Box::new(Expr::Var("a".into(), Default::default())),Box::new(Expr::Literal(Literal::Int(0))));
     let read=infer_expr_shape_with_context(&read_expr,&env,ctx.expr_shape_context());
     for shape in [&stored,&read]{
         assert!(matches!(&shape.dispatch,DispatchShape::SourceClassView{view_name,..}if view_name==&layout.view_name),"{shape:?}");
@@ -122,7 +122,7 @@ fn local_only_array_demand_projects_one_view_through_store_read_and_null() {
     }
     let null=lower_expr_for_slot(&Expr::Literal(Literal::Null),&env,Slot::Assignment(stored.clone()),ctx);
     let text=emit::emit_expr(&null);assert!(text.contains("None")&&!text.contains("Rc<")&&!text.contains("RefCell<"),"{text}");
-    let value=lower_expr_for_slot(&Expr::Var("c".into()),&env,Slot::Assignment(stored),ctx);
+    let value=lower_expr_for_slot(&Expr::Var("c".into(), Default::default()),&env,Slot::Assignment(stored),ctx);
     assert!(emit::emit_expr(&value).contains(&layout.factory_name),"typed H must enter selected existential element slot");
 }
 
@@ -132,7 +132,7 @@ fn array_of_class_views_cannot_enter_erased_covariant_or_sync_codecs() {
     let method=ctx.current_method_decl.unwrap();let owner=ctx.program.types.iter().find(|t|Some(t.name.as_str())==ctx.current_type).unwrap();
     let mut env=shape_env_for_method(owner,method,ctx.signatures.method_signature(owner,method).unwrap(),ctx.signatures);
     for stmt in method.body.as_ref().unwrap().statements.iter().take(3){learn_stmt_shapes(stmt,&mut env,&[],ctx.signatures);}
-    let original=Expr::Var("a".into());let actual=infer_expr_shape_with_context(&original,&env,ctx.expr_shape_context());
+    let original=Expr::Var("a".into(), Default::default());let actual=infer_expr_shape_with_context(&original,&env,ctx.expr_shape_context());
     assert!(crate::source_class_views::array_contains_view(&actual.java_ty,ctx.representations));
     assert!(source_class_views::refuse_slot(&original,&env,&Slot::Assignment(actual.clone()),ctx).is_none());
     for target in [crate::parser::parse_hierarchy_type("Object"),crate::parser::parse_hierarchy_type("Object[]")]{
@@ -166,7 +166,7 @@ fn nullable_indexed_identity_snapshots_the_view_but_reborrows_actual_pointer_loa
     let owner=ctx.program.types.iter().find(|t|Some(t.name.as_str())==ctx.current_type).unwrap();let method=ctx.current_method_decl.unwrap();
     let mut env=shape_env_for_method(owner,method,ctx.signatures.method_signature(owner,method).unwrap(),ctx.signatures);
     for stmt in method.body.as_ref().unwrap().statements.iter().take(3){learn_stmt_shapes(stmt,&mut env,&[],ctx.signatures);}
-    let indexed=Expr::ArrayAccess(Box::new(Expr::Var("a".into())),Box::new(Expr::Literal(Literal::Int(0))));
+    let indexed=Expr::ArrayAccess(Box::new(Expr::Var("a".into(), Default::default())),Box::new(Expr::Literal(Literal::Int(0))));
     let actual=infer_expr_shape_with_context(&indexed,&env,ctx.expr_shape_context());
     assert!(matches!(actual.dispatch,DispatchShape::SourceClassView{..}));assert!(actual.optional_element_type().is_some());
     let physical=emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&actual,ctx.facts,ctx.representations));
@@ -185,7 +185,7 @@ fn nullable_indexed_identity_snapshots_the_view_but_reborrows_actual_pointer_loa
         let mut local=ShapeEnv::new();local.insert_param_shape_with_java_type("pointer_loan",loan.clone(),loan.java_ty.clone());
         let physical=emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&loan,ctx.facts,ctx.representations));
         assert!(physical.starts_with("Option<&")&&physical.contains(if sync{"Arc<"}else{"Rc<"}),"{physical}");
-        let value=lower_generic_carrier_borrow(&Expr::Var("pointer_loan".into()),&local,&argument_slot(loan),ctx,&ExprRefinements::default()).unwrap();
+        let value=lower_generic_carrier_borrow(&Expr::Var("pointer_loan".into(), Default::default()),&local,&argument_slot(loan),ctx,&ExprRefinements::default()).unwrap();
         assert!(emit::emit_expr(&value).ends_with(".as_deref()"),"a real Option<&pointer> only reborrows its reference: {}",emit::emit_expr(&value));
     }
 }

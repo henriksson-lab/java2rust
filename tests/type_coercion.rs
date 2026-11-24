@@ -869,7 +869,7 @@ fn member_access_plan_does_not_invent_unknown_uppercase_static_constant_owner() 
     env.insert_type_field("a.Config", "LIMIT", JavaType::Primitive(PrimitiveType::Int));
 
     let source_plan = plan_member_access_with_facts(
-        &Expr::Var("Item".to_string()),
+        &Expr::Var("Item".to_string(), Default::default()),
         "KIND",
         &env,
         &FactSet::default(),
@@ -883,7 +883,7 @@ fn member_access_plan_does_not_invent_unknown_uppercase_static_constant_owner() 
     );
 
     let alias_plan = plan_member_access_with_facts(
-        &Expr::Var("Cfg".to_string()),
+        &Expr::Var("Cfg".to_string(), Default::default()),
         "LIMIT",
         &env,
         &FactSet::default(),
@@ -898,7 +898,7 @@ fn member_access_plan_does_not_invent_unknown_uppercase_static_constant_owner() 
 
     assert!(
         plan_member_access_with_facts(
-            &Expr::Var("Other".to_string()),
+            &Expr::Var("Other".to_string(), Default::default()),
             "VALUE",
             &TypeEnv::new(),
             &FactSet::default(),
@@ -915,7 +915,7 @@ fn source_static_owner_keeps_emitted_simple_identity_over_qualified_import_alias
     env.insert_static_type_alias("Matrix", "jaligner.matrix.Matrix");
 
     let plan = plan_member_access_with_facts(
-        &Expr::Var("Matrix".to_string()),
+        &Expr::Var("Matrix".to_string(), Default::default()),
         "SIZE",
         &env,
         &FactSet::default(),

@@ -38,22 +38,17 @@ pub(crate) fn bind_raw_units_implementation(
     units: &mut [(&mut Program, &str)],
     binding: Option<OriginalTypeContextBinding<'_>>,
 ) -> Vec<String> {
-    let originals = units
-        .iter()
-        .map(|(_, text)| crate::parser::parse_java_source(text).program)
-        .collect::<Vec<_>>();
-    if units
-        .iter()
-        .zip(&originals)
-        .any(|((current, _), original)| **current != *original)
-    {
+    let originals = units.iter()
+        .map(|(current, text)| crate::parser::parse_exact_original(text, current).map(|parsed| parsed.program))
+        .collect::<Option<Vec<_>>>();
+    let Some(originals) = originals else {
         // The namespace census is atomic: a stale peer may not contribute
         // declarations/imports to otherwise eligible source-unit proofs.
         for (current, _) in units.iter_mut() {
             crate::java_type_substitution::taint_unproved_original_string_types(current);
         }
         return vec!["String TYPE preparation requires one exact original-unit census".into()];
-    }
+    };
     let selections = if let Some(binding) = binding {
         if binding.units.len() != units.len() {
             for (current, _) in units.iter_mut() {
@@ -949,8 +944,8 @@ fn block_has_pending_string_qualifier(
     crate::semantic_analysis::walk_block_exprs_with_types(body,values,&mut|expr,env| {
         fn qualifier(expr:&Expr)->Option<&str>{
             match expr {
-                Expr::Var(name) if name=="String"=>Some("String"),
-                Expr::FieldAccess(parent,leaf) if leaf=="String" && matches!(parent.as_ref(),Expr::FieldAccess(root,part)if part=="lang"&&matches!(root.as_ref(),Expr::Var(head)if head=="java"))=>Some("java.lang.String"),
+                Expr::Var(name, _) if name=="String"=>Some("String"),
+                Expr::FieldAccess(parent,leaf, _) if leaf=="String" && matches!(parent.as_ref(),Expr::FieldAccess(root,part, _)if part=="lang"&&matches!(root.as_ref(),Expr::Var(head, _)if head=="java"))=>Some("java.lang.String"),
                 _=>None,
             }
         }
@@ -1431,7 +1426,7 @@ mod tests {
 /// a refusal gate only; a None result is NOT a general prepared-frame receipt.
 pub(crate) fn raw_type_interpretation_requires_replanning(program:&Program)->Option<String> {
     let source=program.types.first()?.source_names.as_ref()?.original_declaration.as_ref()?.original_source_arc();
-    if crate::parser::parse_java_source(&source).program!=*program{return None;}
+    if crate::parser::parse_exact_original(&source, program).is_none(){return None;}
     let mut interpreted=program.clone();
     let pending=bind_raw_units(&mut[(&mut interpreted,&source)]);
     if !pending.is_empty(){return Some(format!("original String TYPE scope is Pending: {}",pending.join("; ")));}
@@ -1450,7 +1445,7 @@ pub(crate) fn bind_owned_raw_program(program: &mut Program) -> Vec<String> {
     let Some(source) = source else {
         return Vec::new();
     };
-    if crate::parser::parse_java_source(&source).program != *program {
+    if crate::parser::parse_exact_original(&source, program).is_none() {
         return bind_exact_raw_merged_program(program).unwrap_or_default();
     }
     let pending = bind_raw_units(&mut [(program, &source)]);
@@ -1464,23 +1459,48 @@ pub(crate) fn bind_owned_raw_program(program: &mut Program) -> Vec<String> {
 // roots. Resolved/prepared/partial trees do not gain a receipt from a miss.
 // Each original import/package frame is interpreted before rebuilding symbols;
 // aggregate merged imports never participate in TYPE namespace selection.
-fn bind_exact_raw_merged_program(program:&mut Program)->Option<Vec<String>> {
+/// Exact complete raw unit images only. Reconstruct the requested namespace
+/// using one genuine parser policy per source, never stripped/hybrid metadata.
+pub(crate) fn exact_raw_unit_images(program:&Program,merge:PreparedNamespaceMerge)->Option<Vec<(std::sync::Arc<str>,Program)>> {
     let mut units=Vec::<(std::sync::Arc<str>,Program)>::new();
     for current in &program.types {
         let origin=current.source_names.as_ref()?.original_declaration.as_ref()?;
         let source=origin.original_source_arc();
         let index=if let Some(index)=units.iter().position(|(old,_)|old.as_ref()==source.as_ref()){index}else{
-            let parsed=crate::parser::parse_java_source(&source);
-            if parsed.diagnostics.has_errors(){return None;}
+            // Select a complete independently parsed image using every current
+            // root from this source. A field-only first root may itself be
+            // indistinguishable; another root must not silently choose policy.
+            let matches_source_roots = |parsed: &crate::parser::ParsedProgram| {
+                !parsed.diagnostics.has_errors() && program.types.iter().filter(|ty| {
+                    ty.source_names.as_ref().and_then(|names|names.original_declaration.as_ref())
+                        .is_some_and(|id|id.original_source_arc().as_ref()==source.as_ref())
+                }).all(|current| {
+                    let id=current.source_names.as_ref().and_then(|names|names.original_declaration.as_ref());
+                    let mut roots=parsed.program.types.iter().filter(|declared|declared.source_names.as_ref().and_then(|names|names.original_declaration.as_ref())==id);
+                    roots.next()==Some(current) && roots.next().is_none()
+                })
+            };
+            let native=crate::parser::parse_java_source(&source);
+            let parsed=if matches_source_roots(&native){native}else{
+                let jvm=crate::parser::parse_java_source_for_jvm(&source);
+                if !matches_source_roots(&jvm){return None;}
+                jvm
+            };
             units.push((source,parsed.program));units.len()-1
         };
         let candidates=units[index].1.types.iter().filter(|declared|declared.source_names.as_ref().and_then(|n|n.original_declaration.as_ref())==Some(origin)).collect::<Vec<_>>();
         if candidates.len()!=1 || candidates[0]!=current{return None;}
     }
-    if units.len()<2{return None;}
-    let mut expected=Program::default();
-    for (_,unit) in &units {crate::merge_program_context(&mut expected,unit.clone());}
+    let mut expected=match merge { PreparedNamespaceMerge::Empty=>Program::default(), PreparedNamespaceMerge::PrimaryInput=>units.first()?.1.clone() };
+    let skip=usize::from(matches!(merge,PreparedNamespaceMerge::PrimaryInput));
+    for (_,unit) in units.iter().skip(skip) {crate::merge_program_context(&mut expected,unit.clone());}
     if expected!=*program{return None;}
+    Some(units)
+}
+
+fn bind_exact_raw_merged_program(program:&mut Program)->Option<Vec<String>> {
+    let mut units=exact_raw_unit_images(program,PreparedNamespaceMerge::Empty)?;
+    if units.len()<2{return None;}
     let pending={
         let mut borrowed=units.iter_mut().map(|(source,unit)|(unit,&**source)).collect::<Vec<_>>();
         bind_raw_units(&mut borrowed)
@@ -1696,6 +1716,9 @@ fn declaration_header_demand(ty: &TypeDecl) -> bool {
 #[derive(Debug)]
 pub(crate) struct OriginalTypeCensusReceipt {
     frames: Vec<OriginalTypeUnitFrame>,
+    // Captured only from whole exact raw parser images before binding. These
+    // policies carry no TYPE/body permission and cannot be supplied by a caller.
+    raw_value_origin_policies: Vec<(String, bool)>,
     // Available only between successful binding and preparation publication.
     // Adjacent original-authority catalogues must independently prove their
     // own identities; equality here grants no anonymous/body permission.
@@ -1802,6 +1825,7 @@ pub(crate) struct PreparedOriginalMethod<'a> {
 impl PreparedOriginalTypeUnits {
     pub(crate) fn namespace(&self) -> &Program { &self.namespace }
     pub(crate) fn units(&self) -> &[Program] { &self.inputs }
+    pub(crate) fn raw_value_origin_policies(&self) -> &[(String, bool)] { &self._census.raw_value_origin_policies }
     /// The original declaration owning this parent slot, selected before
     /// String/header binding. Publication retains only that owner identity;
     /// neither generic children nor an executable native ABI follow from it.
@@ -1937,6 +1961,19 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     units: &mut [(&mut Program, &str)],
     binding: Option<OriginalTypeContextBinding<'_>>,
 ) -> Result<OriginalTypeCensusReceipt, Vec<String>> {
+    // A validated owned ParsedProgram retains policy even for a field-only
+    // unit with no value-origin-bearing expression. Program equality alone
+    // cannot distinguish those two legitimate parser products.
+    let selected_policies = binding.and_then(|binding| {
+        if binding.units.len()!=units.len(){return None;}
+        let inputs=units.iter().zip(binding.units).map(|((program,source),(path,role))|OriginalTypeSelectionInput{path:*path,role:*role,source,program:&**program}).collect::<Vec<_>>();
+        let census=binding.context.validate_raw_units(&inputs).ok()?;
+        units.iter().enumerate().map(|(index,(_,source))|Some(((*source).to_owned(),census.unit(index)?.captures_value_origins()))).collect::<Option<Vec<_>>>()
+    });
+    let raw_value_origin_policies = selected_policies.or_else(|| units.iter().map(|(program, source)| {
+        crate::parser::parse_exact_original(source, program)
+            .map(|parsed| ((*source).to_owned(), parsed.original_syntax.captures_value_origins()))
+    }).collect::<Option<Vec<_>>>());
     // Capture owner authority only at the exact raw census, before String
     // binding or any preparation mutation. Failure retains the old binder's
     // own atomic diagnostics/taint behavior; it never creates owner authority.
@@ -1953,6 +1990,8 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     let superclass_owners=capture_raw_selected_superclass_owners(units,hierarchy_owners.as_ref());
     let pending = bind_raw_units_with_original_type_context(units, binding);
     if !pending.is_empty() { return Err(pending); }
+    let raw_value_origin_policies = raw_value_origin_policies
+        .ok_or_else(|| vec!["raw parser policy requires an exact original-unit census".into()])?;
     fn anonymous_in_expr(expr: &Expr, ids: &mut Vec<crate::original_java_authority::OriginalAnonymousClassId>) {
         crate::semantic_analysis::walk_expr(expr, &mut |expr| {
             if let Expr::New { origin, .. } = expr
@@ -1991,7 +2030,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     }).collect();
     let bound_units = units.iter().map(|(program, source)|
         ((**program).clone(), (*source).to_owned())).collect();
-    Ok(OriginalTypeCensusReceipt { frames, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners })
+    Ok(OriginalTypeCensusReceipt { frames, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners })
 }
 /// Exact namespace assembly used by the owning translation entry point.
 #[derive(Debug, Clone, Copy)]
@@ -2799,7 +2838,7 @@ class NamedLocalTypes {
                 crate::semantic_analysis::walk_block_exprs(body,&mut|expr|match expr {
                     Expr::New{ty,..}|Expr::Cast{ty,..}=>native_site|=*ty==nominal("java.lang.String".into()),
                     Expr::ArrayCreation{element_type,..}=>native_site|=*element_type==nominal("java.lang.String".into()),
-                    Expr::Call{receiver:Some(receiver),name,..}if name=="value_of"||name=="valueOf"=>native_site|=matches!(receiver.as_ref(),Expr::Var(name)if name=="String"),
+                    Expr::Call{receiver:Some(receiver),name,..}if name=="value_of"||name=="valueOf"=>native_site|=matches!(receiver.as_ref(),Expr::Var(name, _)if name=="String"),
                     _=>{},
                 });
                 assert!(native_site,"new/array/cast/qualifier proof must preserve its actual expression site: {member:?}");
@@ -3153,3 +3192,111 @@ mod original_date_type_binding_contracts;
 #[cfg(test)]
 #[path = "original_url_type_binding_tests.rs"]
 mod original_url_type_binding_contracts;
+
+#[cfg(test)]
+mod raw_parser_policy_contracts {
+    use super::*;
+    #[test]
+    fn namespace_census_accepts_both_exact_raw_policies_and_rejects_hybrid() {
+        let source = "class Owner { int initial = 1; int copy = initial; int second = initial; }";
+        let native = crate::parser::parse_java_source(source).program;
+        let jvm = crate::parser::parse_java_source_for_jvm(source).program;
+        for program in [&native, &jvm] {
+            assert!(OriginalTypeNameScopes::from_original_units(&[program]).is_ok());
+            assert!(OriginalTypeNameScopes::from_original_units_with_type_census(&[program], None).is_ok());
+        }
+        let mut hybrid = jvm.clone();
+        let Member::Field(field) = &mut hybrid.types[0].members[1] else { panic!("copy field") };
+        let Some(Expr::Var(_, origin)) = field.initializer.as_mut() else { panic!("field variable RHS") };
+        *origin = Default::default();
+        assert_ne!(hybrid, native, "one remaining stamped use excludes the complete Native image");
+        assert_ne!(hybrid, jvm, "one cleared use excludes the complete JVM image");
+        assert!(OriginalTypeNameScopes::from_original_units(&[&hybrid]).is_err());
+        assert!(OriginalTypeNameScopes::from_original_units_with_type_census(&[&hybrid], None).is_err());
+
+        let mut changed = jvm.clone();
+        let Member::Field(field) = &mut changed.types[0].members[1] else { panic!("copy field") };
+        let Some(Expr::Var(name, _)) = field.initializer.as_mut() else { panic!("field variable RHS") };
+        *name = "other".into();
+        assert!(OriginalTypeNameScopes::from_original_units_with_type_census(&[&changed], None).is_err());
+    }
+
+    #[test]
+    fn jvm_raw_source_method_and_field_only_units_reach_prepared_source_context() {
+        let sources = [
+            "class Cell {} class Named<Cell> { Cell item; Cell echo(Cell input){Cell local=input;return local;} }",
+            "class FieldOnly { int initial=3; int copy=initial; int second=initial; }",
+        ];
+        let mut programs = sources.iter().map(|source| crate::parser::parse_java_source_for_jvm(source).program).collect::<Vec<_>>();
+        let receipt = {
+            let mut units=programs.iter_mut().zip(sources).map(|(program,source)|(program,source)).collect::<Vec<_>>();
+            bind_raw_units_with_receipt(&mut units).unwrap()
+        };
+        for (program,source) in programs.iter_mut().zip(sources) { crate::prepare_program_after_parse(program,source); }
+        {
+            let mut units=programs.iter_mut().collect::<Vec<_>>();
+            crate::qualify_duplicate_program_type_names(&mut units);
+            let binders=crate::scoped_type_parameters::BinderCatalog::collect_many(&mut units);
+            for unit in &mut units { assert!(binders.normalize(unit).is_empty()); }
+        }
+        let mut namespace=Program::default();
+        for program in &programs { crate::merge_program_context(&mut namespace,program.clone()); }
+        let inputs=programs.iter().collect::<Vec<_>>();
+        let prepared=receipt.seal_prepared(&namespace,&inputs,PreparedNamespaceMerge::Empty).unwrap();
+        assert_eq!(prepared.raw_value_origin_policies(), &sources.map(|source|(source.to_owned(),true)));
+        let symbols=crate::resolve::source_symbols_from_prepared_original_types(&namespace,prepared).unwrap();
+        assert!(symbols.prepared_original_type_replay().is_some());
+        let mut hybrid=crate::parser::parse_java_source_for_jvm(sources[1]).program;
+        let Member::Field(field)=&mut hybrid.types[0].members[1] else { panic!("copy field") };
+        let Some(Expr::Var(_,origin))=field.initializer.as_mut() else { panic!("field RHS") };
+        *origin=Default::default();
+        assert_ne!(hybrid, crate::parser::parse_java_source(sources[1]).program);
+        assert_ne!(hybrid, crate::parser::parse_java_source_for_jvm(sources[1]).program);
+        assert!(bind_raw_units_with_receipt(&mut[(&mut hybrid,sources[1])]).is_err());
+    }
+
+    #[test]
+    fn jvm_raw_compatibility_merge_chooses_complete_source_image_before_preparation() {
+        // First root has no value expressions; later root must still select the
+        // complete stamped product rather than mixing per-declaration policies.
+        let sources=["class Empty {} class First { int value=1; int copy=value; }", "class Second { int value=2; int copy=value; }"];
+        let mut merged=Program::default();
+        for source in sources { crate::merge_program_context(&mut merged,crate::parser::parse_java_source_for_jvm(source).program); }
+        assert!(bind_exact_raw_merged_program(&mut merged).unwrap().is_empty());
+        for (source, requires_replanning) in [
+            ("class Original { static class String {} String field; String echo(String input){return input;} }", true),
+            ("class Original { String echo(String input){return input;} }", false),
+        ] {
+            for raw in [crate::parser::parse_java_source(source).program,crate::parser::parse_java_source_for_jvm(source).program] {
+                assert_eq!(raw_type_interpretation_requires_replanning(&raw).is_some(), requires_replanning, "{source}");
+            }
+        }
+    }
+
+    #[test]
+    fn field_only_units_capture_actual_exact_raw_parser_policies() {
+        let native_source = "class Native { int initial = 1; int copy = initial; }";
+        let jvm_source = "class Jvm { int initial = 2; int copy = initial; }";
+        let mut native = crate::parser::parse_java_source(native_source).program;
+        let mut jvm = crate::parser::parse_java_source_for_jvm(jvm_source).program;
+        let receipt = bind_raw_units_with_receipt(&mut [
+            (&mut native, native_source),
+            (&mut jvm, jvm_source),
+        ])
+        .unwrap();
+        assert_eq!(
+            receipt.raw_value_origin_policies,
+            vec![(native_source.into(), false), (jvm_source.into(), true)]
+        );
+        let mut merged = Program::default();
+        crate::merge_program_context(&mut merged, native.clone());
+        crate::merge_program_context(&mut merged, jvm.clone());
+        let prepared = receipt
+            .seal_prepared(&merged, &[&native, &jvm], PreparedNamespaceMerge::Empty)
+            .unwrap();
+        assert_eq!(
+            prepared.raw_value_origin_policies(),
+            &[(native_source.into(), false), (jvm_source.into(), true)]
+        );
+    }
+}

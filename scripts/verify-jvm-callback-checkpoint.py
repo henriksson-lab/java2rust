@@ -10,6 +10,15 @@ from checkpoint_process import run_child
 CORE=[('constructor-actions','jvm_constructor_actions::tests::'),('origin','call_origin_contract_tests::'),('selection','original_java_authority::executable_selection::tests::'),('type','original_java_authority::executable_types::tests::'),('adaptation','original_java_authority::executable_adaptation::tests::'),('metadata','jvm_class_metadata::tests::'),('operation','jvm_operation_plan::tests::'),('assignment','jvm_assignment_boundary::tests::'),('reference','conversion_plan::jvm_reference_slot_conversion_contracts::'),('primitive-composition','lower::jvm_world_ops::tests::'),('lower','lower::jvm_world_contracts::'),('liveness','liveness::tests::'),('world','execution_world::tests::'),('callback-selection','jvm_callback_selection::tests::')]
 CORE += [('callback-callers','jvm_callback_emit::tests::'),('callback-audit','jvm_callback_audit_tests::'),('audit-ir','lower::jvm_component_emission::audit_contracts::')]
 CORE_MINIMUM=dict(zip([label for label,prefix in CORE],[16,4,2,2,2,10,12,4,6,2,11,19,6,2,1,2,3]))
+FIELD_CORE=[('owned-parser-preparation','original_java_authority::raw_parser_policy_context_contracts::'),('value-origin-policy','parser::value_origin_policy_contracts::'),('raw-origin-policy','original_string_type_binding::raw_parser_policy_contracts::'),('field-authority','original_java_authority::field_selection::tests::'),('field-plan','jvm_operation_plan::field_ops::tests::'),('field-namespace','jvm_operation_plan::selected_field_namespace_contracts::')]
+CORE=FIELD_CORE+CORE
+CORE_MINIMUM.update(dict(zip([label for label,prefix in FIELD_CORE],[1,5,1,2,1,3])))
+CORE_MINIMUM['assignment']=6
+CORE_MINIMUM['raw-origin-policy']=4
+CORE_MINIMUM['world']=8
+CORE_MINIMUM['lower']=13
+CORE += [('class-initialization','class_initialization::tests::'),('class-initialization-plan','class_initialization::plan::tests::')]
+CORE_MINIMUM.update({'class-initialization':2,'class-initialization-plan':11})
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'
 PIN_SHA='9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1'
 
@@ -30,6 +39,7 @@ def arguments(argv=None):
     p.add_argument('--commons-cli-source',type=Path,help='Required for --actual-cli; exact untouched1.9.0 checkout')
     p.add_argument('--actual-cli',action='store_true')
     p.add_argument('--skip-runtime',action='store_true')
+    p.add_argument('--contract-cohort',action='append',choices=[label for label,_ in CORE],help='Run selected contracts plus mandatory owned-parser preparation and executable parity; omitted contracts are recorded as unverified')
     p.add_argument('--expected-runtime-docs',type=int,default=7)
     p.add_argument('--command-timeout',type=int,default=900)
     p.add_argument('--cli-timeout',type=int,default=1200)
@@ -38,9 +48,13 @@ def arguments(argv=None):
     a=p.parse_args(argv)
     if bool(a.source_snapshot)!=bool(a.source_manifest):p.error('snapshot and manifest must be supplied together')
     if a.actual_cli and not a.commons_cli_source:p.error('--actual-cli requires --commons-cli-source')
+    if a.actual_cli and a.contract_cohort:p.error('--actual-cli requires the complete contract suite')
     if a.min_free_gib<0:p.error('free-space floor cannot be negative')
     if a.expected_runtime_docs<1 or a.command_timeout<1 or a.cli_timeout<1:p.error('counts/timeouts must be positive')
     return a
+
+def contract_labels(requested):
+    return set(requested)|{'owned-parser-preparation'} if requested else {label for label,_ in CORE}
 
 def main(argv=None):
     a=arguments(argv);root=a.root.resolve();work=a.workspace.resolve()
@@ -133,10 +147,20 @@ def main(argv=None):
         cli_host=support.copy_artifact(cli_record['executable'],work/'producer/cli-libtest',artifacts);result['roles']['cli-libtest']={'path':cli_host,'sha256':artifacts[cli_host],'cargo_artifact':cli_record};save()
         cli_names,cli_ignored=host_catalogue('cli',cli_host)
         cohort('audit-cli-contracts',cli_host,cli_names,cli_ignored,'jvm_audit_cli_contracts::',count=4)
-        for label,prefix in CORE:cohort(label,host,names,ignored,prefix,minimum=CORE_MINIMUM[label])
+        selected_contracts=contract_labels(a.contract_cohort)
+        result['scope']['contract_cohorts']=[label for label,_ in CORE if label in selected_contracts]
+        result['scope']['complete_contract_suite']=not bool(a.contract_cohort)
+        for label,prefix in CORE:
+            if label not in selected_contracts:
+                result['skipped'].append({'gate':label,'reason':'focused contract selection','accepted':False});save()
+                continue
+            passed=cohort(label,host,names,ignored,prefix,minimum=CORE_MINIMUM[label])
+            if label=='owned-parser-preparation' and not passed:
+                result['skipped'].append({'gate':'remaining-contracts-and-runtime','reason':'owned parser preparation prerequisite failed','accepted':False});save()
+                raise RuntimeError('owned parser preparation failed; repair shared pipeline before expensive component gates')
         basic=cohort('callback-parity',host,names,ignored,'jvm_component_callback_tests::',count=1)
-        composition=next(c for c in commands if c['label']=='primitive-composition')
-        composition_ok=support.lifecycle_ok(composition['outcome'])and composition.get('verdict',{}).get('exact_nonzero_pass',False)
+        composition=next((c for c in commands if c['label']=='primitive-composition'),None)
+        composition_ok=composition is not None and support.lifecycle_ok(composition['outcome'])and composition.get('verdict',{}).get('exact_nonzero_pass',False)
         if a.actual_cli:
             if basic and composition_ok:cohort('actual-cli-callbacks',host,names,ignored,'jvm_cli_callback_tests::',True,1,a.cli_timeout)
             else:result['skipped'].append({'gate':'actual-cli-callbacks','reason':'basic executable/composition prerequisite failed','accepted':False});save()

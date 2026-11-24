@@ -3,10 +3,12 @@
 use super::*;
 use crate::jvm_class_metadata::{ConstantValue, ValueType};
 use crate::jvm_operation_plan::{
-    self as jvm, BoundBodyPlan, CallArgumentConversion, CallPlan, Codec, FieldKey, Frontier,
-    InvocationArgumentStep, Operation, Route,
+    self as jvm, BoundBodyPlan, CallArgumentConversion, CallPlan, Codec, FieldKey, FieldPlan,
+    Frontier, InvocationArgumentStep, Operation, Route,
 };
-use crate::original_java_authority::{ArgumentConversionKind, InvocationMode, ReceiverRole};
+use crate::original_java_authority::{
+    ArgumentConversionKind, FieldReceiverRole, InvocationMode, ReceiverRole,
+};
 
 pub(super) enum Dispatch {
     Handled(RustExpr, RustSlotShape),
@@ -166,6 +168,23 @@ fn field_read(
     ctx: LowerCtx,
     env: &ShapeEnv,
 ) -> Result<(RustExpr, RustSlotShape), Frontier> {
+    field_read_at(plan, field, receiver(plan), None, false, ctx, env)
+}
+fn field_read_at(
+    plan: &BoundBodyPlan<'_, '_>,
+    field: &FieldKey,
+    actual_receiver: RustExpr,
+    logical_type: Option<&JavaType>,
+    check_constant_receiver: bool,
+    ctx: LowerCtx,
+    env: &ShapeEnv,
+) -> Result<(RustExpr, RustSlotShape), Frontier> {
+    if field.is_volatile() {
+        return Err(Frontier::new(
+            "jvm_volatile_field",
+            "JNI volatile ordering has not been established",
+        ));
+    }
     let kind = field.value_type()?;
     let result = if let Some(value) = field.constant() {
         match (value, &kind) {
@@ -206,7 +225,7 @@ fn field_read(
                 ValueType::Reference(_) => "get_reference",
                 _ => return Err(Frontier::new("jvm_field_lane", "unsupported field lane")),
             };
-            let value = checked(field_expr, getter, vec![reference(receiver(plan))]);
+            let value = checked(field_expr, getter, vec![reference(actual_receiver.clone())]);
             if kind == ValueType::Primitive(PrimitiveType::Char) {
                 function_call_projection(RustExpr::path(["JavaCodeUnit"]), vec![value])
             } else {
@@ -214,7 +233,87 @@ fn field_read(
             }
         }
     };
-    Ok((result, shape(&kind, ctx)?))
+    let result = if check_constant_receiver && !field.is_static() && field.constant().is_some() {
+        let owner = plan.metadata().class_index(field.owner())?;
+        block(
+            vec![RustStmt::Expr(checked(
+                vm(plan),
+                "check_receiver",
+                vec![
+                    borrowed(indexed(plan, "classes", owner)),
+                    reference(actual_receiver),
+                ],
+            ))],
+            result,
+        )
+    } else {
+        result
+    };
+    let shape = if let Some(logical_type) = logical_type {
+        ctx.representations
+            .project_world_slot(&RustSlotShape::conservative(logical_type.clone()))
+    } else {
+        shape(&kind, ctx)?
+    };
+    Ok((result, shape))
+}
+/// Only VALUE qualifiers execute. TYPE/PACKAGE qualifiers are namespace
+/// syntax; IMPLICIT uses this, including canonical Name -> This.field rewrites.
+fn selected_receiver(
+    plan: &BoundBodyPlan<'_, '_>,
+    selected: &FieldPlan,
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Result<(Vec<RustStmt>, RustExpr), Frontier> {
+    match selected.receiver_role() {
+        FieldReceiverRole::Value => {
+            let Expr::FieldAccess(value, _, _) = expr else {
+                return Err(Frontier::new(
+                    "jvm_field_receiver",
+                    "selected VALUE qualifier missing",
+                ));
+            };
+            let mut names = CallNames::new(env);
+            let name = names.fresh("__jvm_field_receiver");
+            Ok((
+                vec![stage(
+                    name.clone(),
+                    lower_expr_with_refinements(value, env, ctx, refinements),
+                )],
+                RustExpr::Var(name),
+            ))
+        }
+        FieldReceiverRole::Implicit => Ok((vec![], receiver(plan))),
+        FieldReceiverRole::Type | FieldReceiverRole::Package if selected.key().is_static() => {
+            Ok((vec![], RustExpr::path(["None"])))
+        }
+        _ => Err(Frontier::new(
+            "jvm_field_receiver",
+            "unsupported selected field qualifier",
+        )),
+    }
+}
+fn selected_field_read(
+    plan: &BoundBodyPlan<'_, '_>,
+    selected: &FieldPlan,
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Result<(RustExpr, RustSlotShape), Frontier> {
+    let (prelude, receiver) = selected_receiver(plan, selected, expr, env, ctx, refinements)?;
+    let (value, shape) = field_read_at(
+        plan,
+        selected.key(),
+        receiver,
+        Some(selected.logical_type()),
+        true,
+        ctx,
+        env,
+    )?;
+    Ok((block(prelude, value), shape))
 }
 fn converted_argument(
     plan: &BoundBodyPlan<'_, '_>,
@@ -465,7 +564,21 @@ fn method_call(
     };
     Ok((block(statements, result), shape(selected.result(), ctx)?))
 }
-fn array_element(array: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Result<JavaType, Frontier> {
+fn array_element(
+    plan: &BoundBodyPlan<'_, '_>,
+    array: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+) -> Result<JavaType, Frontier> {
+    if let Route::Planned(Operation::SelectedField(selected)) = plan.body().operation(array) {
+        return match crate::types::without_nullable(selected.logical_type()) {
+            JavaType::Array(element) => Ok(element.as_ref().clone()),
+            _ => Err(Frontier::new(
+                "jvm_array_type",
+                "selected field is not a Java array",
+            )),
+        };
+    }
     let actual = infer_expr_shape_with_context(array, env, ctx.expr_shape_context());
     match crate::types::without_nullable(&actual.java_ty) {
         JavaType::Array(element) => Ok(element.as_ref().clone()),
@@ -483,7 +596,7 @@ fn array_read(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Result<(RustExpr, RustSlotShape), Frontier> {
-    let element = array_element(array, env, ctx)?;
+    let element = array_element(plan, array, env, ctx)?;
     let mut local = env.clone();
     let array_name = local.fresh_local_name("__jvm_array");
     let index_name = local.fresh_local_name("__jvm_index");
@@ -630,12 +743,22 @@ fn primitive_array_element(
         Route::Planned(Operation::Field(field)) => field
             .value_type()
             .is_ok_and(|kind| descriptor_element(&kind)),
+        Route::Planned(Operation::SelectedField(field)) => {
+            matches!(crate::types::without_nullable(field.logical_type()), JavaType::Array(element) if matches!(element.as_ref(), JavaType::Primitive(_)))
+                && field
+                    .key()
+                    .value_type()
+                    .is_ok_and(|kind| descriptor_element(&kind))
+        }
         Route::Planned(Operation::Name) => {
-            let Expr::Var(name) = array else {
+            let Expr::Var(name, _) = array else {
                 return false;
             };
             if captured_assignment_name_has_lexical_binding(name, env) {
-                matches!(array_element(array, env, ctx), Ok(JavaType::Primitive(_)))
+                matches!(
+                    array_element(plan, array, env, ctx),
+                    Ok(JavaType::Primitive(_))
+                )
             } else {
                 matches!(plan.body().own_field(name),Ok(Some(field))if field.value_type().is_ok_and(|kind|descriptor_element(&kind)))
             }
@@ -664,8 +787,12 @@ fn expression_primitive(
         Route::Planned(Operation::Field(field)) => {
             matches!(field.value_type(), Ok(ValueType::Primitive(_)))
         }
+        Route::Planned(Operation::SelectedField(field)) => {
+            matches!(field.logical_type(), JavaType::Primitive(_))
+                && matches!(field.key().value_type(), Ok(ValueType::Primitive(_)))
+        }
         Route::Planned(Operation::Name) => {
-            let Expr::Var(name) = expr else {
+            let Expr::Var(name, _) = expr else {
                 return false;
             };
             if captured_assignment_name_has_lexical_binding(name, env) {
@@ -684,7 +811,7 @@ fn expression_primitive(
         Route::Planned(Operation::PrimitiveCast | Operation::Conditional)
         | Route::DelegatePrimitive => primitive_only(plan, expr, env, ctx),
         Route::Unsupported(reason) if reason.code() == "jvm_foreign_expression" => {
-            matches!(expr,Expr::Var(name)if captured_assignment_name_has_lexical_binding(name,env))
+            matches!(expr,Expr::Var(name, _)if captured_assignment_name_has_lexical_binding(name,env))
                 && declared_local()
         }
         _ => false,
@@ -701,7 +828,7 @@ fn primitive_only(
             value,
             Literal::Null | Literal::String(_) | Literal::StringUtf16(_)
         ),
-        Expr::Var(_) => expression_primitive(plan, expr, env, ctx),
+        Expr::Var(_, _) => expression_primitive(plan, expr, env, ctx),
         Expr::Binary { left, right, .. } => {
             expression_primitive(plan, left, env, ctx)
                 && expression_primitive(plan, right, env, ctx)
@@ -741,7 +868,7 @@ pub(super) fn lower(
         // Shared primitive lowering may name its own fresh checked scalar
         // temporaries. This exception grants no reference/member/site authority.
         if reason.code() == "jvm_foreign_expression"
-            && matches!(expr, Expr::Var(_))
+            && matches!(expr, Expr::Var(_, _))
             && primitive_only(plan, expr, env, ctx)
         {
             return Dispatch::DelegatePrimitive;
@@ -791,7 +918,7 @@ pub(super) fn lower(
                     .project_world_slot(&RustSlotShape::conservative(JavaType::String)),
             )),
             Route::Planned(Operation::Name) => {
-                let Expr::Var(name) = expr else {
+                let Expr::Var(name, _) = expr else {
                     return Err(Frontier::new("jvm_name_shape", "name/source node mismatch"));
                 };
                 if captured_assignment_name_has_lexical_binding(name, env) {
@@ -801,7 +928,7 @@ pub(super) fn lower(
                         let logical =
                             infer_expr_shape_with_context(expr, env, ctx.expr_shape_context());
                         Some((
-                            copied(RustExpr::Var(crate::parser::to_snake_case(name))),
+                            copied(RustExpr::Var(env.binding_access_name(name).map(str::to_owned).unwrap_or_else(|| crate::parser::to_snake_case(name)))),
                             ctx.representations.project_world_slot(&logical),
                         ))
                     }
@@ -834,6 +961,20 @@ pub(super) fn lower(
                 ))
             }
             Route::Planned(Operation::Field(field)) => Some(field_read(plan, &field, ctx, env)?),
+            Route::Planned(Operation::SelectedField(field)) => Some(selected_field_read(
+                plan,
+                &field,
+                expr,
+                env,
+                ctx,
+                refinements,
+            )?),
+            Route::Planned(Operation::NamespaceQualifier) => {
+                return Err(Frontier::new(
+                    "jvm_namespace_value",
+                    "namespace qualifier cannot be evaluated as a Java value",
+                ))
+            }
             Route::Planned(Operation::Call(selected)) => Some(method_call(
                 plan,
                 expr,
@@ -862,7 +1003,7 @@ pub(super) fn lower(
                 Some(array_read(plan, array, index, env, ctx, refinements)?)
             }
             Route::Planned(Operation::ArrayLength) => {
-                let Expr::FieldAccess(array, name) = expr else {
+                let Expr::FieldAccess(array, name, _) = expr else {
                     return Err(Frontier::new(
                         "jvm_array_shape",
                         "array length/source node mismatch",
@@ -871,7 +1012,7 @@ pub(super) fn lower(
                 if name != "length" {
                     return Err(Frontier::new("jvm_array_shape", "wrong array intrinsic"));
                 }
-                array_element(array, env, ctx)?;
+                array_element(plan, array, env, ctx)?;
                 let array = lower_expr_with_refinements(array, env, ctx, refinements);
                 Some((
                     checked(vm(plan), "array_length", vec![reference(array)]),
@@ -1115,10 +1256,15 @@ pub(super) fn capture_target(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Result<Option<Place>, Frontier> {
+    let selected = match plan.body().operation(target) {
+        Route::Planned(Operation::SelectedField(selected)) => Some(selected),
+        _ => None,
+    };
     let field = match plan.body().operation(target) {
+        Route::Planned(Operation::SelectedField(selected)) => Some(selected.key().clone()),
         Route::Planned(Operation::Field(field)) => Some(field),
         Route::Planned(Operation::Name) => {
-            let Expr::Var(name) = target else {
+            let Expr::Var(name, _) = target else {
                 return Err(Frontier::new("jvm_place_shape", "name/source mismatch"));
             };
             if captured_assignment_name_has_lexical_binding(name, env) {
@@ -1137,16 +1283,38 @@ pub(super) fn capture_target(
                 "final stores belong to declaring JVM constructor/class initializer scaffolds",
             ));
         }
+        if field.is_volatile() {
+            return Err(Frontier::new(
+                "jvm_volatile_field",
+                "JNI volatile ordering has not been established",
+            ));
+        }
         let index = plan.metadata().field_index(&field)?;
-        let (read, shape) = field_read(plan, &field, ctx, env)?;
+        let (prelude, captured_receiver) = if let Some(selected) = &selected {
+            selected_receiver(plan, selected, target, env, ctx, refinements)?
+        } else {
+            (vec![], receiver(plan))
+        };
+        // Merely constructing read IR performs no access. Plain writes append
+        // only the captured qualifier before RHS; compound mode evaluates read
+        // (including null/init failure) before RHS through the common Place.
+        let (read, shape) = field_read_at(
+            plan,
+            &field,
+            captured_receiver.clone(),
+            selected.as_ref().map(|p| p.logical_type()),
+            true,
+            ctx,
+            env,
+        )?;
         let kind = field.value_type()?;
         return Ok(Some(Place {
-            prelude: vec![],
+            prelude,
             shape,
             read,
             store: Store::Field {
                 field: indexed(plan, "fields", index),
-                receiver: receiver(plan),
+                receiver: captured_receiver,
                 kind,
                 is_static: field.is_static(),
             },
@@ -1155,7 +1323,7 @@ pub(super) fn capture_target(
     let Expr::ArrayAccess(array, index) = target else {
         return Ok(None);
     };
-    let element = array_element(array, env, ctx)?;
+    let element = array_element(plan, array, env, ctx)?;
     let char_element = element == JavaType::Primitive(PrimitiveType::Char);
     if !char_element && !crate::execution_world::is_java_reference(&element) {
         return Err(Frontier::new(

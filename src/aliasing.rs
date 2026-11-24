@@ -650,7 +650,7 @@ impl<'a> NativeAliasStorage<'a> {
         facts: &FactSet,
     ) -> Option<crate::slot_shape::RustSlotShape> {
         match place {
-            Expr::Var(name) => match binding_at(name) {
+            Expr::Var(name, _) => match binding_at(name) {
                 Some(binding) => self.shapes.get(binding).copied().cloned(),
                 // A lexical binding shadows a same-named instance field even
                 // when that binding has no supported storage witness.
@@ -665,7 +665,7 @@ impl<'a> NativeAliasStorage<'a> {
                     args: vec![],
                 },
             )),
-            Expr::FieldAccess(receiver, field) => {
+            Expr::FieldAccess(receiver, field, _) => {
                 let parent = self.place_shape(receiver, binding_at, facts)?;
                 self.signatures?
                     .field_shape_for_receiver_type(&parent.java_ty, field)
@@ -901,10 +901,10 @@ fn collect_in_body(
             // Field/array stores and reconstructed nominal shapes are not
             // admitted by this direct-local reference transfer proof.
             let copy = match point.stmt {
-                Stmt::VarDecl { binding: Some(target), initializer: Some(Expr::Var(source)), .. }
+                Stmt::VarDecl { binding: Some(target), initializer: Some(Expr::Var(source, _)), .. }
                     if source == &point.original => native_storage.shapes.get(target)
                         .map(|target| (source.as_str(), (*target).clone())),
-                Stmt::Assign { target: Expr::Var(target), value: Expr::Var(source) }
+                Stmt::Assign { target: Expr::Var(target, _), value: Expr::Var(source, _) }
                     if source == &point.original => binding_at(target)
                         .and_then(|binding| native_storage.shapes.get(binding))
                         .map(|target| (source.as_str(), (*target).clone())),
@@ -946,7 +946,7 @@ fn collect_in_body(
                 // nor valid evidence for this reference-preserving boundary.
                 alias.native_allocation_preserved = true;
             }
-            if let Stmt::Assign { target: target @ Expr::ArrayAccess(receiver, _), value: Expr::Var(source) } = point.stmt {
+            if let Stmt::Assign { target: target @ Expr::ArrayAccess(receiver, _), value: Expr::Var(source, _) } = point.stmt {
                 // An Object[] cell receives the original immutable Character
                 // header through its checked reference-array codec. Replacing
                 // that cell later does not clone or mutate the Character.
@@ -1074,7 +1074,7 @@ fn alias_points<'a>(
                 initializer,
                 ..
             } => {
-                if let Some(Expr::Var(source)) = initializer
+                if let Some(Expr::Var(source, _)) = initializer
                     && !java_type_is_value_like(ty)
                     && source != name
                     && liveness.binding_is_live_after(stmt, source) == Some(true)
@@ -1094,7 +1094,7 @@ fn alias_points<'a>(
                 }
                 if initializer.as_ref().is_some_and(|initializer| {
                     native_live_map_entry_initializer(initializer, &local_types)
-                        || matches!(initializer, Expr::Var(source) if live_native_map_entries.contains(source))
+                        || matches!(initializer, Expr::Var(source, _) if live_native_map_entries.contains(source))
                 }) {
                     live_native_map_entries.insert(name.clone());
                 }
@@ -1102,7 +1102,7 @@ fn alias_points<'a>(
             }
             Stmt::Assign {
                 target,
-                value: Expr::Var(source),
+                value: Expr::Var(source, _),
             } => {
                 let Some(source_ty) = local_types.get(source) else {
                     continue;
@@ -1126,10 +1126,10 @@ fn alias_points<'a>(
                 });
             }
             Stmt::Assign {
-                target: Expr::Var(name),
+                target: Expr::Var(name, _),
                 value,
             } => {
-                if !matches!(value, Expr::Var(source) if live_native_map_entries.contains(source)) {
+                if !matches!(value, Expr::Var(source, _) if live_native_map_entries.contains(source)) {
                     live_native_map_entries.remove(name);
                 }
             }
@@ -1170,7 +1170,7 @@ fn native_live_map_entry_initializer(
     else {
         return false;
     };
-    let Expr::Var(map_name) = map.as_ref() else {
+    let Expr::Var(map_name, _) = map.as_ref() else {
         return false;
     };
     next_name == "next"
@@ -1189,7 +1189,7 @@ fn native_live_map_entry_initializer(
 
 fn alias_storage_receiver(target: &Expr) -> Option<AliasHandle> {
     match target {
-        Expr::FieldAccess(_, _) => alias_handle_for_storage_receiver(target),
+        Expr::FieldAccess(_, _, _) => alias_handle_for_storage_receiver(target),
         Expr::ArrayAccess(receiver, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
@@ -1201,12 +1201,12 @@ fn alias_storage_receiver(target: &Expr) -> Option<AliasHandle> {
 
 fn alias_handle_for_storage_receiver(receiver: &Expr) -> Option<AliasHandle> {
     match receiver {
-        Expr::Var(alias) => Some(AliasHandle::Local(alias.clone())),
+        Expr::Var(alias, _) => Some(AliasHandle::Local(alias.clone())),
         Expr::This => None,
-        Expr::FieldAccess(inner, field) if matches!(inner.as_ref(), Expr::This) => {
+        Expr::FieldAccess(inner, field, _) if matches!(inner.as_ref(), Expr::This) => {
             Some(AliasHandle::ThisField(field.clone()))
         }
-        Expr::FieldAccess(inner, field) => Some(AliasHandle::ObjectField {
+        Expr::FieldAccess(inner, field, _) => Some(AliasHandle::ObjectField {
             owner: reference_place_name(inner)?,
             field: field.clone(),
         }),
@@ -1218,9 +1218,9 @@ fn alias_handle_for_storage_receiver(receiver: &Expr) -> Option<AliasHandle> {
 /// diagnostic place identity, not a claim that either reference can be copied.
 fn reference_place_name(expr: &Expr) -> Option<String> {
     match expr {
-        Expr::Var(name) => Some(name.clone()),
+        Expr::Var(name, _) => Some(name.clone()),
         Expr::This => Some("this".into()),
-        Expr::FieldAccess(owner, field) => {
+        Expr::FieldAccess(owner, field, _) => {
             Some(format!("{}.{field}", reference_place_name(owner)?))
         }
         _ => None,
@@ -1546,7 +1546,7 @@ fn lambda_invocation_name(name: &str) -> bool {
 
 fn push_write_target(target: &Expr, out: &mut Vec<(String, MutationKind)>) {
     match target {
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             if let Some(handle) = reference_place_name(receiver) {
                 out.push((
                     handle.clone(),
@@ -1714,7 +1714,7 @@ fn visit_stmt_exprs(stmt: &Stmt, visit: &mut impl FnMut(&Expr)) {
 
 fn visit_subexpressions(expr: &Expr, visit: &mut impl FnMut(&Expr)) {
     match expr {
-        Expr::FieldAccess(inner, _)
+        Expr::FieldAccess(inner, _, _)
         | Expr::MethodReference {
             receiver: Some(inner),
             ..
@@ -1784,7 +1784,7 @@ fn visit_subexpressions(expr: &Expr, visit: &mut impl FnMut(&Expr)) {
             crate::java_ir::LambdaBody::Block(_) => {}
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -1895,7 +1895,7 @@ fn block_reads_field_place(block: &Block, receiver_name: Option<&str>, field: &s
 
 fn expr_reads_field_place(expr: &Expr, receiver_name: Option<&str>, field: &str) -> bool {
     match expr {
-        Expr::FieldAccess(receiver, name)
+        Expr::FieldAccess(receiver, name, _)
             if name == field
                 && match receiver_name {
                     Some(owner) => reference_place_name(receiver).as_deref() == Some(owner),
@@ -2060,15 +2060,15 @@ mod tests {
         let expr = Expr::New { origin: Default::default(),
             infer_type_arguments: false,
             ty: JavaType::Unknown("Inner".to_string()),
-            qualifier: Some(Box::new(Expr::Var("outer".to_string()))),
-            args: vec![Expr::Var("arg".to_string())],
+            qualifier: Some(Box::new(Expr::Var("outer".to_string(), Default::default()))),
+            args: vec![Expr::Var("arg".to_string(), Default::default())],
             body: None,
             resolved: None,
         };
         let mut visited = Vec::new();
 
         visit_subexpressions(&expr, &mut |expr| {
-            if let Expr::Var(name) = expr {
+            if let Expr::Var(name, _) = expr {
                 visited.push(name.clone());
             }
         });
@@ -2187,7 +2187,7 @@ mod tests {
             }
         }
         let next = call(
-            call(call(Expr::Var("map".to_string()), "entrySet"), "iterator"),
+            call(call(Expr::Var("map".to_string(), Default::default()), "entrySet"), "iterator"),
             "next",
         );
         let mut local_types = HashMap::new();
@@ -2522,7 +2522,7 @@ mod tests {
             &facts,
         );
         let storage = NativeAliasStorage::default().with_fields(ty, &signatures, &facts);
-        let place = Expr::Var("rows".into());
+        let place = Expr::Var("rows".into(), Default::default());
         assert!(
             storage
                 .place_shape(&place, &|_| Some(binding), &facts)

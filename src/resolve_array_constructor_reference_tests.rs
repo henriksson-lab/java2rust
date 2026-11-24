@@ -409,7 +409,7 @@ fn array_constructor_reference_null_return_binding_publishes_actual_producer_ret
     let binding=sig.locals().iter().find(|local|local.name()=="returning_null").expect("normalized actual receiver binding");
     let mut actual_terminal=None;
     crate::semantic_analysis::walk_block_exprs(run.body.as_ref().unwrap(),&mut |expr|{
-        if matches!(expr,Expr::Call{receiver:Some(receiver),name,..} if matches!(receiver.as_ref(),Expr::Var(name)if name=="returning_null") && matches!(name.as_str(),"toArray"|"to_array")){
+        if matches!(expr,Expr::Call{receiver:Some(receiver),name,..} if matches!(receiver.as_ref(),Expr::Var(name, _)if name=="returning_null") && matches!(name.as_str(),"toArray"|"to_array")){
             actual_terminal=Some(expr.clone());
         }
     });

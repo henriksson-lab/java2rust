@@ -314,7 +314,7 @@ pub(crate) fn visit_original_anonymous_scope_roots(member: &mut Member, visit: &
     fn expression(value: &mut Expr, visit: &mut impl FnMut(&mut Expr)) {
         if matches!(value, Expr::New { body: Some(_), .. }) { visit(value); }
         match value {
-            Expr::FieldAccess(v, _) | Expr::Unary { expr: v, .. } | Expr::Cast { expr: v, .. } | Expr::InstanceOf { expr: v, .. } => expression(v, visit),
+            Expr::FieldAccess(v, _, _) | Expr::Unary { expr: v, .. } | Expr::Cast { expr: v, .. } | Expr::InstanceOf { expr: v, .. } => expression(v, visit),
             Expr::ArrayAccess(a, b) | Expr::Binary { left: a, right: b, .. } => { expression(a, visit); expression(b, visit); },
             Expr::ArrayCreation { dimensions, initializer, .. } => { for v in dimensions { expression(v, visit); } if let Some(values) = initializer { for v in values { expression(v, visit); } } },
             Expr::ArrayInitializer(values) => for v in values { expression(v, visit); },
@@ -324,7 +324,7 @@ pub(crate) fn visit_original_anonymous_scope_roots(member: &mut Member, visit: &
             Expr::New { qualifier, args, .. } => { if let Some(v) = qualifier { expression(v, visit); } for v in args { expression(v, visit); } },
             Expr::Lambda { body, .. } => match body { LambdaBody::Expr(v) => expression(v, visit), LambdaBody::Block(b) => block_roots(b, visit) },
             Expr::MethodReference { receiver, .. } => if let Some(v) = receiver { expression(v, visit); },
-            Expr::Literal(_) | Expr::Var(_) | Expr::This | Expr::Super | Expr::ClassLiteral(_) | Expr::Unsupported { .. } | Expr::Raw(_) => {},
+            Expr::Literal(_) | Expr::Var(_, _) | Expr::This | Expr::Super | Expr::ClassLiteral(_) | Expr::Unsupported { .. } | Expr::Raw(_) => {},
         }
     }
     fn statement(value: &mut Stmt, visit: &mut impl FnMut(&mut Expr)) {
@@ -418,7 +418,7 @@ fn ty_in_scope(value:&mut JavaType,substitutions:&Substitutions,values:&ValueSco
 fn alpha_type_receiver(receiver:&mut Expr,substitutions:&Substitutions,values:&ValueScope<'_>){
     if values.rename.is_none(){return;}
     match receiver{
-        Expr::Var(name)if values.method_reference_value_binding(name,true).is_none()=>{
+        Expr::Var(name, _)if values.method_reference_value_binding(name,true).is_none()=>{
             if let Some(selected)=substitutions.get(name){
                 match selected{
                     JavaType::Named{name:fresh,args}if args.is_empty()=>*name=fresh.clone(),
@@ -429,7 +429,7 @@ fn alpha_type_receiver(receiver:&mut Expr,substitutions:&Substitutions,values:&V
                 }
             }
         }
-        Expr::FieldAccess(receiver,_)=>alpha_type_receiver(receiver,substitutions,values),_=>{},
+        Expr::FieldAccess(receiver,_, _)=>alpha_type_receiver(receiver,substitutions,values),_=>{},
     }
 }
 
@@ -926,7 +926,7 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &ValueScope<'_>
         _=>None,
     };
     match value {
-        Expr::FieldAccess(receiver,_)=>{alpha_type_receiver(receiver,substitutions,values);expr(receiver,substitutions,values);}
+        Expr::FieldAccess(receiver,_, _)=>{alpha_type_receiver(receiver,substitutions,values);expr(receiver,substitutions,values);}
         Expr::Unary{expr:receiver,..}=>expr(receiver,substitutions,values),
         Expr::ArrayAccess(left, right) | Expr::Binary { left, right, .. } => {
             expr(left, substitutions, values);
@@ -1096,7 +1096,7 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &ValueScope<'_>
         }
         Expr::ClassLiteral(declared) => ty_in_scope(declared, substitutions, values),
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::Raw(_)
@@ -1220,7 +1220,7 @@ mod tests {
             panic!()
         };
         assert_eq!(*local, JavaType::String);
-        assert!(matches!(initializer, Some(Expr::Var(name)) if name == "value"));
+        assert!(matches!(initializer, Some(Expr::Var(name, _)) if name == "value"));
         let Stmt::VarDecl {
             binding: original_binding,
             ..

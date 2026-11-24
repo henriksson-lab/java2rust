@@ -14,7 +14,7 @@ fn runtime_reader_facades_require_exact_native_owner_in_registry_and_call_plan()
             let types = args.iter().map(|_|JavaType::Primitive(PrimitiveType::Int)).collect::<Vec<_>>();
             let key = CallableKey::method(owner, method, Staticness::Unknown, args.len());
             assert_eq!(facts.facade_abi_for_call(&key,&types).is_some(),native,"{owner}.{method}");
-            assert_eq!(crate::call_plan::facade_abi_for_receiver_call(&Expr::Var("reader".into()),method,&args,&facts,&index,&env).is_some(),native,"actual selected receiver {owner}.{method}");
+            assert_eq!(crate::call_plan::facade_abi_for_receiver_call(&Expr::Var("reader".into(), Default::default()),method,&args,&facts,&index,&env).is_some(),native,"actual selected receiver {owner}.{method}");
         }
     }
 }
@@ -32,7 +32,7 @@ fn exact_foreign_provider_keeps_its_own_reader_contract() {
     assert_eq!(facts.facade_abi_for_call(&key,&[]).unwrap().rust_path,"foreign_reader::read");
     let index = ExternalFactLookupIndex::new(&facts);
     let mut env=TypeEnv::new();env.insert_local("reader",JavaType::Named{name:"foreign.StringReader".into(),args:vec![]});
-    let selected=crate::call_plan::facade_abi_for_receiver_call(&Expr::Var("reader".into()),"read",&[],&facts,&index,&env).unwrap();
+    let selected=crate::call_plan::facade_abi_for_receiver_call(&Expr::Var("reader".into(), Default::default()),"read",&[],&facts,&index,&env).unwrap();
     assert_eq!(selected.rust_path,"foreign_reader::read");
     assert_eq!(selected.result,ResultAbi::Plain);
 }

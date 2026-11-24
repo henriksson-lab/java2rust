@@ -31,10 +31,10 @@ pub(crate) enum BoundMethodReferenceReceiver {
 impl BoundMethodReferenceReceiver {
     pub(crate) fn source_expr(&self) -> crate::java_ir::Expr {
         match self {
-            Self::Local(name) => crate::java_ir::Expr::Var(name.clone()),
+            Self::Local(name) => crate::java_ir::Expr::Var(name.clone(), Default::default()),
             Self::InstanceField(name) => crate::java_ir::Expr::FieldAccess(
                 Box::new(crate::java_ir::Expr::This),
-                name.clone(),
+                name.clone(), Default::default(),
             ),
         }
     }
@@ -72,8 +72,8 @@ pub(crate) fn bound_method_reference_source(
     use crate::java_ir::{Expr, JavaType};
     if let Some(receiver) = receiver {
         match receiver {
-            Expr::This | Expr::Super | Expr::Var(_) => {}
-            Expr::FieldAccess(_, _) => {
+            Expr::This | Expr::Super | Expr::Var(_, _) => {}
+            Expr::FieldAccess(_, _, _) => {
                 let ty = crate::types::infer_expr_type(receiver, env.type_env());
                 if !matches!(ty, JavaType::Unknown(_)) {
                     return Some(receiver.clone());
@@ -85,7 +85,7 @@ pub(crate) fn bound_method_reference_source(
     }
     bound_method_reference_receiver(target, env).map(|receiver| match receiver {
         BoundMethodReferenceReceiver::InstanceField(ref name) if env.is_static_field(name) => {
-            Expr::Var(name.clone())
+            Expr::Var(name.clone(), Default::default())
         }
         receiver => receiver.source_expr(),
     })
@@ -160,7 +160,7 @@ mod tests {
         );
         assert_eq!(
             super::bound_method_reference_source("target", None, &env),
-            Some(crate::java_ir::Expr::Var("target".into()))
+            Some(crate::java_ir::Expr::Var("target".into(), Default::default()))
         );
     }
 

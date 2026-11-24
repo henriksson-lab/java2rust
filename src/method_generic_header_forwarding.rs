@@ -115,7 +115,7 @@ impl Check<'_>{
     fn receiver_owner(&self,expr:&Expr)->Option<&TypeDecl>{
         match expr{
             Expr::This=>Some(self.owner),
-            Expr::Var(name)=>{
+            Expr::Var(name, _)=>{
                 if let Some(binding)=self.env.iter().rev().find(|binding|&binding.name==name){
                     let JavaType::Named{name,..}=crate::types::without_nullable(&binding.ty)else{return None;};
                     if self.method.type_params.contains(name){return None;}
@@ -164,9 +164,9 @@ impl Check<'_>{
     fn expr(&mut self,expr:&Expr)->Value{
         match expr{
             Expr::Literal(Literal::Null)=>Value::Null,
-            Expr::Var(name)=>self.env.iter().rev().find(|binding|&binding.name==name).map(|binding|binding.value.clone())
+            Expr::Var(name, _)=>self.env.iter().rev().find(|binding|&binding.name==name).map(|binding|binding.value.clone())
                 .or_else(||self.field(self.owner,name).map(Value::Header)).unwrap_or(Value::Unknown),
-            Expr::FieldAccess(receiver,name)=>{
+            Expr::FieldAccess(receiver,name, _)=>{
                 let header=self.receiver_owner(receiver).and_then(|owner|self.field(owner,name));
                 self.expr(receiver);header.map(Value::Header).unwrap_or(Value::Unknown)
             },
@@ -232,7 +232,7 @@ impl Check<'_>{
         }
     }
     fn assign(&mut self,target:&Expr,value:Value){
-        if let Expr::Var(name)=target{
+        if let Expr::Var(name, _)=target{
             if let Some(binding)=self.env.iter_mut().rev().find(|binding|&binding.name==name){
                 if bare(&binding.ty,self.binder)&&!matches!(value,Value::Canonical(_)|Value::Null){self.valid=false;}
                 binding.value=match(value,binding.slot.as_ref()){

@@ -211,6 +211,28 @@ fn emit_one_inner(
         current_receiver: (!is_static).then_some(ReceiverPlan::Shared),
         ..ctx
     };
+    // Context/receiver headers remain immutable. Only exact callable binding
+    // writes require mutable Rust parameter bindings; mutating an object field
+    // or an array element does not reassign its Java reference parameter.
+    let parameter_offset = 1 + usize::from(!is_static);
+    for (parameter, rust_parameter) in plan
+        .body()
+        .parameters()
+        .iter()
+        .zip(params.iter_mut().skip(parameter_offset))
+    {
+        let written = parameter.binding.as_ref().is_some_and(|binding| {
+            current_callable_binding_facts(binding, body_ctx).is_some_and(|facts| {
+                facts
+                    .uses()
+                    .iter()
+                    .any(|use_| matches!(use_, BindingUse::Mutated))
+            })
+        });
+        if written {
+            rust_parameter.name = format!("mut {}", rust_parameter.name);
+        }
+    }
     let mut body = if let Some(statements) = statements {
         lower_statements_with_refinements(
             statements,

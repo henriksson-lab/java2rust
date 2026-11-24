@@ -731,7 +731,7 @@ fn expr_uses_broad_ioutils_facade(expr: &Expr) -> bool {
                     .is_some_and(expr_uses_broad_ioutils_facade)
                 || args.iter().any(expr_uses_broad_ioutils_facade)
         }
-        Expr::FieldAccess(receiver, _) => expr_uses_broad_ioutils_facade(receiver),
+        Expr::FieldAccess(receiver, _, _) => expr_uses_broad_ioutils_facade(receiver),
         Expr::ArrayAccess(array, index) => {
             expr_uses_broad_ioutils_facade(array) || expr_uses_broad_ioutils_facade(index)
         }
@@ -784,7 +784,7 @@ fn expr_uses_broad_ioutils_facade(expr: &Expr) -> bool {
         Expr::ClassLiteral(ty) => java_type_uses_broad_ioutils_facade(ty),
         Expr::MethodReference { target, .. } => is_broad_ioutils_type_name(target),
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::Raw(_)
@@ -793,7 +793,7 @@ fn expr_uses_broad_ioutils_facade(expr: &Expr) -> bool {
 }
 
 fn expr_is_broad_ioutils_receiver(expr: &Expr) -> bool {
-    matches!(expr, Expr::Var(name) if is_broad_ioutils_type_name(name))
+    matches!(expr, Expr::Var(name, _) if is_broad_ioutils_type_name(name))
 }
 
 fn java_type_uses_broad_ioutils_facade(ty: &JavaType) -> bool {

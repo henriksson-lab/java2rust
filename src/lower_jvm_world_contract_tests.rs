@@ -198,20 +198,20 @@ fn jvm_unary_update_gate_keeps_only_lexical_locations() {
         expr: Box::new(expr),
     };
     assert!(!jvm_unsupported_unary_update(
-        &update(Expr::Var("index".into())),
+        &update(Expr::Var("index".into(), Default::default())),
         &env
     ));
     assert!(jvm_unsupported_unary_update(
-        &update(Expr::Var("field".into())),
+        &update(Expr::Var("field".into(), Default::default())),
         &env
     ));
     assert!(jvm_unsupported_unary_update(
-        &update(Expr::FieldAccess(Box::new(Expr::This), "index".into())),
+        &update(Expr::FieldAccess(Box::new(Expr::This), "index".into(), Default::default())),
         &env
     ));
     assert!(jvm_unsupported_unary_update(
         &update(Expr::ArrayAccess(
-            Box::new(Expr::Var("values".into())),
+            Box::new(Expr::Var("values".into(), Default::default())),
             Box::new(Expr::Literal(Literal::Int(0)))
         )),
         &env
@@ -345,4 +345,35 @@ fn jvm_primitive_composition_rejects_reference_unboxing_and_native_exception_car
             ).unwrap_err().contains("ArithmeticException"));
         }
     }
+}
+
+#[test]
+fn jvm_lexical_store_uses_exact_source_binding_and_collision_safe_access() {
+    let mut env = ShapeEnv::new();
+    let ty = JavaType::String;
+    let shape = RustSlotShape::for_storage(ty.clone());
+    for (source, access, ordinal) in [("ReadPos", "__java_value_ReadPos", 0), ("read_pos", "read_pos", 1)] {
+        env.insert_source_local_shape_with_access_name_java_type_and_binding(
+            source.into(), "read_pos".into(), access.into(), shape.clone(), ty.clone(),
+            Some(BindingId::new(BindingKind::Local, source, ordinal)),
+        );
+    }
+    assert_eq!(jvm_lexical_assignment_storage("ReadPos", &env).unwrap().1, "__java_value_ReadPos");
+    assert_eq!(jvm_lexical_assignment_storage("read_pos", &env).unwrap().1, "read_pos");
+    assert_ne!(env.binding_id("ReadPos"), env.binding_id("read_pos"));
+}
+
+#[test]
+fn jvm_lexical_store_rejects_missing_binding_storage_access_and_field_identity() {
+    let ty = JavaType::Primitive(PrimitiveType::Int);
+    let shape = RustSlotShape::for_storage(ty.clone());
+    let mut env = ShapeEnv::new();
+    assert!(jvm_lexical_assignment_storage("value", &env).unwrap_err().contains("binding"));
+    env.insert_local_shape("value", shape.clone());
+    assert!(jvm_lexical_assignment_storage("value", &env).unwrap_err().contains("access name"));
+    env.insert_local_shape_with_java_type_and_binding("value", shape.clone(), ty.clone(), Some(BindingId::new(BindingKind::Field, "value", 0)));
+    assert!(jvm_lexical_assignment_storage("value", &env).unwrap_err().contains("field binding"));
+    env.insert_local_shape_with_java_type_and_binding("value", shape, ty, Some(BindingId::new(BindingKind::Local, "value", 0)));
+    assert!(jvm_lexical_assignment_storage("value", &env).unwrap_err().contains("access name"));
+    assert!(jvm_lexical_assignment_storage("missing", &env).is_err());
 }

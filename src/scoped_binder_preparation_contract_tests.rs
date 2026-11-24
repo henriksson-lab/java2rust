@@ -63,7 +63,7 @@ fn whole_census_alpha_static_record_and_enum_do_not_rescue_source_sameleaf(){
 fn whole_census_alpha_type_receiver_changes_but_actual_value_receiver_does_not(){
     let source="class Token{static String toString(int x){return \"wrong\";}} class Host<Token extends java.lang.Integer>{String typeCall(){return Token.toString(1);} String valueCall(java.lang.Integer Token){return Token.toString();}}";
     let (programs,pending)=prepare(&[source]);assert!(pending.is_empty(),"{pending:?}");let host=root(&programs,"Host");let mut type_root=None;let mut value_root=None;
-    for (name,out) in [("typeCall",&mut type_root),("valueCall",&mut value_root)]{semantic_analysis::walk_block_exprs(method(host,name).body.as_ref().unwrap(),&mut |e|if let Expr::Call{receiver:Some(receiver),name,..}=e{if name=="toString"{if let Expr::Var(root)=receiver.as_ref(){*out=Some(root.clone());}}});}
+    for (name,out) in [("typeCall",&mut type_root),("valueCall",&mut value_root)]{semantic_analysis::walk_block_exprs(method(host,name).body.as_ref().unwrap(),&mut |e|if let Expr::Call{receiver:Some(receiver),name,..}=e{if name=="toString"{if let Expr::Var(root, _)=receiver.as_ref(){*out=Some(root.clone());}}});}
     assert_eq!(type_root.as_deref(),Some(host.type_params[0].as_str()));assert_eq!(value_root.as_deref(),Some("Token"));
 }
 #[test]

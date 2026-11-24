@@ -615,7 +615,7 @@ pub(crate) fn is_null_reference_expression(expr: &Expr) -> bool {
 }
 
 fn nominal_arrays_as_list_result(receiver: Option<&Expr>, args: &[Expr], env: &TypeEnv) -> Option<JavaType> {
-    let Expr::Var(owner) = receiver? else { return None; };
+    let Expr::Var(owner, _) = receiver? else { return None; };
     let selected = env.static_type_alias(owner).unwrap_or(owner);
     let head = owner.split('.').next().unwrap_or(owner);
     if !matches!(selected, "Arrays" | "java.util.Arrays") || env.is_type_parameter_name(head)
@@ -756,7 +756,7 @@ fn nominal_reference_stream_map_result(receiver: &JavaType, mapper: &Expr, env: 
 pub fn infer_expr_type(expr: &Expr, env: &TypeEnv) -> JavaType {
     match expr {
         Expr::Literal(lit) => literal_type(lit),
-        Expr::Var(name) => env
+        Expr::Var(name, _) => env
             .local_type(name)
             .cloned()
             .or_else(|| env.field_type(name).cloned())
@@ -766,7 +766,7 @@ pub fn infer_expr_type(expr: &Expr, env: &TypeEnv) -> JavaType {
             .clone()
             .unwrap_or_else(|| JavaType::Unknown("this".to_string())),
         Expr::Super => JavaType::Unknown("super".to_string()),
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             if let Some(java_ty) = infer_member_access_type(receiver, field, env) {
                 java_ty
             } else if matches!(receiver.as_ref(), Expr::This) {
@@ -824,7 +824,7 @@ pub fn infer_expr_type(expr: &Expr, env: &TypeEnv) -> JavaType {
                 && let Some(result) = nominal_arrays_as_list_result(receiver.as_deref(), args, env)
             { return result; }
             if name == "asList" && resolved.is_none()
-                && matches!(receiver.as_deref(), Some(Expr::Var(owner)) if matches!(owner.as_str(), "Arrays" | "java.util.Arrays"))
+                && matches!(receiver.as_deref(), Some(Expr::Var(owner, _)) if matches!(owner.as_str(), "Arrays" | "java.util.Arrays"))
                 && nominal_arrays_as_list_result(receiver.as_deref(), args, env).is_none()
             { return JavaType::Unknown("unproved Arrays.asList".into()); }
             if let Some(call) = resolved {
@@ -1653,7 +1653,7 @@ pub(crate) fn infer_member_access_type_with_facts(receiver: &Expr, member: &str,
 }
 
 fn is_static_type_qualifier(receiver: &Expr, env: &TypeEnv) -> bool {
-    let Expr::Var(name) = receiver else {
+    let Expr::Var(name, _) = receiver else {
         return false;
     };
     if env.local_type(name).is_some() || env.field_type(name).is_some() {
@@ -1742,11 +1742,11 @@ fn infer_binary_type(op: BinaryOp, left: &Expr, right: &Expr, env: &TypeEnv) -> 
 
 fn assignment_target_type(target: &Expr, env: &TypeEnv) -> Option<JavaType> {
     match target {
-        Expr::Var(name) => env
+        Expr::Var(name, _) => env
             .local_type(name)
             .cloned()
             .or_else(|| env.field_type(name).cloned()),
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             if matches!(receiver.as_ref(), Expr::This) {
                 env.field_type(field).cloned()
             } else {
@@ -1942,7 +1942,7 @@ mod raw_rust_type_tests {
             Some(&crate::java_ir::JavaType::String)
         );
         assert_eq!(
-            super::infer_expr_type(&crate::java_ir::Expr::Var(source_name.clone()), &env),
+            super::infer_expr_type(&crate::java_ir::Expr::Var(source_name.clone(), Default::default()), &env),
             crate::java_ir::JavaType::String
         );
     }
@@ -1958,7 +1958,7 @@ mod raw_rust_type_tests {
         };
         env.insert_local("rhs", nullable_java_type(owner));
         let field_expr =
-            |field: &str| Expr::FieldAccess(Box::new(Expr::Var("rhs".into())), field.into());
+            |field: &str| Expr::FieldAccess(Box::new(Expr::Var("rhs".into(), Default::default())), field.into(), Default::default());
         for primitive in [
             PrimitiveType::Byte,
             PrimitiveType::Short,
@@ -1975,7 +1975,7 @@ mod raw_rust_type_tests {
             );
             let abs = Expr::Call { origin: Default::default(),
                 type_args: Vec::new(),
-                receiver: Some(Box::new(Expr::Var("Math".into()))),
+                receiver: Some(Box::new(Expr::Var("Math".into(), Default::default()))),
                 name: "abs".into(),
                 args: vec![field_expr("value")],
                 resolved: None,
@@ -2016,7 +2016,7 @@ mod raw_rust_type_tests {
             };
             for ty in [container.clone(), nullable_java_type(container)] {
                 env.insert_local("holder", ty);
-                let field = Expr::FieldAccess(Box::new(Expr::Var("holder".into())), "value".into());
+                let field = Expr::FieldAccess(Box::new(Expr::Var("holder".into(), Default::default())), "value".into(), Default::default());
                 assert_eq!(
                     infer_expr_type(&field, &env),
                     JavaType::Unknown("value".into())
@@ -2025,7 +2025,7 @@ mod raw_rust_type_tests {
             // A parsed source Optional owns its own members; null transparency
             // must retain that owner instead of switching to its type argument.
             env.insert_type_field(owner, "ownField", JavaType::String);
-            let own = Expr::FieldAccess(Box::new(Expr::Var("holder".into())), "ownField".into());
+            let own = Expr::FieldAccess(Box::new(Expr::Var("holder".into(), Default::default())), "ownField".into(), Default::default());
             assert_eq!(infer_expr_type(&own, &env), JavaType::String);
         }
     }
@@ -2314,7 +2314,7 @@ mod primitive_widening_tests {
 mod pattern_condition_scope_tests {
     use super::*;
     fn pattern(name: &str) -> Expr {
-        Expr::InstanceOf { expr: Box::new(Expr::Var("value".into())), ty: JavaType::String, binding: Some(name.into()) }
+        Expr::InstanceOf { expr: Box::new(Expr::Var("value".into(), Default::default())), ty: JavaType::String, binding: Some(name.into()) }
     }
     #[test]
     fn pattern_condition_scope_keeps_exact_java_bindings_and_parent_scope() {

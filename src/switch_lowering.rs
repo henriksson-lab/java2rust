@@ -143,7 +143,7 @@ mod tests {
 
     #[test]
     fn switch_case_condition_builds_structured_exprs() {
-        let selector = Expr::Var("value".to_string());
+        let selector = Expr::Var("value".to_string(), Default::default());
         let expr_case = SwitchCase {
             labels: vec![SwitchLabel::Expr(Expr::Literal(Literal::Int(1)))],
             statements: Vec::new(),

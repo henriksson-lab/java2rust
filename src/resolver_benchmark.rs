@@ -1582,7 +1582,7 @@ fn collect_anonymous_constructor_target_names_for_expr(
                 }
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -1659,7 +1659,7 @@ fn collect_anonymous_constructor_target_names_for_expr(
             }
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -4525,7 +4525,7 @@ fn collect_expr_source_dependency_resolution_counts(
     report: &mut ResolverBenchmarkReport,
 ) {
     match expr {
-        Expr::FieldAccess(receiver, field_name) => {
+        Expr::FieldAccess(receiver, field_name, _) => {
             if let Some(receiver_type) =
                 source_dependency_field_receiver_type(receiver, source_type_fields, env)
                 && let Some(source_mode) =
@@ -4846,7 +4846,7 @@ fn collect_expr_source_dependency_resolution_counts(
             }
         }
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -5399,7 +5399,7 @@ fn collect_expr_resolved_external_pack_field_access_counts(
     report: &mut ResolverBenchmarkReport,
 ) {
     match expr {
-        Expr::FieldAccess(receiver, field_name) => {
+        Expr::FieldAccess(receiver, field_name, _) => {
             if let Some(receiver_type) =
                 external_pack_field_receiver_type(receiver, semantic_facts, env)
                 && let Some(field) = semantic_facts.external_field_for(&receiver_type, field_name)
@@ -5738,14 +5738,14 @@ fn external_pack_expr_type(
     env: &TypeEnv,
 ) -> Option<JavaType> {
     match expr {
-        Expr::Var(name) => env
+        Expr::Var(name, _) => env
             .local_type(name)
             .cloned()
             .or_else(|| normalized_local_type(name, env))
             .or_else(|| env.field_type(name).cloned())
             .or_else(|| Some(JavaType::Unknown(name.clone()))),
         Expr::This | Expr::Super => None,
-        Expr::FieldAccess(receiver, field_name) => {
+        Expr::FieldAccess(receiver, field_name, _) => {
             let receiver_type = external_pack_field_receiver_type(receiver, semantic_facts, env)?;
             semantic_facts
                 .external_field_for(&receiver_type, field_name)
@@ -5807,14 +5807,14 @@ fn source_dependency_expr_type(
     env: &TypeEnv,
 ) -> Option<JavaType> {
     match expr {
-        Expr::Var(name) => env
+        Expr::Var(name, _) => env
             .local_type(name)
             .cloned()
             .or_else(|| normalized_local_type(name, env))
             .or_else(|| env.field_type(name).cloned())
             .or_else(|| Some(JavaType::Unknown(name.clone()))),
         Expr::This | Expr::Super => None,
-        Expr::FieldAccess(receiver, field_name) => {
+        Expr::FieldAccess(receiver, field_name, _) => {
             let receiver_type =
                 source_dependency_field_receiver_type(receiver, source_type_fields, env)?;
             source_field_info_for(&receiver_type, field_name, source_type_fields)
@@ -7400,7 +7400,7 @@ fn collect_source_stmt_type_names(stmt: &Stmt, names: &mut HashSet<String>) {
 
 fn collect_source_expr_type_names(expr: &Expr, names: &mut HashSet<String>) {
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -7482,7 +7482,7 @@ fn collect_source_expr_type_names(expr: &Expr, names: &mut HashSet<String>) {
             LambdaBody::Block(block) => collect_source_block_type_names(block, names),
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }

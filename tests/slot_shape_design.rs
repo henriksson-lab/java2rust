@@ -565,7 +565,7 @@ external-pack-api sql java.sql.DriverManager getConnection mapped getter read-on
 
     assert!(matches!(
         plan_call_target_with_facts_and_arity(
-            Some(&Expr::Var("VectorSchemaRoot".to_string())),
+            Some(&Expr::Var("VectorSchemaRoot".to_string(), Default::default())),
             "of",
             1,
             None,
@@ -579,7 +579,7 @@ external-pack-api sql java.sql.DriverManager getConnection mapped getter read-on
     ));
     assert!(matches!(
         plan_call_target_with_facts_and_arity(
-            Some(&Expr::Var("driver_manager".to_string())),
+            Some(&Expr::Var("driver_manager".to_string(), Default::default())),
             "getConnection",
             1,
             None,
@@ -593,7 +593,7 @@ external-pack-api sql java.sql.DriverManager getConnection mapped getter read-on
     ));
     assert!(matches!(
         plan_call_target_with_facts_and_arity(
-            Some(&Expr::Var("driver_manager".to_string())),
+            Some(&Expr::Var("driver_manager".to_string(), Default::default())),
             "getConnection",
             2,
             None,
@@ -610,7 +610,7 @@ external-pack-api sql java.sql.DriverManager getConnection mapped getter read-on
     imported_types.insert_static_type_alias("DriverManager", "java.sql.DriverManager");
     assert!(matches!(
         plan_call_target_with_facts_and_arity(
-            Some(&Expr::Var("DriverManager".to_string())),
+            Some(&Expr::Var("DriverManager".to_string(), Default::default())),
             "getConnection",
             2,
             None,
@@ -8917,7 +8917,7 @@ fn apply_call_target_uses_shared_call_projection_helpers() {
             args: Vec::new(),
         }
     );
-    let receiver = Expr::Var("helper".to_string());
+    let receiver = Expr::Var("helper".to_string(), Default::default());
     assert_eq!(
         apply_call_target(
             &CallTargetPlan::InstanceReceiver {
@@ -8980,7 +8980,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
     assert!(!external_crate_new_target_source.contains("pub type_name: String"));
     assert!(!external_crate_new_target_source.contains("pub rust_name: String"));
 
-    let receiver = Expr::Var("helper".to_string());
+    let receiver = Expr::Var("helper".to_string(), Default::default());
     let resolved_static = new_java2rust::java_ir::ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "Owner".to_string(),
@@ -9003,8 +9003,8 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
     assert!(matches!(
         plan_call_target_with_facts(
             Some(&Expr::FieldAccess(
-                Box::new(Expr::Var("coordinates".to_string())),
-                "genomics_d_b_column".to_string()
+                Box::new(Expr::Var("coordinates".to_string(), Default::default())),
+                "genomics_d_b_column".to_string(), Default::default()
             )),
             "newBuilder",
             Some(&resolved_static),
@@ -9029,7 +9029,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
     imported_types.insert_static_type_alias("g_a_t_k_genomics_d_b_utils", "GATKGenomicsDBUtils");
     assert!(matches!(
         plan_call_target_with_facts(
-            Some(&Expr::Var("g_a_t_k_genomics_d_b_utils".to_string())),
+            Some(&Expr::Var("g_a_t_k_genomics_d_b_utils".to_string(), Default::default())),
             "getProtobufVidMappingFromJsonFile",
             Some(&resolved_snake_static),
             &FactSet::default(),
@@ -9043,8 +9043,8 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
     assert!(matches!(
         plan_call_target_with_facts(
             Some(&Expr::FieldAccess(
-                Box::new(Expr::Var("coordinates".to_string())),
-                "genomics_d_b_column".to_string()
+                Box::new(Expr::Var("coordinates".to_string(), Default::default())),
+                "genomics_d_b_column".to_string(), Default::default()
             )),
             "newBuilder",
             None,
@@ -9189,7 +9189,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
                 )
     ));
 
-    let hdf5_receiver = Expr::Var("hdf5".to_string());
+    let hdf5_receiver = Expr::Var("hdf5".to_string(), Default::default());
     let hdf5_facts = new_java2rust::external_packs::hdf5_pack_facts();
     let mut hdf5_types = TypeEnv::new();
     hdf5_types.insert_local(
@@ -9267,7 +9267,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             args: vec![RustExpr::Var("hdf5".to_string())],
         }
     );
-    let hdf5_library_receiver = Expr::Var("library".to_string());
+    let hdf5_library_receiver = Expr::Var("library".to_string(), Default::default());
     let hdf5_load_target = plan_call_target_with_facts(
         Some(&hdf5_library_receiver),
         "load",
@@ -9360,7 +9360,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             args: vec![JavaType::String, JavaType::Primitive(PrimitiveType::Int)],
         },
     );
-    let values = Expr::Var("values".to_string());
+    let values = Expr::Var("values".to_string(), Default::default());
     assert!(matches!(
         plan_call_target_with_facts(
             Some(&values),
@@ -9466,7 +9466,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             ..
         })
     ));
-    let names = Expr::Var("names".to_string());
+    let names = Expr::Var("names".to_string(), Default::default());
     assert!(matches!(
         plan_call_target_with_facts(
             Some(&names),
@@ -9480,7 +9480,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             ..
         }
     ));
-    let counts = Expr::Var("counts".to_string());
+    let counts = Expr::Var("counts".to_string(), Default::default());
     assert!(matches!(
         plan_call_target_with_facts(
             Some(&counts),
@@ -9561,7 +9561,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
         strategy: HierarchyStrategy::ErasedObject,
         provenance: FactProvenance::ExternalLibraryPack,
     });
-    let readers = Expr::Var("readers".to_string());
+    let readers = Expr::Var("readers".to_string(), Default::default());
     let erased_map_insert_shapes = native_collection_arg_shapes_with_facts(
         Some(&readers),
         "put",
@@ -9613,7 +9613,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             object_safe_trait: None,
             provenance: FactProvenance::ExternalLibraryPack,
         });
-    let products = Expr::Var("products".to_string());
+    let products = Expr::Var("products".to_string(), Default::default());
     let final_list_push_shapes = native_collection_arg_shapes_with_facts(
         Some(&products),
         "add",
@@ -9652,7 +9652,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             object_safe_trait: Some(true),
             provenance: FactProvenance::ParsedSource,
         });
-    let patterns = Expr::Var("patterns".to_string());
+    let patterns = Expr::Var("patterns".to_string(), Default::default());
     let interface_list_push_shapes = native_collection_arg_shapes_with_facts(
         Some(&patterns),
         "add",
@@ -9772,7 +9772,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             ..
         }
     ));
-    let arrays = Expr::Var("Arrays".to_string());
+    let arrays = Expr::Var("Arrays".to_string(), Default::default());
     assert!(matches!(
         plan_call_target_with_facts(
             Some(&arrays),
@@ -9801,7 +9801,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             RustExpr::Literal("\"b\".to_string()".to_string()),
         ])
     );
-    let collections = Expr::Var("Collections".to_string());
+    let collections = Expr::Var("Collections".to_string(), Default::default());
     for (method_name, expected_method) in [
         (
             "emptyList",
@@ -9939,7 +9939,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             ])])],
         }
     );
-    let string_value = Expr::Var("text".to_string());
+    let string_value = Expr::Var("text".to_string(), Default::default());
     collection_types.insert_local("text", JavaType::String);
     assert!(matches!(
         plan_call_target_with_facts(
@@ -9968,7 +9968,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             ..
         }
     ));
-    let optional_string_value = Expr::Var("maybe_text".to_string());
+    let optional_string_value = Expr::Var("maybe_text".to_string(), Default::default());
     collection_types.insert_local("maybe_text", optional_java_type(JavaType::String));
     assert!(matches!(
         plan_call_target_with_facts_and_arity(
@@ -10038,7 +10038,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
         arg_target_types: Vec::new(),
         arg_coercions: Vec::new(),
     };
-    let value_receiver = Expr::Var("left".to_string());
+    let value_receiver = Expr::Var("left".to_string(), Default::default());
     collection_types.insert_local(
         "left",
         JavaType::Named {
@@ -10059,7 +10059,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             ..
         }
     ));
-    let string_owner = Expr::Var("String".to_string());
+    let string_owner = Expr::Var("String".to_string(), Default::default());
     assert!(matches!(
         plan_call_target_with_facts(
             Some(&string_owner),
@@ -10143,7 +10143,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             args: vec![RustExpr::Literal("\" and \"".to_string())],
         }
     );
-    let objects_owner = Expr::Var("Objects".to_string());
+    let objects_owner = Expr::Var("Objects".to_string(), Default::default());
     assert!(matches!(
         plan_call_target_with_facts(
             Some(&objects_owner),
@@ -10202,7 +10202,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
     );
     let capacity_arg = Expr::Call { origin: Default::default(),
         type_args: Vec::new(),
-        receiver: Some(Box::new(Expr::Var("names".to_string()))),
+        receiver: Some(Box::new(Expr::Var("names".to_string(), Default::default()))),
         name: "size".to_string(),
         args: Vec::new(),
         resolved: None,
@@ -10438,7 +10438,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
     );
     assert_eq!(hdf5_override_new_target.external_crate(), None);
 
-    let sqlite_receiver = Expr::Var("config".to_string());
+    let sqlite_receiver = Expr::Var("config".to_string(), Default::default());
     let sqlite_facts = new_java2rust::external_packs::sqlite_pack_facts();
     let mut sqlite_types = TypeEnv::new();
     sqlite_types.insert_local(
@@ -10502,7 +10502,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             ],
         }
     );
-    let sqlite_statement_receiver = Expr::Var("statement".to_string());
+    let sqlite_statement_receiver = Expr::Var("statement".to_string(), Default::default());
     let sqlite_query_target = plan_call_target_with_facts(
         Some(&sqlite_statement_receiver),
         "executeQuery",
@@ -10581,7 +10581,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             args: vec![RustExpr::Var("statement".to_string())],
         }
     );
-    let sqlite_connection_receiver = Expr::Var("connection".to_string());
+    let sqlite_connection_receiver = Expr::Var("connection".to_string(), Default::default());
     let sqlite_set_auto_commit_target = plan_call_target_with_facts(
         Some(&sqlite_connection_receiver),
         "setAutoCommit",
@@ -10611,7 +10611,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             ],
         }
     );
-    let sqlite_result_receiver = Expr::Var("results".to_string());
+    let sqlite_result_receiver = Expr::Var("results".to_string(), Default::default());
     let sqlite_get_string_target = plan_call_target_with_facts(
         Some(&sqlite_result_receiver),
         "getString",
@@ -10874,7 +10874,7 @@ class Uses {
     );
     let sqlite_facts = new_java2rust::external_packs::sqlite_pack_facts();
     let sqlite_bind_args = plan_call_arguments_with_facts(
-        Some(&Expr::Var("statement".to_string())),
+        Some(&Expr::Var("statement".to_string(), Default::default())),
         "bindString",
         None,
         2,
@@ -10913,10 +10913,10 @@ class Uses {
         stream_facts.external_api_argument_effect_facts.push(fact);
     }
     let stream_read_plan = plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("in".to_string())),
+        Some(&Expr::Var("in".to_string(), Default::default())),
         "read",
         None,
-        &[Expr::Var("buffer".to_string())],
+        &[Expr::Var("buffer".to_string(), Default::default())],
         &signatures,
         &stream_facts,
         &stream_types,
@@ -10935,7 +10935,7 @@ class Uses {
 
     assert_eq!(
         plan_call_arguments_with_facts(
-            Some(&Expr::Var("statement".to_string())),
+            Some(&Expr::Var("statement".to_string(), Default::default())),
             "prepareStatement",
             None,
             1,
@@ -11026,10 +11026,10 @@ fn nullable_receiver_external_argument_facts_shape_borrowed_stream_read_args() {
     }
 
     let plan = plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("in".to_string())),
+        Some(&Expr::Var("in".to_string(), Default::default())),
         "read",
         None,
-        &[Expr::Var("buffer".to_string())],
+        &[Expr::Var("buffer".to_string(), Default::default())],
         &signatures,
         &facts,
         &types,
@@ -11067,10 +11067,10 @@ fn facade_abi_mut_slice_slot_shapes_array_argument_as_mutable_borrow() {
     });
 
     let plan = plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("BufferFacade".to_string())),
+        Some(&Expr::Var("BufferFacade".to_string(), Default::default())),
         "fill",
         None,
-        &[Expr::Var("buffer".to_string())],
+        &[Expr::Var("buffer".to_string(), Default::default())],
         &signatures,
         &facts,
         &types,
@@ -11342,7 +11342,7 @@ class NullableArrayParamMutation {
 
 #[test]
 fn facade_abi_fact_selects_receiver_call_shape_before_crate_mapping() {
-    let hdf5_receiver = Expr::Var("hdf5".to_string());
+    let hdf5_receiver = Expr::Var("hdf5".to_string(), Default::default());
     let mut hdf5_types = TypeEnv::new();
     hdf5_types.insert_local(
         "hdf5",
@@ -11462,12 +11462,12 @@ fn static_external_owner_argument_shapes_use_external_effect_facts() {
             provenance: FactProvenance::UserOverride,
         });
 
-    let args = vec![Expr::Var("path".to_string())];
+    let args = vec![Expr::Var("path".to_string(), Default::default())];
 
     let mut imported_type_owner = TypeEnv::new();
     imported_type_owner.insert_static_type_alias("StaticUtility", "external.lib.StaticUtility");
     let alias_plan = plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("StaticUtility".to_string())),
+        Some(&Expr::Var("StaticUtility".to_string(), Default::default())),
         "readValue",
         None,
         &args,
@@ -11501,10 +11501,10 @@ fn static_external_owner_argument_shapes_use_external_effect_facts() {
 
     let qualified_receiver = Expr::FieldAccess(
         Box::new(Expr::FieldAccess(
-            Box::new(Expr::Var("external".to_string())),
-            "lib".to_string(),
+            Box::new(Expr::Var("external".to_string(), Default::default())),
+            "lib".to_string(), Default::default(),
         )),
-        "StaticUtility".to_string(),
+        "StaticUtility".to_string(), Default::default(),
     );
     let qualified_plan = plan_call_arguments_with_facts_and_args(
         Some(&qualified_receiver),
@@ -14123,7 +14123,7 @@ fn call_plan_recovers_normalized_static_utility_owner_receivers() {
     let facts = new_java2rust::external_packs::broad_hellbender_utils_pack_facts();
     assert!(matches!(
         plan_call_target_with_facts_and_arity(
-            Some(&Expr::Var("i_o_utils".to_string())),
+            Some(&Expr::Var("i_o_utils".to_string(), Default::default())),
             "getPath",
             1,
             None,
@@ -14140,7 +14140,7 @@ fn call_plan_recovers_normalized_static_utility_owner_receivers() {
     shadowed_types.insert_local("i_o_utils", JavaType::Unknown("LocalIOUtils".to_string()));
     assert!(matches!(
         plan_call_target_with_facts_and_arity(
-            Some(&Expr::Var("i_o_utils".to_string())),
+            Some(&Expr::Var("i_o_utils".to_string(), Default::default())),
             "getPath",
             1,
             None,
@@ -14152,7 +14152,7 @@ fn call_plan_recovers_normalized_static_utility_owner_receivers() {
 
     assert!(matches!(
         plan_call_target_with_facts_and_arity(
-            Some(&Expr::Var("math".to_string())),
+            Some(&Expr::Var("math".to_string(), Default::default())),
             "pow",
             2,
             None,
@@ -14166,7 +14166,7 @@ fn call_plan_recovers_normalized_static_utility_owner_receivers() {
     ));
     assert!(matches!(
         plan_call_target_with_facts_and_arity(
-            Some(&Expr::Var("double".to_string())),
+            Some(&Expr::Var("double".to_string(), Default::default())),
             "isInfinite",
             1,
             None,
@@ -14180,7 +14180,7 @@ fn call_plan_recovers_normalized_static_utility_owner_receivers() {
     ));
     assert!(matches!(
         plan_call_target_with_facts_and_arity(
-            Some(&Expr::Var("system".to_string())),
+            Some(&Expr::Var("system".to_string(), Default::default())),
             "arraycopy",
             5,
             None,
@@ -14194,7 +14194,7 @@ fn call_plan_recovers_normalized_static_utility_owner_receivers() {
     ));
     assert!(matches!(
         plan_call_target_with_facts_and_arity(
-            Some(&Expr::Var("external_util".to_string())),
+            Some(&Expr::Var("external_util".to_string(), Default::default())),
             "consume",
             1,
             None,
@@ -14206,7 +14206,7 @@ fn call_plan_recovers_normalized_static_utility_owner_receivers() {
             rust_name
         } if owner == "ExternalUtil" && rust_name == "consume"
     ));
-    let foo_receiver = Expr::Var("foo".to_string());
+    let foo_receiver = Expr::Var("foo".to_string(), Default::default());
     let foo_to_string_target = plan_call_target_with_facts_and_arity(
         Some(&foo_receiver),
         "toString",
@@ -14227,7 +14227,7 @@ fn call_plan_recovers_normalized_static_utility_owner_receivers() {
     imported_types.insert_static_type_alias("external_utility", "external.lib.ExternalUtility");
     assert!(matches!(
         plan_call_target_with_facts(
-            Some(&Expr::Var("external_utility".to_string())),
+            Some(&Expr::Var("external_utility".to_string(), Default::default())),
             "readValue",
             None,
             &FactSet::default(),
@@ -14245,7 +14245,7 @@ fn call_plan_recovers_normalized_static_utility_owner_receivers() {
     );
     assert!(matches!(
         plan_call_target_with_facts(
-            Some(&Expr::Var("external_utility".to_string())),
+            Some(&Expr::Var("external_utility".to_string(), Default::default())),
             "readValue",
             None,
             &FactSet::default(),
@@ -14298,7 +14298,7 @@ external-pack-api external.lib SchemaRoot of mapped getter read-only definitely-
 
     assert!(matches!(
         plan_call_target_with_facts_and_arity(
-            Some(&Expr::Var("SchemaRoot".to_string())),
+            Some(&Expr::Var("SchemaRoot".to_string(), Default::default())),
             "of",
             1,
             None,
@@ -14311,7 +14311,7 @@ external-pack-api external.lib SchemaRoot of mapped getter read-only definitely-
 
     assert!(matches!(
         plan_call_target_with_facts_and_arity(
-            Some(&Expr::Var("SchemaRoot".to_string())),
+            Some(&Expr::Var("SchemaRoot".to_string(), Default::default())),
             "of",
             1,
             None,
@@ -14629,7 +14629,7 @@ class OptionalExternalMutatingReceiverCall {
 
 #[test]
 fn java_string_join_static_call_renders_collection_join() {
-    let string_owner = Expr::Var("String".to_string());
+    let string_owner = Expr::Var("String".to_string(), Default::default());
     assert!(matches!(
         plan_call_target_with_facts(
             Some(&string_owner),
@@ -14721,10 +14721,10 @@ fn unresolved_external_setter_arguments_infer_slots_from_argument_types() {
         },
     );
     setter_types.insert_local("name", JavaType::String);
-    let setter_args = vec![Expr::Var("name".to_string())];
+    let setter_args = vec![Expr::Var("name".to_string(), Default::default())];
     let signatures = SignaturePlan::default();
     let setter_plan = plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("builder".to_string())),
+        Some(&Expr::Var("builder".to_string(), Default::default())),
         "set_array_name",
         None,
         &setter_args,
@@ -14740,7 +14740,7 @@ fn unresolved_external_setter_arguments_infer_slots_from_argument_types() {
     assert_eq!(setter_shapes[0].ownership, OwnershipShape::Owned);
     assert_eq!(
         plan_call_arguments_with_facts(
-            Some(&Expr::Var("builder".to_string())),
+            Some(&Expr::Var("builder".to_string(), Default::default())),
             "set_array_name",
             None,
             1,
@@ -14948,7 +14948,7 @@ class ParsedFacadeNames {
 
 #[test]
 fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
-    let receiver = Expr::Var("other".to_string());
+    let receiver = Expr::Var("other".to_string(), Default::default());
     let resolved_getter = new_java2rust::java_ir::ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "Bean".to_string(),
@@ -15017,12 +15017,12 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
             ..
         }) if field_name == "value"
     ));
-    let for_each_receiver = Expr::Var("names".to_string());
+    let for_each_receiver = Expr::Var("names".to_string(), Default::default());
     let for_each_body = Expr::Call { origin: Default::default(),
         type_args: Vec::new(),
         receiver: None,
         name: "emit".to_string(),
-        args: vec![Expr::Var("name".to_string())],
+        args: vec![Expr::Var("name".to_string(), Default::default())],
         resolved: None,
     };
     assert!(matches!(
@@ -15052,16 +15052,16 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
     let two_param_for_each_body = LambdaBody::Block(Block {
         statements: vec![Stmt::Expr(Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
-            receiver: Some(Box::new(Expr::Var("dest".to_string()))),
+            receiver: Some(Box::new(Expr::Var("dest".to_string(), Default::default()))),
             name: "put".to_string(),
-            args: vec![Expr::Var("name".to_string()), Expr::Var("item".to_string())],
+            args: vec![Expr::Var("name".to_string(), Default::default()), Expr::Var("item".to_string(), Default::default())],
             resolved: None,
         })],
     });
     assert!(matches!(
         plan_call_statement(
             &Expr::Call { origin: Default::default(), type_args: Vec::new(),
-                receiver: Some(Box::new(Expr::Var("source".to_string()))),
+                receiver: Some(Box::new(Expr::Var("source".to_string(), Default::default()))),
                 name: "forEach".to_string(),
                 args: vec![Expr::Lambda { origin: Default::default(),
                     params: vec![
@@ -15094,16 +15094,16 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
     assert!(matches!(
         plan_call_statement(
             &Expr::Call { origin: Default::default(), type_args: Vec::new(),
-                receiver: Some(Box::new(Expr::Var("Arrays".to_string()))),
+                receiver: Some(Box::new(Expr::Var("Arrays".to_string(), Default::default()))),
                 name: "sort".to_string(),
-                args: vec![Expr::Var("values".to_string())],
+                args: vec![Expr::Var("values".to_string(), Default::default())],
                 resolved: None,
             },
             &facts,
             &TypeEnv::new(),
         ),
         Some(CallStatementPlan::NativeArraysSort {
-            target: Expr::Var(name),
+            target: Expr::Var(name, _),
             from: None,
             to: None,
         }) if name == "values"
@@ -15111,10 +15111,10 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
     assert!(matches!(
         plan_call_statement(
             &Expr::Call { origin: Default::default(), type_args: Vec::new(),
-                receiver: Some(Box::new(Expr::Var("Arrays".to_string()))),
+                receiver: Some(Box::new(Expr::Var("Arrays".to_string(), Default::default()))),
                 name: "sort".to_string(),
                 args: vec![
-                    Expr::Var("values".to_string()),
+                    Expr::Var("values".to_string(), Default::default()),
                     Expr::Literal(Literal::Int(1)),
                     Expr::Literal(Literal::Int(3)),
                 ],
@@ -15124,7 +15124,7 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
             &TypeEnv::new(),
         ),
         Some(CallStatementPlan::NativeArraysSort {
-            target: Expr::Var(name),
+            target: Expr::Var(name, _),
             from: Some(Expr::Literal(Literal::Int(1))),
             to: Some(Expr::Literal(Literal::Int(3))),
         }) if name == "values"
@@ -15132,27 +15132,27 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
     assert!(matches!(
         plan_call_statement(
             &Expr::Call { origin: Default::default(), type_args: Vec::new(),
-                receiver: Some(Box::new(Expr::Var("Collections".to_string()))),
+                receiver: Some(Box::new(Expr::Var("Collections".to_string(), Default::default()))),
                 name: "sort".to_string(),
-                args: vec![Expr::Var("values".to_string())],
+                args: vec![Expr::Var("values".to_string(), Default::default())],
                 resolved: None,
             },
             &facts,
             &TypeEnv::new(),
         ),
         Some(CallStatementPlan::NativeCollectionsSort {
-            target: Expr::Var(name),
+            target: Expr::Var(name, _),
             comparator: None,
         }) if name == "values"
     ));
     assert!(matches!(
         plan_call_statement(
             &Expr::Call { origin: Default::default(), type_args: Vec::new(),
-                receiver: Some(Box::new(Expr::Var("Collections".to_string()))),
+                receiver: Some(Box::new(Expr::Var("Collections".to_string(), Default::default()))),
                 name: "sort".to_string(),
                 args: vec![
-                    Expr::Var("values".to_string()),
-                    Expr::Var("comparator".to_string())
+                    Expr::Var("values".to_string(), Default::default()),
+                    Expr::Var("comparator".to_string(), Default::default())
                 ],
                 resolved: None,
             },
@@ -15160,8 +15160,8 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
             &TypeEnv::new(),
         ),
         Some(CallStatementPlan::NativeCollectionsSort {
-            target: Expr::Var(name),
-            comparator: Some(Expr::Var(comparator)),
+            target: Expr::Var(name, _),
+            comparator: Some(Expr::Var(comparator, _)),
         }) if name == "values" && comparator == "comparator"
     ));
 
@@ -17574,7 +17574,7 @@ fn external_nullable_getter_return_shape_flows_as_owned_optional_carrier() {
     );
 
     let actual = external_call_lowered_type(
-        Some(&Expr::Var("record".to_string())),
+        Some(&Expr::Var("record".to_string(), Default::default())),
         "getName",
         0,
         &facts,
@@ -17742,7 +17742,7 @@ fn facade_abi_borrowed_return_shape_does_not_require_rust_type_string_heuristic(
     );
 
     let actual = external_call_lowered_type(
-        Some(&Expr::Var("record".to_string())),
+        Some(&Expr::Var("record".to_string(), Default::default())),
         "getName",
         0,
         &facts,
@@ -17797,7 +17797,7 @@ fn legacy_rust_return_shape_uses_explicit_slot_not_type_string_heuristic() {
     );
 
     let actual = external_call_lowered_type(
-        Some(&Expr::Var("record".to_string())),
+        Some(&Expr::Var("record".to_string(), Default::default())),
         "getName",
         0,
         &facts,
@@ -17851,7 +17851,7 @@ fn facade_abi_byte_array_return_shape_does_not_require_rust_type_string_heuristi
     );
 
     let actual = external_call_lowered_type(
-        Some(&Expr::Var("file".to_string())),
+        Some(&Expr::Var("file".to_string(), Default::default())),
         "readBytes",
         0,
         &facts,
@@ -22054,7 +22054,7 @@ class NullablePathOverloadArgument {
         parse_expr("optionalIndex != null"),
         Expr::Binary {
             op: new_java2rust::java_ir::BinaryOp::Ne,
-            left: Box::new(Expr::Var("optional_index".to_string())),
+            left: Box::new(Expr::Var("optional_index".to_string(), Default::default())),
             right: Box::new(Expr::Literal(Literal::Null)),
         }
     );
@@ -22076,7 +22076,7 @@ class NullablePathOverloadArgument {
                         op: new_java2rust::java_ir::BinaryOp::Ne,
                         left,
                         right,
-                    } if matches!(left.as_ref(), Expr::Var(name) if name == "optional_index")
+                    } if matches!(left.as_ref(), Expr::Var(name, _) if name == "optional_index")
                         && matches!(right.as_ref(), Expr::Literal(Literal::Null))
                 )
         ),
@@ -26837,7 +26837,7 @@ class MethodElemUse {
 
 #[test]
 fn resolved_external_print_stream_uses_arity_name_before_generic_receiver_plan() {
-    let receiver = Expr::Var("out".to_string());
+    let receiver = Expr::Var("out".to_string(), Default::default());
     let resolved_println = ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "PrintStream".to_string(),
@@ -27187,14 +27187,14 @@ class BuiltinExternalStaticOverloads {
 #[test]
 fn external_static_facade_factory_overloads_use_arity_specific_support_methods() {
     let arg_plan = plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("AbstractFeatureReader".to_string())),
+        Some(&Expr::Var("AbstractFeatureReader".to_string(), Default::default())),
         "getFeatureReader",
         None,
         &[
-            Expr::Var("uri".to_string()),
-            Expr::Var("indexUri".to_string()),
-            Expr::Var("codec".to_string()),
-            Expr::Var("requireIndex".to_string()),
+            Expr::Var("uri".to_string(), Default::default()),
+            Expr::Var("indexUri".to_string(), Default::default()),
+            Expr::Var("codec".to_string(), Default::default()),
+            Expr::Var("requireIndex".to_string(), Default::default()),
         ],
         &SignaturePlan::default(),
         &FactSet::default(),
@@ -29934,7 +29934,7 @@ class Reader {
     });
     assert_eq!(
         plan_call_exception_propagation(
-            Some(&Expr::Var("reader".to_string())),
+            Some(&Expr::Var("reader".to_string(), Default::default())),
             "read",
             &[],
             Some(&resolved_throwing_call),
@@ -29965,7 +29965,7 @@ class Reader {
     });
     assert_eq!(
         plan_call_exception_propagation(
-            Some(&Expr::Var("reader".to_string())),
+            Some(&Expr::Var("reader".to_string(), Default::default())),
             "readHeaderFromPath",
             &[],
             Some(&resolved_camel_throwing_call),
@@ -29979,7 +29979,7 @@ class Reader {
         plan_call_exception_propagation(
             None,
             "readHeaderFromPath",
-            &[Expr::Var("path".to_string())],
+            &[Expr::Var("path".to_string(), Default::default())],
             None,
             &call_facts,
             &new_java2rust::types::TypeEnv::default(),
@@ -30023,7 +30023,7 @@ class Reader {
     );
     assert_eq!(
         plan_call_exception_propagation(
-            Some(&Expr::Var("validator".to_string())),
+            Some(&Expr::Var("validator".to_string(), Default::default())),
             "validate",
             &[],
             None,
@@ -30034,8 +30034,8 @@ class Reader {
         CallExceptionPropagationPlan::PropagateResult
     );
     let field_receiver = Expr::FieldAccess(
-        Box::new(Expr::Var("Registry".to_string())),
-        "DEFAULT_VALIDATOR".to_string(),
+        Box::new(Expr::Var("Registry".to_string(), Default::default())),
+        "DEFAULT_VALIDATOR".to_string(), Default::default(),
     );
     assert_eq!(
         plan_call_exception_propagation(
@@ -30067,7 +30067,7 @@ class Reader {
         plan_call_exception_propagation(
             None,
             "nonNull",
-            &[Expr::Var("value".to_string())],
+            &[Expr::Var("value".to_string(), Default::default())],
             None,
             &external_call_facts,
             &external_types,
@@ -30077,7 +30077,7 @@ class Reader {
     );
     assert_eq!(
         plan_call_exception_propagation(
-            Some(&Expr::Var("validator".to_string())),
+            Some(&Expr::Var("validator".to_string(), Default::default())),
             "validate",
             &[Expr::Literal(Literal::Int(1))],
             None,
@@ -30140,7 +30140,7 @@ external-pack-api hdf5 HDF5Library load mapped boolean-getter mutates-receiver d
     );
     assert_eq!(
         plan_call_exception_propagation(
-            Some(&Expr::Var("library".to_string())),
+            Some(&Expr::Var("library".to_string(), Default::default())),
             "load",
             &[],
             None,
@@ -32037,7 +32037,7 @@ fn facade_abi_fact_owns_borrowed_return_recovery_policy() {
         },
     );
     let lowered = external_call_lowered_type(
-        Some(&Expr::Var("reader".to_string())),
+        Some(&Expr::Var("reader".to_string(), Default::default())),
         "getFile",
         0,
         &facts,
@@ -32098,7 +32098,7 @@ fn optional_facade_abi_fact_owns_borrowed_return_recovery_policy() {
         },
     );
     let lowered = external_call_lowered_type(
-        Some(&Expr::Var("reader".to_string())),
+        Some(&Expr::Var("reader".to_string(), Default::default())),
         "getFile",
         0,
         &facts,
@@ -39405,7 +39405,7 @@ fn rendered_string_heuristics_have_centralization_guardrails() {
         "stream lambda field access fallback should use the shared field projection"
     );
     let stream_lambda_field_access_source = stream_source
-        .split("Expr::FieldAccess(receiver, field) =>")
+        .split("Expr::FieldAccess(receiver, field, _) =>")
         .nth(1)
         .and_then(|tail| tail.split("Expr::ArrayAccess(array, index)").next())
         .expect("stream lambda field access branch should remain discoverable");
@@ -40813,7 +40813,7 @@ fn stdlib_signature_facts_drive_numeric_parse_argument_shape() {
             panic!("expected return {expected_receiver}.{expected_name}(value)");
         };
         assert_eq!(name, expected_name);
-        let Some(Expr::Var(owner)) = receiver.as_deref() else {
+        let Some(Expr::Var(owner, _)) = receiver.as_deref() else {
             panic!("expected static owner receiver for {expected_receiver}.{expected_name}");
         };
         assert_eq!(
@@ -40906,7 +40906,7 @@ fn stdlib_signature_facts_drive_static_math_argument_shapes() {
             panic!("expected return {expected_receiver}.{expected_name}(value)");
         };
         assert_eq!(name, expected_name);
-        let Some(Expr::Var(owner)) = receiver.as_deref() else {
+        let Some(Expr::Var(owner, _)) = receiver.as_deref() else {
             panic!("expected static owner receiver for {expected_receiver}.{expected_name}");
         };
         assert_eq!(
@@ -41004,10 +41004,10 @@ fn stdlib_signature_facts_drive_objects_equals_optional_borrow_shapes() {
     types.insert_local("left", optional_java_type(JavaType::String));
     types.insert_local("right", optional_java_type(JavaType::String));
 
-    let receiver = Expr::Var("Objects".to_string());
+    let receiver = Expr::Var("Objects".to_string(), Default::default());
     let args = vec![
-        Expr::Var("left".to_string()),
-        Expr::Var("right".to_string()),
+        Expr::Var("left".to_string(), Default::default()),
+        Expr::Var("right".to_string(), Default::default()),
     ];
     let shapes = match plan_call_arguments_with_facts_and_args(
         Some(&receiver),
@@ -41049,8 +41049,8 @@ fn stdlib_signature_facts_drive_thread_sleep_owned_millis_shape() {
     types.insert_static_type_alias("Thread", "java.lang.Thread");
     types.insert_local("millis", JavaType::Primitive(PrimitiveType::Long));
 
-    let receiver = Expr::Var("Thread".to_string());
-    let args = vec![Expr::Var("millis".to_string())];
+    let receiver = Expr::Var("Thread".to_string(), Default::default());
+    let args = vec![Expr::Var("millis".to_string(), Default::default())];
     let shapes = match plan_call_arguments_with_facts_and_args(
         Some(&receiver),
         "sleep",
@@ -41092,8 +41092,8 @@ fn stdlib_signature_facts_drive_system_exit_owned_status_shape() {
     types.insert_static_type_alias("System", "java.lang.System");
     types.insert_local("status", JavaType::Primitive(PrimitiveType::Int));
 
-    let receiver = Expr::Var("System".to_string());
-    let args = vec![Expr::Var("status".to_string())];
+    let receiver = Expr::Var("System".to_string(), Default::default());
+    let args = vec![Expr::Var("status".to_string(), Default::default())];
     let shapes = match plan_call_arguments_with_facts_and_args(
         Some(&receiver),
         "exit",
@@ -41133,10 +41133,10 @@ fn stdlib_signature_facts_drive_math_max_owned_arg_shapes() {
     types.insert_local("left", JavaType::Primitive(PrimitiveType::Int));
     types.insert_local("right", JavaType::Primitive(PrimitiveType::Int));
 
-    let receiver = Expr::Var("Math".to_string());
+    let receiver = Expr::Var("Math".to_string(), Default::default());
     let args = vec![
-        Expr::Var("left".to_string()),
-        Expr::Var("right".to_string()),
+        Expr::Var("left".to_string(), Default::default()),
+        Expr::Var("right".to_string(), Default::default()),
     ];
     let shapes = match plan_call_arguments_with_facts_and_args(
         Some(&receiver),
@@ -41185,8 +41185,8 @@ fn stdlib_signature_facts_drive_math_max_owned_arg_shapes() {
 
     let external_index = facts.external_lookup_index();
     let long_int_args = vec![
-        Expr::Var("left_long".to_string()),
-        Expr::Var("right".to_string()),
+        Expr::Var("left_long".to_string(), Default::default()),
+        Expr::Var("right".to_string(), Default::default()),
     ];
     types.insert_local("left_long", JavaType::Primitive(PrimitiveType::Long));
     let floor_mod_target = plan_call_target_with_external_index_and_args(
@@ -41218,8 +41218,8 @@ fn stdlib_signature_facts_drive_math_max_owned_arg_shapes() {
     );
 
     let long_long_args = vec![
-        Expr::Var("left_long".to_string()),
-        Expr::Var("right_long".to_string()),
+        Expr::Var("left_long".to_string(), Default::default()),
+        Expr::Var("right_long".to_string(), Default::default()),
     ];
     types.insert_local("right_long", JavaType::Primitive(PrimitiveType::Long));
     let floor_div_target = plan_call_target_with_external_index_and_args(
@@ -41255,10 +41255,10 @@ fn resolved_source_static_owner_shadows_native_jdk_static_owner() {
     types.insert_static_type_alias("Math", "Math");
     types.insert_local("left", JavaType::Primitive(PrimitiveType::Int));
     types.insert_local("right", JavaType::Primitive(PrimitiveType::Int));
-    let receiver = Expr::Var("Math".to_string());
+    let receiver = Expr::Var("Math".to_string(), Default::default());
     let args = vec![
-        Expr::Var("left".to_string()),
-        Expr::Var("right".to_string()),
+        Expr::Var("left".to_string(), Default::default()),
+        Expr::Var("right".to_string(), Default::default()),
     ];
     let resolved_source_math = ResolvedCall { invocation: None,
         type_args: Vec::new(),
@@ -41359,7 +41359,7 @@ fn stdlib_signature_facts_drive_jdk_file_exists_zero_arg_shape() {
     );
 
     let shapes = match plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("file".to_string())),
+        Some(&Expr::Var("file".to_string(), Default::default())),
         "exists",
         None,
         &[],
@@ -41373,7 +41373,7 @@ fn stdlib_signature_facts_drive_jdk_file_exists_zero_arg_shape() {
 
     assert!(shapes.is_empty());
 
-    let receiver = Expr::Var("file".to_string());
+    let receiver = Expr::Var("file".to_string(), Default::default());
     let target =
         plan_call_target_with_facts_and_arity(Some(&receiver), "exists", 0, None, &facts, &types);
     assert!(
@@ -41594,12 +41594,12 @@ fn stdlib_signature_facts_drive_jdk_io_byte_buffer_slice_shapes() {
     types.insert_local("size", JavaType::Primitive(PrimitiveType::Int));
 
     let read_args = vec![
-        Expr::Var("buffer".to_string()),
-        Expr::Var("offset".to_string()),
-        Expr::Var("size".to_string()),
+        Expr::Var("buffer".to_string(), Default::default()),
+        Expr::Var("offset".to_string(), Default::default()),
+        Expr::Var("size".to_string(), Default::default()),
     ];
     let read_shapes = match plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("input".to_string())),
+        Some(&Expr::Var("input".to_string(), Default::default())),
         "read",
         None,
         &read_args,
@@ -41619,12 +41619,12 @@ fn stdlib_signature_facts_drive_jdk_io_byte_buffer_slice_shapes() {
         JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte)))
     );
     let write_args = vec![
-        Expr::Var("buffer".to_string()),
-        Expr::Var("offset".to_string()),
-        Expr::Var("size".to_string()),
+        Expr::Var("buffer".to_string(), Default::default()),
+        Expr::Var("offset".to_string(), Default::default()),
+        Expr::Var("size".to_string(), Default::default()),
     ];
     let write_shapes = match plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("output".to_string())),
+        Some(&Expr::Var("output".to_string(), Default::default())),
         "write",
         None,
         &write_args,
@@ -41655,9 +41655,9 @@ fn stdlib_signature_facts_drive_jdk_io_byte_buffer_slice_shapes() {
         vec![TypePattern::exact("int")],
     );
 
-    let write_one_bytes = vec![Expr::Var("buffer".to_string())];
+    let write_one_bytes = vec![Expr::Var("buffer".to_string(), Default::default())];
     let write_one_bytes_shapes = match plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("output".to_string())),
+        Some(&Expr::Var("output".to_string(), Default::default())),
         "write",
         None,
         &write_one_bytes,
@@ -41680,7 +41680,7 @@ fn stdlib_signature_facts_drive_jdk_io_byte_buffer_slice_shapes() {
     );
     assert!(matches!(
         plan_call_expr(
-            Some(&Expr::Var("output".to_string())),
+            Some(&Expr::Var("output".to_string(), Default::default())),
             "write",
             &write_one_bytes,
             None,
@@ -41692,7 +41692,7 @@ fn stdlib_signature_facts_drive_jdk_io_byte_buffer_slice_shapes() {
     ));
     assert!(matches!(
         plan_call_expr(
-            Some(&Expr::Var("exact_output".to_string())),
+            Some(&Expr::Var("exact_output".to_string(), Default::default())),
             "write",
             &write_one_bytes,
             None,
@@ -41703,9 +41703,9 @@ fn stdlib_signature_facts_drive_jdk_io_byte_buffer_slice_shapes() {
             if rust_path == "OutputStream::write_1"
     ));
 
-    let write_one_int = vec![Expr::Var("size".to_string())];
+    let write_one_int = vec![Expr::Var("size".to_string(), Default::default())];
     let write_one_int_shapes = match plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("output".to_string())),
+        Some(&Expr::Var("output".to_string(), Default::default())),
         "write",
         None,
         &write_one_int,
@@ -41724,7 +41724,7 @@ fn stdlib_signature_facts_drive_jdk_io_byte_buffer_slice_shapes() {
     );
     assert!(matches!(
         plan_call_expr(
-            Some(&Expr::Var("output".to_string())),
+            Some(&Expr::Var("output".to_string(), Default::default())),
             "write",
             &write_one_int,
             None,
@@ -41797,7 +41797,7 @@ fn stdlib_optional_signature_facts_drive_argument_shapes() {
     types.insert_local("fallback", JavaType::String);
 
     let is_present_shapes = match plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("value".to_string())),
+        Some(&Expr::Var("value".to_string(), Default::default())),
         "isPresent",
         None,
         &[],
@@ -41811,7 +41811,7 @@ fn stdlib_optional_signature_facts_drive_argument_shapes() {
     assert!(is_present_shapes.is_empty());
 
     let get_shapes = match plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("value".to_string())),
+        Some(&Expr::Var("value".to_string(), Default::default())),
         "get",
         None,
         &[],
@@ -41825,10 +41825,10 @@ fn stdlib_optional_signature_facts_drive_argument_shapes() {
     assert!(get_shapes.is_empty());
 
     let or_else_shapes = match plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("value".to_string())),
+        Some(&Expr::Var("value".to_string(), Default::default())),
         "orElse",
         None,
-        &[Expr::Var("fallback".to_string())],
+        &[Expr::Var("fallback".to_string(), Default::default())],
         &signatures,
         &facts,
         &types,
@@ -41968,7 +41968,7 @@ fn stdlib_collection_signature_facts_precede_native_collection_arg_fallbacks() {
     types.insert_local("count", JavaType::Primitive(PrimitiveType::Int));
 
     let list_size_shapes = match plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("values".to_string())),
+        Some(&Expr::Var("values".to_string(), Default::default())),
         "size",
         None,
         &[],
@@ -41982,7 +41982,7 @@ fn stdlib_collection_signature_facts_precede_native_collection_arg_fallbacks() {
     assert!(list_size_shapes.is_empty());
 
     let map_key_set_shapes = match plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("counts".to_string())),
+        Some(&Expr::Var("counts".to_string(), Default::default())),
         "keySet",
         None,
         &[],
@@ -41996,10 +41996,10 @@ fn stdlib_collection_signature_facts_precede_native_collection_arg_fallbacks() {
     assert!(map_key_set_shapes.is_empty());
 
     let list_get_plan = plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("values".to_string())),
+        Some(&Expr::Var("values".to_string(), Default::default())),
         "get",
         None,
-        &[Expr::Var("index".to_string())],
+        &[Expr::Var("index".to_string(), Default::default())],
         &signatures,
         &facts,
         &types,
@@ -42010,10 +42010,10 @@ fn stdlib_collection_signature_facts_precede_native_collection_arg_fallbacks() {
     );
 
     let list_add_all_shapes = match plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("values".to_string())),
+        Some(&Expr::Var("values".to_string(), Default::default())),
         "addAll",
         None,
-        &[Expr::Var("other".to_string())],
+        &[Expr::Var("other".to_string(), Default::default())],
         &signatures,
         &facts,
         &types,
@@ -42032,10 +42032,10 @@ fn stdlib_collection_signature_facts_precede_native_collection_arg_fallbacks() {
     assert_eq!(list_add_all_shapes[0].view, ViewShape::Slice);
 
     let map_get_shapes = match plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("counts".to_string())),
+        Some(&Expr::Var("counts".to_string(), Default::default())),
         "get",
         None,
-        &[Expr::Var("name".to_string())],
+        &[Expr::Var("name".to_string(), Default::default())],
         &signatures,
         &facts,
         &types,
@@ -42048,12 +42048,12 @@ fn stdlib_collection_signature_facts_precede_native_collection_arg_fallbacks() {
     assert_eq!(map_get_shapes[0].view, ViewShape::Str);
 
     let map_put_shapes = match plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("counts".to_string())),
+        Some(&Expr::Var("counts".to_string(), Default::default())),
         "put",
         None,
         &[
-            Expr::Var("name".to_string()),
-            Expr::Var("count".to_string()),
+            Expr::Var("name".to_string(), Default::default()),
+            Expr::Var("count".to_string(), Default::default()),
         ],
         &signatures,
         &facts,
@@ -42071,10 +42071,10 @@ fn stdlib_collection_signature_facts_precede_native_collection_arg_fallbacks() {
     assert_eq!(map_put_shapes[1].ownership, OwnershipShape::CopyValue);
 
     let map_put_all_shapes = match plan_call_arguments_with_facts_and_args(
-        Some(&Expr::Var("counts".to_string())),
+        Some(&Expr::Var("counts".to_string(), Default::default())),
         "putAll",
         None,
-        &[Expr::Var("other_counts".to_string())],
+        &[Expr::Var("other_counts".to_string(), Default::default())],
         &signatures,
         &facts,
         &types,
@@ -42112,7 +42112,7 @@ fn stream_source_element_shape_is_inferred_before_lowering() {
 fn list_remove_overload_uses_argument_type_before_lowering() {
     let mut env = TypeEnv::new();
     env.insert_local("values", list_java_type(JavaType::String));
-    let values = Expr::Var("values".to_string());
+    let values = Expr::Var("values".to_string(), Default::default());
 
     assert!(matches!(
         plan_call_expr(
@@ -45431,7 +45431,7 @@ fn stream_lambda_lowers_split_length_and_integer_parse_in_nullable_map() {
     );
     let stream_lowering_source = include_str!("../src/stream_lowering.rs");
     let field_access_branch = stream_lowering_source
-        .split("Expr::FieldAccess(receiver, field) =>")
+        .split("Expr::FieldAccess(receiver, field, _) =>")
         .nth(1)
         .and_then(|tail| tail.split("Expr::ArrayAccess(array, index)").next())
         .expect("stream lambda field access branch should be present");
@@ -45826,7 +45826,7 @@ class Caller {
             _ => None,
         })
         .unwrap();
-    assert!(matches!(return_expr, Expr::FieldAccess(_, field) if field == "name"));
+    assert!(matches!(return_expr, Expr::FieldAccess(_, field, _) if field == "name"));
 
     let mut env = ShapeEnv::new();
     env.insert_local(

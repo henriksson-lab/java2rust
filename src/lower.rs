@@ -2042,7 +2042,7 @@ fn collect_emittable_local_capture_types_from_expr(
                 }
             }
         }
-        Expr::FieldAccess(receiver, _) | Expr::Unary { expr: receiver, .. } => {
+        Expr::FieldAccess(receiver, _, _) | Expr::Unary { expr: receiver, .. } => {
             collect_emittable_local_capture_types_from_expr(receiver, facts, emitted, out);
         }
         Expr::ArrayAccess(array, index) => {
@@ -2112,7 +2112,7 @@ fn collect_emittable_local_capture_types_from_expr(
             }
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -2177,8 +2177,8 @@ fn local_type_with_capture_constructor(local: &TypeDecl, owner: &CaptureOwner) -
                 .captures
                 .iter()
                 .map(|capture| Stmt::Assign {
-                    target: Expr::FieldAccess(Box::new(Expr::This), capture.name.clone()),
-                    value: Expr::Var(capture.name.clone()),
+                    target: Expr::FieldAccess(Box::new(Expr::This), capture.name.clone(), Default::default()),
+                    value: Expr::Var(capture.name.clone(), Default::default()),
                 })
                 .collect(),
         }),
@@ -2390,7 +2390,7 @@ fn expr_uses_native_collections_sort_comparator(expr: &Expr) -> bool {
         {
             true
         }
-        Expr::FieldAccess(receiver, _) => expr_uses_native_collections_sort_comparator(receiver),
+        Expr::FieldAccess(receiver, _, _) => expr_uses_native_collections_sort_comparator(receiver),
         Expr::ArrayAccess(array, index) => {
             expr_uses_native_collections_sort_comparator(array)
                 || expr_uses_native_collections_sort_comparator(index)
@@ -2470,7 +2470,7 @@ fn expr_uses_native_collections_sort_comparator(expr: &Expr) -> bool {
             LambdaBody::Block(block) => block_uses_native_collections_sort_comparator(block),
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -2482,7 +2482,7 @@ fn expr_uses_native_collections_sort_comparator(expr: &Expr) -> bool {
 
 fn expr_is_collections_owner(expr: &Expr) -> bool {
     match expr {
-        Expr::Var(owner) => {
+        Expr::Var(owner, _) => {
             crate::stdlib::canonical_external_receiver_type_key(owner) == "Collections"
         }
         _ => false,
@@ -3396,7 +3396,7 @@ fn static_storage_accessor_for_name(name: &str, env: &ShapeEnv, ctx: LowerCtx) -
         Some(owner) => qualified_static_storage_accessor_projection(&owner, &access_name),
         None => static_storage_accessor_projection(&access_name),
     };
-    static_storage_field_decl_for_expr(&Expr::Var(name.into()), env, ctx)
+    static_storage_field_decl_for_expr(&Expr::Var(name.into(), Default::default()), env, ctx)
         .map(|(owner, _)| apply_static_initialization_result(value.clone(), &owner.name, ctx))
         .unwrap_or(value)
 }
@@ -4553,9 +4553,9 @@ fn source_native_appendable_impl_item(ty: &TypeDecl, ctx: LowerCtx<'_>, runtime_
 fn lower_native_string_owned_reference_read(
     expr: &Expr, env: &ShapeEnv, ctx: LowerCtx, refinements: &ExprRefinements,
 ) -> Option<(RustExpr, RustSlotShape)> {
-    if !matches!(expr, Expr::Var(_) | Expr::FieldAccess(_, _)) { return None; }
+    if !matches!(expr, Expr::Var(_, _) | Expr::FieldAccess(_, _, _)) { return None; }
     let mut copied_by_field_producer = false;
-    let (value, actual) = if let Expr::Var(name) = expr
+    let (value, actual) = if let Expr::Var(name, _) = expr
         && let Some(actual) = env.local_shape(name)
     {
         // A null refinement may expose a loan, but copying a Java local read
@@ -4576,9 +4576,9 @@ fn lower_native_string_owned_reference_read(
         current_instance_field_rust_name_with_env(field, env, ctx)?;
         let actual = current_instance_field_shape_with_env(expr, env, ctx)?;
         if actual.ownership != OwnershipShape::Owned { return None; }
-        let source = Expr::FieldAccess(Box::new(Expr::This), field.into());
+        let source = Expr::FieldAccess(Box::new(Expr::This), field.into(), Default::default());
         (lower_field_access_expr_variant_with_refinements(&source, env, ctx, refinements), actual)
-    } else if let Expr::FieldAccess(receiver, field) = expr {
+    } else if let Expr::FieldAccess(receiver, field, _) = expr {
         let receiver_shape = physical_call_value_shape(receiver, env, ctx);
         let receiver_ty = receiver_shape.optional_element_type().unwrap_or_else(|| receiver_shape.java_ty.clone());
         let (owner, declared, specialized) = ctx.source_symbols.source_field_identity_for_receiver(
@@ -4655,7 +4655,7 @@ fn lower_native_text_reference_read_for_owned_slot(
 ) -> Option<RustExpr> {
     // A read copies a retained reference. Calls, casts, constructors and
     // conditionals must first finish their own producer/nullable contracts.
-    if !matches!(expr, Expr::Var(_) | Expr::FieldAccess(_, _)) { return None; }
+    if !matches!(expr, Expr::Var(_, _) | Expr::FieldAccess(_, _, _)) { return None; }
     let target = slot_target_shape(slot)?;
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
     if target.ownership != OwnershipShape::Owned || !effective.native_text_reference_carrier(&target.java_ty) { return None; }
@@ -4729,7 +4729,7 @@ fn lower_source_number_for_slot(
     } else {
         lower_expr_for_slot_with_refinements(expr, env, Slot::Assignment(actual.clone()), ctx, refinements)
     };
-    let value = if matches!(expr, Expr::Var(_) | Expr::FieldAccess(_, _))
+    let value = if matches!(expr, Expr::Var(_, _) | Expr::FieldAccess(_, _, _))
         && !crate::coercion::rust_expr_has_clone_recovery(&value)
     { apply_clone_projection(value) } else { value };
     let carrier = if target.native_allocation.sync() { "JavaSyncNumber" } else { "JavaLocalNumber" };
@@ -4835,7 +4835,7 @@ fn lower_source_sequence_for_slot(
         // Widening creates another reference to this native owner. The
         // original binding's liveness may have been analyzed through the
         // interface use, so do not move its Option into the factory's map.
-        let value = if matches!(expr, Expr::Var(_) | Expr::FieldAccess(_, _))
+        let value = if matches!(expr, Expr::Var(_, _) | Expr::FieldAccess(_, _, _))
             && !crate::coercion::rust_expr_has_clone_recovery(&value)
         { apply_clone_projection(value) } else { value };
         let carrier = if target.native_allocation.sync() { "JavaSyncCharSequence" } else { "JavaLocalCharSequence" };
@@ -4856,7 +4856,7 @@ fn lower_source_sequence_for_slot(
     let value = if matches!(expr, Expr::This) && ctx.current_self_handle.is_some() {
         apply_clone_projection(RustExpr::Var(ctx.current_self_handle.unwrap().into()))
     } else { lower_expr_for_slot_with_refinements(expr, env, Slot::Assignment(actual.clone()), ctx, refinements) };
-    let value = if matches!(expr, Expr::Var(_) | Expr::FieldAccess(_, _))
+    let value = if matches!(expr, Expr::Var(_, _) | Expr::FieldAccess(_, _, _))
         && !crate::coercion::rust_expr_has_clone_recovery(&value)
     { apply_clone_projection(value) } else { value };
     let factory = if target.native_allocation.sync() { "JavaSyncCharSequence::from_synchronized_provider" }
@@ -4896,7 +4896,7 @@ fn lower_source_appendable_for_slot(
     // Widening a source reference creates an alias even when liveness of the
     // original name was analyzed through the interface slot. Copy its Rc/Arc,
     // never the source payload, before the owning interface constructor.
-    let value = if matches!(expr, Expr::Var(_) | Expr::FieldAccess(_, _))
+    let value = if matches!(expr, Expr::Var(_, _) | Expr::FieldAccess(_, _, _))
         && !crate::coercion::rust_expr_has_clone_recovery(&value)
     { apply_clone_projection(value) } else { value };
     let factory = if target.native_allocation.sync() { "__JavaSyncAppendable::from_synchronized_source" } else { "Appendable::from_source" };
@@ -7646,7 +7646,7 @@ fn static_storage_initial_value_expr(
         let env=static_initializer_shape_env(ty,ctx);
         return lower_expr_for_slot(initializer,&env,Slot::Assignment(shape.clone()),ctx);
     }
-    if let Expr::FieldAccess(receiver, field_name) = initializer
+    if let Expr::FieldAccess(receiver, field_name, _) = initializer
         && let Some(value) = static_initializer_jdk_constant_value(receiver, field_name, ty, ctx)
     {
         // Boxed Java primitive fields use the primitive Rust carrier too, but
@@ -7681,7 +7681,7 @@ fn static_storage_initial_value_expr(
                 .unwrap_or_else(|| RustExpr::path(["None"]));
         }
         Expr::Literal(literal) => literal_expr(literal),
-        Expr::Var(_) => {
+        Expr::Var(_, _) => {
             // A bare initializer can be an imported modeled value or another
             // stored field, not just a Self associated constant. Reuse lexical
             // binding and destination-slot lowering for all those producers.
@@ -7993,15 +7993,15 @@ fn static_primitive_storage_initial_value_expr(
 ) -> Option<RustExpr> {
     match initializer {
         Expr::Literal(literal) => Some(literal_expr(literal)),
-        Expr::Var(name) => static_storage_reference_expr(ty, name, None, ctx),
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::Var(name, _) => static_storage_reference_expr(ty, name, None, ctx),
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             static_storage_reference_expr(ty, field, None, ctx)
         }
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             if let Some(value) = static_initializer_jdk_constant_value(receiver, field, ty, ctx) {
                 return Some(value);
             }
-            let Expr::Var(owner) = receiver.as_ref() else {
+            let Expr::Var(owner, _) = receiver.as_ref() else {
                 return None;
             };
             static_storage_reference_expr(ty, field, Some(owner), ctx)
@@ -8083,7 +8083,7 @@ fn static_initializer_jdk_constant_value(
     let owner_name = owner.as_str();
     let canonical_owner = crate::stdlib::canonical_external_receiver_type_key(owner_name);
     let is_explicit_java_lang = owner_name.starts_with("java.lang.");
-    let is_unshadowed_implicit = matches!(receiver, Expr::Var(_))
+    let is_unshadowed_implicit = matches!(receiver, Expr::Var(_, _))
         && crate::call_plan::implicit_java_lang_static_owner_is_unshadowed(
             owner_name,
             &canonical_owner,
@@ -8116,7 +8116,7 @@ fn associated_const_value_overrides_for_type(
                 // Associated constants and stored primitive initializers must
                 // use the same typed Java arithmetic, including wraparound.
                 static_primitive_field_initial_value_expr(ty, field, initializer, ctx)
-            } else if let Expr::FieldAccess(receiver, member_name) = initializer {
+            } else if let Expr::FieldAccess(receiver, member_name, _) = initializer {
                 static_initializer_jdk_constant_value(receiver, member_name, ty, ctx)
             } else {
                 None
@@ -8193,12 +8193,12 @@ fn static_string_storage_initial_value_expr(
             "to_string",
             Vec::new(),
         )),
-        Expr::Var(name) => static_string_storage_reference_expr(ty, name, None, ctx),
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::Var(name, _) => static_string_storage_reference_expr(ty, name, None, ctx),
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             static_string_storage_reference_expr(ty, field, None, ctx)
         }
-        Expr::FieldAccess(receiver, field) => {
-            let Expr::Var(owner) = receiver.as_ref() else {
+        Expr::FieldAccess(receiver, field, _) => {
+            let Expr::Var(owner, _) = receiver.as_ref() else {
                 return None;
             };
             static_string_storage_reference_expr(ty, field, Some(owner), ctx)
@@ -9820,7 +9820,7 @@ fn expr_uses_zero_arg_constructor_for_type(expr: &Expr, type_name: &str) -> bool
                     && args.is_empty()
                     && constructor_expr_targets_type(ty, resolved.as_ref(), type_name)
         }
-        Expr::FieldAccess(receiver, _) | Expr::Unary { expr: receiver, .. } => {
+        Expr::FieldAccess(receiver, _, _) | Expr::Unary { expr: receiver, .. } => {
             expr_uses_zero_arg_constructor_for_type(receiver, type_name)
         }
         Expr::ArrayAccess(array, index) => {
@@ -9888,7 +9888,7 @@ fn expr_uses_zero_arg_constructor_for_type(expr: &Expr, type_name: &str) -> bool
         // direct Java `new T()` expression.
         Expr::ClassLiteral(ty) => java_type_matches_name(ty, type_name),
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -12579,7 +12579,7 @@ fn constructor_owned_field_has_single_store_use(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> bool {
-    let Expr::Var(name) = value else {
+    let Expr::Var(name, _) = value else {
         return false;
     };
     let Some(element_ty) = shape.optional_element_type() else {
@@ -12738,7 +12738,7 @@ fn optional_constructor_type_parameter_value_can_move_into_present_slot(
     target_element_shape: &RustSlotShape,
     ctx: LowerCtx,
 ) -> bool {
-    let Expr::Var(name) = value else {
+    let Expr::Var(name, _) = value else {
         return false;
     };
     let Some(local_ty) = env.local_type(name) else {
@@ -12756,7 +12756,7 @@ fn type_parameter_local_initializer_can_move_without_clone(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> bool {
-    let Expr::Var(name) = value else {
+    let Expr::Var(name, _) = value else {
         return false;
     };
     if !java_type_is_in_scope_type_parameter(declared_ty, ctx)
@@ -12984,8 +12984,8 @@ fn source_super_field_move_receipt<'value, 'source>(
     shape: &RustSlotShape, child_storage: &str,
     trailing_reads: &HashSet<String>, ctx: LowerCtx<'source>,
 ) -> Option<SourceSuperFieldMoveReceipt<'value, 'source>> {
-    let Expr::Var(formal_name) = original else { return None; };
-    let Expr::Var(actual_name) = value else { return None; };
+    let Expr::Var(formal_name, _) = original else { return None; };
+    let Expr::Var(actual_name, _) = value else { return None; };
     let child_constructor = ctx.current_constructor_decl?;
     if ctx.current_type != Some(child.name.as_str())
         || !std::ptr::eq(child_constructor.body.as_ref()?, child_body)
@@ -13003,7 +13003,7 @@ fn source_super_field_move_receipt<'value, 'source>(
     let child_binding = original_env.binding_id(actual_name)?;
     if child_binding.kind() != crate::binding_id::BindingKind::Param
         || child_constructor.params.iter().filter(|param| param.binding() == Some(child_binding)).count() != 1
-        || args.iter().filter(|argument| matches!(argument, Expr::Var(name)
+        || args.iter().filter(|argument| matches!(argument, Expr::Var(name, _)
             if original_env.binding_id(name) == Some(child_binding))).count() != 1
         || ctx.callable_analysis.source_constructor_usage(child, child_constructor)?
             .binding_facts_for_id(child_binding).is_none()
@@ -13011,7 +13011,7 @@ fn source_super_field_move_receipt<'value, 'source>(
     // Only a straight-line, unshadowed sequence of own-field atomic stores is
     // admitted. Delegation, locals, captures and control flow retain old lowering.
     if !parent_body.statements.iter().all(|stmt| match stmt {
-        Stmt::Assign { target: Expr::FieldAccess(receiver, _), value: Expr::Var(_) | Expr::Literal(_) }
+        Stmt::Assign { target: Expr::FieldAccess(receiver, _, _), value: Expr::Var(_, _) | Expr::Literal(_) }
             => matches!(receiver.as_ref(), Expr::This),
         Stmt::ConstructorInvocation { kind: crate::java_ir::ConstructorInvocationKind::Super, args, .. }
             => args.is_empty(),
@@ -13058,7 +13058,7 @@ fn lower_constructor_field_value_expr_for_shape(
         && ctx.current_constructor_decl.is_some_and(|constructor| std::ptr::eq(constructor, transfer.child_constructor))
         && ctx.inherited_method_declaring_type.is_some_and(|owner| std::ptr::eq(owner, transfer.super_owner))
         && transfer.child_constructor.params.iter().any(|param| param.binding() == Some(&transfer.child_binding))
-        && let Expr::Var(name) = value
+        && let Expr::Var(name, _) = value
         && env.binding_id(name) == Some(&transfer.replay_binding)
         && env.binding_access_name(name) == Some(transfer.access_name.as_str())
         && let Some(element) = shape.optional_element_type()
@@ -13298,13 +13298,13 @@ fn constructor_field_value_expr<'a>(plan: &'a ConstructorFieldValuePlan<'a>) -> 
 fn constructor_expr_needs_self_temporary(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
     match expr {
         Expr::This | Expr::Super => true,
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             env.local_type(name).is_none()
                 && current_env_name_is_instance_field(env, name)
                 && !bare_name_looks_like_static_owner(name, env)
         }
         Expr::Literal(_) => false,
-        Expr::FieldAccess(receiver, _) => {
+        Expr::FieldAccess(receiver, _, _) => {
             matches!(receiver.as_ref(), Expr::This | Expr::Super)
                 || constructor_expr_needs_self_temporary(receiver, env, ctx)
         }
@@ -13699,7 +13699,7 @@ fn trailing_has_bare_instance_field_assignment(
             stmt,
             DelegatedConstructorTrailingStmt::Statement {
                 stmt: Stmt::Assign {
-                    target: Expr::Var(name),
+                    target: Expr::Var(name, _),
                     ..
                 }
             } if crate::parser::to_snake_case_unescaped(name) == field_name
@@ -13957,10 +13957,10 @@ fn constructor_body_field_assignment_order(
         .enumerate()
         .filter_map(|(index, stmt)| match stmt {
             Stmt::Assign { target, .. } => match target {
-                Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+                Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
                     Some((crate::parser::to_snake_case_unescaped(field), index))
                 }
-                Expr::Var(field) => Some((crate::parser::to_snake_case_unescaped(field), index)),
+                Expr::Var(field, _) => Some((crate::parser::to_snake_case_unescaped(field), index)),
                 _ => None,
             },
             _ => None,
@@ -15186,7 +15186,7 @@ fn source_super_constructor_fields_and_trailing<'a>(
     // arguments so the ordinary expression and statement lowerers can reuse
     // the original body without textual source rewriting.
     for (name, expr) in &super_bindings {
-        if let Expr::Var(access_name) = expr {
+        if let Expr::Var(access_name, _) = expr {
             let access_name = materialized_env
                 .binding_access_name(access_name)
                 .unwrap_or(access_name)
@@ -15770,8 +15770,8 @@ fn materialize_reused_source_super_constructor_bindings(
     let materialize = bindings
         .iter()
         .map(|(name, expr)| {
-            !matches!(expr, Expr::Literal(_) | Expr::Var(_))
-                || matches!(expr, Expr::Var(source_name)
+            !matches!(expr, Expr::Literal(_) | Expr::Var(_, _))
+                || matches!(expr, Expr::Var(source_name, _)
                     if env.local_type(source_name).is_none()
                         && env.local_shape(source_name).is_none()
                         && lexical_source_field_decl(source_name, ctx)
@@ -15843,7 +15843,7 @@ fn materialize_reused_source_super_constructor_bindings(
         } else {
             value
         };
-        let value = if let Expr::Var(source_name) = &expr
+        let value = if let Expr::Var(source_name, _) = &expr
             && source_reads.get(source_name).copied().unwrap_or(0) > 1
             && (known_named_clone_recovery(&shape)
                 || known_owned_argument_clone_recovery_with_facts(&shape, ctx.facts))
@@ -15868,7 +15868,7 @@ fn materialize_reused_source_super_constructor_bindings(
         if proven_non_null {
             materialized_env.set_local_proven_non_null(&temp_name, true);
         }
-        materialized_bindings.push((name, Expr::Var(temp_name)));
+        materialized_bindings.push((name, Expr::Var(temp_name, Default::default())));
     }
     (materialized_bindings, prefix, materialized_env)
 }
@@ -15927,12 +15927,12 @@ fn source_super_constructor_requires_ordered_replay(
             return true;
         };
         let field_name = match target {
-            Expr::FieldAccess(receiver, field)
+            Expr::FieldAccess(receiver, field, _)
                 if matches!(receiver.as_ref(), Expr::This | Expr::Super) =>
             {
                 field.as_str()
             }
-            Expr::Var(field)
+            Expr::Var(field, _)
                 if field_names.contains(field.as_str())
                     && !parameter_names.contains(field.as_str()) =>
             {
@@ -16012,7 +16012,7 @@ fn source_super_constructor_unqualified_field_assignments<'a>(
                 shadowed.insert(source_name.clone());
             }
             Stmt::Assign {
-                target: Expr::Var(name),
+                target: Expr::Var(name, _),
                 value,
             } if field_names.contains(name.as_str()) && !shadowed.contains(name) => {
                 assignments.insert(name.clone(), value);
@@ -16107,7 +16107,7 @@ fn source_super_constructor_conditional_field_values(
 fn single_explicit_constructor_field_assignment(block: &Block) -> Option<(&str, &Expr)> {
     let [
         Stmt::Assign {
-            target: Expr::FieldAccess(receiver, field),
+            target: Expr::FieldAccess(receiver, field, _),
             value,
         },
     ] = block.statements.as_slice()
@@ -16122,7 +16122,7 @@ fn explicit_constructor_field_assignment_count(body: &Block, field_name: &str) -
         .iter()
         .map(|stmt| match stmt {
             Stmt::Assign {
-                target: Expr::FieldAccess(receiver, field),
+                target: Expr::FieldAccess(receiver, field, _),
                 ..
             } if matches!(receiver.as_ref(), Expr::This | Expr::Super) && field == field_name => 1,
             Stmt::If {
@@ -16188,7 +16188,7 @@ fn recover_reused_super_constructor_local_for_field(
     trailing_read_names: &HashSet<String>,
     ctx: LowerCtx,
 ) -> RustExpr {
-    let Expr::Var(name) = value else {
+    let Expr::Var(name, _) = value else {
         return lowered;
     };
     let stores_shared_handle = slot_java_type_is_shared_handle_with_representations(
@@ -16329,8 +16329,8 @@ fn constructor_field_assignment_reads_local(stmt: &Stmt, local_names: &HashSet<S
 
 fn constructor_assignment_target_is_instance_field(target: &Expr) -> bool {
     match target {
-        Expr::FieldAccess(receiver, _) => matches!(receiver.as_ref(), Expr::This | Expr::Super),
-        Expr::Var(_) => true,
+        Expr::FieldAccess(receiver, _, _) => matches!(receiver.as_ref(), Expr::This | Expr::Super),
+        Expr::Var(_, _) => true,
         _ => false,
     }
 }
@@ -16469,7 +16469,7 @@ fn lower_constructor_field_value_plan_with_future_reads(
             let slot = assignment_value_plan_for_shape(&shape).into_slot();
             let lowered = lower_constructor_field_assignment_value(value, env, &slot, &shape, ctx);
             let lowered = adapt_reused_owned_value_for_slot(lowered, value, &slot, env, ctx);
-            let lowered = if let Expr::Var(name) = value {
+            let lowered = if let Expr::Var(name, _) = value {
                 if future_reads.contains(name)
                     && shape_is_owned_non_erased(&shape)
                     && (known_named_clone_recovery(&shape)
@@ -16932,15 +16932,15 @@ fn substitute_source_constructor_param_expr_vars_by_name_compat(
     bindings: &[(&str, &Expr)],
 ) -> Expr {
     match expr {
-        Expr::Var(name) => bindings
+        Expr::Var(name, _) => bindings
             .iter()
             .find_map(|(binding, value)| (*binding == name).then(|| (*value).clone()))
             .unwrap_or_else(|| expr.clone()),
-        Expr::FieldAccess(receiver, field) => Expr::FieldAccess(
+        Expr::FieldAccess(receiver, field, _) => Expr::FieldAccess(
             Box::new(
                 substitute_source_constructor_param_expr_vars_by_name_compat(receiver, bindings),
             ),
-            field.clone(),
+            field.clone(), expr.value_origin().cloned().unwrap_or_default(),
         ),
         Expr::ArrayAccess(array, index) => Expr::ArrayAccess(
             Box::new(substitute_source_constructor_param_expr_vars_by_name_compat(array, bindings)),
@@ -17819,7 +17819,7 @@ fn lower_delegated_constructor_trailing_stmt(
         DelegatedConstructorTrailingStmt::FieldAssignment { field_name, value } => {
             let shape = ctx.signatures.required_field_shape(&ty.name, field_name);
             let lowered = lower_self_dependent_constructor_field_value(value, &shape, env, ctx);
-            let lowered = if let Expr::Var(name) = value
+            let lowered = if let Expr::Var(name, _) = value
                 && future_reads.contains(name)
                 && shape_is_owned_non_erased(&shape)
                 && (known_named_clone_recovery(&shape)
@@ -18044,7 +18044,7 @@ fn lower_delegated_constructor_trailing_plain_stmt(
 ) -> Vec<RustStmt> {
     let recover_reused_assignment_value = match stmt {
         Stmt::Assign {
-            value: Expr::Var(name),
+            value: Expr::Var(name, _),
             ..
         } if future_reads.contains(name) || env.is_repeated_materialized_argument_local(name) => {
             env.local_shape(name).is_some_and(|shape| {
@@ -18637,7 +18637,7 @@ fn lower_inherited_context_trailing_expr_stmt(
         .map(|resolved| resolved.rust_name.clone())
         .unwrap_or_else(|| crate::parser::to_snake_case(name));
     let context_receiver = adapt_accessor_method_receiver(
-        &Expr::FieldAccess(Box::new(Expr::This), "context".into()),
+        &Expr::FieldAccess(Box::new(Expr::This), "context".into(), Default::default()),
         field_projection(RustExpr::Var("__java_self".to_string()), "context"),
         &method,
         env,
@@ -18821,7 +18821,7 @@ fn shared_guard_delegation_is_safe(
             | Expr::Binary { .. }
             | Expr::Ternary { .. }
             | Expr::Switch { .. } => true,
-            Expr::Var(name) => params.contains(name.as_str()),
+            Expr::Var(name, _) => params.contains(name.as_str()),
             _ => false,
         };
     });
@@ -19654,7 +19654,7 @@ fn source_call_needs_live_native_map_arg(
 }
 
 fn expr_uses_native_map_entry_next_on_param(expr: &Expr, param: &str) -> bool {
-    if matches!(map_entry_next_backing_receiver(Some(expr)), Some(Expr::Var(name)) if name == param)
+    if matches!(map_entry_next_backing_receiver(Some(expr)), Some(Expr::Var(name, _)) if name == param)
     {
         return true;
     }
@@ -19677,7 +19677,7 @@ fn expr_uses_native_map_entry_next_on_param(expr: &Expr, param: &str) -> bool {
                     .iter()
                     .any(|expr| expr_uses_native_map_entry_next_on_param(expr, param))
         }
-        Expr::FieldAccess(inner, _)
+        Expr::FieldAccess(inner, _, _)
         | Expr::Unary { expr: inner, .. }
         | Expr::Cast { expr: inner, .. }
         | Expr::InstanceOf { expr: inner, .. } => {
@@ -20069,12 +20069,12 @@ fn method_param_is_retained_by_anonymous_field(method: &MethodDecl, param: &Para
                     members.iter().any(|member| {
                         matches!(member, Member::Field(field)
                             if field.ty == param.ty
-                                && matches!(field.initializer.as_ref(), Some(Expr::Var(name)) if name == &param.name))
+                                && matches!(field.initializer.as_ref(), Some(Expr::Var(name, _)) if name == &param.name))
                     })
                 }) || qualifier.as_deref().is_some_and(|expr| in_expr(expr, param))
                     || args.iter().any(|expr| in_expr(expr, param))
             }
-            Expr::FieldAccess(receiver, _)
+            Expr::FieldAccess(receiver, _, _)
             | Expr::Unary { expr: receiver, .. }
             | Expr::Cast { expr: receiver, .. }
             | Expr::InstanceOf { expr: receiver, .. } => in_expr(receiver, param),
@@ -20763,7 +20763,7 @@ fn lower_tail_recursive_loop_method_body(
                         arg,
                         env,
                         assignment_value_plan_for_target(
-                            &Expr::Var(param.name.clone()),
+                            &Expr::Var(param.name.clone(), Default::default()),
                             env,
                             ctx.expr_shape_context(),
                         )
@@ -21129,7 +21129,7 @@ fn promote_live_native_map_entries_in_expr(
                         args.len(),
                         index,
                         ctx,
-                    ) && let Expr::Var(map_name) = arg
+                    ) && let Expr::Var(map_name, _) = arg
                         && env.binding_id(map_name).map(|id| id.kind()) == Some(BindingKind::Local)
                     {
                         promote_shared_native_map_local(map_name, env, out);
@@ -21166,7 +21166,7 @@ fn promote_live_native_map_entries_in_expr(
                 promote_live_native_map_entries_in_expr(part, env, ctx, out);
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::Unary { expr: receiver, .. }
         | Expr::Cast { expr: receiver, .. }
         | Expr::InstanceOf { expr: receiver, .. }
@@ -21225,7 +21225,7 @@ fn plan_nonescaping_ndarray_row_projection(
     else {
         return None;
     };
-    let Expr::Var(owner_name) = owner.as_ref() else {
+    let Expr::Var(owner_name, _) = owner.as_ref() else {
         return None;
     };
     if ndarray_element_type_after_optional(&crate::types::infer_expr_type(owner, env.type_env()))
@@ -21349,8 +21349,8 @@ fn row_alias_stmt_uses_are_element_projections(stmt: &Stmt, alias: &str) -> bool
 
 fn row_alias_expr_uses_are_element_projections(expr: &Expr, alias: &str) -> bool {
     match expr {
-        Expr::Var(name) => name != alias,
-        Expr::ArrayAccess(array, index) if matches!(array.as_ref(), Expr::Var(name) if name == alias) => {
+        Expr::Var(name, _) => name != alias,
+        Expr::ArrayAccess(array, index) if matches!(array.as_ref(), Expr::Var(name, _) if name == alias) => {
             row_alias_expr_uses_are_element_projections(index, alias)
         }
         Expr::ArrayAccess(array, index)
@@ -21362,7 +21362,7 @@ fn row_alias_expr_uses_are_element_projections(expr: &Expr, alias: &str) -> bool
             row_alias_expr_uses_are_element_projections(array, alias)
                 && row_alias_expr_uses_are_element_projections(index, alias)
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::Unary { expr: receiver, .. }
         | Expr::Cast { expr: receiver, .. }
         | Expr::InstanceOf { expr: receiver, .. } => {
@@ -21450,8 +21450,8 @@ fn row_alias_expr_uses_are_element_projections(expr: &Expr, alias: &str) -> bool
 fn block_may_replace_array_rows(block: &Block, owner: &str) -> bool {
     block.statements.iter().any(|stmt| match stmt {
         Stmt::Assign { target, .. } => {
-            matches!(target, Expr::Var(name) if name == owner)
-                || matches!(target, Expr::ArrayAccess(array, _) if matches!(array.as_ref(), Expr::Var(name) if name == owner))
+            matches!(target, Expr::Var(name, _) if name == owner)
+                || matches!(target, Expr::ArrayAccess(array, _) if matches!(array.as_ref(), Expr::Var(name, _) if name == owner))
         }
         Stmt::If {
             then_block,
@@ -21497,6 +21497,42 @@ fn block_may_replace_array_rows(block: &Block, owner: &str) -> bool {
         }
         _ => false,
     })
+}
+
+// JVM locals keep their certified Java declaration and owning header slot. Native
+// initializer/payload refiners below this boundary must not change that ABI.
+fn lower_jvm_local_declaration(
+    stmt: &Stmt,
+    env: &mut ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+    out: &mut Vec<RustStmt>,
+) {
+    let Stmt::VarDecl { ty, name, source_name, initializer, binding, .. } = stmt else { unreachable!() };
+    let Some(binding) = binding.as_ref() else {
+        out.push(RustStmt::Expr(crate::unsupported::compile_error_expr("JVM local requires its exact current declaration binding")));
+        return;
+    };
+    let shape = ctx.representations.project_world_slot(&RustSlotShape::for_storage(ty.clone()));
+    let mut local = local_plan_for_declaration(Some(binding), name, ty, initializer.as_ref(), env, ctx)
+        .cloned()
+        .unwrap_or_else(|| crate::signature::LocalPlan::new(binding.clone(), name.clone(), ty.clone(), shape.clone(), false));
+    if local.binding() != binding {
+        out.push(RustStmt::Expr(crate::unsupported::compile_error_expr("JVM local signature belongs to another declaration binding")));
+        return;
+    }
+    local.set_java_ty(ty.clone());
+    local.set_shape(shape.clone());
+    if ctx.liveness.binding_is_mutated_after(stmt, name).unwrap_or(false)
+        || current_callable_binding_facts(binding, ctx).is_some_and(|facts| facts.uses().iter().any(|site| matches!(site, BindingUse::Mutated)))
+    {
+        local.mark_binding_mutable();
+    }
+    let access_name = env.binding_access_name(source_name).map(str::to_owned).unwrap_or_else(|| name.clone());
+    local.set_name(access_name.clone());
+    let value = initializer.as_ref().map(|value| lower_expr_for_slot_with_refinements(value, env, Slot::Assignment(shape.clone()), ctx, refinements));
+    out.push(local_let_stmt_with_facts_representations_and_type_annotation(&local, value, ctx.facts, ctx.representations, true));
+    env.insert_source_local_shape_with_access_name_java_type_and_binding(source_name.clone(), name.clone(), access_name, shape, ty.clone(), Some(binding.clone()));
 }
 
 fn lower_stmt(
@@ -21607,6 +21643,10 @@ fn lower_stmt(
             binding,
             ..
         } => {
+            if ctx.representations.world_plan().is_jvm() {
+                lower_jvm_local_declaration(stmt, env, ctx, refinements, out);
+                return;
+            }
             let initializer_proven_non_null = initializer.as_ref().is_some_and(|initializer| {
                 call_expr_is_proven_non_null(initializer, env, ctx)
                     || matches!(
@@ -21793,7 +21833,7 @@ fn lower_stmt(
                     if let Some(entry_expr) = map_entry_next_initializer.clone() {
                         return entry_expr;
                     }
-                    if let Expr::Var(source_name) = expr
+                    if let Expr::Var(source_name, _) = expr
                         && context_param_is_declared_java_object(local_plan.java_ty())
                         && matches!(local_plan.shape().dispatch, DispatchShape::ErasedObject)
                         && env.local_type(source_name).is_some_and(|ty| {
@@ -22132,7 +22172,7 @@ fn lower_stmt(
             }
         }
         Stmt::Assign { target, value } => {
-            if let Expr::Var(name) = target {
+            if let Expr::Var(name, _) = target {
                 let assigned_proven_non_null = call_expr_is_proven_non_null(value, env, ctx)
                     || matches!(
                         value,
@@ -22241,7 +22281,7 @@ fn lower_stmt(
                     refine_assigned_local_shape(target, value, env, ctx);
                     return;
                 }
-                if let Expr::FieldAccess(receiver, field_name) = target {
+                if let Expr::FieldAccess(receiver, field_name, _) = target {
                     if matches!(receiver.as_ref(), Expr::This) {
                         if let Some(initialized) = ctx.current_type.and_then(|owner| {
                             lower_frozen_native_field_initializer(
@@ -22515,7 +22555,7 @@ fn lower_stmt(
                 let mut body_assigned_names = std::collections::HashSet::new();
                 collect_stmt_assigned_names(&body.statements, &mut body_assigned_names);
                 let bind_non_null_view = !body_assigned_names.contains(local_name);
-                let local = Expr::Var(local_name.to_string());
+                let local = Expr::Var(local_name.to_string(), Default::default());
                 let assigned_value = lower_nullable_assignment_condition_value(
                     value,
                     env,
@@ -22815,8 +22855,8 @@ fn wrap_java_semantic_hash_field_assignment_value_if_needed(
         return lowered;
     };
     let field_name = match target {
-        Expr::Var(name) => name.as_str(),
-        Expr::FieldAccess(receiver, name) if is_this_receiver_expr(receiver) => name.as_str(),
+        Expr::Var(name, _) => name.as_str(),
+        Expr::FieldAccess(receiver, name, _) if is_this_receiver_expr(receiver) => name.as_str(),
         _ => return lowered,
     };
     let Some(semantic_base) =
@@ -22825,11 +22865,11 @@ fn wrap_java_semantic_hash_field_assignment_value_if_needed(
         return lowered;
     };
     let value_is_same_semantic_field = match value {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             crate::item_assembly::java_semantic_hash_collection_for_source_field(owner, name)
                 .is_some()
         }
-        Expr::FieldAccess(receiver, name) if is_this_receiver_expr(receiver) => {
+        Expr::FieldAccess(receiver, name, _) if is_this_receiver_expr(receiver) => {
             crate::item_assembly::java_semantic_hash_collection_for_source_field(owner, name)
                 .is_some()
         }
@@ -23122,7 +23162,7 @@ fn target_assignment_slot_with_current_type(
     shape_ctx: ExprShapeContext<'_>,
 ) -> Slot {
     if ctx.representations.source_map_entry_uses_value_carrier()
-        && let Expr::Var(name) = target
+        && let Expr::Var(name, _) = target
         && let Some(declared_ty) = env.type_env().local_type(name)
         && matches!(declared_ty, JavaType::Named { name, args }
             if args.len() == 2 && matches!(crate::stdlib::canonical_external_receiver_type_key(name).as_str(), "Entry" | "Map.Entry" | "java.util.Map.Entry"))
@@ -23200,7 +23240,7 @@ fn wrap_optional_assignment_value_if_needed(
     }
     let shape_ctx = ctx.expr_shape_context();
     let static_actual = match value {
-        Expr::Var(name)
+        Expr::Var(name, _)
             if env.static_storage_field_semantic_name(name).is_some()
                 || env.static_storage_field_access_name(name).is_some()
                 || env.static_field_access_name(name).is_some() =>
@@ -23343,7 +23383,7 @@ fn optional_field_access_actual_shape_for_slot(
     slot: &Slot,
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
-    let Expr::FieldAccess(receiver, field) = value else {
+    let Expr::FieldAccess(receiver, field, _) = value else {
         return None;
     };
     let shape_ctx = ctx.expr_shape_context();
@@ -23467,7 +23507,7 @@ fn current_instance_field_shape_with_env(
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
     if bare_local_name_shadows_field(expr, env)
-        || matches!(expr, Expr::Var(name) if bare_name_looks_like_static_owner(name, env))
+        || matches!(expr, Expr::Var(name, _) if bare_name_looks_like_static_owner(name, env))
     {
         return None;
     }
@@ -23485,7 +23525,7 @@ fn current_instance_field_shape_with_env(
         })
         .or_else(|| outer_instance_field_shape_with_env(expr, env, ctx))
         .or_else(|| {
-            let Expr::Var(name) = expr else {
+            let Expr::Var(name, _) = expr else {
                 return None;
             };
             if env.is_static_field(name) && !current_env_name_is_instance_field(env, name) {
@@ -23497,7 +23537,7 @@ fn current_instance_field_shape_with_env(
 }
 
 fn bare_local_name_shadows_field(expr: &Expr, env: &ShapeEnv) -> bool {
-    matches!(expr, Expr::Var(name) if !name.contains('.') && env.local_shape(name).is_some())
+    matches!(expr, Expr::Var(name, _) if !name.contains('.') && env.local_shape(name).is_some())
 }
 
 fn outer_instance_field_shape_with_env(
@@ -23505,7 +23545,7 @@ fn outer_instance_field_shape_with_env(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
-    let Expr::Var(name) = expr else {
+    let Expr::Var(name, _) = expr else {
         return None;
     };
     resolved_outer_instance_field(name, env, ctx).map(|(_, shape)| shape.clone())
@@ -23566,8 +23606,8 @@ fn signature_field_shape_for_type_aliases<'a>(
 
 fn current_instance_field_name(expr: &Expr) -> Option<&str> {
     match expr {
-        Expr::Var(name) => name.strip_prefix("this."),
-        Expr::FieldAccess(receiver, field) if is_this_receiver_expr(receiver) => Some(field),
+        Expr::Var(name, _) => name.strip_prefix("this."),
+        Expr::FieldAccess(receiver, field, _) if is_this_receiver_expr(receiver) => Some(field),
         _ => None,
     }
 }
@@ -23740,10 +23780,10 @@ fn source_java_enum_instance_field_accessor_shape(
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
     let field_name = match expr {
-        Expr::Var(name) if name.starts_with("this.") || env.local_type(name).is_none() => {
+        Expr::Var(name, _) if name.starts_with("this.") || env.local_type(name).is_none() => {
             crate::parser::to_snake_case(name.strip_prefix("this.").unwrap_or(name))
         }
-        Expr::FieldAccess(receiver, field) if is_this_receiver_expr(receiver) => {
+        Expr::FieldAccess(receiver, field, _) if is_this_receiver_expr(receiver) => {
             crate::parser::to_snake_case(field)
         }
         _ => return None,
@@ -23764,7 +23804,7 @@ fn source_java_enum_field_accessor_shape_for_receiver(
 ) -> Option<RustSlotShape> {
     if is_this_receiver_expr(receiver) {
         return source_java_enum_instance_field_accessor_shape(
-            &Expr::FieldAccess(Box::new(Expr::This), field.to_string()),
+            &Expr::FieldAccess(Box::new(Expr::This), field.to_string(), Default::default()),
             env,
             ctx,
         );
@@ -23781,7 +23821,7 @@ fn source_java_enum_field_accessor_shape_for_expr(
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
     match expr {
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             source_java_enum_field_accessor_shape_for_receiver(receiver, field, env, ctx)
         }
         _ => source_java_enum_instance_field_accessor_shape(expr, env, ctx),
@@ -23825,7 +23865,7 @@ fn equality_operand_shape(
                 // required carrier of a proven-present emitted local (for
                 // example a fresh mapped constructor passed to a nullable
                 // formal). Retain fallback for declaration-only lambda views.
-                && !matches!(expr, Expr::Var(name) if env.local_shape(name).is_some() && env.local_is_proven_non_null(name)))
+                && !matches!(expr, Expr::Var(name, _) if env.local_shape(name).is_some() && env.local_is_proven_non_null(name)))
                 .then(|| current_planned_local_shape_for_expr(expr, env, ctx))
                 .flatten()
                 .filter(|planned| planned.optional_element_type().is_some())
@@ -23844,18 +23884,18 @@ fn source_java_enum_static_variant_shape(
 ) -> Option<RustSlotShape> {
     let dotted_receiver;
     let owner = match expr {
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             lower_java_enum_static_field_access_with_owner(receiver, field, env, ctx)?.0
         }
-        Expr::Var(path) if !path.contains('.') => {
+        Expr::Var(path, _) if !path.contains('.') => {
             lower_imported_java_enum_constant_with_owner(path, env, ctx)?.0
         }
-        Expr::Var(path) => {
+        Expr::Var(path, _) => {
             let (receiver, field) = path.rsplit_once('.')?;
             if receiver.is_empty() || field.is_empty() {
                 return None;
             }
-            dotted_receiver = Expr::Var(receiver.to_string());
+            dotted_receiver = Expr::Var(receiver.to_string(), Default::default());
             lower_java_enum_static_field_access_with_owner(&dotted_receiver, field, env, ctx)?.0
         }
         _ => return None,
@@ -23903,7 +23943,7 @@ fn equality_operand_is_borrowed_nullable_local(
     env: &ShapeEnv,
     shape: &RustSlotShape,
 ) -> bool {
-    let Expr::Var(name) = expr else {
+    let Expr::Var(name, _) = expr else {
         return false;
     };
     let Some(element_ty) = shape.optional_element_type() else {
@@ -24152,7 +24192,7 @@ fn lower_equality_operand_with_erased_class_context(
         return lower_class_literal_for_erased_class_shape(expr, ctx)
             .unwrap_or_else(|| lower_expr_with_refinements(expr, env, ctx, refinements));
     }
-    if matches!(expr, Expr::Var(name) if refinements.non_null_locals.contains(name))
+    if matches!(expr, Expr::Var(name, _) if refinements.non_null_locals.contains(name))
         && other_shape.java_ty == JavaType::String
     {
         return lower_expr_for_slot_with_refinements(
@@ -24164,7 +24204,7 @@ fn lower_equality_operand_with_erased_class_context(
         );
     }
     let lowered = lower_expr_with_refinements(expr, env, ctx, refinements);
-    if let Expr::Var(name) = expr
+    if let Expr::Var(name, _) = expr
         && refinements.non_null_locals.contains(name)
         && env.local_shape(name).is_some_and(|shape| {
             shape.optional_element_type().is_some()
@@ -24274,7 +24314,7 @@ fn lower_source_java_enum_field_accessor_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::FieldAccess(receiver, field) = expr else {
+    let Expr::FieldAccess(receiver, field, _) = expr else {
         return lower_source_java_enum_instance_field_accessor_for_slot(
             expr,
             env,
@@ -24328,7 +24368,7 @@ fn find_source_enum_type_decl_for_java_type<'a>(
 }
 
 fn is_this_receiver_expr(expr: &Expr) -> bool {
-    matches!(expr, Expr::This) || matches!(expr, Expr::Var(name) if name == "this")
+    matches!(expr, Expr::This) || matches!(expr, Expr::Var(name, _) if name == "this")
 }
 
 fn loop_assignment_condition_body_env(
@@ -24757,7 +24797,7 @@ fn exact_type_refinement_from_get_class_pair(
         return None;
     }
     let receiver = get_class_call_receiver(object_side)?;
-    let Expr::Var(local_name) = receiver else {
+    let Expr::Var(local_name, _) = receiver else {
         return None;
     };
     let Expr::Call { .. } = object_side else {
@@ -24803,7 +24843,7 @@ fn pattern_binding_refinement_from_rejected_condition<'a>(
 ) -> Option<PatternBindingRefinement<'a>> {
     let (local_name, ty, binding_name) = rejected_instanceof_condition_parts(condition)?;
     let source_expr = rejected_instanceof_source_expr(condition)?;
-    let Expr::Var(source_name) = source_expr else {
+    let Expr::Var(source_name, _) = source_expr else {
         return None;
     };
     if source_name != &local_name {
@@ -24859,7 +24899,7 @@ fn exact_type_refinement_from_instanceof_expr(expr: &Expr) -> Option<(String, Ja
     let Expr::InstanceOf { expr, ty, .. } = expr else {
         return None;
     };
-    let Expr::Var(local_name) = expr.as_ref() else {
+    let Expr::Var(local_name, _) = expr.as_ref() else {
         return None;
     };
     Some((local_name.clone(), ty.clone()))
@@ -24897,7 +24937,7 @@ fn refined_non_null_erased_source_shape(
     refinements: &ExprRefinements,
     facts: &FactSet,
 ) -> Option<RustSlotShape> {
-    let Expr::Var(name) = source else {
+    let Expr::Var(name, _) = source else {
         return None;
     };
     if !refinements.non_null_locals.contains(name) {
@@ -25673,7 +25713,7 @@ fn lower_native_capability_cast_invocation(
     let Expr::Call { receiver, args, .. } = &mut rebound else {
         unreachable!()
     };
-    *receiver = Some(Box::new(Expr::Var(owner.clone())));
+    *receiver = Some(Box::new(Expr::Var(owner.clone(), Default::default())));
     // The cast completes before argument evaluation; a null invocation check
     // follows it. Keep argument producers outside the receiver projection so
     // a null reference cannot suppress their effects.
@@ -25684,7 +25724,7 @@ fn lower_native_capability_cast_invocation(
         let name = staged_env.fresh_local_name("__java_capability_argument");
         temporaries.push(CallArgumentTemporary::new(name.clone(), value));
         staged_env.insert_local_shape(name.clone(), shape);
-        *argument = Expr::Var(name);
+        *argument = Expr::Var(name, Default::default());
     }
     let call = match slot {
         Some(slot) => lower_expr_for_slot(&rebound, &staged_env, slot.clone(), ctx),
@@ -25934,7 +25974,7 @@ fn exact_type_refinement_from_instanceof_pattern_expr(
     else {
         return None;
     };
-    let Expr::Var(local_name) = source.as_ref() else {
+    let Expr::Var(local_name, _) = source.as_ref() else {
         return None;
     };
     Some((local_name.clone(), ty.clone(), binding.as_str()))
@@ -27138,7 +27178,7 @@ fn typed_static_constant_initializer_shape(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
-    let Expr::FieldAccess(receiver, field) = initializer? else {
+    let Expr::FieldAccess(receiver, field, _) = initializer? else {
         return None;
     };
     let plan = crate::member_access_plan::plan_member_access_with_facts(
@@ -27843,7 +27883,7 @@ fn sequence_collect_result_collection_name(collector: &Expr) -> Option<String> {
         return None;
     };
     if !args.is_empty()
-        || !matches!(owner.as_ref(), Expr::Var(owner)
+        || !matches!(owner.as_ref(), Expr::Var(owner, _)
             if crate::stdlib::canonical_external_receiver_type_key(owner) == "Collectors")
     {
         return None;
@@ -28030,7 +28070,7 @@ fn constructor_call_return_shape(
 }
 
 fn refine_assigned_local_shape(target: &Expr, value: &Expr, env: &mut ShapeEnv, ctx: LowerCtx) {
-    let Expr::Var(name) = target else {
+    let Expr::Var(name, _) = target else {
         return;
     };
     let Some(current) = env.local_shape(name).cloned() else {
@@ -28159,7 +28199,7 @@ fn collect_branch_assignment_shapes(
     for stmt in &block.statements {
         match stmt {
             Stmt::Assign {
-                target: Expr::Var(name),
+                target: Expr::Var(name, _),
                 value,
             } => {
                 if let Some(shape) =
@@ -28503,7 +28543,7 @@ fn switch_labels_include_external_enum_constant(
     ctx: LowerCtx,
 ) -> bool {
     labels.iter().any(|label| {
-        let SwitchCaseLabelPlan::Expr(Expr::Var(label_name)) = label else {
+        let SwitchCaseLabelPlan::Expr(Expr::Var(label_name, _)) = label else {
             return false;
         };
         if let Some(element_ty) = selector_shape.optional_element_type()
@@ -29172,7 +29212,7 @@ fn lower_switch_case_label_expr(
     }
     if let Some(element_ty) = selector_shape.optional_element_type()
         && let JavaType::Named { name, .. } | JavaType::Unknown(name) = &element_ty
-        && let Expr::Var(label_name) = expr
+        && let Expr::Var(label_name, _) = expr
     {
         if let Some(variant) = find_source_enum_type_decl_for_java_type(&element_ty, ctx)
             .and_then(|ty| source_java_enum_switch_variant_expr(ty, label_name, ctx))
@@ -29193,7 +29233,7 @@ fn lower_switch_case_label_expr(
             return option_some_projection(owner_associated_path_projection(&owner, &field));
         }
     }
-    if let (JavaType::Named { name, .. } | JavaType::Unknown(name), Expr::Var(label_name)) =
+    if let (JavaType::Named { name, .. } | JavaType::Unknown(name), Expr::Var(label_name, _)) =
         (selector_ty, expr)
     {
         if let Some(variant) = find_source_enum_type_decl_for_java_type(selector_ty, ctx)
@@ -29273,8 +29313,8 @@ fn lower_java_enum_static_field_access_with_owner(
     // enum actually declared as `Parent.Flag`.  Resolve this syntactic form
     // through the source hierarchy before any fallback manufactures a Rust
     // owner from `Child.Flag`.
-    if let Expr::FieldAccess(type_receiver, nested_alias) = receiver
-        && let Expr::Var(type_alias) = type_receiver.as_ref()
+    if let Expr::FieldAccess(type_receiver, nested_alias, _) = receiver
+        && let Expr::Var(type_alias, _) = type_receiver.as_ref()
     {
         let owner_name = env
             .type_env()
@@ -29314,7 +29354,7 @@ fn lower_java_enum_static_field_access_with_owner(
     {
         return Some((owner, variant));
     }
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return None;
     };
     java_enum_static_field_owner_candidates(receiver_name, env, ctx)
@@ -29445,15 +29485,15 @@ fn lower_java_enum_static_field_access_for_slot(
 ) -> Option<RustExpr> {
     let dotted_receiver;
     let (owner, lowered) = match expr {
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             lower_java_enum_static_field_access_with_owner(receiver, field, env, ctx)?
         }
-        Expr::Var(path) => {
+        Expr::Var(path, _) => {
             if let Some((receiver, field)) = path.rsplit_once('.') {
                 if receiver.is_empty() || field.is_empty() {
                     return None;
                 }
-                dotted_receiver = Expr::Var(receiver.to_string());
+                dotted_receiver = Expr::Var(receiver.to_string(), Default::default());
                 lower_java_enum_static_field_access_with_owner(&dotted_receiver, field, env, ctx)?
             } else {
                 lower_imported_java_enum_constant_with_owner(path, env, ctx)?
@@ -30848,7 +30888,7 @@ fn effective_return_shape_for_lowering<'a>(
 }
 
 fn return_expr_is_direct_current_method_param(expr: Option<&Expr>, ctx: LowerCtx) -> bool {
-    let Some(Expr::Var(name)) = expr else {
+    let Some(Expr::Var(name, _)) = expr else {
         return false;
     };
     ctx.current_method_decl
@@ -31203,7 +31243,7 @@ fn lower_throw_expr_with_refinements(
         let vm = field_projection(RustExpr::Var(plan.body().context_name().into()), "vm");
         let throwable_name = "java.lang.Throwable".encode_utf16().collect::<Vec<_>>();
         let class = RustExpr::Try(Box::new(receiver_method_call_projection_exact(vm.clone(), "load_class", vec![
-            RustExpr::Raw(format!("&{throwable_name:?}")), RustExpr::Literal("false".into()),
+            RustExpr::Unary { op: "&".into(), expr: Box::new(RustExpr::ArrayLiteral(throwable_name.into_iter().map(|unit| RustExpr::Literal(format!("{unit}u16"))).collect())) }, RustExpr::Literal("false".into()),
         ])));
         let header = RustExpr::Var(name.clone());
         let check = RustExpr::Try(Box::new(receiver_method_call_projection_exact(vm, "check_receiver", vec![
@@ -32492,7 +32532,7 @@ fn lower_try_resource_acquisitions(
         let Stmt::VarDecl { name, .. } = resource else {
             unreachable!("resource acquisition requires the existing declaration admission");
         };
-        let receiver = Expr::Var(name.clone());
+        let receiver = Expr::Var(name.clone(), Default::default());
         let actual = infer_expr_shape_with_context(&receiver, env, ctx.expr_shape_context());
         let required_ty = actual.optional_element_type().unwrap_or_else(|| actual.java_ty.clone());
         let mutable_value_receiver = concrete_java_type_name(&required_ty).is_some_and(|owner| {
@@ -32528,7 +32568,7 @@ fn lower_try_resource_acquisitions(
                 owned.ownership = OwnershipShape::Owned;
                 let owner = "__java_twr_resource_owner";
                 let value = lower_expr_for_slot(
-                    &Expr::Var(binding.to_string()), &close_env,
+                    &Expr::Var(binding.to_string(), Default::default()), &close_env,
                     Slot::Assignment(owned.clone()), ctx,
                 );
                 close_prelude.push(RustStmt::Let {
@@ -32538,7 +32578,7 @@ fn lower_try_resource_acquisitions(
                 owner
             } else { binding };
             let close = Expr::Call { origin: Default::default(),
-                type_args: Vec::new(), receiver: Some(Box::new(Expr::Var(close_binding.to_string()))),
+                type_args: Vec::new(), receiver: Some(Box::new(Expr::Var(close_binding.to_string(), Default::default()))),
                 name: "close".to_string(), args: Vec::new(), resolved: None,
             };
             let lowered = lower_expr_with_refinements(&close, &close_env, ctx, &ExprRefinements::default());
@@ -32590,7 +32630,7 @@ fn try_resource_cleanup_stmts(
     try_resource_names(resources)
         .into_iter()
         .map(|name| {
-            let receiver = Expr::Var(name.clone());
+            let receiver = Expr::Var(name.clone(), Default::default());
             let close_call = receiver_method_call_projection_exact(
                 RustExpr::Var(name.clone()),
                 "close",
@@ -32859,7 +32899,7 @@ fn collect_expr_assigned_names(expr: &Expr, names: &mut std::collections::HashSe
             }
             collect_expr_assigned_names(expr, names);
         }
-        Expr::FieldAccess(receiver, _) | Expr::Unary { expr: receiver, .. } => {
+        Expr::FieldAccess(receiver, _, _) | Expr::Unary { expr: receiver, .. } => {
             collect_expr_assigned_names(receiver, names);
         }
         Expr::Binary {
@@ -32976,7 +33016,7 @@ fn collect_expr_assigned_names(expr: &Expr, names: &mut std::collections::HashSe
             LambdaBody::Block(block) => collect_stmt_assigned_names(&block.statements, names),
         },
         Expr::MethodReference { .. }
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::Literal(_)
         | Expr::This
         | Expr::Super
@@ -33030,7 +33070,7 @@ fn static_collection_mutator_target<'a>(
     name: &str,
     args: &'a [Expr],
 ) -> Option<&'a Expr> {
-    let Some(Expr::Var(receiver_name)) = receiver else {
+    let Some(Expr::Var(receiver_name, _)) = receiver else {
         return None;
     };
     args.iter().enumerate().find_map(|(arg_index, arg)| {
@@ -33046,8 +33086,8 @@ fn static_collection_mutator_target<'a>(
 
 fn assigned_receiver_root_name(expr: &Expr) -> Option<&str> {
     match expr {
-        Expr::Var(name) => Some(name),
-        Expr::FieldAccess(receiver, _) | Expr::ArrayAccess(receiver, _) => {
+        Expr::Var(name, _) => Some(name),
+        Expr::FieldAccess(receiver, _, _) | Expr::ArrayAccess(receiver, _) => {
             assigned_receiver_root_name(receiver)
         }
         _ => None,
@@ -33078,7 +33118,7 @@ fn collect_stmt_read_counts(stmt: &Stmt, counts: &mut HashMap<String, usize>) {
         Stmt::Assign { target, value } => {
             // A plain binding store kills the old value; it does not copy
             // it. Field/array stores still evaluate their receiver/index.
-            if !matches!(target, Expr::Var(_)) {
+            if !matches!(target, Expr::Var(_, _)) {
                 collect_expr_read_counts(target, counts);
             }
             collect_expr_read_counts(value, counts);
@@ -33189,10 +33229,10 @@ fn collect_stmt_read_counts(stmt: &Stmt, counts: &mut HashMap<String, usize>) {
 
 fn collect_expr_read_counts(expr: &Expr, counts: &mut HashMap<String, usize>) {
     match expr {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             *counts.entry(name.clone()).or_insert(0) += 1;
         }
-        Expr::FieldAccess(receiver, _) | Expr::Unary { expr: receiver, .. } => {
+        Expr::FieldAccess(receiver, _, _) | Expr::Unary { expr: receiver, .. } => {
             collect_expr_read_counts(receiver, counts);
         }
         Expr::Binary { left, right, .. } => {
@@ -33531,10 +33571,10 @@ pub(crate) fn collect_expr_read_names_for_liveness(
 
 fn collect_expr_read_names(expr: &Expr, names: &mut std::collections::HashSet<String>) {
     match expr {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             names.insert(name.clone());
         }
-        Expr::FieldAccess(receiver, _) | Expr::Unary { expr: receiver, .. } => {
+        Expr::FieldAccess(receiver, _, _) | Expr::Unary { expr: receiver, .. } => {
             collect_expr_read_names(receiver, names);
         }
         Expr::Binary { left, right, .. } => {
@@ -33880,7 +33920,7 @@ fn lower_native_collection_extend_expr_stmt(
     // keep their declared Java element type, but their Rust storage can be a
     // borrowed nullable carrier such as `&Option<Vec<T>>`.
     let arg_shape = match &args[0] {
-        Expr::Var(name) => optional_equals_local_shape(name, env)
+        Expr::Var(name, _) => optional_equals_local_shape(name, env)
             .cloned()
             .unwrap_or(inferred_arg_shape),
         _ => inferred_arg_shape,
@@ -34020,7 +34060,7 @@ fn arrays_as_list_single_array_arg_element_type(arg: &Expr, env: &ShapeEnv) -> O
     else {
         return None;
     };
-    let Expr::Var(receiver_name) = receiver.as_ref() else {
+    let Expr::Var(receiver_name, _) = receiver.as_ref() else {
         return None;
     };
     let receiver_key = env
@@ -34280,7 +34320,7 @@ fn source_nullable_field_getter_requires_emitted_boundary(
     if !args.is_empty() { return false; }
     let Some(receiver) = receiver else { return false; };
     let field_name = match receiver {
-        Expr::Var(name) if !name.contains('.') && !bare_local_name_shadows_field(receiver, env)
+        Expr::Var(name, _) if !name.contains('.') && !bare_local_name_shadows_field(receiver, env)
             && current_env_name_is_instance_field(env, name) => name.as_str(),
         _ => match current_instance_field_name(receiver) { Some(name) => name, None => return false },
     };
@@ -34522,7 +34562,7 @@ fn source_string_split_pattern_is_literal(expr: &Expr, env: &ShapeEnv, ctx: Lowe
     use crate::source_constant_values::{ConstantValue, fold_constant_expr};
     let value = match expr {
         Expr::Literal(_) => fold_constant_expr(expr, &Default::default()),
-        Expr::Var(name) if env.type_env().local_type(name).is_none() => {
+        Expr::Var(name, _) if env.type_env().local_type(name).is_none() => {
             lexical_source_field_decl(name, ctx).and_then(|(owner, field, _)| {
                 (field.ty == JavaType::String
                     && field.modifiers.contains(&Modifier::Static)
@@ -34535,8 +34575,8 @@ fn source_string_split_pattern_is_literal(expr: &Expr, env: &ShapeEnv, ctx: Lowe
                 .flatten()
             })
         }
-        Expr::FieldAccess(receiver, name) => {
-            if let Expr::Var(owner) = receiver.as_ref()
+        Expr::FieldAccess(receiver, name, _) => {
+            if let Expr::Var(owner, _) = receiver.as_ref()
                 && env.type_env().local_type(owner).is_none()
                 && env.type_env().field_type(owner).is_none()
             {
@@ -34580,7 +34620,7 @@ fn retarget_receiver_independent_private_self_call<'a>(
 ) -> CallExprPlan<'a> {
     if receiver.is_some_and(|receiver| {
         !matches!(receiver, Expr::This)
-            && !matches!(receiver, Expr::Var(name) if name == "this" || name == "self" || name == "__java_self")
+            && !matches!(receiver, Expr::Var(name, _) if name == "this" || name == "self" || name == "__java_self")
     }) {
         return plan;
     }
@@ -34794,7 +34834,7 @@ fn explicit_source_static_receiver_type(
     env: &ShapeEnv,
     ctx: LowerCtx<'_>,
 ) -> Option<String> {
-    let Some(Expr::Var(receiver_name)) = receiver else {
+    let Some(Expr::Var(receiver_name, _)) = receiver else {
         return None;
     };
     if env.type_env().local_type(receiver_name).is_some()
@@ -34838,8 +34878,8 @@ fn native_collection_extend_needs_self_read_temp(
 
 fn native_collection_extend_receiver_is_self_field(receiver: &Expr, env: &ShapeEnv) -> bool {
     match receiver {
-        Expr::FieldAccess(base, _) if matches!(base.as_ref(), Expr::This) => true,
-        Expr::Var(name) => env.local_shape(name).is_none() && env.field_type(name).is_some(),
+        Expr::FieldAccess(base, _, _) if matches!(base.as_ref(), Expr::This) => true,
+        Expr::Var(name, _) => env.local_shape(name).is_none() && env.field_type(name).is_some(),
         _ => false,
     }
 }
@@ -34847,12 +34887,12 @@ fn native_collection_extend_receiver_is_self_field(receiver: &Expr, env: &ShapeE
 fn expr_reads_self(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
     match expr {
         Expr::This | Expr::Super => true,
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             env.local_shape(name).is_none()
                 && env.field_type(name).is_some()
                 && !env.is_static_field(name)
         }
-        Expr::FieldAccess(base, _) => {
+        Expr::FieldAccess(base, _, _) => {
             matches!(base.as_ref(), Expr::This) || expr_reads_self(base, env, ctx)
         }
         Expr::Call {
@@ -35253,7 +35293,7 @@ fn lower_planned_call_expr_stmt(
         } => receiver
             .and_then(|receiver| {
                 lower_source_java_enum_state_assignment_stmt(
-                    &Expr::FieldAccess(Box::new(receiver.clone()), field_name.clone()),
+                    &Expr::FieldAccess(Box::new(receiver.clone()), field_name.clone(), Default::default()),
                     value,
                     env,
                     ctx,
@@ -35276,8 +35316,8 @@ fn lower_planned_call_expr_stmt(
             })
             .or_else(|| {
                 let target = match receiver {
-                    Some(receiver) => Expr::FieldAccess(Box::new(receiver.clone()), field_name.clone()),
-                    None => Expr::Var(field_name.clone()),
+                    Some(receiver) => Expr::FieldAccess(Box::new(receiver.clone()), field_name.clone(), Default::default()),
+                    None => Expr::Var(field_name.clone(), Default::default()),
                 };
                 let body = lower_block(&Block { statements: vec![Stmt::Assign { target, value: value.clone() }] },
                     &mut env.clone(), wrap_returns_in_ok, ctx);
@@ -35415,7 +35455,7 @@ fn lower_planned_call_expr_stmt(
                 let comparator_element_param_ty =
                     native_collections_sort_element_callback_param_type(target, env, ctx);
                 let target = lower_mutable_array_call_target(target, env, ctx);
-                let comparator_expr = if let Expr::Var(callback) = comparator
+                let comparator_expr = if let Expr::Var(callback, _) = comparator
                     && source_functional_parameter_is_inline(callback, ctx)
                 {
                     force_mutable_borrow_projection(lower_expr(comparator, env, ctx))
@@ -35584,7 +35624,7 @@ fn lower_shared_local_accessor_setter_stmt(
     ctx: LowerCtx,
 ) -> Option<RustStmt> {
     let receiver = receiver?;
-    let target = Expr::FieldAccess(Box::new(receiver.clone()), field_name.to_string());
+    let target = Expr::FieldAccess(Box::new(receiver.clone()), field_name.to_string(), Default::default());
     lower_shared_local_field_assignment_target(&target, env, ctx)?;
     let body = lower_block(
         &Block {
@@ -35882,7 +35922,7 @@ fn lower_ordered_arrays_set_all_stmt(
         // Objects.requireNonNull(generator) precedes target.length in the JDK,
         // even for an empty target. The SAM itself is invoked once per index.
         let checked = lower_expr_for_slot(
-            &Expr::Var(generator_name),
+            &Expr::Var(generator_name, Default::default()),
             &callback_env,
             Slot::Assignment(required.clone()),
             ctx,
@@ -35900,9 +35940,9 @@ fn lower_ordered_arrays_set_all_stmt(
         let index = callback_env.fresh_local_name("__java_set_all_index");
         let body = LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
             type_args: vec![],
-            receiver: Some(Box::new(Expr::Var(callable_name))),
+            receiver: Some(Box::new(Expr::Var(callable_name, Default::default()))),
             name: descriptor.method().to_string(),
-            args: vec![Expr::Var(index.clone())],
+            args: vec![Expr::Var(index.clone(), Default::default())],
             resolved: None,
         }));
         lower_callback_lambda_expr_with_return_shape(
@@ -36288,7 +36328,7 @@ fn lower_native_ordering_extremum(
 fn native_collections_sort_comparator_is_callback(expr: &Expr, ctx: LowerCtx) -> bool {
     match expr {
         Expr::MethodReference { .. } => true,
-        Expr::Var(name) => source_functional_parameter_is_inline(name, ctx),
+        Expr::Var(name, _) => source_functional_parameter_is_inline(name, ctx),
         _ => false,
     }
 }
@@ -36317,7 +36357,7 @@ fn native_collections_sort_comparator_compare_needs_result_unwrap(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> bool {
-    if let Expr::Var(callback) = comparator
+    if let Expr::Var(callback, _) = comparator
         && let Some(key) = source_functional_parameter_callback_key(callback, ctx)
     {
         return !ctx.signatures.source_callback_plan().retains_callback(&key)
@@ -36726,9 +36766,9 @@ fn lower_platform_iterable_for_each_expr(
         statements: vec![Stmt::Expr(Expr::Call {
             origin: Default::default(),
             type_args: Vec::new(),
-            receiver: Some(Box::new(Expr::Var(action_name))),
+            receiver: Some(Box::new(Expr::Var(action_name, Default::default()))),
             name: "accept".into(),
-            args: vec![Expr::Var(item_name.clone())],
+            args: vec![Expr::Var(item_name.clone(), Default::default())],
             resolved: None,
         })],
     };
@@ -36737,7 +36777,7 @@ fn lower_platform_iterable_for_each_expr(
         &item_name,
         &item_name,
         None,
-        &Expr::Var(receiver_name),
+        &Expr::Var(receiver_name, Default::default()),
         &body,
         &loop_env,
         wrap_returns_in_ok,
@@ -37248,7 +37288,7 @@ fn jvm_array_enhanced_for_statement(
 
 fn jvm_unsupported_unary_update(expr: &Expr, env: &ShapeEnv) -> bool {
     matches!(expr,Expr::Unary{op:UnaryOp::PreInc|UnaryOp::PostInc|UnaryOp::PreDec|UnaryOp::PostDec,expr:target}
-        if !matches!(target.as_ref(),Expr::Var(name)if captured_assignment_name_has_lexical_binding(name,env)))
+        if !matches!(target.as_ref(),Expr::Var(name, _)if captured_assignment_name_has_lexical_binding(name,env)))
 }
 fn lower_enhanced_for_stmt(
     var_type: &JavaType,
@@ -38166,7 +38206,7 @@ fn enhanced_for_self_field_snapshot_required(
         };
         let receiver_is_self = receiver.as_deref().is_none_or(|receiver| {
             matches!(receiver, Expr::This)
-                || matches!(receiver, Expr::Var(name) if name == "this" || name == "self")
+                || matches!(receiver, Expr::Var(name, _) if name == "this" || name == "self")
         });
         if !receiver_is_self {
             return;
@@ -38278,7 +38318,7 @@ fn enhanced_for_owned_map_values_element_shape(
 }
 
 fn enhanced_for_iterable_is_mutated_by_body(iterable: &Expr, body: &Block) -> bool {
-    let Expr::Var(iterable_name) = iterable else {
+    let Expr::Var(iterable_name, _) = iterable else {
         return false;
     };
     let mut assigned = std::collections::HashSet::new();
@@ -38299,7 +38339,7 @@ fn lower_fail_fast_enhanced_for_mutated_iterable_stmt(
     ctx: LowerCtx,
     label: Option<&str>,
 ) -> Option<RustStmt> {
-    if !wrap_returns_in_ok || label.is_some() || !matches!(iterable, Expr::Var(_)) {
+    if !wrap_returns_in_ok || label.is_some() || !matches!(iterable, Expr::Var(_, _)) {
         return None;
     }
     if block_contains_nested_loop_continue(body) {
@@ -38803,7 +38843,7 @@ fn expr_contains_map_entry_set_value_call(expr: &Expr, entry_name: &str) -> bool
         } => {
             let is_entry_set_value = matches!(name.as_str(), "setValue" | "set_value")
                 && args.len() == 1
-                && matches!(receiver.as_deref(), Some(Expr::Var(name)) if name == entry_name);
+                && matches!(receiver.as_deref(), Some(Expr::Var(name, _)) if name == entry_name);
             is_entry_set_value
                 || receiver.as_deref().is_some_and(|receiver| {
                     expr_contains_map_entry_set_value_call(receiver, entry_name)
@@ -38812,7 +38852,7 @@ fn expr_contains_map_entry_set_value_call(expr: &Expr, entry_name: &str) -> bool
                     .iter()
                     .any(|arg| expr_contains_map_entry_set_value_call(arg, entry_name))
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::Unary { expr: receiver, .. }
         | Expr::Cast { expr: receiver, .. }
         | Expr::InstanceOf { expr: receiver, .. } => {
@@ -38904,7 +38944,7 @@ fn expr_contains_map_entry_set_value_call(expr: &Expr, entry_name: &str) -> bool
             LambdaBody::Block(block) => block_contains_map_entry_set_value_call(block, entry_name),
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -38915,7 +38955,7 @@ fn expr_contains_map_entry_set_value_call(expr: &Expr, entry_name: &str) -> bool
 }
 
 fn static_string_sequence_field_iterable(iterable: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
-    if !matches!(iterable, Expr::FieldAccess(_, _)) {
+    if !matches!(iterable, Expr::FieldAccess(_, _, _)) {
         return false;
     }
     let shape = planned_method_call_return_shape(iterable, env, ctx)
@@ -38984,7 +39024,7 @@ fn enhanced_for_static_storage_iterable_is_optional(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> bool {
-    let Expr::Var(name) = iterable else {
+    let Expr::Var(name, _) = iterable else {
         return false;
     };
     let semantic_name = env.static_storage_field_semantic_name(name).unwrap_or(name);
@@ -39009,7 +39049,7 @@ fn enhanced_for_iterable_needs_optional_unwrap(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> bool {
-    if let Expr::Var(name) = iterable
+    if let Expr::Var(name, _) = iterable
         && static_storage_field_shape(name, env, ctx)
             .is_some_and(|shape| shape.optional_element_type().is_some())
     {
@@ -39112,7 +39152,7 @@ fn lower_accessor_field(
         }) {
             return value;
         }
-        let expanded = Expr::FieldAccess(Box::new(receiver.clone()), field_name.into());
+        let expanded = Expr::FieldAccess(Box::new(receiver.clone()), field_name.into(), Default::default());
         let expanded_ctx = LowerCtx {
             null_operation_override: Some(&expanded),
             ..ctx
@@ -39186,13 +39226,13 @@ fn lower_outer_this_field_name(name: &str, env: &ShapeEnv, ctx: LowerCtx) -> Opt
 /// same rule also covers an inner class referring to a non-immediate enclosing
 /// instance.
 fn lower_qualified_outer_this_expr(expr: &Expr, ctx: LowerCtx) -> Option<RustExpr> {
-    let Expr::FieldAccess(receiver, field) = expr else {
+    let Expr::FieldAccess(receiver, field, _) = expr else {
         return None;
     };
     if field != "this" {
         return None;
     }
-    let Expr::Var(requested_outer) = receiver.as_ref() else {
+    let Expr::Var(requested_outer, _) = receiver.as_ref() else {
         return None;
     };
     if ctx.self_is_anonymous_adapter
@@ -39267,7 +39307,7 @@ fn lower_outer_this_field_assignment_target(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    let Expr::Var(name) = target else {
+    let Expr::Var(name, _) = target else {
         return None;
     };
     let (outer_type, _) = resolved_outer_instance_field(name, env, ctx)?;
@@ -39293,8 +39333,8 @@ fn lower_current_self_field_assignment_target(
     ctx.current_self_handle?;
 
     let source_field = match target {
-        Expr::FieldAccess(receiver, field) if is_this_receiver_expr(receiver) => field.as_str(),
-        Expr::Var(name)
+        Expr::FieldAccess(receiver, field, _) if is_this_receiver_expr(receiver) => field.as_str(),
+        Expr::Var(name, _)
             if env.local_shape(name).is_none()
                 && current_env_name_is_instance_field(env, name)
                 && !env.is_static_field(name) =>
@@ -39375,7 +39415,7 @@ fn outer_this_captured_field_projection(
 }
 
 fn selected_source_field_missing_slot(expr:&Expr,env:&ShapeEnv,ctx:LowerCtx)->bool{
-    let Expr::FieldAccess(receiver,name)=expr else{return false;};
+    let Expr::FieldAccess(receiver,name, _)=expr else{return false;};
     let Some(field)=env.type_env().scoped_type_prefix_bindings()
         .and_then(|scope|scope.source_static_field(receiver,name,env.type_env())) else{return false;};
     !field.storage_key_unique || ctx.signatures.exact_source_field_shape(&field.declaring_owner,&field.java_name).is_none()
@@ -39403,7 +39443,7 @@ fn source_parameter_null_diagnostic(
         return ctx.null_diagnostic.cloned();
     }
     let (receiver, operation) = match expr {
-        Expr::FieldAccess(receiver, field) => (receiver.as_ref(), Some(field.as_str())),
+        Expr::FieldAccess(receiver, field, _) => (receiver.as_ref(), Some(field.as_str())),
         Expr::Call {
             receiver: Some(receiver),
             resolved,
@@ -39416,7 +39456,7 @@ fn source_parameter_null_diagnostic(
         }
         _ => return None,
     };
-    let Expr::Var(name) = receiver else {
+    let Expr::Var(name, _) = receiver else {
         return None;
     };
     let params = ctx
@@ -39647,7 +39687,7 @@ fn lower_source_map_entry_value_method_call(
     else {
         return None;
     };
-    let Expr::Var(receiver_name) = receiver.as_ref() else {
+    let Expr::Var(receiver_name, _) = receiver.as_ref() else {
         return None;
     };
     let JavaType::Named {
@@ -40237,8 +40277,8 @@ fn lower_associated_facade_value_receiver_call(
         && let Some(qualified) = crate::stdlib::qualified_static_owner_java_name(receiver)
     {
         let mut root = receiver.as_ref();
-        while let Expr::FieldAccess(owner, _) = root { root = owner; }
-        let value_root = matches!(root, Expr::Var(name)
+        while let Expr::FieldAccess(owner, _, _) = root { root = owner; }
+        let value_root = matches!(root, Expr::Var(name, _)
             if env.local_type(name).is_some() || env.field_type(name).is_some());
         if !value_root && !crate::call_plan::java_type_owner_is_parsed_source(&qualified, env.type_env(), ctx.facts)
             && let Some(abi) = ctx.facts.facade_abi_for_external_call(
@@ -40247,7 +40287,7 @@ fn lower_associated_facade_value_receiver_call(
             && abi.receiver == crate::facts::ReceiverAbi::AssociatedFunction
         {
             let rebound = Expr::Call { origin: Default::default(),
-                receiver: Some(Box::new(Expr::Var(crate::stdlib::canonical_external_receiver_type_key(abi.key.owner_type())))),
+                receiver: Some(Box::new(Expr::Var(crate::stdlib::canonical_external_receiver_type_key(abi.key.owner_type()), Default::default()))),
                 name: name.clone(), type_args: type_args.clone(), args: args.clone(), resolved: resolved.clone(),
             };
             return Some(match slot {
@@ -40272,10 +40312,10 @@ fn lower_associated_facade_value_receiver_call(
     }
     if let Some(qualified) = crate::stdlib::qualified_static_owner_java_name(receiver) {
         let mut root = receiver.as_ref();
-        while let Expr::FieldAccess(owner, _) = root {
+        while let Expr::FieldAccess(owner, _, _) = root {
             root = owner;
         }
-        let value_root = matches!(root, Expr::Var(name)
+        let value_root = matches!(root, Expr::Var(name, _)
             if env.local_type(name).is_some() || env.field_type(name).is_some());
         if !value_root
             && (crate::stdlib::canonical_external_receiver_type_key(&qualified)
@@ -40285,7 +40325,7 @@ fn lower_associated_facade_value_receiver_call(
             return None;
         }
     }
-    let declared_owner = Expr::Var(abi.key.owner_type().to_string());
+    let declared_owner = Expr::Var(abi.key.owner_type().to_string(), Default::default());
     if receiver.as_ref() == &declared_owner {
         return None;
     }
@@ -40360,7 +40400,7 @@ fn lower_expr_with_refinements_impl(
         && let Some((_, method)) = resolved_source_instance_method_for_outer_companion(selected, args.len(), ctx)
         && !method.modifiers.iter().any(|m| matches!(m, Modifier::Static | Modifier::Private | Modifier::Final))
     {
-        let call = Expr::Call { origin: Default::default(), receiver: Some(Box::new(Expr::Var(view.into()))),
+        let call = Expr::Call { origin: Default::default(), receiver: Some(Box::new(Expr::Var(view.into(), Default::default()))),
             name: name.clone(), type_args: type_args.clone(), args: args.clone(), resolved: Some(selected.clone()) };
         return lower_expr_with_refinements(&call, env, ctx, refinements);
     }
@@ -40711,7 +40751,7 @@ fn lower_expr_with_refinements_impl(
     }
     match expr {
         Expr::Literal(lit) => lower_literal_expr(lit, ctx),
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             // Flattening an inherited method makes its declaring fields
             // available on the emitted child, but Java's ordinary lexical
             // shadowing still applies.  ShapeEnv retains the binding identity
@@ -40857,7 +40897,7 @@ fn lower_field_access_expr_variant_with_refinements(
     refinements: &ExprRefinements,
 ) -> RustExpr {
     match expr {
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             if let Some(stream)=crate::call_plan::native_system_stream_field(receiver,field,env.type_env(),ctx.facts){
                 return RustExpr::path(["crate","PrintStream",match stream{NativeSystemStream::Out=>"Stdout",NativeSystemStream::Err=>"Stderr"}]);
             }
@@ -41268,7 +41308,7 @@ fn lower_call_expr_variant_with_refinements(
             }
             if name == "values"
                 && args.is_empty()
-                && let Some(Expr::Var(owner)) = receiver.as_deref()
+                && let Some(Expr::Var(owner, _)) = receiver.as_deref()
                 && let Some(enum_ty) = find_source_type_by_emitted_rust_name(ctx, owner)
                 && enum_ty.kind == TypeKind::Enum
             {
@@ -42510,7 +42550,7 @@ fn stage_qualified_constructor_receiver(
     let name = argument_env.fresh_local_name("__java_anonymous_outer_qualifier");
     argument_env.insert_local_shape(name.clone(), shape);
     temporaries.push(CallArgumentTemporary::new(name.clone(), value));
-    (Expr::Var(name), completion)
+    (Expr::Var(name, Default::default()), completion)
 }
 
 fn lower_new_expr_variant_with_staged_qualifier(
@@ -43019,7 +43059,7 @@ fn lower_cast_expr_variant_with_refinements(
             if java_type_is_erased_object_name(ty) {
                 return lower_expr_with_refinements(expr, env, ctx, refinements);
             }
-            if let Expr::Var(local_name) = expr.as_ref()
+            if let Expr::Var(local_name, _) = expr.as_ref()
                 && refinements
                     .exact_erased_object_locals
                     .get(local_name)
@@ -43577,10 +43617,10 @@ fn lower_source_string_constant_value(
 ) -> Option<(RustExpr, RustSlotShape)> {
     if !ctx.facts.java_string_identity_representation { return None; }
     let value = match expr {
-        Expr::Var(name) if env.local_type(name).is_none()
+        Expr::Var(name, _) if env.local_type(name).is_none()
             && env.local_shape(name).is_none() && env.is_static_field(name) =>
             lower_lexical_static_constant(name, env, ctx)?,
-        Expr::FieldAccess(receiver, field) =>
+        Expr::FieldAccess(receiver, field, _) =>
             lower_source_associated_const_field_access(receiver, field, env, ctx)?,
         _ => return None,
     };
@@ -43865,7 +43905,7 @@ fn collection_array_dimension_is_read_only(expr: &Expr, env: &ShapeEnv, ctx: Low
     else {
         return false;
     };
-    if !args.is_empty() || !matches!(receiver.as_ref(), Expr::Var(_)) {
+    if !args.is_empty() || !matches!(receiver.as_ref(), Expr::Var(_, _)) {
         return false;
     }
     let shape = physical_call_value_shape(receiver, env, ctx);
@@ -44064,7 +44104,7 @@ fn lower_fresh_collection_to_array(
     let receiver = lower_expr_with_refinements(plan.receiver, env, ctx, refinements);
     let receiver = if plan.parent.native_allocation.shared() {
         clone_native_allocation_reference_for_evaluation(receiver, &plan.parent)
-    } else if matches!(plan.receiver, Expr::Var(_) | Expr::FieldAccess(_, _)) {
+    } else if matches!(plan.receiver, Expr::Var(_, _) | Expr::FieldAccess(_, _, _)) {
         force_shared_borrow_projection(receiver)
     } else {
         // A materialized view/factory value owns its temporary until copying
@@ -46119,7 +46159,7 @@ fn local_capture_constructor_args(
         owner
             .captures
             .iter()
-            .map(|capture| lower_unshaped_argument(&Expr::Var(capture.name.clone()), env, ctx))
+            .map(|capture| lower_unshaped_argument(&Expr::Var(capture.name.clone(), Default::default()), env, ctx))
             .collect(),
     )
 }
@@ -46343,7 +46383,7 @@ fn synthetic_callback_parameter_requires_mut(
     let LambdaBody::Expr(expr) = body else { return false; };
     let Expr::Call { receiver: Some(receiver), args, resolved: Some(call), .. } = expr.as_ref() else { return false; };
     if call.kind != CallKind::Instance
-        || !matches!(receiver.as_ref(), Expr::Var(name) if name == &param.name || name == &param.source_name) { return false; }
+        || !matches!(receiver.as_ref(), Expr::Var(name, _) if name == &param.name || name == &param.source_name) { return false; }
     let Some((owner, method)) = emitted_source_callable_for_resolved_call(call, args.len(), ctx) else { return false; };
     if owner.kind != TypeKind::Interface { return false; }
     owned_callback_parameter_needs_mutable_binding(shape, trait_method_receiver_plan(
@@ -47101,7 +47141,7 @@ fn branch_refinements(
         ty,
         binding: None,
     } = condition
-        && let Expr::Var(local_name) = expr.as_ref()
+        && let Expr::Var(local_name, _) = expr.as_ref()
     {
         return (
             refinements.with_exact_erased_object_local(local_name, ty.clone()),
@@ -47200,8 +47240,8 @@ fn jvm_receiver_parameter(plan: &crate::jvm_existing_receiver::BodyPlan<'_>) -> 
 fn jvm_primitive_field<'a>(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx<'a>) -> Option<&'a crate::jvm_existing_receiver::FieldPlan<'a>> {
     let plan = ctx.jvm_receiver_body?;
     match expr {
-        Expr::Var(name) => plan.field_for_name(name, captured_assignment_name_has_lexical_binding(name, env)),
-        Expr::FieldAccess(receiver, name) if matches!(receiver.as_ref(), Expr::This) => plan.field_for_name(name, false),
+        Expr::Var(name, _) => plan.field_for_name(name, captured_assignment_name_has_lexical_binding(name, env)),
+        Expr::FieldAccess(receiver, name, _) if matches!(receiver.as_ref(), Expr::This) => plan.field_for_name(name, false),
         _ => None,
     }
 }
@@ -47440,9 +47480,9 @@ fn captured_enum_payload_field<'a>(
     ctx: LowerCtx<'a>,
 ) -> Option<CapturedEnumPayloadField<'a>> {
     let (receiver, query) = match target {
-        Expr::Var(name) if name.starts_with("this.") =>
+        Expr::Var(name, _) if name.starts_with("this.") =>
             (Expr::This, name.strip_prefix("this.")?),
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             if env.local_shape(name).is_some()
                 || env.local_type(name).is_some()
                 || env.binding_id(name).is_some_and(|binding|
@@ -47450,7 +47490,7 @@ fn captured_enum_payload_field<'a>(
             { return None; }
             (Expr::This, name.as_str())
         }
-        Expr::FieldAccess(receiver, field) => (receiver.as_ref().clone(), field.as_str()),
+        Expr::FieldAccess(receiver, field, _) => (receiver.as_ref().clone(), field.as_str()),
         _ => return None,
     };
     let owner = if is_this_receiver_expr(&receiver) {
@@ -47617,7 +47657,7 @@ fn capture_enum_payload_assignment_place(
     );
     Some(CapturedAssignmentPlace {
         env: local, prelude,
-        target: Expr::FieldAccess(Box::new(Expr::Var(name)), field.name.clone()),
+        target: Expr::FieldAccess(Box::new(Expr::Var(name, Default::default())), field.name.clone(), Default::default()),
         shape: stored,
         store: CapturedAssignmentStore::ReceiverSetter {
             getter, receiver: checked, setter: format!("__java_set_{key}"),
@@ -47642,12 +47682,12 @@ fn captured_assignment_name_has_lexical_binding(name:&str,env:&ShapeEnv)->bool {
 /// or the existing original anonymous lexical-static operation receipt.
 fn captured_plain_assignment_value_route(target:&Expr,env:&ShapeEnv,ctx:LowerCtx)->bool {
     if ctx.representations.world_plan().is_jvm() {
-        return !matches!(target, Expr::Var(name) if captured_assignment_name_has_lexical_binding(name, env));
+        return !matches!(target, Expr::Var(name, _) if captured_assignment_name_has_lexical_binding(name, env));
     }
     if jvm_primitive_field(target, env, ctx).is_some_and(|field| field.constant().is_none()) { return true; }
     if matches!(target,Expr::FieldAccess(..))
         || captured_enum_payload_field(target,env,ctx).is_some() {return true;}
-    let Expr::Var(name)=target else{return false;};
+    let Expr::Var(name, _)=target else{return false;};
     if captured_assignment_name_has_lexical_binding(name,env){return false;}
     if anonymous_static_storage_place(name,env,ctx).is_some(){return true;}
     let Some((owner,field,_))=lexical_source_field_decl(name,ctx) else{return false;};
@@ -47670,7 +47710,7 @@ fn capture_local_static_assignment_place(
     target:&Expr,env:&ShapeEnv,ctx:LowerCtx,refinements:&ExprRefinements,
 )->Option<CapturedAssignmentPlace>{
     let mut local=env.clone();
-    if let Expr::Var(name)=target
+    if let Expr::Var(name, _)=target
         && !captured_assignment_name_has_lexical_binding(name,env)
         && let Some(place)=anonymous_static_storage_place(name,env,ctx)
     {
@@ -47681,9 +47721,9 @@ fn capture_local_static_assignment_place(
     }
     // Declaration/staticness precedes syntax: a value-qualified static must
     // evaluate its qualifier once without dereferencing/null-checking it.
-    let bare_lexical=matches!(target,Expr::Var(name) if captured_assignment_name_has_lexical_binding(name,env));
+    let bare_lexical=matches!(target,Expr::Var(name, _) if captured_assignment_name_has_lexical_binding(name,env));
     let declaration=(!bare_lexical).then(||static_storage_field_decl_for_expr(target,env,ctx).or_else(||{
-        let Expr::FieldAccess(receiver,field)=target else{return None;};
+        let Expr::FieldAccess(receiver,field, _)=target else{return None;};
         let ty=source_receiver_declared_java_type(receiver,env,ctx)
             .unwrap_or_else(||physical_call_value_shape(receiver,env,ctx).java_ty);
         let owner=concrete_java_type_name(crate::types::without_nullable(&ty))?;
@@ -47709,7 +47749,7 @@ fn capture_local_static_assignment_place(
         let getter=apply_static_initialization_result(qualified_static_storage_accessor_projection(&rust_owner,&access), &owner.name, ctx);
         let setter=qualified_static_storage_setter_path_projection(&rust_owner,&access);
         let mut prelude=Vec::new();
-        if let Expr::FieldAccess(receiver,_)=target
+        if let Expr::FieldAccess(receiver,_, _)=target
             && source_type_name_from_expr(receiver,env,ctx).is_none()
             && !is_this_receiver_expr(receiver)
         {
@@ -47722,9 +47762,9 @@ fn capture_local_static_assignment_place(
             store:CapturedAssignmentStore::StaticSetter{getter,setter,returns_result:ctx.call_graph.class_initialization_required(&owner.name)}});
     }
     let stable=match target {
-        Expr::Var(name)=>env.local_shape(name).is_some()
+        Expr::Var(name, _)=>env.local_shape(name).is_some()
             || (current_env_name_is_instance_field(env,name)&&env.local_shape(name).is_none()),
-        Expr::FieldAccess(receiver,_)=>is_this_receiver_expr(receiver),
+        Expr::FieldAccess(receiver,_, _)=>is_this_receiver_expr(receiver),
         _=>false,
     };
     if !stable{return None;}
@@ -47742,14 +47782,14 @@ fn captured_compound_old_operand(
         .or_else(||captured_assignment_boolean_value_copy(stored,ctx).then_some(PrimitiveType::Boolean));
     if let Some(primitive)=primitive{
         let name=env.fresh_local_name("__java_unboxed_old");
-        let original=Expr::Var(old);
+        let original=Expr::Var(old, Default::default());
         let value=lower_expr_for_slot_with_refinements(&original,env,
             Slot::Assignment(value_shape(JavaType::Primitive(primitive))),ctx,refinements);
         let value=apply_result_propagation_policy_from_ctx(value,&original,env,ctx);
         stmts.push(ordered_assignment_let_stmt(&name,value));
         env.insert_local_shape(name.clone(),value_shape(JavaType::Primitive(primitive)));
-        Expr::Var(name)
-    }else{Expr::Var(old)}
+        Expr::Var(name, Default::default())
+    }else{Expr::Var(old, Default::default())}
 }
 
 /// This initial JVM scalar tier reuses Java promotion/wrapping/shift/narrowing.
@@ -47819,7 +47859,7 @@ fn lower_compound_computation_for_storage(
         // The old value is a captured scalar local, while RHS remains the
         // ORIGINAL borrowed expression so member/site receipts still join.
         // Combining lowered Rust values needs no synthetic Java expression.
-        let Expr::Var(old_name) = old else {
+        let Expr::Var(old_name, _) = old else {
             return crate::unsupported::compile_error_expr(
                 "JVM compound old value must be a captured primitive local",
             );
@@ -47914,7 +47954,7 @@ fn captured_dense_array2_expression_is_nonmutating(expr: &Expr, env: &ShapeEnv, 
             || !matches!(crate::types::without_nullable(&shape.java_ty), JavaType::Array(_))
         { return false; }
         match expr {
-            Expr::Var(name) => env.binding_id(name).is_some_and(|binding| matches!(binding.kind(),
+            Expr::Var(name, _) => env.binding_id(name).is_some_and(|binding| matches!(binding.kind(),
                 crate::binding_id::BindingKind::Local | crate::binding_id::BindingKind::Param | crate::binding_id::BindingKind::LoopVariable)),
             Expr::ArrayAccess(array,index) => array_location(array,env,ctx)
                 && captured_dense_array2_expression_is_nonmutating(index,env,ctx),
@@ -47924,7 +47964,7 @@ fn captured_dense_array2_expression_is_nonmutating(expr: &Expr, env: &ShapeEnv, 
     match expr {
         Expr::Literal(Literal::Bool(_) | Literal::Int(_) | Literal::Long(_) | Literal::Float(_)
             | Literal::Double(_) | Literal::Char(_) | Literal::CharUtf16(_)) => true,
-        Expr::Var(name) => primitive(expr,env,ctx) && env.binding_id(name).is_some_and(|binding| matches!(binding.kind(),
+        Expr::Var(name, _) => primitive(expr,env,ctx) && env.binding_id(name).is_some_and(|binding| matches!(binding.kind(),
             crate::binding_id::BindingKind::Local | crate::binding_id::BindingKind::Param | crate::binding_id::BindingKind::LoopVariable)),
         Expr::Unary {op:UnaryOp::Not | UnaryOp::BitNot | UnaryOp::Neg | UnaryOp::Pos,expr:inner} =>
             primitive(expr,env,ctx) && captured_dense_array2_expression_is_nonmutating(inner,env,ctx),
@@ -48022,9 +48062,9 @@ fn lower_captured_array2_assignment_value(
         let value = clone_native_allocation_reference_for_evaluation(value, &owned);
         statements.push(ordered_assignment_let_stmt(&name, value));
         local.insert_local_shape(name.clone(), owned);
-        Expr::Var(name)
+        Expr::Var(name, Default::default())
     } else {
-        let Expr::Var(name) = matrix.as_ref() else { return unsupported(); };
+        let Expr::Var(name, _) = matrix.as_ref() else { return unsupported(); };
         let binding = match env.binding_id(name) {Some(binding)=>binding,None=>return unsupported()};
         if !matches!(binding.kind(), crate::binding_id::BindingKind::Param | crate::binding_id::BindingKind::Local)
             || expr_may_rebind_local(row_expr, name) || expr_may_rebind_local(col_expr, name)
@@ -48145,7 +48185,7 @@ fn lower_captured_array_assignment_value(
         if returns_value{RetainedArrayResult::Stored}else{RetainedArrayResult::Discard}) {
         return Some((if returns_value{RustExpr::shaped_as(RustExprShape::SlotAdapted,Some(actual.clone()),value)}else{value},actual));
     }
-    let Expr::Var(name)=array.as_ref() else{return None;};
+    let Expr::Var(name, _)=array.as_ref() else{return None;};
     let binding=env.binding_id(name)?;
     if expr_may_rebind_local(index,name) || expr_may_rebind_local(rhs,name){return None;}
     let root=env.local_shape(name)?;
@@ -48269,6 +48309,18 @@ fn captured_plain_assignment_result_shape(
     result
 }
 
+// A JVM lexical store uses the same exact binding, physical slot and Rust
+// identifier already installed by its current declaration/parameter producer.
+fn jvm_lexical_assignment_storage<'a>(name: &str, env: &'a ShapeEnv) -> Result<(&'a RustSlotShape, &'a str), &'static str> {
+    let binding = env.binding_id(name).ok_or("JVM lexical assignment requires its current declaration binding")?;
+    if !matches!(binding.kind(), BindingKind::Param | BindingKind::Local | BindingKind::CatchParam | BindingKind::LoopVariable) {
+        return Err("JVM lexical assignment cannot use a field binding as a local");
+    }
+    let shape = env.local_shape(name).ok_or("JVM lexical assignment requires its current declaration storage")?;
+    let access_name = env.binding_access_name(name).ok_or("JVM lexical assignment requires its current collision-safe Rust access name")?;
+    Ok((shape, access_name))
+}
+
 fn lower_captured_assignment_value(
     target:&Expr,rhs:&Expr,mode:AssignmentEvaluationMode,returns_value:bool,
     env:&ShapeEnv,ctx:LowerCtx,refinements:&ExprRefinements,
@@ -48305,7 +48357,40 @@ fn lower_captured_assignment_value(
                 }
                 return Some((RustExpr::Block { stmts: statements, tail: returns_value.then(|| Box::new(result)) }, shape));
             }
-            Ok(None) => {}, // A lexical local uses the shared statement implementation.
+            Ok(None) => {
+                let Expr::Var(name, _) = target else {
+                    return Some((crate::unsupported::compile_error_expr("JVM assignment target lacks a checked field/array or lexical location"), RustSlotShape::conservative(JavaType::Unknown("unproved JVM assignment target".into()))));
+                };
+                let (declared, access_name) = match jvm_lexical_assignment_storage(name, env) {
+                    Ok(storage) => storage,
+                    Err(reason) => return Some((crate::unsupported::compile_error_expr(reason), RustSlotShape::conservative(JavaType::Unknown("unproved JVM lexical assignment".into())))),
+                };
+                let shape = ctx.representations.project_world_slot(declared);
+                if shape != *declared {
+                    return Some((crate::unsupported::compile_error_expr("JVM lexical assignment requires its current canonical world storage"), shape));
+                }
+                let mut scope = env.clone();
+                let mut statements = Vec::new();
+                let value = match mode {
+                    AssignmentEvaluationMode::Plain => lower_expr_for_slot_with_refinements(rhs, env, Slot::Assignment(shape.clone()), ctx, refinements),
+                    AssignmentEvaluationMode::Compound(operation) => {
+                        if !matches!(shape.java_ty, JavaType::Primitive(_)) {
+                            return Some((crate::unsupported::compile_error_expr("JVM reference compound assignment requires its original conversion/operation contract"), shape));
+                        }
+                        let old = scope.fresh_local_name("__jvm_compound_old");
+                        statements.push(ordered_assignment_let_stmt(&old, RustExpr::Var(access_name.to_owned())));
+                        scope.insert_local_shape(old.clone(), shape.clone());
+                        let old = captured_compound_old_operand(old, &shape, &mut scope, &mut statements, ctx, refinements);
+                        lower_compound_computation_for_storage(operation, &old, rhs, &shape, &scope, ctx, refinements)
+                    }
+                };
+                let result_name = scope.fresh_local_name("__jvm_local_assignment");
+                statements.push(ordered_assignment_let_stmt(&result_name, value));
+                let result = RustExpr::Var(result_name);
+                let stored = if returns_value { receiver_method_call_projection_exact(result.clone(), "clone", vec![]) } else { result.clone() };
+                statements.push(RustStmt::Assign { target: RustExpr::Var(access_name.to_owned()), value: stored });
+                return Some((RustExpr::Block { stmts: statements, tail: returns_value.then(|| Box::new(result)) }, shape));
+            },
             Err(reason) => return Some((crate::unsupported::compile_error_expr(&format!("{}: {}", reason.code(), reason.detail())), RustSlotShape::conservative(JavaType::Unknown("unproved JVM assignment target".into())))),
         }
     }
@@ -48347,7 +48432,7 @@ fn lower_captured_assignment_value(
                     |CapturedAssignmentStore::ReceiverSetter{getter,..}
                     |CapturedAssignmentStore::CheckedInstance{getter,..}=>getter.clone(),
                 CapturedAssignmentStore::Place(_) => {
-                    if matches!(&place.target,Expr::Var(name) if place.env.local_shape(name).is_some()) {
+                    if matches!(&place.target,Expr::Var(name, _) if place.env.local_shape(name).is_some()) {
                         let original=lower_expr_with_refinements(&place.target,&place.env,ctx,refinements);
                         let Some(snapshot)=captured_assignment_value_copy(original,&place.shape,&place.env,ctx) else {
                             return Some((crate::unsupported::compile_error_expr("compound old-local read requires a proved non-consuming value/header snapshot"),place.shape));
@@ -49249,8 +49334,8 @@ fn lower_retained_array_assignment(
         ),
     ];
     let captured_index = Expr::ArrayAccess(
-        Box::new(Expr::Var(allocation_name.clone())),
-        Box::new(Expr::Var(index_name.clone())),
+        Box::new(Expr::Var(allocation_name.clone(), Default::default())),
+        Box::new(Expr::Var(index_name.clone(), Default::default())),
     );
     let mut previous_name = None;
     let lowered_value = if let Some((op, rhs)) = compound_assignment_parts(target, value) {
@@ -49788,7 +49873,7 @@ fn lower_fallible_array_index_assignment_stmt(
     // element before evaluating its RHS. Do not hold its mutable element loan
     // across sibling reads or writes. Re-projecting the place after the RHS
     // is valid only when the local binding still denotes the same Java array.
-    let scoped_old_read = matches!(array.as_ref(), Expr::Var(name)
+    let scoped_old_read = matches!(array.as_ref(), Expr::Var(name, _)
         if env.local_type(name).is_some()
             && !physical_call_value_shape(array, env, ctx).native_allocation.shared()
             && compound_assignment_parts(target, value)
@@ -49863,12 +49948,12 @@ fn expr_may_rebind_local(expr: &Expr, name: &str) -> bool {
                 left,
                 ..
             } => {
-                matches!(left.as_ref(), Expr::Var(local) if local == name)
+                matches!(left.as_ref(), Expr::Var(local, _) if local == name)
             }
             Expr::Unary {
                 op: UnaryOp::PreInc | UnaryOp::PostInc | UnaryOp::PreDec | UnaryOp::PostDec,
                 expr,
-            } => matches!(expr.as_ref(), Expr::Var(local) if local == name),
+            } => matches!(expr.as_ref(), Expr::Var(local, _) if local == name),
             Expr::Raw(_) | Expr::Unsupported { .. } => true,
             _ => false,
         };
@@ -49896,7 +49981,7 @@ fn lower_ordered_field_place_assignment_stmt(
     refinements: &ExprRefinements,
     assignment_slot: Slot,
 ) -> Option<RustStmt> {
-    let Expr::FieldAccess(receiver, field) = target else {
+    let Expr::FieldAccess(receiver, field, _) = target else {
         return None;
     };
     let Expr::ArrayAccess(array, index) = receiver.as_ref() else {
@@ -49912,9 +49997,9 @@ fn lower_ordered_field_place_assignment_stmt(
     let substituted_target = Expr::FieldAccess(
         Box::new(Expr::ArrayAccess(
             array.clone(),
-            Box::new(Expr::Var(ORDERED_ASSIGNMENT_INDEX_TEMP.to_string())),
+            Box::new(Expr::Var(ORDERED_ASSIGNMENT_INDEX_TEMP.to_string(), Default::default())),
         )),
-        field.clone(),
+        field.clone(), Default::default(),
     );
     let lowered_target = lower_array_element_field_assignment_target_for_stmt(
         &substituted_target,
@@ -50503,7 +50588,7 @@ fn lower_ordered_array_compound_assignment_value(
     let mut local=env.clone();
     local.insert_local_shape(ORDERED_ASSIGNMENT_OLD_TEMP,target_shape.clone());
     let assigned=lower_compound_computation_for_storage(*operation,
-        &Expr::Var(ORDERED_ASSIGNMENT_OLD_TEMP.into()),rhs,target_shape,&local,ctx,refinements);
+        &Expr::Var(ORDERED_ASSIGNMENT_OLD_TEMP.into(), Default::default()),rhs,target_shape,&local,ctx,refinements);
     Some((ordered_assignment_let_stmt(ORDERED_ASSIGNMENT_OLD_TEMP,lowered_target),assigned))
 }
 
@@ -50520,14 +50605,14 @@ fn compound_assignment_parts<'a>(target: &Expr, value: &'a Expr) -> Option<(Bina
 
 fn array_assignment_receiver_is_simple(expr: &Expr) -> bool {
     match expr {
-        Expr::Var(_) | Expr::This | Expr::Super => true,
-        Expr::FieldAccess(receiver, _) => array_assignment_receiver_is_simple(receiver),
+        Expr::Var(_, _) | Expr::This | Expr::Super => true,
+        Expr::FieldAccess(receiver, _, _) => array_assignment_receiver_is_simple(receiver),
         _ => false,
     }
 }
 
 fn array_assignment_receiver_is_one_dimensional(expr: &Expr, env: &ShapeEnv) -> bool {
-    if matches!(expr, Expr::Var(name) if env.array_row_projection_owner(name).is_some()) {
+    if matches!(expr, Expr::Var(name, _) if env.array_row_projection_owner(name).is_some()) {
         // This Java `T[]` local is represented by a row selector into a
         // two-dimensional ndarray; treating the selector itself as a slice
         // would generate `&mut usize` in the checked one-dimensional path.
@@ -50566,7 +50651,7 @@ fn assignment_order_is_observable(target_part: &Expr, value: &Expr, env: &ShapeE
     // Java has no way for a callee to reach a caller's local, so a call in the
     // value cannot change what the index denotes. Hoisting on any call would
     // wrap most `a[i] = f()` in a temporary for nothing.
-    if let Expr::Var(name) = target_part
+    if let Expr::Var(name, _) = target_part
         && !name_is_field_like(name, env)
     {
         return value_writes_name(value, name);
@@ -50588,7 +50673,7 @@ fn name_is_field_like(name: &str, env: &ShapeEnv) -> bool {
 
 /// Whether evaluating `value` assigns to, or increments, `name`.
 fn value_writes_name(value: &Expr, name: &str) -> bool {
-    let writes_this_name = |target: &Expr| matches!(target, Expr::Var(other) if other == name);
+    let writes_this_name = |target: &Expr| matches!(target, Expr::Var(other, _) if other == name);
     match value {
         Expr::Unary {
             op: UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec,
@@ -50609,7 +50694,7 @@ fn value_writes_name(value: &Expr, name: &str) -> bool {
         Expr::Binary { left, right, .. } => {
             value_writes_name(left, name) || value_writes_name(right, name)
         }
-        Expr::FieldAccess(receiver, _) => value_writes_name(receiver, name),
+        Expr::FieldAccess(receiver, _, _) => value_writes_name(receiver, name),
         Expr::ArrayAccess(array, index) => {
             value_writes_name(array, name) || value_writes_name(index, name)
         }
@@ -50680,7 +50765,7 @@ fn expr_has_assignment_order_side_effect(expr: &Expr) -> bool {
             ..
         } => true,
         Expr::Call { .. } | Expr::New { .. } | Expr::Raw(_) | Expr::Unsupported { .. } => true,
-        Expr::FieldAccess(receiver, _) => expr_has_assignment_order_side_effect(receiver),
+        Expr::FieldAccess(receiver, _, _) => expr_has_assignment_order_side_effect(receiver),
         Expr::ArrayAccess(array, index) => {
             expr_has_assignment_order_side_effect(array)
                 || expr_has_assignment_order_side_effect(index)
@@ -50722,7 +50807,7 @@ fn expr_has_assignment_order_side_effect(expr: &Expr) -> bool {
         | Expr::MethodReference { .. }
         | Expr::ClassLiteral(_)
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super => false,
     }
@@ -50752,7 +50837,7 @@ fn lower_array_element_field_assignment_target_for_stmt(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::FieldAccess(receiver, field) = target else {
+    let Expr::FieldAccess(receiver, field, _) = target else {
         return None;
     };
     let Expr::ArrayAccess(array, index) = receiver.as_ref() else {
@@ -50897,7 +50982,7 @@ fn lower_optional_receiver_field_assignment_target(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::FieldAccess(receiver, field) = target else {
+    let Expr::FieldAccess(receiver, field, _) = target else {
         return None;
     };
     if let Some(field) = lower_source_hierarchy_carrier_field_mut_access(
@@ -50910,7 +50995,7 @@ fn lower_optional_receiver_field_assignment_target(
         return Some(deref_borrowed_projection(field));
     }
     if is_this_receiver_expr(receiver)
-        || matches!(receiver.as_ref(), Expr::Var(name) if bare_name_looks_like_static_owner(name, env))
+        || matches!(receiver.as_ref(), Expr::Var(name, _) if bare_name_looks_like_static_owner(name, env))
     {
         return None;
     }
@@ -51110,12 +51195,12 @@ fn capture_source_field_assignment_place(
                 if *found == mutable && inner.as_ref() == header))
     }
 
-    let Expr::FieldAccess(receiver, original_field) = target else {
+    let Expr::FieldAccess(receiver, original_field, _) = target else {
         return None;
     };
     if is_this_receiver_expr(receiver)
         || matches!(receiver.as_ref(), Expr::Super)
-        || matches!(receiver.as_ref(), Expr::FieldAccess(_, field) if field == "this")
+        || matches!(receiver.as_ref(), Expr::FieldAccess(_, field, _) if field == "this")
     {
         return None;
     }
@@ -51232,11 +51317,11 @@ fn capture_source_field_assignment_place(
     let owner_name = captured_env.fresh_local_name("__java_assignment_source_owner");
     captured_env.insert_local_shape(owner_name.clone(), owned.clone());
     let captured_target = Expr::FieldAccess(
-        Box::new(Expr::Var(owner_name.clone())),
-        original_field.clone(),
+        Box::new(Expr::Var(owner_name.clone(), Default::default())),
+        original_field.clone(), Default::default(),
     );
     let allocated_field = source_receiver_instance_field_rust_name(
-        &Expr::Var(owner_name.clone()),
+        &Expr::Var(owner_name.clone(), Default::default()),
         original_field,
         &captured_env,
         ctx,
@@ -51357,7 +51442,7 @@ fn lower_shared_local_field_assignment_target(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    let Expr::FieldAccess(receiver, field) = target else {
+    let Expr::FieldAccess(receiver, field, _) = target else {
         return None;
     };
     if let Some(field) = lower_source_hierarchy_carrier_field_mut_access(
@@ -51370,7 +51455,7 @@ fn lower_shared_local_field_assignment_target(
         return Some(deref_borrowed_projection(field));
     }
     if is_this_receiver_expr(receiver)
-        || matches!(receiver.as_ref(), Expr::Var(name) if bare_name_looks_like_static_owner(name, env))
+        || matches!(receiver.as_ref(), Expr::Var(name, _) if bare_name_looks_like_static_owner(name, env))
     {
         return None;
     }
@@ -51411,8 +51496,8 @@ fn lower_shared_local_field_assignment_target(
 }
 
 fn shared_local_field_assignment_rhs_reads_receiver(target: &Expr, value: &Expr) -> bool {
-    matches!(target, Expr::FieldAccess(receiver, _)
-        if matches!(receiver.as_ref(), Expr::Var(name) if expr_reads_name(value, name)))
+    matches!(target, Expr::FieldAccess(receiver, _, _)
+        if matches!(receiver.as_ref(), Expr::Var(name, _) if expr_reads_name(value, name)))
 }
 
 fn shared_current_self_field_assignment_rhs_reads_self(
@@ -51439,7 +51524,7 @@ fn lower_array_assignment_target_expr(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
-    if let Expr::Var(alias) = array
+    if let Expr::Var(alias, _) = array
         && let Some(owner) = env.array_row_projection_owner(alias)
     {
         return array2_index_projection(
@@ -51476,7 +51561,7 @@ fn lower_nullable_lexical_write_sequence_carrier(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    let Expr::Var(name) = expr else { return None; };
+    let Expr::Var(name, _) = expr else { return None; };
     let binding = env.binding_id(name)?;
     if !matches!(binding.kind(), crate::binding_id::BindingKind::Param
         | crate::binding_id::BindingKind::Local | crate::binding_id::BindingKind::LoopVariable)
@@ -51532,7 +51617,7 @@ fn lower_write_sequence_carrier(
     }
     lower_current_self_field_assignment_target(expr, env, ctx)
         .or_else(|| {
-            let Expr::FieldAccess(receiver, field) = expr else {
+            let Expr::FieldAccess(receiver, field, _) = expr else {
                 return None;
             };
             lower_source_hierarchy_carrier_field_mut_access(receiver, field, env, ctx, refinements)
@@ -51710,10 +51795,10 @@ fn lower_source_array_query_argument(
     let operation=if payload_shape.view==ViewShape::ReferenceArray {
         receiver_method_call_projection_exact(RustExpr::Var(payload.clone()),"length",vec![])
     } else {
-        let raw=lower_read_sequence_receiver(&Expr::Var(payload.clone()),&operation_env,ctx,&ExprRefinements::default());
+        let raw=lower_read_sequence_receiver(&Expr::Var(payload.clone(), Default::default()),&operation_env,ctx,&ExprRefinements::default());
         if matches!(rust_type_for_slot_with_facts_and_representations(&payload_shape,ctx.facts,ctx.representations),RustType::Array2(_))
             || crate::types::ndarray_array2_element_type(&payload_shape.java_ty).is_some()
-                && !two_dimensional_array_expr_uses_nested_slice(&Expr::Var(payload.clone()),&operation_env,ctx) {
+                && !two_dimensional_array_expr_uses_nested_slice(&Expr::Var(payload.clone(), Default::default()),&operation_env,ctx) {
             array2_rows_i32_projection(raw)
         } else {len_i32_projection(raw)}
     };
@@ -51767,7 +51852,7 @@ fn lower_java_array_length_access(
 ) -> Option<RustExpr> {
     let query_shape=physical_call_value_shape(receiver,env,ctx);
     if let ViewShape::ArrayRootQuery(receipt)=&query_shape.view {
-        if !matches!(receiver,Expr::Var(name)if name==receipt.parameter_name())
+        if !matches!(receiver,Expr::Var(name, _)if name==receipt.parameter_name())
             || !source_array_query_receipt_current(receipt,ctx)
             || !ctx.current_method_decl.is_some_and(|method|ctx.current_type.and_then(|name|find_context_type_decl_by_erased_name(ctx,name)).is_some_and(|owner|receipt.matches_current(owner,method))) {
             return Some(RustExpr::Raw("compile_error!(\"stale source array query body receipt\")".into()));
@@ -52014,7 +52099,7 @@ fn lower_source_java_enum_type_api_call(
             // reads need this carrier projection.
             let local_array_element = matches!(
                 receiver,
-                Expr::ArrayAccess(array, _) if matches!(array.as_ref(), Expr::Var(_))
+                Expr::ArrayAccess(array, _) if matches!(array.as_ref(), Expr::Var(_, _))
             );
             let receiver =
                 if receiver_shape.optional_element_type().is_some() || local_array_element {
@@ -52096,7 +52181,7 @@ fn source_java_enum_static_owner_from_expr(
     ctx: LowerCtx,
 ) -> Option<String> {
     match expr {
-        Expr::Var(name) => env
+        Expr::Var(name, _) => env
             .type_env()
             .static_type_alias(name)
             .and_then(|alias| {
@@ -52107,7 +52192,7 @@ fn source_java_enum_static_owner_from_expr(
             .or_else(|| context_source_enum_type_name_by_key(name, ctx))
             .or_else(|| source_nested_type_name_from_qualified_alias(name, ctx))
             .or_else(|| current_type_nested_enum_name_by_alias(name, ctx)),
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             let owner = source_java_enum_static_owner_from_expr(receiver, env, ctx)
                 .or_else(|| source_type_name_from_expr(receiver, env, ctx))?;
             let owner_ty = SourceContextOwnerKey::new(&owner).find_context_type(ctx)?;
@@ -52693,13 +52778,13 @@ fn source_java_enum_values_call_owner(
     if name != "values" || !args.is_empty() {
         return None;
     }
-    if let Expr::Var(receiver_name) = receiver.as_ref()
+    if let Expr::Var(receiver_name, _) = receiver.as_ref()
         && let Some(current_type) = ctx.current_type
         && crate::facts::external_type_name_matches(current_type, receiver_name)
     {
         return Some(current_type.to_string());
     }
-    if let Expr::Var(receiver_name) = receiver.as_ref()
+    if let Expr::Var(receiver_name, _) = receiver.as_ref()
         && let Some(current_type) = ctx.current_type
         && let Some(current) = SourceContextOwnerKey::new(current_type).find_context_type(ctx)
     {
@@ -52900,7 +52985,7 @@ fn lower_local_assignment_value_expr(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Var(_) = target else {
+    let Expr::Var(_, _) = target else {
         return None;
     };
     let shape_ctx = ctx.expr_shape_context();
@@ -53029,7 +53114,7 @@ fn lower_assignment_null_comparison_expr(
     else {
         return None;
     };
-    let Expr::Var(_) = left.as_ref() else {
+    let Expr::Var(_, _) = left.as_ref() else {
         return None;
     };
     let shape_ctx = ctx.expr_shape_context();
@@ -53177,7 +53262,7 @@ fn lower_assignment_value_for_slot(
             ctx.facts,
             ctx.representations,
         )
-        && matches!(value, Expr::FieldAccess(_, _))
+        && matches!(value, Expr::FieldAccess(_, _, _))
     {
         let actual = infer_expr_shape_with_context(value, env, ctx.expr_shape_context());
         if actual
@@ -53279,7 +53364,7 @@ fn lower_static_storage_assignment_stmt(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustStmt> {
-    let Expr::Var(name) = target else {
+    let Expr::Var(name, _) = target else {
         return None;
     };
     if current_env_name_is_instance_field(env, name)
@@ -53394,7 +53479,7 @@ fn static_storage_element_target_owner_field<'a>(
     match array {
         // `a[i] = v` — unqualified, so the declaring type is the one the shape
         // environment recorded for the name, or the type being lowered.
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             if env.local_type(name).is_some() || env.is_instance_field(name) {
                 return None;
             }
@@ -53405,7 +53490,7 @@ fn static_storage_element_target_owner_field<'a>(
             find_static_storage_owner_field(owner_name, &static_name, ctx)
         }
         // `Owner.a[i] = v` / `pkg.Outer.a[i] = v` — the receiver names the type.
-        Expr::FieldAccess(receiver, field_name) => {
+        Expr::FieldAccess(receiver, field_name, _) => {
             let owner_name = static_qualified_owner_path(receiver)?;
             find_static_storage_owner_field(&owner_name, field_name, ctx)
         }
@@ -53416,8 +53501,8 @@ fn static_storage_element_target_owner_field<'a>(
 /// `a.b.C` from a `FieldAccess` chain, for a qualified static owner.
 fn static_qualified_owner_path(expr: &Expr) -> Option<String> {
     match expr {
-        Expr::Var(name) => Some(name.clone()),
-        Expr::FieldAccess(receiver, field) => Some(format!(
+        Expr::Var(name, _) => Some(name.clone()),
+        Expr::FieldAccess(receiver, field, _) => Some(format!(
             "{}.{field}",
             static_qualified_owner_path(receiver)?
         )),
@@ -53457,7 +53542,7 @@ fn lower_static_storage_assignment_value_expr(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Var(name) = target else {
+    let Expr::Var(name, _) = target else {
         return None;
     };
     if current_env_name_is_instance_field(env, name)
@@ -53554,7 +53639,7 @@ fn qualified_static_storage_assignment_plan(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<QualifiedStaticStorageAssignmentPlan> {
-    let Expr::FieldAccess(receiver, field) = target else {
+    let Expr::FieldAccess(receiver, field, _) = target else {
         return None;
     };
     if let Some((owner, declaration)) = static_storage_field_decl_for_expr(target, env, ctx) {
@@ -53644,7 +53729,7 @@ fn static_storage_owner_type_name(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<String> {
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return source_type_name_from_expr(receiver, env, ctx);
     };
     if env.local_type(receiver_name).is_some() {
@@ -53791,7 +53876,7 @@ fn lower_static_primitive_constant_for_slot(
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
     let actual = match expr {
-        Expr::Var(name)
+        Expr::Var(name, _)
             if env.local_type(name).is_none() && env.static_field_access_name(name).is_some() =>
         {
             let static_name = env.static_field_access_name(name).unwrap_or(name);
@@ -53812,7 +53897,7 @@ fn lower_static_primitive_constant_for_slot(
                     RustSlotShape::conservative(crate::types::infer_expr_type(expr, env.type_env()))
                 })
         }
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             let plan = crate::member_access_plan::plan_member_access_with_facts(
                 receiver,
                 field,
@@ -53862,11 +53947,11 @@ fn stage_shared_field_place_receiver(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<(RustStmt, Expr, ShapeEnv)> {
-    let Expr::FieldAccess(receiver, field) = target else {
+    let Expr::FieldAccess(receiver, field, _) = target else {
         return None;
     };
     if matches!(receiver.as_ref(), Expr::This | Expr::Super)
-        || matches!(receiver.as_ref(), Expr::Var(name) if env.local_shape(name).is_some() && !name_is_field_like(name, env))
+        || matches!(receiver.as_ref(), Expr::Var(name, _) if env.local_shape(name).is_some() && !name_is_field_like(name, env))
     {
         return None;
     }
@@ -53902,7 +53987,7 @@ fn stage_shared_field_place_receiver(
             ty: None,
             value: Some(handle),
         },
-        Expr::FieldAccess(Box::new(Expr::Var(name)), field.clone()),
+        Expr::FieldAccess(Box::new(Expr::Var(name, Default::default())), field.clone(), target.value_origin().cloned().unwrap_or_default()),
         scoped_env,
     ))
 }
@@ -54078,8 +54163,8 @@ fn lower_array_update_value_expr(
     let inferred_array_ty =
         infer_expr_shape_with_context(array, env, ctx.expr_shape_context()).java_ty;
     let source_field_name = match array.as_ref() {
-        Expr::Var(name) => Some(name.as_str()),
-        Expr::FieldAccess(receiver, name) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::Var(name, _) => Some(name.as_str()),
+        Expr::FieldAccess(receiver, name, _) if matches!(receiver.as_ref(), Expr::This) => {
             Some(name.as_str())
         }
         _ => None,
@@ -54302,7 +54387,7 @@ fn static_storage_update_plan(
     ctx: LowerCtx,
 ) -> Option<StaticStorageUpdatePlan> {
     match expr {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             if let Some(place)=anonymous_static_storage_place(name,env,ctx){return Some(place);}
             let static_name = env.static_storage_field_access_name(name)?;
             Some(StaticStorageUpdatePlan {
@@ -54312,7 +54397,7 @@ fn static_storage_update_plan(
                 shape: static_storage_field_shape(name, env, ctx)?,
             })
         }
-        Expr::FieldAccess(_, _) => {
+        Expr::FieldAccess(_, _, _) => {
             let plan = qualified_static_storage_assignment_plan(expr, env, ctx)?;
             Some(StaticStorageUpdatePlan {
                 getter: apply_static_initialization_result(qualified_static_storage_accessor_projection(
@@ -54770,7 +54855,7 @@ fn lower_local_update_value_expr(
     ) {
         return None;
     }
-    let Expr::Var(name) = expr else {
+    let Expr::Var(name, _) = expr else {
         return None;
     };
     if let Some(place) = lower_current_self_field_assignment_target(expr, env, ctx)
@@ -54824,7 +54909,7 @@ fn lower_local_update_value_expr(
 
 fn numeric_operand_java_type(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> JavaType {
     let inferred = crate::types::infer_expr_type(expr, env.type_env());
-    if let Expr::FieldAccess(receiver, field) = expr
+    if let Expr::FieldAccess(receiver, field, _) = expr
         && let Some(owner) = source_type_name_from_expr(receiver, env, ctx)
         && let Some((_, declared)) = find_static_storage_owner_field(&owner, field, ctx)
         && matches!(declared.ty, JavaType::Primitive(primitive) if crate::types::is_numeric_primitive_type(primitive))
@@ -54981,7 +55066,7 @@ fn numeric_receiver_method_signature_return_type(
 }
 
 fn numeric_member_access_java_type(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<JavaType> {
-    let Expr::FieldAccess(receiver, field) = expr else {
+    let Expr::FieldAccess(receiver, field, _) = expr else {
         return None;
     };
     if let Some(java_ty) = numeric_static_field_java_type(receiver, field, env, ctx) {
@@ -55009,7 +55094,7 @@ fn numeric_static_field_java_type(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<JavaType> {
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return None;
     };
     if env.local_type(receiver_name).is_some() || env.field_type(receiver_name).is_some() {
@@ -55045,7 +55130,7 @@ fn numeric_array_access_element_java_type(expr: &Expr, env: &ShapeEnv) -> Option
         {
             Some(ty.clone())
         }
-        Expr::Var(name) => env.local_shape(name).and_then(|shape| {
+        Expr::Var(name, _) => env.local_shape(name).and_then(|shape| {
             shape.sequence_element_type().or_else(|| {
                 shape
                     .optional_element_type()
@@ -55111,7 +55196,7 @@ fn lower_numeric_binary_operand(
     if let Some(cast) = lower_explicit_primitive_numeric_cast_operand(expr, env, ctx, refinements) {
         return cast;
     }
-    if let Expr::FieldAccess(receiver, field) = expr
+    if let Expr::FieldAccess(receiver, field, _) = expr
         && let Some(projected) =
             lower_optional_receiver_field_access_plain(receiver, field, env, ctx, refinements)
     {
@@ -55409,7 +55494,7 @@ fn map_entry_accessor_receiver_type_args(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<(JavaType, JavaType)> {
-    if let Expr::Var(local_name) = receiver
+    if let Expr::Var(local_name, _) = receiver
         && let Some(types) = refinements
             .map_entry_locals
             .get(local_name)
@@ -55754,7 +55839,7 @@ fn lower_null_comparison_expr_for_shape(
         receiver: Some(receiver),
         ..
     } = value
-        && let Expr::Var(local_name) = receiver.as_ref()
+        && let Expr::Var(local_name, _) = receiver.as_ref()
         && (env.is_live_native_map_entry_local(local_name)
             || (env.map_entry_value_receiver(local_name).is_none()
                 && env.simple_map_entry_value(local_name).is_none()))
@@ -55894,7 +55979,7 @@ fn call_expr_is_proven_non_null(value: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> 
 }
 
 fn current_local_is_proven_non_null(value: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
-    let Expr::Var(name) = value else {
+    let Expr::Var(name, _) = value else {
         return false;
     };
     let Some(binding) = env.binding_id(name) else {
@@ -56140,21 +56225,21 @@ fn native_string_null_comparison_actual_shape(
     value: &Expr, env: &ShapeEnv, ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
     match value {
-        Expr::Var(name) if env.local_type(name).is_some() => {
+        Expr::Var(name, _) if env.local_type(name).is_some() => {
             let binding=env.binding_id(name)?;
             if !matches!(binding.kind(), crate::binding_id::BindingKind::Param
                 | crate::binding_id::BindingKind::Local | crate::binding_id::BindingKind::LoopVariable
                 | crate::binding_id::BindingKind::CatchParam) { return None; }
             env.local_shape(name).cloned()
         }
-        Expr::Var(_) | Expr::FieldAccess(_, _) => {
+        Expr::Var(_, _) | Expr::FieldAccess(_, _, _) => {
             if let Some(shape)=static_storage_value_shape(value,env,ctx){return Some(shape);}
             if let Some(field)=shared_self_field_read_name_with_ctx(value,env,ctx)
                 && let Some(rust_field)=current_instance_field_rust_name_with_env(field,env,ctx)
                 && let Some(owner)=ctx.current_type
                 && let Some(shape)=signature_field_shape_for_type_aliases(ctx.signatures,owner,&rust_field)
             {return Some(shape.clone());}
-            let Expr::FieldAccess(receiver,field)=value else{return None;};
+            let Expr::FieldAccess(receiver,field, _)=value else{return None;};
             let receiver=physical_call_value_shape(receiver,env,ctx);
             let receiver_ty=receiver.optional_element_type().unwrap_or(receiver.java_ty);
             let (owner,declared,specialized)=ctx.source_symbols.source_field_identity_for_receiver(
@@ -56226,7 +56311,7 @@ fn static_storage_field_decl_for_expr<'a>(
     ctx: LowerCtx<'a>,
 ) -> Option<(&'a TypeDecl, &'a FieldDecl)> {
     let (owner_name, field_name) = match expr {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             // Package/context seeding indexes every visible static by its bare
             // source name.  That index is deliberately broader than Java's
             // lexical lookup and may therefore also contain a package
@@ -56250,7 +56335,7 @@ fn static_storage_field_decl_for_expr<'a>(
                 .or(ctx.current_type)?;
             (owner.to_string(), semantic.to_string())
         }
-        Expr::FieldAccess(owner, field) => (
+        Expr::FieldAccess(owner, field, _) => (
             static_storage_owner_type_name(owner, env, ctx)?,
             field.clone(),
         ),
@@ -57134,7 +57219,7 @@ fn apply_static_fallback_reference_arg_shapes(
     let Some((_, signature)) = fallback_signature else {
         return plan;
     };
-    let Some(Expr::Var(receiver_name)) = receiver else {
+    let Some(Expr::Var(receiver_name, _)) = receiver else {
         return plan;
     };
     if env.local_type(receiver_name).is_some() || env.field_type(receiver_name).is_some() {
@@ -57182,8 +57267,8 @@ fn static_owner_receiver_is_emitted_program_type(
 ) -> bool {
     let Some(receiver) = receiver else { return false; };
     let mut root = receiver;
-    while let Expr::FieldAccess(owner, _) = root { root = owner; }
-    if matches!(root,Expr::Var(name) if env.local_type(name).is_some()
+    while let Expr::FieldAccess(owner, _, _) = root { root = owner; }
+    if matches!(root,Expr::Var(name, _) if env.local_type(name).is_some()
         || env.type_env().field_type_exact(name).is_some()
         || env.type_env().is_type_parameter_name(name))
     { return false; }
@@ -57642,7 +57727,7 @@ fn lower_args_with_plan_and_source_callbacks(
                         // do not let later source-value recovery reinterpret
                         // `Option<&dyn Trait>` as an owned optional object.
                         let lowered = match arg {
-                            Expr::Var(name) if env.local_shape(name).is_some() => RustExpr::Var(
+                            Expr::Var(name, _) if env.local_shape(name).is_some() => RustExpr::Var(
                                 env.binding_access_name(name).unwrap_or(name).to_string(),
                             ),
                             _ => lower_expr_with_refinements(
@@ -57893,7 +57978,7 @@ fn lower_borrowed_local_for_owned_argument(
     target: &RustSlotShape,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    let Expr::Var(name) = arg else {
+    let Expr::Var(name, _) = arg else {
         return None;
     };
     let actual = env.local_shape(name)?;
@@ -57937,7 +58022,7 @@ fn lower_declared_non_optional_param_for_optional_argument(
     if target.optional_element_type().is_none() {
         return None;
     }
-    let Expr::Var(name) = arg else {
+    let Expr::Var(name, _) = arg else {
         return None;
     };
     // ShapeEnv records the physical carrier of the binding in this exact
@@ -58010,7 +58095,7 @@ fn lower_dead_collection_carrier_for_borrowed_argument(
     if actual_rust == target_rust {
         return None;
     }
-    let Expr::Var(name) = arg else {
+    let Expr::Var(name, _) = arg else {
         return None;
     };
     let can_move = MoveUseContext::new(ctx).can_move_before_consume(name, env);
@@ -58047,7 +58132,7 @@ fn recover_borrowed_optional_loop_collection_for_owned_argument(
     actual: &RustSlotShape,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    let Expr::Var(name) = arg else {
+    let Expr::Var(name, _) = arg else {
         return None;
     };
     if env.binding_id(name).map(BindingId::kind) != Some(BindingKind::LoopVariable)
@@ -58144,7 +58229,7 @@ fn native_collection_argument_uses_slice_abi(
 ) -> bool {
     let source_java_ty = crate::types::infer_expr_type(source, env.type_env());
     let binding_java_ty = match source {
-        Expr::Var(name) => env
+        Expr::Var(name, _) => env
             .local_shape(name)
             .map(|shape| &shape.java_ty)
             .or_else(|| env.local_type(name)),
@@ -58419,7 +58504,7 @@ fn map_entry_accessor_argument_needs_slot_lowering(arg: &Expr, env: &ShapeEnv) -
     {
         return false;
     }
-    let Expr::Var(local_name) = receiver.as_ref() else {
+    let Expr::Var(local_name, _) = receiver.as_ref() else {
         return false;
     };
     env.is_live_native_map_entry_local(local_name)
@@ -58654,7 +58739,7 @@ fn adapt_owned_native_borrow_argument(
     {
         return lowered;
     }
-    if target_shape.ownership == OwnershipShape::MutableBorrow && !matches!(source, Expr::Var(_)) {
+    if target_shape.ownership == OwnershipShape::MutableBorrow && !matches!(source, Expr::Var(_, _)) {
         return lowered;
     }
     if rust_expr_is_constructed_optional_value(&lowered) {
@@ -59223,7 +59308,7 @@ fn lower_args_for_call_target_with_java_temporaries(
         // that accesses the same object. Evaluate that message before creating
         // the loan, but never reorder an effectful value expression or a
         // message that rebinds the original local.
-        if let [Expr::Var(name), message] = args
+        if let [Expr::Var(name, _), message] = args
             && env.local_shape(name).is_some()
             && expr_reads_local_name(message, name)
         {
@@ -59770,7 +59855,7 @@ fn introduce_mutating_self_argument_temporaries(
                 return value;
             }
             if let Some((name, handle_path)) = &same_receiver
-                && matches!(source, Expr::Var(source_name) if source_name == name)
+                && matches!(source, Expr::Var(source_name, _) if source_name == name)
             {
                 // The receiver is still needed by this invocation even when
                 // ordinary later-statement liveness reports its last use.
@@ -59791,7 +59876,7 @@ fn introduce_mutating_self_argument_temporaries(
                     &actual, &staged_shape, ctx.facts,
                 )) {
                     let value = if actual.ownership == OwnershipShape::Owned
-                        && matches!(source, Expr::Var(_) | Expr::FieldAccess(_, _)) {
+                        && matches!(source, Expr::Var(_, _) | Expr::FieldAccess(_, _, _)) {
                         // A Box<dyn Source> clone copies the canonical Java
                         // header. Copy before consuming Into even for sibling
                         // reads that ordinary statement liveness cannot see.
@@ -59858,7 +59943,7 @@ fn introduce_mutating_self_argument_temporaries(
         });
         staged_env.insert_local_shape(temp_name.clone(), staged_shape);
         rust_args[index] = lower_argument_for_explicit_slot(
-            &Expr::Var(temp_name),
+            &Expr::Var(temp_name, Default::default()),
             &staged_env,
             argument_slot(target_shape.clone()),
             ctx,
@@ -60092,7 +60177,7 @@ fn same_receiver_argument_snapshot(
     }) {
         return None;
     }
-    let Some(Expr::Var(receiver_name)) = call_receiver else {
+    let Some(Expr::Var(receiver_name, _)) = call_receiver else {
         return None;
     };
     let receiver_shape =
@@ -60183,8 +60268,8 @@ fn expr_shape_is_string_or_optional_string(expr: &Expr, env: &ShapeEnv, ctx: Low
 
 fn static_value_of_owner_name(receiver: &Expr) -> Option<String> {
     match receiver {
-        Expr::Var(name) => Some(name.clone()),
-        Expr::FieldAccess(receiver, field) => {
+        Expr::Var(name, _) => Some(name.clone()),
+        Expr::FieldAccess(receiver, field, _) => {
             let mut owner = static_value_of_owner_name(receiver)?;
             owner.push('.');
             owner.push_str(field);
@@ -60317,8 +60402,8 @@ fn later_arg_reads_prior_mutable_alias(
 
 fn mutable_alias_base_name(expr: &Expr) -> Option<String> {
     match expr {
-        Expr::Var(name) => Some(name.clone()),
-        Expr::FieldAccess(receiver, _) | Expr::Unary { expr: receiver, .. } => {
+        Expr::Var(name, _) => Some(name.clone()),
+        Expr::FieldAccess(receiver, _, _) | Expr::Unary { expr: receiver, .. } => {
             mutable_alias_base_name(receiver)
         }
         Expr::Cast { expr, .. } | Expr::InstanceOf { expr, .. } => mutable_alias_base_name(expr),
@@ -60328,8 +60413,8 @@ fn mutable_alias_base_name(expr: &Expr) -> Option<String> {
 
 fn expr_reads_local_name(expr: &Expr, name: &str) -> bool {
     match expr {
-        Expr::Var(candidate) => candidate == name,
-        Expr::FieldAccess(receiver, _) | Expr::Unary { expr: receiver, .. } => {
+        Expr::Var(candidate, _) => candidate == name,
+        Expr::FieldAccess(receiver, _, _) | Expr::Unary { expr: receiver, .. } => {
             expr_reads_local_name(receiver, name)
         }
         Expr::ArrayAccess(array, index) => {
@@ -60561,12 +60646,12 @@ fn lower_staged_nullable_instance_call(
             && shape.optional_element_type().is_some()
             && shape.ownership == OwnershipShape::Owned
             && shape.dispatch == DispatchShape::Concrete
-            && matches!(receiver, Expr::Var(name) if env.local_shape(name).is_some()
+            && matches!(receiver, Expr::Var(name, _) if env.local_shape(name).is_some()
                 && !name_is_field_like(name, env)
                 && env.binding_id(name).is_some_and(|binding| matches!(binding.kind(),
                     crate::binding_id::BindingKind::Local | crate::binding_id::BindingKind::Param
                     | crate::binding_id::BindingKind::CatchParam | crate::binding_id::BindingKind::LoopVariable)));
-        if inline_local && matches!(receiver, Expr::Var(name) if source_args.iter().any(|arg| value_writes_name(arg, name))) {
+        if inline_local && matches!(receiver, Expr::Var(name, _) if source_args.iter().any(|arg| value_writes_name(arg, name))) {
             return Some(crate::unsupported::compile_error_expr("source receiver rebinding requires its canonical reference carrier"));
         }
         let inline_mutable = fallback_signature.is_some_and(|signature| matches!(signature.receiver(), ReceiverPlan::Mutable))
@@ -60809,7 +60894,7 @@ fn plan_same_call_shared_read_alias(
     args: &[Expr],
     shapes: &[RustSlotShape],
 ) -> SameCallArgumentAliasPlan {
-    let Expr::Var(name) = source else {
+    let Expr::Var(name, _) = source else {
         return SameCallArgumentAliasPlan::Keep;
     };
     if target_shape.ownership != OwnershipShape::SharedBorrow {
@@ -60822,7 +60907,7 @@ fn plan_same_call_shared_read_alias(
         .any(|(other_index, (arg, shape))| {
             other_index != index
                 && shape.ownership == OwnershipShape::MutableBorrow
-                && matches!(arg, Expr::Var(other_name) if other_name == name)
+                && matches!(arg, Expr::Var(other_name, _) if other_name == name)
         })
     {
         return SameCallArgumentAliasPlan::Keep;
@@ -61120,7 +61205,7 @@ fn lower_argument_for_explicit_slot(
             );
         }
         if ctx.representations.source_map_entry_uses_value_carrier()
-            && let Expr::Var(name) = arg
+            && let Expr::Var(name, _) = arg
             && let Some(declared_actual_ty) = env.type_env().local_type(name)
             && let (
                 JavaType::Named {
@@ -61216,7 +61301,7 @@ fn lower_argument_for_explicit_slot(
             };
         }
         if optional_argument_already_matches_target(&actual_shape, &shape, ctx)
-            && let Expr::Var(name) = arg
+            && let Expr::Var(name, _) = arg
             && env.local_shape(name).is_some()
         {
             let lowered = RustExpr::shaped_as(
@@ -61316,7 +61401,7 @@ fn lower_matching_borrowed_loan_argument(
     target: &RustSlotShape,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    if !matches!(source, Expr::Var(_))
+    if !matches!(source, Expr::Var(_, _))
         || !matches!(
             target.ownership,
             OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
@@ -61386,8 +61471,8 @@ fn lower_current_self_field_mutable_argument(
         return None;
     }
     let source_field = match arg {
-        Expr::FieldAccess(receiver, field) if is_this_receiver_expr(receiver) => field.as_str(),
-        Expr::Var(name)
+        Expr::FieldAccess(receiver, field, _) if is_this_receiver_expr(receiver) => field.as_str(),
+        Expr::Var(name, _)
             if !env.is_static_field(name)
                 && !ctx.current_method_decl.is_some_and(|method| {
                     method
@@ -61736,7 +61821,7 @@ fn lower_unshaped_argument(arg: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustExp
     if let Some(current_self) = lower_current_self_cast_unshaped_argument(arg, ctx) {
         return current_self;
     }
-    if let Expr::FieldAccess(receiver, field) = arg
+    if let Expr::FieldAccess(receiver, field, _) = arg
         && let Some(enum_variant) = lower_java_enum_static_field_access(receiver, field, env, ctx)
     {
         return enum_variant;
@@ -61745,7 +61830,7 @@ fn lower_unshaped_argument(arg: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustExp
         apply_result_propagation_policy_from_ctx(lower_expr(arg, env, ctx), arg, env, ctx);
     let shape = infer_expr_shape_with_context(arg, env, ctx.expr_shape_context());
     if shape.ownership == OwnershipShape::MutableBorrow
-        && matches!(arg, Expr::Var(name) if env.local_shape(name).is_some())
+        && matches!(arg, Expr::Var(name, _) if env.local_shape(name).is_some())
     {
         // An unshaped/generic Rust call receives its argument by value. Moving
         // an `&mut T` binding consumes the mutable reference, unlike passing a
@@ -61813,7 +61898,7 @@ fn unborrow_shared_handle_local_argument(
     shape: &RustSlotShape,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    let Expr::Var(name) = arg else {
+    let Expr::Var(name, _) = arg else {
         return None;
     };
     let receiver_ty = shape
@@ -61846,7 +61931,7 @@ fn rewrite_optional_erased_borrowed_string_view_call_args(
     let mut erased_string_cast_locals = Vec::new();
     let shape_ctx = ctx.expr_shape_context();
     for arg in args {
-        if let Expr::Var(name) = arg {
+        if let Expr::Var(name, _) = arg {
             let shape = infer_expr_shape_with_context(arg, env, shape_ctx);
             if matches!(shape.optional_element_type(), Some(JavaType::String)) {
                 optional_string_locals.push(name.clone());
@@ -61859,7 +61944,7 @@ fn rewrite_optional_erased_borrowed_string_view_call_args(
         if !same_concrete_java_type_name(ty, "String") {
             continue;
         }
-        let Expr::Var(name) = expr.as_ref() else {
+        let Expr::Var(name, _) = expr.as_ref() else {
             continue;
         };
         erased_string_cast_locals.push(name.clone());
@@ -62821,7 +62906,7 @@ fn exact_erased_object_cast_parts(expr: &Expr) -> Option<(&JavaType, &str)> {
     let Expr::Cast { ty, expr: inner } = expr else {
         return None;
     };
-    let Expr::Var(local_name) = inner.as_ref() else {
+    let Expr::Var(local_name, _) = inner.as_ref() else {
         return None;
     };
     Some((ty, local_name))
@@ -63415,7 +63500,7 @@ fn lower_args_for_call_target_impl(
                 ) {
                     return None;
                 }
-                let Expr::Var(name) = arg else {
+                let Expr::Var(name, _) = arg else {
                     return None;
                 };
                 env.is_shared_native_map_local(name)
@@ -63806,7 +63891,7 @@ fn call_target_mutably_borrows_current_self(
 ) -> bool {
     let receiver_is_self = call_receiver.is_none_or(|receiver| {
         matches!(receiver, Expr::This)
-            || matches!(receiver, Expr::Var(name) if name == "this" || name == "self")
+            || matches!(receiver, Expr::Var(name, _) if name == "this" || name == "self")
     });
     if !receiver_is_self {
         return false;
@@ -64080,7 +64165,7 @@ fn native_collection_argument_plan_for_target(
     {
         let actual = physical_call_value_shape(receiver, env, ctx);
         let declared = match receiver {
-            Expr::Var(name) => ctx
+            Expr::Var(name, _) => ctx
                 .current_method_decl
                 .and_then(|method| {
                     method
@@ -64140,9 +64225,9 @@ fn native_collection_argument_plan_for_target(
     });
     let declared_receiver_ty = call_receiver.and_then(|receiver| {
         let field_name = match receiver {
-            Expr::Var(name) => Some(name.as_str()),
-            Expr::FieldAccess(base, field)
-                if matches!(base.as_ref(), Expr::This | Expr::Var(_)) =>
+            Expr::Var(name, _) => Some(name.as_str()),
+            Expr::FieldAccess(base, field, _)
+                if matches!(base.as_ref(), Expr::This | Expr::Var(_, _)) =>
             {
                 Some(field.as_str())
             }
@@ -64431,7 +64516,7 @@ fn numeric_parse_sequence_get_string_argument_shape(
     if name != "get" || args.len() != 1 {
         return None;
     }
-    if let Expr::Var(name) = receiver.as_ref()
+    if let Expr::Var(name, _) = receiver.as_ref()
         && let Some(local_shape) = env.local_shape(name)
         && local_shape
             .sequence_element_type()
@@ -64443,7 +64528,7 @@ fn numeric_parse_sequence_get_string_argument_shape(
         ));
     }
     let receiver_shape = match receiver.as_ref() {
-        Expr::Var(name)
+        Expr::Var(name, _)
             if env
                 .binding_id(name)
                 .is_some_and(|binding| binding.kind() == crate::binding_id::BindingKind::Param) =>
@@ -64742,7 +64827,7 @@ fn lower_string_value_of_display_call(
     if !matches!(name, "valueOf" | "value_of") || args.len() != 1 {
         return None;
     }
-    let Some(Expr::Var(receiver_name)) = receiver else {
+    let Some(Expr::Var(receiver_name, _)) = receiver else {
         return None;
     };
     let owner = crate::stdlib::canonical_external_receiver_type_key(receiver_name);
@@ -64904,7 +64989,7 @@ fn java_objects_to_string_static_call(
     if !matches!(name, "toString" | "to_string") || !matches!(args.len(), 1 | 2) {
         return false;
     }
-    if let Some(Expr::Var(owner)) = receiver {
+    if let Some(Expr::Var(owner, _)) = receiver {
         if static_context_owner_is_emitted(owner, ctx)
             || source_program_static_context_owner_is_emitted(owner, ctx)
         {
@@ -65034,7 +65119,7 @@ fn lower_java_objects_to_string_with_default(
             shape.ownership = OwnershipShape::SharedBorrow;
             staged_env.insert_local_shape(present_name.clone(), shape);
             let displayed = lower_native_collection_display(
-                &Expr::Var(present_name.clone()),
+                &Expr::Var(present_name.clone(), Default::default()),
                 &staged_env,
                 ctx,
                 &ExprRefinements::default(),
@@ -65064,7 +65149,7 @@ fn lower_java_objects_to_string_with_default(
             }
         } else {
             let displayed = lower_native_collection_display(
-                &Expr::Var(value_name.clone()),
+                &Expr::Var(value_name.clone(), Default::default()),
                 &staged_env,
                 ctx,
                 &ExprRefinements::default(),
@@ -65087,7 +65172,7 @@ fn lower_java_objects_to_string_with_default(
     }
     if value_shape.optional_element_type().is_none() {
         let value_tmp = "__java_objects_to_string_present";
-        let (mut stmts, present_value) = if matches!(value, Expr::Var(_)) {
+        let (mut stmts, present_value) = if matches!(value, Expr::Var(_, _)) {
             (
                 Vec::new(),
                 lower_expr_with_refinements(value, env, ctx, refinements),
@@ -65136,7 +65221,7 @@ fn lower_java_objects_to_string_with_default(
 
     let value_tmp = "__java_objects_to_string_value";
     let default_tmp = "__java_objects_to_string_default";
-    let (mut stmts, optional_receiver) = if matches!(value, Expr::Var(_)) {
+    let (mut stmts, optional_receiver) = if matches!(value, Expr::Var(_, _)) {
         (
             Vec::new(),
             lower_expr_with_refinements(value, env, ctx, refinements),
@@ -65401,7 +65486,7 @@ fn lower_mapped_object_string(
         shape.ownership = OwnershipShape::SharedBorrow;
         staged_env.insert_local_shape(name.clone(), shape);
         let present = lower_mapped_object_string(
-            &Expr::Var(name.clone()),
+            &Expr::Var(name.clone(), Default::default()),
             &staged_env,
             ctx,
             &ExprRefinements::default(),
@@ -65585,7 +65670,7 @@ fn lower_outer_handle_companion_call_expr(
 }
 
 fn expr_shape_is_optional_string(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
-    if let Expr::Var(name) = expr
+    if let Expr::Var(name, _) = expr
         && env
             .local_shape(name)
             .and_then(|shape| shape.optional_element_type())
@@ -65781,7 +65866,7 @@ fn java_type_or_optional_element_is_plain_object(java_ty: &JavaType) -> bool {
 }
 
 fn source_method_param_type(arg: &Expr, ctx: LowerCtx) -> Option<JavaType> {
-    let Expr::Var(name) = arg else {
+    let Expr::Var(name, _) = arg else {
         return None;
     };
     ctx.current_method_decl
@@ -65795,7 +65880,7 @@ fn source_method_param_type(arg: &Expr, ctx: LowerCtx) -> Option<JavaType> {
 }
 
 fn source_method_param_shape(arg: &Expr, ctx: LowerCtx) -> Option<RustSlotShape> {
-    let Expr::Var(name) = arg else {
+    let Expr::Var(name, _) = arg else {
         return None;
     };
     let ty = find_preferred_emitted_context_type_by_key(ctx, ctx.current_type?)?;
@@ -65818,7 +65903,7 @@ fn source_method_param_shape(arg: &Expr, ctx: LowerCtx) -> Option<RustSlotShape>
 }
 
 fn source_constructor_param_shape(arg: &Expr, ctx: LowerCtx) -> Option<RustSlotShape> {
-    let Expr::Var(name) = arg else {
+    let Expr::Var(name, _) = arg else {
         return None;
     };
     let ty = SourceContextOwnerKey::new(ctx.current_type?).find_context_type(ctx)?;
@@ -66633,7 +66718,7 @@ fn apply_external_facade_preserving_leading_arg_clone(
 }
 
 fn external_facade_preserving_arg_needs_clone(arg: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
-    if !matches!(arg, Expr::Var(_)) {
+    if !matches!(arg, Expr::Var(_, _)) {
         return false;
     }
     let shape = infer_expr_shape_with_context(arg, env, ctx.expr_shape_context());
@@ -67375,7 +67460,7 @@ fn lower_functional_interface_local_call(
         );
         let receiver_shape = physical_call_value_shape(receiver, env, ctx);
         let lowered_receiver = lower_expr(receiver, env, ctx);
-        if let Expr::Var(local) = receiver
+        if let Expr::Var(local, _) = receiver
             && env.local_type(local).is_some()
             && !name_is_field_like(local, env)
             && !args.iter().any(|arg| value_writes_name(arg, local))
@@ -67475,7 +67560,7 @@ fn lower_functional_interface_local_call(
     // physical header, e.g. Consumer<? super Provider> stores Object input.
     // Decide before argument conversion; all producer helpers stay nominal.
     let inline_callback_name = match receiver {
-        Expr::Var(name) if functional_interface_local_is_lowered_as_callback(name, env, ctx) => Some(name),
+        Expr::Var(name, _) if functional_interface_local_is_lowered_as_callback(name, env, ctx) => Some(name),
         _ => None,
     };
     let input_shapes = if inline_callback_name.is_some() {
@@ -67624,7 +67709,7 @@ fn source_functional_invocation_returns_result(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<bool> {
-    let Expr::Var(callback) = receiver? else {
+    let Expr::Var(callback, _) = receiver? else {
         return None;
     };
     let key = source_functional_parameter_callback_key(callback, ctx)?;
@@ -67692,7 +67777,7 @@ fn lower_source_callback_argument(
         callback_shape.ownership = OwnershipShape::Owned;
         return lower_expr_for_slot(arg, env, argument_slot(callback_shape), ctx);
     }
-    if let Expr::Var(name) = arg
+    if let Expr::Var(name, _) = arg
         && source_functional_parameter_is_inline(name, ctx)
     {
         return force_mutable_borrow_projection(lower_expr(arg, env, ctx));
@@ -68073,7 +68158,7 @@ fn lower_functional_callback_with_contract_impl(
             result,
         );
     }
-    if let Expr::Var(name) = arg
+    if let Expr::Var(name, _) = arg
         && source_functional_parameter_is_inline(name, ctx)
         && let Some(key) = source_functional_parameter_callback_key(name, ctx)
     {
@@ -68125,7 +68210,7 @@ fn lower_functional_callback_with_contract_impl(
                 let array_type=selection.array_type;
                 let JavaType::Array(component)=array_type.clone() else { unreachable!() };
                 let body=LambdaBody::Expr(Box::new(Expr::ArrayCreation {element_type:*component,
-                    dimensions:vec![Expr::Var(params[0].name.clone())],initializer:None}));
+                    dimensions:vec![Expr::Var(params[0].name.clone(), Default::default())],initializer:None}));
                 if result_shape.java_ty==JavaType::Void {
                     return array_factory_references::lower_discarded_factory(&params,&body,&array_type,&inputs,returns_result,env,callback_ctx);
                 }
@@ -68155,7 +68240,7 @@ fn lower_functional_callback_with_contract_impl(
             qualifier: None,
             args: params
                 .iter()
-                .map(|param| Expr::Var(param.name.clone()))
+                .map(|param| Expr::Var(param.name.clone(), Default::default()))
                 .collect(),
             body: None,
             resolved,
@@ -68211,7 +68296,7 @@ fn lower_functional_callback_with_contract_impl(
                 name: method.clone(),
                 args: params
                     .iter()
-                    .map(|param| Expr::Var(param.name.clone()))
+                    .map(|param| Expr::Var(param.name.clone(), Default::default()))
                     .collect(),
                 resolved,
             })),
@@ -68280,9 +68365,9 @@ fn lower_functional_callback_with_contract_impl(
         );
         let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
-            receiver: Some(Box::new(Expr::Var(params[0].name.clone()))),
+            receiver: Some(Box::new(Expr::Var(params[0].name.clone(), Default::default()))),
             name: method.clone(),
-            args: params.iter().skip(1).map(|param| Expr::Var(param.name.clone())).collect(),
+            args: params.iter().skip(1).map(|param| Expr::Var(param.name.clone(), Default::default())).collect(),
             resolved: Some(call),
         };
         let mut invocation_inputs = inputs.clone();
@@ -68405,7 +68490,7 @@ fn lower_functional_callback_with_contract_impl(
                     name: method.clone(),
                     args: params
                         .iter()
-                        .map(|param| Expr::Var(param.name.clone()))
+                        .map(|param| Expr::Var(param.name.clone(), Default::default()))
                         .collect(),
                     resolved: source_reference.clone(),
                 })),
@@ -68492,7 +68577,7 @@ fn native_static_method_reference_matches_inputs(
         .map(|(index, input)| {
             let name = format!("__java_static_reference_arg_{index}");
             types.insert_local(name.clone(), input.clone());
-            Expr::Var(name)
+            Expr::Var(name, Default::default())
         })
         .collect::<Vec<_>>();
     let owner = crate::parser::parse_expr(target);
@@ -68569,7 +68654,7 @@ fn lower_bound_functional_method_reference(
     // Bound-reference creation has already checked and retained the receiver.
     // Select the Java overload using its non-null capture and nominal SAM
     // inputs; nullable Rust parameter carriers belong only to invocation.
-    let captured_receiver = Expr::Var(receiver.to_string());
+    let captured_receiver = Expr::Var(receiver.to_string(), Default::default());
     let resolved = crate::resolve::resolve_source_call_with_types(
         Some(&captured_receiver),
         method,
@@ -68582,11 +68667,11 @@ fn lower_bound_functional_method_reference(
     let lambda = Expr::Lambda { origin: Default::default(),
         body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
-            receiver: Some(Box::new(Expr::Var(receiver.to_string()))),
+            receiver: Some(Box::new(Expr::Var(receiver.to_string(), Default::default()))),
             name: method.clone(),
             args: params
                 .iter()
-                .map(|param| Expr::Var(param.name.clone()))
+                .map(|param| Expr::Var(param.name.clone(), Default::default()))
                 .collect(),
             resolved,
         })),
@@ -68624,7 +68709,7 @@ fn lower_native_functional_value_as_callback(
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
     if functional_interface_initializer_is_callable_local(&callback_shape.java_ty, Some(arg))
-        || matches!(arg, Expr::Var(name) if functional_interface_local_is_lowered_as_callback(name, env, ctx))
+        || matches!(arg, Expr::Var(name, _) if functional_interface_local_is_lowered_as_callback(name, env, ctx))
     {
         return None;
     }
@@ -68725,11 +68810,11 @@ fn lower_native_functional_value_as_callback(
     let lambda = Expr::Lambda { origin: Default::default(),
         body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
-            receiver: Some(Box::new(Expr::Var(receiver.to_string()))),
+            receiver: Some(Box::new(Expr::Var(receiver.to_string(), Default::default()))),
             name: sam.method().to_string(),
             args: params
                 .iter()
-                .map(|param| Expr::Var(param.name.clone()))
+                .map(|param| Expr::Var(param.name.clone(), Default::default()))
                 .collect(),
             resolved: None,
         })),
@@ -69351,8 +69436,8 @@ fn lower_tuple2_constructor_call(
 
 fn expr_is_tuple2_owner(expr: &Expr) -> bool {
     match expr {
-        Expr::Var(name) => java_type_name_is_tuple2(name),
-        Expr::FieldAccess(receiver, field) => expr_is_tuple2_owner(receiver) || field == "Tuple2",
+        Expr::Var(name, _) => java_type_name_is_tuple2(name),
+        Expr::FieldAccess(receiver, field, _) => expr_is_tuple2_owner(receiver) || field == "Tuple2",
         _ => false,
     }
 }
@@ -69682,8 +69767,8 @@ fn unprojected_physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: Lower
 
 fn compact_field_receiver(receiver:&Expr)->String {
     fn path(e:&Expr,depth:u8)->String{if depth==0{return "<depth>".into();}match e{
-        Expr::Var(name)=>name.chars().take(96).collect(),
-        Expr::FieldAccess(parent,field)=>format!("{}.{}",path(parent,depth-1),field.chars().take(96).collect::<String>()),
+        Expr::Var(name, _)=>name.chars().take(96).collect(),
+        Expr::FieldAccess(parent,field, _)=>format!("{}.{}",path(parent,depth-1),field.chars().take(96).collect::<String>()),
         Expr::This=>"<this>".into(),Expr::Super=>"<super>".into(),_=>"<expression>".into(),
     }}path(receiver,8).chars().take(160).collect()
 }
@@ -69755,7 +69840,7 @@ fn known_external_call_result_shape_from_syntax(
         return Some(fallback_local_shape_from_declared_type(&optional_stream));
     }
     let owner = match receiver.as_ref() {
-        Expr::Var(receiver_name) => {
+        Expr::Var(receiver_name, _) => {
             crate::stdlib::canonical_external_receiver_type_key(receiver_name)
         }
         Expr::New { ty, .. } => match crate::types::without_nullable(ty) {
@@ -71803,7 +71888,7 @@ fn receiver_borrows_native_stored_handle(
     env: &ShapeEnv,
 ) -> bool {
     shape.ownership == OwnershipShape::SharedBorrow
-        && (matches!(receiver, Expr::Var(name)
+        && (matches!(receiver, Expr::Var(name, _)
             if env.binding_id(name).is_some_and(|binding| binding.kind() == BindingKind::LoopVariable))
             || matches!(receiver, Expr::Call { receiver: Some(entry), name, args, .. }
                 if args.is_empty()
@@ -72369,7 +72454,7 @@ fn expr_requires_current_self_identity_handle(expr: &Expr) -> bool {
         // Java `super` is not a first-class reference value. It can only be
         // the lexical receiver of a field or method selection.
         Expr::Super => false,
-        Expr::FieldAccess(receiver, _) => {
+        Expr::FieldAccess(receiver, _, _) => {
             !matches!(receiver.as_ref(), Expr::This | Expr::Super)
                 && expr_requires_current_self_identity_handle(receiver)
         }
@@ -72463,7 +72548,7 @@ fn expr_requires_current_self_identity_handle(expr: &Expr) -> bool {
                     .is_some_and(expr_requires_current_self_identity_handle)
         }
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::ClassLiteral(_)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => false,
@@ -72879,7 +72964,7 @@ fn source_call_argument_java_type(
             }
         }
     }
-    let Expr::FieldAccess(receiver, field) = arg else {
+    let Expr::FieldAccess(receiver, field, _) = arg else {
         return inferred;
     };
     let Some(owner) = static_qualified_owner_path(receiver) else {
@@ -73104,7 +73189,7 @@ fn expr_constructs_inner_with_outer_capture(expr: &Expr, outer_type: &str, ctx: 
                     })
                 })
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::Unary { expr: receiver, .. }
         | Expr::Cast { expr: receiver, .. }
         | Expr::InstanceOf { expr: receiver, .. } => {
@@ -73172,7 +73257,7 @@ fn expr_constructs_inner_with_outer_capture(expr: &Expr, outer_type: &str, ctx: 
             }
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -73902,7 +73987,7 @@ fn lower_map_insert_args(
                 // `Vec<Option<T>>`, even when a nested map value slot has been
                 // solved as `Vec<T>`.
                 let actual_shape = match shape_source {
-                    Expr::Var(name) => optional_equals_local_shape(name, env)
+                    Expr::Var(name, _) => optional_equals_local_shape(name, env)
                         .cloned()
                         .unwrap_or(inferred_actual),
                     _ => inferred_actual,
@@ -74031,7 +74116,7 @@ fn lower_non_optional_argument_for_optional_target(
                 ..
             } if args.is_empty()
                 && matches!(name.as_str(), "getValue" | "get_value")
-                && matches!(entry.as_ref(), Expr::Var(entry_name)
+                && matches!(entry.as_ref(), Expr::Var(entry_name, _)
                     if env.local_shape(entry_name).is_some_and(|shape| matches!(
                         shape.ownership,
                         OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
@@ -74854,7 +74939,7 @@ fn lower_optional_owned_argument_for_owned_target(
     if matches!(target_shape.java_ty, JavaType::Array(_))
         && matches!(
             arg,
-            Expr::FieldAccess(receiver, _) if !is_this_receiver_expr(receiver)
+            Expr::FieldAccess(receiver, _, _) if !is_this_receiver_expr(receiver)
         )
     {
         let lowered = lower_expr_with_refinements(arg, env, ctx, &ExprRefinements::default());
@@ -75922,7 +76007,7 @@ fn source_argument_needs_clone_before_subtype_conversion(
     if crate::coercion::rust_expr_has_clone_recovery(lowered) {
         return false;
     }
-    if matches!(source, Expr::FieldAccess(_, _))
+    if matches!(source, Expr::FieldAccess(_, _, _))
         || current_instance_field_shape_with_env(source, env, ctx).is_some()
     {
         // Consuming a cast/upcast match may copy a Java field reference, but
@@ -75992,7 +76077,7 @@ fn optional_shape_contains_local_erased_object(shape: &RustSlotShape) -> bool {
 
 fn move_recovery_source_name(source: &Expr) -> Option<&str> {
     match source {
-        Expr::Var(name) => Some(name),
+        Expr::Var(name, _) => Some(name),
         Expr::Cast { expr, .. } => move_recovery_source_name(expr),
         _ => None,
     }
@@ -76318,7 +76403,7 @@ fn reused_erased_object_value_argument_needs_clone(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> bool {
-    let Expr::Var(name) = arg else {
+    let Expr::Var(name, _) = arg else {
         return false;
     };
     MoveUseContext::new(ctx).needs_copy_before_consume(name, env)
@@ -77317,7 +77402,7 @@ fn reborrow_reused_optional_mut_borrow_argument(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    let Expr::Var(name) = source else {
+    let Expr::Var(name, _) = source else {
         return None;
     };
     let Some(target_element_ty) = target_shape.optional_element_type() else {
@@ -77388,7 +77473,7 @@ fn normalize_reused_local_clone_for_borrowed_argument(
     source: &Expr,
     target_shape: &RustSlotShape,
 ) -> Option<RustExpr> {
-    let Expr::Var(name) = source else {
+    let Expr::Var(name, _) = source else {
         return None;
     };
     normalize_reused_clone_for_borrowed_argument(lowered, name, target_shape)
@@ -77433,9 +77518,9 @@ fn clone_reused_reference_before_carrier_conversion(
         return Some(copied);
     }
     let target = slot_target_shape(slot)?;
-    if matches!(source, Expr::Var(_)) && target.ownership == OwnershipShape::Owned {
+    if matches!(source, Expr::Var(_, _)) && target.ownership == OwnershipShape::Owned {
         let actual = infer_expr_shape_with_context(source, env, ctx.expr_shape_context());
-        if let Expr::Var(name) = source
+        if let Expr::Var(name, _) = source
             && env.local_type(name).is_some()
             && actual.ownership == OwnershipShape::Owned
             && crate::conversion_plan::genuine_native_optional_reference(
@@ -77502,7 +77587,7 @@ fn clone_reused_reference_before_carrier_conversion(
         }
     }
     if !needs_recovery
-        || !matches!(source, Expr::Var(_))
+        || !matches!(source, Expr::Var(_, _))
         || !matches!(target.dispatch, DispatchShape::ClosedEnum { .. })
         || target.ownership != OwnershipShape::Owned
     {
@@ -77673,7 +77758,7 @@ fn transport_current_source_reference_header(
 fn copy_current_source_local_before_conversion(
     source: &Expr, slot: &Slot, env: &ShapeEnv, ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    let Expr::Var(name) = source else { return None; };
+    let Expr::Var(name, _) = source else { return None; };
     if env.local_type(name).is_none()
         || !MoveUseContext::new(ctx).needs_copy_before_consume(name, env) { return None; }
     let target = slot_target_shape(slot)?;
@@ -77710,7 +77795,7 @@ fn reused_owned_value_needs_clone(
     slot: &Slot,
     ctx: LowerCtx,
 ) -> bool {
-    let Expr::Var(name) = source else {
+    let Expr::Var(name, _) = source else {
         return false;
     };
     let move_use = MoveUseContext::new(ctx);
@@ -77792,10 +77877,10 @@ fn reused_owned_argument_needs_clone(
     {
         let move_use = MoveUseContext::new(ctx);
         return optional_owned_argument_clone_recovery(target_shape, ctx.facts)
-            && matches!(arg, Expr::Var(_))
+            && matches!(arg, Expr::Var(_, _))
             && {
                 let name = match arg {
-                    Expr::Var(name) => name,
+                    Expr::Var(name, _) => name,
                     _ => unreachable!("checked above"),
                 };
                 move_use.needs_copy_before_consume(name, env)
@@ -77810,7 +77895,7 @@ fn reused_owned_argument_needs_clone(
         || actual_shape.is_some_and(shape_is_erased_object_sequence_like))
         && target_shape.ownership == OwnershipShape::Owned
     {
-        let Expr::Var(name) = arg else {
+        let Expr::Var(name, _) = arg else {
             return false;
         };
         let move_use = MoveUseContext::new(ctx);
@@ -77819,7 +77904,7 @@ fn reused_owned_argument_needs_clone(
     if !shape_is_owned_non_erased(target_shape) {
         return false;
     }
-    let Expr::Var(name) = arg else {
+    let Expr::Var(name, _) = arg else {
         return false;
     };
     let generic_clone_recovery = clone_bound_for_in_scope_type_parameter_value(
@@ -78301,10 +78386,10 @@ fn lower_string_format_array_call(
         index_name.clone(),
         value_shape(JavaType::Primitive(PrimitiveType::Int)),
     );
-    let array = Expr::Var(present_name.clone());
+    let array = Expr::Var(present_name.clone(), Default::default());
     let access = Expr::ArrayAccess(
         Box::new(array.clone()),
-        Box::new(Expr::Var(index_name.clone())),
+        Box::new(Expr::Var(index_name.clone(), Default::default())),
     );
     // A formatter requests only the elements actually referenced by directives.
     // Each ordinary indexed read ends its allocation guard before displaying
@@ -78368,7 +78453,7 @@ fn lower_string_format_array_call(
     };
     let count_name = local_env.fresh_local_name("__java_format_argument_count");
     let length = lower_expr_with_refinements(
-        &Expr::FieldAccess(Box::new(Expr::Var(present_name.clone())), "length".into()),
+        &Expr::FieldAccess(Box::new(Expr::Var(present_name.clone(), Default::default())), "length".into(), Default::default()),
         &local_env,
         ctx,
         refinements,
@@ -78527,7 +78612,7 @@ fn lower_string_format_varargs_call(
             copied
         } else { name.clone() };
         let text = lower_lossless_append_text_value(
-            &Expr::Var(displayed_name.clone()),
+            &Expr::Var(displayed_name.clone(), Default::default()),
             &local_env,
             LowerCtx {
                 result_propagation_mode: ResultPropagationMode::Propagate,
@@ -78673,7 +78758,7 @@ fn materialize_current_self_handle_shared_field_receiver(
         return lowered;
     }
     let shape = current_instance_field_shape_with_env(receiver, env, ctx).or_else(|| {
-        let Expr::Var(name) = receiver else {
+        let Expr::Var(name, _) = receiver else {
             return None;
         };
         // Method parameters legitimately shadow fields with the same Java
@@ -78757,8 +78842,8 @@ fn lower_current_self_list_live_iterator(
     let self_handle = ctx.current_self_handle?;
     let receiver = receiver?;
     let source_field_name = match receiver {
-        Expr::Var(name) => name.strip_prefix("this.").unwrap_or(name),
-        Expr::FieldAccess(owner, field) if is_this_receiver_expr(owner) => field,
+        Expr::Var(name, _) => name.strip_prefix("this.").unwrap_or(name),
+        Expr::FieldAccess(owner, field, _) if is_this_receiver_expr(owner) => field,
         _ => return None,
     };
 
@@ -78922,7 +79007,7 @@ fn adapt_call_target_receiver(
     refinements: &ExprRefinements,
 ) -> RustExpr {
     if matches!(target, CallTargetPlan::NativeCollectionMethod { method, .. } if method.mutates_receiver())
-        && let Expr::FieldAccess(owner, field) = receiver
+        && let Expr::FieldAccess(owner, field, _) = receiver
         && let Some(field) =
             lower_source_hierarchy_carrier_field_mut_access(owner, field, env, ctx, refinements)
     {
@@ -79108,13 +79193,13 @@ fn copy_unboxed_primitive_receiver(target: &CallTargetPlan<'_>, receiver: RustEx
 
 fn expr_is_shared_native_map(expr: &Expr, env: &ShapeEnv) -> bool {
     match expr {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             env.is_shared_native_map_local(name) || env.is_shared_native_map_field(name)
         }
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             env.is_shared_native_map_field(field)
                 && (matches!(receiver.as_ref(), Expr::This)
-                    || matches!(receiver.as_ref(), Expr::Var(name) if name == "this"))
+                    || matches!(receiver.as_ref(), Expr::Var(name, _) if name == "this"))
         }
         _ => false,
     }
@@ -79144,7 +79229,7 @@ fn adapt_nullable_map_entry_accessor_receiver(
         return None;
     }
     let native_backing = match entry.as_ref() {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             env.map_entry_value_receiver(name).is_some()
                 || refinements.map_entry_locals.contains_key(name)
         }
@@ -79648,13 +79733,13 @@ fn canonical_source_static_storage_call_receiver(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> RustExpr {
-    let Expr::FieldAccess(owner, field) = receiver else {
+    let Expr::FieldAccess(owner, field, _) = receiver else {
         return lowered;
     };
     if let Some(storage) = lower_static_storage_field_access(owner, field, env, ctx) {
         return storage;
     }
-    let Expr::Var(owner_name) = owner.as_ref() else {
+    let Expr::Var(owner_name, _) = owner.as_ref() else {
         return lowered;
     };
     if !lowered_is_associated_field_path(&lowered, field) {
@@ -80186,7 +80271,7 @@ fn receiver_type_declares_input_stream_read_3_byte_array(
 }
 
 fn refined_non_null_receiver(receiver: &Expr, refinements: &ExprRefinements) -> bool {
-    matches!(receiver, Expr::Var(name) if refinements.non_null_locals.contains(name))
+    matches!(receiver, Expr::Var(name, _) if refinements.non_null_locals.contains(name))
 }
 
 fn optional_borrowed_expr_already_matches_target(
@@ -80310,7 +80395,7 @@ fn retarget_java_logging_facade_call<'a>(
     // `logger` is also a conventional local-variable name.  The logging
     // facade spelling heuristic must not turn a call on a source-declared
     // Logger value into an associated function call on the type.
-    if let Expr::Var(receiver_name) = receiver
+    if let Expr::Var(receiver_name, _) = receiver
         && (env.local_shape(receiver_name).is_some() || env.local_type(receiver_name).is_some())
     {
         return retarget_static_call_to_receiver_if(target, Some(receiver), true);
@@ -80352,7 +80437,7 @@ fn retarget_static_owner_native_java_static_call<'a>(
     let written_receiver=receiver.and_then(|receiver|crate::stdlib::qualified_static_owner_java_name(receiver));
 
     if matches!(target, CallTargetPlan::StaticOwner { .. })
-        && let Some(Expr::Var(name)) = receiver
+        && let Some(Expr::Var(name, _)) = receiver
         && crate::call_plan::resolved_source_static_value_receiver(
             name, resolved, env.type_env(), ctx.facts,
         )
@@ -80468,7 +80553,7 @@ fn catalog_emitted_source_static_owner(
     {
         return None;
     }
-    if !committed_source && let Some(Expr::Var(receiver_name)) = receiver
+    if !committed_source && let Some(Expr::Var(receiver_name, _)) = receiver
         && crate::call_plan::implicit_java_lang_static_owner_is_unshadowed(
             receiver_name,
             &crate::stdlib::canonical_external_receiver_type_key(target_owner),
@@ -80603,7 +80688,7 @@ fn retarget_emitted_source_static_owner_identity<'a>(
         };
     }
 
-    if !committed_source && let Some(Expr::Var(receiver_name)) = receiver {
+    if !committed_source && let Some(Expr::Var(receiver_name, _)) = receiver {
         let canonical_owner = crate::stdlib::canonical_external_receiver_type_key(target_owner);
         if crate::call_plan::implicit_java_lang_static_owner_is_unshadowed(
             receiver_name,
@@ -80696,7 +80781,7 @@ fn retarget_emitted_source_static_owner_identity<'a>(
             rust_name: rust_name.clone(),
         };
     }
-    let Some(Expr::Var(receiver_name)) = receiver else {
+    let Some(Expr::Var(receiver_name, _)) = receiver else {
         return target;
     };
 
@@ -81277,8 +81362,8 @@ fn receiver_external_type_key_from_java_type(java_ty: &JavaType) -> Option<Strin
 
 fn java_logging_receiver_name(receiver: &Expr) -> Option<&str> {
     match receiver {
-        Expr::Var(receiver_name) => Some(receiver_name),
-        Expr::FieldAccess(_, field) => Some(field),
+        Expr::Var(receiver_name, _) => Some(receiver_name),
+        Expr::FieldAccess(_, field, _) => Some(field),
         _ => None,
     }
 }
@@ -81286,13 +81371,13 @@ fn java_logging_receiver_name(receiver: &Expr) -> Option<&str> {
 fn receiver_is_instance_or_outer_field(receiver: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
     // A normalized signature/outer-field alias is storage metadata, not an
     // exact Java value binding that can shadow a type-qualified static call.
-    if matches!(receiver, Expr::Var(name) if bare_name_looks_like_static_owner(name, env)) {
+    if matches!(receiver, Expr::Var(name, _) if bare_name_looks_like_static_owner(name, env)) {
         return false;
     }
     if current_instance_field_shape_with_env(receiver, env, ctx).is_some() {
         return true;
     }
-    let Expr::Var(name) = receiver else {
+    let Expr::Var(name, _) = receiver else {
         return false;
     };
     env.field_type(name).is_some()
@@ -83529,7 +83614,7 @@ fn source_declared_method_receiver_type_candidates(
     ctx: LowerCtx,
 ) -> Vec<String> {
     let mut candidates = Vec::new();
-    if let Expr::Var(name) = receiver
+    if let Expr::Var(name, _) = receiver
         && let Some(ty) = env
             .local_type(name)
             .or_else(|| env.type_env().field_type(name))
@@ -83734,7 +83819,7 @@ fn lower_optional_method_receiver_equals_optional_arg_for_op(
 }
 
 fn optional_equals_right_operand_is_borrowed_optional(expr: &Expr, env: &ShapeEnv) -> bool {
-    let Expr::Var(name) = expr else {
+    let Expr::Var(name, _) = expr else {
         return false;
     };
     optional_equals_local_shape(name, env)
@@ -84490,7 +84575,7 @@ fn java_objects_equals_static_call(
         return false;
     }
     if let Some(alias_owner) = receiver.and_then(|receiver| match receiver {
-        Expr::Var(owner) => env.type_env().static_type_alias(owner),
+        Expr::Var(owner, _) => env.type_env().static_type_alias(owner),
         _ => None,
     }) {
         if static_context_owner_is_emitted(alias_owner, ctx) {
@@ -84500,7 +84585,7 @@ fn java_objects_equals_static_call(
             return false;
         }
     }
-    if let Some(Expr::Var(owner)) = receiver
+    if let Some(Expr::Var(owner, _)) = receiver
         && static_context_owner_is_emitted(owner, ctx)
     {
         return false;
@@ -84512,7 +84597,7 @@ fn java_objects_equals_static_call(
     }
     matches!(
         receiver,
-        Some(Expr::Var(owner)) if crate::stdlib::canonical_external_receiver_type_key(owner) == "Objects"
+        Some(Expr::Var(owner, _)) if crate::stdlib::canonical_external_receiver_type_key(owner) == "Objects"
     )
 }
 
@@ -84541,7 +84626,7 @@ fn arraycopy_operands_allow_deferred_plain_places(
     fn read_only(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
         match expr {
             Expr::Literal(_) | Expr::This | Expr::Super => true,
-            Expr::Var(name) => {
+            Expr::Var(name, _) => {
                 if env.local_shape(name).is_some() || env.local_type(name).is_some() {
                     true
                 } else if let Some((owner, field, _)) = lexical_source_field_decl(name, ctx) {
@@ -84553,7 +84638,7 @@ fn arraycopy_operands_allow_deferred_plain_places(
                     env.is_instance_field(name)
                 }
             }
-            Expr::FieldAccess(receiver, field) => {
+            Expr::FieldAccess(receiver, field, _) => {
                 if let Some(owner) = static_storage_owner_type_name(receiver, env, ctx) {
                     // Nonconstant static reads may initialize a class and run
                     // arbitrary Java code. They are not a no-write proof.
@@ -84584,8 +84669,8 @@ fn arraycopy_operands_allow_deferred_plain_places(
     // Only a bare reference read is nonthrowing at the capture point. Moving
     // obj.array or arrays[index] after the scalar operands could reorder its
     // null/index exception relative to an arithmetic exception in an index.
-    matches!(args.first(), Some(Expr::Var(_)))
-        && matches!(args.get(2), Some(Expr::Var(_)))
+    matches!(args.first(), Some(Expr::Var(_, _)))
+        && matches!(args.get(2), Some(Expr::Var(_, _)))
         && args
             .iter()
             .all(|arg| !expr_has_assignment_order_side_effect(arg) && read_only(arg, env, ctx))
@@ -84872,7 +84957,7 @@ fn refine_equality_operand_shape(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustSlotShape {
-    let Expr::Var(name) = expr else {
+    let Expr::Var(name, _) = expr else {
         return shape;
     };
     if !refinements.non_null_locals.contains(name) {
@@ -84983,7 +85068,7 @@ fn java_objects_null_predicate_static_call(
         _ => return None,
     };
     if let Some(alias_owner) = receiver.and_then(|receiver| match receiver {
-        Expr::Var(owner) => env.type_env().static_type_alias(owner),
+        Expr::Var(owner, _) => env.type_env().static_type_alias(owner),
         _ => None,
     }) {
         if static_context_owner_is_emitted(alias_owner, ctx) {
@@ -84993,7 +85078,7 @@ fn java_objects_null_predicate_static_call(
             .then_some(is_non_null);
     }
     match receiver {
-        Some(Expr::Var(owner))
+        Some(Expr::Var(owner, _))
             if !static_context_owner_is_emitted(owner, ctx)
                 && crate::stdlib::canonical_external_receiver_type_key(owner) == "Objects" =>
         {
@@ -85016,10 +85101,10 @@ fn lower_objects_null_predicate_option_carrier_arg(
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
     match arg {
-        Expr::Var(name) if env.local_shape(name).is_some() || env.field_shape(name).is_some() => {
+        Expr::Var(name, _) if env.local_shape(name).is_some() || env.field_shape(name).is_some() => {
             Some(lower_bare_name(name, env))
         }
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             let lowered_receiver = lower_expr(receiver, env, ctx);
             Some(lower_field_access_with_facts(
                 receiver,
@@ -85512,7 +85597,7 @@ fn lower_escaping_stream_expr_for_slot(
             };
             checked_callback = Some(ordered_assignment_let_stmt(&ready_callback_name, value));
             callback_env.insert_local_shape(ready_callback_name.clone(), capture);
-            callback_value = Expr::Var(ready_callback_name.clone());
+            callback_value = Expr::Var(ready_callback_name.clone(), Default::default());
         }
         let callback = rust_closure_with_move(lower_functional_callback_with_contract(
             &callback_value,
@@ -85641,7 +85726,7 @@ fn lower_escaping_stream_expr_for_slot(
             let borrowed = receiver_method_call_projection_exact(source, "iter", Vec::new());
             receiver_method_call_projection_exact(borrowed, "cloned", Vec::new())
         }
-        (Some(Expr::Var(owner)), "stream", [source])
+        (Some(Expr::Var(owner, _)), "stream", [source])
             if crate::stdlib::canonical_external_receiver_type_key(owner) == "Arrays"
                 && selected_native_arrays_stream_factory(expr,env,ctx) =>
         {
@@ -85659,7 +85744,7 @@ fn lower_escaping_stream_expr_for_slot(
             let borrowed = receiver_method_call_projection_exact(source, "iter", Vec::new());
             receiver_method_call_projection_exact(borrowed, "cloned", Vec::new())
         }
-        (Some(Expr::Var(owner)), "of", [source])
+        (Some(Expr::Var(owner, _)), "of", [source])
             if crate::stdlib::canonical_external_receiver_type_key(owner) == "Stream"
                 && matches!(
                         native_array_call_target_shape(source, env, ctx)
@@ -85690,7 +85775,7 @@ fn lower_escaping_stream_expr_for_slot(
             let borrowed = receiver_method_call_projection_exact(source, "iter", Vec::new());
             receiver_method_call_projection_exact(borrowed, "cloned", Vec::new())
         }
-        (Some(Expr::Var(owner)), "of", values)
+        (Some(Expr::Var(owner, _)), "of", values)
             if crate::stdlib::canonical_external_receiver_type_key(owner) == "Stream" =>
         {
             let values = values
@@ -85886,7 +85971,7 @@ fn lower_extremum_source_snapshot(
     let value = if stored && crate::call_plan::native_reference_stream_default_backend(ctx.facts) {
         selected_stream_header_snapshot(source, &actual, "JavaStream", env, ctx)
             .unwrap_or_else(|| crate::unsupported::compile_error_expr("selected native stream lacks its actual shared runtime header"))
-    } else if matches!(source, Expr::Var(_)) && !actual.native_allocation.shared()
+    } else if matches!(source, Expr::Var(_, _)) && !actual.native_allocation.shared()
         && matches!(base, RustType::Vec(_) | RustType::Slice(_))
     {
         let value = lower_stream_source_expr(source, env, ctx);
@@ -85984,7 +86069,7 @@ fn lower_int_stream_range_expr(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Op
         ..
     } = expr
         && args.len() == 2
-        && matches!(receiver.as_ref(), Expr::Var(owner)
+        && matches!(receiver.as_ref(), Expr::Var(owner, _)
             if crate::stdlib::canonical_external_receiver_type_key(owner) == "IntStream")
         && matches!(name.as_str(), "range" | "range_closed")
     {
@@ -86732,7 +86817,7 @@ fn lower_anonymous_source_class_object_expr(
                 ))
             } else if matches!(field.ty, JavaType::Named { .. })
                 && let Some(initializer) = field.initializer.as_ref()
-                && let Expr::Var(source) = initializer
+                && let Expr::Var(source, _) = initializer
                 && env
                     .local_shape(source)
                     .is_some_and(|actual| actual == &shape)
@@ -87179,8 +87264,8 @@ fn anonymous_source_class_method_body(
             },
         )),
     ] = body.statements.as_slice()
-        && let Expr::Var(capture) = receiver.as_ref()
-        && matches!(return_receiver.as_ref(), Expr::Var(return_capture) if return_capture == capture)
+        && let Expr::Var(capture, _) = receiver.as_ref()
+        && matches!(return_receiver.as_ref(), Expr::Var(return_capture, _) if return_capture == capture)
         && let Some((_, shape)) = captured_locals.iter().find(|(name, _)| name == capture)
     {
         let mut adapter_env = env.clone();
@@ -87194,7 +87279,7 @@ fn anonymous_source_class_method_body(
             ..
         } = &mut rebound_call
         {
-            *receiver = Box::new(Expr::FieldAccess(Box::new(Expr::This), capture.clone()));
+            *receiver = Box::new(Expr::FieldAccess(Box::new(Expr::This), capture.clone(), Default::default()));
         }
         let call = runtime_fragments.render_expr(&lower_expr(&rebound_call, &adapter_env, ctx));
         let returned = anonymous_source_class_return_expr(
@@ -87210,13 +87295,13 @@ fn anonymous_source_class_method_body(
     }
     if let [
         Stmt::Assign {
-            target: Expr::FieldAccess(receiver, _),
+            target: Expr::FieldAccess(receiver, _, _),
             ..
         },
-        Stmt::Return(Some(returned @ Expr::FieldAccess(return_receiver, _))),
+        Stmt::Return(Some(returned @ Expr::FieldAccess(return_receiver, _, _))),
     ] = body.statements.as_slice()
-        && let Expr::Var(capture) = receiver.as_ref()
-        && matches!(return_receiver.as_ref(), Expr::Var(return_capture) if return_capture == capture)
+        && let Expr::Var(capture, _) = receiver.as_ref()
+        && matches!(return_receiver.as_ref(), Expr::Var(return_capture, _) if return_capture == capture)
         && let Some((_, shape)) = captured_locals.iter().find(|(name, _)| name == capture)
     {
         // Delegate the actual write/read pair to ordinary statement lowering
@@ -87228,14 +87313,14 @@ fn anonymous_source_class_method_body(
         let Stmt::Assign { target, value } = &body.statements[0] else {
             unreachable!("pattern above requires the assignment")
         };
-        let Expr::FieldAccess(_, field) = target else {
+        let Expr::FieldAccess(_, field, _) = target else {
             unreachable!("pattern above requires field assignment")
         };
         let rebound_assignment = Block {
             statements: vec![Stmt::Assign {
                 target: Expr::FieldAccess(
-                    Box::new(Expr::FieldAccess(Box::new(Expr::This), capture.clone())),
-                    field.clone(),
+                    Box::new(Expr::FieldAccess(Box::new(Expr::This), capture.clone(), Default::default())),
+                    field.clone(), Default::default(),
                 ),
                 value: value.clone(),
             }],
@@ -87256,7 +87341,7 @@ fn anonymous_source_class_method_body(
         return Some(format!("{assignment}        return {returned};\n"));
     }
     if let Some((returned, before_return)) = body.statements.split_last()
-        && let Stmt::Return(Some(returned @ Expr::FieldAccess(return_receiver, _))) = returned
+        && let Stmt::Return(Some(returned @ Expr::FieldAccess(return_receiver, _, _))) = returned
         && let Some((assignment, locals)) = before_return.split_last()
         && !locals.is_empty()
         && locals.iter().all(|statement| {
@@ -87270,12 +87355,12 @@ fn anonymous_source_class_method_body(
             )
         })
         && let Stmt::Assign {
-            target: Expr::FieldAccess(receiver, member),
+            target: Expr::FieldAccess(receiver, member, _),
             value,
         } = assignment
-        && let Expr::FieldAccess(this, field) = receiver.as_ref()
+        && let Expr::FieldAccess(this, field, _) = receiver.as_ref()
         && matches!(this.as_ref(), Expr::This)
-        && let Expr::FieldAccess(return_this, return_field) = return_receiver.as_ref()
+        && let Expr::FieldAccess(return_this, return_field, _) = return_receiver.as_ref()
         && matches!(return_this.as_ref(), Expr::This)
         && crate::parser::to_snake_case(field) == crate::parser::to_snake_case(return_field)
     {
@@ -87335,14 +87420,14 @@ fn anonymous_source_class_method_body(
     }
     if let [
         Stmt::Assign {
-            target: Expr::FieldAccess(receiver, member),
+            target: Expr::FieldAccess(receiver, member, _),
             value,
         },
-        Stmt::Return(Some(returned @ Expr::FieldAccess(return_receiver, _))),
+        Stmt::Return(Some(returned @ Expr::FieldAccess(return_receiver, _, _))),
     ] = body.statements.as_slice()
-        && let Expr::FieldAccess(this, field) = receiver.as_ref()
+        && let Expr::FieldAccess(this, field, _) = receiver.as_ref()
         && matches!(this.as_ref(), Expr::This)
-        && let Expr::FieldAccess(return_this, return_field) = return_receiver.as_ref()
+        && let Expr::FieldAccess(return_this, return_field, _) = return_receiver.as_ref()
         && matches!(return_this.as_ref(), Expr::This)
         && crate::parser::to_snake_case(field) == crate::parser::to_snake_case(return_field)
     {
@@ -87462,7 +87547,7 @@ fn anonymous_source_class_method_body(
     }
     if let [
         Stmt::Assign {
-            target: Expr::FieldAccess(receiver, assigned),
+            target: Expr::FieldAccess(receiver, assigned, _),
             value,
         },
         Stmt::Return(Some(returned)),
@@ -87475,7 +87560,7 @@ fn anonymous_source_class_method_body(
         }
         let returned_field = anonymous_source_class_adapter_field_read(returned, object_fields)
             .or_else(|| match returned {
-                Expr::Var(name) if env.local_shape(name).is_none() => Some(crate::parser::to_snake_case(name)),
+                Expr::Var(name, _) if env.local_shape(name).is_none() => Some(crate::parser::to_snake_case(name)),
                 _ => None,
             });
         if returned_field.as_deref() != Some(field.as_str()) {
@@ -87508,7 +87593,7 @@ fn anonymous_source_class_method_body(
     {
         let [
             Stmt::Assign {
-                target: Expr::FieldAccess(receiver, assigned),
+                target: Expr::FieldAccess(receiver, assigned, _),
                 value,
             },
         ] = then_block.statements.as_slice()
@@ -87524,7 +87609,7 @@ fn anonymous_source_class_method_body(
         }
         let returned_field = anonymous_source_class_adapter_field_read(returned, object_fields)
             .or_else(|| match returned {
-                Expr::Var(name) if env.local_shape(name).is_none() => Some(crate::parser::to_snake_case(name)),
+                Expr::Var(name, _) if env.local_shape(name).is_none() => Some(crate::parser::to_snake_case(name)),
                 _ => None,
             });
         if returned_field.as_deref() != Some(field.as_str()) {
@@ -87558,7 +87643,7 @@ fn anonymous_source_class_method_body(
     {
         let [
             Stmt::Assign {
-                target: Expr::FieldAccess(then_receiver, then_assigned),
+                target: Expr::FieldAccess(then_receiver, then_assigned, _),
                 value: then_value,
             },
         ] = then_block.statements.as_slice()
@@ -87567,7 +87652,7 @@ fn anonymous_source_class_method_body(
         };
         let [
             Stmt::Assign {
-                target: Expr::FieldAccess(else_receiver, else_assigned),
+                target: Expr::FieldAccess(else_receiver, else_assigned, _),
                 value: else_value,
             },
         ] = else_block.statements.as_slice()
@@ -87582,7 +87667,7 @@ fn anonymous_source_class_method_body(
         let field = crate::parser::to_snake_case(then_assigned);
         let returned_field = anonymous_source_class_adapter_field_read(returned, object_fields)
             .or_else(|| match returned {
-                Expr::Var(name) if env.local_shape(name).is_none() => Some(crate::parser::to_snake_case(name)),
+                Expr::Var(name, _) if env.local_shape(name).is_none() => Some(crate::parser::to_snake_case(name)),
                 _ => None,
             });
         if field != crate::parser::to_snake_case(else_assigned)
@@ -87622,8 +87707,8 @@ fn anonymous_source_class_method_body(
             ..
         },
         Stmt::Assign {
-            target: Expr::FieldAccess(receiver, assigned),
-            value: Expr::Var(value_name),
+            target: Expr::FieldAccess(receiver, assigned, _),
+            value: Expr::Var(value_name, _),
         },
         Stmt::Return(Some(returned)),
     ] = body.statements.as_slice()
@@ -87636,7 +87721,7 @@ fn anonymous_source_class_method_body(
         }
         let returned_field = anonymous_source_class_adapter_field_read(returned, object_fields)
             .or_else(|| match returned {
-                Expr::Var(name) if env.local_shape(name).is_none() => Some(crate::parser::to_snake_case(name)),
+                Expr::Var(name, _) if env.local_shape(name).is_none() => Some(crate::parser::to_snake_case(name)),
                 _ => None,
             });
         if returned_field.as_deref() != Some(field.as_str()) {
@@ -87692,7 +87777,7 @@ fn anonymous_source_class_method_body(
             let mut first_env = env.clone();
             register_anonymous_source_class_local(&body.statements[0], &mut first_env)?;
             let second_initializer = match second_initializer {
-                Expr::Var(name) if anonymous_source_class_binding_access_name(name, &first_env) == first => first.clone(),
+                Expr::Var(name, _) if anonymous_source_class_binding_access_name(name, &first_env) == first => first.clone(),
                 _ => anonymous_source_class_adapter_operand(
                     second_initializer,
                     object_fields,
@@ -87706,8 +87791,8 @@ fn anonymous_source_class_method_body(
             register_anonymous_source_class_local(&body.statements[1], &mut second_env)?;
             let env = &second_env;
             let returned = match returned {
-                Expr::Var(name) if anonymous_source_class_binding_access_name(name, env) == second => second.clone(),
-                Expr::Binary { op, left, right } if matches!(left.as_ref(), Expr::Var(name) if anonymous_source_class_binding_access_name(name, env) == second) =>
+                Expr::Var(name, _) if anonymous_source_class_binding_access_name(name, env) == second => second.clone(),
+                Expr::Binary { op, left, right } if matches!(left.as_ref(), Expr::Var(name, _) if anonymous_source_class_binding_access_name(name, env) == second) =>
                 {
                     let rhs = anonymous_source_class_adapter_operand(
                         right,
@@ -87760,8 +87845,8 @@ fn anonymous_source_class_method_body(
             register_anonymous_source_class_local(&body.statements[0], &mut local_env)?;
             let env = &local_env;
             let returned = match returned {
-                Expr::Var(name) if anonymous_source_class_binding_access_name(name, env) == local => local.clone(),
-                Expr::Binary { op, left, right } if matches!(left.as_ref(), Expr::Var(name) if anonymous_source_class_binding_access_name(name, env) == local) =>
+                Expr::Var(name, _) if anonymous_source_class_binding_access_name(name, env) == local => local.clone(),
+                Expr::Binary { op, left, right } if matches!(left.as_ref(), Expr::Var(name, _) if anonymous_source_class_binding_access_name(name, env) == local) =>
                 {
                     let rhs = anonymous_source_class_adapter_operand(
                         right,
@@ -87805,8 +87890,8 @@ fn anonymous_source_class_method_body(
     register_anonymous_source_class_local(&body.statements[0], &mut local_env)?;
     let env = &local_env;
     let returned = match returned {
-        Expr::Var(name) if anonymous_source_class_binding_access_name(name, env) == local => local.clone(),
-        Expr::Binary { op, left, right } if matches!(left.as_ref(), Expr::Var(name) if anonymous_source_class_binding_access_name(name, env) == local) =>
+        Expr::Var(name, _) if anonymous_source_class_binding_access_name(name, env) == local => local.clone(),
+        Expr::Binary { op, left, right } if matches!(left.as_ref(), Expr::Var(name, _) if anonymous_source_class_binding_access_name(name, env) == local) =>
         {
             let rhs = anonymous_source_class_adapter_operand(
                 right,
@@ -87915,7 +88000,7 @@ fn anonymous_source_class_return_expr(
          runtime_fragments);
     }
     if let Expr::ArrayAccess(array, _) = expr
-        && let Expr::Var(name) = array.as_ref()
+        && let Expr::Var(name, _) = array.as_ref()
         && env.local_shape(name).is_some_and(|shape| {
             matches!(&shape.java_ty, JavaType::Array(element) if matches!(element.as_ref(), JavaType::Primitive(_)))
         })
@@ -87929,12 +88014,12 @@ fn anonymous_source_class_return_expr(
             ctx,
          runtime_fragments);
     }
-    if let Expr::Var(name) = expr
+    if let Expr::Var(name, _) = expr
         && env.local_shape(name).is_some()
     {
         return Some(runtime_fragments.render_expr(&lower_expr(expr, env, ctx)));
     }
-    if let Expr::Var(name) = expr
+    if let Expr::Var(name, _) = expr
         && captured_locals.iter().any(|(capture, _)| capture == name)
     {
         return Some(format!(
@@ -87942,16 +88027,16 @@ fn anonymous_source_class_return_expr(
             crate::parser::to_snake_case(name)
         ));
     }
-    if let Expr::FieldAccess(receiver, _) = expr
-        && let Expr::Var(capture) = receiver.as_ref()
+    if let Expr::FieldAccess(receiver, _, _) = expr
+        && let Expr::Var(capture, _) = receiver.as_ref()
         && env.local_shape(capture).is_none()
         && let Some((_, shape)) = captured_locals.iter().find(|(name, _)| name == capture)
     {
         let mut adapter_env = env.clone();
         adapter_env.insert_field_shape(capture.clone(), shape.clone());
         let mut rebound = expr.clone();
-        if let Expr::FieldAccess(receiver, _) = &mut rebound {
-            *receiver = Box::new(Expr::FieldAccess(Box::new(Expr::This), capture.clone()));
+        if let Expr::FieldAccess(receiver, _, _) = &mut rebound {
+            *receiver = Box::new(Expr::FieldAccess(Box::new(Expr::This), capture.clone(), Default::default()));
         }
         return Some(runtime_fragments.render_expr(&lower_expr(&rebound, &adapter_env, ctx)));
     }
@@ -87959,7 +88044,7 @@ fn anonymous_source_class_return_expr(
         receiver: Some(receiver),
         ..
     } = expr
-        && let Expr::Var(capture) = receiver.as_ref()
+        && let Expr::Var(capture, _) = receiver.as_ref()
         && env.local_shape(capture).is_none()
         && let Some((_, shape)) = captured_locals.iter().find(|(name, _)| name == capture)
     {
@@ -87971,11 +88056,11 @@ fn anonymous_source_class_return_expr(
             ..
         } = &mut rebound
         {
-            *receiver = Box::new(Expr::FieldAccess(Box::new(Expr::This), capture.clone()));
+            *receiver = Box::new(Expr::FieldAccess(Box::new(Expr::This), capture.clone(), Default::default()));
         }
         return Some(runtime_fragments.render_expr(&lower_expr(&rebound, &adapter_env, ctx)));
     }
-    if let Expr::Var(name) = expr
+    if let Expr::Var(name, _) = expr
         && env.local_shape(name).is_none()
         && object_fields.iter().any(|candidate| {
             crate::parser::to_snake_case(&candidate.name) == crate::parser::to_snake_case(name)
@@ -87993,7 +88078,7 @@ fn anonymous_source_class_return_expr(
 
         ));
     }
-    if let Expr::Var(name) = expr {
+    if let Expr::Var(name, _) = expr {
         // After lexical captures have been rebound above, a bare name is an
         // ordinary method parameter (or an already-approved local). It must
         // remain in the generated helper/override scope rather than forcing
@@ -88052,7 +88137,7 @@ fn anonymous_source_class_return_expr(
             UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec => None,
         };
     }
-    if matches!(expr, Expr::FieldAccess(_, _) | Expr::Call { .. }) {
+    if matches!(expr, Expr::FieldAccess(_, _, _) | Expr::Call { .. }) {
         return anonymous_source_class_adapter_operand(
             expr,
             object_fields,
@@ -88189,12 +88274,12 @@ fn anonymous_source_class_adapter_operand(
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
     runtime_fragments.transaction(|runtime_fragments| {
 
-    if let Expr::Var(name) = expr
+    if let Expr::Var(name, _) = expr
         && env.local_shape(name).is_some()
     {
         return Some(runtime_fragments.render_expr(&lower_expr(expr, env, ctx)));
     }
-    if let Expr::Var(name) = expr
+    if let Expr::Var(name, _) = expr
         && captured_locals.iter().any(|(capture, _)| capture == name)
     {
         return Some(format!(
@@ -88202,16 +88287,16 @@ fn anonymous_source_class_adapter_operand(
             crate::parser::to_snake_case(name)
         ));
     }
-    if let Expr::FieldAccess(receiver, _) = expr
-        && let Expr::Var(capture) = receiver.as_ref()
+    if let Expr::FieldAccess(receiver, _, _) = expr
+        && let Expr::Var(capture, _) = receiver.as_ref()
         && env.local_shape(capture).is_none()
         && let Some((_, shape)) = captured_locals.iter().find(|(name, _)| name == capture)
     {
         let mut adapter_env = env.clone();
         adapter_env.insert_field_shape(capture.clone(), shape.clone());
         let mut rebound = expr.clone();
-        if let Expr::FieldAccess(receiver, _) = &mut rebound {
-            *receiver = Box::new(Expr::FieldAccess(Box::new(Expr::This), capture.clone()));
+        if let Expr::FieldAccess(receiver, _, _) = &mut rebound {
+            *receiver = Box::new(Expr::FieldAccess(Box::new(Expr::This), capture.clone(), Default::default()));
         }
         return Some(runtime_fragments.render_expr(&lower_expr(&rebound, &adapter_env, ctx)));
     }
@@ -88219,7 +88304,7 @@ fn anonymous_source_class_adapter_operand(
         receiver: Some(receiver),
         ..
     } = expr
-        && let Expr::Var(capture) = receiver.as_ref()
+        && let Expr::Var(capture, _) = receiver.as_ref()
         && env.local_shape(capture).is_none()
         && let Some((_, shape)) = captured_locals.iter().find(|(name, _)| name == capture)
     {
@@ -88231,7 +88316,7 @@ fn anonymous_source_class_adapter_operand(
             ..
         } = &mut rebound
         {
-            *receiver = Box::new(Expr::FieldAccess(Box::new(Expr::This), capture.clone()));
+            *receiver = Box::new(Expr::FieldAccess(Box::new(Expr::This), capture.clone(), Default::default()));
         }
         return Some(runtime_fragments.render_expr(&lower_expr(&rebound, &adapter_env, ctx)));
     }
@@ -88349,11 +88434,11 @@ fn anonymous_source_class_adapter_operand(
             UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec => None,
         };
     }
-    if matches!(expr, Expr::Var(name) if object_fields.iter().any(|field| {
+    if matches!(expr, Expr::Var(name, _) if object_fields.iter().any(|field| {
         let source_name = name.strip_prefix("this.").unwrap_or(name);
         crate::parser::to_snake_case(&field.name) == crate::parser::to_snake_case(source_name)
     })) {
-        let Expr::Var(name) = expr else {
+        let Expr::Var(name, _) = expr else {
             unreachable!()
         };
         let field = crate::parser::to_snake_case(name.strip_prefix("this.").unwrap_or(name));
@@ -88390,7 +88475,7 @@ fn anonymous_source_class_reference_identity_expr(
         object_fields: &[&crate::java_ir::FieldDecl],
         captured_locals: &[(String, RustSlotShape)],
     ) -> Option<JavaType> {
-        if let Expr::Var(name) = expr {
+        if let Expr::Var(name, _) = expr {
             if let Some((_, shape)) = captured_locals
                 .iter()
                 .find(|(candidate, _)| candidate == name)
@@ -88399,8 +88484,8 @@ fn anonymous_source_class_reference_identity_expr(
             }
         }
         let field_name = match expr {
-            Expr::FieldAccess(receiver, name) if matches!(receiver.as_ref(), Expr::This) => name,
-            Expr::Var(name) => name,
+            Expr::FieldAccess(receiver, name, _) if matches!(receiver.as_ref(), Expr::This) => name,
+            Expr::Var(name, _) => name,
             _ => return None,
         };
         object_fields
@@ -88479,7 +88564,7 @@ fn anonymous_source_class_local_statement_body(
                 | Stmt::Break(Some(_))
                 | Stmt::Continue(Some(_)) => {}
                 Stmt::Assign {
-                    target: Expr::Var(name),
+                    target: Expr::Var(name, _),
                     ..
                 } => {
                     out.insert(crate::parser::to_snake_case(name));
@@ -88487,8 +88572,8 @@ fn anonymous_source_class_local_statement_body(
                 Stmt::Expr(Expr::Unary {
                     op: UnaryOp::PreInc | UnaryOp::PostInc | UnaryOp::PreDec | UnaryOp::PostDec,
                     expr,
-                }) if matches!(expr.as_ref(), Expr::Var(_)) => {
-                    let Expr::Var(name) = expr.as_ref() else {
+                }) if matches!(expr.as_ref(), Expr::Var(_, _)) => {
+                    let Expr::Var(name, _) = expr.as_ref() else {
                         unreachable!("guard above requires a local increment")
                     };
                     out.insert(crate::parser::to_snake_case(name));
@@ -88497,25 +88582,25 @@ fn anonymous_source_class_local_statement_body(
                     op: BinaryOp::Assign,
                     left,
                     ..
-                }) if matches!(left.as_ref(), Expr::Var(_)) => {
-                    let Expr::Var(name) = left.as_ref() else {
+                }) if matches!(left.as_ref(), Expr::Var(_, _)) => {
+                    let Expr::Var(name, _) = left.as_ref() else {
                         unreachable!("guard above requires a local assignment")
                     };
                     out.insert(crate::parser::to_snake_case(name));
                 }
                 Stmt::Expr(_) => {}
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, _),
+                    target: Expr::FieldAccess(receiver, _, _),
                     ..
-                } if matches!(receiver.as_ref(), Expr::Var(_)) => {}
+                } if matches!(receiver.as_ref(), Expr::Var(_, _)) => {}
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, _),
+                    target: Expr::FieldAccess(receiver, _, _),
                     ..
                 } if matches!(receiver.as_ref(), Expr::This) => {}
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, _),
+                    target: Expr::FieldAccess(receiver, _, _),
                     ..
-                } if matches!(receiver.as_ref(), Expr::FieldAccess(this, _)
+                } if matches!(receiver.as_ref(), Expr::FieldAccess(this, _, _)
                     if matches!(this.as_ref(), Expr::This)) => {}
                 Stmt::If {
                     then_block,
@@ -88555,8 +88640,8 @@ fn anonymous_source_class_local_statement_body(
                                 op: BinaryOp::Assign,
                                 left: expr,
                                 ..
-                            } if matches!(expr.as_ref(), Expr::Var(_)) => {
-                                let Expr::Var(name) = expr.as_ref() else {
+                            } if matches!(expr.as_ref(), Expr::Var(_, _)) => {
+                                let Expr::Var(name, _) = expr.as_ref() else {
                                     unreachable!("guard above requires a local update")
                                 };
                                 out.insert(crate::parser::to_snake_case(name));
@@ -88597,8 +88682,8 @@ fn anonymous_source_class_local_statement_body(
             Expr::Unary {
                 op: UnaryOp::PreInc | UnaryOp::PostInc,
                 expr,
-            } if matches!(expr.as_ref(), Expr::Var(_)) => {
-                let Expr::Var(name) = expr.as_ref() else {
+            } if matches!(expr.as_ref(), Expr::Var(_, _)) => {
+                let Expr::Var(name, _) = expr.as_ref() else {
                     unreachable!()
                 };
                 let name = anonymous_source_class_binding_access_name(name, env);
@@ -88607,8 +88692,8 @@ fn anonymous_source_class_local_statement_body(
             Expr::Unary {
                 op: UnaryOp::PreDec | UnaryOp::PostDec,
                 expr,
-            } if matches!(expr.as_ref(), Expr::Var(_)) => {
-                let Expr::Var(name) = expr.as_ref() else {
+            } if matches!(expr.as_ref(), Expr::Var(_, _)) => {
+                let Expr::Var(name, _) = expr.as_ref() else {
                     unreachable!()
                 };
                 let name = anonymous_source_class_binding_access_name(name, env);
@@ -88618,8 +88703,8 @@ fn anonymous_source_class_local_statement_body(
                 op: BinaryOp::Assign,
                 left,
                 right,
-            } if matches!(left.as_ref(), Expr::Var(_)) => {
-                let Expr::Var(name) = left.as_ref() else {
+            } if matches!(left.as_ref(), Expr::Var(_, _)) => {
+                let Expr::Var(name, _) = left.as_ref() else {
                     unreachable!()
                 };
                 let value = anonymous_source_class_adapter_operand(
@@ -88689,7 +88774,7 @@ fn anonymous_source_class_local_statement_body(
                             rendered
                         }
                     } else if matches!(ty, JavaType::Named { .. }) {
-                        if let Expr::Var(source) = initializer
+                        if let Expr::Var(source, _) = initializer
                             && local_env.local_shape(source).is_some_and(|shape| {
                                 shape.java_ty == *ty
                                     && matches!(shape.java_ty, JavaType::Named { .. })
@@ -88752,7 +88837,7 @@ fn anonymous_source_class_local_statement_body(
 
                 }
                 Stmt::Assign {
-                    target: Expr::Var(name),
+                    target: Expr::Var(name, _),
                     value,
                 } => {
                     let name = anonymous_source_class_binding_access_name(name, &local_env);
@@ -88760,7 +88845,7 @@ fn anonymous_source_class_local_statement_body(
                         .local_shape(&name)
                         .filter(|shape| matches!(shape.java_ty, JavaType::Named { .. }))
                     {
-                        if let Expr::Var(source) = value
+                        if let Expr::Var(source, _) = value
                             && local_env.local_shape(source).is_some_and(|actual| {
                                 actual.java_ty == shape.java_ty
                                     && matches!(actual.java_ty, JavaType::Named { .. })
@@ -88788,13 +88873,13 @@ fn anonymous_source_class_local_statement_body(
                     rendered.push_str(&format!("{name} = {value}; "));
                 }
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, _),
+                    target: Expr::FieldAccess(receiver, _, _),
                     ..
-                } if matches!(receiver.as_ref(), Expr::Var(name)
+                } if matches!(receiver.as_ref(), Expr::Var(name, _)
                     if local_env.local_shape(name).is_some_and(|shape|
                         matches!(shape.java_ty, JavaType::Named { .. }))) =>
                 {
-                    let Expr::Var(name) = receiver.as_ref() else {
+                    let Expr::Var(name, _) = receiver.as_ref() else {
                         unreachable!("guard requires a named local receiver")
                     };
                     let shape = local_env.local_shape(name)?;
@@ -88821,12 +88906,12 @@ fn anonymous_source_class_local_statement_body(
                     ));
                 }
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, member),
+                    target: Expr::FieldAccess(receiver, member, _),
                     value,
-                } if matches!(receiver.as_ref(), Expr::FieldAccess(this, field)
+                } if matches!(receiver.as_ref(), Expr::FieldAccess(this, field, _)
                     if matches!(this.as_ref(), Expr::This)) =>
                 {
-                    let Expr::FieldAccess(_, field) = receiver.as_ref() else {
+                    let Expr::FieldAccess(_, field, _) = receiver.as_ref() else {
                         unreachable!("match guard requires an anonymous-field receiver");
                     };
                     let field = crate::parser::to_snake_case(field);
@@ -88851,7 +88936,7 @@ fn anonymous_source_class_local_statement_body(
                     ));
                 }
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, field),
+                    target: Expr::FieldAccess(receiver, field, _),
                     value,
                 } if matches!(receiver.as_ref(), Expr::This) => {
                     let field = crate::parser::to_snake_case(field);
@@ -88911,7 +88996,7 @@ fn anonymous_source_class_local_statement_body(
                         left,
                         right,
                     } = expr
-                        && let Expr::Var(name) = left.as_ref()
+                        && let Expr::Var(name, _) = left.as_ref()
                     {
                         let value = anonymous_source_class_adapter_operand(
                             right,
@@ -88931,7 +89016,7 @@ fn anonymous_source_class_local_statement_body(
                         op: UnaryOp::PreInc | UnaryOp::PostInc | UnaryOp::PreDec | UnaryOp::PostDec,
                         expr: operand,
                     } = expr
-                        && matches!(operand.as_ref(), Expr::Var(_))
+                        && matches!(operand.as_ref(), Expr::Var(_, _))
                     {
                         rendered.push_str(&render_for_update(
                             expr,
@@ -88951,7 +89036,7 @@ fn anonymous_source_class_local_statement_body(
                         resolved,
                         ..
                     } = expr
-                        && let Expr::Var(receiver_name) = receiver.as_ref()
+                        && let Expr::Var(receiver_name, _) = receiver.as_ref()
                         && local_env.local_shape(receiver_name).is_some()
                         && args.iter().any(|arg| {
                             let mut names = HashSet::new();
@@ -88986,7 +89071,7 @@ fn anonymous_source_class_local_statement_body(
                                 temp.clone(),
                                 RustSlotShape::for_storage(java_ty),
                             );
-                            staged_args.push(Expr::Var(temp));
+                            staged_args.push(Expr::Var(temp, Default::default()));
                         }
                         let staged_call = Expr::Call { origin: Default::default(),
                             type_args: Vec::new(),
@@ -89320,7 +89405,7 @@ fn anonymous_source_class_local_statement_body(
                     var_name,
                     source_var_name,
                     binding,
-                    iterable: Expr::Var(iterable),
+                    iterable: Expr::Var(iterable, _),
                     body,
                     label,
                 } if matches!(var_type, JavaType::Primitive(_)) => {
@@ -89422,7 +89507,7 @@ fn anonymous_source_class_mutable_field_expr(
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
     runtime_fragments.transaction(|runtime_fragments| {
 
-    if let Expr::Var(name) = expr
+    if let Expr::Var(name, _) = expr
         && env.local_shape(name).is_some() {
         return Some(runtime_fragments.render_expr(&lower_expr(expr, env, ctx)));
     }
@@ -89435,7 +89520,7 @@ fn anonymous_source_class_mutable_field_expr(
 
         ));
     }
-    if let Expr::Var(name) = expr {
+    if let Expr::Var(name, _) = expr {
         let field = crate::parser::to_snake_case(name.strip_prefix("this.").unwrap_or(name));
         if object_fields
             .iter()
@@ -89497,7 +89582,7 @@ fn anonymous_source_class_mutated_field_names(
                     mutated.insert(crate::parser::to_snake_case(&write.field.name));
                 }
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, assigned),
+                    target: Expr::FieldAccess(receiver, assigned, _),
                     ..
                 } if matches!(receiver.as_ref(), Expr::This) => {
                     let name = crate::parser::to_snake_case(assigned);
@@ -89555,7 +89640,7 @@ fn anonymous_source_class_adapter_field_read(
     expr: &Expr,
     object_fields: &[&crate::java_ir::FieldDecl],
 ) -> Option<String> {
-    let Expr::FieldAccess(receiver, field) = expr else {
+    let Expr::FieldAccess(receiver, field, _) = expr else {
         return None;
     };
     matches!(receiver.as_ref(), Expr::This)
@@ -89627,7 +89712,7 @@ impl<'a> AnonymousAdapterFieldPlan<'a> {
                 crate::semantic_analysis::walk_expr(initializer, &mut |expr| {
                     needs_construction_receiver |= match expr {
                         Expr::This | Expr::Super => true,
-                        Expr::Var(name) => body.iter().any(|member| matches!(member,
+                        Expr::Var(name, _) => body.iter().any(|member| matches!(member,
                             Member::Field(candidate) if candidate.name == *name
                                 || captured_source_field_original_name(candidate) == Some(name.as_str()))),
                         Expr::Call { receiver: None, name, .. } => body.iter().any(|member|
@@ -89736,10 +89821,10 @@ fn anonymous_source_class_adapter_field_receiver_member_expr(
             receiver: Some(receiver),
             ..
         }
-        | Expr::FieldAccess(receiver, _) => receiver,
+        | Expr::FieldAccess(receiver, _, _) => receiver,
         _ => return None,
     };
-    let Expr::FieldAccess(this, field) = receiver.as_ref() else {
+    let Expr::FieldAccess(this, field, _) = receiver.as_ref() else {
         return None;
     };
     if !matches!(this.as_ref(), Expr::This) {
@@ -89765,8 +89850,8 @@ fn anonymous_source_class_adapter_field_receiver_member_expr(
             receiver: Some(receiver),
             ..
         }
-        | Expr::FieldAccess(receiver, _) => {
-            *receiver = Box::new(Expr::Var(synthetic.clone()));
+        | Expr::FieldAccess(receiver, _, _) => {
+            *receiver = Box::new(Expr::Var(synthetic.clone(), Default::default()));
         }
         _ => unreachable!("cloned receiver-bearing expression keeps its receiver"),
     }
@@ -90078,12 +90163,12 @@ fn render_anonymous_interface_for_update(
 
     let (target, unary) = match update {
         Expr::Unary { op: op @ (UnaryOp::PreInc | UnaryOp::PostInc | UnaryOp::PreDec | UnaryOp::PostDec), expr }
-            if matches!(expr.as_ref(), Expr::Var(_)) => (expr.as_ref(), Some(*op)),
+            if matches!(expr.as_ref(), Expr::Var(_, _)) => (expr.as_ref(), Some(*op)),
         Expr::Binary { op: BinaryOp::Assign, left, .. }
-            if matches!(left.as_ref(), Expr::Var(_)) => (left.as_ref(), None),
+            if matches!(left.as_ref(), Expr::Var(_, _)) => (left.as_ref(), None),
         _ => return None,
     };
-    let Expr::Var(name) = target else { return None; };
+    let Expr::Var(name, _) = target else { return None; };
     if ctx.self_is_anonymous_adapter && captured_plain_assignment_value_route(target, env, ctx) {
         // The bare declaration/alias and current lexical binding are checked
         // by the same source-location selector as ordinary assignment values.
@@ -90134,7 +90219,7 @@ fn lower_anonymous_interface_field_assignment_value(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> RustExpr {
-    let target = Expr::FieldAccess(Box::new(Expr::This), field.name.clone());
+    let target = Expr::FieldAccess(Box::new(Expr::This), field.name.clone(), Default::default());
     let slot = Slot::Assignment(RustSlotShape::for_storage(field.ty.clone()));
     lower_assignment_value_for_slot(&target, value, env, &slot, ctx, &ExprRefinements::default())
 }
@@ -90170,7 +90255,7 @@ fn lower_anonymous_interface_receiver_statement_block(
                 old_shape.ownership = OwnershipShape::CopyValue;
                 computation_env.insert_local_shape(old.clone(), old_shape);
                 let computation = lower_compound_computation_for_storage(
-                    write.operation, &Expr::Var(old.clone()), write.rhs,
+                    write.operation, &Expr::Var(old.clone(), Default::default()), write.rhs,
                     &stored, &computation_env, ctx, &ExprRefinements::default(),
                 );
                 let computation = render_anonymous_interface_cell_reads(
@@ -90186,7 +90271,7 @@ fn lower_anonymous_interface_receiver_statement_block(
             }
             Stmt::VarDecl {
                 ty: ty @ JavaType::Named { name, .. },
-                initializer: Some(Expr::FieldAccess(receiver, field)),
+                initializer: Some(Expr::FieldAccess(receiver, field, _)),
                 ..
             } if matches!(receiver.as_ref(), Expr::This)
                 && fields.iter().any(|candidate| {
@@ -90238,7 +90323,7 @@ fn lower_anonymous_interface_receiver_statement_block(
                 rendered.push_str(&runtime_fragments.render_statements(&lowered, indent));
             }
             Stmt::Expr(update @ Expr::Unary { expr, .. })
-                if matches!(expr.as_ref(), Expr::Var(_)) =>
+                if matches!(expr.as_ref(), Expr::Var(_, _)) =>
             {
                 let update = render_anonymous_interface_for_update(
                     update,
@@ -90250,11 +90335,11 @@ fn lower_anonymous_interface_receiver_statement_block(
                 rendered.push_str(&format!("{padding}{update}\n"));
             }
             Stmt::Expr(Expr::Unary { op, expr })
-                if matches!(expr.as_ref(), Expr::FieldAccess(receiver, field)
+                if matches!(expr.as_ref(), Expr::FieldAccess(receiver, field, _)
                     if matches!(receiver.as_ref(), Expr::This)
                         && crate::representation::stateful_anonymous_incrementable_cell_field(field, fields)) =>
             {
-                let Expr::FieldAccess(_, field) = expr.as_ref() else {
+                let Expr::FieldAccess(_, field, _) = expr.as_ref() else {
                     unreachable!()
                 };
                 let field = crate::parser::to_snake_case(field);
@@ -90268,7 +90353,7 @@ fn lower_anonymous_interface_receiver_statement_block(
                 ));
             }
             Stmt::Assign {
-                target: Expr::FieldAccess(receiver, field),
+                target: Expr::FieldAccess(receiver, field, _),
                 value,
             } if matches!(receiver.as_ref(), Expr::This) => {
                 let field_name = crate::parser::to_snake_case_unescaped(field);
@@ -90509,7 +90594,7 @@ fn lower_anonymous_interface_receiver_statement_block(
                 var_type,
                 var_name,
                 source_var_name,
-                iterable: Expr::Var(iterable),
+                iterable: Expr::Var(iterable, _),
                 body,
                 label,
                 binding,
@@ -90551,7 +90636,7 @@ fn lower_anonymous_interface_receiver_statement_block(
                     Some(&break_code),
                     &loop_actions,
                  runtime_fragments)?;
-                let iterable = runtime_fragments.render_expr(&lower_expr(&Expr::Var(iterable.clone()), env, ctx));
+                let iterable = runtime_fragments.render_expr(&lower_expr(&Expr::Var(iterable.clone(), Default::default()), env, ctx));
                 rendered.push_str(&format!(
                     "{padding}'{rust_loop_label}: for mut {rust_var_name} in {iterable}.iter().copied() {{\n{body_rendered}{padding}}}\n"
                 ));
@@ -90898,9 +90983,9 @@ fn lower_object_backed_anonymous_interface_expr(
                 );
             }
             crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
-                if let Expr::FieldAccess(receiver, field) = expr
+                if let Expr::FieldAccess(receiver, field, _) = expr
                     && field == "this"
-                    && let Expr::Var(owner) = receiver.as_ref()
+                    && let Expr::Var(owner, _) = receiver.as_ref()
                 {
                     requested_outers.insert(owner.clone());
                 }
@@ -90925,7 +91010,7 @@ fn lower_object_backed_anonymous_interface_expr(
     for (index, requested) in requested_outers.into_iter().enumerate() {
         let outer = qualified_enclosing_java_type_name(&requested, ctx)?;
         let field = format!("__java_outer_capture_{index}");
-        let source = Expr::FieldAccess(Box::new(Expr::Var(requested)), "this".into());
+        let source = Expr::FieldAccess(Box::new(Expr::Var(requested, Default::default())), "this".into(), Default::default());
         let value = if ctx
             .current_type
             .is_some_and(|owner| canonical_java_type_names_match(owner, &outer))
@@ -90970,7 +91055,7 @@ fn lower_object_backed_anonymous_interface_expr(
                 matches!(body.statements.as_slice(), [Stmt::Return(Some(expr))]
                     if !anonymous_return_expr_mentions_super(expr))
                     || matches!(body.statements.as_slice(), [
-                        Stmt::Assign { target: Expr::FieldAccess(receiver, assigned), .. },
+                        Stmt::Assign { target: Expr::FieldAccess(receiver, assigned, _), .. },
                         Stmt::Return(Some(returned)),
                     ] if matches!(receiver.as_ref(), Expr::This)
                         && fields.iter().any(|field| field.name == crate::parser::to_snake_case_unescaped(assigned)
@@ -91066,7 +91151,7 @@ fn lower_object_backed_anonymous_interface_expr(
         let mutable_counter_field = (match implementation_body.statements.as_slice() {
             [
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, assigned),
+                    target: Expr::FieldAccess(receiver, assigned, _),
                     ..
                 },
             ] if matches!(receiver.as_ref(), Expr::This)
@@ -91079,7 +91164,7 @@ fn lower_object_backed_anonymous_interface_expr(
             }
             [
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, assigned),
+                    target: Expr::FieldAccess(receiver, assigned, _),
                     ..
                 },
                 Stmt::Return(Some(returned)),
@@ -91099,7 +91184,7 @@ fn lower_object_backed_anonymous_interface_expr(
             [
                 prefix @ ..,
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, assigned),
+                    target: Expr::FieldAccess(receiver, assigned, _),
                     ..
                 },
                 Stmt::Return(Some(returned)),
@@ -91130,14 +91215,14 @@ fn lower_object_backed_anonymous_interface_expr(
                 && matches!(
                     then_block.statements.as_slice(),
                     [Stmt::Assign {
-                        target: Expr::FieldAccess(receiver, _),
+                        target: Expr::FieldAccess(receiver, _, _),
                         ..
                     }] if matches!(receiver.as_ref(), Expr::This)
                 ) =>
             {
                 let [
                     Stmt::Assign {
-                        target: Expr::FieldAccess(receiver, assigned),
+                        target: Expr::FieldAccess(receiver, assigned, _),
                         ..
                     },
                 ] = then_block.statements.as_slice()
@@ -91150,7 +91235,7 @@ fn lower_object_backed_anonymous_interface_expr(
                 let else_assigned = else_block.as_ref().map(|else_block| {
                     let [
                         Stmt::Assign {
-                            target: Expr::FieldAccess(receiver, assigned),
+                            target: Expr::FieldAccess(receiver, assigned, _),
                             ..
                         },
                     ] = else_block.statements.as_slice()
@@ -91685,7 +91770,7 @@ fn lower_object_backed_anonymous_interface_expr(
             .collect::<Vec<_>>();
         let mut body = if let [
             Stmt::Assign {
-                target: Expr::FieldAccess(receiver, assigned),
+                target: Expr::FieldAccess(receiver, assigned, _),
                 value,
             },
             Stmt::Return(Some(_)),
@@ -91809,7 +91894,7 @@ fn lower_object_backed_anonymous_interface_expr(
                 ))
             } else if matches!(field.ty, JavaType::Named { .. })
                 && let Some(initializer) = field.initializer.as_ref()
-                && let Expr::Var(source) = initializer
+                && let Expr::Var(source, _) = initializer
                 && env
                     .local_shape(source)
                     .is_some_and(|actual| actual == &field_plan.slot(field).shape)
@@ -92052,7 +92137,7 @@ fn anonymous_read_only_block_is_supported(block: &Block) -> bool {
                 Stmt::Expr(expr @ Expr::Call { .. })
                     if !anonymous_return_expr_mentions_super(expr) => {}
                 Stmt::Assign {
-                    target: Expr::Var(name),
+                    target: Expr::Var(name, _),
                     value,
                 } if locals.contains(name) && !anonymous_return_expr_mentions_super(value) => {}
                 Stmt::If {
@@ -92091,9 +92176,9 @@ fn anonymous_read_only_block_is_supported(block: &Block) -> bool {
                         || !update.iter().all(|expr| match expr {
                             Expr::Unary { op: UnaryOp::PreInc | UnaryOp::PostInc
                                 | UnaryOp::PreDec | UnaryOp::PostDec, expr }
-                                if matches!(expr.as_ref(), Expr::Var(name) if loop_locals.contains(name)) => true,
+                                if matches!(expr.as_ref(), Expr::Var(name, _) if loop_locals.contains(name)) => true,
                             Expr::Binary { op: BinaryOp::Assign, left, right }
-                                if matches!(left.as_ref(), Expr::Var(name) if loop_locals.contains(name))
+                                if matches!(left.as_ref(), Expr::Var(name, _) if loop_locals.contains(name))
                                     && !anonymous_return_expr_mentions_super(right) => true,
                             _ => false,
                         })
@@ -92136,11 +92221,11 @@ fn anonymous_direct_reference_member_write_is_supported(
     matches!(
         block.statements.as_slice(),
         [Stmt::Assign {
-            target: Expr::FieldAccess(receiver, _),
+            target: Expr::FieldAccess(receiver, _, _),
             ..
         }]
             if matches!(return_type, JavaType::Void)
-                && matches!(receiver.as_ref(), Expr::FieldAccess(owner, field)
+                && matches!(receiver.as_ref(), Expr::FieldAccess(owner, field, _)
                     if matches!(owner.as_ref(), Expr::This)
                         && fields.iter().any(|candidate| {
                             candidate.name == crate::parser::to_snake_case_unescaped(field)
@@ -92157,7 +92242,7 @@ fn anonymous_local_mutator_prefix_is_supported(prefix: &[Stmt]) -> bool {
             ..
         } => !anonymous_return_expr_mentions_super(initializer),
         Stmt::Assign {
-            target: Expr::Var(_),
+            target: Expr::Var(_, _),
             value,
         } => !anonymous_return_expr_mentions_super(value),
         Stmt::If {
@@ -92454,7 +92539,7 @@ fn lower_stateful_functional_anonymous_interface_expr(
     let mutable_counter = match implementation_body.statements.as_slice() {
         [
             Stmt::Assign {
-                target: Expr::FieldAccess(receiver, assigned),
+                target: Expr::FieldAccess(receiver, assigned, _),
                 value,
             },
             Stmt::Return(Some(returned_expr)),
@@ -92643,8 +92728,8 @@ fn lower_stateful_functional_anonymous_interface_expr(
 }
 
 fn anonymous_counter_return_reads_field(expr: &Expr, field: &str) -> bool {
-    matches!(expr, Expr::Var(name) if name == field)
-        || matches!(expr, Expr::FieldAccess(receiver, name)
+    matches!(expr, Expr::Var(name, _) if name == field)
+        || matches!(expr, Expr::FieldAccess(receiver, name, _)
             if matches!(receiver.as_ref(), Expr::This) && name == field)
 }
 
@@ -92666,11 +92751,11 @@ fn anonymous_mutable_field_return_type_matches(
 /// anonymous field after parameter shadowing has been ruled out above.
 fn bind_anonymous_counter_field_reads(expr: &Expr, field: &str) -> Option<Expr> {
     match expr {
-        Expr::Var(name) if name == field => {
-            Some(Expr::FieldAccess(Box::new(Expr::This), field.to_string()))
+        Expr::Var(name, _) if name == field => {
+            Some(Expr::FieldAccess(Box::new(Expr::This), field.to_string(), expr.value_origin().cloned().unwrap_or_default()))
         }
-        Expr::This | Expr::Var(_) | Expr::Literal(_) => Some(expr.clone()),
-        Expr::FieldAccess(receiver, name) => Some(Expr::FieldAccess(
+        Expr::This | Expr::Var(_, _) | Expr::Literal(_) => Some(expr.clone()),
+        Expr::FieldAccess(receiver, name, _) => Some(Expr::FieldAccess(
             Box::new(bind_anonymous_counter_field_reads(receiver, field)?),
             if matches!(receiver.as_ref(), Expr::This)
                 && crate::parser::to_snake_case_unescaped(name) == field
@@ -92678,7 +92763,7 @@ fn bind_anonymous_counter_field_reads(expr: &Expr, field: &str) -> Option<Expr> 
                 field.to_string()
             } else {
                 name.clone()
-            },
+            }, expr.value_origin().cloned().unwrap_or_default(),
         )),
         Expr::ArrayAccess(array, index) => Some(Expr::ArrayAccess(
             Box::new(bind_anonymous_counter_field_reads(array, field)?),
@@ -92944,9 +93029,9 @@ fn bind_anonymous_field_reads_in_scoped_block(
 fn anonymous_return_expr_mentions_super(expr: &Expr) -> bool {
     match expr {
         Expr::Super => true,
-        Expr::This | Expr::Literal(_) | Expr::Var(_) | Expr::ClassLiteral(_) | Expr::Raw(_)
+        Expr::This | Expr::Literal(_) | Expr::Var(_, _) | Expr::ClassLiteral(_) | Expr::Raw(_)
         | Expr::Unsupported { .. } | Expr::MethodReference { .. } => false,
-        Expr::FieldAccess(receiver, _) | Expr::Unary { expr: receiver, .. }
+        Expr::FieldAccess(receiver, _, _) | Expr::Unary { expr: receiver, .. }
         | Expr::Cast { expr: receiver, .. } | Expr::InstanceOf { expr: receiver, .. } => {
             anonymous_return_expr_mentions_super(receiver)
         }
@@ -93383,10 +93468,10 @@ fn lower_anonymous_comparator_compare_expr(
     if !matches!(name.as_str(), "compareTo" | "compare_to") {
         return None;
     }
-    let Expr::Var(receiver_name) = receiver.as_ref() else {
+    let Expr::Var(receiver_name, _) = receiver.as_ref() else {
         return None;
     };
-    let [Expr::Var(arg_name)] = args.as_slice() else {
+    let [Expr::Var(arg_name, _)] = args.as_slice() else {
         return None;
     };
     if !params.contains_java(receiver_name) || !params.contains_java(arg_name) {
@@ -93414,7 +93499,7 @@ fn lower_anonymous_comparator_integer_compare_expr(
     if !matches!(name.as_str(), "compare") {
         return None;
     }
-    let Expr::Var(owner) = receiver.as_ref() else {
+    let Expr::Var(owner, _) = receiver.as_ref() else {
         return None;
     };
     if !crate::stdlib::canonical_external_receiver_type_key(owner)
@@ -93424,7 +93509,7 @@ fn lower_anonymous_comparator_integer_compare_expr(
     {
         return None;
     }
-    let [Expr::Var(left_name), Expr::Var(right_name)] = args.as_slice() else {
+    let [Expr::Var(left_name, _), Expr::Var(right_name, _)] = args.as_slice() else {
         return None;
     };
     if left_name == right_name
@@ -93457,10 +93542,10 @@ fn lower_anonymous_comparator_subtraction_expr(
     else {
         return None;
     };
-    let Expr::Var(left_name) = expr_left.as_ref() else {
+    let Expr::Var(left_name, _) = expr_left.as_ref() else {
         return None;
     };
-    let Expr::Var(right_name) = expr_right.as_ref() else {
+    let Expr::Var(right_name, _) = expr_right.as_ref() else {
         return None;
     };
     if left_name == right_name
@@ -93546,7 +93631,7 @@ fn optional_local_var_already_matches_slot(
     slot: &Slot,
     ctx: LowerCtx,
 ) -> bool {
-    let Expr::Var(name) = expr else {
+    let Expr::Var(name, _) = expr else {
         return false;
     };
     let Some(target) = slot_target_shape(slot) else {
@@ -93930,13 +94015,13 @@ fn lower_generic_carrier_borrow(
         other if other == canonical.as_ref() => None,
         _ => return None,
     };
-    let simple_local = matches!(expr, Expr::Var(name) if env.local_type(name).is_some() && !name_is_field_like(name, env));
+    let simple_local = matches!(expr, Expr::Var(name, _) if env.local_type(name).is_some() && !name_is_field_like(name, env));
     // This plan describes the declared nullable carrier. A non-null flow
     // proof must not project that carrier to its payload before its borrow
     // adapter runs: Option::as_ref/as_mut belongs to the Option, not T.
     // Keep every other refinement, and keep the original local reusable.
     let mut carrier_refinements = refinements.clone();
-    if actual_optional && simple_local && let Expr::Var(name) = expr {
+    if actual_optional && simple_local && let Expr::Var(name, _) = expr {
         carrier_refinements.non_null_locals.remove(name);
     }
     let mut lowered = lower_expr_with_refinements(expr, env, ctx, &carrier_refinements);
@@ -94175,8 +94260,8 @@ fn anonymous_enclosing_call_with_explicit_receiver(
         unreachable!();
     };
     *receiver = Some(Box::new(Expr::FieldAccess(
-        Box::new(Expr::Var(owner)),
-        "this".into(),
+        Box::new(Expr::Var(owner, Default::default())),
+        "this".into(), Default::default(),
     )));
     Some(bound)
 }
@@ -94412,14 +94497,14 @@ fn lower_native_generic_composition_for_slot(
         .collect::<Vec<_>>();
     let invoke = |receiver: &str, args: Vec<Expr>| Expr::Call { origin: Default::default(),
         type_args: vec![],
-        receiver: Some(Box::new(Expr::Var(receiver.into()))),
+        receiver: Some(Box::new(Expr::Var(receiver.into(), Default::default()))),
         name: "apply".into(),
         args,
         resolved: None,
     };
     let arguments = params
         .iter()
-        .map(|param| Expr::Var(param.name.clone()))
+        .map(|param| Expr::Var(param.name.clone(), Default::default()))
         .collect::<Vec<_>>();
     let body = if operation == crate::stdlib::NativeFunctionalComposition::After {
         invoke(second_name, vec![invoke(first_name, arguments)])
@@ -95455,7 +95540,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
     if let Slot::Return(target) = &slot
         && target.ownership == OwnershipShape::Owned
-        && let Expr::Var(name) = expr
+        && let Expr::Var(name, _) = expr
         && binding_has_later_read(name, ctx)
     {
         // A return normally ends the binding's lifetime, but finally blocks
@@ -96039,7 +96124,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
     if matches!(slot, Slot::StringConcatSegment | Slot::DisplaySegment)
         && ctx.representations.source_map_entry_uses_value_carrier()
-        && let Expr::Var(name) = expr
+        && let Expr::Var(name, _) = expr
         && env.type_env().local_type(name).is_some_and(|ty| {
             matches!(ty, JavaType::Named { name, args } if args.len() == 2 && matches!(crate::stdlib::canonical_external_receiver_type_key(name).as_str(), "Entry" | "Map.Entry" | "java.util.Map.Entry"))
         })
@@ -96054,7 +96139,7 @@ fn lower_expr_for_slot_with_refinements_impl(
         );
     }
     if matches!(slot, Slot::StringConcatSegment | Slot::DisplaySegment)
-        && let Expr::Var(name) = expr
+        && let Expr::Var(name, _) = expr
         && env
             .type_env()
             .local_type(name)
@@ -96087,7 +96172,7 @@ fn lower_expr_for_slot_with_refinements_impl(
         return lower_expr(expr, env, ctx);
     }
     if ctx.representations.source_map_entry_uses_value_carrier()
-        && let Expr::Var(name) = expr
+        && let Expr::Var(name, _) = expr
         && let Some(target) = slot_target_shape(&slot)
         && let Some(actual_java_ty) = env.type_env().local_type(name)
         && matches!(
@@ -96242,7 +96327,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     if let Some(value) = lower_class_token_for_slot(expr, env, &slot, ctx, refinements) {
         return value;
     }
-    if let Expr::Var(name) = expr
+    if let Expr::Var(name, _) = expr
         && env.static_storage_field_access_name(name).is_some()
         && slot_expects_optional(&slot)
         && static_storage_field_shape(name, env, ctx)
@@ -97080,7 +97165,7 @@ fn lower_expr_for_slot_with_refinements_impl(
         .or_else(|| arrays_as_list_single_object_array_actual_shape(expr, env, ctx))
         .or_else(|| source_method_type_param_return_argument_shape(expr, env, ctx))
         .or_else(|| match expr {
-            Expr::Var(name) if env.static_storage_field_semantic_name(name).is_some() => {
+            Expr::Var(name, _) if env.static_storage_field_semantic_name(name).is_some() => {
                 static_storage_field_shape(name, env, ctx)
             }
             _ => None,
@@ -97140,13 +97225,13 @@ fn lower_expr_for_slot_with_refinements_impl(
     ) {
         return optional_erased;
     }
-    if let Expr::FieldAccess(receiver, field) = expr
+    if let Expr::FieldAccess(receiver, field, _) = expr
         && let Some(storage) =
             lower_static_storage_field_access_for_slot(receiver, field, env, &slot, ctx)
     {
         return storage;
     }
-    if let Expr::FieldAccess(receiver, field) = expr {
+    if let Expr::FieldAccess(receiver, field, _) = expr {
         if let Some(enum_field_actual) =
             source_java_enum_field_accessor_shape_for_receiver(receiver, field, env, ctx)
         {
@@ -97157,7 +97242,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     {
         actual = enum_field_actual;
     }
-    if let Expr::FieldAccess(receiver, field) = expr
+    if let Expr::FieldAccess(receiver, field, _) = expr
         && let Some(lowered) =
             lower_type_param_bound_field_access(receiver, field, env, ctx, refinements)
     {
@@ -97166,7 +97251,7 @@ fn lower_expr_for_slot_with_refinements_impl(
         // field on the generic parameter or add another receiver loan.
         return apply_expr_to_slot_via_plan(lowered, actual, &slot, ctx.facts);
     }
-    if let Expr::FieldAccess(receiver, field) = expr
+    if let Expr::FieldAccess(receiver, field, _) = expr
         && let Some(lowered) =
             lower_array_element_field_access_plain(receiver, field, env, ctx, refinements)
     {
@@ -97177,13 +97262,13 @@ fn lower_expr_for_slot_with_refinements_impl(
     {
         return optional_field;
     }
-    if let Expr::FieldAccess(receiver, field) = expr
+    if let Expr::FieldAccess(receiver, field, _) = expr
         && let Some(lowered) =
             lower_source_hierarchy_carrier_field_access(receiver, field, env, ctx, refinements)
     {
         return apply_expr_to_slot_via_plan(lowered, actual, &slot, ctx.facts);
     }
-    if let Expr::FieldAccess(receiver, field) = expr
+    if let Expr::FieldAccess(receiver, field, _) = expr
         && let Some(lowered) =
             lower_shared_storage_field_access_plain(receiver, field, env, ctx, refinements)
     {
@@ -97269,7 +97354,7 @@ fn lower_expr_for_slot_with_refinements_impl(
         }
     }
     let mut lowered_expr = if slot_expects_optional(&slot)
-        && matches!(expr, Expr::Var(name) if refinements.non_null_locals.contains(name))
+        && matches!(expr, Expr::Var(name, _) if refinements.non_null_locals.contains(name))
     {
         lower_expr_with_refinements(expr, env, ctx, &ExprRefinements::default())
     } else {
@@ -97325,7 +97410,7 @@ fn lower_expr_for_slot_with_refinements_impl(
         actual = produced;
     }
     if matches!(slot, Slot::StringConcatSegment | Slot::DisplaySegment)
-        && matches!(expr, Expr::Var(name) if refinements.non_null_locals.contains(name))
+        && matches!(expr, Expr::Var(name, _) if refinements.non_null_locals.contains(name))
     {
         return apply_java_display_plan(
             lowered_expr,
@@ -97334,7 +97419,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
     if ctx.representations.source_map_entry_uses_value_carrier()
         && slot_targets_erased_object(&slot)
-        && let Expr::Var(name) = expr
+        && let Expr::Var(name, _) = expr
         && env.type_env().local_type(name).is_some_and(|ty| {
             matches!(ty, JavaType::Named { name, args } if args.len() == 2 && matches!(crate::stdlib::canonical_external_receiver_type_key(name).as_str(), "Entry" | "Map.Entry" | "java.util.Map.Entry"))
         })
@@ -98810,7 +98895,7 @@ fn native_collection_copy_constructor_actual_shape(
             // The callable signature is the emitted ABI source of truth. Generic
             // inference can recover only the Java element spelling and thereby
             // lose an `Option` already present in a parameter's Rust carrier.
-            Expr::Var(name) => env.local_shape(name).cloned(),
+            Expr::Var(name, _) => env.local_shape(name).cloned(),
             _ => None,
         })
         .unwrap_or_else(|| infer_expr_shape_with_context(source, env, ctx.expr_shape_context()));
@@ -98876,7 +98961,7 @@ fn native_collection_copy_source_payload_shape(
         .or_else(|| source_method_param_shape(source, ctx))
         .or_else(|| source_constructor_param_shape(source, ctx))
         .or_else(|| match source {
-            Expr::Var(name) => optional_equals_local_shape(name, env).cloned(),
+            Expr::Var(name, _) => optional_equals_local_shape(name, env).cloned(),
             _ => None,
         })
         .or_else(|| planned_method_call_return_shape(source, env, ctx))
@@ -101987,18 +102072,18 @@ fn lower_optional_receiver_field_access_for_slot(
 ) -> Option<RustExpr> {
     let dotted_receiver;
     let (receiver, field) = match expr {
-        Expr::FieldAccess(receiver, field) => (receiver.as_ref(), field.as_str()),
-        Expr::Var(path) => {
+        Expr::FieldAccess(receiver, field, _) => (receiver.as_ref(), field.as_str()),
+        Expr::Var(path, _) => {
             let (receiver, field) = path.split_once('.')?;
             if receiver.is_empty() || field.is_empty() || field.contains('.') {
                 return None;
             }
-            dotted_receiver = Expr::Var(receiver.to_string());
+            dotted_receiver = Expr::Var(receiver.to_string(), Default::default());
             (&dotted_receiver, field)
         }
         _ => return None,
     };
-    let operation = Expr::FieldAccess(Box::new(receiver.clone()), field.into());
+    let operation = Expr::FieldAccess(Box::new(receiver.clone()), field.into(), Default::default());
     let diagnostic = source_parameter_null_diagnostic(&operation, env, ctx);
     let ctx = LowerCtx {
         null_diagnostic: diagnostic.as_ref(),
@@ -102007,7 +102092,7 @@ fn lower_optional_receiver_field_access_for_slot(
     if is_this_receiver_expr(receiver) {
         return None;
     }
-    if matches!(receiver, Expr::Var(name) if bare_name_looks_like_static_owner(name, env)) {
+    if matches!(receiver, Expr::Var(name, _) if bare_name_looks_like_static_owner(name, env)) {
         return None;
     }
     let inferred_receiver_shape = physical_call_value_shape(receiver, env, ctx);
@@ -102210,14 +102295,14 @@ fn lower_shared_storage_field_access_plain(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let operation = Expr::FieldAccess(Box::new(receiver.clone()), field.into());
+    let operation = Expr::FieldAccess(Box::new(receiver.clone()), field.into(), Default::default());
     let diagnostic = source_parameter_null_diagnostic(&operation, env, ctx);
     let ctx = LowerCtx {
         null_diagnostic: diagnostic.as_ref(),
         ..ctx
     };
     if is_this_receiver_expr(receiver)
-        || matches!(receiver, Expr::Var(name) if bare_name_looks_like_static_owner(name, env))
+        || matches!(receiver, Expr::Var(name, _) if bare_name_looks_like_static_owner(name, env))
     {
         return None;
     }
@@ -102281,14 +102366,14 @@ fn current_self_field_read_with_explicit_receiver(
     ctx: LowerCtx,
 ) -> Option<Expr> {
     ctx.current_self_handle?;
-    let Expr::Var(_) = expr else {
+    let Expr::Var(_, _) = expr else {
         return None;
     };
     let field = shared_self_field_read_name_with_ctx(expr, env, ctx)?;
     // Visible fields on a captured enclosing object are a different receiver.
     // Keep both that distinction and local/parameter shadowing authoritative.
     current_instance_field_rust_name_with_env(field, env, ctx)?;
-    Some(Expr::FieldAccess(Box::new(Expr::This), field.into()))
+    Some(Expr::FieldAccess(Box::new(Expr::This), field.into(), expr.value_origin().cloned().unwrap_or_default()))
 }
 
 fn lower_current_self_copy_field_read(
@@ -102416,14 +102501,14 @@ fn lower_optional_receiver_field_access_plain(
     {
         return Some(projected);
     }
-    let operation = Expr::FieldAccess(Box::new(receiver.clone()), field.into());
+    let operation = Expr::FieldAccess(Box::new(receiver.clone()), field.into(), Default::default());
     let diagnostic = source_parameter_null_diagnostic(&operation, env, ctx);
     let ctx = LowerCtx {
         null_diagnostic: diagnostic.as_ref(),
         ..ctx
     };
     if is_this_receiver_expr(receiver)
-        || matches!(receiver, Expr::Var(name) if bare_name_looks_like_static_owner(name, env))
+        || matches!(receiver, Expr::Var(name, _) if bare_name_looks_like_static_owner(name, env))
     {
         return None;
     }
@@ -102693,7 +102778,7 @@ fn target_is_recursive_optional_field(
     ctx: LowerCtx,
     assignment_slot: &Slot,
 ) -> bool {
-    let Expr::FieldAccess(receiver, field) = target else {
+    let Expr::FieldAccess(receiver, field, _) = target else {
         return false;
     };
     if is_this_receiver_expr(receiver) {
@@ -102844,7 +102929,7 @@ fn lower_interface_super_default_call(
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
     let (mut interface_name, needs_implemented_name_lookup) = match receiver {
-        Some(Expr::FieldAccess(owner, field)) if field == "super" => {
+        Some(Expr::FieldAccess(owner, field, _)) if field == "super" => {
             let owner = interface_super_owner_expr(owner.as_ref());
             (static_value_of_owner_name(owner)?, true)
         }
@@ -102933,7 +103018,7 @@ fn interface_super_name_matches_expr_spelling(implemented: &str, expr_spelling: 
 
 fn interface_super_owner_expr(owner: &Expr) -> &Expr {
     match owner {
-        Expr::FieldAccess(inner, field) if field == "super" => inner.as_ref(),
+        Expr::FieldAccess(inner, field, _) if field == "super" => inner.as_ref(),
         _ => owner,
     }
 }
@@ -102991,7 +103076,7 @@ fn lower_static_initialized_singleton_field_for_slot(
     slot: &Slot,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    let Expr::Var(field_name) = expr else {
+    let Expr::Var(field_name, _) = expr else {
         return None;
     };
     let target = slot_target_shape(slot)?;
@@ -105106,7 +105191,7 @@ fn lower_source_iterable_erasure_for_slot(
         ctx.facts,
     )?;
     let call = Expr::Call { origin: Default::default(),
-        receiver: Some(Box::new(Expr::Var(root.clone()))),
+        receiver: Some(Box::new(Expr::Var(root.clone(), Default::default()))),
         name: "iterator".into(),
         type_args: vec![],
         args: vec![],
@@ -105136,7 +105221,7 @@ fn lower_source_iterable_erasure_for_slot(
         facade.require_native_allocation_at(&target, *placement);
     }
     let value = lower_native_functional_object_for_slot(
-        &Expr::Var(root.clone()),
+        &Expr::Var(root.clone(), Default::default()),
         &source_env,
         &Slot::Assignment(facade),
         ctx,
@@ -105848,11 +105933,11 @@ fn lower_native_functional_object_for_slot(
     let lambda = Expr::Lambda { origin: Default::default(),
         body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
-            receiver: Some(Box::new(Expr::Var(receiver_name.to_string()))),
+            receiver: Some(Box::new(Expr::Var(receiver_name.to_string(), Default::default()))),
             name: sam.method().to_string(),
             args: params
                 .iter()
-                .map(|param| Expr::Var(param.name.clone()))
+                .map(|param| Expr::Var(param.name.clone(), Default::default()))
                 .collect(),
             resolved,
         })),
@@ -106086,10 +106171,10 @@ fn native_source_composition_overrides(
             ty: Some(value.java_ty.clone()),
         }];
         let body = LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
-            receiver: Some(Box::new(Expr::Var(captured.into()))),
+            receiver: Some(Box::new(Expr::Var(captured.into(), Default::default()))),
             name: name.into(),
             type_args: vec![],
-            args: vec![Expr::Var(argument.into())],
+            args: vec![Expr::Var(argument.into(), Default::default())],
             resolved: Some(resolved),
         }));
         let callback_ctx = LowerCtx {
@@ -106207,12 +106292,12 @@ fn source_list_projection_for_native_iterable(
             })
             .collect::<Vec<_>>();
         let call = Expr::Call { origin: Default::default(),
-            receiver: Some(Box::new(Expr::Var(captured.into()))),
+            receiver: Some(Box::new(Expr::Var(captured.into(), Default::default()))),
             name: method.into(),
             type_args: vec![],
             args: params
                 .iter()
-                .map(|param| Expr::Var(param.name.clone()))
+                .map(|param| Expr::Var(param.name.clone(), Default::default()))
                 .collect(),
             resolved: Some(resolved),
         };
@@ -106478,9 +106563,9 @@ fn lower_current_trivial_accessor_getter_for_slot(
         .as_ref()
         .is_none_or(|receiver| is_this_receiver_expr(receiver))
     {
-        Expr::Var(field_name)
+        Expr::Var(field_name, Default::default())
     } else {
-        Expr::FieldAccess(Box::new((*receiver.as_ref()?).clone()), field_name)
+        Expr::FieldAccess(Box::new((*receiver.as_ref()?).clone()), field_name, Default::default())
     };
     // This selected inline getter is a completed field value. Receiver checks
     // and slot conversion are already lowered; the original method's effect
@@ -106937,7 +107022,7 @@ fn lower_array_creation_with_retained_children(
     }
     let nested = Expr::ArrayCreation {
         element_type: (*element_type).clone(),
-        dimensions: names[1..].iter().cloned().map(Expr::Var).collect(),
+        dimensions: names[1..].iter().cloned().map(|name| Expr::Var(name, Default::default())).collect(),
         initializer: None,
     };
     let child_ctx = LowerCtx {
@@ -107071,8 +107156,8 @@ fn assignment_numeric_expr_is_known_constant(expr: &Expr, env: &ShapeEnv, ctx: L
         Expr::Unary { expr, .. } | Expr::Cast { expr, .. } => {
             assignment_numeric_expr_is_known_constant(expr, env, ctx)
         }
-        Expr::FieldAccess(receiver, field) => {
-            let Expr::Var(owner) = receiver.as_ref() else {
+        Expr::FieldAccess(receiver, field, _) => {
+            let Expr::Var(owner, _) = receiver.as_ref() else {
                 return false;
             };
             let owner = env.type_env().static_type_alias(owner).unwrap_or(owner);
@@ -107273,10 +107358,10 @@ fn lower_type_param_bound_field_assignment(
     refinements: &ExprRefinements,
     yields_value: bool,
 ) -> Option<RustExpr> {
-    let Expr::FieldAccess(receiver, field) = target else {
+    let Expr::FieldAccess(receiver, field, _) = target else {
         return None;
     };
-    let Expr::Var(name) = receiver.as_ref() else {
+    let Expr::Var(name, _) = receiver.as_ref() else {
         return None;
     };
     // A lexical reference has no evaluation effects and cannot be rebound by
@@ -107415,7 +107500,7 @@ fn lower_type_param_bound_field_access(
     {
         return None;
     }
-    let lowered = if matches!(receiver, Expr::Var(_)) {
+    let lowered = if matches!(receiver, Expr::Var(_, _)) {
         lower_expr(receiver, env, ctx)
     } else {
         lower_expr_with_refinements(receiver, env, ctx, refinements)
@@ -107549,7 +107634,7 @@ fn lower_source_hierarchy_carrier_field_assignment_call(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::FieldAccess(receiver, field) = target else {
+    let Expr::FieldAccess(receiver, field, _) = target else {
         return None;
     };
     let receiver_shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
@@ -108019,7 +108104,7 @@ fn lower_array_access_expr(
     ) {
         return read;
     }
-    if let Expr::Var(alias) = array
+    if let Expr::Var(alias, _) = array
         && let Some(owner) = env.array_row_projection_owner(alias)
     {
         let lowered_owner = lower_read_sequence_receiver(owner, env, ctx, refinements);
@@ -108172,8 +108257,8 @@ fn hold_current_self_array_owner_guard(
         return access;
     };
     let source_field = match array {
-        Expr::FieldAccess(receiver, field) if is_this_receiver_expr(receiver) => field.as_str(),
-        Expr::Var(name)
+        Expr::FieldAccess(receiver, field, _) if is_this_receiver_expr(receiver) => field.as_str(),
+        Expr::Var(name, _)
             if !env.is_static_field(name)
                 && !ctx.current_method_decl.is_some_and(|method| {
                     method
@@ -109098,7 +109183,7 @@ fn static_slice_const_array_expr_type(
     if let Some(java_ty) = static_final_const_array_field_type(expr, ctx) {
         return Some(java_ty.clone());
     }
-    let Expr::FieldAccess(receiver, field) = expr else {
+    let Expr::FieldAccess(receiver, field, _) = expr else {
         return None;
     };
     let plan = crate::member_access_plan::plan_member_access_with_facts(
@@ -109122,7 +109207,7 @@ fn two_dimensional_array_expr_uses_nested_slice(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> bool {
-    if let Expr::Var(name) = expr
+    if let Expr::Var(name, _) = expr
         && env.local_uses_nested_array2_slice(name)
     {
         return true;
@@ -109188,8 +109273,8 @@ fn static_final_const_array_field_name(expr: &Expr) -> Option<&str> {
         // Resolved static fields can retain their qualified Java spelling in a
         // `Var` node. The declaration lookup is scoped by `current_type`, so
         // compare the terminal field component rather than the whole path.
-        Expr::Var(name) => Some(name.rsplit('.').next().unwrap_or(name)),
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::Var(name, _) => Some(name.rsplit('.').next().unwrap_or(name)),
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             Some(field)
         }
         _ => None,
@@ -109266,13 +109351,13 @@ fn lower_static_final_const_array_for_slice_slot(
 
 fn static_final_const_array_expr_is_empty(expr: &Expr, ctx: LowerCtx) -> bool {
     let (owner_name, field_name) = match expr {
-        Expr::FieldAccess(receiver, field) => {
-            let Expr::Var(owner) = receiver.as_ref() else {
+        Expr::FieldAccess(receiver, field, _) => {
+            let Expr::Var(owner, _) = receiver.as_ref() else {
                 return false;
             };
             (Some(owner.as_str()), field.as_str())
         }
-        Expr::Var(name) => match name.rsplit_once('.') {
+        Expr::Var(name, _) => match name.rsplit_once('.') {
             Some((owner, field)) => (Some(owner), field),
             None => (ctx.current_type, name.as_str()),
         },
@@ -109486,7 +109571,7 @@ fn lower_native_collection_display(
             // Nested native values retain nominal type information. Arrays
             // keep their separate lowering instead of becoming deep lists.
             lower_string_value_of_arg_to_string(
-                &Expr::Var(name.clone()),
+                &Expr::Var(name.clone(), Default::default()),
                 &display_env,
                 display_ctx,
                 &ExprRefinements::default(),
@@ -109700,7 +109785,7 @@ fn borrow_existing_nullable_map_query_carrier(
     let actual = env
         .local_shape(name)
         .cloned()
-        .or_else(|| source_method_param_shape(&Expr::Var(name.clone()), ctx))?;
+        .or_else(|| source_method_param_shape(&Expr::Var(name.clone(), Default::default()), ctx))?;
     if actual.ownership != OwnershipShape::Owned || actual.optional_element_type().is_none() {
         return None;
     }
@@ -110421,7 +110506,7 @@ fn lower_reused_external_into_array_child(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Var(name) = child else {
+    let Expr::Var(name, _) = child else {
         return None;
     };
     if !binding_has_later_read(name, ctx)
@@ -111028,7 +111113,7 @@ fn lower_closeable_static_open_for_slot(
     if name != "open" || args.len() != 1 {
         return None;
     }
-    let Expr::Var(owner) = receiver.as_ref() else {
+    let Expr::Var(owner, _) = receiver.as_ref() else {
         return None;
     };
     if owner
@@ -111266,8 +111351,8 @@ fn cast_inner_can_flow_through_concrete_slot(
             Expr::Call { .. }
                 | Expr::New { .. }
                 | Expr::Ternary { .. }
-                | Expr::Var(_)
-                | Expr::FieldAccess(_, _)
+                | Expr::Var(_, _)
+                | Expr::FieldAccess(_, _, _)
         ),
         JavaType::Named { .. } => external_call_expr_result_shape(expr, env, ctx)
             .is_some_and(|shape| same_concrete_java_type(&shape.java_ty, cast_ty)),
@@ -111312,7 +111397,7 @@ fn cast_inner_is_current_self(expr: &Expr, cast_ty: &JavaType, ctx: LowerCtx) ->
 fn expr_is_current_self_reference(expr: &Expr) -> bool {
     match expr {
         Expr::This => true,
-        Expr::Var(name) => matches!(name.as_str(), "this" | "self"),
+        Expr::Var(name, _) => matches!(name.as_str(), "this" | "self"),
         _ => false,
     }
 }
@@ -111860,7 +111945,7 @@ fn lower_shared_native_field_handle_for_slot(
     let target_native_reference = effective.native_shared_reference_carrier(&target.java_ty);
     if target.ownership != OwnershipShape::Owned
         || !(target.native_allocation.shared() || target_native_reference)
-        || !(matches!(expr, Expr::FieldAccess(_, _))
+        || !(matches!(expr, Expr::FieldAccess(_, _, _))
             || shared_self_field_read_name_with_ctx(expr, env, ctx).is_some())
     {
         return None;
@@ -112236,9 +112321,9 @@ fn lower_current_source_reference_field_read_for_slot(
 ) -> Option<RustExpr> {
     let target=slot_target_shape(slot)?;
     if !shape_is_owned(target) {return None;}
-    let Expr::FieldAccess(receiver,field)=expr else{return None;};
+    let Expr::FieldAccess(receiver,field, _)=expr else{return None;};
     if is_this_receiver_expr(receiver)
-        || matches!(receiver.as_ref(),Expr::Var(name)if bare_name_looks_like_static_owner(name,env)) {return None;}
+        || matches!(receiver.as_ref(),Expr::Var(name, _)if bare_name_looks_like_static_owner(name,env)) {return None;}
     let receiver_shape=infer_expr_shape_with_context(receiver,env,ctx.expr_shape_context());
     if matches!(receiver_shape.dispatch,DispatchShape::ClosedEnum{..})
         || ctx.representations.java_type_uses_source_hierarchy_carrier(&receiver_shape.java_ty) {return None;}
@@ -112283,7 +112368,7 @@ fn lower_borrowed_receiver_field_owned_recovery_for_slot(
     if let Some(value)=lower_current_source_reference_field_read_for_slot(expr,env,slot,ctx,refinements) {
         return Some(value);
     }
-    let Expr::FieldAccess(receiver, field) = expr else {
+    let Expr::FieldAccess(receiver, field, _) = expr else {
         return None;
     };
     if is_this_receiver_expr(receiver) {
@@ -112631,10 +112716,10 @@ fn borrowed_self_receiver_can_read_fields(ctx: LowerCtx) -> bool {
 
 fn shared_self_field_read_name<'a>(expr: &'a Expr, env: &ShapeEnv) -> Option<&'a str> {
     match expr {
-        Expr::FieldAccess(receiver, field) if is_this_receiver_expr(receiver) => {
+        Expr::FieldAccess(receiver, field, _) if is_this_receiver_expr(receiver) => {
             Some(field.as_str())
         }
-        Expr::Var(name)
+        Expr::Var(name, _)
             if env.local_shape(name).is_none()
                 && env.field_shape(name).is_some()
                 && !env.is_static_field(name) =>
@@ -112651,7 +112736,7 @@ fn shared_self_field_read_name_with_ctx<'a>(
     ctx: LowerCtx,
 ) -> Option<&'a str> {
     shared_self_field_read_name(expr, env).or_else(|| {
-        let Expr::Var(name) = expr else {
+        let Expr::Var(name, _) = expr else {
             return None;
         };
         if env.local_shape(name).is_some()
@@ -113332,8 +113417,8 @@ fn source_method_call_candidate_callees(
     // never reinterpret an unbound raw Var or TYPE-only field chain as a value.
     fn genuine_value_syntax(receiver:&Expr,env:&ShapeEnv,ctx:LowerCtx)->bool {
         match receiver {
-            Expr::Var(_) => source_receiver_declared_java_type(receiver,env,ctx).is_some(),
-            Expr::FieldAccess(prefix,field) => field=="this"
+            Expr::Var(_, _) => source_receiver_declared_java_type(receiver,env,ctx).is_some(),
+            Expr::FieldAccess(prefix,field, _) => field=="this"
                 || source_receiver_declared_java_type(receiver,env,ctx).is_some()
                 || genuine_value_syntax(prefix,env,ctx)
                 || selected_lexical_type_owner(prefix,env,ctx).filter(|owner|
@@ -113392,13 +113477,13 @@ fn source_method_call_candidate_callees(
             }
         }
     }
-    if let Some(Expr::FieldAccess(prefix,field)) = receiver
+    if let Some(Expr::FieldAccess(prefix,field, _)) = receiver
         && let Some(owner) = selected_lexical_type_owner(prefix,env,ctx)
         && ctx.source_symbols.has_source_type(&owner)
     {
         // A static VALUE field is a declaration path only after selecting
         // its TYPE prefix; no unowned raw prefix gets global leaf recovery.
-        let selected=Expr::FieldAccess(Box::new(Expr::Var(owner)),field.clone());
+        let selected=Expr::FieldAccess(Box::new(Expr::Var(owner, Default::default())),field.clone(), Default::default());
         for (type_name,method_name) in source_static_field_receiver_method_candidates(&selected,name,arg_count,ctx) {
             push(type_name,method_name);
         }
@@ -113412,7 +113497,7 @@ fn source_static_field_receiver_method_candidates(
     arg_count: usize,
     ctx: LowerCtx,
 ) -> Vec<(String, String)> {
-    let Expr::FieldAccess(owner_expr, field_name) = receiver else {
+    let Expr::FieldAccess(owner_expr, field_name, _) = receiver else {
         return Vec::new();
     };
     let Some(owner_name) = static_value_of_owner_name(owner_expr) else {
@@ -113910,11 +113995,11 @@ fn lowered_source_receiver_path_type_name(segments: &[String], ctx: LowerCtx) ->
 
 fn receiver_shape_java_type<'a>(receiver: &Expr, env: &'a ShapeEnv) -> Option<&'a JavaType> {
     match receiver {
-        Expr::Var(name) => env
+        Expr::Var(name, _) => env
             .local_shape(name)
             .or_else(|| env.field_shape(name))
             .map(|shape| &shape.java_ty),
-        Expr::FieldAccess(_, field) => env.field_shape(field).map(|shape| &shape.java_ty),
+        Expr::FieldAccess(_, field, _) => env.field_shape(field).map(|shape| &shape.java_ty),
         _ => None,
     }
 }
@@ -114010,7 +114095,7 @@ fn lower_reused_optional_unwrap_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Var(name) = expr else {
+    let Expr::Var(name, _) = expr else {
         return None;
     };
     let target = slot_target_shape(slot)?;
@@ -114158,7 +114243,7 @@ fn lower_reused_optional_display_for_slot(
     actual: &RustSlotShape,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    let Expr::Var(name) = expr else {
+    let Expr::Var(name, _) = expr else {
         return None;
     };
     if !matches!(slot, Slot::StringConcatSegment | Slot::DisplaySegment) {
@@ -114215,7 +114300,7 @@ fn lower_reused_optional_wrap_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Var(name) = expr else {
+    let Expr::Var(name, _) = expr else {
         return None;
     };
     let target = slot_target_shape(slot)?;
@@ -114425,7 +114510,7 @@ fn lower_map_entry_accessor_expr_for_slot(
 
     // The three ways an entry receiver can be reached. Everything after this is
     // shared, so a new one only has to say how to get the entry expression.
-    if let Expr::Var(local_name) = receiver
+    if let Expr::Var(local_name, _) = receiver
         && let Some((key_ty, value_ty)) = refinements
             .map_entry_locals
             .get(local_name)
@@ -114907,7 +114992,7 @@ fn lower_mutable_map_entry_local_set_value_call(
     if !matches!(name, "setValue" | "set_value") || args.len() != 1 {
         return None;
     }
-    let Expr::Var(local_name) = receiver? else {
+    let Expr::Var(local_name, _) = receiver? else {
         return None;
     };
     if env.is_live_native_map_entry_local(local_name) {
@@ -115016,7 +115101,7 @@ fn live_native_map_backing_name<'a>(
     if !ctx.representations.source_map_entry_uses_value_carrier() {
         return None;
     }
-    let Expr::Var(map_name) = map_entry_next_backing_receiver(Some(expr))? else {
+    let Expr::Var(map_name, _) = map_entry_next_backing_receiver(Some(expr))? else {
         return None;
     };
     if env.binding_id(map_name).map(|id| id.kind()) != Some(BindingKind::Local)
@@ -115050,7 +115135,7 @@ fn lower_shared_native_map_entry_next_expr(
     let tree_map = matches!(&map_ty, JavaType::Named { name, .. } | JavaType::Unknown(name)
         if matches!(name.as_str(), "SortedMap" | "java.util.SortedMap" | "NavigableMap" | "java.util.NavigableMap" | "TreeMap" | "java.util.TreeMap"));
     let generic_storage_name = match map_receiver {
-        Expr::Var(map_name) => (env.binding_id(map_name).map(|id| id.kind())
+        Expr::Var(map_name, _) => (env.binding_id(map_name).map(|id| id.kind())
             == Some(BindingKind::Param))
         .then(|| {
             ctx.current_method_decl.and_then(|method| {
@@ -115364,8 +115449,8 @@ fn declared_receiver_java_type_for_method_lookup(
 
 fn inferred_receiver_type_is_unresolved_placeholder(receiver: &Expr, ty: &JavaType) -> bool {
     match (receiver, ty) {
-        (Expr::Var(name), JavaType::Unknown(unknown)) => unknown == name,
-        (Expr::FieldAccess(_, field), JavaType::Unknown(unknown)) => unknown == field,
+        (Expr::Var(name, _), JavaType::Unknown(unknown)) => unknown == name,
+        (Expr::FieldAccess(_, field, _), JavaType::Unknown(unknown)) => unknown == field,
         _ => false,
     }
 }
@@ -115795,7 +115880,7 @@ fn receiverless_fallback_candidate_declares_java_method(
 }
 
 fn fallback_receiver_is_static_owner_expr(receiver: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return false;
     };
     if env.field_type(receiver_name).is_some() {
@@ -116081,7 +116166,7 @@ fn explicit_static_receiver_matches_resolved_owner(
     {
         return true;
     }
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return false;
     };
     env.type_env()
@@ -117257,7 +117342,7 @@ fn super_copyback_safe_stmt(
             ) && super_copyback_safe_expr(value, fields, params, safe_locals)
             {
                 true
-            } else if let Expr::Var(name) = target
+            } else if let Expr::Var(name, _) = target
                 && declared_locals.contains(name)
                 && super_copyback_safe_expr(value, fields, params, safe_locals)
             {
@@ -117283,7 +117368,7 @@ fn super_copyback_safe_stmt(
                 safe_locals,
             ) {
                 true
-            } else if let Expr::Var(name) = expr.as_ref() {
+            } else if let Expr::Var(name, _) = expr.as_ref() {
                 params.contains(name) || safe_locals.contains(name)
             } else {
                 false
@@ -117469,7 +117554,7 @@ fn super_copyback_safe_array_element_target(
     let Expr::ArrayAccess(array, index) = expr else {
         return false;
     };
-    matches!(array.as_ref(), Expr::Var(name) if params.contains(name) || (declared_locals.contains(name) && safe_locals.contains(name)))
+    matches!(array.as_ref(), Expr::Var(name, _) if params.contains(name) || (declared_locals.contains(name) && safe_locals.contains(name)))
         && super_copyback_safe_expr(index, fields, params, safe_locals)
 }
 
@@ -117495,7 +117580,7 @@ fn super_copyback_safe_loop_update_expr(
                     declared_locals,
                     locals,
                 )
-                || matches!(expr.as_ref(), Expr::Var(name) if params.contains(name) || locals.contains(name))
+                || matches!(expr.as_ref(), Expr::Var(name, _) if params.contains(name) || locals.contains(name))
         }
         Expr::Binary {
             op: BinaryOp::Assign,
@@ -117510,7 +117595,7 @@ fn super_copyback_safe_loop_update_expr(
                     declared_locals,
                     locals,
                 )
-                || matches!(left.as_ref(), Expr::Var(name) if params.contains(name) || locals.contains(name)))
+                || matches!(left.as_ref(), Expr::Var(name, _) if params.contains(name) || locals.contains(name)))
                 && super_copyback_safe_expr(right, fields, params, locals)
         }
         _ => false,
@@ -117557,8 +117642,8 @@ fn super_copyback_safe_expr(
 ) -> bool {
     match expr {
         Expr::Literal(_) => true,
-        Expr::Var(name) => fields.contains(name) || params.contains(name) || locals.contains(name),
-        Expr::FieldAccess(receiver, field) => {
+        Expr::Var(name, _) => fields.contains(name) || params.contains(name) || locals.contains(name),
+        Expr::FieldAccess(receiver, field, _) => {
             (matches!(receiver.as_ref(), Expr::This | Expr::Super) && fields.contains(field))
                 || (field == "length" && super_copyback_safe_expr(receiver, fields, params, locals))
         }
@@ -117635,7 +117720,7 @@ fn super_copyback_safe_static_call(
     {
         return true;
     }
-    let Some(Expr::Var(owner)) = receiver else {
+    let Some(Expr::Var(owner, _)) = receiver else {
         return false;
     };
     !fields.contains(owner)
@@ -117664,8 +117749,8 @@ fn super_copyback_safe_static_owner_and_name(owner: &str, name: &str) -> bool {
 
 fn super_copyback_field_name<'a>(expr: &'a Expr, fields: &HashSet<String>) -> Option<&'a str> {
     match expr {
-        Expr::Var(name) if fields.contains(name) => Some(name),
-        Expr::FieldAccess(receiver, field)
+        Expr::Var(name, _) if fields.contains(name) => Some(name),
+        Expr::FieldAccess(receiver, field, _)
             if matches!(receiver.as_ref(), Expr::This | Expr::Super) && fields.contains(field) =>
         {
             Some(field)
@@ -118741,7 +118826,7 @@ fn fallback_receiver_type_name_candidates(
                 push_unique_source_context_owner_key(&mut candidates, rust_nested_receiver);
             }
         }
-        if let Expr::Var(receiver_name) = receiver
+        if let Expr::Var(receiver_name, _) = receiver
             && env.local_type(receiver_name).is_none()
             && env.field_type(receiver_name).is_none()
         {
@@ -119117,7 +119202,7 @@ fn current_planned_local_shape_for_expr(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
-    let Expr::Var(name) = expr else {
+    let Expr::Var(name, _) = expr else {
         return None;
     };
     if let Some(binding) = env.binding_id(name) {
@@ -120724,7 +120809,7 @@ fn lower_map_key_arg_borrow_projection(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> RustExpr {
-    let local_name = if let Expr::Var(name) = arg {
+    let local_name = if let Expr::Var(name, _) = arg {
         Some(name.as_str())
     } else {
         None
@@ -120795,7 +120880,7 @@ fn map_key_set_backing_receiver<'a>(
     receiver: Option<&'a Expr>,
     env: &'a ShapeEnv,
 ) -> Option<&'a Expr> {
-    if let Some(Expr::Var(local_name)) = receiver
+    if let Some(Expr::Var(local_name, _)) = receiver
         && let Some(map_receiver) = env.map_key_set_view_receiver(local_name)
     {
         return Some(map_receiver);
@@ -121278,7 +121363,7 @@ fn mutable_map_view_backing_borrow(
     }
     let already_mutable_borrow = matches!(
         map_receiver,
-        Expr::Var(name)
+        Expr::Var(name, _)
             if env
                 .local_shape(name)
                 .is_some_and(|shape| shape.ownership == OwnershipShape::MutableBorrow)
@@ -121303,7 +121388,7 @@ fn map_view_backing_borrow(map_receiver: &Expr, lowered_map: RustExpr, env: &Sha
     }
     let already_borrowed = matches!(
         map_receiver,
-        Expr::Var(name)
+        Expr::Var(name, _)
             if env.local_shape(name).is_some_and(|shape| matches!(
                 shape.ownership,
                 OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
@@ -121390,7 +121475,7 @@ fn map_entry_value_initializer_receiver(
     if iterator_name != "iterator" || !iterator_args.is_empty() {
         return None;
     }
-    let Expr::Var(local_name) = entry_set_expr.as_ref() else {
+    let Expr::Var(local_name, _) = entry_set_expr.as_ref() else {
         return None;
     };
     env.map_entry_set_view_receiver(local_name).cloned()
@@ -122024,7 +122109,7 @@ fn lower_map_entry_set_contains_local_from_backing_map(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Var(local_name) = entry_arg else {
+    let Expr::Var(local_name, _) = entry_arg else {
         return None;
     };
     let entry_map_receiver = env.map_entry_value_receiver(local_name)?;
@@ -122248,7 +122333,7 @@ fn lower_map_entry_set_remove_local_from_backing_map(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Var(local_name) = entry_arg else {
+    let Expr::Var(local_name, _) = entry_arg else {
         return None;
     };
     let entry_map_receiver = env.map_entry_value_receiver(local_name)?;
@@ -122326,7 +122411,7 @@ fn lower_shared_native_map_entry_membership(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Var(map_name) = map_receiver else {
+    let Expr::Var(map_name, _) = map_receiver else {
         return None;
     };
     if !env.is_shared_native_map_local(map_name) {
@@ -122890,7 +122975,7 @@ fn map_entry_key_value_args(expr: &Expr, env: &ShapeEnv) -> Option<(Expr, Expr)>
     if let Some((key, value)) = simple_map_entry_constructor_args(expr) {
         return Some((key.clone(), value.clone()));
     }
-    let Expr::Var(name) = expr else {
+    let Expr::Var(name, _) = expr else {
         return None;
     };
     env.simple_map_entry_value(name)
@@ -122916,8 +123001,8 @@ fn map_entry_key_value_projection_args(
 
 fn expr_is_stable_place_projection(expr: &Expr) -> bool {
     match expr {
-        Expr::Var(_) | Expr::This | Expr::Super => true,
-        Expr::FieldAccess(receiver, _) => expr_is_stable_place_projection(receiver),
+        Expr::Var(_, _) | Expr::This | Expr::Super => true,
+        Expr::FieldAccess(receiver, _, _) => expr_is_stable_place_projection(receiver),
         Expr::ArrayAccess(array, index) => {
             expr_is_stable_place_projection(array) && expr_is_stable_place_projection(index)
         }
@@ -122955,7 +123040,7 @@ fn map_entry_set_backing_receiver<'a>(
     receiver: Option<&'a Expr>,
     env: &'a ShapeEnv,
 ) -> Option<&'a Expr> {
-    if let Some(Expr::Var(local_name)) = receiver
+    if let Some(Expr::Var(local_name, _)) = receiver
         && let Some(map_receiver) = env.map_entry_set_view_receiver(local_name)
     {
         return Some(map_receiver);
@@ -122991,7 +123076,7 @@ fn map_values_backing_receiver<'a>(
     receiver: Option<&'a Expr>,
     env: &'a ShapeEnv,
 ) -> Option<&'a Expr> {
-    if let Some(Expr::Var(local_name)) = receiver
+    if let Some(Expr::Var(local_name, _)) = receiver
         && let Some(map_receiver) = env.map_values_view_receiver(local_name)
     {
         return Some(map_receiver);
@@ -123841,7 +123926,7 @@ fn selected_identity_set_map_values_copy_source<'a>(
     }
     let capture = if parent.native_allocation.shared() {
         IdentitySetMapCopyCapture::RetainedHeader
-    } else if matches!(receiver.as_ref(), Expr::Var(name) if env.type_env().local_type(name).is_some()) {
+    } else if matches!(receiver.as_ref(), Expr::Var(name, _) if env.type_env().local_type(name).is_some()) {
         IdentitySetMapCopyCapture::LocalBorrow
     } else if matches!(receiver.as_ref(), Expr::Call { .. }) {
         IdentitySetMapCopyCapture::Temporary
@@ -125064,7 +125149,7 @@ fn native_add_all_runtime_route(
             || static_storage_field_decl_for_expr(source, env, ctx).is_some()
         { return None; }
         let supported_value = match source {
-            Expr::Var(name) => env.local_shape(name).is_some() && !env.is_instance_field(name),
+            Expr::Var(name, _) => env.local_shape(name).is_some() && !env.is_instance_field(name),
             Expr::Call { .. } => true,
             Expr::New { .. } => crate::call_plan::new_expression_is_plain(source),
             _ => false,
@@ -126020,7 +126105,7 @@ fn lower_native_collection_call_expr_for_slot(
     }
     let lowered_receiver = target.receiver_expr().map(|receiver| {
         let lowered = if method.mutates_receiver()
-            && let Expr::FieldAccess(owner, field) = receiver
+            && let Expr::FieldAccess(owner, field, _) = receiver
             && let Some(field) =
                 lower_source_hierarchy_carrier_field_mut_access(owner, field, env, ctx, refinements)
         {
@@ -126232,7 +126317,7 @@ fn collection_view_fact_for_receiver<'a, T>(
     env: &'a ShapeEnv,
     lookup: impl Fn(&'a ShapeEnv, &str) -> Option<T>,
 ) -> Option<T> {
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return None;
     };
     lookup(env, receiver_name).or_else(|| {
@@ -126796,7 +126881,7 @@ fn lower_native_string_substring_call(
         || crate::effective_facts::EffectiveFacts::new(ctx.facts)
             .parsed_source_controls_native_carrier(&payload)
     { return None; }
-    let stable_local = matches!(receiver.as_ref(), Expr::Var(name)
+    let stable_local = matches!(receiver.as_ref(), Expr::Var(name, _)
         if env.local_shape(name).is_some() && !name_is_field_like(name, env));
     let loan = stable_local && shape.ownership == OwnershipShape::SharedBorrow
         && shape.borrow_target == crate::slot_shape::BorrowTarget::Payload;
@@ -127275,7 +127360,7 @@ fn lower_native_object_append(
             .unwrap_or_else(|| shape.java_ty.clone());
         let generic_local = concrete_java_type_name(&element)
             .is_some_and(|name| env.type_env().is_type_parameter_name(name))
-            && matches!(expr, Expr::Var(name) if !env.is_instance_field(name));
+            && matches!(expr, Expr::Var(name, _) if !env.is_instance_field(name));
         let value = if is_owned_cursor {
             value
         } else if generic_local
@@ -127321,7 +127406,7 @@ fn lower_native_object_append(
     });
     let text = if is_char_array {
         lower_char_array_text_value(
-            &Expr::Var(argument),
+            &Expr::Var(argument, Default::default()),
             &argument_shape,
             &staged_env,
             ctx,
@@ -127344,14 +127429,14 @@ fn lower_native_object_append(
         }
     } else if ctx.facts.java_string_identity_representation {
         lower_lossless_append_text_value(
-            &Expr::Var(argument),
+            &Expr::Var(argument, Default::default()),
             &staged_env,
             ctx,
             &ExprRefinements::default(),
         )
     } else {
         lower_string_value_of_arg_to_string(
-            &Expr::Var(argument),
+            &Expr::Var(argument, Default::default()),
             &staged_env,
             ctx,
             &ExprRefinements::default(),
@@ -127820,7 +127905,7 @@ fn lower_java_object_to_string_call_expr_for_slot(
                 ..
             } if args.is_empty()
                 && matches!(name.as_str(), "getValue" | "get_value")
-                && matches!(entry.as_ref(), Expr::Var(entry_name)
+                && matches!(entry.as_ref(), Expr::Var(entry_name, _)
                     if env.local_shape(entry_name).is_some_and(|shape| matches!(
                         shape.ownership,
                         OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
@@ -128297,9 +128382,9 @@ fn source_receiver_declared_java_type(
             args: Vec::new(),
         });
     }
-    if let Expr::FieldAccess(type_name, field) = receiver
+    if let Expr::FieldAccess(type_name, field, _) = receiver
         && field == "this"
-        && let Expr::Var(requested_outer) = type_name.as_ref()
+        && let Expr::Var(requested_outer, _) = type_name.as_ref()
     {
         if ctx.self_is_anonymous_adapter
             && let Some((owner, _)) = ctx
@@ -128344,7 +128429,7 @@ fn source_receiver_declared_java_type(
     {
         return Some(return_ty);
     }
-    if let Expr::Var(name) = receiver
+    if let Expr::Var(name, _) = receiver
         && let Some(local_ty) = env
             .local_type(name)
             .or_else(|| current_method_param_type(ctx, name))
@@ -128353,7 +128438,7 @@ fn source_receiver_declared_java_type(
             crate::types::optional_element_type(local_ty).unwrap_or_else(|| local_ty.clone()),
         );
     }
-    if let Expr::Var(name) = receiver
+    if let Expr::Var(name, _) = receiver
         && env.local_shape(name).is_none()
         && env.is_static_field(name)
         && let Some(shape) =
@@ -128504,13 +128589,13 @@ fn static_owner_expr_candidates_for_source_call(
     env: &ShapeEnv,
 ) -> Option<SourceContextOwnerKey> {
     match receiver {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             if env.local_type(name).is_some() || env.field_type(name).is_some() {
                 return None;
             }
             Some(SourceContextOwnerKey::new(name.as_str()))
         }
-        Expr::FieldAccess(owner, field) => static_owner_expr_candidates_for_source_call(owner, env)
+        Expr::FieldAccess(owner, field, _) => static_owner_expr_candidates_for_source_call(owner, env)
             .map(|owner| SourceContextOwnerKey::new(format!("{}.{field}", owner.as_str()))),
         _ => None,
     }
@@ -128521,7 +128606,7 @@ fn same_package_static_owner_expr_candidate(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<SourceContextOwnerKey> {
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return None;
     };
     if env.local_type(receiver_name).is_some() || env.field_type(receiver_name).is_some() {
@@ -128550,7 +128635,7 @@ fn same_package_static_owner_key(
 }
 
 fn null_assertion_arg_is_non_null_slot(arg: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
-    if !matches!(arg, Expr::Var(_) | Expr::This) {
+    if !matches!(arg, Expr::Var(_, _) | Expr::This) {
         return false;
     }
     let shape = infer_expr_shape_with_context(arg, env, ctx.expr_shape_context());
@@ -128607,9 +128692,9 @@ fn expr_is_param_null_test(expr: &Expr, param_name: &str) -> bool {
         return false;
     };
     *op == BinaryOp::Eq
-        && ((matches!(left.as_ref(), Expr::Var(name) if name == param_name)
+        && ((matches!(left.as_ref(), Expr::Var(name, _) if name == param_name)
             && matches!(right.as_ref(), Expr::Literal(Literal::Null)))
-            || (matches!(right.as_ref(), Expr::Var(name) if name == param_name)
+            || (matches!(right.as_ref(), Expr::Var(name, _) if name == param_name)
                 && matches!(left.as_ref(), Expr::Literal(Literal::Null))))
 }
 
@@ -128627,15 +128712,15 @@ fn block_contains_only_throw_or_throw_block(block: &Block) -> bool {
 fn stmt_is_void_or_identity_return(stmt: &Stmt, param_name: &str) -> bool {
     match stmt {
         Stmt::Return(None) => true,
-        Stmt::Return(Some(Expr::Var(name))) => name == param_name,
+        Stmt::Return(Some(Expr::Var(name, _))) => name == param_name,
         _ => false,
     }
 }
 
 fn returned_field_name_from_expr(expr: &Expr) -> Option<&str> {
     match expr {
-        Expr::Var(name) => Some(name.as_str()),
-        Expr::FieldAccess(receiver, field) if is_this_receiver_expr(receiver) => {
+        Expr::Var(name, _) => Some(name.as_str()),
+        Expr::FieldAccess(receiver, field, _) if is_this_receiver_expr(receiver) => {
             Some(field.as_str())
         }
         _ => None,
@@ -129745,7 +129830,7 @@ fn imported_static_first_arg_receiver_owner<'a>(
     receiver: Option<&'a Expr>,
     env: &'a ShapeEnv,
 ) -> Option<&'a str> {
-    let Expr::Var(name) = receiver? else {
+    let Expr::Var(name, _) = receiver? else {
         return None;
     };
     if env.local_shape(name).is_some() || env.field_shape(name).is_some() {
@@ -129988,7 +130073,7 @@ fn source_enum_variant_method_return_shape_for_call(
     else {
         return None;
     };
-    let Expr::FieldAccess(enum_owner, variant) = receiver.as_ref() else {
+    let Expr::FieldAccess(enum_owner, variant, _) = receiver.as_ref() else {
         return None;
     };
     let (owner, _) = lower_java_enum_static_field_access_with_owner(enum_owner, variant, env, ctx)?;
@@ -130428,7 +130513,7 @@ fn recover_reused_conditional_branch(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> RustExpr {
-    if !matches!(source, Expr::Var(_))
+    if !matches!(source, Expr::Var(_, _))
         || !slot_target_shape(slot).is_some_and(|target| target.ownership == OwnershipShape::Owned)
     {
         return lowered;
@@ -131024,7 +131109,7 @@ fn optional_type_parameter_value_can_move_into_present_slot(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> bool {
-    matches!(expr, Expr::Var(name) if MoveUseContext::new(ctx).can_move_before_consume(name, env))
+    matches!(expr, Expr::Var(name, _) if MoveUseContext::new(ctx).can_move_before_consume(name, env))
         && actual_element_shape.ownership == OwnershipShape::Owned
         && target_element_shape.ownership == OwnershipShape::Owned
         && same_concrete_java_type(&actual_element_shape.java_ty, &target_element_shape.java_ty)
@@ -131141,7 +131226,7 @@ fn non_null_refinements_make_optional_expr_an_element(
     expr: &Expr,
     refinements: &ExprRefinements,
 ) -> bool {
-    matches!(expr, Expr::Var(name) if refinements.non_null_locals.contains(name))
+    matches!(expr, Expr::Var(name, _) if refinements.non_null_locals.contains(name))
 }
 
 fn expr_type_is_optional(expr: &Expr, env: &ShapeEnv) -> bool {
@@ -133602,7 +133687,7 @@ fn simple_loop_stmt_is_syntactically_non_throwing(stmt: &Stmt) -> bool {
 
 fn simple_loop_expr_is_syntactically_non_throwing(expr: &Expr) -> bool {
     match expr {
-        Expr::Literal(_) | Expr::Var(_) | Expr::This | Expr::Super | Expr::ClassLiteral(_) => true,
+        Expr::Literal(_) | Expr::Var(_, _) | Expr::This | Expr::Super | Expr::ClassLiteral(_) => true,
         Expr::Binary { left, right, .. } => {
             simple_loop_expr_is_syntactically_non_throwing(left)
                 && simple_loop_expr_is_syntactically_non_throwing(right)
@@ -133984,7 +134069,7 @@ mod tests {
             let no_header=lower_native_system_identity_hash_code(&target,&[Expr::This],&env,ctx,&ExprRefinements::default()).unwrap();
             assert!(crate::emit::emit_expr(&no_header).contains("requires its actual owning header entry"));
             let mut generic=env.clone();generic.insert_local_shape("unknown",RustSlotShape::for_storage(JavaType::Unknown("T".into())));
-            let unknown=lower_native_system_identity_hash_code(&target,&[Expr::Var("unknown".into())],&generic,ctx,&ExprRefinements::default()).unwrap();
+            let unknown=lower_native_system_identity_hash_code(&target,&[Expr::Var("unknown".into(), Default::default())],&generic,ctx,&ExprRefinements::default()).unwrap();
             assert!(crate::emit::emit_expr(&unknown).contains("proved canonical reference header"));
         }
     }
@@ -134155,7 +134240,7 @@ mod tests {
             let selected_ctx=LowerCtx {source_emission:&emission,..ctx};
             env.insert_local_shape("value",RustSlotShape::for_storage(JavaType::Nullable(Box::new(
                 JavaType::Named{name:"OwnerProbe.Shadow.Arrays".into(),args:vec![]}))));
-            let value=Expr::Var("value".into());
+            let value=Expr::Var("value".into(), Default::default());
             assert!(selected_lexical_type_owner(&value,&env,selected_ctx).is_none());
             let resolved=ResolvedCall { invocation: None,declaring_type:"OwnerProbe.Shadow.Arrays".into(),
                 rust_name:"stream".into(),kind:CallKind::Static,type_args:vec![],
@@ -134283,7 +134368,7 @@ mod tests {
             // a native effect row. Seed exactly one genuine stdlib contract,
             // then apply an explicit user override without restoring a pack.
             let native_owner=crate::parser::parse_hierarchy_type("java.util.Arrays");
-            let argument_type=crate::types::infer_expr_type(&Expr::Var("values".into()),env.type_env());
+            let argument_type=crate::types::infer_expr_type(&Expr::Var("values".into(), Default::default()),env.type_env());
             let native_key=crate::stdlib::canonical_external_receiver_type_key("java.util.Arrays");
             let native_policy=crate::stdlib::external_api_method_policy_with_builtin_packs(Some(&native_key),"stream",1,false);
             assert_eq!(native_policy.provenance(),crate::facts::FactProvenance::BuiltinExternalModel);
@@ -134404,7 +134489,7 @@ mod tests {
             // A missing lexical scope and an opaque TYPE spelling cannot
             // recover source authority from a generic inferred Unknown.
             let missing=LowerCtx{current_type:None,current_method_decl:None,..ctx};
-            assert!(source_method_call_candidate_callees(Some(&Expr::Var("Arrays".into())),"stream",1,None,&env,missing).is_empty());
+            assert!(source_method_call_candidate_callees(Some(&Expr::Var("Arrays".into(), Default::default())),"stream",1,None,&env,missing).is_empty());
             let mut value=env.clone();value.insert_local("Arrays",crate::parser::parse_hierarchy_type("java.util.Arrays"));
             assert!(!selected_native_arrays_stream_factory(call,&value,ctx),"VALUE qualifier evaluation is not a TYPE intrinsic");
             let mut binder=env.clone();binder.insert_type_param_declaration("Arrays",None);
@@ -134539,8 +134624,8 @@ mod tests {
             let field=signature_field_shape_for_type_aliases(ctx.signatures,ctx.current_type.unwrap(),"source")
                 .expect("actual holder source field").clone();
             let statement=ctx.current_method_decl.unwrap().body.as_ref().unwrap().statements.iter().find(|stmt|
-                matches!(stmt,Stmt::Assign{target:Expr::FieldAccess(receiver,field),value:Expr::Var(value)}
-                    if matches!(receiver.as_ref(),Expr::Var(name)if name=="holder")&&field=="source"&&value=="source"))
+                matches!(stmt,Stmt::Assign{target:Expr::FieldAccess(receiver,field, _),value:Expr::Var(value, _)}
+                    if matches!(receiver.as_ref(),Expr::Var(name, _)if name=="holder")&&field=="source"&&value=="source"))
                 .expect("actual fixture assignment");
             let mut actual=field.clone();
             let child=ctx.program.types[0].members.iter().find_map(|member|match member {
@@ -134639,14 +134724,14 @@ mod tests {
             let mut env=ShapeEnv::new();env.insert_local_shape("source",actual.clone());
             let live=LowerCtx{current_stmt:Some(statement),..ctx};
             assert_eq!(MoveUseContext::new(live).copy_before_consume("source",&env),Some(true));
-            let value=copy_current_source_local_before_conversion(&Expr::Var("source".into()),&Slot::Assignment(target.clone()),&env,live)
+            let value=copy_current_source_local_before_conversion(&Expr::Var("source".into(), Default::default()),&Slot::Assignment(target.clone()),&env,live)
                 .expect("copy the live actual header before conversion");
             assert!(emit::emit_expr(&value).contains("Clone::clone(&source)"));
             let holder=RustSlotShape::for_storage(JavaType::Named{name:ctx.current_type.unwrap().into(),args:Vec::new()});
             assert_eq!(emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&holder,ctx.facts,ctx.representations)),
                 "QualifiedStringBindingProbe","this is the measured owned stack parent, not a borrowed Rc parent");
             env.insert_local_shape("holder",holder);
-            let field=Expr::FieldAccess(Box::new(Expr::Var("holder".into())),"source".into());
+            let field=Expr::FieldAccess(Box::new(Expr::Var("holder".into(), Default::default())),"source".into(), Default::default());
             let copied=lower_borrowed_receiver_field_owned_recovery_for_slot(&field,&env,
                 &Slot::Argument(target.clone()),&target,ctx,&ExprRefinements::default())
                 .expect("direct field rvalue must not partially move its owned parent");
@@ -134670,9 +134755,9 @@ mod tests {
             let borrowed_slot=Slot::Argument({let mut shape=target.clone();shape.ownership=OwnershipShape::SharedBorrow;shape});
             assert!(lower_current_source_reference_field_read_for_slot(&field,&env,&borrowed_slot,ctx,&ExprRefinements::default()).is_none(),
                 "borrowed ABI must retain its existing loan path");
-            assert!(lower_current_source_reference_field_read_for_slot(&Expr::Var("source".into()),&env,&Slot::Argument(target.clone()),ctx,&ExprRefinements::default()).is_none(),
+            assert!(lower_current_source_reference_field_read_for_slot(&Expr::Var("source".into(), Default::default()),&env,&Slot::Argument(target.clone()),ctx,&ExprRefinements::default()).is_none(),
                 "this field boundary does not replace local liveness policy");
-            assert!(lower_current_source_reference_field_read_for_slot(&Expr::Call{ origin: Default::default(),receiver:Some(Box::new(Expr::Var("holder".into()))),name:"sourceGet".into(),args:Vec::new(),type_args:Vec::new(),resolved:None},
+            assert!(lower_current_source_reference_field_read_for_slot(&Expr::Call{ origin: Default::default(),receiver:Some(Box::new(Expr::Var("holder".into(), Default::default()))),name:"sourceGet".into(),args:Vec::new(),type_args:Vec::new(),resolved:None},
                 &env,&Slot::Argument(target.clone()),ctx,&ExprRefinements::default()).is_none(),"completed owning getters are not field places");
 
             let dead=crate::parser::parse_java_source("class Dead {void run(){Object source=null;Object holder=null;holder=source;}}");
@@ -134680,7 +134765,7 @@ mod tests {
             let body=method.body.as_ref().unwrap();let analysis=crate::liveness::LivenessAnalysis::for_body(body);
             let dead=LowerCtx{current_stmt:body.statements.last(),liveness:&analysis,..ctx};
             assert_eq!(MoveUseContext::new(dead).copy_before_consume("source",&env),Some(false));
-            assert!(copy_current_source_local_before_conversion(&Expr::Var("source".into()),&Slot::Assignment(target.clone()),&env,dead).is_none());
+            assert!(copy_current_source_local_before_conversion(&Expr::Var("source".into(), Default::default()),&Slot::Assignment(target.clone()),&env,dead).is_none());
             // Both raw aliases must be fully qualified for the legacy
             // same-name gate to classify them as a possible proper subtype.
             // Prepare this distinct unit genuinely; never mix its shapes or
@@ -134701,7 +134786,7 @@ mod tests {
             let mut packaged_env=ShapeEnv::new();packaged_env.insert_local_shape("source",required_actual.clone());
             let packaged_live=LowerCtx{current_stmt:Some(packaged_statement),..packaged};
             assert_eq!(MoveUseContext::new(packaged_live).copy_before_consume("source",&packaged_env),Some(true));
-            let source=Expr::Var("source".into());
+            let source=Expr::Var("source".into(), Default::default());
             assert!(!source_subtype_argument_conversion_available(&required_actual,&required_target,&packaged_env,packaged_live),
                 "actual measured namespace already declines proper-subtype conversion; retain full consumer copy checks");
             assert!(lower_source_subtype_argument_as_actual(&source,&packaged_env,&required_target,&required_actual,packaged_live).is_none(),
@@ -134864,7 +134949,7 @@ mod tests {
                 continue;
             };
             if name != "add"
-                || !matches!(receiver.as_ref(), Expr::Var(name) if name == receiver_name)
+                || !matches!(receiver.as_ref(), Expr::Var(name, _) if name == receiver_name)
             {
                 continue;
             }
@@ -134872,7 +134957,7 @@ mod tests {
                 continue;
             };
             let wanted = match argument_name {
-                Some(written) => matches!(argument, Expr::Var(name) if name == written),
+                Some(written) => matches!(argument, Expr::Var(name, _) if name == written),
                 None => matches!(argument, Expr::New { .. }),
             };
             if !wanted {
@@ -135041,7 +135126,7 @@ mod tests {
         for statement in &method.body.as_ref().unwrap().statements {
             learn_stmt_shapes(statement, &mut env, ctx.current_local_shapes, ctx.signatures);
             let Stmt::Expr(Expr::Call { receiver: Some(receiver), name, args, resolved, .. }) = statement else { continue; };
-            if name != "put" || !matches!(receiver.as_ref(), Expr::Var(name) if name == "values") { continue; }
+            if name != "put" || !matches!(receiver.as_ref(), Expr::Var(name, _) if name == "values") { continue; }
             selected += 1;
             let ctx = LowerCtx { current_stmt: Some(statement), ..ctx };
             let CallExprPlan::Target(target) = plan_call_expr_with_lower_context(
@@ -135346,7 +135431,7 @@ mod tests {
         fn native_string_class_receipt_declines_source_binders_foreign_and_changed_backends() {
             let mut facts = crate::stdlib::rust_stdlib_signature_facts(); facts.java_string_identity_representation = true;
             let ctx = lower_test_ctx_with_facts(facts.clone());
-            let receiver = Expr::Var("value".into());
+            let receiver = Expr::Var("value".into(), Default::default());
             let good = RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("java.lang.String"));
             let mut env = ShapeEnv::new();env.insert_local_shape("value", good.clone());
             assert!(lower_native_string_get_class_receiver(&receiver, &good, &env, ctx, &ExprRefinements::default()).is_some());
@@ -135511,10 +135596,10 @@ class StaticSibling { static long calls; static int foreignOnly; }
             assert_eq!(static_storage_owner_qualifier("calls", &env, native_ctx), Some("NativeStaticScope".into()));
             assert!(env.static_storage_field_semantic_name("foreign_only").is_some(),
                 "unrelated broad field index actually exists before negative");
-            let foreign = Expr::Unary { op: UnaryOp::PostInc, expr: Box::new(Expr::Var("foreign_only".into())) };
+            let foreign = Expr::Unary { op: UnaryOp::PostInc, expr: Box::new(Expr::Var("foreign_only".into(), Default::default())) };
             assert!(render_anonymous_interface_for_update(&foreign,&env,native_ctx,&[],&HashSet::new(), &mut crate::runtime_support::FragmentBuilder::new(None)).is_none(),
                 "global package field metadata is not a lexical static operation");
-            let update = Expr::Unary { op: UnaryOp::PostInc, expr: Box::new(Expr::Var("calls".into())) };
+            let update = Expr::Unary { op: UnaryOp::PostInc, expr: Box::new(Expr::Var("calls".into(), Default::default())) };
             let absent = SignaturePlan::default();
             assert!(render_anonymous_interface_for_update(&update,&env,
                 LowerCtx { signatures: &absent, ..native_ctx },&[],&HashSet::new(), &mut crate::runtime_support::FragmentBuilder::new(None)).is_none(),
@@ -135596,7 +135681,7 @@ class NativeOwnScope {
             facts.java_string_identity_representation=true;
             let ctx=lower_test_ctx_with_facts(facts);
             let mut env=ShapeEnv::new();
-            let rhs=Expr::Var("next".into());
+            let rhs=Expr::Var("next".into(), Default::default());
             let required=RustSlotShape::for_storage(JavaType::String);
             let mut storage=required.clone();
             storage.java_ty=JavaType::Nullable(Box::new(required.java_ty.clone()));
@@ -136335,11 +136420,11 @@ class ResultCompletion {
             RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int)),
         );
         let args = vec![
-            Expr::Var("source".into()),
+            Expr::Var("source".into(), Default::default()),
             Expr::Literal(Literal::Int(0)),
-            Expr::Var("destination".into()),
+            Expr::Var("destination".into(), Default::default()),
             Expr::Literal(Literal::Int(0)),
-            Expr::FieldAccess(Box::new(Expr::Var("source".into())), "length".into()),
+            Expr::FieldAccess(Box::new(Expr::Var("source".into(), Default::default())), "length".into(), Default::default()),
         ];
         assert!(arraycopy_operands_allow_deferred_plain_places(
             &args,
@@ -136347,9 +136432,9 @@ class ResultCompletion {
             lower_test_ctx()
         ));
         for throwing_place in [
-            Expr::FieldAccess(Box::new(Expr::Var("source".into())), "array".into()),
+            Expr::FieldAccess(Box::new(Expr::Var("source".into(), Default::default())), "array".into(), Default::default()),
             Expr::ArrayAccess(
-                Box::new(Expr::Var("source".into())),
+                Box::new(Expr::Var("source".into(), Default::default())),
                 Box::new(Expr::Literal(Literal::Int(0))),
             ),
         ] {
@@ -136364,17 +136449,17 @@ class ResultCompletion {
         for effect in [
             Expr::Unary {
                 op: UnaryOp::PostInc,
-                expr: Box::new(Expr::Var("index".into())),
+                expr: Box::new(Expr::Var("index".into(), Default::default())),
             },
             Expr::Binary {
                 op: BinaryOp::Assign,
-                left: Box::new(Expr::Var("source".into())),
-                right: Box::new(Expr::Var("destination".into())),
+                left: Box::new(Expr::Var("source".into(), Default::default())),
+                right: Box::new(Expr::Var("destination".into(), Default::default())),
             },
             Expr::Binary {
                 op: BinaryOp::Assign,
                 left: Box::new(Expr::ArrayAccess(
-                    Box::new(Expr::Var("source".into())),
+                    Box::new(Expr::Var("source".into(), Default::default())),
                     Box::new(Expr::Literal(Literal::Int(0))),
                 )),
                 right: Box::new(Expr::Literal(Literal::Int(1))),
@@ -136383,12 +136468,12 @@ class ResultCompletion {
                 type_args: vec![],
                 receiver: None,
                 name: "mutate".into(),
-                args: vec![Expr::Var("source".into())],
+                args: vec![Expr::Var("source".into(), Default::default())],
                 resolved: None,
             },
             Expr::FieldAccess(
-                Box::new(Expr::Var("Other".into())),
-                "runtimeInitialized".into(),
+                Box::new(Expr::Var("Other".into(), Default::default())),
+                "runtimeInitialized".into(), Default::default(),
             ),
         ] {
             let mut changed = args.clone();
@@ -136465,7 +136550,7 @@ class ResultCompletion {
             arg_coercions: vec![],
         };
         let call = Expr::Call { origin: Default::default(),
-            receiver: Some(Box::new(Expr::Var("child".into()))),
+            receiver: Some(Box::new(Expr::Var("child".into(), Default::default()))),
             name: "get".into(),
             args: vec![],
             type_args: vec![],
@@ -136579,13 +136664,13 @@ class ResultCompletion {
                     && let Some(body) = &method.body
                 {
                     crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
-                        if let Expr::FieldAccess(receiver, field) = expr
+                        if let Expr::FieldAccess(receiver, field, _) = expr
                             && let Expr::Call {
                                 receiver: Some(owner),
                                 name,
                                 ..
                             } = receiver.as_ref()
-                            && matches!(owner.as_ref(), Expr::Var(name) if name == "box")
+                            && matches!(owner.as_ref(), Expr::Var(name, _) if name == "box")
                             && name == "first"
                             && field == "value"
                         {
@@ -136634,13 +136719,13 @@ class ResultCompletion {
                             );
                             found += 1;
                         }
-                        if let Expr::FieldAccess(receiver, field) = expr
+                        if let Expr::FieldAccess(receiver, field, _) = expr
                             && let Expr::Call {
                                 receiver: Some(owner),
                                 name,
                                 ..
                             } = receiver.as_ref()
-                            && matches!(owner.as_ref(), Expr::Var(name) if name == "copy")
+                            && matches!(owner.as_ref(), Expr::Var(name, _) if name == "copy")
                             && name == "peek"
                             && field == "value"
                         {
@@ -136718,7 +136803,7 @@ class ResultCompletion {
             borrowed_sequence_element_shape(crate::parser::parse_hierarchy_type("EntryCounter"));
         env.insert_local_shape("parameter", payload.clone());
         assert!(!receiver_borrows_native_stored_handle(
-            &Expr::Var("parameter".into()),
+            &Expr::Var("parameter".into(), Default::default()),
             &payload,
             &env,
         ));
@@ -136729,7 +136814,7 @@ class ResultCompletion {
             None,
         );
         assert!(receiver_borrows_native_stored_handle(
-            &Expr::Var("item".into()),
+            &Expr::Var("item".into(), Default::default()),
             &payload,
             &env,
         ));
@@ -137110,7 +137195,7 @@ class Child extends Base {}
                 ty: JavaType::String,
                 name: "self__".to_string(),
                 source_name: "self".to_string(),
-                initializer: Some(Expr::Var("outer".to_string())),
+                initializer: Some(Expr::Var("outer".to_string(), Default::default())),
                 binding: None,
                 is_final: false,
             }],
@@ -137127,9 +137212,9 @@ class Child extends Base {}
                 var_type: JavaType::String,
                 var_name: "self__".to_string(),
                 source_var_name: "self".to_string(),
-                iterable: Expr::Var("values".to_string()),
+                iterable: Expr::Var("values".to_string(), Default::default()),
                 body: Block {
-                    statements: vec![Stmt::Expr(Expr::Var("self".to_string()))],
+                    statements: vec![Stmt::Expr(Expr::Var("self".to_string(), Default::default()))],
                 },
                 label: None,
                 binding: None,
@@ -137150,7 +137235,7 @@ class Child extends Base {}
                     source_name: "self".to_string(),
                     ty: Some(JavaType::String),
                 }],
-                body: LambdaBody::Expr(Box::new(Expr::Var("self".to_string()))),
+                body: LambdaBody::Expr(Box::new(Expr::Var("self".to_string(), Default::default()))),
             },
             &mut counts,
         );
@@ -137165,7 +137250,7 @@ class Child extends Base {}
                     source_name: "type".to_string(),
                     ty: Some(JavaType::String),
                 }],
-                body: LambdaBody::Expr(Box::new(Expr::Var("type".to_string()))),
+                body: LambdaBody::Expr(Box::new(Expr::Var("type".to_string(), Default::default()))),
             },
             &mut lambda_body_names,
         );
@@ -137452,7 +137537,7 @@ class Child extends Base {}
             nullable_source.java_ty=crate::types::nullable_java_type(nullable_source.java_ty);
             let mut nullable_sync=sync.clone();nullable_sync.java_ty=crate::types::nullable_java_type(nullable_sync.java_ty);
             let mut nullable_env=env.clone();nullable_env.insert_local_shape("nullable_cell",nullable_source);
-            let nullable=source_reference_array_element_plan(&Expr::Var("nullable_cell".into()),&nullable_sync,&nullable_env,ctx).unwrap();
+            let nullable=source_reference_array_element_plan(&Expr::Var("nullable_cell".into(), Default::default()),&nullable_sync,&nullable_env,ctx).unwrap();
             assert!(synchronized_erasure(nullable.conversion.as_ref().unwrap()),"nullable conversion preserves its actual recursive erasure plan");
             let mut local_canonical=target.clone();local_canonical.native_allocation=Default::default();
             local_canonical.erased_reference_storage.require_canonical_at(&[]);
@@ -137562,7 +137647,7 @@ class Child extends Base {}
             shape
         }
         fn conditional(left: Expr, right: Expr) -> Expr {
-            Expr::Ternary { condition:Box::new(Expr::Var("condition".into())), then_expr:Box::new(left), else_expr:Box::new(right) }
+            Expr::Ternary { condition:Box::new(Expr::Var("condition".into(), Default::default())), then_expr:Box::new(left), else_expr:Box::new(right) }
         }
         #[test]
         fn native_string_join_materializes_null_and_borrowed_header_before_join() {
@@ -137570,7 +137655,7 @@ class Child extends Base {}
             env.insert_local_shape("condition",RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Boolean)));
             env.insert_local_shape("text",loan(false));
             for reversed in [false,true] {
-                let present=Expr::Var("text".into());let null=Expr::Literal(Literal::Null);
+                let present=Expr::Var("text".into(), Default::default());let null=Expr::Literal(Literal::Null);
                 let expr=if reversed {conditional(present,null)} else {conditional(null,present)};
                 assert!(native_string_conditional_has_headers(&expr,&env,ctx));
                 let (value,actual)=lower_owned_native_string_reference_value(&expr,&loan(true),&env,ctx,&ExprRefinements::default());
@@ -137587,7 +137672,7 @@ class Child extends Base {}
             let ctx=header_context();let mut env=ShapeEnv::new();
             env.insert_local_shape("condition",RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Boolean)));
             env.insert_local_shape("text",loan(false));env.insert_local_shape("maybe",loan(true));
-            for expr in [conditional(Expr::Var("maybe".into()),Expr::Var("text".into())),conditional(conditional(Expr::Literal(Literal::Null),Expr::Var("text".into())),Expr::Var("maybe".into()))] {
+            for expr in [conditional(Expr::Var("maybe".into(), Default::default()),Expr::Var("text".into(), Default::default())),conditional(conditional(Expr::Literal(Literal::Null),Expr::Var("text".into(), Default::default())),Expr::Var("maybe".into(), Default::default()))] {
                 assert!(native_string_conditional_has_headers(&expr,&env,ctx));
                 let (value,actual)=lower_owned_native_string_reference_value(&expr,&loan(true),&env,ctx,&ExprRefinements::default());
                 assert_eq!(actual.java_ty,loan(true).java_ty);assert_eq!(actual.native_allocation,loan(true).native_allocation);
@@ -137689,7 +137774,7 @@ class Child extends Base {}
                 assert_eq!(first,emit_expr(&third),"{mode:?}");
                 if matches!(mode,ResultPropagationMode::UncaughtPanic) {assert!(!value.has_unbound_try(),"{first}");}
                 let mut bad_env=env.clone();bad_env.insert_local_shape("foreign",RustSlotShape::for_storage(JavaType::Named{name:"foreign.String".into(),args:vec![]}));
-                let mixed=conditional(then_expr.as_ref().clone(),Expr::Var("foreign".into()));
+                let mixed=conditional(then_expr.as_ref().clone(),Expr::Var("foreign".into(), Default::default()));
                 assert!(!native_string_conditional_has_headers(&mixed,&bad_env,ctx),"a good source Result arm cannot admit a foreign sibling arm");
             }
             }
@@ -137817,7 +137902,7 @@ class Child extends Base {}
         let mut env=ShapeEnv::new();
         let mut array=RustSlotShape::for_storage(JavaType::Array(Box::new(crate::parser::parse_type("Object"))));
         array.view=ViewShape::ReferenceArray;env.insert_local_shape("values",array);
-        let expr=Expr::Cast{ty:crate::parser::parse_type("java.lang.String"),expr:Box::new(Expr::ArrayAccess(Box::new(Expr::Var("values".into())),Box::new(Expr::Literal(Literal::Int(0)))))};
+        let expr=Expr::Cast{ty:crate::parser::parse_type("java.lang.String"),expr:Box::new(Expr::ArrayAccess(Box::new(Expr::Var("values".into(), Default::default())),Box::new(Expr::Literal(Literal::Int(0)))))};
         for mode in [ResultPropagationMode::Propagate,ResultPropagationMode::UncaughtPanic] {
             let ctx=LowerCtx{result_propagation_mode:mode,..base};
             let mut target=RustSlotShape::for_storage(crate::types::nullable_java_type(crate::parser::parse_type("java.lang.String")));
@@ -137930,8 +138015,8 @@ class Child extends Base {}
         assert_eq!(boxed_identity_native_primitive(&java, overridden), Some(PrimitiveType::Int));
         assert!(boxed_identity_operand_plan(&actual, overridden).is_none(), "same Rust spelling cannot grant a default header copy");
         let mut env = ShapeEnv::new(); env.insert_local_shape("left", actual.clone());env.insert_local_shape("right", actual.clone());
-        let rejected = lower_boxed_numeric_reference_identity(BinaryOp::Eq, &Expr::Var("left".into()), &actual,
-            &Expr::Var("right".into()), &actual, &env, overridden, &ExprRefinements::default()).unwrap();
+        let rejected = lower_boxed_numeric_reference_identity(BinaryOp::Eq, &Expr::Var("left".into(), Default::default()), &actual,
+            &Expr::Var("right".into(), Default::default()), &actual, &env, overridden, &ExprRefinements::default()).unwrap();
         let text = emit_expr(&rejected);
         assert!(text.contains("compile_error!"), "selected native reference comparison must not fall through to value equality: {text}");
         assert!(!text.contains("primitive_value"));
@@ -137947,7 +138032,7 @@ class Child extends Base {}
                 actual.ownership = ownership;
                 let mut env = ShapeEnv::new();env.insert_local_shape("left", actual.clone());env.insert_local_shape("right", actual.clone());
                 let text = emit_expr(&lower_boxed_numeric_reference_identity(BinaryOp::Eq,
-                    &Expr::Var("left".into()), &actual, &Expr::Var("right".into()), &actual,
+                    &Expr::Var("left".into(), Default::default()), &actual, &Expr::Var("right".into(), Default::default()), &actual,
                     &env, ctx, &ExprRefinements::default()).unwrap());
                 assert!(!text.contains("compile_error!"), "{text}");
                 assert!(text.contains("Clone>::clone"), "own the same numeric header before the other operand: {text}");
@@ -138005,7 +138090,7 @@ class Child extends Base {}
         let write=crate::representation::anonymous_primitive_cell_compound(&bound.statements[1],&fields).unwrap();
         assert_eq!(write.field.name,"result");
         assert_eq!(write.operation,crate::java_ir::CompoundAssignmentOp::Mul);
-        assert!(matches!(write.rhs,Expr::Var(name)if name=="factor"));
+        assert!(matches!(write.rhs,Expr::Var(name, _)if name=="factor"));
         assert!(crate::representation::stateful_anonymous_receiver_statement_body_is_supported(&bound,&JavaType::Primitive(PrimitiveType::Double),&fields,&method.params));
         let mut env=ShapeEnv::new();env.insert_local("factor",JavaType::Primitive(PrimitiveType::Double));env.insert_field_shape("result",RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Double)));
         let mutated=anonymous_source_class_mutated_field_names(&[Member::Method(MethodDecl{body:Some(bound.clone()),..method.clone()})],&fields).unwrap();
@@ -138023,7 +138108,7 @@ class Child extends Base {}
         assert!(crate::representation::anonymous_primitive_cell_compound(&shadow.statements[2],&fields).is_none(),"a shadow local is not the object's Cell");
         let mut foreign=bound.statements[1].clone();
         let Stmt::Expr(Expr::Binary{left,..})=&mut foreign else{unreachable!()};
-        *left=Box::new(Expr::FieldAccess(Box::new(Expr::Var("other".into())),"result".into()));
+        *left=Box::new(Expr::FieldAccess(Box::new(Expr::Var("other".into(), Default::default())),"result".into(), Default::default()));
         assert!(crate::representation::anonymous_primitive_cell_compound(&foreign,&fields).is_none());
         let mut reference=(*fields[0]).clone();reference.ty=JavaType::String;
         assert!(crate::representation::anonymous_primitive_cell_compound(&bound.statements[1],&[&reference]).is_none());
@@ -138264,7 +138349,7 @@ class Child extends Base {}
         let ctx=native_string_array_test_ctx();
         let fq=JavaType::Named{name:"java.lang.String".into(),args:vec![]};
         let required=RustSlotShape::for_storage(fq.clone());
-        let expr=Expr::Var("source".into());
+        let expr=Expr::Var("source".into(), Default::default());
         for ownership in [OwnershipShape::Owned,OwnershipShape::SharedBorrow,OwnershipShape::MutableBorrow] {
             let mut shape=required.clone();shape.ownership=ownership;
             let mut env=ShapeEnv::new();env.insert_local_shape("source",shape.clone());
@@ -138299,7 +138384,7 @@ class Child extends Base {}
         }
         let mut idless=ShapeEnv::new();idless.insert_field_shape("source",required.clone());
         assert!(!native_string_non_null_comparison_is_proven(&expr,&required,&idless,ctx),"unresolved field metadata is not a current lexical/header receipt");
-        assert!(!native_string_non_null_comparison_is_proven(&Expr::FieldAccess(Box::new(Expr::This),"source".into()),&required,&idless,ctx),"field-only metadata without a current source declaration is not a header read receipt");
+        assert!(!native_string_non_null_comparison_is_proven(&Expr::FieldAccess(Box::new(Expr::This),"source".into(), Default::default()),&required,&idless,ctx),"field-only metadata without a current source declaration is not a header read receipt");
         for expression in ["produce()","(java.lang.String)source","flag?source:null"] {
             assert!(!native_string_non_null_comparison_is_proven(&crate::parser::parse_expr(expression),&required,&env,ctx),"a nominal result/target is not a current produced header: {expression}");
         }
@@ -138326,7 +138411,7 @@ class Child extends Base {}
                 let mut actual=RustSlotShape::for_storage(if nullable {JavaType::Nullable(Box::new(string.clone()))}else{string.clone()});
                 actual.ownership=ownership;
                 let mut env=ShapeEnv::new();env.insert_local_shape("source",actual.clone());
-                let value=lower_native_string_read_as_sequence_for_slot(&Expr::Var("source".into()),&env,&Slot::Assignment(target.clone()),ctx,&ExprRefinements::default()).expect("actual immutable String header feeds the selected native factory");
+                let value=lower_native_string_read_as_sequence_for_slot(&Expr::Var("source".into(), Default::default()),&env,&Slot::Assignment(target.clone()),ctx,&ExprRefinements::default()).expect("actual immutable String header feeds the selected native factory");
                 let text=emit_expr(&value);
                 let factory=if sync{"JavaSyncCharSequence::from_native"}else{"JavaLocalCharSequence::from_native"};
                 assert!(text.contains(factory) && text.contains("__java_owned_string_read"),"{text}");
@@ -138338,7 +138423,7 @@ class Child extends Base {}
         let target=RustSlotShape::for_storage(JavaType::Nullable(Box::new(sequence.clone())));
         let actual=RustSlotShape::for_storage(JavaType::Nullable(Box::new(string)));
         let mut env=ShapeEnv::new();env.insert_local_shape("source",actual);
-        let expr=Expr::Var("source".into());
+        let expr=Expr::Var("source".into(), Default::default());
         for bad in [
             {let mut q=target.clone();q.ownership=OwnershipShape::SharedBorrow;q},
             {let mut q=target.clone();q.dispatch=DispatchShape::ErasedObject;q},
@@ -138416,7 +138501,7 @@ class Child extends Base {}
                 for ownership in [OwnershipShape::Owned,OwnershipShape::SharedBorrow,OwnershipShape::MutableBorrow] {
                     let mut shape=RustSlotShape::for_storage(ty.clone());shape.ownership=ownership;
                     let mut env=ShapeEnv::new();env.insert_local_shape("source",shape.clone());
-                    let (value,actual)=lower_native_string_owned_reference_read(&Expr::Var("source".into()),&env,ctx,&ExprRefinements::default()).expect("actual default header loan/owner is copied");
+                    let (value,actual)=lower_native_string_owned_reference_read(&Expr::Var("source".into(), Default::default()),&env,ctx,&ExprRefinements::default()).expect("actual default header loan/owner is copied");
                     assert_eq!(actual.ownership,OwnershipShape::Owned);assert_eq!(actual.java_ty,shape.java_ty);
                     assert_eq!(actual.nominal_java_ty,shape.nominal_java_ty);assert_eq!(value.recorded_slot_shape(),Some(&actual));
                     assert!(emit_expr(&value).contains("__java_owned_string_read"));
@@ -138424,7 +138509,7 @@ class Child extends Base {}
             }
         }
         let required=RustSlotShape::for_storage(fq.clone());
-        let mut env=ShapeEnv::new();env.insert_local_shape("source",required.clone());let expr=Expr::Var("source".into());
+        let mut env=ShapeEnv::new();env.insert_local_shape("source",required.clone());let expr=Expr::Var("source".into(), Default::default());
         for wrong in [
             {let mut q=required.clone();q.ownership=OwnershipShape::CopyValue;q},
             {let mut q=required.clone();q.view=ViewShape::ErasedObjectView;q},
@@ -138535,7 +138620,7 @@ class Child extends Base {}
                 Some(crate::binding_id::BindingId::new(crate::binding_id::BindingKind::Param,"javaValues",4)));
             env
         };
-        let expr=Expr::Var("javaValues".into());
+        let expr=Expr::Var("javaValues".into(), Default::default());
         let env=bind(borrowed.clone(),array.clone());
         let mut refined=ExprRefinements::default();refined.non_null_locals.insert("javaValues".into());
         assert_eq!(emit_expr(&lower_write_sequence_carrier(&expr,&env,ctx,&refined)),"values_wire");
@@ -138574,7 +138659,7 @@ class Child extends Base {}
         let owned=RustSlotShape::for_storage(JavaType::Nullable(Box::new(array)));
         let mut env=ShapeEnv::new();env.insert_local_shape("owned",owned.clone());
         assert!(matches!(rust_type_for_slot_with_facts_and_representations(&owned,ctx.facts,ctx.representations),RustType::Option(inner) if matches!(inner.as_ref(),RustType::Vec(_))));
-        assert!(lower_nullable_lexical_write_sequence_carrier(&Expr::Var("owned".into()),&env,ctx).is_some());
+        assert!(lower_nullable_lexical_write_sequence_carrier(&Expr::Var("owned".into(), Default::default()),&env,ctx).is_some());
     }
 
     #[test]
@@ -138639,7 +138724,7 @@ class Child extends Base {}
     fn native_string_concat_append_borrows_headers_and_optional_destination_once() {
         let ctx=native_string_array_test_ctx();let mut env=ShapeEnv::new();
         let fq=crate::parser::parse_type("java.lang.String");env.insert_local_shape("value",RustSlotShape::for_storage(fq.clone()));
-        let value=Expr::Var("value".into());
+        let value=Expr::Var("value".into(), Default::default());
         let text=emit_expr(&lower_lossless_append_text_value(&value,&env,ctx,&ExprRefinements::default()));
         assert!(text.contains("into_java_append_string(&value)"),"retain the owning header for subsequent Java uses: {text}");
         let expr=crate::parser::parse_expr("value + value");
@@ -138679,7 +138764,7 @@ class Child extends Base {}
         let base=native_string_array_test_ctx();let mut env=ShapeEnv::new();
         let mut array=RustSlotShape::for_storage(JavaType::Array(Box::new(crate::parser::parse_type("Object"))));array.view=ViewShape::ReferenceArray;
         env.insert_local_shape("values",array);
-        let expr=Expr::ArrayAccess(Box::new(Expr::Var("values".into())),Box::new(Expr::Literal(Literal::Int(0))));
+        let expr=Expr::ArrayAccess(Box::new(Expr::Var("values".into(), Default::default())),Box::new(Expr::Literal(Literal::Int(0))));
         for mode in [ResultPropagationMode::Propagate,ResultPropagationMode::UncaughtPanic] {
             let ctx=LowerCtx{result_propagation_mode:mode,..base};
             let (value,actual)=lower_string_format_owned_indexed_argument(&expr,&env,ctx,&ExprRefinements::default()).unwrap();
@@ -138693,7 +138778,7 @@ class Child extends Base {}
         }
         let mut plain=env.clone();plain.insert_local_shape("values",RustSlotShape::for_storage(JavaType::Array(Box::new(crate::parser::parse_type("Object")))));
         assert!(lower_string_format_owned_indexed_argument(&expr,&plain,base,&ExprRefinements::default()).is_none(),"unselected ordinary array is not assigned a fictional operation owner");
-        assert!(lower_string_format_owned_indexed_argument(&Expr::Var("unknown".into()),&env,base,&ExprRefinements::default()).is_none());
+        assert!(lower_string_format_owned_indexed_argument(&Expr::Var("unknown".into(), Default::default()),&env,base,&ExprRefinements::default()).is_none());
     }
 
     #[test]
@@ -138701,14 +138786,14 @@ class Child extends Base {}
         let ctx=native_string_array_test_ctx();let mut env=ShapeEnv::new();
         let mut array=RustSlotShape::for_storage(JavaType::Array(Box::new(crate::parser::parse_type("Object"))));array.view=ViewShape::ReferenceArray;
         env.insert_local_shape("values",array);
-        let get=|index|Expr::ArrayAccess(Box::new(Expr::Var("values".into())),Box::new(Expr::Literal(Literal::Int(index))));
+        let get=|index|Expr::ArrayAccess(Box::new(Expr::Var("values".into(), Default::default())),Box::new(Expr::Literal(Literal::Int(index))));
         let args=[Expr::Literal(Literal::String("%1$s:%2$s:%1$s".into())),get(0),get(1)];
         let value=lower_string_format_varargs_call(&args,&env,ctx,&ExprRefinements::default());let text=emit_expr(&value);
         let call=text.find("java_string_format_with_counted_arguments").unwrap();
         assert_eq!(text[..call].matches("get_result").count(),2,"all argument values captured once before lazy callbacks: {text}");
         assert!(!text[call..].contains("get_result"),"callbacks use retained values, not original Java getters: {text}");
         assert!(!text.contains("}.as_deref()"),"no borrowed temporary owner escapes into a let: {text}");
-        let args=[Expr::Literal(Literal::String("%1$s:%1$s".into())),Expr::Var("values".into())];
+        let args=[Expr::Literal(Literal::String("%1$s:%1$s".into())),Expr::Var("values".into(), Default::default())];
         let target=CallTargetPlan::NativeJavaStatic{method:crate::call_plan::NativeJavaStaticMethod::StringFormat};
         let array=lower_string_format_array_call(&target,&args,&env,ctx,&ExprRefinements::default()).unwrap();let text=emit_expr(&array);
         let call=text.find("java_string_format_with_counted_arguments").unwrap();
@@ -138732,7 +138817,7 @@ class Child extends Base {}
             RustType::Option(Box::new(RustType::Named("JavaString".into()))));
         let value = emit_expr(&value);
         assert!(value.contains("None::<JavaString>") && !value.contains("Default::default") && !value.contains("expect("), "{value}");
-        let local = Expr::Var("template".into());
+        let local = Expr::Var("template".into(), Default::default());
         let required = RustSlotShape::for_storage(qualified.clone());
         for ty in [qualified.clone(), JavaType::Nullable(Box::new(qualified.clone()))] {
             env.insert_local_shape("template", RustSlotShape::for_storage(ty));
@@ -138822,8 +138907,8 @@ class Child extends Base {}
         });
         let overridden=lower_test_ctx_with_facts(facts);
         let mut env=ShapeEnv::new();env.insert_local("text",JavaType::String);
-        let receiver=Expr::Var("String".into());
-        let value_receiver=Expr::Var("text".into());
+        let receiver=Expr::Var("String".into(), Default::default());
+        let value_receiver=Expr::Var("text".into(), Default::default());
         for ctx in [normal,overridden] {
             let allowed=std::ptr::eq(ctx.facts,normal.facts);
             let static_target=crate::call_plan::plan_call_target_with_facts_and_arity(Some(&receiver),"valueOf",1,None,ctx.facts,env.type_env());
@@ -138903,7 +138988,7 @@ class Child extends Base {}
 
     #[test]
     fn native_string_array_element_completion_only_from_completed_operand() {
-        let ctx=native_string_array_test_ctx();let expr=Expr::Var("text".into());
+        let ctx=native_string_array_test_ctx();let expr=Expr::Var("text".into(), Default::default());
         let target=native_string_array_test_target(true,false);
         for nullable in [false,true] {
             let mut actual=RustSlotShape::for_storage(JavaType::String);
@@ -138923,7 +139008,7 @@ class Child extends Base {}
 
     #[test]
     fn native_string_array_element_header_loans_and_full_schema_negatives() {
-        let ctx=native_string_array_test_ctx();let expr=Expr::Var("text".into());
+        let ctx=native_string_array_test_ctx();let expr=Expr::Var("text".into(), Default::default());
         let target=native_string_array_test_target(true,false);
         for nullable in [false,true] {for ownership in [OwnershipShape::Owned,OwnershipShape::SharedBorrow,OwnershipShape::MutableBorrow] {
             for role in [crate::slot_shape::BorrowTarget::Payload,crate::slot_shape::BorrowTarget::Carrier] {
@@ -138976,18 +139061,18 @@ class Child extends Base {}
         let ctx=LowerCtx{current_method_decl:Some(method),..lower_test_ctx_with_facts(facts)};
         let actual=RustSlotShape::for_storage(JavaType::String);let target=native_string_array_test_target(false,false);
         assert!(native_string_array_element_erasure_for_shapes(&Expr::Literal(Literal::String("x".into())),&actual,&target,ctx).is_some(),"intrinsic native literal is independent of unrelated source/binder String");
-        assert!(native_string_array_element_erasure_for_shapes(&Expr::Var("text".into()),&binder_actual,&target,ctx).is_none(),"actual bound generic TYPE remains distinct from intrinsic String");
-        assert!(native_string_array_element_erasure_for_shapes(&Expr::Var("nativeText".into()),&actual,&target,ctx).is_some(),"interpreted intrinsic TYPE is not a source/binder spelling");
+        assert!(native_string_array_element_erasure_for_shapes(&Expr::Var("text".into(), Default::default()),&binder_actual,&target,ctx).is_none(),"actual bound generic TYPE remains distinct from intrinsic String");
+        assert!(native_string_array_element_erasure_for_shapes(&Expr::Var("nativeText".into(), Default::default()),&actual,&target,ctx).is_some(),"interpreted intrinsic TYPE is not a source/binder spelling");
         let mut override_facts=crate::stdlib::rust_stdlib_signature_facts();override_facts.java_string_identity_representation=true;
         override_facts.type_capability_overrides.push(crate::facts::TypeCapabilityOverride{
             type_name:"java.lang.String".into(),copy:None,clone:None,string_like:None,sequence_like:None,implements:vec![],extends:None,final_type:None,object_safe_trait:None,provenance:crate::facts::FactProvenance::ParsedSource,
         });
         let overridden=lower_test_ctx_with_facts(override_facts);
         let fq=RustSlotShape::for_storage(JavaType::Named{name:"java.lang.String".into(),args:vec![]});
-        assert!(native_string_array_element_erasure_for_shapes(&Expr::Var("text".into()),&fq,&target,overridden).is_none());
+        assert!(native_string_array_element_erasure_for_shapes(&Expr::Var("text".into(), Default::default()),&fq,&target,overridden).is_none());
         for name in ["String","q.String"] {
             let source=RustSlotShape::for_storage(JavaType::Named{name:name.into(),args:vec![]});
-            assert!(native_string_array_element_erasure_for_shapes(&Expr::Var("text".into()),&source,&target,ctx).is_none());
+            assert!(native_string_array_element_erasure_for_shapes(&Expr::Var("text".into(), Default::default()),&source,&target,ctx).is_none());
         }
         let parsed=crate::parser::parse_java_source("class Frame {<Object> void f(){}}");
         let method=parsed.program.types[0].members.iter().find_map(|member|match member{Member::Method(m)=>Some(m),_=>None}).unwrap();
@@ -139007,7 +139092,7 @@ class Child extends Base {}
             for nullable in [false,true] {
                 let mut fq_target=target.clone();fq_target.nominal_java_ty=Some(fq_object.clone());
                 if nullable {fq_target.java_ty=crate::types::nullable_java_type(fq_target.java_ty);fq_target.nominal_java_ty=Some(crate::types::nullable_java_type(fq_object.clone()));}
-                assert!(native_string_array_element_erasure_for_shapes(&Expr::Var("nativeText".into()),&native,&fq_target,ctx).is_some(),"exact native full descriptor remains positive with header and nominal proof");
+                assert!(native_string_array_element_erasure_for_shapes(&Expr::Var("nativeText".into(), Default::default()),&native,&fq_target,ctx).is_some(),"exact native full descriptor remains positive with header and nominal proof");
                 for nominal in [false,true] {
                     let mut lexical=fq_target.clone();
                     let short=if nullable {crate::types::nullable_java_type(crate::parser::parse_type("Object"))} else {crate::parser::parse_type("Object")};
@@ -139026,7 +139111,7 @@ class Child extends Base {}
                 let guarded=lower_test_ctx_with_facts(facts);
                 let named=RustSlotShape::for_storage(JavaType::Named{name:"java.lang.String".into(),args:vec![]});
                 let source=if name=="java.lang.String" {&named} else {&actual};
-                assert!(native_string_array_element_erasure_for_shapes(&Expr::Var("text".into()),source,&target,guarded).is_none(),"qualified source-namespace collision/UserOverride is not native owner proof");
+                assert!(native_string_array_element_erasure_for_shapes(&Expr::Var("text".into(), Default::default()),source,&target,guarded).is_none(),"qualified source-namespace collision/UserOverride is not native owner proof");
             }
         }
         for name in ["q.Object","java.langish.Object"] {
@@ -139034,7 +139119,7 @@ class Child extends Base {}
             assert!(native_string_array_element_erasure_for_shapes(&Expr::Literal(Literal::String("x".into())),&actual,&foreign,native_string_array_test_ctx()).is_none());
         }
         let mut optional=actual.clone();optional.java_ty=JavaType::Named{name:"java.util.Optional".into(),args:vec![JavaType::String]};
-        assert!(native_string_array_element_erasure_for_shapes(&Expr::Var("optional".into()),&optional,&target,native_string_array_test_ctx()).is_none());
+        assert!(native_string_array_element_erasure_for_shapes(&Expr::Var("optional".into(), Default::default()),&optional,&target,native_string_array_test_ctx()).is_none());
         for nominal in [false,true] {
             let mut optional_target=target.clone();let ty=JavaType::Named{name:"java.util.Optional".into(),args:vec![crate::parser::parse_type("Object")]};
             if nominal {optional_target.nominal_java_ty=Some(ty);}else{optional_target.java_ty=ty;}
@@ -139095,7 +139180,7 @@ class Child extends Base {}
             name: "Holder".into(), args: vec![],
         }));
         let shape = RustSlotShape::for_storage(ty);
-        let expr = Expr::FieldAccess(Box::new(Expr::Var("owner".into())), "action".into());
+        let expr = Expr::FieldAccess(Box::new(Expr::Var("owner".into(), Default::default())), "action".into(), Default::default());
         lower_borrowed_receiver_field_owned_recovery_for_slot(
             &expr, &env, &Slot::Assignment(shape.clone()), &shape, ctx,
             &ExprRefinements::default(),
@@ -139560,7 +139645,7 @@ class CallbackHolder {
     fn native_add_all_runtime_route_requires_complete_source_protocol() {
         let ctx = bulk_copied_child_ctx();
         let (_, target) = bulk_copied_child_roots(JavaType::String, None, true);
-        let receiver = Expr::Var("destination".into()); let source = Expr::Var("source".into());
+        let receiver = Expr::Var("destination".into(), Default::default()); let source = Expr::Var("source".into(), Default::default());
         let mut env = ShapeEnv::new(); env.insert_local_shape("destination", target.clone());
         let mut input = target.clone(); input.java_ty = crate::parser::parse_hierarchy_type("java.util.List<String>"); input.nominal_java_ty = None;
         env.insert_local_shape("source", input.clone());
@@ -139584,8 +139669,8 @@ class CallbackHolder {
         assert!(native_add_all_runtime_route(&receiver, NativeCollectionMethod::AddAll, &[source.clone()], &env, ctx).is_none(), "no newly imposed Any:Clone on a static throw-only path");
         let parsed = crate::parser::parse_java_source("class Frame { static java.util.List<String> values; void f(){} }");
         let static_ctx = LowerCtx { program: &parsed.program, current_type: Some("Frame"), ..ctx };
-        assert!(static_storage_field_decl_for_expr(&Expr::Var("values".into()), &ShapeEnv::new(), static_ctx).is_some());
-        assert!(native_add_all_runtime_route(&Expr::Var("values".into()), NativeCollectionMethod::AddAll, &[source], &ShapeEnv::new(), static_ctx).is_none(), "declared static initialization/lock boundary remains separate");
+        assert!(static_storage_field_decl_for_expr(&Expr::Var("values".into(), Default::default()), &ShapeEnv::new(), static_ctx).is_some());
+        assert!(native_add_all_runtime_route(&Expr::Var("values".into(), Default::default()), NativeCollectionMethod::AddAll, &[source], &ShapeEnv::new(), static_ctx).is_none(), "declared static initialization/lock boundary remains separate");
     }
 
     #[test]
@@ -139600,7 +139685,7 @@ class CallbackHolder {
         let list = RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("java.util.List<String>"));
         env.insert_local_shape("fixed", list.clone()); env.insert_local_shape("source", list);
         env.insert_fixed_size_list_view_args("fixed", vec![crate::parser::parse_expr("\"x\"")]);
-        let receiver = Expr::Var("fixed".into()); let source = Expr::Var("source".into());
+        let receiver = Expr::Var("fixed".into(), Default::default()); let source = Expr::Var("source".into(), Default::default());
         assert!(native_add_all_runtime_route_for_call(&receiver, "addAll", &[source.clone()], None, &env, ctx).is_none(), "unshared Vec does not acquire a native state header");
         assert!(lower_direct_unmodifiable_collection_mutation_call(Some(&receiver), "addAll", &[source], None, &env, ctx, &ExprRefinements::default()).is_some(), "legacy nonadmission path preserved; this is not a semantic acceptance assertion");
     }
@@ -139692,7 +139777,7 @@ class CallbackHolder {
         let ctx = lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
         let env = ShapeEnv::new();
         let (source, receiver, nominal_source) = bulk_null_source_case(false);
-        for actual in [Expr::Var("source".into()), crate::parser::parse_expr("getValues()") ] {
+        for actual in [Expr::Var("source".into(), Default::default()), crate::parser::parse_expr("getValues()") ] {
             assert!(native_bulk_null_source_plan(
                 NativeCollectionMethod::AddAll, &actual, &receiver, &nominal_source, &env, ctx,
             ).is_none(), "a no-value recipe cannot be replayed for {actual:?}");
@@ -139810,7 +139895,7 @@ class CallbackHolder {
 
     #[test]
     fn mapped_string_results_keep_nullable_and_checked_layers_on_renamed_calls() {
-        let receiver = Expr::Var("foreign".into());
+        let receiver = Expr::Var("foreign".into(), Default::default());
         let target = CallTargetPlan::ExternalCrateReceiver {
             receiver: &receiver,
             receiver_type: "fixture.ForeignText".into(),
@@ -139891,7 +139976,7 @@ class CallbackHolder {
         actual.view = ViewShape::DynTraitView;
         let mut env = ShapeEnv::new();
         env.insert_local_shape("source", actual.clone());
-        let source = Expr::Var("source".to_string());
+        let source = Expr::Var("source".to_string(), Default::default());
         for (ownership, method) in [
             (OwnershipShape::SharedBorrow, "as_deref"),
             (OwnershipShape::MutableBorrow, "as_deref_mut"),
@@ -139926,14 +140011,14 @@ class CallbackHolder {
     fn move_transport_distinguishes_unanalyzed_from_final_and_repeated_uses() {
         let body = Block {
             statements: vec![
-                Stmt::Expr(Expr::Var("value".into())),
-                Stmt::Expr(Expr::Var("value".into())),
+                Stmt::Expr(Expr::Var("value".into(), Default::default())),
+                Stmt::Expr(Expr::Var("value".into(), Default::default())),
             ],
         };
         let analysis = crate::liveness::LivenessAnalysis::for_body(&body);
         let env = ShapeEnv::new();
         let base = lower_test_ctx_with_facts(FactSet::default());
-        let unknown = Stmt::Expr(Expr::Var("value".into()));
+        let unknown = Stmt::Expr(Expr::Var("value".into(), Default::default()));
         let unknown_ctx = LowerCtx {
             current_stmt: Some(&unknown),
             liveness: &analysis,
@@ -139968,7 +140053,7 @@ class CallbackHolder {
                 type_args: vec![],
                 receiver: None,
                 name: "consume".into(),
-                args: vec![Expr::Var("value".into()), Expr::Var("value".into())],
+                args: vec![Expr::Var("value".into(), Default::default()), Expr::Var("value".into(), Default::default())],
                 resolved: None,
             })],
         };
@@ -139996,13 +140081,13 @@ class CallbackHolder {
         env.insert_param_shape_with_java_type_and_binding("value",required.clone(),ty.clone(),Some(actual.clone()));
         let locals=vec![LocalPlan::new(sibling,"value".into(),ty.clone(),optional.clone(),false)];
         let ctx=LowerCtx{current_local_shapes:&locals,..base};
-        assert_eq!(current_planned_local_shape_for_expr(&Expr::Var("value".into()),&env,ctx),None,"known binding miss must not select later nullable resource by name");
+        assert_eq!(current_planned_local_shape_for_expr(&Expr::Var("value".into(), Default::default()),&env,ctx),None,"known binding miss must not select later nullable resource by name");
         let mut exact=locals.clone();exact.insert(0,LocalPlan::new(actual,"value".into(),ty,required.clone(),false));
         let ctx=LowerCtx{current_local_shapes:&exact,..base};
-        assert_eq!(current_planned_local_shape_for_expr(&Expr::Var("value".into()),&env,ctx),Some(required));
+        assert_eq!(current_planned_local_shape_for_expr(&Expr::Var("value".into(), Default::default()),&env,ctx),Some(required));
         let idless=ShapeEnv::new();
         let ctx=LowerCtx{current_local_shapes:&locals,..base};
-        assert_eq!(current_planned_local_shape_for_expr(&Expr::Var("value".into()),&idless,ctx),Some(optional),"compatibility name fallback remains for environments with no binding identity");
+        assert_eq!(current_planned_local_shape_for_expr(&Expr::Var("value".into(), Default::default()),&idless,ctx),Some(optional),"compatibility name fallback remains for environments with no binding identity");
     }
     #[test]
     fn source_callback_binding_identity_shared_resource_hook_uses_actual_input_carrier() {
@@ -140064,7 +140149,7 @@ class CallbackHolder {
         let fq=JavaType::Named{name:"java.lang.String".into(),args:vec![]};
         let check=|shape:RustSlotShape,ctx| {
             let mut env=ShapeEnv::new();env.insert_local_shape("text",shape);
-            native_string_equals_header_shape(&Expr::Var("text".into()),&env,ctx,&ExprRefinements::default()).is_some()
+            native_string_equals_header_shape(&Expr::Var("text".into(), Default::default()),&env,ctx,&ExprRefinements::default()).is_some()
         };
         for ty in [JavaType::String,fq.clone()] {
             let required=RustSlotShape::for_storage(ty.clone());
@@ -140087,7 +140172,7 @@ class CallbackHolder {
             for identity in [false,true] {
                 let mut mapped=mapped.clone();mapped.java_string_identity_representation=identity;
                 let mapped=lower_test_ctx_with_facts(mapped);let mut env=ShapeEnv::new();env.insert_local("left",JavaType::String);
-                if let Some(value)=lower_java_equality_call_expr_for_op(BinaryOp::Eq,Some(&Expr::Var("left".into())),"equals",&[Expr::Literal(Literal::String("x".into()))],None,&env,mapped,&ExprRefinements::default()) {
+                if let Some(value)=lower_java_equality_call_expr_for_op(BinaryOp::Eq,Some(&Expr::Var("left".into(), Default::default())),"equals",&[Expr::Literal(Literal::String("x".into()))],None,&env,mapped,&ExprRefinements::default()) {
                     let text=emit_expr(&value);
                     assert!(!text.contains("java_erased_any_equals_result")&&!text.contains("java_string_equals"),"declined backend cannot enter a hardcoded native equality operation via intrinsic spelling: {text}");
                 }
@@ -140098,7 +140183,7 @@ class CallbackHolder {
         }
         let argument_plan=|shape:RustSlotShape| {
             let mut env=ShapeEnv::new();env.insert_local_shape("argument",shape);
-            native_string_equals_argument_plan(&Expr::Var("argument".into()),&env,ctx,&ExprRefinements::default())
+            native_string_equals_argument_plan(&Expr::Var("argument".into(), Default::default()),&env,ctx,&ExprRefinements::default())
         };
         let numeric=RustSlotShape::for_storage(JavaType::Named{name:"java.lang.Integer".into(),args:vec![]});
         assert!(matches!(argument_plan(numeric),Some(NativeStringEqualsArgumentPlan::NumericHeader(_))));
@@ -140126,7 +140211,7 @@ class CallbackHolder {
                 provenance:crate::facts::FactProvenance::UserOverride,
             });
             let mapped=lower_test_ctx_with_facts(mapped);let mut env=ShapeEnv::new();env.insert_local_shape("argument",object.clone());
-            assert!(native_string_equals_argument_plan(&Expr::Var("argument".into()),&env,mapped,&ExprRefinements::default()).is_none(),"same-name Object mapping cannot publish default native kind authority");
+            assert!(native_string_equals_argument_plan(&Expr::Var("argument".into(), Default::default()),&env,mapped,&ExprRefinements::default()).is_none(),"same-name Object mapping cannot publish default native kind authority");
         }
         assert!(matches!(native_string_equals_argument_plan(&Expr::Literal(Literal::Null),&ShapeEnv::new(),ctx,&ExprRefinements::default()),Some(NativeStringEqualsArgumentPlan::Null)));
     }
@@ -140200,7 +140285,7 @@ class CallbackHolder {
             shape.java_ty=JavaType::Nullable(Box::new(shape.java_ty.clone()));
             env.insert_local_shape("left",shape.clone());env.insert_local_shape("right",shape);
             let expr=crate::parser::parse_expr("left.equals(right)");
-            let value=lower_java_equality_call_expr_for_op(BinaryOp::Eq,Some(&Expr::Var("left".into())),"equals",&[Expr::Var("right".into())],None,&env,ctx,&ExprRefinements::default()).unwrap();
+            let value=lower_java_equality_call_expr_for_op(BinaryOp::Eq,Some(&Expr::Var("left".into(), Default::default())),"equals",&[Expr::Var("right".into(), Default::default())],None,&env,ctx,&ExprRefinements::default()).unwrap();
             let text=emit_expr(&value);
             let twice=apply_result_propagation_policy_from_ctx(value.clone(),&expr,&env,ctx);
             let thrice=apply_result_propagation_policy_from_ctx(twice.clone(),&expr,&env,ctx);
@@ -140210,8 +140295,8 @@ class CallbackHolder {
         }
         facts.java_string_identity_representation=false;
         let ctx=lower_test_ctx_with_facts(facts);let mut env=ShapeEnv::new();env.insert_local("text",JavaType::String);
-        assert!(native_string_equals_header_shape(&Expr::Var("text".into()),&env,ctx,&ExprRefinements::default()).is_none(),"a text value is not an owning JavaString header");
-        assert!(lower_java_equality_call_expr_for_op(BinaryOp::Eq,Some(&Expr::Var("text".into())),"equals",&[Expr::Literal(Literal::String("x".into()))],None,&env,ctx,&ExprRefinements::default()).is_some(),"the existing intrinsic text-only operation path remains available separately");
+        assert!(native_string_equals_header_shape(&Expr::Var("text".into(), Default::default()),&env,ctx,&ExprRefinements::default()).is_none(),"a text value is not an owning JavaString header");
+        assert!(lower_java_equality_call_expr_for_op(BinaryOp::Eq,Some(&Expr::Var("text".into(), Default::default())),"equals",&[Expr::Literal(Literal::String("x".into()))],None,&env,ctx,&ExprRefinements::default()).is_some(),"the existing intrinsic text-only operation path remains available separately");
     }
 
     fn plain_static_route_test_ctx() -> LowerCtx<'static> {
@@ -140295,25 +140380,25 @@ class CallbackHolder {
         let shape = ctx.signatures.required_declared_field_shape(owner, field);
         let mut env = ShapeEnv::new();
         seed_primary_type_fields(&mut env, ctx.program, ctx.signatures);
-        assert!(captured_plain_assignment_value_route(&Expr::Var("CallbackValue".into()), &env, ctx));
-        assert!(captured_plain_assignment_value_route(&Expr::Var("callback_value".into()), &env, ctx),
+        assert!(captured_plain_assignment_value_route(&Expr::Var("CallbackValue".into(), Default::default()), &env, ctx));
+        assert!(captured_plain_assignment_value_route(&Expr::Var("callback_value".into(), Default::default()), &env, ctx),
             "existing semantic source/wire field alias retains the same actual declaration");
         assert_eq!(env.static_storage_field_semantic_name("UnrelatedValue"), Some("UnrelatedValue"),
             "the broad context field index is genuinely populated before lexical rejection");
-        assert!(!captured_plain_assignment_value_route(&Expr::Var("UnrelatedValue".into()), &env, ctx),
+        assert!(!captured_plain_assignment_value_route(&Expr::Var("UnrelatedValue".into(), Default::default()), &env, ctx),
             "a package sibling's broad environment index is not lexical field authority");
-        assert!(!captured_plain_assignment_value_route(&Expr::Var("CONST".into()), &env, ctx));
-        assert!(!captured_plain_assignment_value_route(&Expr::Var("missing".into()), &env, ctx));
+        assert!(!captured_plain_assignment_value_route(&Expr::Var("CONST".into(), Default::default()), &env, ctx));
+        assert!(!captured_plain_assignment_value_route(&Expr::Var("missing".into(), Default::default()), &env, ctx));
         let unproved_anonymous = LowerCtx { current_type: Some("__UnprovedAnonymous"),
             self_is_anonymous_adapter: true, ..ctx };
         assert!(anonymous_static_storage_place("CallbackValue", &env, unproved_anonymous).is_none(),
             "an anonymous-mode flag is not the original lexical-static receipt");
-        assert!(!captured_plain_assignment_value_route(&Expr::Var("CallbackValue".into()), &env, unproved_anonymous));
+        assert!(!captured_plain_assignment_value_route(&Expr::Var("CallbackValue".into(), Default::default()), &env, unproved_anonymous));
         let missing = SignaturePlan::default();
-        assert!(!captured_plain_assignment_value_route(&Expr::Var("CallbackValue".into()), &env,
+        assert!(!captured_plain_assignment_value_route(&Expr::Var("CallbackValue".into(), Default::default()), &env,
             LowerCtx { signatures: &missing, ..ctx }));
         let no_emission = std::sync::Arc::new(crate::source_emission::SourceEmissionPlan::default());
-        assert!(!captured_plain_assignment_value_route(&Expr::Var("CallbackValue".into()), &env,
+        assert!(!captured_plain_assignment_value_route(&Expr::Var("CallbackValue".into(), Default::default()), &env,
             LowerCtx { source_emission: &no_emission, ..ctx }));
         // The prefix veto is exercised against a POSITIVE compiler-owned
         // original anonymous lexical-static receipt, not an anonymous flag.
@@ -140344,7 +140429,7 @@ class CallbackHolder {
         let empty = ShapeEnv::new();
         assert!(anonymous_static_storage_place("CallbackValue", &empty, anonymous_ctx).is_some(),
             "the original compiler receipt positively authorizes the unshadowed static");
-        assert!(matches!(capture_local_static_assignment_place(&Expr::Var("CallbackValue".into()), &empty,
+        assert!(matches!(capture_local_static_assignment_place(&Expr::Var("CallbackValue".into(), Default::default()), &empty,
             anonymous_ctx, &ExprRefinements::default()).unwrap().store, CapturedAssignmentStore::StaticSetter { .. }));
         for kind in [crate::binding_id::BindingKind::Param, crate::binding_id::BindingKind::Local,
             crate::binding_id::BindingKind::CatchParam, crate::binding_id::BindingKind::LoopVariable] {
@@ -140373,15 +140458,15 @@ class CallbackHolder {
             assert!(id_only.local_type("CallbackValue").is_none() && id_only.local_shape("CallbackValue").is_none());
             assert!(anonymous_static_storage_place("CallbackValue", &id_only, anonymous_ctx).is_some(),
                 "the old operation ignores ID-only bindings; the shared capture must supply the veto");
-            assert!(!captured_plain_assignment_value_route(&Expr::Var("CallbackValue".into()), &id_only, anonymous_ctx));
-            assert!(capture_local_static_assignment_place(&Expr::Var("CallbackValue".into()), &id_only,
+            assert!(!captured_plain_assignment_value_route(&Expr::Var("CallbackValue".into(), Default::default()), &id_only, anonymous_ctx));
+            assert!(capture_local_static_assignment_place(&Expr::Var("CallbackValue".into(), Default::default()), &id_only,
                 anonymous_ctx, &ExprRefinements::default()).is_none(), "do not fall through to the same static declaration");
             // Re-seeding field metadata cannot replace the actual lexical ID.
             lexical.insert_preferred_static_storage_field_shape_owned_by_with_access_name(&owner.name,
                 "CallbackValue", "callback_value", shape.clone());
             for query in ["CallbackValue", "callback_value"] {
                 assert_eq!(lexical.binding_id(query), Some(&id));
-                assert!(!captured_plain_assignment_value_route(&Expr::Var(query.into()), &lexical, ctx));
+                assert!(!captured_plain_assignment_value_route(&Expr::Var(query.into(), Default::default()), &lexical, ctx));
             }
             let qualified = crate::parser::parse_expr("StaticRouteOwner.CallbackValue");
             assert!(captured_plain_assignment_value_route(&qualified, &lexical, ctx));
@@ -140594,10 +140679,10 @@ class CallbackHolder {
         env.insert_local_shape("receiver",good);
         assert!(captured_enum_payload_field(&crate::parser::parse_expr("receiver.shared"),&env,ctx).is_none(),"static field retains static route");
         env.insert_local_shape("count",value_shape(JavaType::Primitive(PrimitiveType::Int)));
-        assert!(captured_enum_payload_field(&Expr::Var("count".into()),&env,ctx).is_none(),"lexical local shadows field");
+        assert!(captured_enum_payload_field(&Expr::Var("count".into(), Default::default()),&env,ctx).is_none(),"lexical local shadows field");
         let mut parameter_env=ShapeEnv::new();
         parameter_env.insert_param_shape_with_java_type("count",value_shape(JavaType::Primitive(PrimitiveType::Int)),JavaType::Primitive(PrimitiveType::Int));
-        assert!(captured_enum_payload_field(&Expr::Var("count".into()),&parameter_env,ctx).is_none(),"actual parameter binding shadows field");
+        assert!(captured_enum_payload_field(&Expr::Var("count".into(), Default::default()),&parameter_env,ctx).is_none(),"actual parameter binding shadows field");
         let empty=SignaturePlan::default();
         let selected=captured_enum_payload_field(&target,&env,ctx).unwrap();
         assert!(capture_enum_payload_assignment_place(&selected,&env,LowerCtx{signatures:&empty,..ctx},&ExprRefinements::default()).is_none(),"missing storage receipt");
@@ -140608,7 +140693,7 @@ class CallbackHolder {
         assert_eq!(current_enum_payload_construction_instance(owner,phase),Some("__java_enum_instance"),"initializer receiver receipt is independent of constructor lexical locals/declaration");
         let phase_env=ShapeEnv::new();
         for name in ["count","initial"] {
-            let target=Expr::FieldAccess(Box::new(Expr::This),name.into());
+            let target=Expr::FieldAccess(Box::new(Expr::This),name.into(), Default::default());
             let selected=captured_enum_payload_field(&target,&phase_env,phase).expect("actual current enum initializer field");
             assert!(capture_enum_payload_assignment_place(&selected,&phase_env,phase,&ExprRefinements::default()).is_some(),"current primitive/final initializer storage {name}");
             let method=owner.members.iter().find_map(|member|match member {
@@ -140750,7 +140835,7 @@ class CallbackHolder {
         env.insert_local_shape_with_java_type("item", actual.clone(), item_ty);
 
         let lowered = lower_optional_argument_for_borrowed_target(
-            &Expr::Var("item".to_string()),
+            &Expr::Var("item".to_string(), Default::default()),
             &env,
             &target,
             &actual,
@@ -140791,7 +140876,7 @@ class CallbackHolder {
 
         let adapted = adapt_owned_native_borrow_argument(
             lowered,
-            &Expr::Var("value".to_string()),
+            &Expr::Var("value".to_string(), Default::default()),
             &target,
             &actual,
             ctx,
@@ -140818,7 +140903,7 @@ class CallbackHolder {
         );
         let adapted_enum = adapt_owned_native_borrow_argument(
             lowered_enum,
-            &Expr::Var("reader".to_string()),
+            &Expr::Var("reader".to_string(), Default::default()),
             &target_enum,
             &actual_enum,
             ctx,
@@ -140834,7 +140919,7 @@ class CallbackHolder {
         );
         let adapted_mut = adapt_owned_native_borrow_argument(
             lowered_mut,
-            &Expr::Var("tokenizer".to_string()),
+            &Expr::Var("tokenizer".to_string(), Default::default()),
             &target_mut,
             &actual_enum,
             ctx,
@@ -141602,7 +141687,7 @@ interface Joined extends Relay<String>, Named {}
                 zero_arg_constructor(
                     "Parent",
                     vec![Stmt::Assign {
-                        target: Expr::FieldAccess(Box::new(Expr::This), "value".to_string()),
+                        target: Expr::FieldAccess(Box::new(Expr::This), "value".to_string(), Default::default()),
                         value: Expr::Literal(Literal::Int(7)),
                     }],
                 ),
@@ -142523,7 +142608,7 @@ interface Joined extends Relay<String>, Named {}
             current_type: Some("Item"),
             ..lower_test_ctx()
         };
-        let expr = Expr::Var("VALUES".to_string());
+        let expr = Expr::Var("VALUES".to_string(), Default::default());
 
         assert_eq!(
             static_final_const_array_field_type(&expr, ambiguous_ctx),
@@ -142537,7 +142622,7 @@ interface Joined extends Relay<String>, Named {}
             static_final_const_array_field_type(&expr, exact_ctx),
             Some(&array_ty)
         );
-        let qualified_expr = Expr::Var("a.Item.VALUES".to_string());
+        let qualified_expr = Expr::Var("a.Item.VALUES".to_string(), Default::default());
         assert_eq!(
             static_final_const_array_field_type(&qualified_expr, exact_ctx),
             Some(&array_ty)
@@ -142982,14 +143067,14 @@ class Path {
             },
         ));
         for receiver in [
-            Expr::Var("lookup".to_string()),
-            Expr::FieldAccess(Box::new(Expr::This), "lookup".to_string()),
+            Expr::Var("lookup".to_string(), Default::default()),
+            Expr::FieldAccess(Box::new(Expr::This), "lookup".to_string(), Default::default()),
         ] {
             let call = Expr::Call { origin: Default::default(),
                 type_args: Vec::new(),
                 receiver: Some(Box::new(receiver)),
                 name: "find".to_string(),
-                args: vec![Expr::Var("sample".to_string())],
+                args: vec![Expr::Var("sample".to_string(), Default::default())],
                 resolved: None,
             };
 
@@ -143021,10 +143106,10 @@ class Path {
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::FieldAccess(
                 Box::new(Expr::This),
-                "lookup".to_string(),
+                "lookup".to_string(), Default::default(),
             ))),
             name: "find".to_string(),
-            args: vec![Expr::Var("sample".to_string())],
+            args: vec![Expr::Var("sample".to_string(), Default::default())],
             resolved: None,
         };
 
@@ -143079,7 +143164,7 @@ class Path {
             current_type: Some("Holder"),
             ..lower_test_ctx()
         };
-        let expr = Expr::Var("INSTANCE".to_string());
+        let expr = Expr::Var("INSTANCE".to_string(), Default::default());
         let slot = Slot::Assignment(RustSlotShape::for_storage(config_ty));
 
         assert_eq!(
@@ -143131,8 +143216,8 @@ class Path {
             JavaType::String,
         );
         let receiver = Expr::FieldAccess(
-            Box::new(Expr::Var("LogSpace".to_string())),
-            "INST".to_string(),
+            Box::new(Expr::Var("LogSpace".to_string(), Default::default())),
+            "INST".to_string(), Default::default(),
         );
         let conservative = owner_associated_path_projection("LogSpace", "INST");
 
@@ -143278,9 +143363,9 @@ class Path {
         );
         assert_eq!(
             lower_source_input_stream_read_byte_array_call(
-                Some(&Expr::Var("stream".to_string())),
+                Some(&Expr::Var("stream".to_string(), Default::default())),
                 "read",
-                &[Expr::Var("bytes".to_string())],
+                &[Expr::Var("bytes".to_string(), Default::default())],
                 &env,
                 ctx,
                 &ExprRefinements::default(),
@@ -143473,9 +143558,9 @@ class Path {
         };
 
         assert!(!java_objects_equals_static_call(
-            Some(&Expr::Var("Objects".to_string())),
+            Some(&Expr::Var("Objects".to_string(), Default::default())),
             "equals",
-            &[Expr::Var("a".to_string()), Expr::Var("b".to_string())],
+            &[Expr::Var("a".to_string(), Default::default()), Expr::Var("b".to_string(), Default::default())],
             None,
             &ShapeEnv::default(),
             ctx,
@@ -143873,7 +143958,7 @@ class Path {
         );
         let expr = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
-            receiver: Some(Box::new(Expr::Var("item".to_string()))),
+            receiver: Some(Box::new(Expr::Var("item".to_string(), Default::default()))),
             name: "toString".to_string(),
             args: Vec::new(),
             resolved: None,
@@ -144107,7 +144192,7 @@ class Path {
                 body: Some(Block {
                     statements: vec![Stmt::Return(Some(Expr::FieldAccess(
                         Box::new(Expr::This),
-                        field.to_string(),
+                        field.to_string(), Default::default(),
                     )))],
                 }),
                 span: Default::default(),
@@ -144156,7 +144241,7 @@ class Path {
         );
         let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
-            receiver: Some(Box::new(Expr::Var("item".to_string()))),
+            receiver: Some(Box::new(Expr::Var("item".to_string(), Default::default()))),
             name: "get".to_string(),
             args: Vec::new(),
             resolved: Some(ResolvedCall {
@@ -144413,18 +144498,18 @@ class Source {
         };
         let env = ShapeEnv::default();
         let ambiguous = Expr::FieldAccess(
-            Box::new(Expr::Var("Item".to_string())),
-            "VALUES".to_string(),
+            Box::new(Expr::Var("Item".to_string(), Default::default())),
+            "VALUES".to_string(), Default::default(),
         );
 
         assert!(static_storage_element_target_owner_field(&ambiguous, &env, ctx).is_none());
 
         let exact_owner = Expr::FieldAccess(
             Box::new(Expr::FieldAccess(
-                Box::new(Expr::Var("a".to_string())),
-                "Item".to_string(),
+                Box::new(Expr::Var("a".to_string(), Default::default())),
+                "Item".to_string(), Default::default(),
             )),
-            "VALUES".to_string(),
+            "VALUES".to_string(), Default::default(),
         );
         assert_eq!(
             static_storage_element_target_owner_field(&exact_owner, &env, ctx)
@@ -144433,8 +144518,8 @@ class Source {
         );
 
         let emitted_owner = Expr::FieldAccess(
-            Box::new(Expr::Var("AItem".to_string())),
-            "VALUES".to_string(),
+            Box::new(Expr::Var("AItem".to_string(), Default::default())),
+            "VALUES".to_string(), Default::default(),
         );
         assert_eq!(
             static_storage_element_target_owner_field(&emitted_owner, &env, ctx)
@@ -144457,7 +144542,7 @@ class Source {
             ..lower_test_ctx()
         };
 
-        let plan = static_storage_update_plan(&Expr::Var("count".to_string()), &env, ctx)
+        let plan = static_storage_update_plan(&Expr::Var("count".to_string(), Default::default()), &env, ctx)
             .expect("bare static storage update should resolve through recorded field owner");
 
         assert_eq!(emit_expr(&plan.getter), "ACounter::__static_count()");
@@ -144559,7 +144644,7 @@ class Source {
         let env = ShapeEnv::default();
 
         let signature = source_context_static_method_fallback_signature(
-            Some(&Expr::Var("Util".to_string())),
+            Some(&Expr::Var("Util".to_string(), Default::default())),
             "make",
             &[],
             &env,
@@ -144590,7 +144675,7 @@ class Source {
         let ctx = source_fallback_test_lexical_context(ctx);
         let env = ShapeEnv::default();
         let receiver =
-            Expr::FieldAccess(Box::new(Expr::Var("dep".to_string())), "Util".to_string());
+            Expr::FieldAccess(Box::new(Expr::Var("dep".to_string(), Default::default())), "Util".to_string(), Default::default());
 
         let signature = source_context_static_method_fallback_signature(
             Some(&receiver),
@@ -144624,7 +144709,7 @@ class Source {
         let env = ShapeEnv::default();
 
         let signature = source_context_static_method_fallback_signature(
-            Some(&Expr::Var("Util".to_string())),
+            Some(&Expr::Var("Util".to_string(), Default::default())),
             "value",
             &[],
             &env,
@@ -144653,7 +144738,7 @@ class Source {
         let env = ShapeEnv::default();
 
         let signature = source_context_static_method_fallback_signature(
-            Some(&Expr::Var("Util".to_string())),
+            Some(&Expr::Var("Util".to_string(), Default::default())),
             "value",
             &[],
             &env,
@@ -144694,7 +144779,7 @@ class Source {
             },
         );
         let receiver =
-            Expr::FieldAccess(Box::new(Expr::Var("dep".to_string())), "Util".to_string());
+            Expr::FieldAccess(Box::new(Expr::Var("dep".to_string(), Default::default())), "Util".to_string(), Default::default());
 
         assert!(
             source_context_static_method_fallback_signature(
@@ -144738,7 +144823,7 @@ class Source {
         for receiver in ["Util", "DepUtil"] {
             let lookup = |argument: Expr, argument_type: JavaType| {
                 if receiver == "Util" {
-                    source_context_static_method_fallback_signature(Some(&Expr::Var(receiver.into())), "pick", &[argument], &env, ctx)
+                    source_context_static_method_fallback_signature(Some(&Expr::Var(receiver.into(), Default::default())), "pick", &[argument], &env, ctx)
                 } else {
                     // DepUtil is an emitted Rust identifier, not a Java import
                     // alias. Replay the canonical resolved source owner using
@@ -144748,7 +144833,7 @@ class Source {
                     let resolved = ResolvedCall { invocation: None, type_args: vec![], kind: CallKind::Static,
                         declaring_type: "dep.Util".into(), rust_name: "pick".into(),
                         return_type: JavaType::Primitive(PrimitiveType::Int), arg_target_types: vec![argument_type], arg_coercions: vec![] };
-                    source_context_resolved_static_method_fallback_signature(Some(&Expr::Var(receiver.into())), "pick", &[argument], Some(&resolved), &env, resolved_ctx)
+                    source_context_resolved_static_method_fallback_signature(Some(&Expr::Var(receiver.into(), Default::default())), "pick", &[argument], Some(&resolved), &env, resolved_ctx)
                 }
             };
             let int_signature = lookup(Expr::Literal(Literal::Int(1)), JavaType::Primitive(PrimitiveType::Int))
@@ -144763,7 +144848,7 @@ class Source {
         env.insert_static_type_alias("Util", "dep.Util");
         env.insert_static_type_alias("DepUtil", "dep.Util");
         let aliased_signature = source_context_static_method_fallback_signature(
-            Some(&Expr::Var("Util".to_string())),
+            Some(&Expr::Var("Util".to_string(), Default::default())),
             "pick",
             &[Expr::Literal(Literal::String("ab".to_string()))],
             &env,
@@ -144822,7 +144907,7 @@ class Source {
 
         let expr = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
-            receiver: Some(Box::new(Expr::Var("Util".to_string()))),
+            receiver: Some(Box::new(Expr::Var("Util".to_string(), Default::default()))),
             name: "pick".to_string(),
             args: vec![Expr::Literal(Literal::String("ab".to_string()))],
             resolved: Some(ResolvedCall {
@@ -144869,7 +144954,7 @@ class Source {
         };
         let env = ShapeEnv::default();
         let receiver =
-            Expr::FieldAccess(Box::new(Expr::Var("dep".to_string())), "Util".to_string());
+            Expr::FieldAccess(Box::new(Expr::Var("dep".to_string(), Default::default())), "Util".to_string(), Default::default());
         let resolved = ResolvedCall {
             invocation: None,
             type_args: Vec::new(),
@@ -144921,7 +145006,7 @@ class Source {
             },
         );
         let receiver =
-            Expr::FieldAccess(Box::new(Expr::Var("dep".to_string())), "Util".to_string());
+            Expr::FieldAccess(Box::new(Expr::Var("dep".to_string(), Default::default())), "Util".to_string(), Default::default());
         let resolved = ResolvedCall {
             invocation: None,
             type_args: Vec::new(),
@@ -144963,15 +145048,15 @@ class Source {
         env.insert_static_type_alias("Alias", "a.Util");
 
         assert_eq!(
-            explicit_source_static_receiver_type(Some(&Expr::Var("Alias".to_string())), &env, ctx),
+            explicit_source_static_receiver_type(Some(&Expr::Var("Alias".to_string(), Default::default())), &env, ctx),
             Some("a.Util".to_string())
         );
         assert_eq!(
-            explicit_source_static_receiver_type(Some(&Expr::Var("AUtil".to_string())), &env, ctx),
+            explicit_source_static_receiver_type(Some(&Expr::Var("AUtil".to_string(), Default::default())), &env, ctx),
             Some("a.Util".to_string())
         );
         assert_eq!(
-            explicit_source_static_receiver_type(Some(&Expr::Var("Util".to_string())), &env, ctx),
+            explicit_source_static_receiver_type(Some(&Expr::Var("Util".to_string(), Default::default())), &env, ctx),
             Some("a.Util".to_string())
         );
     }
@@ -144998,11 +145083,11 @@ class Source {
         env.insert_static_type_alias("Alias", "Item");
 
         assert_eq!(
-            explicit_source_static_receiver_type(Some(&Expr::Var("Item".to_string())), &env, ctx),
+            explicit_source_static_receiver_type(Some(&Expr::Var("Item".to_string(), Default::default())), &env, ctx),
             None
         );
         assert_eq!(
-            explicit_source_static_receiver_type(Some(&Expr::Var("Alias".to_string())), &env, ctx),
+            explicit_source_static_receiver_type(Some(&Expr::Var("Alias".to_string(), Default::default())), &env, ctx),
             None
         );
     }
@@ -145028,7 +145113,7 @@ class Source {
         let env = ShapeEnv::default();
 
         assert_eq!(
-            explicit_source_static_receiver_type(Some(&Expr::Var("Util".to_string())), &env, ctx),
+            explicit_source_static_receiver_type(Some(&Expr::Var("Util".to_string(), Default::default())), &env, ctx),
             Some("a.Util".to_string())
         );
     }
@@ -145120,7 +145205,7 @@ class Source {
 
         let resolved = None;
         let method = source_call_method_decl(
-            Some(&Expr::Var("Guard".to_string())),
+            Some(&Expr::Var("Guard".to_string(), Default::default())),
             "require",
             1,
             &resolved,
@@ -145164,7 +145249,7 @@ class Source {
         };
 
         let signature = source_context_resolved_static_method_fallback_signature(
-            Some(&Expr::Var("Util".to_string())),
+            Some(&Expr::Var("Util".to_string(), Default::default())),
             "make",
             &[],
             Some(&resolved),
@@ -145245,8 +145330,8 @@ class Source {
             ..lower_test_ctx()
         };
         let receiver = Expr::FieldAccess(
-            Box::new(Expr::Var("Owner".to_string())),
-            "cached".to_string(),
+            Box::new(Expr::Var("Owner".to_string(), Default::default())),
+            "cached".to_string(), Default::default(),
         );
 
         assert_eq!(
@@ -145289,8 +145374,8 @@ class Source {
             ..lower_test_ctx()
         };
         let receiver = Expr::FieldAccess(
-            Box::new(Expr::Var("Owner".to_string())),
-            "cached".to_string(),
+            Box::new(Expr::Var("Owner".to_string(), Default::default())),
+            "cached".to_string(), Default::default(),
         );
 
         assert_eq!(
@@ -145326,7 +145411,7 @@ class Source {
         );
 
         let signature = source_context_receiver_method_fallback_signature(
-            Some(&Expr::Var("helper".to_string())),
+            Some(&Expr::Var("helper".to_string(), Default::default())),
             "work",
             &[],
             &env,
@@ -145377,7 +145462,7 @@ class Source {
         );
 
         let signature = fallback_receiver_method_signature(
-            Some(&Expr::Var("helper".to_string())),
+            Some(&Expr::Var("helper".to_string(), Default::default())),
             "work",
             &[],
             &env,
@@ -145431,7 +145516,7 @@ class Source {
         );
 
         let signature = source_context_receiver_method_fallback_signature(
-            Some(&Expr::Var("helper".to_string())),
+            Some(&Expr::Var("helper".to_string(), Default::default())),
             "pick",
             &[Expr::Literal(Literal::String("ab".to_string()))],
             &env,
@@ -145444,7 +145529,7 @@ class Source {
         assert_eq!(signature.arg_shapes[0].java_ty, JavaType::String);
 
         let repeated = source_context_receiver_method_fallback_signature(
-            Some(&Expr::Var("helper".to_string())),
+            Some(&Expr::Var("helper".to_string(), Default::default())),
             "pick",
             &[Expr::Literal(Literal::String("cd".to_string()))],
             &env,
@@ -145459,7 +145544,7 @@ class Source {
         );
 
         let integer = source_context_receiver_method_fallback_signature(
-            Some(&Expr::Var("helper".to_string())),
+            Some(&Expr::Var("helper".to_string(), Default::default())),
             "pick",
             &[Expr::Literal(Literal::Int(7))],
             &env,
@@ -145505,7 +145590,7 @@ class Source {
         );
 
         let signature = source_context_receiver_method_fallback_signature(
-            Some(&Expr::Var("counter".to_string())),
+            Some(&Expr::Var("counter".to_string(), Default::default())),
             "advance",
             &[],
             &env,
@@ -145827,17 +145912,17 @@ class Source {
         let mut env = ShapeEnv::default();
 
         assert!(static_owner_receiver_is_emitted_program_type(
-            Some(&Expr::Var("AItem".to_string())),
+            Some(&Expr::Var("AItem".to_string(), Default::default())),
             &env,
             ctx
         ));
         assert!(static_owner_receiver_is_emitted_program_type(
-            Some(&Expr::Var("b.Item".to_string())),
+            Some(&Expr::Var("b.Item".to_string(), Default::default())),
             &env,
             ctx
         ));
         assert!(!static_owner_receiver_is_emitted_program_type(
-            Some(&Expr::Var("Item".to_string())),
+            Some(&Expr::Var("Item".to_string(), Default::default())),
             &env,
             ctx
         ));
@@ -145845,25 +145930,25 @@ class Source {
         env.insert_static_type_alias("Alias".to_string(), "a.Item".to_string());
         env.insert_static_type_alias("ContextAlias".to_string(), "c.Item".to_string());
         assert!(static_owner_receiver_is_emitted_program_type(
-            Some(&Expr::Var("Alias".to_string())),
+            Some(&Expr::Var("Alias".to_string(), Default::default())),
             &env,
             ctx
         ));
         assert!(!static_owner_receiver_is_emitted_program_type(
-            Some(&Expr::Var("ContextAlias".to_string())),
+            Some(&Expr::Var("ContextAlias".to_string(), Default::default())),
             &env,
             ctx
         ));
         let mut local_shadow=env.clone(); local_shadow.insert_local("AItem",JavaType::String);
-        assert!(!static_owner_receiver_is_emitted_program_type(Some(&Expr::Var("AItem".into())),&local_shadow,ctx));
+        assert!(!static_owner_receiver_is_emitted_program_type(Some(&Expr::Var("AItem".into(), Default::default())),&local_shadow,ctx));
         let mut field_shadow=env.clone();field_shadow.insert_field_shape("AItem",RustSlotShape::for_storage(JavaType::String));
-        assert!(!static_owner_receiver_is_emitted_program_type(Some(&Expr::Var("AItem".into())),&field_shadow,ctx));
+        assert!(!static_owner_receiver_is_emitted_program_type(Some(&Expr::Var("AItem".into(), Default::default())),&field_shadow,ctx));
         let parsed=crate::parser::parse_java_source("class Outer {static class Item {}}");
         let nested=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics).program;
         let nested_ctx=LowerCtx {program:&nested,..ctx};
-        assert!(!static_owner_receiver_is_emitted_program_type(Some(&Expr::Var("Item".into())),&env,nested_ctx),
+        assert!(!static_owner_receiver_is_emitted_program_type(Some(&Expr::Var("Item".into(), Default::default())),&env,nested_ctx),
             "a unique nested leaf is not an emitted key");
-        assert!(static_owner_receiver_is_emitted_program_type(Some(&Expr::Var("Outer_Item".into())),&env,nested_ctx));
+        assert!(static_owner_receiver_is_emitted_program_type(Some(&Expr::Var("Outer_Item".into(), Default::default())),&env,nested_ctx));
 
     }
 
@@ -146319,31 +146404,31 @@ class ResourceInitializerLiveness {
         env.insert_static_type_alias("Exact", "a.Item");
 
         assert!(!explicit_static_receiver_matches_resolved_owner(
-            &Expr::Var("Item".to_string()),
+            &Expr::Var("Item".to_string(), Default::default()),
             "a.Item",
             &env,
             ctx,
         ));
         assert!(!explicit_static_receiver_matches_resolved_owner(
-            &Expr::Var("Alias".to_string()),
+            &Expr::Var("Alias".to_string(), Default::default()),
             "a.Item",
             &env,
             ctx,
         ));
         assert!(explicit_static_receiver_matches_resolved_owner(
-            &Expr::Var("Exact".to_string()),
+            &Expr::Var("Exact".to_string(), Default::default()),
             "a.Item",
             &env,
             ctx,
         ));
         assert!(explicit_static_receiver_matches_resolved_owner(
-            &Expr::Var("AItem".to_string()),
+            &Expr::Var("AItem".to_string(), Default::default()),
             "a.Item",
             &env,
             ctx,
         ));
         assert!(explicit_static_receiver_matches_resolved_owner(
-            &Expr::Var("b.Item".to_string()),
+            &Expr::Var("b.Item".to_string(), Default::default()),
             "b.Item",
             &env,
             ctx,
@@ -146371,13 +146456,13 @@ class ResourceInitializerLiveness {
         let env = ShapeEnv::default();
 
         assert!(explicit_static_receiver_matches_resolved_owner(
-            &Expr::Var("Item".to_string()),
+            &Expr::Var("Item".to_string(), Default::default()),
             "a.Item",
             &env,
             ctx,
         ));
         assert!(!explicit_static_receiver_matches_resolved_owner(
-            &Expr::Var("Item".to_string()),
+            &Expr::Var("Item".to_string(), Default::default()),
             "b.Item",
             &env,
             ctx,
@@ -146400,12 +146485,12 @@ class ResourceInitializerLiveness {
         let expr = qualified_new_expr(
             Expr::Binary {
                 op: BinaryOp::Assign,
-                left: Box::new(Expr::Var("receiver".to_string())),
+                left: Box::new(Expr::Var("receiver".to_string(), Default::default())),
                 right: Box::new(Expr::Literal(Literal::Int(1))),
             },
             vec![Expr::Unary {
                 op: UnaryOp::PostInc,
-                expr: Box::new(Expr::Var("arg".to_string())),
+                expr: Box::new(Expr::Var("arg".to_string(), Default::default())),
             }],
         );
         let mut names = std::collections::HashSet::new();
@@ -146424,7 +146509,7 @@ class ResourceInitializerLiveness {
             kind: crate::java_ir::ConstructorInvocationKind::This,
             args: vec![Expr::Unary {
                 op: UnaryOp::PostInc,
-                expr: Box::new(Expr::Var("value".to_string())),
+                expr: Box::new(Expr::Var("value".to_string(), Default::default())),
             }],
             resolved: None,
         }];
@@ -146442,21 +146527,21 @@ class ResourceInitializerLiveness {
     fn self_read_scan_sees_qualified_new_receiver() {
         let mut env = ShapeEnv::default();
         env.insert_field("outer", JavaType::Primitive(PrimitiveType::Int));
-        let expr = qualified_new_expr(Expr::Var("outer".to_string()), Vec::new());
+        let expr = qualified_new_expr(Expr::Var("outer".to_string(), Default::default()), Vec::new());
 
         assert!(expr_reads_self(&expr, &env, lower_test_ctx()));
     }
 
     #[test]
     fn local_read_scan_sees_qualified_new_receiver() {
-        let expr = qualified_new_expr(Expr::Var("source".to_string()), Vec::new());
+        let expr = qualified_new_expr(Expr::Var("source".to_string(), Default::default()), Vec::new());
 
         assert!(expr_reads_local_name(&expr, "source"));
     }
 
     #[test]
     fn read_count_scan_sees_qualified_new_receiver() {
-        let expr = qualified_new_expr(Expr::Var("source".to_string()), Vec::new());
+        let expr = qualified_new_expr(Expr::Var("source".to_string(), Default::default()), Vec::new());
         let mut counts = HashMap::new();
 
         collect_expr_read_counts(&expr, &mut counts);
@@ -146466,7 +146551,7 @@ class ResourceInitializerLiveness {
 
     #[test]
     fn read_name_scan_sees_qualified_new_receiver() {
-        let expr = qualified_new_expr(Expr::Var("source".to_string()), Vec::new());
+        let expr = qualified_new_expr(Expr::Var("source".to_string(), Default::default()), Vec::new());
         let mut names = std::collections::HashSet::new();
 
         collect_expr_read_names(&expr, &mut names);
@@ -146481,7 +146566,7 @@ class ResourceInitializerLiveness {
     fn read_name_scan_sees_delegated_constructor_args() {
         let stmts = [Stmt::ConstructorInvocation {
             kind: crate::java_ir::ConstructorInvocationKind::Super,
-            args: vec![Expr::Var("source".to_string())],
+            args: vec![Expr::Var("source".to_string(), Default::default())],
             resolved: None,
         }];
         let mut names = std::collections::HashSet::new();
@@ -146500,7 +146585,7 @@ class ResourceInitializerLiveness {
             kind: crate::java_ir::ConstructorInvocationKind::This,
             args: vec![Expr::Call { origin: Default::default(),
                 type_args: Vec::new(),
-                receiver: Some(Box::new(Expr::Var("entry".to_string()))),
+                receiver: Some(Box::new(Expr::Var("entry".to_string(), Default::default()))),
                 name: "setValue".to_string(),
                 args: vec![Expr::Literal(Literal::Int(1))],
                 resolved: None,
@@ -146516,10 +146601,10 @@ class ResourceInitializerLiveness {
         let expr = qualified_new_expr(
             Expr::Call { origin: Default::default(),
                 type_args: Vec::new(),
-                receiver: Some(Box::new(Expr::Var("Collections".to_string()))),
+                receiver: Some(Box::new(Expr::Var("Collections".to_string(), Default::default()))),
                 name: "sort".to_string(),
                 args: vec![
-                    Expr::Var("items".to_string()),
+                    Expr::Var("items".to_string(), Default::default()),
                     Expr::Lambda { origin: Default::default(),
                         params: Vec::new(),
                         body: LambdaBody::Expr(Box::new(Expr::Literal(Literal::Int(0)))),
@@ -146789,8 +146874,8 @@ class ResourceInitializerLiveness {
         let mut env = env_with_refinable_bound_list_local(binding.clone());
 
         refine_assigned_local_shape(
-            &Expr::Var("value".to_string()),
-            &Expr::Var("rhs".to_string()),
+            &Expr::Var("value".to_string(), Default::default()),
+            &Expr::Var("rhs".to_string(), Default::default()),
             &mut env,
             lower_test_ctx(),
         );
@@ -146809,8 +146894,8 @@ class ResourceInitializerLiveness {
         let mut env = env_with_refinable_bound_list_local(binding.clone());
         let then_block = Block {
             statements: vec![Stmt::Assign {
-                target: Expr::Var("value".to_string()),
-                value: Expr::Var("rhs".to_string()),
+                target: Expr::Var("value".to_string(), Default::default()),
+                value: Expr::Var("rhs".to_string(), Default::default()),
             }],
         };
 
@@ -147593,7 +147678,7 @@ class ResourceInitializerLiveness {
                 args: vec![JavaType::String],
             },
         );
-        env.insert_map_key_set_view_receiver("keys", Expr::Var("values".to_string()));
+        env.insert_map_key_set_view_receiver("keys", Expr::Var("values".to_string(), Default::default()));
 
         let lowered = lower_map_view_remove_call(
             receiver.as_deref(),
@@ -147645,7 +147730,7 @@ class ResourceInitializerLiveness {
                 args: vec![JavaType::String],
             },
         );
-        env.insert_map_key_set_view_receiver("keys", Expr::Var("values".to_string()));
+        env.insert_map_key_set_view_receiver("keys", Expr::Var("values".to_string(), Default::default()));
 
         let lowered = lower_map_view_remove_call(
             receiver.as_deref(),
@@ -147720,7 +147805,7 @@ class ResourceInitializerLiveness {
                 args: vec![JavaType::String],
             },
         );
-        env.insert_map_key_set_view_receiver("keys", Expr::Var("values".to_string()));
+        env.insert_map_key_set_view_receiver("keys", Expr::Var("values".to_string(), Default::default()));
 
         let lowered = lower_map_view_remove_call(
             receiver.as_deref(),
@@ -147783,7 +147868,7 @@ class ResourceInitializerLiveness {
                 args: vec![JavaType::String],
             },
         );
-        env.insert_map_key_set_view_receiver("keys", Expr::Var("values".to_string()));
+        env.insert_map_key_set_view_receiver("keys", Expr::Var("values".to_string(), Default::default()));
 
         let lowered = lower_map_view_remove_call(
             receiver.as_deref(),
@@ -147846,7 +147931,7 @@ class ResourceInitializerLiveness {
             },
         );
         env.insert_local("value", JavaType::String);
-        env.insert_map_key_set_view_receiver("keys", Expr::Var("values".to_string()));
+        env.insert_map_key_set_view_receiver("keys", Expr::Var("values".to_string(), Default::default()));
         let mut ctx = lower_test_ctx();
         ctx.result_propagation_mode = ResultPropagationMode::Propagate;
 
@@ -148122,7 +148207,7 @@ class ResourceInitializerLiveness {
             },
         );
         env.insert_local("value", JavaType::String);
-        env.insert_unmodifiable_collection_view_source("view", Expr::Var("values".to_string()));
+        env.insert_unmodifiable_collection_view_source("view", Expr::Var("values".to_string(), Default::default()));
         let mut ctx = lower_test_ctx();
         ctx.result_propagation_mode = ResultPropagationMode::Propagate;
 
@@ -148165,7 +148250,7 @@ class ResourceInitializerLiveness {
                 args: vec![JavaType::String],
             },
         );
-        env.insert_fixed_size_list_view_args("view", vec![Expr::Var("value".to_string())]);
+        env.insert_fixed_size_list_view_args("view", vec![Expr::Var("value".to_string(), Default::default())]);
         let mut ctx = lower_test_ctx();
         ctx.result_propagation_mode = ResultPropagationMode::Propagate;
 
@@ -148278,7 +148363,7 @@ class ResourceInitializerLiveness {
                 args: vec![JavaType::String],
             },
         );
-        env.insert_map_key_set_view_receiver("keys", Expr::Var("values".to_string()));
+        env.insert_map_key_set_view_receiver("keys", Expr::Var("values".to_string(), Default::default()));
 
         let clear_expr = crate::parser::parse_expr("keys.clear()");
         let Expr::Call {
@@ -148352,7 +148437,7 @@ class ResourceInitializerLiveness {
                 args: vec![JavaType::String],
             },
         );
-        env.insert_map_values_view_receiver("vals", Expr::Var("values".to_string()));
+        env.insert_map_values_view_receiver("vals", Expr::Var("values".to_string(), Default::default()));
 
         let lowered = lower_map_view_remove_call(
             receiver.as_deref(),
@@ -148456,7 +148541,7 @@ class ResourceInitializerLiveness {
                 args: vec![JavaType::String],
             },
         );
-        env.insert_map_values_view_receiver("vals", Expr::Var("values".to_string()));
+        env.insert_map_values_view_receiver("vals", Expr::Var("values".to_string(), Default::default()));
 
         let lowered = lower_map_view_remove_call(
             receiver.as_deref(),
@@ -148519,7 +148604,7 @@ class ResourceInitializerLiveness {
                 args: vec![JavaType::String],
             },
         );
-        env.insert_map_values_view_receiver("vals", Expr::Var("values".to_string()));
+        env.insert_map_values_view_receiver("vals", Expr::Var("values".to_string(), Default::default()));
 
         let lowered = lower_map_view_remove_call(
             receiver.as_deref(),
@@ -148571,7 +148656,7 @@ class ResourceInitializerLiveness {
                 args: vec![JavaType::String],
             },
         );
-        env.insert_map_values_view_receiver("vals", Expr::Var("values".to_string()));
+        env.insert_map_values_view_receiver("vals", Expr::Var("values".to_string(), Default::default()));
 
         let clear_expr = crate::parser::parse_expr("vals.clear()");
         let Expr::Call {
@@ -148638,7 +148723,7 @@ class ResourceInitializerLiveness {
                 }],
             },
         );
-        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string()));
+        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string(), Default::default()));
 
         let clear_expr = crate::parser::parse_expr("entries.clear()");
         let Expr::Call {
@@ -148722,7 +148807,7 @@ class ResourceInitializerLiveness {
                 args: vec![JavaType::String, JavaType::String],
             },
         );
-        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string()));
+        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string(), Default::default()));
         let mut ctx = lower_test_ctx();
         ctx.result_propagation_mode = ResultPropagationMode::Propagate;
 
@@ -148795,7 +148880,7 @@ class ResourceInitializerLiveness {
                 }],
             },
         );
-        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string()));
+        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string(), Default::default()));
 
         let lowered = lower_map_view_remove_call(
             receiver.as_deref(),
@@ -148864,7 +148949,7 @@ class ResourceInitializerLiveness {
                 }],
             },
         );
-        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string()));
+        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string(), Default::default()));
 
         let lowered = lower_map_view_remove_call(
             receiver.as_deref(),
@@ -148919,7 +149004,7 @@ class ResourceInitializerLiveness {
                 }],
             },
         );
-        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string()));
+        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string(), Default::default()));
 
         for (call, expected) in [
             ("entries.containsAll(entries)", "true"),
@@ -148989,7 +149074,7 @@ class ResourceInitializerLiveness {
                 }],
             },
         );
-        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string()));
+        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string(), Default::default()));
 
         let lowered = lower_map_view_remove_call(
             receiver.as_deref(),
@@ -149054,7 +149139,7 @@ class ResourceInitializerLiveness {
                 }],
             },
         );
-        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string()));
+        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string(), Default::default()));
 
         let lowered = lower_map_view_remove_call(
             receiver.as_deref(),
@@ -149109,10 +149194,10 @@ class ResourceInitializerLiveness {
                 }],
             },
         );
-        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string()));
+        env.insert_map_entry_set_view_receiver("entries", Expr::Var("values".to_string(), Default::default()));
 
         let (iterator, key_ty, value_ty) = lower_map_entry_set_expr(
-            &Expr::Var("entries".to_string()),
+            &Expr::Var("entries".to_string(), Default::default()),
             &env,
             lower_test_ctx(),
             &ExprRefinements::default(),
@@ -149151,7 +149236,7 @@ class ResourceInitializerLiveness {
                 args: vec![JavaType::String],
             },
         );
-        env.insert_map_values_view_receiver("vals", Expr::Var("values".to_string()));
+        env.insert_map_values_view_receiver("vals", Expr::Var("values".to_string(), Default::default()));
 
         let lowered = lower_map_view_remove_call(
             receiver.as_deref(),
@@ -149210,7 +149295,7 @@ class ResourceInitializerLiveness {
                 args: vec![JavaType::String],
             },
         );
-        env.insert_map_values_view_receiver("vals", Expr::Var("values".to_string()));
+        env.insert_map_values_view_receiver("vals", Expr::Var("values".to_string(), Default::default()));
 
         let lowered = lower_map_view_remove_call(
             receiver.as_deref(),
@@ -149279,7 +149364,7 @@ class ResourceInitializerLiveness {
             },
         );
         env.insert_local("value", JavaType::String);
-        env.insert_map_values_view_receiver("vals", Expr::Var("values".to_string()));
+        env.insert_map_values_view_receiver("vals", Expr::Var("values".to_string(), Default::default()));
         let mut ctx = lower_test_ctx();
         ctx.result_propagation_mode = ResultPropagationMode::Propagate;
 
@@ -149488,7 +149573,7 @@ class ResourceInitializerLiveness {
     #[test]
     fn matching_borrowed_loan_preserves_exact_mutable_and_shared_referents() {
         let ctx = lower_test_ctx();
-        let source = Expr::Var("buffer".into());
+        let source = Expr::Var("buffer".into(), Default::default());
         for ty in [
             crate::parser::parse_type("CharBuffer"),
             JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Char))),
@@ -149515,7 +149600,7 @@ class ResourceInitializerLiveness {
     #[test]
     fn matching_borrowed_loan_declines_optional_shell_and_changed_referent() {
         let ctx = lower_test_ctx();
-        let source = Expr::Var("buffer".into());
+        let source = Expr::Var("buffer".into(), Default::default());
         let mut actual = value_shape(crate::parser::parse_type("CharBuffer"));
         actual.ownership = OwnershipShape::MutableBorrow;
         actual.borrow_target = crate::slot_shape::BorrowTarget::Payload;
@@ -149534,7 +149619,7 @@ class ResourceInitializerLiveness {
         assert!(lower_matching_borrowed_loan_argument(&source, &env, &optional, ctx).is_none());
         env.insert_local_shape("buffer", actual.clone());
         assert!(lower_matching_borrowed_loan_argument(
-            &Expr::FieldAccess(Box::new(Expr::This), "buffer".into()), &env, &actual, ctx,
+            &Expr::FieldAccess(Box::new(Expr::This), "buffer".into(), Default::default()), &env, &actual, ctx,
         ).is_none());
     }
 
@@ -150476,7 +150561,7 @@ class ResourceInitializerLiveness {
         };
         let child = named("Child", JavaType::String);
         let parent = named("Parent", JavaType::String);
-        let source = Expr::Var("child".into());
+        let source = Expr::Var("child".into(), Default::default());
         for source_nullable in [false, true] {
             for source_ownership in [OwnershipShape::Owned, OwnershipShape::SharedBorrow, OwnershipShape::MutableBorrow] {
                 let mut actual = RustSlotShape::for_storage(if source_nullable {
@@ -151917,7 +152002,7 @@ class ResourceInitializerLiveness {
             .insert("item".to_string(), exact_ty.clone());
         let expr = Expr::Cast {
             ty: exact_ty,
-            expr: Box::new(Expr::Var("item".to_string())),
+            expr: Box::new(Expr::Var("item".to_string(), Default::default())),
         };
 
         let lowered = lower_exact_erased_object_cast_for_slot(
@@ -152532,7 +152617,7 @@ class ResourceInitializerLiveness {
 
     #[test]
     fn resolved_external_overload_suffix_still_selects_native_static_lowering() {
-        let receiver = Expr::Var("Integer".to_string());
+        let receiver = Expr::Var("Integer".to_string(), Default::default());
         let args = vec![Expr::Literal(Literal::String("12".to_string()))];
         let target = CallTargetPlan::StaticOwner {
             owner: "Integer".to_string(),
@@ -155930,14 +156015,14 @@ class NullableBulkSet {
             target.native_allocation=crate::storage_strategy::StoragePlacement::new(true,false,true);
             let file=RustSlotShape::for_storage(JavaType::Named{name:"java.io.File".into(),args:vec![]});
             env.insert_local_shape("file",file);
-            assert!(!fresh_reference_array_element_has_owning_recipe(&Expr::Var("file".into()),&target,&env,ctx));
+            assert!(!fresh_reference_array_element_has_owning_recipe(&Expr::Var("file".into(), Default::default()),&target,&env,ctx));
             assert!(fresh_reference_array_element_has_owning_recipe(&Expr::Literal(Literal::Null),&target,&env,ctx));
             assert!(fresh_reference_array_element_has_owning_recipe(&Expr::Literal(Literal::String("text".into())),&target,&env,ctx));
             let mut local=target.clone();local.native_allocation=Default::default();local.erased_reference_storage.require_canonical_at(&[]);
             env.insert_local_shape("local",local);
-            assert!(!fresh_reference_array_element_has_owning_recipe(&Expr::Var("local".into()),&target,&env,ctx));
+            assert!(!fresh_reference_array_element_has_owning_recipe(&Expr::Var("local".into(), Default::default()),&target,&env,ctx));
             env.insert_local_shape("sync",target.clone());
-            assert!(fresh_reference_array_element_has_owning_recipe(&Expr::Var("sync".into()),&target,&env,ctx));
+            assert!(fresh_reference_array_element_has_owning_recipe(&Expr::Var("sync".into(), Default::default()),&target,&env,ctx));
         }
     }
     mod canonical_sync_reference_cast_contracts {
@@ -155961,7 +156046,7 @@ class NullableBulkSet {
             for (sync,canonical) in [(true,false),(false,true)] {
                 for nullable in [false,true] {
                     let actual=header(nullable,sync,canonical);let mut env=ShapeEnv::new();env.insert_local_shape("value",actual.clone());
-                    let lowered=lower_erased_object_cast_to_reference_carrier(&JavaType::String,&Expr::Var("value".into()),&actual,&env,ctx,&ExprRefinements::default()).expect("positive native Object header must use borrowed reference cast");
+                    let lowered=lower_erased_object_cast_to_reference_carrier(&JavaType::String,&Expr::Var("value".into(), Default::default()),&actual,&env,ctx,&ExprRefinements::default()).expect("positive native Object header must use borrowed reference cast");
                     let text=emit_expr(&lowered);
                     assert!(text.contains("java_erased_object_downcast_ref::<JavaString>"),"{text}");
                     assert!(!text.contains(".downcast::<"),"cast cannot consume owning header: {text}");
@@ -155983,7 +156068,7 @@ class NullableBulkSet {
             let mut optional=header(false,true,false);optional.java_ty=JavaType::Named{name:"java.util.Optional".into(),args:vec![JavaType::Named{name:"java.lang.Object".into(),args:vec![]}]};
             for actual in [header(false,false,false),shared_legacy,foreign,optional] {
                 let mut env=ShapeEnv::new();env.insert_local_shape("value",actual.clone());
-                assert!(lower_erased_object_cast_to_reference_carrier(&JavaType::String,&Expr::Var("value".into()),&actual,&env,ctx,&ExprRefinements::default()).is_none(),"no canonical header proof: {actual:?}");
+                assert!(lower_erased_object_cast_to_reference_carrier(&JavaType::String,&Expr::Var("value".into(), Default::default()),&actual,&env,ctx,&ExprRefinements::default()).is_none(),"no canonical header proof: {actual:?}");
             }
         }
     }
@@ -156024,7 +156109,7 @@ class NullableBulkSet {
                 signatures: Box::leak(Box::new(signatures)), source_symbols: Box::leak(Box::new(symbols)),
                 source_emission: Box::leak(Box::new(std::sync::Arc::new(emission))), ..super::lower_test_ctx() }
         }
-        fn source() -> Expr { Expr::Call { origin: Default::default(), receiver: Some(Box::new(Expr::Var("actual_map".into()))), name: "values".into(), args: vec![], type_args: vec![], resolved: None } }
+        fn source() -> Expr { Expr::Call { origin: Default::default(), receiver: Some(Box::new(Expr::Var("actual_map".into(), Default::default()))), name: "values".into(), args: vec![], type_args: vec![], resolved: None } }
         fn env(parent: RustSlotShape, ctx: LowerCtx) -> ShapeEnv {
             let mut env = ShapeEnv::new(); seed_imported_static_type_aliases(&mut env, ctx.program);
             env.insert_local_shape("actual_map", parent); env
@@ -156032,7 +156117,7 @@ class NullableBulkSet {
         #[test]
         fn selected_map_values_copy_rebases_stored_child_without_retaining_source_map() {
             let ctx = planned(SOURCE);
-            let actual = source_method_param_shape(&Expr::Var("values".into()), ctx).expect("actual solved Map formal");
+            let actual = source_method_param_shape(&Expr::Var("values".into(), Default::default()), ctx).expect("actual solved Map formal");
             assert!(!actual.native_allocation.shared(), "this must exercise the measured structural Map path");
             let child = native_collection_child_result_shape(&actual, 1, ctx).unwrap();
             assert!(child.optional_element_type().is_some(), "actual inserted null is a stored child null shell");
@@ -156090,7 +156175,7 @@ class NullableBulkSet {
             let Expr::Call { name, args, resolved: Some(call), .. } = receiver.as_ref()
                 else { panic!("actual selected source Map producer"); };
             assert_eq!(name, "readMap");
-            assert!(matches!(args.as_slice(), [Expr::Var(name)] if name == "values"));
+            assert!(matches!(args.as_slice(), [Expr::Var(name, _)] if name == "values"));
             let owner = effect_ctx.program.types.iter().find(|ty| ty.name == "MapCopy").unwrap();
             let methods = owner.members.iter().filter_map(|member| match member {
                 Member::Method(method) if method.name == "readMap" => Some(method), _ => None,
@@ -156107,7 +156192,7 @@ class NullableBulkSet {
                 .unwrap_or_else(|| call.return_type.clone());
             assert!(crate::stdlib::java_map_type_args(&returned).is_some());
             let param = run.params.iter().find(|param| param.name == "values").unwrap();
-            let parent = source_method_param_shape(&Expr::Var(param.name.clone()), effect_ctx).unwrap();
+            let parent = source_method_param_shape(&Expr::Var(param.name.clone(), Default::default()), effect_ctx).unwrap();
             let mut environment = ShapeEnv::new();
             seed_imported_static_type_aliases(&mut environment, effect_ctx.program);
             environment.insert_param_shape_with_java_type_and_binding(
@@ -156120,7 +156205,7 @@ class NullableBulkSet {
         }
         #[test]
         fn map_values_copy_requires_selected_default_native_owner_and_preserves_other_sources() {
-            let ctx = planned(SOURCE); let parent = source_method_param_shape(&Expr::Var("values".into()), ctx).unwrap();
+            let ctx = planned(SOURCE); let parent = source_method_param_shape(&Expr::Var("values".into(), Default::default()), ctx).unwrap();
             let expr = source(); let valid = env(parent.clone(), ctx);
             assert!(selected_identity_set_map_values_copy_source(&expr, &valid, ctx).is_some());
             let mut foreign = parent.clone(); if let JavaType::Named { name, .. } = &mut foreign.java_ty { *name = "foreign.Map".into(); }
@@ -156133,7 +156218,7 @@ class NullableBulkSet {
                 type_name:"java.util.Map".into(), strategy:crate::facts::HierarchyStrategy::ConcreteStruct, provenance:crate::facts::FactProvenance::UserOverride });
             assert!(selected_identity_set_map_values_copy_source(&expr, &valid, LowerCtx { facts:&override_facts, ..ctx }).is_none());
             let source_ctx = planned("class Map<K,V>{java.util.Collection<V> values(){return null;}} class MapCopy { static class Token{} static void run(Map<Integer,Token> values){values.values();} }");
-            let source_parent = source_method_param_shape(&Expr::Var("values".into()), source_ctx).unwrap();
+            let source_parent = source_method_param_shape(&Expr::Var("values".into(), Default::default()), source_ctx).unwrap();
             assert!(selected_identity_set_map_values_copy_source(&expr, &env(source_parent,source_ctx), source_ctx).is_none(), "source-defined values() is not a native copy operation");
         }
     }
@@ -156181,12 +156266,12 @@ class NullableBulkSet {
             env.insert_field_shape("pattern", RustSlotShape::for_storage(JavaType::String));
             let ctx = lower_test_ctx();
             let plan = AnonymousAdapterFieldPlan::new(&selected, body, &HashSet::new(), &env, ctx, None, false).unwrap();
-            let own = Expr::FieldAccess(Box::new(Expr::This), "pattern".into());
+            let own = Expr::FieldAccess(Box::new(Expr::This), "pattern".into(), Default::default());
             assert_eq!(current_instance_field_shape_with_env(&own, &env, ctx).unwrap().java_ty, JavaType::String);
             let adapter = LowerCtx { anonymous_adapter_fields: Some(&plan), self_is_anonymous_adapter: true, ..ctx };
             assert_eq!(current_instance_field_shape_with_env(&own, &env, adapter).unwrap().java_ty,
                 JavaType::Primitive(PrimitiveType::Int));
-            let foreign = Expr::FieldAccess(Box::new(Expr::Var("other".into())), "pattern".into());
+            let foreign = Expr::FieldAccess(Box::new(Expr::Var("other".into(), Default::default())), "pattern".into(), Default::default());
             assert!(current_instance_field_shape_with_env(&foreign, &env, adapter).is_none());
             assert!(plan.field_named("Pattern").is_none());
             assert!(plan.field_named("other.pattern").is_none());
@@ -157765,7 +157850,7 @@ mod whole_carrier_argument_contracts {
                 let ty=if nullable {crate::types::optional_java_type(declared.clone())} else {declared.clone()};
                 let mut actual=value_shape(ty);actual.native_allocation=placement;
                 let mut env=ShapeEnv::new();env.insert_local_shape("chars",actual.clone());
-                let arg=Expr::Var("chars".into());
+                let arg=Expr::Var("chars".into(), Default::default());
                 let before=physical_call_value_shape(&arg,&env,ctx);
                 let rust=emit::emit_expr(&lower_argument_for_explicit_slot(&arg,&env,Slot::BorrowedCarrier(declared.clone()),ctx));
                 assert_eq!(rust,"&chars","whole actual carrier, no unwrap/content borrow/clone: {actual:?}");
@@ -157779,11 +157864,11 @@ mod whole_carrier_argument_contracts {
         let declared=JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Char)));
         let mut env=ShapeEnv::new();let mut actual=value_shape(declared.clone());actual.ownership=OwnershipShape::SharedBorrow;
         env.insert_local_shape("chars",actual);
-        assert_eq!(emit::emit_expr(&lower_argument_for_explicit_slot(&Expr::Var("chars".into()),&env,Slot::BorrowedCarrier(declared.clone()),ctx)),"chars");
+        assert_eq!(emit::emit_expr(&lower_argument_for_explicit_slot(&Expr::Var("chars".into(), Default::default()),&env,Slot::BorrowedCarrier(declared.clone()),ctx)),"chars");
         let null=emit::emit_expr(&lower_argument_for_explicit_slot(&Expr::Literal(Literal::Null),&env,Slot::BorrowedCarrier(declared.clone()),ctx));
         assert!(null.contains("&None::<Vec<JavaCodeUnit>>"),"{null}");
         assert!(!null.contains("unwrap")&&!null.contains("RefCell")&&!null.contains("Mutex"),"absent reference is not an allocation: {null}");
-        let unknown=emit::emit_expr(&lower_argument_for_explicit_slot(&Expr::Var("unknown".into()),&env,Slot::BorrowedCarrier(declared),ctx));
+        let unknown=emit::emit_expr(&lower_argument_for_explicit_slot(&Expr::Var("unknown".into(), Default::default()),&env,Slot::BorrowedCarrier(declared),ctx));
         assert!(unknown.contains("compile_error!"),"missing physical shape must remain unsupported: {unknown}");
     }
 
@@ -158190,7 +158275,7 @@ mod canonical_concat_boundary_contracts {
         let ctx=lower_test_ctx_with_facts(facts);
         let mut env=ShapeEnv::new();
         env.insert_local_shape("prefix",RustSlotShape::for_storage(JavaType::String));
-        let expr=Expr::Binary {op:BinaryOp::Add,left:Box::new(Expr::Var("prefix".into())),right:Box::new(Expr::Literal(Literal::String("suffix".into())))};
+        let expr=Expr::Binary {op:BinaryOp::Add,left:Box::new(Expr::Var("prefix".into(), Default::default())),right:Box::new(Expr::Literal(Literal::String("suffix".into())))};
         let mut target=RustSlotShape::for_storage(crate::parser::parse_type("java.lang.Object"));
         target.erased_reference_storage.require_canonical_at(&[]);
         let rust=emit::emit_expr(&lower_expr_for_slot(&expr,&env,Slot::Return(target),ctx));

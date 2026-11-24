@@ -124,9 +124,9 @@ fn sole_constructor(owner: &TypeDecl) -> Option<Option<&ConstructorDecl>> {
 }
 fn field_target<'a>(target: &'a Expr, params: &BTreeMap<&str, &JavaType>) -> Option<&'a str> {
     match target {
-        Expr::FieldAccess(receiver, name) if matches!(receiver.as_ref(), Expr::This) => Some(name),
+        Expr::FieldAccess(receiver, name, _) if matches!(receiver.as_ref(), Expr::This) => Some(name),
         // A bare target matching a parameter is a local assignment, not a field.
-        Expr::Var(name) if !params.contains_key(name.as_str()) => Some(name),
+        Expr::Var(name, _) if !params.contains_key(name.as_str()) => Some(name),
         _ => None,
     }
 }
@@ -168,7 +168,7 @@ fn assignment_only_constructor(owner: &TypeDecl, ctor: Option<&ConstructorDecl>)
             } if index == 0 => {}
             Stmt::Assign {
                 target,
-                value: Expr::Var(value),
+                value: Expr::Var(value, _),
             } => {
                 let Some(name) = field_target(target, &params) else {
                     return false;
@@ -244,7 +244,7 @@ fn selected_super_constructor_matches(
         .flat_map(|c| c.params.iter())
         .map(|p| (p.source_name.as_str(), &p.ty))
         .collect();
-    args.iter().zip(parent_params).all(|(arg,param)|matches!(arg,Expr::Var(name) if params.get(name.as_str()).is_some_and(|ty| **ty==param.ty)))
+    args.iter().zip(parent_params).all(|(arg,param)|matches!(arg,Expr::Var(name, _) if params.get(name.as_str()).is_some_and(|ty| **ty==param.ty)))
 }
 
 fn enclosing_kind(types: &[TypeDecl], name: &str) -> Option<TypeKind> {

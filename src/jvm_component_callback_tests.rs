@@ -57,6 +57,10 @@ use java2rust_jvm::{JavaArgument as A,JavaRef,Jvm,Method,Error};
 fn u(value:&str)->Vec<u16>{value.encode_utf16().collect()}
 fn method<'a>(vm:&'a Jvm,class:&java2rust_jvm::JavaClass<'a>,name:&str,descriptor:&str)->java2rust_jvm::Result<'a,Method<'a>>{vm.declared_method(class,&u(name),&u(descriptor))}
 fn object<'a>(value:java2rust_jvm::JavaValue<'a>)->java2rust_jvm::Result<'a,JavaRef<'a>>{Ok(value.into_reference()?.expect("nonnull probe result"))}
+fn npe<'a>(vm:&'a Jvm,result:java2rust_jvm::Result<'a,java2rust_jvm::JavaValue<'a>>)->java2rust_jvm::Result<'a,bool>{
+ match result { Err(Error::Java(error))=>Ok(vm.class_name(&vm.class_of(&error)?)?==u("java.lang.NullPointerException")),Err(other)=>Err(other),Ok(_)=>panic!("missing field null failure") }
+}
+fn hex(units:&[u16])->String{units.iter().map(|unit|format!("{unit:04x}")).collect::<Vec<_>>().join("")}
 pub fn run(){
  let mut vm=Jvm::start("",true).unwrap();
  {
@@ -117,6 +121,60 @@ pub fn run(){
   println!("error={}:{}",String::from_utf16(&error_class).unwrap(),String::from_utf16(&vm.string_units(&message)?).unwrap());
   let second=ctor.begin_birth()?.finish(&[A::Int(5)])?;let fresh=object(units.invoke_virtual(Some(&second),&[])?)?;
   println!("fresh={}:{}:{}",get.invoke_virtual(Some(&second),&[])?.into_int()?,first.invoke_virtual(Some(&second),&[])?.into_char()?,!vm.same(Some(&alias),Some(&fresh))?);
+  let base=context._definitions.classes.get("CallbackFieldBase").unwrap().class();
+  let derived=context._definitions.classes.get("CallbackFieldDerived").unwrap().class();
+  let constant_owner=context._definitions.classes.get("CallbackConstantOwner").unwrap().class();
+  let static_child=context._definitions.classes.get("CallbackStaticChild").unwrap().class();
+  let base_hidden=vm.declared_field(base,&u("hidden"),&u("I"))?;
+  let derived_hidden=vm.declared_field(derived,&u("hidden"),&u("I"))?;
+  let marks=vm.declared_field(class,&u("marks"),&u("I"))?;
+  let qualifiers=vm.declared_field(class,&u("qualifierCalls"),&u("I"))?;
+  let rhs_calls=vm.declared_field(class,&u("rhsCalls"),&u("I"))?;
+  let read_hidden=method(&vm,class,"readHidden","(LCallbackFieldBase;)I")?;
+  let read_derived=method(&vm,class,"readDerivedHidden","(LCallbackFieldDerived;)I")?;
+  let read_inherited=method(&vm,class,"readInherited","(LCallbackFieldDerived;)I")?;
+  let kept=object(method(&vm,class,"getKept","()Ljava/lang/Object;")?.invoke_virtual(Some(&probe),&[])?)?;
+  println!("fields={}:{}:{}:{}",read_hidden.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe))])?.into_int()?,read_derived.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe))])?.into_int()?,read_inherited.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe))])?.into_int()?,vm.same(Some(&kept),Some(&probe))?);
+  method(&vm,class,"writeHidden","(LCallbackFieldBase;I)V")?.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe)),A::Int(42)])?.into_void()?;
+  method(&vm,class,"writeDerivedHidden","(LCallbackFieldDerived;I)V")?.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe)),A::Int(43)])?.into_void()?;
+  println!("hidden={}:{}:{}:{}",base_hidden.get_int(Some(&probe))?,derived_hidden.get_int(Some(&probe))?,read_hidden.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe))])?.into_int()?,read_derived.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe))])?.into_int()?);
+  let transfer=method(&vm,class,"transfer","(LCallbackFieldBase;Ljava/lang/Object;)Ljava/lang/Object;")?;
+  let base_alias=method(&vm,class,"baseAlias","(LCallbackFieldBase;)Ljava/lang/Object;")?;
+  let derived_alias=method(&vm,class,"derivedAlias","(LCallbackFieldDerived;)Ljava/lang/Object;")?;
+  let returned=object(transfer.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe)),A::Reference(Some(&text))])?)?;
+  let retained=object(base_alias.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe))])?)?;
+  let same=vm.same(Some(&returned),Some(&text))? && vm.same(Some(&retained),Some(&text))?;
+  let other_null=derived_alias.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe))])?.into_reference()?.is_none();
+  let null_return=transfer.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe)),A::Reference(None)])?.into_reference()?.is_none();
+  println!("references={}:{}:{}:{}",same,other_null,null_return,base_alias.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe))])?.into_reference()?.is_none());
+  let constant=method(&vm,class,"staticConstant","(LCallbackConstantOwner;)I")?;
+  let folded=constant.invoke_virtual(Some(&probe),&[A::Reference(None)])?.into_int()?;
+  let constant_text=object(method(&vm,class,"constantText","(LCallbackConstantOwner;)Ljava/lang/String;")?.invoke_virtual(Some(&probe),&[A::Reference(None)])?)?;
+  println!("constants-null={}:{}:{}:{}:{}",folded,hex(&vm.string_units(&constant_text)?),method(&vm,class,"outerConstant","()I")?.invoke_virtual(Some(&probe),&[])?.into_int()?,qualifiers.get_static()?.into_int()?,marks.get_static()?.into_int()?);
+  let instance_constant=method(&vm,class,"instanceConstant","(LCallbackFieldBase;)I")?;
+  let instance=instance_constant.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe))])?.into_int()?;
+  let instance_null=npe(&vm,instance_constant.invoke_virtual(Some(&probe),&[A::Reference(None)]))?;
+  let owner=vm.declared_constructor(constant_owner,&u("()V"))?.begin_birth()?.finish(&[])?;
+  println!("constants-live={}:{}:{}:{}:{}",instance,instance_null,constant.invoke_virtual(Some(&probe),&[A::Reference(Some(&owner))])?.into_int()?,qualifiers.get_static()?.into_int()?,marks.get_static()?.into_int()?);
+  method(&vm,class,"resetMarks","()V")?.invoke_virtual(Some(&probe),&[])?.into_void()?;
+  let static_read=method(&vm,class,"staticThroughChild","()I")?;
+  let live=static_read.invoke_virtual(Some(&probe),&[])?.into_int()?;let first_marks=marks.get_static()?.into_int()?;
+  let again=static_read.invoke_virtual(Some(&probe),&[])?.into_int()?;
+  println!("static-init={}:{}:{}:{}",live,first_marks,again,marks.get_static()?.into_int()?);
+  let _child=vm.declared_constructor(static_child,&u("()V"))?.begin_birth()?.finish(&[])?;
+  println!("static-child={}",marks.get_static()?.into_int()?);
+  let plain=method(&vm,class,"plainStore","(LCallbackFieldBase;)V")?;
+  let compound=method(&vm,class,"compoundStore","(LCallbackFieldBase;)V")?;
+  plain.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe))])?.into_void()?;
+  let plain_value=base_hidden.get_int(Some(&probe))?;let after_plain=rhs_calls.get_static()?.into_int()?;
+  compound.invoke_virtual(Some(&probe),&[A::Reference(Some(&probe))])?.into_void()?;
+  let compound_value=base_hidden.get_int(Some(&probe))?;let after_compound=rhs_calls.get_static()?.into_int()?;
+  let plain_null=npe(&vm,plain.invoke_virtual(Some(&probe),&[A::Reference(None)]))?;let after_plain_null=rhs_calls.get_static()?.into_int()?;
+  let compound_null=npe(&vm,compound.invoke_virtual(Some(&probe),&[A::Reference(None)]))?;
+  println!("stores={}:{}:{}:{}:{}:{}:{}:{}",plain_value,compound_value,after_plain,after_compound,plain_null,after_plain_null,compound_null,rhs_calls.get_static()?.into_int()?);
+
+  let collision=object(method(&vm,class,"collisionAlias","()Ljava/lang/String;")?.invoke_virtual(Some(&probe),&[])?)?;
+  println!("collision={}",String::from_utf16(&vm.string_units(&collision)?).unwrap());
   Ok(())
  }).unwrap();
  vm.close().unwrap();
@@ -204,7 +262,11 @@ fn selected_callback_component_runs_original_algorithms_on_actual_jvm_storage() 
     );
     assert_eq!(
         String::from_utf8_lossy(&baseline.stdout),
-        "created=12:97:207\nalias=true:55296:55406\nmutated=-3:64:159\nshift=-3:2147483646:1:-3:2147483646:1:-3:1:1\nlazy=true:false:true:true:true:true:true:false:2\ncomposed=true:true:false:false:false:x:y:42\nparse=java.lang.NumberFormatException:For input string: \"bad\"\nlabel=callback:true:true\nerror=java.lang.IllegalArgumentException:invalid\nfresh=6:97:true\n"
+        "created=12:97:207\nalias=true:55296:55406\nmutated=-3:64:159\nshift=-3:2147483646:1:-3:2147483646:1:-3:1:1\nlazy=true:false:true:true:true:true:true:false:2\ncomposed=true:true:false:false:false:x:y:42\nparse=java.lang.NumberFormatException:For input string: \"bad\"\nlabel=callback:true:true\nerror=java.lang.IllegalArgumentException:invalid\nfresh=6:97:true\nfields=10:30:20:true\nhidden=42:43:42:43\nreferences=true:true:true:true\nconstants-null=41:0041d8000042:71:2:0\nconstants-live=29:true:41:5:8\nstatic-init=5:56:5:56\nstatic-child=567\nstores=37:74:1:2:true:3:true:3\ncollision=C\n"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&baseline.stdout).lines().count(),
+        19
     );
     let original = Arc::new(
         VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
@@ -231,11 +293,24 @@ fn selected_callback_component_runs_original_algorithms_on_actual_jvm_storage() 
         )
         .unwrap(),
     );
-    assert!(
+    assert_eq!(
         expected
             .classes()
             .keys()
-            .all(|name| name == "CallbackBodyProbe" || name == plan.bridge_binary_name())
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>(),
+        [
+            "CallbackBodyProbe",
+            "CallbackBodyProbe$ConstantReader",
+            "CallbackFieldBase",
+            "CallbackFieldDerived",
+            "CallbackConstantOwner",
+            "CallbackStaticOwner",
+            "CallbackStaticChild",
+            plan.bridge_binary_name()
+        ]
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>()
     );
     let ids = plan
         .callbacks()
@@ -243,6 +318,12 @@ fn selected_callback_component_runs_original_algorithms_on_actual_jvm_storage() 
         .map(|site| site.id())
         .collect::<Vec<_>>();
     assert!(!ids.is_empty());
+    std::fs::write(work.join("CALLBACK-MANIFEST.json"), serde_json::to_vec_pretty(
+        &plan.callbacks().iter().map(|site| serde_json::json!({
+            "id": site.id(), "kind": format!("{:?}", site.kind()), "owner": format!("{:?}", site.owner()),
+            "declaration": site.declaration().map(|id| format!("{id:?}")), "selected": true,
+        })).collect::<Vec<_>>()
+    ).unwrap()).unwrap();
     let other_original = Arc::new(
         VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
             jdk_home: jdk.clone(),

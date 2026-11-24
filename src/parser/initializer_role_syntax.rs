@@ -61,6 +61,7 @@ fn original_body_syntax(
     index:&crate::original_java_authority::OriginalSyntaxIndex,
     span:(usize,usize), allow_lambdas:bool,
 )->Option<InitializerSyntax> {
+    let _mode = ValueOriginMode::enter(index.captures_value_origins());
     let source=index.original_source_text();
     if !index.valid_original_syntax(){return None;}
     let normalized=crate::java_literal::normalize_unicode_escape_spelling(source).ok()?;

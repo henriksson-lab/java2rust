@@ -24,7 +24,7 @@ fn operation_view_identity_snapshots_original_owner_for_owned_payload_and_whole_
                 env.insert_local_shape("value", actual.clone());
                 let retained = plan(&actual, &env, ctx).expect("selected physical stream operation view");
                 assert!(matches!(retained, Retain::NativeStreamOperation { .. }), "an operation view is not a universal owning Java header");
-                let text = emit::emit_expr(&snapshot(&Expr::Var("value".into()), &retained, &env, ctx, &ExprRefinements::default()));
+                let text = emit::emit_expr(&snapshot(&Expr::Var("value".into(), Default::default()), &retained, &env, ctx, &ExprRefinements::default()));
                 assert_eq!(text.matches("java_try_retain_reference_identity").count(), 1, "{text}");
                 assert!(text.contains("as &dyn std::any::Any"), "borrow actual operation value for finite registry lookup: {text}");
                 assert!(text.contains("InputStream has no retained original reference"), "unrecognized or revoked origins stay unsupported: {text}");

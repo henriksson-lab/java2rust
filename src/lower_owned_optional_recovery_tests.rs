@@ -11,7 +11,7 @@ fn copied_string() -> (RustExpr, RustSlotShape, RustSlotShape, LowerCtx<'static>
     let mut env = ShapeEnv::new();
     env.insert_local_shape("header", actual.clone());
     let (read, produced) = lower_native_string_owned_reference_read(
-        &Expr::Var("header".into()), &env, ctx, &ExprRefinements::default(),
+        &Expr::Var("header".into(), Default::default()), &env, ctx, &ExprRefinements::default(),
     ).expect("actual native String header-copy producer");
     let mut expected = actual;
     expected.borrow_target = crate::slot_shape::BorrowTarget::Carrier;

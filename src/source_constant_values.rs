@@ -280,8 +280,8 @@ fn name_aliases(name: &str) -> Vec<String> {
 /// The dotted text of a reference, or `None` if it is not a plain dotted path.
 fn dotted_path(expr: &Expr) -> Option<String> {
     match expr {
-        Expr::Var(name) => Some(name.clone()),
-        Expr::FieldAccess(receiver, field) => Some(format!("{}.{field}", dotted_path(receiver)?)),
+        Expr::Var(name, _) => Some(name.clone()),
+        Expr::FieldAccess(receiver, field, _) => Some(format!("{}.{field}", dotted_path(receiver)?)),
         _ => None,
     }
 }
@@ -293,7 +293,7 @@ pub(crate) fn fold_constant_expr(expr: &Expr, scope: &ConstantScope) -> Option<C
         // A bare name is a constant only if it is one of the constants already
         // folded for this owner. Anything else (a field of another class, a
         // parameter, a static import) is out of scope by construction.
-        Expr::Var(name) => scope.lookup_bare(name),
+        Expr::Var(name, _) => scope.lookup_bare(name),
         // A qualified reference to another owner's constant. Java requires the
         // referent to be a constant too, so this stays inside JLS 15.28.
         Expr::FieldAccess(..) => scope.lookup_path(&dotted_path(expr)?),

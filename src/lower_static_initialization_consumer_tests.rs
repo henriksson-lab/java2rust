@@ -29,7 +29,7 @@ class P { static int run() { return Child.count; } }
     let Stmt::Return(Some(expr)) = &method.body.as_ref().unwrap().statements[0] else {
         unreachable!()
     };
-    let Expr::FieldAccess(receiver, field) = expr else {
+    let Expr::FieldAccess(receiver, field, _) = expr else {
         panic!("genuine inherited static field access")
     };
     assert!(ctx.call_graph.class_initialization_required("Base"));

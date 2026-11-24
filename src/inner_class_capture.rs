@@ -393,7 +393,7 @@ fn collect_unsupported_outer_this_constructed_type_names_from_expr(
                 }
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -470,7 +470,7 @@ fn collect_unsupported_outer_this_constructed_type_names_from_expr(
             }
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -651,7 +651,7 @@ fn collect_constructed_type_names_from_expr(expr: &Expr, names: &mut HashSet<Str
                 }
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -722,7 +722,7 @@ fn collect_constructed_type_names_from_expr(expr: &Expr, names: &mut HashSet<Str
             LambdaBody::Block(block) => collect_constructed_type_names_from_block(block, names),
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }

@@ -70,7 +70,7 @@ pub(crate) fn visit_retained_stream_sources(
             args,
             ..
         } = node
-            && let Expr::Var(owner) = owner.as_ref()
+            && let Expr::Var(owner, _) = owner.as_ref()
             && ((name == "of"
                 && crate::stdlib::canonical_external_receiver_type_key(owner) == "Stream")
                 || (name == "stream"
@@ -291,7 +291,7 @@ fn infer_stream_lambda_call_shape_from_shared_plan(
         return None;
     };
     let mut lambda_env;
-    let env = if let Expr::Var(receiver_name) = receiver.as_ref() {
+    let env = if let Expr::Var(receiver_name, _) = receiver.as_ref() {
         if env.local_type(receiver_name).is_none()
             && !stream_receiver_is_static_utility_owner(receiver_name, name, args.len(), facts)
         {
@@ -391,7 +391,7 @@ fn is_int_stream_range_source(source: &Expr) -> bool {
             args,
             ..
         } if args.len() == 2
-            && matches!(receiver.as_ref(), Expr::Var(owner)
+            && matches!(receiver.as_ref(), Expr::Var(owner, _)
                 if crate::stdlib::canonical_external_receiver_type_key(owner) == "IntStream")
             && matches!(name.as_str(), "range" | "range_closed")
     )
@@ -430,7 +430,7 @@ mod actual_stored_reference_stream_item_contracts {
         let parent=RustSlotShape::for_storage(JavaType::Named {name:"List".into(),args:vec![item.clone()]});
         let mut env=crate::expr_shape::ShapeEnv::default();env.insert_local_shape("values",parent);
         let ctx=crate::expr_shape::ExprShapeContext::new(None,Some(&reps),Some(facts));
-        let element=infer_stream_source_element_shape_with_context(&Expr::Var("values".into()),&env,ctx,facts).expect("actual SOURCE item slot");
+        let element=infer_stream_source_element_shape_with_context(&Expr::Var("values".into(), Default::default()),&env,ctx,facts).expect("actual SOURCE item slot");
         assert_eq!(crate::types::without_nullable(&element.java_ty),&item);
         assert!(EffectiveFacts::new(facts).native_boxed_number_primitive(&element.java_ty).is_none());
     }
@@ -444,7 +444,7 @@ mod actual_stored_reference_stream_item_contracts {
                 let parent=RustSlotShape::for_storage(JavaType::Named {name:"List".into(),args:vec![item]});
                 let mut env=crate::expr_shape::ShapeEnv::default();env.insert_local_shape("values",parent.clone());
                 let ctx=crate::expr_shape::ExprShapeContext::new(None,Some(&reps),Some(&facts));
-                let element=infer_stream_source_element_shape_with_context(&Expr::Var("values".into()),&env,ctx,&facts).expect("actual generic stored child");
+                let element=infer_stream_source_element_shape_with_context(&Expr::Var("values".into(), Default::default()),&env,ctx,&facts).expect("actual generic stored child");
                 let expected=crate::shape_projection::native_collection_stored_child_shape(&parent,0,&facts,&reps).unwrap();
                 assert_eq!(element,expected,"{name}");
                 assert!(!matches!(crate::types::without_nullable(&element.java_ty),JavaType::Primitive(_)),"a reference stream must not silently unbox: {element:?}");

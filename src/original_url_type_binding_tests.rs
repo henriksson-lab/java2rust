@@ -101,7 +101,7 @@ fn qualified_url_respects_original_source_java_prefix_and_value_receivers() {
     assert_eq!(field(&program.types[0], "own").ty, nominal(binary.clone()));
     assert_eq!(field(&program.types[1], "native_value").ty, nominal("java.net.URL".into()));
     let Stmt::Return(Some(Expr::Call {receiver: Some(receiver), ..})) = &method(&program.types[1], "read").body.as_ref().unwrap().statements[0] else { panic!("value receiver"); };
-    assert!(matches!(receiver.as_ref(), Expr::Var(name) if name == "URL"));
+    assert!(matches!(receiver.as_ref(), Expr::Var(name, _) if name == "URL"));
 }
 
 #[test]

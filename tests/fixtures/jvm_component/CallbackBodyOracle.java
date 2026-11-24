@@ -1,4 +1,13 @@
 public class CallbackBodyOracle {
+    private static String hex(String value) {
+        StringBuilder result = new StringBuilder();
+        String digits = "0123456789abcdef";
+        for (int i = 0; i < value.length(); i++) {
+            int unit = value.charAt(i);
+            for (int shift = 12; shift >= 0; shift -= 4) { result.append(digits.charAt((unit >> shift) & 15)); }
+        }
+        return result.toString();
+    }
     public static void main(String[] args) {
         CallbackBodyProbe probe = new CallbackBodyProbe(11);
         System.out.println("created=" + probe.get() + ":" + (int) probe.first() + ":" + probe.sum());
@@ -41,5 +50,31 @@ public class CallbackBodyOracle {
         }
         CallbackBodyProbe second = new CallbackBodyProbe(5);
         System.out.println("fresh=" + second.get() + ":" + (int) second.first() + ":" + (alias != second.getUnits()));
+        System.out.println("fields=" + probe.readHidden(probe) + ":" + probe.readDerivedHidden(probe) + ":" + probe.readInherited(probe) + ":" + (probe.getKept() == probe));
+        probe.writeHidden(probe, 42); probe.writeDerivedHidden(probe, 43);
+        System.out.println("hidden=" + ((CallbackFieldBase) probe).hidden + ":" + ((CallbackFieldDerived) probe).hidden + ":" + probe.readHidden(probe) + ":" + probe.readDerivedHidden(probe));
+        Object returned = probe.transfer(probe, label);
+        boolean retained = returned == label && probe.baseAlias(probe) == label;
+        boolean otherNull = probe.derivedAlias(probe) == null;
+        boolean nullReturn = probe.transfer(probe, null) == null;
+        System.out.println("references=" + retained + ":" + otherNull + ":" + nullReturn + ":" + (probe.baseAlias(probe) == null));
+        int folded = probe.staticConstant(null); String constant = probe.constantText(null);
+        System.out.println("constants-null=" + folded + ":" + hex(constant) + ":" + probe.outerConstant() + ":" + CallbackBodyProbe.qualifierCalls + ":" + CallbackBodyProbe.marks);
+        int instance = probe.instanceConstant(probe); boolean instanceNull = false;
+        try { probe.instanceConstant(null); } catch (NullPointerException expected) { instanceNull = true; }
+        CallbackConstantOwner owner = new CallbackConstantOwner();
+        System.out.println("constants-live=" + instance + ":" + instanceNull + ":" + probe.staticConstant(owner) + ":" + CallbackBodyProbe.qualifierCalls + ":" + CallbackBodyProbe.marks);
+        probe.resetMarks(); int live = probe.staticThroughChild(); int firstMarks = CallbackBodyProbe.marks;
+        int again = probe.staticThroughChild();
+        System.out.println("static-init=" + live + ":" + firstMarks + ":" + again + ":" + CallbackBodyProbe.marks);
+        new CallbackStaticChild(); System.out.println("static-child=" + CallbackBodyProbe.marks);
+        probe.plainStore(probe); int plain = ((CallbackFieldBase) probe).hidden; int afterPlain = CallbackBodyProbe.rhsCalls;
+        probe.compoundStore(probe); int compound = ((CallbackFieldBase) probe).hidden; int afterCompound = CallbackBodyProbe.rhsCalls;
+        boolean plainNull = false; boolean compoundNull = false;
+        try { probe.plainStore(null); } catch (NullPointerException expected) { plainNull = true; }
+        int afterPlainNull = CallbackBodyProbe.rhsCalls;
+        try { probe.compoundStore(null); } catch (NullPointerException expected) { compoundNull = true; }
+        System.out.println("stores=" + plain + ":" + compound + ":" + afterPlain + ":" + afterCompound + ":" + plainNull + ":" + afterPlainNull + ":" + compoundNull + ":" + CallbackBodyProbe.rhsCalls);
+        System.out.println("collision=" + probe.collisionAlias());
     }
 }

@@ -130,8 +130,9 @@ class Holder {
                 let Expr::Lambda { params, .. } = field.initializer.as_ref().unwrap() else { panic!("lambda"); };
                 bindings.push(params[0].binding.clone().expect("canonical field binding"));
             }
-            crate::class_initialization::InitializationStep::Block(_) => {
+            crate::class_initialization::InitializationStep::Block(original) => {
                 let Stmt::Block(block) = &method.body.as_ref().unwrap().statements[ordinal] else { panic!("block"); };
+                assert_eq!(&original.block, block, "original static endpoint must borrow the canonical executed producer");
                 let Stmt::VarDecl { initializer: Some(Expr::Call { resolved, .. }), binding, .. } = &block.statements[0] else { panic!("block call"); };
                 assert!(binding.is_some());
                 assert!(resolved.is_some(), "original static block resolves normally");
@@ -152,7 +153,7 @@ fn field_copy_refresh_rejects_mutated_or_stale_execution_steps() {
         let copies = crate::class_initialization::FieldInitializerCopies::capture(&owner).unwrap();
         let Member::Method(method) = owner.members.last_mut().unwrap() else { panic!("clinit"); };
         match mutation {
-            0 => { let Stmt::Assign { target, .. } = &mut method.body.as_mut().unwrap().statements[0] else { unreachable!() }; *target=Expr::Var("second".into()); }
+            0 => { let Stmt::Assign { target, .. } = &mut method.body.as_mut().unwrap().statements[0] else { unreachable!() }; *target=Expr::Var("second".into(), Default::default()); }
             1 => { let Stmt::Assign { value, .. } = &mut method.body.as_mut().unwrap().statements[0] else { unreachable!() }; *value=Expr::Literal(crate::java_ir::Literal::Null); }
             2 => method.body.as_mut().unwrap().statements.swap(0,1),
             _ => {
@@ -202,4 +203,116 @@ fn cli_builder_supplier_has_no_default_initialization_dependency() {
     let plan = plan_for_with_external_interfaces(&program.types[0], &program,
         crate::class_initialization::native_external_interface_descriptor).unwrap();
     assert_eq!(names(&plan), ["java.lang.Object"]);
+}
+
+fn static_copy_owner() -> crate::java_ir::TypeDecl {
+    let mut program =
+        parsed("class C { static { Object first=null; } static { Object second=null; } }");
+    crate::class_initialization::materialize(&mut program);
+    program.types.remove(0)
+}
+fn synthetic_static_body(owner: &mut crate::java_ir::TypeDecl) -> &mut crate::java_ir::Block {
+    owner
+        .members
+        .iter_mut()
+        .find_map(|member| match member {
+            crate::java_ir::Member::Method(method)
+                if crate::class_initialization::is_initializer(method) =>
+            {
+                method.body.as_mut()
+            }
+            _ => None,
+        })
+        .unwrap()
+}
+#[test]
+fn static_copy_capture_requires_exact_source_and_synthetic_endpoints() {
+    let mut owner = static_copy_owner();
+    let Stmt::Block(block) = &mut synthetic_static_body(&mut owner).statements[0] else {
+        panic!()
+    };
+    let Stmt::VarDecl { initializer, .. } = &mut block.statements[0] else {
+        panic!()
+    };
+    *initializer = Some(Expr::Literal(crate::java_ir::Literal::String(
+        "forged".into(),
+    )));
+    assert!(crate::class_initialization::StaticInitializerCopies::capture(&owner).is_none());
+}
+#[test]
+fn static_copy_refresh_preserves_binding_identity_and_source_positions() {
+    let mut owner = static_copy_owner();
+    let positions = owner
+        .static_init_blocks
+        .iter()
+        .map(|block| block.member_index)
+        .collect::<Vec<_>>();
+    let copies = crate::class_initialization::StaticInitializerCopies::capture(&owner).unwrap();
+    let Stmt::Block(block) = &mut synthetic_static_body(&mut owner).statements[0] else {
+        panic!()
+    };
+    let Stmt::VarDecl { binding, .. } = &mut block.statements[0] else {
+        panic!()
+    };
+    *binding = Some(crate::binding_id::BindingId::new(
+        crate::binding_id::BindingKind::Local,
+        "first",
+        0,
+    ));
+    assert!(copies.refresh(&mut owner));
+    assert_eq!(
+        owner
+            .static_init_blocks
+            .iter()
+            .map(|block| block.member_index)
+            .collect::<Vec<_>>(),
+        positions
+    );
+    for (original, statement) in owner.static_init_blocks.iter().zip(
+        &crate::class_initialization::initializer(&owner)
+            .unwrap()
+            .body
+            .as_ref()
+            .unwrap()
+            .statements,
+    ) {
+        let Stmt::Block(copy) = statement else {
+            panic!()
+        };
+        assert_eq!(&original.block, copy);
+    }
+}
+#[test]
+fn static_copy_refresh_rejects_stale_original_reordering_and_duplicate_headers_atomically() {
+    for mutation in 0..5 {
+        let mut owner = static_copy_owner();
+        let copies = crate::class_initialization::StaticInitializerCopies::capture(&owner).unwrap();
+        match mutation {
+            0 => owner.static_init_blocks[1].member_index += 1,
+            1 => owner.static_init_blocks.swap(0, 1),
+            2 => synthetic_static_body(&mut owner).statements.swap(0, 1),
+            3 => {
+                let extra = crate::class_initialization::initializer(&owner)
+                    .unwrap()
+                    .clone();
+                owner.members.push(crate::java_ir::Member::Method(extra));
+            }
+            _ => {
+                let Stmt::VarDecl { initializer, .. } =
+                    &mut owner.static_init_blocks[1].block.statements[0]
+                else {
+                    panic!()
+                };
+                *initializer = Some(Expr::Literal(crate::java_ir::Literal::String(
+                    "stale".into(),
+                )));
+            }
+        }
+        let before = owner.static_init_blocks.clone();
+        assert!(!copies.refresh(&mut owner), "mutation {mutation}");
+        assert_eq!(
+            owner.static_init_blocks, before,
+            "no earlier endpoint may be refreshed on failure"
+        );
+    }
 }

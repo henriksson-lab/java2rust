@@ -24,8 +24,8 @@ fn parses_interface_super_method_receiver_with_interface_owner() {
     assert!(args.is_empty());
     assert!(matches!(
         receiver.as_ref(),
-        Expr::FieldAccess(owner, field)
-            if field == "super" && matches!(owner.as_ref(), Expr::Var(owner) if owner == "Greeter")
+        Expr::FieldAccess(owner, field, _)
+            if field == "super" && matches!(owner.as_ref(), Expr::Var(owner, _) if owner == "Greeter")
     ));
 }
 
@@ -75,8 +75,8 @@ class InterfaceDefaults {
     assert!(args.is_empty());
     assert!(matches!(
         receiver.as_ref(),
-        Expr::FieldAccess(owner, field)
-            if field == "super" && matches!(owner.as_ref(), Expr::Var(owner) if owner == "Greeter")
+        Expr::FieldAccess(owner, field, _)
+            if field == "super" && matches!(owner.as_ref(), Expr::Var(owner, _) if owner == "Greeter")
     ));
 }
 
@@ -316,7 +316,7 @@ class Outer {
             args: Vec::new(),
         }
     );
-    assert_eq!(qualifier.as_deref(), Some(&Expr::Var("other".to_string())));
+    assert_eq!(qualifier.as_deref(), Some(&Expr::Var("other".to_string(), Default::default())));
 }
 
 #[test]
@@ -784,8 +784,8 @@ class CommentedCondition {
             op: BinaryOp::Ge,
             left,
             right,
-        } if matches!(left.as_ref(), Expr::Var(name) if name == "position")
-            && matches!(right.as_ref(), Expr::Var(name) if name == "num_sig_bytes")
+        } if matches!(left.as_ref(), Expr::Var(name, _) if name == "position")
+            && matches!(right.as_ref(), Expr::Var(name, _) if name == "num_sig_bytes")
     ));
 }
 
@@ -1489,7 +1489,7 @@ fn collect_expr_fallbacks(expr: &Expr, out: &mut Vec<String>) {
     match expr {
         Expr::Raw(raw) => out.push(format!("expr raw: {raw}")),
         Expr::Unsupported { reason, .. } => out.push(format!("expr unsupported: {reason}")),
-        Expr::FieldAccess(receiver, _) => collect_expr_fallbacks(receiver, out),
+        Expr::FieldAccess(receiver, _, _) => collect_expr_fallbacks(receiver, out),
         Expr::ArrayAccess(array, index) => {
             collect_expr_fallbacks(array, out);
             collect_expr_fallbacks(index, out);

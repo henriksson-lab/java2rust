@@ -92,7 +92,7 @@ fn builtin_byte_array_nullary_text_plan_uses_its_selected_logical_string_endpoin
             "ByteArrayOutputStream::to_java_string");
         let mut env = TypeEnv::new();
         env.insert_local("bytes", JavaType::Named { name: owner.into(), args: vec![] });
-        let receiver = Expr::Var("bytes".into());
+        let receiver = Expr::Var("bytes".into(), Default::default());
         let plan = crate::call_plan::plan_call_expr(Some(&receiver), "toString", &[], None, &facts, &env);
         let crate::call_plan::CallExprPlan::Target(crate::call_plan::CallTargetPlan::ExternalFacadeReceiver { rust_path, .. }) = plan
             else { panic!("typed nullary ABI must precede provisional SourceObjectToString: {plan:?}"); };

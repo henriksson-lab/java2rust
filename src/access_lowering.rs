@@ -54,7 +54,7 @@ pub(crate) fn lower_bare_name_with_facts(
         && env.field_type(name).is_none()
         && let Some(owner) = static_member_import_owner(name, env)
     {
-        let receiver = Expr::Var(owner.to_string());
+        let receiver = Expr::Var(owner.to_string(), Default::default());
         if let Some(plan) = crate::member_access_plan::plan_member_access_with_facts(
             &receiver,
             name,
@@ -118,7 +118,7 @@ pub(crate) fn lower_field_access_with_facts(
     {
         return projected;
     }
-    if let Expr::Var(owner) = receiver {
+    if let Expr::Var(owner, _) = receiver {
         let canonical_owner = crate::stdlib::canonical_external_receiver_type_key(owner);
         if crate::call_plan::implicit_java_lang_static_owner_is_unshadowed(
             owner,
@@ -312,7 +312,7 @@ mod tests {
         );
         let mut env = TypeEnv::default();
         env.insert_static_type_alias("Token", "dep.Token");
-        let owner = Expr::Var("Token".into());
+        let owner = Expr::Var("Token".into(), Default::default());
         let plan = crate::member_access_plan::plan_member_access_with_facts(
             &owner,
             "CURRENT",
@@ -485,7 +485,7 @@ mod tests {
         );
         assert_eq!(
             lower_field_access_with_facts(
-                &Expr::Var("Owner".to_string()),
+                &Expr::Var("Owner".to_string(), Default::default()),
                 "CONSTANT",
                 &type_env,
                 RustExpr::Var("owner".to_string()),
@@ -511,8 +511,8 @@ external-pack-field hdf5 OpenMode READ_ONLY mapped
         .clone();
 
         let hdf5_open_mode = Expr::FieldAccess(
-            Box::new(Expr::Var("HDF5File".to_string())),
-            "OpenMode".to_string(),
+            Box::new(Expr::Var("HDF5File".to_string(), Default::default())),
+            "OpenMode".to_string(), Default::default(),
         );
         assert_eq!(
             lower_field_access_with_facts(
@@ -529,7 +529,7 @@ external-pack-field hdf5 OpenMode READ_ONLY mapped
         );
         assert_eq!(
             lower_field_access_with_facts(
-                &Expr::Var("OpenMode".to_string()),
+                &Expr::Var("OpenMode".to_string(), Default::default()),
                 "READ_ONLY",
                 &TypeEnv::default(),
                 RustExpr::Raw("ignored".to_string()),

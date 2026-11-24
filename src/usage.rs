@@ -2273,9 +2273,9 @@ fn method_is_strict_object_null_assertion(method: &crate::java_ir::MethodDecl) -
     };
     else_block.is_none()
         && matches!(condition, Expr::Binary { op: BinaryOp::Eq, left, right }
-            if (matches!(left.as_ref(), Expr::Var(name) if name == &param.name)
+            if (matches!(left.as_ref(), Expr::Var(name, _) if name == &param.name)
                 && matches!(right.as_ref(), Expr::Literal(Literal::Null)))
-             || (matches!(right.as_ref(), Expr::Var(name) if name == &param.name)
+             || (matches!(right.as_ref(), Expr::Var(name, _) if name == &param.name)
                 && matches!(left.as_ref(), Expr::Literal(Literal::Null))))
         && !then_block.statements.is_empty()
         && then_block
@@ -2284,7 +2284,7 @@ fn method_is_strict_object_null_assertion(method: &crate::java_ir::MethodDecl) -
             .all(|stmt| matches!(stmt, Stmt::Throw(_)))
         && rest.iter().all(|stmt| match stmt {
             Stmt::Return(None) => true,
-            Stmt::Return(Some(Expr::Var(name))) => name == &param.name,
+            Stmt::Return(Some(Expr::Var(name, _))) => name == &param.name,
             _ => false,
         })
 }
@@ -3305,7 +3305,7 @@ fn collect_call_graph_edges_from_stmt(
             for resource in resources.iter().rev() {
                 if let Stmt::VarDecl { name, .. } = resource {
                     let close = Expr::Call { origin: Default::default(),
-                        type_args: Vec::new(), receiver: Some(Box::new(Expr::Var(name.clone()))),
+                        type_args: Vec::new(), receiver: Some(Box::new(Expr::Var(name.clone(), Default::default()))),
                         name: "close".to_string(), args: Vec::new(), resolved: None,
                     };
                     collect_call_graph_edges_from_expr(&close, graph, context, facts);
@@ -3430,7 +3430,7 @@ fn collect_source_callback_arguments(
             .or_else(|| shape.as_ref().and_then(|shape| shape.return_type(type_args)));
         let contract = context.child_for(formal.clone());
         match argument {
-            Expr::Var(name) if context.callback_parameters.contains_key(name) => {
+            Expr::Var(name, _) if context.callback_parameters.contains_key(name) => {
                 if let Some((source, _)) = context.callback_parameters.get(name) {
                     add_call_graph_edge(
                         graph,
@@ -3860,7 +3860,7 @@ fn collect_call_graph_edges_from_expr(
                 .or_else(|| stream_plan.as_ref().and_then(|plan|
                     plan.comparator_extremum_callback().map(|(callback, _)| callback)))
             {
-                if let Expr::Var(callback) = comparator
+                if let Expr::Var(callback, _) = comparator
                     && let Some((key, _)) = context.callback_parameters.get(callback)
                 {
                     add_call_graph_edge(
@@ -4210,7 +4210,7 @@ fn collect_call_graph_edges_from_expr(
                 );
             }
         }
-        Expr::FieldAccess(receiver, _) | Expr::Unary { expr: receiver, .. } => {
+        Expr::FieldAccess(receiver, _, _) | Expr::Unary { expr: receiver, .. } => {
             collect_call_graph_edges_from_expr(receiver, graph, context, facts);
         }
         Expr::Binary { left, right, .. } => {
@@ -4264,7 +4264,7 @@ fn collect_call_graph_edges_from_expr(
             }
         }
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -4311,7 +4311,7 @@ fn record_indexed_expr_compared_to_null(facts: &mut MethodUsageFacts, maybe_inde
         current = array;
     }
     if index_depth > 0
-        && let Expr::Var(name) = current
+        && let Expr::Var(name, _) = current
     {
         record_use(
             facts,
@@ -4407,7 +4407,7 @@ fn call_graph_method_target(
             return (key.clone(), CallGraphEdgeKind::DirectMethodCall);
         }
     }
-    if let Some(Expr::Var(receiver)) = receiver
+    if let Some(Expr::Var(receiver, _)) = receiver
         && let Some((key, JavaType::Named { name: owner, .. })) =
             context.callback_parameters.get(receiver)
         && let Some(shape) = crate::stdlib::functional_interface_shape(
@@ -4721,7 +4721,7 @@ fn anonymous_call_graph_arg_type(
     context: &CallGraphBuildContext<'_>,
 ) -> Option<JavaType> {
     match expr {
-        Expr::Var(name) => context.anonymous_method_param_types.get(name).cloned(),
+        Expr::Var(name, _) => context.anonymous_method_param_types.get(name).cloned(),
         Expr::Literal(literal) => Some(crate::types::literal_type(literal)),
         Expr::Cast { ty, .. } => Some(ty.clone()),
         _ => None,
@@ -4903,7 +4903,7 @@ fn thrown_expr_is_checked_exception(expr: &Expr, facts: &FactSet) -> bool {
 fn thrown_expr_type_name(expr: &Expr) -> Option<String> {
     match expr {
         Expr::New { ty, .. } | Expr::Cast { ty, .. } => Some(java_type_call_graph_name(ty)),
-        Expr::Var(name) => Some(name.clone()),
+        Expr::Var(name, _) => Some(name.clone()),
         _ => None,
     }
 }
@@ -5151,7 +5151,7 @@ fn analyze_stmt(
                         },
                     );
                 }
-                if let Expr::Var(source_name) = initializer {
+                if let Expr::Var(source_name, _) = initializer {
                     record_use(
                         facts,
                         source_name,
@@ -5254,7 +5254,7 @@ fn analyze_stmt(
                         .push((source, target_slot));
                 }
             }
-            if let Expr::Var(name) = target {
+            if let Expr::Var(name, _) = target {
                 if is_unshadowed_field_name(facts, field_names, name) {
                     if !facts.field_is_static(name) {
                         facts.mutates_self = true;
@@ -5300,7 +5300,7 @@ fn analyze_stmt(
                     );
                 }
             }
-            if let Expr::FieldAccess(_, field_name) = target {
+            if let Expr::FieldAccess(_, field_name, _) = target {
                 if target_is_this_field(target) && !facts.field_is_static(field_name) {
                     facts.mutates_self = true;
                 }
@@ -5456,7 +5456,7 @@ fn analyze_stmt(
                     },
                 )
             });
-            if let Expr::Var(name) = returned_storage {
+            if let Expr::Var(name, _) = returned_storage {
                 if is_unshadowed_field_name(facts, field_names, name) {
                     if forwards_nullable_sequence_elements {
                         facts
@@ -5508,7 +5508,7 @@ fn analyze_stmt(
                     type_env,
                 );
             }
-            if let Expr::FieldAccess(receiver, field_name) = returned_storage
+            if let Expr::FieldAccess(receiver, field_name, _) = returned_storage
                 && matches!(receiver.as_ref(), Expr::This)
             {
                 if forwards_nullable_sequence_elements {
@@ -6015,7 +6015,7 @@ fn analyze_stmt(
             for resource in resources.iter().rev() {
                 if let Stmt::VarDecl { name, .. } = resource {
                     let close = Expr::Call { origin: Default::default(),
-                        type_args: Vec::new(), receiver: Some(Box::new(Expr::Var(name.clone()))),
+                        type_args: Vec::new(), receiver: Some(Box::new(Expr::Var(name.clone(), Default::default()))),
                         name: "close".to_string(), args: Vec::new(), resolved: None,
                     };
                     analyze_expr(
@@ -6370,10 +6370,10 @@ fn call_result_receiver_type_with_context(
     semantic_facts: &UsageAnalysisContext<'_>,
 ) -> Option<JavaType> {
     match receiver {
-        Expr::Var(name) if is_unshadowed_field_name(facts, field_names, name) => {
+        Expr::Var(name, _) if is_unshadowed_field_name(facts, field_names, name) => {
             source_field_type(current_type, name, field_types, semantic_facts)
         }
-        Expr::FieldAccess(inner, field_name) if matches!(inner.as_ref(), Expr::This) => {
+        Expr::FieldAccess(inner, field_name, _) if matches!(inner.as_ref(), Expr::This) => {
             source_field_type(current_type, field_name, field_types, semantic_facts)
         }
         Expr::Super => current_super_type.map(|name| JavaType::Unknown(name.to_string())),
@@ -6383,7 +6383,7 @@ fn call_result_receiver_type_with_context(
 
 fn call_result_receiver_type(receiver: &Expr, facts: &MethodUsageFacts) -> Option<JavaType> {
     match receiver {
-        Expr::Var(name) => agreed_binding_java_type(facts, name),
+        Expr::Var(name, _) => agreed_binding_java_type(facts, name),
         Expr::This | Expr::Super => None,
         Expr::Cast { ty, .. } => Some(ty.clone()),
         _ => None,
@@ -6401,7 +6401,7 @@ fn assigned_subtype_local_actual_type(
     // binding table. Reuse its lexical binding facts for local upcasts just
     // as source argument and return boundaries already do.
     let actual_ty = match value {
-        Expr::Var(name) => agreed_binding_java_type(facts, name)
+        Expr::Var(name, _) => agreed_binding_java_type(facts, name)
             .unwrap_or_else(|| crate::types::infer_expr_type(value, type_env)),
         _ => crate::types::infer_expr_type(value, type_env),
     };
@@ -6554,7 +6554,7 @@ fn analyze_nested_argument_expr(
     type_env: &TypeEnv,
     source_return_nullability: &HashMap<(String, usize), NullabilityState>,
 ) {
-    if matches!(expr, Expr::Var(_)) {
+    if matches!(expr, Expr::Var(_, _)) {
         return;
     }
     analyze_expr(
@@ -6586,7 +6586,7 @@ fn call_argument_bindings(args: &[Expr], facts: &MethodUsageFacts) -> Vec<(usize
     args.iter()
         .enumerate()
         .filter_map(|(index, arg)| {
-            let Expr::Var(name) = arg else {
+            let Expr::Var(name, _) = arg else {
                 return None;
             };
             facts
@@ -6600,7 +6600,7 @@ fn non_null_argument_indices(args: &[Expr], facts: &MethodUsageFacts) -> Vec<usi
     args.iter()
         .enumerate()
         .filter_map(|(index, arg)| {
-            let Expr::Var(name) = arg else {
+            let Expr::Var(name, _) = arg else {
                 return None;
             };
             let refined = facts
@@ -6636,7 +6636,7 @@ fn native_storage_expr_type(
     context: &UsageAnalysisContext<'_>,
 ) -> JavaType {
     let ty = match expr {
-        Expr::Var(name) => facts.visible_binding_id_for_name(name).and_then(|binding|facts.raw_binding_types.get(&binding).cloned()).or_else(||agreed_binding_java_type(facts,name))
+        Expr::Var(name, _) => facts.visible_binding_id_for_name(name).and_then(|binding|facts.raw_binding_types.get(&binding).cloned()).or_else(||agreed_binding_java_type(facts,name))
             .or_else(|| {
                 context
                     .source_symbols
@@ -6649,7 +6649,7 @@ fn native_storage_expr_type(
             name: owner.into(),
             args: vec![],
         },
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             let ty = native_storage_expr_type(receiver, facts, owner, types, context);
             context
                 .source_symbols
@@ -6770,7 +6770,7 @@ fn native_storage_type_env(
             // A simple bound method-reference receiver is stored as a target
             // string, not a Var child visited by the expression walker.
             let name = match expr {
-                Expr::Var(name) => Some(name),
+                Expr::Var(name, _) => Some(name),
                 Expr::MethodReference { target, receiver: None, .. } => Some(target),
                 _ => None,
             };
@@ -6791,7 +6791,7 @@ fn native_storage_type_env(
     if context.source_symbols.is_some() {
         for expr in expressions {
             crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |expr| {
-                if let Expr::FieldAccess(receiver, field) = expr {
+                if let Expr::FieldAccess(receiver, field, _) = expr {
                     let receiver_ty =
                         native_storage_expr_type(receiver, facts, owner, &types, context);
                     let Some((declaring_owner, java_name, ty)) = context.source_symbols.as_ref().and_then(|symbols| {
@@ -7620,7 +7620,7 @@ fn record_map_default_receiver_retention(
     let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return; };
     if args.len() != 2 || !matches!(name.as_str(), "getOrDefault" | "get_or_default") { return; }
     let declared = match receiver.as_ref() {
-        Expr::Var(name) => facts.visible_binding_java_type_for_name(name).cloned()
+        Expr::Var(name, _) => facts.visible_binding_java_type_for_name(name).cloned()
             .unwrap_or_else(|| crate::types::infer_expr_type(receiver, types)),
         _ => crate::types::infer_expr_type(receiver, types),
     };
@@ -7745,7 +7745,7 @@ fn record_object_query_source_header(
         _ => {}
     }
     let declared = match expr {
-        Expr::Var(name) => facts.visible_binding_java_type_for_name(name).cloned()
+        Expr::Var(name, _) => facts.visible_binding_java_type_for_name(name).cloned()
             .unwrap_or_else(|| crate::types::infer_expr_type(expr, types)),
         _ => crate::types::infer_expr_type(expr, types),
     };
@@ -7840,7 +7840,7 @@ fn has_projectable_native_value_domain(expr: &Expr) -> bool {
         expr,
         Expr::ArrayCreation { .. }
             | Expr::ArrayInitializer(_)
-            | Expr::Var(_)
+            | Expr::Var(_, _)
             | Expr::Literal(Literal::Null)
             | Expr::FieldAccess(..)
             | Expr::Lambda { .. }
@@ -8485,7 +8485,7 @@ fn record_native_stream_backing_retention(
     let storage_types = native_storage_type_env(&[receiver.as_ref()], facts, owner, types, context);
     if resolved.as_ref().is_some_and(|call| crate::call_plan::java_type_owner_is_parsed_source(
         &call.declaring_type, &storage_types, context.facts)) { return; }
-    if let Expr::Var(api) = receiver.as_ref()
+    if let Expr::Var(api, _) = receiver.as_ref()
         && ((name == "stream" && crate::stdlib::canonical_external_receiver_type_key(api) == "Arrays")
             || (name == "of" && crate::stdlib::canonical_external_receiver_type_key(api) == "Stream"))
         && storage_types.local_type(api).is_none() && storage_types.field_type(api).is_none()
@@ -9007,7 +9007,7 @@ fn record_native_stream_item_domains(expr:&Expr,destination:&NativeCollectionSto
     // Follow their actual argument producer before considering stored roots.
     let call=match expr{Expr::Call{receiver:Some(receiver),name,args,resolved,..}=>Some((receiver,name,args,resolved)),_=>None};
     if !call.is_some_and(|(_,name,_,_)|name=="of"||name=="filter"){
-        let real_root=matches!(expr,Expr::Var(_)|Expr::FieldAccess(_, _))
+        let real_root=matches!(expr,Expr::Var(_, _)|Expr::FieldAccess(_, _, _))
             || call.is_some_and(|(_,_,_,resolved)|resolved.as_ref().is_some_and(|call|
                 context.source_symbols.as_ref().is_some_and(|symbols|symbols.has_source_type(&call.declaring_type))));
         if real_root && let Some(source)=native_collection_storage_slot(expr,facts,owner,types,context).and_then(|root|root.child(&[0])){
@@ -9419,7 +9419,7 @@ fn record_native_value_domain_storage(
         resolved,
         ..
     } = expr
-        && let Expr::Var(api) = receiver.as_ref()
+        && let Expr::Var(api, _) = receiver.as_ref()
         && ((name == "of" && crate::stdlib::canonical_external_receiver_type_key(api) == "Stream")
             || (name == "stream"
                 && crate::stdlib::canonical_external_receiver_type_key(api) == "Arrays"))
@@ -10276,7 +10276,7 @@ fn record_native_value_domain_storage(
         if usage_java_type_name(&actual).is_some_and(|name| {
             crate::call_plan::java_type_owner_is_parsed_source(name, &storage_types, context.facts)
         }) {
-            if let Expr::Var(name) = expr {
+            if let Expr::Var(name, _) = expr {
                 // The native facade retains this source receiver after the
                 // conversion returns. Reuse canonical escaping-storage facts
                 // so a parameter carries its Java handle, not &payload.
@@ -10782,7 +10782,7 @@ fn record_native_value_domain_storage(
         // not accidentally resolve one to a same-named enclosing capture.
         let mut callback_local = false;
         crate::semantic_analysis::walk_expr_outside_lambdas(source, &mut |expr| {
-            callback_local |= matches!(expr, Expr::Var(name) if callback_bindings.contains(name));
+            callback_local |= matches!(expr, Expr::Var(name, _) if callback_bindings.contains(name));
         });
         if callback_local {
             return;
@@ -10842,8 +10842,8 @@ fn native_lambda_parameter_observes_null(param: &crate::java_ir::LambdaParam, bo
     let mut found = false;
     let mut inspect = |expr: &Expr| crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |expr| {
         if let Expr::Binary { op: BinaryOp::Eq | BinaryOp::Ne, left, right } = expr {
-            found |= (matches!(left.as_ref(), Expr::Var(name) if name == &param.source_name) && expr_is_null_literal(right))
-                || (matches!(right.as_ref(), Expr::Var(name) if name == &param.source_name) && expr_is_null_literal(left));
+            found |= (matches!(left.as_ref(), Expr::Var(name, _) if name == &param.source_name) && expr_is_null_literal(right))
+                || (matches!(right.as_ref(), Expr::Var(name, _) if name == &param.source_name) && expr_is_null_literal(left));
         }
     });
     match body {
@@ -11286,7 +11286,7 @@ fn native_collection_storage_slot(
         ..
     } = expr
         && args.is_empty()
-        && let Expr::Var(entry) = receiver.as_ref()
+        && let Expr::Var(entry, _) = receiver.as_ref()
         && let Some(index) = crate::call_plan::native_map_entry_accessor_index(name)
         && let Some(binding) = facts.visible_binding_id_for_name(entry)
         && let Some(origin) = facts.native_map_entry_backing_storage.get(&binding)
@@ -11320,7 +11320,7 @@ fn native_collection_storage_slot(
         return Some(slot);
     }
     let root = match expr {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             if let Some(binding) = facts.visible_binding_id_for_name(name) {
                 return Some(NativeCollectionStorageSlot {
                     root: NativeCollectionStorageRoot::Binding(binding),
@@ -11335,7 +11335,7 @@ fn native_collection_storage_slot(
                 .source_lexical_field_identity(owner, name)?;
             NativeCollectionStorageRoot::Origin(CollectionArgumentOrigin::Field { owner, name })
         }
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             let ty = crate::types::infer_expr_type(receiver, types);
             let ty = crate::types::optional_element_type(&ty).unwrap_or(ty);
             let owner = if matches!(receiver.as_ref(), Expr::This) {
@@ -11498,7 +11498,7 @@ fn collection_argument_origins(
                 CollectionArgumentOrigin::MethodReturn(call.clone()),
                 call.return_type.clone(),
             ),
-            Expr::FieldAccess(receiver, field) => {
+            Expr::FieldAccess(receiver, field, _) => {
                 let owner = crate::types::infer_expr_type(receiver, types);
                 let owner = crate::types::optional_element_type(&owner).unwrap_or(owner);
                 let (JavaType::Named { name, .. } | JavaType::Unknown(name)) = owner else {
@@ -11823,7 +11823,7 @@ fn record_comparator_source_values(
     expr: &Expr, destination: NativeCollectionStorageSlot, usage: &mut MethodUsageFacts,
     owner: &str, types: &TypeEnv, context: &UsageAnalysisContext<'_>,
 ) {
-    let real_root = matches!(expr, Expr::Var(_) | Expr::FieldAccess(_, _) | Expr::ArrayAccess(_, _))
+    let real_root = matches!(expr, Expr::Var(_, _) | Expr::FieldAccess(_, _, _) | Expr::ArrayAccess(_, _))
         || matches!(expr, Expr::Call { resolved: Some(call), .. } if context.source_symbols.as_ref()
             .is_some_and(|symbols| symbols.has_source_type(&call.declaring_type)));
     if real_root && let Some(source) = native_collection_storage_slot(expr, usage, owner, types, context)
@@ -11877,7 +11877,7 @@ fn record_comparator_input_producer(
         });
     }
     let mut record = |value: &Expr| {
-        if matches!(value, Expr::Var(name) if name == lambda.param_name()) {
+        if matches!(value, Expr::Var(name, _) if name == lambda.param_name()) {
             if stream.ops()[..stream.ops().len()-1].iter().all(|op| matches!(op,
                 crate::stream::StreamOp::Filter(crate::stream::FilterPlan::Predicate(_)))) {
                 record_comparator_source_values(stream.source().expr(), destination.clone(), usage, owner, types, context);
@@ -11886,7 +11886,7 @@ fn record_comparator_input_producer(
         }
         let mut parameter_use = false;
         crate::semantic_analysis::walk_expr_outside_lambdas(value, &mut |expr| {
-            parameter_use |= matches!(expr, Expr::Var(name) if mapper_bindings.contains(name));
+            parameter_use |= matches!(expr, Expr::Var(name, _) if mapper_bindings.contains(name));
         });
         let source_result = matches!(value, Expr::Call { resolved: Some(call), .. } if context.source_symbols.as_ref()
             .is_some_and(|symbols| symbols.has_source_type(&call.declaring_type)));
@@ -11934,7 +11934,7 @@ fn record_stream_collection_element_transfers(
 ) {
     fn forwards_reference(expr: &Expr, param: &str) -> bool {
         match expr {
-            Expr::Var(name) => name == param,
+            Expr::Var(name, _) => name == param,
             Expr::Cast { ty, expr } if !matches!(ty, JavaType::Primitive(_)) => {
                 forwards_reference(expr, param)
             }
@@ -12074,7 +12074,7 @@ fn record_stream_collection_element_transfers(
                 )),
                 name: method.to_string(),
                 type_args: Vec::new(),
-                args: vec![Expr::Var(lambda.param_name().to_string())],
+                args: vec![Expr::Var(lambda.param_name().to_string(), Default::default())],
                 resolved: None,
             };
             visit(&call);
@@ -12176,7 +12176,7 @@ fn record_nullable_source_callback_calls(
             });
             let Some(call) = contextual_call else { return; };
             let indices = args.iter().enumerate().filter_map(|(index, arg)| {
-                (matches!(arg, Expr::Var(name) if name == lambda.param_name() || name == lambda.rust_param_name())
+                (matches!(arg, Expr::Var(name, _) if name == lambda.param_name() || name == lambda.rust_param_name())
                     && call.arg_target_types.get(index).is_some_and(reference_argument)).then_some(index)
             }).collect();
             record(name, call, indices);
@@ -12232,7 +12232,7 @@ fn record_local_assignment_binding_uses(
             },
         );
     }
-    if let Expr::Var(source_name) = value {
+    if let Expr::Var(source_name, _) = value {
         record_use(
             facts,
             source_name,
@@ -12306,7 +12306,7 @@ fn analyze_expr_with_context(
             type_env,
             semantic_facts,
         );
-        if let Expr::Var(name) = left.as_ref()
+        if let Expr::Var(name, _) = left.as_ref()
             && !is_unshadowed_field_name(facts, field_names, name)
         {
             record_local_assignment_binding_uses(
@@ -12320,7 +12320,7 @@ fn analyze_expr_with_context(
         // Computation makes a new String/boxed numeric result; it does not
         // retain the original RHS reference in the target. Record the WRITE
         // separately, while the generic Binary walk reads target and RHS once.
-        if let Expr::Var(name)=left.as_ref() {
+        if let Expr::Var(name, _)=left.as_ref() {
             if is_unshadowed_field_name(facts,field_names,name) {
                 if !facts.field_is_static(name) {facts.mutates_self=true;}
             } else {record_use(facts,name,BindingUse::Mutated);}
@@ -12374,7 +12374,7 @@ fn analyze_expr_with_context(
         // Qualified Outer.this reads this object's enclosing-instance capture.
         // Treating the qualifier as a static type name would let private
         // receiver elision emit a body using self.__outer with no receiver.
-        || matches!(expr, Expr::FieldAccess(_, field) if field == "this")
+        || matches!(expr, Expr::FieldAccess(_, field, _) if field == "this")
         || self_field_name(expr, facts, field_names).is_some()
     {
         facts.uses_receiver = true;
@@ -12408,9 +12408,9 @@ fn analyze_expr_with_context(
                 source_return_nullability,
             );
         }
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             if field == "length"
-                && let Expr::Var(name) = receiver.as_ref()
+                && let Expr::Var(name, _) = receiver.as_ref()
             {
                 record_use(facts, name, BindingUse::ContentRead);
             }
@@ -12591,7 +12591,7 @@ fn analyze_expr_with_context(
                 result_returned,
             );
             let argument_bindings = call_argument_bindings(args, facts);
-            if !receiver.as_deref().is_some_and(|receiver| matches!(receiver, Expr::Var(name) if facts.visible_binding_id_for_name(name).is_some()))
+            if !receiver.as_deref().is_some_and(|receiver| matches!(receiver, Expr::Var(name, _) if facts.visible_binding_id_for_name(name).is_some()))
                 && let Some(crate::call_plan::CallTargetPlan::NativeCollectionStatic { method }) =
                 crate::call_plan::plan_native_collection_static_call(
                     receiver.as_deref(),
@@ -12793,7 +12793,7 @@ fn analyze_expr_with_context(
             }
             if is_content_read_method(name)
                 && let Some(receiver) = receiver
-                && let Expr::Var(binding) = receiver.as_ref()
+                && let Expr::Var(binding, _) = receiver.as_ref()
             {
                 record_use(facts, binding, BindingUse::ContentRead);
             }
@@ -12813,7 +12813,7 @@ fn analyze_expr_with_context(
                 });
             }
             if let Some(receiver) = receiver
-                && let Expr::Var(binding) = receiver.as_ref()
+                && let Expr::Var(binding, _) = receiver.as_ref()
             {
                 record_use(
                     facts,
@@ -13042,7 +13042,7 @@ fn analyze_expr_with_context(
             );
         }
         Expr::Cast { expr, ty } => {
-            if let Expr::Var(binding) = expr.as_ref() {
+            if let Expr::Var(binding, _) = expr.as_ref() {
                 record_use(
                     facts,
                     binding,
@@ -13070,7 +13070,7 @@ fn analyze_expr_with_context(
                 // An update reads and writes the same live declaration even
                 // when nested in a condition, return, argument or initializer.
                 // Field/array contents do not rebind their receiver local.
-                if let Expr::Var(name) = operand.as_ref()
+                if let Expr::Var(name, _) = operand.as_ref()
                     && !is_unshadowed_field_name(facts, field_names, name)
                 {
                     record_use(facts, name, BindingUse::Mutated);
@@ -13096,7 +13096,7 @@ fn analyze_expr_with_context(
             );
         }
         Expr::InstanceOf { expr, ty, .. } => {
-            if let Expr::Var(binding) = expr.as_ref() {
+            if let Expr::Var(binding, _) = expr.as_ref() {
                 record_use(
                     facts,
                     binding,
@@ -13431,7 +13431,7 @@ fn analyze_expr_with_context(
                 restore_scoped_binding_uses(facts, case_pattern_bindings);
             }
         }
-        Expr::Var(name) => record_use(facts, name, BindingUse::ContentRead),
+        Expr::Var(name, _) => record_use(facts, name, BindingUse::ContentRead),
         Expr::Literal(_)
         | Expr::This
         | Expr::Super
@@ -13671,7 +13671,7 @@ fn record_returned_subtype_use(
     // authoritative live binding fact so the declared supertype return slot is
     // marked as polymorphic just as it is for `return new Sub(...)`.
     let actual_type = match value_expr {
-        Expr::Var(name) => facts
+        Expr::Var(name, _) => facts
             .visible_binding_java_type_for_name(name)
             .and_then(|actual| {
                 assigned_subtype_actual_type(actual, &target_type, type_env, semantic_facts)
@@ -13769,7 +13769,7 @@ fn record_call_arg_use(
                 boundary,
             });
         }
-        Expr::Var(name) if is_unshadowed_field_name(facts, field_names, name) => {
+        Expr::Var(name, _) if is_unshadowed_field_name(facts, field_names, name) => {
             if mutates_argument && !facts.field_is_static(name) {
                 facts.mutates_self = true;
             }
@@ -13782,7 +13782,7 @@ fn record_call_arg_use(
                 boundary,
             });
         }
-        Expr::Var(binding) => {
+        Expr::Var(binding, _) => {
             if mutates_argument {
                 record_use(facts, binding, BindingUse::Mutated);
             }
@@ -13798,7 +13798,7 @@ fn record_call_arg_use(
                 },
             );
         }
-        Expr::FieldAccess(receiver, field_name) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::FieldAccess(receiver, field_name, _) if matches!(receiver.as_ref(), Expr::This) => {
             if mutates_argument && !facts.field_is_static(field_name) {
                 facts.mutates_self = true;
             }
@@ -13856,13 +13856,13 @@ fn record_collection_element_subtype_use(
         return;
     };
     let (collection_name, targets_field) = match receiver {
-        Expr::Var(name) => (name, is_unshadowed_field_name(facts, field_names, name)),
-        Expr::FieldAccess(owner, name) if matches!(owner.as_ref(), Expr::This) => (name, true),
+        Expr::Var(name, _) => (name, is_unshadowed_field_name(facts, field_names, name)),
+        Expr::FieldAccess(owner, name, _) if matches!(owner.as_ref(), Expr::This) => (name, true),
         _ => {
             // Other owners and returned collection views still consume a
             // subtype as their declared element. Record the value boundary
             // without pretending that their field belongs to this receiver.
-            if let Expr::Var(name) = arg {
+            if let Expr::Var(name, _) = arg {
                 record_use(
                     facts,
                     name,
@@ -13922,7 +13922,7 @@ fn record_call_argument_subtype_use(
         return;
     };
     let local_actual = match arg {
-        Expr::Var(binding_name) => agreed_binding_java_type(facts, binding_name),
+        Expr::Var(binding_name, _) => agreed_binding_java_type(facts, binding_name),
         _ => None,
     };
     let Some(actual_type) = local_actual
@@ -13936,7 +13936,7 @@ fn record_call_argument_subtype_use(
     else {
         return;
     };
-    if let Expr::Var(binding_name) = arg {
+    if let Expr::Var(binding_name, _) = arg {
         record_use(
             facts,
             binding_name,
@@ -13984,7 +13984,7 @@ fn record_constructor_argument_subtype_use(
         return;
     };
 
-    if let Expr::Var(binding_name) = arg {
+    if let Expr::Var(binding_name, _) = arg {
         record_use(
             facts,
             binding_name,
@@ -14127,7 +14127,7 @@ fn facade_abi_matches_call_receiver(
     receiver: Option<&Expr>,
     usage: &MethodUsageFacts,
 ) -> bool {
-    let Some(Expr::Var(receiver_name)) = receiver else {
+    let Some(Expr::Var(receiver_name, _)) = receiver else {
         return true;
     };
     if let Some(receiver_ty) = agreed_binding_java_type(usage, receiver_name) {
@@ -14149,8 +14149,8 @@ fn expr_targets_self_field(
     field_names: &HashSet<String>,
 ) -> bool {
     match expr {
-        Expr::Var(name) => is_unshadowed_field_name(facts, field_names, name),
-        Expr::FieldAccess(receiver, _) => {
+        Expr::Var(name, _) => is_unshadowed_field_name(facts, field_names, name),
+        Expr::FieldAccess(receiver, _, _) => {
             matches!(receiver.as_ref(), Expr::This | Expr::Super)
         }
         Expr::ArrayAccess(array, _) => expr_targets_self_field(array, facts, field_names),
@@ -14172,8 +14172,8 @@ fn self_field_name<'a>(
     field_names: &HashSet<String>,
 ) -> Option<&'a str> {
     match expr {
-        Expr::Var(name) if is_unshadowed_field_name(facts, field_names, name) => Some(name),
-        Expr::FieldAccess(receiver, field_name)
+        Expr::Var(name, _) if is_unshadowed_field_name(facts, field_names, name) => Some(name),
+        Expr::FieldAccess(receiver, field_name, _)
             if matches!(receiver.as_ref(), Expr::This | Expr::Super) =>
         {
             Some(field_name)
@@ -14184,7 +14184,7 @@ fn self_field_name<'a>(
 
 fn call_receiver_java_type(receiver: Option<&Expr>, facts: &MethodUsageFacts) -> Option<JavaType> {
     let receiver = receiver?;
-    if let Expr::Var(name) = receiver {
+    if let Expr::Var(name, _) = receiver {
         return agreed_binding_java_type(facts, name).or_else(|| {
             static_owner_receiver_name(name).map(|owner| JavaType::Unknown(owner.to_string()))
         });
@@ -14233,10 +14233,10 @@ fn call_receiver_java_type_with_context(
     semantic_facts: &UsageAnalysisContext<'_>,
 ) -> Option<JavaType> {
     match receiver {
-        Some(Expr::Var(name)) if is_unshadowed_field_name(facts, field_names, name) => {
+        Some(Expr::Var(name, _)) if is_unshadowed_field_name(facts, field_names, name) => {
             source_field_type(current_type, name, field_types, semantic_facts)
         }
-        Some(Expr::FieldAccess(inner, field_name)) if matches!(inner.as_ref(), Expr::This) => {
+        Some(Expr::FieldAccess(inner, field_name, _)) if matches!(inner.as_ref(), Expr::This) => {
             source_field_type(current_type, field_name, field_types, semantic_facts)
         }
         Some(Expr::Super) => current_super_type.map(|name| JavaType::Unknown(name.to_string())),
@@ -14263,7 +14263,7 @@ fn stream_of_forwarded_array_source<'a>(
     let [source] = args.as_slice() else {
         return None;
     };
-    if !matches!(receiver.as_ref(), Expr::Var(owner)
+    if !matches!(receiver.as_ref(), Expr::Var(owner, _)
         if crate::stdlib::canonical_external_receiver_type_key(owner) == "Stream")
         || name != "of"
         || !matches!(
@@ -14306,7 +14306,7 @@ fn sequence_element_preserving_return_source(expr: &Expr) -> Option<&Expr> {
             collector_name.as_str(),
             "toList" | "to_list" | "toSet" | "to_set"
         )
-        && matches!(collector_owner.as_ref(), Expr::Var(owner)
+        && matches!(collector_owner.as_ref(), Expr::Var(owner, _)
             if crate::stdlib::canonical_external_receiver_type_key(owner) == "Collectors"))
     .then_some(source)
 }
@@ -14319,10 +14319,10 @@ fn returned_expr_type(
     type_env: &TypeEnv,
 ) -> Option<JavaType> {
     match expr {
-        Expr::Var(name) if is_unshadowed_field_name(facts, field_names, name) => {
+        Expr::Var(name, _) if is_unshadowed_field_name(facts, field_names, name) => {
             declared_field_type(field_types, name).cloned()
         }
-        Expr::FieldAccess(receiver, field_name) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::FieldAccess(receiver, field_name, _) if matches!(receiver.as_ref(), Expr::This) => {
             declared_field_type(field_types, field_name).cloned()
         }
         _ => Some(crate::types::infer_expr_type(expr, type_env)),
@@ -14451,7 +14451,7 @@ fn trivial_accessor_for_self_call<'a>(
 }
 
 fn target_is_this_field(expr: &Expr) -> bool {
-    matches!(expr, Expr::FieldAccess(receiver, _) if matches!(receiver.as_ref(), Expr::This | Expr::Super))
+    matches!(expr, Expr::FieldAccess(receiver, _, _) if matches!(receiver.as_ref(), Expr::This | Expr::Super))
 }
 
 fn array_assignment_targets_self_field(
@@ -14471,10 +14471,10 @@ fn array_expr_targets_self_field(
     field_names: &HashSet<String>,
 ) -> bool {
     match expr {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             is_unshadowed_field_name(facts, field_names, name) && !facts.field_is_static(name)
         }
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             matches!(receiver.as_ref(), Expr::This | Expr::Super) && !facts.field_is_static(field)
         }
         Expr::ArrayAccess(array, _) => array_expr_targets_self_field(array, facts, field_names),
@@ -14747,12 +14747,12 @@ fn expr_mutates_self_field(
         } => {
             array_assignment_targets_self_field(left, facts, field_names)
                 || match left.as_ref() {
-                    Expr::Var(name) => is_unshadowed_field_name(facts, field_names, name),
+                    Expr::Var(name, _) => is_unshadowed_field_name(facts, field_names, name),
                     target => target_is_this_field(target),
                 }
         }
         Expr::Unary { expr, .. } => match expr.as_ref() {
-            Expr::Var(name) => is_unshadowed_field_name(facts, field_names, name),
+            Expr::Var(name, _) => is_unshadowed_field_name(facts, field_names, name),
             target => {
                 target_is_this_field(target)
                     || array_assignment_targets_self_field(target, facts, field_names)
@@ -14783,7 +14783,7 @@ fn expr_mutates_self_field(
         .is_some_and(|ty| crate::stdlib::native_collection_receiver_mutates(&ty, name)) =>
         {
             match receiver.as_ref() {
-                Expr::Var(name) => is_unshadowed_field_name(facts, field_names, name),
+                Expr::Var(name, _) => is_unshadowed_field_name(facts, field_names, name),
                 target => {
                     target_is_this_field(target)
                         || expr_targets_self_field(target, facts, field_names)
@@ -14809,13 +14809,13 @@ fn expr_mutates_self_field(
 
 fn static_receiver_name(receiver: &Expr) -> Option<&str> {
     match receiver {
-        Expr::Var(name) => Some(name),
+        Expr::Var(name, _) => Some(name),
         _ => None,
     }
 }
 
 fn analyze_stored_expr(expr: &Expr, facts: &mut MethodUsageFacts, field_name: &str) {
-    if let Expr::Var(name) = expr {
+    if let Expr::Var(name, _) = expr {
         record_use(
             facts,
             name,
@@ -14984,7 +14984,7 @@ pub fn call_argument_use_boundary_policy(
 // method/new results have their ordinary return/constructor shape contracts.
 fn record_retained_enclosing_instance(expr: &Expr, facts: &mut MethodUsageFacts) {
     match expr {
-        Expr::Var(name) => record_use(facts, name, BindingUse::RetainedByCall),
+        Expr::Var(name, _) => record_use(facts, name, BindingUse::RetainedByCall),
         Expr::Cast { expr, .. } => record_retained_enclosing_instance(expr, facts),
         Expr::Ternary { then_expr, else_expr, .. } => {
             record_retained_enclosing_instance(then_expr, facts);
@@ -17325,10 +17325,10 @@ class DirectedTransfers {
     fn qualified_collection_static_owner_preserves_argument_effects_without_binding_shadowing() {
         let receiver = Expr::FieldAccess(
             Box::new(Expr::FieldAccess(
-                Box::new(Expr::Var("java".to_string())),
-                "util".to_string(),
+                Box::new(Expr::Var("java".to_string(), Default::default())),
+                "util".to_string(), Default::default(),
             )),
-            "Collections".to_string(),
+            "Collections".to_string(), Default::default(),
         );
         let mut usage = MethodUsageFacts::default();
         let owner = call_receiver_java_type(Some(&receiver), &usage);
@@ -18129,7 +18129,7 @@ class Use {
             "id-less fallback cannot prove which same-name declaration it represents"
         );
         assert_eq!(
-            call_receiver_java_type(Some(&Expr::Var("value".to_string())), &facts),
+            call_receiver_java_type(Some(&Expr::Var("value".to_string(), Default::default())), &facts),
             None,
             "call receiver type must fail closed instead of using an id-less stale name fact"
         );
@@ -18363,7 +18363,7 @@ class Use {
             ty: JavaType::String,
             name: "self__".to_string(),
             source_name: "self".to_string(),
-            initializer: Some(Expr::Var("input".to_string())),
+            initializer: Some(Expr::Var("input".to_string(), Default::default())),
             binding: Some(binding.clone()),
             is_final: false,
         };
@@ -19040,17 +19040,17 @@ class TernaryPatternUsageScope {
                         name: "x".to_string(),
                         source_name: "x".to_string(),
                         initializer: Some(Expr::Switch {
-                            selector: Box::new(Expr::Var("o".to_string())),
+                            selector: Box::new(Expr::Var("o".to_string(), Default::default())),
                             cases: vec![
                                 crate::java_ir::SwitchExprCase {
                                     labels: vec![SwitchLabel::Expr(Expr::InstanceOf {
-                                        expr: Box::new(Expr::Var("o".to_string())),
+                                        expr: Box::new(Expr::Var("o".to_string(), Default::default())),
                                         ty: JavaType::String,
                                         binding: Some("s".to_string()),
                                     })],
                                     value: Expr::Call { origin: Default::default(),
                                         type_args: Vec::new(),
-                                        receiver: Some(Box::new(Expr::Var("s".to_string()))),
+                                        receiver: Some(Box::new(Expr::Var("s".to_string(), Default::default()))),
                                         name: "trim".to_string(),
                                         args: Vec::new(),
                                         resolved: None,
@@ -19068,7 +19068,7 @@ class TernaryPatternUsageScope {
                     },
                     Stmt::Expr(Expr::Call { origin: Default::default(),
                         type_args: Vec::new(),
-                        receiver: Some(Box::new(Expr::Var("s".to_string()))),
+                        receiver: Some(Box::new(Expr::Var("s".to_string(), Default::default()))),
                         name: "toString".to_string(),
                         args: Vec::new(),
                         resolved: None,
@@ -19231,11 +19231,11 @@ class LambdaKeywordParamScope {
         );
 
         assert_eq!(
-            call_receiver_java_type(Some(&Expr::Var("value".to_string())), &facts),
+            call_receiver_java_type(Some(&Expr::Var("value".to_string(), Default::default())), &facts),
             Some(JavaType::Primitive(PrimitiveType::Int))
         );
         assert_eq!(
-            call_result_receiver_type(&Expr::Var("value".to_string()), &facts),
+            call_result_receiver_type(&Expr::Var("value".to_string(), Default::default()), &facts),
             Some(JavaType::Primitive(PrimitiveType::Int))
         );
     }
@@ -19260,11 +19260,11 @@ class LambdaKeywordParamScope {
         );
 
         assert_eq!(
-            call_receiver_java_type(Some(&Expr::Var("value".to_string())), &facts),
+            call_receiver_java_type(Some(&Expr::Var("value".to_string(), Default::default())), &facts),
             Some(JavaType::Primitive(PrimitiveType::Int))
         );
         assert_eq!(
-            call_result_receiver_type(&Expr::Var("value".to_string()), &facts),
+            call_result_receiver_type(&Expr::Var("value".to_string(), Default::default()), &facts),
             Some(JavaType::Primitive(PrimitiveType::Int))
         );
     }
@@ -19282,11 +19282,11 @@ class LambdaKeywordParamScope {
         );
 
         assert_eq!(
-            call_receiver_java_type(Some(&Expr::Var("value".to_string())), &facts),
+            call_receiver_java_type(Some(&Expr::Var("value".to_string(), Default::default())), &facts),
             None
         );
         assert_eq!(
-            call_result_receiver_type(&Expr::Var("value".to_string()), &facts),
+            call_result_receiver_type(&Expr::Var("value".to_string(), Default::default()), &facts),
             None
         );
     }
@@ -19299,11 +19299,11 @@ class LambdaKeywordParamScope {
             .insert("value".to_string(), binding_fact("value", None));
 
         assert_eq!(
-            call_receiver_java_type(Some(&Expr::Var("value".to_string())), &facts),
+            call_receiver_java_type(Some(&Expr::Var("value".to_string(), Default::default())), &facts),
             Some(JavaType::String)
         );
         assert_eq!(
-            call_result_receiver_type(&Expr::Var("value".to_string()), &facts),
+            call_result_receiver_type(&Expr::Var("value".to_string(), Default::default()), &facts),
             Some(JavaType::String)
         );
     }
@@ -19330,11 +19330,11 @@ class LambdaKeywordParamScope {
         );
 
         assert_eq!(
-            call_receiver_java_type(Some(&Expr::Var("value".to_string())), &facts),
+            call_receiver_java_type(Some(&Expr::Var("value".to_string(), Default::default())), &facts),
             None
         );
         assert_eq!(
-            call_result_receiver_type(&Expr::Var("value".to_string()), &facts),
+            call_result_receiver_type(&Expr::Var("value".to_string(), Default::default()), &facts),
             None
         );
     }
@@ -19373,9 +19373,9 @@ class LambdaKeywordParamScope {
 
         assert!(
             !call_mut_borrow_arg_targets_self_field(
-                Some(&Expr::Var("helper".to_string())),
+                Some(&Expr::Var("helper".to_string(), Default::default())),
                 "copyInto",
-                &[Expr::Var("out".to_string())],
+                &[Expr::Var("out".to_string(), Default::default())],
                 &usage,
                 &fields,
                 &facts,
@@ -19403,9 +19403,9 @@ class LambdaKeywordParamScope {
         let fields = HashSet::from(["out".to_string()]);
 
         assert!(call_mut_borrow_arg_targets_self_field(
-            Some(&Expr::Var("helper".to_string())),
+            Some(&Expr::Var("helper".to_string(), Default::default())),
             "copyInto",
-            &[Expr::Var("out".to_string())],
+            &[Expr::Var("out".to_string(), Default::default())],
             &usage,
             &fields,
             &facts,
@@ -19436,9 +19436,9 @@ class LambdaKeywordParamScope {
 
         assert!(
             !call_mut_borrow_arg_targets_self_field(
-                Some(&Expr::Var("helper".to_string())),
+                Some(&Expr::Var("helper".to_string(), Default::default())),
                 "copyInto",
-                &[Expr::Var("out".to_string())],
+                &[Expr::Var("out".to_string(), Default::default())],
                 &usage,
                 &fields,
                 &facts,
@@ -19454,7 +19454,7 @@ class LambdaKeywordParamScope {
         assert!(
             !facade_abi_matches_call_receiver(
                 "StringUtils",
-                Some(&Expr::Var("string_utils".to_string())),
+                Some(&Expr::Var("string_utils".to_string(), Default::default())),
                 &usage,
             ),
             "id-less facade ABI matching must not promote arbitrary local-looking names to owners"
@@ -19462,7 +19462,7 @@ class LambdaKeywordParamScope {
         assert!(
             facade_abi_matches_call_receiver(
                 "StringUtils",
-                Some(&Expr::Var("StringUtils".to_string())),
+                Some(&Expr::Var("StringUtils".to_string(), Default::default())),
                 &usage,
             ),
             "explicit static-owner pseudo receivers remain valid id-less compatibility input"
@@ -19803,7 +19803,7 @@ class QualifiedUse {
         }).unwrap();
         let Stmt::Return(Some(Expr::New{qualifier:Some(qualifier),resolved:Some(call),..}))=
             &method.body.as_ref().unwrap().statements[0] else{panic!("actual qualified selected source constructor")};
-        assert!(matches!(qualifier.as_ref(),Expr::Var(name) if name=="value"));
+        assert!(matches!(qualifier.as_ref(),Expr::Var(name, _) if name=="value"));
         assert!(resolved.facts.captures.outer_this_capture_for_type(&call.declaring_type).is_some(),
             "the selected actual inner class, not anonymous spelling, owns the outer association");
         let semantic=crate::semantic_analysis::analyze_program(

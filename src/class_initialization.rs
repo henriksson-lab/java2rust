@@ -87,7 +87,7 @@ pub(crate) fn ordered_initializers(ty: &TypeDecl) -> Vec<InitializationStep<'_>>
 /// lexical lambda under `<clinit>`. No fake MethodDecl source lease is created.
 pub(crate) fn initializer_statement_field(ty: &TypeDecl, ordinal: usize) -> Option<&FieldDecl> {
     let InitializationStep::Field(field) = *ordered_initializers(ty).get(ordinal)? else { return None; };
-    let Stmt::Assign { target: Expr::Var(name), value } = initializer(ty)?.body.as_ref()?.statements.get(ordinal)? else { return None; };
+    let Stmt::Assign { target: Expr::Var(name, _), value } = initializer(ty)?.body.as_ref()?.statements.get(ordinal)? else { return None; };
     (name == &field.name && field.initializer.as_ref() == Some(value)).then_some(field)
 }
 
@@ -154,7 +154,7 @@ impl FieldInitializerCopies {
             let Some(InitializationStep::Field(field)) = steps.get(ordinal) else { return false; };
             let mut current = (**field).clone(); current.initializer = None;
             if current != declaration { return false; }
-            let Some(Stmt::Assign { target: Expr::Var(name), value }) = body.statements.get(ordinal) else { return false; };
+            let Some(Stmt::Assign { target: Expr::Var(name, _), value }) = body.statements.get(ordinal) else { return false; };
             if name != &field.name || value != &copied { return false; }
             let Some(value) = field.initializer.clone() else { return false; };
             replacements.push((ordinal, value));
@@ -165,6 +165,156 @@ impl FieldInitializerCopies {
         for (ordinal, value) in replacements {
             let Stmt::Assign { value: target, .. } = &mut method.body.as_mut().unwrap().statements[ordinal] else { unreachable!() };
             *target = value;
+        }
+        true
+    }
+}
+
+/// Pass-local inverse transport for original static block endpoints. The
+/// executed synthetic blocks remain the sole binding/resolution producers.
+/// Capturing this lease does not grant execution or accept a detached clone.
+pub(crate) struct StaticInitializerCopies {
+    owner_address: usize,
+    owner_header: TypeDecl,
+    header: MethodDecl,
+    statement_address: usize,
+    statement_count: usize,
+    layout: Vec<StaticCopyStep>,
+}
+enum StaticCopyStep {
+    Field(FieldDecl),
+    Block {
+        source_ordinal: usize,
+        original: StaticInitBlock,
+        statement_address: usize,
+        statement_count: usize,
+    },
+}
+impl StaticInitializerCopies {
+    pub(crate) fn capture(ty: &TypeDecl) -> Option<Self> {
+        if ty.static_init_blocks.is_empty() {
+            return None;
+        }
+        let fields = FieldInitializerCopies::capture(ty)?;
+        let body = initializer(ty)?.body.as_ref()?;
+        let mut layout = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for (ordinal, step) in ordered_initializers(ty).into_iter().enumerate() {
+            match step {
+                InitializationStep::Field(field) => {
+                    let mut declaration = field.clone();
+                    declaration.initializer = None;
+                    layout.push(StaticCopyStep::Field(declaration));
+                }
+                InitializationStep::Block(block) => {
+                    let source_ordinal = ty
+                        .static_init_blocks
+                        .iter()
+                        .position(|candidate| std::ptr::eq(candidate, block))?;
+                    if !seen.insert(source_ordinal) {
+                        return None;
+                    }
+                    let Stmt::Block(copy) = body.statements.get(ordinal)? else {
+                        return None;
+                    };
+                    if copy != &block.block {
+                        return None;
+                    }
+                    layout.push(StaticCopyStep::Block {
+                        source_ordinal,
+                        original: block.clone(),
+                        statement_address: copy.statements.as_ptr() as usize,
+                        statement_count: copy.statements.len(),
+                    });
+                }
+            }
+        }
+        if seen.len() != ty.static_init_blocks.len() {
+            return None;
+        }
+        Some(Self {
+            owner_address: ty as *const TypeDecl as usize,
+            owner_header: fields.owner_header,
+            header: fields.header,
+            statement_address: body.statements.as_ptr() as usize,
+            statement_count: body.statements.len(),
+            layout,
+        })
+    }
+    pub(crate) fn refresh(self, ty: &mut TypeDecl) -> bool {
+        if ty as *const TypeDecl as usize != self.owner_address
+            || FieldInitializerCopies::owner_header(ty) != self.owner_header
+            || !FieldInitializerCopies::unique_initializer(ty)
+        {
+            return false;
+        }
+        let Some(method) = initializer(ty) else {
+            return false;
+        };
+        let mut header = method.clone();
+        header.body = None;
+        let Some(body) = &method.body else {
+            return false;
+        };
+        if header != self.header
+            || body.statements.len() != self.statement_count
+            || body.statements.as_ptr() as usize != self.statement_address
+        {
+            return false;
+        }
+        let steps = ordered_initializers(ty);
+        if steps.len() != self.layout.len() {
+            return false;
+        }
+        let mut replacements = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for (ordinal, (saved, step)) in self.layout.into_iter().zip(steps).enumerate() {
+            match (saved, step) {
+                (StaticCopyStep::Field(expected), InitializationStep::Field(field)) => {
+                    let mut current = field.clone();
+                    current.initializer = None;
+                    if current != expected {
+                        return false;
+                    }
+                }
+                (
+                    StaticCopyStep::Block {
+                        source_ordinal,
+                        original,
+                        statement_address,
+                        statement_count,
+                    },
+                    InitializationStep::Block(block),
+                ) => {
+                    if !seen.insert(source_ordinal)
+                        || ty.static_init_blocks.get(source_ordinal) != Some(&original)
+                        || !std::ptr::eq(&ty.static_init_blocks[source_ordinal], block)
+                    {
+                        return false;
+                    }
+                    let Some(Stmt::Block(copy)) = body.statements.get(ordinal) else {
+                        return false;
+                    };
+                    // Both known resolver passes mutate statements in place. A
+                    // swapped, cloned or replaced nonempty synthetic block loses
+                    // this lease even if its source-looking content is identical.
+                    // Empty blocks carry no transformed state to transfer.
+                    if copy.statements.as_ptr() as usize != statement_address
+                        || copy.statements.len() != statement_count
+                    {
+                        return false;
+                    }
+                    replacements.push((source_ordinal, copy.clone()));
+                }
+                _ => return false,
+            }
+        }
+        if seen.len() != ty.static_init_blocks.len() {
+            return false;
+        }
+        // Validate every endpoint before publishing any inverse copy.
+        for (ordinal, block) in replacements {
+            ty.static_init_blocks[ordinal].block = block;
         }
         true
     }
@@ -192,7 +342,7 @@ fn materialize_type(ty: &mut TypeDecl) {
         statements.push(match step {
             InitializationStep::Block(block) => Stmt::Block(block.block.clone()),
             InitializationStep::Field(field) => Stmt::Assign {
-                target: Expr::Var(field.name.clone()),
+                target: Expr::Var(field.name.clone(), Default::default()),
                 value: field.initializer.as_ref().expect("selected initializer").clone(),
             },
         });
@@ -229,10 +379,10 @@ mod tests {
             .unwrap();
         assert_eq!(body.statements.len(), 3);
         assert!(
-            matches!(&body.statements[0], Stmt::Assign { target: Expr::Var(name), .. } if name == "ALIAS")
+            matches!(&body.statements[0], Stmt::Assign { target: Expr::Var(name, _), .. } if name == "ALIAS")
         );
         assert!(
-            matches!(&body.statements[1], Stmt::Assign { target: Expr::Var(name), .. } if name == "chosen")
+            matches!(&body.statements[1], Stmt::Assign { target: Expr::Var(name, _), .. } if name == "chosen")
         );
         assert!(matches!(&body.statements[2], Stmt::Block(_)));
     }
@@ -253,11 +403,11 @@ mod tests {
             .unwrap();
         assert_eq!(body.statements.len(), 4);
         assert!(
-            matches!(&body.statements[0], Stmt::Assign { target: Expr::Var(name), .. } if name == "a")
+            matches!(&body.statements[0], Stmt::Assign { target: Expr::Var(name, _), .. } if name == "a")
         );
         assert!(matches!(&body.statements[1], Stmt::Block(_)));
         assert!(
-            matches!(&body.statements[2], Stmt::Assign { target: Expr::Var(name), .. } if name == "b")
+            matches!(&body.statements[2], Stmt::Assign { target: Expr::Var(name, _), .. } if name == "b")
         );
         assert!(matches!(&body.statements[3], Stmt::Block(_)));
     }

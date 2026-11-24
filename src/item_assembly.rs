@@ -2242,7 +2242,7 @@ fn expr_delegates_type_param_to_clone_requiring_method(
                 )
             })
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -2354,7 +2354,7 @@ fn expr_delegates_type_param_to_clone_requiring_method(
             }
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -2746,7 +2746,7 @@ fn expr_type_param_collection_bulk_copy_needs_clone(
             let this_call_needs_clone = matches!(name.as_str(), "addAll" | "add_all")
                 && args.len() == 1
                 && match &args[0] {
-                    Expr::Var(name) => locals.get(name),
+                    Expr::Var(name, _) => locals.get(name),
                     Expr::Cast { ty, .. } => Some(ty),
                     _ => None,
                 }
@@ -2760,7 +2760,7 @@ fn expr_type_param_collection_bulk_copy_needs_clone(
                     expr_type_param_collection_bulk_copy_needs_clone(type_param, arg, locals)
                 })
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -2877,7 +2877,7 @@ fn expr_type_param_collection_bulk_copy_needs_clone(
             }
         }
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -3092,7 +3092,7 @@ fn expr_is_type_param_sequence_get(
     if name != "get" || args.len() != 1 {
         return false;
     }
-    let Expr::Var(receiver_name) = receiver.as_ref() else {
+    let Expr::Var(receiver_name, _) = receiver.as_ref() else {
         return false;
     };
     let Some(receiver_ty) = locals.get(receiver_name) else {
@@ -3377,7 +3377,7 @@ fn block_reads_named_type_param_param(block: &Block, param_names: &HashSet<&str>
 
 fn expr_reads_named_type_param_param(expr: &Expr, param_names: &HashSet<&str>) -> bool {
     match expr {
-        Expr::Var(name) => param_names.contains(name.as_str()),
+        Expr::Var(name, _) => param_names.contains(name.as_str()),
         Expr::Ternary {
             then_expr,
             else_expr,
@@ -3493,8 +3493,8 @@ fn source_method_needs_class_type_param_clone_bound(
         .collect::<HashSet<_>>();
     let mut reads_generic_field_through_local = false;
     crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
-        if let Expr::FieldAccess(receiver, field) = expr
-            && matches!(receiver.as_ref(), Expr::Var(name) if generic_owner_locals.contains(name.as_str()))
+        if let Expr::FieldAccess(receiver, field, _) = expr
+            && matches!(receiver.as_ref(), Expr::Var(name, _) if generic_owner_locals.contains(name.as_str()))
             && fields
                 .get(field)
                 .is_some_and(|field_ty| java_type_contains_type_param(field_ty, type_param))
@@ -3693,7 +3693,7 @@ fn reusable_callback_capture_requires_clone(
             .map(|capture| capture.name)
             .collect::<HashSet<_>>();
             let copy_requires = |source: &Expr| {
-                let Expr::Var(name) = source else {
+                let Expr::Var(name, _) = source else {
                     return false;
                 };
                 if !captures.contains(name) {
@@ -3737,7 +3737,7 @@ fn reusable_callback_capture_requires_clone(
                     // carrier by value. This is the same boundary consumed by
                     // lower_unshaped_argument, not an unknown borrowed slot.
                     ArgumentLoweringPlan::Unshaped { .. } => args.iter().any(|arg| {
-                        matches!(arg, Expr::Var(name) if env.local_shape(name)
+                        matches!(arg, Expr::Var(name, _) if env.local_shape(name)
                             .is_some_and(|shape| shape.ownership == OwnershipShape::Owned))
                             && copy_requires(arg)
                     }),
@@ -4864,10 +4864,10 @@ fn expr_recovers_owned_class_type_param_from_field(
     lexical_types: &TypeEnv,
 ) -> bool {
     match expr {
-        Expr::Var(name) if lexical_types.local_type(name).is_none() => {
+        Expr::Var(name, _) if lexical_types.local_type(name).is_none() => {
             fields.get(name).is_some_and(needs_clone)
         }
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             fields.get(field).is_some_and(needs_clone)
         }
         Expr::Call {
@@ -4908,8 +4908,8 @@ fn expr_java_type(
     lexical_types: &TypeEnv,
 ) -> Option<JavaType> {
     match expr {
-        Expr::Var(name) if lexical_types.local_type(name).is_none() => fields.get(name).cloned(),
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::Var(name, _) if lexical_types.local_type(name).is_none() => fields.get(name).cloned(),
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             fields.get(field).cloned()
         }
         _ => None,
@@ -6369,7 +6369,7 @@ fn callable_type_param_reaches_source_capability<'a>(
                     )
                 {
                     let field_copy = matches!(append.argument, Expr::FieldAccess(..))
-                        || matches!(append.argument, Expr::Var(name) if types.local_type(name).is_none() && types.field_type(name).is_some());
+                        || matches!(append.argument, Expr::Var(name, _) if types.local_type(name).is_none() && types.field_type(name).is_some());
                     if (capability != SourceCallableCapability::Clone || field_copy)
                         && java_type_contains_type_param(
                             &infer_expr_type(append.argument, types),
@@ -6745,7 +6745,7 @@ fn expression_requires_collection_display_capability(
         return true;
     }
     let owner = match receiver.as_ref() {
-        Expr::Var(name) => Some(name.clone()),
+        Expr::Var(name, _) => Some(name.clone()),
         receiver => crate::stdlib::qualified_static_owner_java_name(receiver),
     };
     let Some(owner) = owner else {
@@ -6765,7 +6765,7 @@ fn expression_requires_collection_display_capability(
     {
         return false;
     }
-    let owner_expr = Expr::Var(owner.to_string());
+    let owner_expr = Expr::Var(owner.to_string(), Default::default());
     let target = crate::call_plan::plan_native_collection_static_call(
         Some(&owner_expr),
         name,
@@ -7859,7 +7859,7 @@ mod tests {
     #[test]
     fn constructor_self_read_scan_sees_qualified_new_receiver() {
         assert!(constructor_expr_reads_self(&qualified_new_expr(
-            Expr::FieldAccess(Box::new(Expr::This), "outer".to_string()),
+            Expr::FieldAccess(Box::new(Expr::This), "outer".to_string(), Default::default()),
             Vec::new(),
         )));
     }
@@ -7870,7 +7870,7 @@ mod tests {
             Expr::Unary {
                 op: crate::java_ir::UnaryOp::PostInc,
                 expr: Box::new(Expr::ArrayAccess(
-                    Box::new(Expr::Var("values".to_string())),
+                    Box::new(Expr::Var("values".to_string(), Default::default())),
                     Box::new(Expr::Literal(Literal::Int(0))),
                 )),
             },
@@ -7885,7 +7885,7 @@ mod tests {
 
     #[test]
     fn callback_reference_scan_sees_qualified_new_receiver() {
-        let expr = qualified_new_expr(Expr::Var("callback".to_string()), Vec::new());
+        let expr = qualified_new_expr(Expr::Var("callback".to_string(), Default::default()), Vec::new());
 
         assert!(expr_references_callback_param(&expr, "callback"));
     }
@@ -7900,7 +7900,7 @@ mod tests {
                     args: Vec::new(),
                 },
                 qualifier: None,
-                args: vec![Expr::Var("comparator".to_string())],
+                args: vec![Expr::Var("comparator".to_string(), Default::default())],
                 body: None,
                 resolved: None,
             },
@@ -7937,11 +7937,11 @@ mod tests {
             body: Some(Block {
                 statements: vec![Stmt::Expr(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
-                    receiver: Some(Box::new(Expr::Var("Collections".to_string()))),
+                    receiver: Some(Box::new(Expr::Var("Collections".to_string(), Default::default()))),
                     name: "sort".to_string(),
                     args: vec![
-                        Expr::Var("values".to_string()),
-                        Expr::Var("comparator".to_string()),
+                        Expr::Var("values".to_string(), Default::default()),
+                        Expr::Var("comparator".to_string(), Default::default()),
                     ],
                     resolved: None,
                 })],
@@ -10427,7 +10427,7 @@ fn expr_constructs_clone_requiring_generic_owner(
     if let (Some(caller), Some(context)) = (caller_signature, visiting.storage_context)
         && let Some(target) = context.signatures.constructor_signature(owner, constructor)
         && args.iter().zip(target.params()).any(|(arg, target)| {
-            let Expr::Var(name) = arg else {
+            let Expr::Var(name, _) = arg else {
                 return false;
             };
             let Some(actual) = caller.params().iter().find(|param| param.name() == name) else {
@@ -11382,7 +11382,7 @@ fn stmt_returns_any_param(stmt: &Stmt, param_names: &std::collections::HashSet<&
 
 fn expr_returns_any_param(expr: &Expr, param_names: &std::collections::HashSet<&str>) -> bool {
     match expr {
-        Expr::Var(name) => param_names.contains(name.as_str()),
+        Expr::Var(name, _) => param_names.contains(name.as_str()),
         Expr::Ternary {
             then_expr,
             else_expr,
@@ -12251,8 +12251,8 @@ fn constructor_stmt_assigns_placeholder_field_of_type(
 
 fn assigned_instance_field_name(expr: &Expr) -> Option<&str> {
     match expr {
-        Expr::Var(field) => Some(field),
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::Var(field, _) => Some(field),
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             Some(field)
         }
         _ => None,
@@ -12263,7 +12263,7 @@ fn assigned_instance_field_name(expr: &Expr) -> Option<&str> {
 fn constructor_expr_reads_self(expr: &Expr) -> bool {
     match expr {
         Expr::This | Expr::Super => true,
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -12316,7 +12316,7 @@ fn constructor_expr_reads_self(expr: &Expr) -> bool {
                     .any(|case| constructor_expr_reads_self(&case.value))
         }
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::Lambda { .. }
         | Expr::MethodReference { .. }
         | Expr::ClassLiteral(_)
@@ -13140,7 +13140,7 @@ fn const_expr_value(
                 .map(|value| rust_string_literal_projection(&value))
         }
         Expr::Literal(literal) => const_literal_expr_value(literal, expected_ty),
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             let reference = static_const_reference_info(name, const_infos)?;
             if reference.has_associated_const {
                 Some(self_associated_path_projection(&reference.original))
@@ -13148,7 +13148,7 @@ fn const_expr_value(
                 None
             }
         }
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             let reference = static_const_reference_info(field, const_infos)?;
             if reference.has_associated_const {
                 Some(self_associated_path_projection(&reference.original))
@@ -13156,16 +13156,16 @@ fn const_expr_value(
                 None
             }
         }
-        Expr::FieldAccess(receiver, field)
+        Expr::FieldAccess(receiver, field, _)
             if field == "length" && matches!(expected_ty, Some(JavaType::Primitive(_))) =>
         {
-            let Expr::Var(name) = receiver.as_ref() else {
+            let Expr::Var(name, _) = receiver.as_ref() else {
                 return None;
             };
             static_const_array_len(name, const_infos).map(|len| RustExpr::Literal(len.to_string()))
         }
-        Expr::FieldAccess(receiver, field) => {
-            let Expr::Var(owner) = receiver.as_ref() else {
+        Expr::FieldAccess(receiver, field, _) => {
+            let Expr::Var(owner, _) = receiver.as_ref() else {
                 return None;
             };
             let owner = rust_name_for_java_named_type(owner);
@@ -13222,8 +13222,8 @@ fn const_string_expr_value(
     }
     match expr {
         Expr::Literal(Literal::String(value)) => Some(value.clone()),
-        Expr::Var(name) => static_const_string_value(name, const_infos),
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::Var(name, _) => static_const_string_value(name, const_infos),
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             static_const_string_value(field, const_infos)
         }
         Expr::Binary {
@@ -13674,7 +13674,7 @@ fn collect_mutable_array_target_params_in_expr(expr: &Expr, names: &mut HashSet<
         } => {
             collect_array_target_root_name(expr, names);
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -13758,7 +13758,7 @@ fn collect_mutable_array_target_params_in_expr(expr: &Expr, names: &mut HashSet<
             }
         },
         Expr::MethodReference { .. }
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::Literal(_)
         | Expr::This
         | Expr::Super
@@ -13779,7 +13779,7 @@ fn collect_array_target_root_name(expr: &Expr, names: &mut HashSet<String>) {
 
 fn array_access_root_var(expr: &Expr) -> Option<&str> {
     match expr {
-        Expr::Var(name) => Some(name),
+        Expr::Var(name, _) => Some(name),
         Expr::ArrayAccess(array, _) => array_access_root_var(array),
         _ => None,
     }

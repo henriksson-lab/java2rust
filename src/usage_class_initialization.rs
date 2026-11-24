@@ -86,8 +86,8 @@ pub(super) fn record_entry(owner:&str,caller:&CallableKey,graph:&mut CallGraph) 
 }
 fn field_owner(expr:&Expr,context:&CallGraphBuildContext<'_>)->Option<(String,String)> {
     match expr {
-        Expr::Var(name) if !context.type_env.is_callable_local(name)=>context.source_symbols.source_lexical_field_identity(&context.current_type,name).map(|(o,n,_)|(o,n)),
-        Expr::FieldAccess(receiver,name)=>{
+        Expr::Var(name, _) if !context.type_env.is_callable_local(name)=>context.source_symbols.source_lexical_field_identity(&context.current_type,name).map(|(o,n,_)|(o,n)),
+        Expr::FieldAccess(receiver,name, _)=>{
             if let Some(scope)=context.source_symbols.scoped_type_prefix_bindings(&context.current_type,&context.program.imports)
                 && let Some(field)=scope.source_static_field(receiver,name,&context.type_env){return Some((field.declaring_owner,field.java_name));}
             let ty=crate::types::infer_expr_type(receiver,&context.type_env);

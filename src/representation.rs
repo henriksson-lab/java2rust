@@ -674,11 +674,11 @@ fn program_uses_comparator_backed_tree_map(program: &Program) -> bool {
         if name.rsplit('.').next() != Some("TreeMap") || args.len() != 1 {
             return;
         }
-        let Expr::FieldAccess(receiver, field) = &args[0] else {
+        let Expr::FieldAccess(receiver, field, _) = &args[0] else {
             return;
         };
         found = field == "CASE_INSENSITIVE_ORDER"
-            && matches!(receiver.as_ref(), Expr::Var(owner) if owner.rsplit('.').next() == Some("String"));
+            && matches!(receiver.as_ref(), Expr::Var(owner, _) if owner.rsplit('.').next() == Some("String"));
     });
     found
 }
@@ -1009,8 +1009,8 @@ fn simple_super_copyback_mutation_stmt(stmt: &Stmt, fields: &HashSet<String>) ->
 
 fn simple_super_copyback_field_target(expr: &Expr, fields: &HashSet<String>) -> bool {
     match expr {
-        Expr::Var(name) => fields.contains(name.as_str()),
-        Expr::FieldAccess(receiver, name) => {
+        Expr::Var(name, _) => fields.contains(name.as_str()),
+        Expr::FieldAccess(receiver, name, _) => {
             matches!(receiver.as_ref(), Expr::This) && fields.contains(name.as_str())
         }
         _ => false,
@@ -1020,8 +1020,8 @@ fn simple_super_copyback_field_target(expr: &Expr, fields: &HashSet<String>) -> 
 fn simple_super_copyback_value_expr(expr: &Expr, fields: &HashSet<String>) -> bool {
     match expr {
         Expr::Literal(_) => true,
-        Expr::Var(name) => fields.contains(name.as_str()),
-        Expr::FieldAccess(receiver, name) => {
+        Expr::Var(name, _) => fields.contains(name.as_str()),
+        Expr::FieldAccess(receiver, name, _) => {
             matches!(receiver.as_ref(), Expr::This) && fields.contains(name.as_str())
         }
         Expr::Binary { left, right, .. } => {
@@ -1283,7 +1283,7 @@ fn expr_has_escaping_inline_native_map_entry(expr: &Expr) -> bool {
                     })
                 })
         }
-        Expr::FieldAccess(inner, _)
+        Expr::FieldAccess(inner, _, _)
         | Expr::MethodReference {
             receiver: Some(inner),
             ..
@@ -1372,12 +1372,12 @@ fn statements_require_live_map_entry_alias(
         match stmt {
             Stmt::VarDecl {
                 source_name: alias,
-                initializer: Some(Expr::Var(source)),
+                initializer: Some(Expr::Var(source, _)),
                 ..
             }
             | Stmt::Assign {
-                target: Expr::Var(alias),
-                value: Expr::Var(source),
+                target: Expr::Var(alias, _),
+                value: Expr::Var(source, _),
             } if aliases.contains(source) => {
                 aliases.insert(alias.clone());
             }
@@ -1553,7 +1553,7 @@ fn expr_mutates_map_entry_local(expr: &Expr, local: &str) -> bool {
             ..
         } => {
             (matches!(name.as_str(), "setValue" | "set_value")
-                && matches!(receiver.as_deref(), Some(Expr::Var(name)) if name == local))
+                && matches!(receiver.as_deref(), Some(Expr::Var(name, _)) if name == local))
                 || receiver
                     .as_deref()
                     .is_some_and(|expr| expr_mutates_map_entry_local(expr, local))
@@ -1561,7 +1561,7 @@ fn expr_mutates_map_entry_local(expr: &Expr, local: &str) -> bool {
                     .iter()
                     .any(|expr| expr_mutates_map_entry_local(expr, local))
         }
-        Expr::FieldAccess(inner, _)
+        Expr::FieldAccess(inner, _, _)
         | Expr::MethodReference {
             receiver: Some(inner),
             ..
@@ -1658,7 +1658,7 @@ fn expr_passes_map_entry_local_as_argument(expr: &Expr, local: &str) -> bool {
     match expr {
         Expr::Call { receiver, args, .. } => {
             args.iter()
-                .any(|arg| matches!(arg, Expr::Var(name) if name == local))
+                .any(|arg| matches!(arg, Expr::Var(name, _) if name == local))
                 || receiver.as_deref().is_some_and(nested)
                 || args.iter().any(nested)
         }
@@ -1666,11 +1666,11 @@ fn expr_passes_map_entry_local_as_argument(expr: &Expr, local: &str) -> bool {
             qualifier, args, ..
         } => {
             args.iter()
-                .any(|arg| matches!(arg, Expr::Var(name) if name == local))
+                .any(|arg| matches!(arg, Expr::Var(name, _) if name == local))
                 || qualifier.as_deref().is_some_and(nested)
                 || args.iter().any(nested)
         }
-        Expr::FieldAccess(inner, _)
+        Expr::FieldAccess(inner, _, _)
         | Expr::MethodReference {
             receiver: Some(inner),
             ..
@@ -1957,7 +1957,7 @@ fn expr_nullable_map_field_put_slots(
                 merge_nullable_map_slots(&mut slots, nested(arg));
             }
         }
-        Expr::FieldAccess(inner, _)
+        Expr::FieldAccess(inner, _, _)
         | Expr::MethodReference {
             receiver: Some(inner),
             ..
@@ -2018,11 +2018,11 @@ fn expr_nullable_map_field_put_slots(
 }
 
 fn expr_is_named_instance_field(expr: &Expr, source_name: &str, rust_name: &str) -> bool {
-    matches!(expr, Expr::Var(name) if name == source_name || name == rust_name)
-        || matches!(expr, Expr::FieldAccess(receiver, name)
+    matches!(expr, Expr::Var(name, _) if name == source_name || name == rust_name)
+        || matches!(expr, Expr::FieldAccess(receiver, name, _)
             if (name == source_name || name == rust_name)
                 && (matches!(receiver.as_ref(), Expr::This)
-                    || matches!(receiver.as_ref(), Expr::Var(value) if value == "this")))
+                    || matches!(receiver.as_ref(), Expr::Var(value, _) if value == "this")))
 }
 
 fn map_entry_next_backing_field<'a>(expr: &'a Expr) -> Option<&'a Expr> {
@@ -2102,7 +2102,7 @@ fn expr_uses_native_map_entry_next_on_field(
                     })
                 })
         }
-        Expr::FieldAccess(inner, _)
+        Expr::FieldAccess(inner, _, _)
         | Expr::MethodReference {
             receiver: Some(inner),
             ..
@@ -3951,7 +3951,7 @@ fn collect_anonymous_class_diagnostics_for_expr(
     diagnostics: &mut Vec<RepresentationDiagnostic>,
 ) {
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -4167,7 +4167,7 @@ fn collect_anonymous_class_diagnostics_for_expr(
             }
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -4343,7 +4343,7 @@ fn anonymous_source_class_super_method_body_is_supported(
                 initializer: Some(second),
                 ..
             },
-            Stmt::Return(Some(Expr::Var(_) | Expr::Binary { .. })),
+            Stmt::Return(Some(Expr::Var(_, _) | Expr::Binary { .. })),
         ] => {
             anonymous_source_class_mutable_assignment_value_is_supported(first, field_names)
                 && anonymous_source_class_mutable_assignment_value_is_supported(second, field_names)
@@ -4359,16 +4359,16 @@ fn anonymous_source_class_super_method_body_is_supported(
             })),
         ] => matches!(
             (receiver.as_ref(), return_receiver.as_ref()),
-            (Expr::Var(capture), Expr::Var(return_capture)) if capture == return_capture
+            (Expr::Var(capture, _), Expr::Var(return_capture, _)) if capture == return_capture
         ),
         [
             Stmt::Assign {
-                target: Expr::FieldAccess(receiver, assigned),
+                target: Expr::FieldAccess(receiver, assigned, _),
                 value,
             },
-            Stmt::Return(Some(Expr::FieldAccess(return_receiver, returned))),
-        ] if matches!(receiver.as_ref(), Expr::Var(capture)
-            if matches!(return_receiver.as_ref(), Expr::Var(return_capture) if return_capture == capture)
+            Stmt::Return(Some(Expr::FieldAccess(return_receiver, returned, _))),
+        ] if matches!(receiver.as_ref(), Expr::Var(capture, _)
+            if matches!(return_receiver.as_ref(), Expr::Var(return_capture, _) if return_capture == capture)
                 && assigned == returned) =>
         {
             anonymous_source_class_mutable_assignment_value_is_supported(value, field_names)
@@ -4378,7 +4378,7 @@ fn anonymous_source_class_super_method_body_is_supported(
         }
         [
             Stmt::Assign {
-                target: Expr::FieldAccess(receiver, assigned),
+                target: Expr::FieldAccess(receiver, assigned, _),
                 value,
             },
             Stmt::Return(Some(returned)),
@@ -4388,8 +4388,8 @@ fn anonymous_source_class_super_method_body_is_supported(
                 && mutable_field_names.iter().any(|field| field == &assigned)
                 && anonymous_source_class_mutable_assignment_value_is_supported(value, field_names)
                 && match returned {
-                    Expr::Var(name) => crate::parser::to_snake_case(name) == assigned,
-                    Expr::FieldAccess(receiver, name) => {
+                    Expr::Var(name, _) => crate::parser::to_snake_case(name) == assigned,
+                    Expr::FieldAccess(receiver, name, _) => {
                         matches!(receiver.as_ref(), Expr::This)
                             && crate::parser::to_snake_case(name) == assigned
                     }
@@ -4403,8 +4403,8 @@ fn anonymous_source_class_super_method_body_is_supported(
                 ..
             },
             Stmt::Assign {
-                target: Expr::FieldAccess(receiver, assigned),
-                value: Expr::Var(value_name),
+                target: Expr::FieldAccess(receiver, assigned, _),
+                value: Expr::Var(value_name, _),
             },
             Stmt::Return(Some(returned)),
         ] => {
@@ -4417,8 +4417,8 @@ fn anonymous_source_class_super_method_body_is_supported(
                 )
                 && crate::parser::to_snake_case(value_name) == crate::parser::to_snake_case(name)
                 && match returned {
-                    Expr::Var(name) => crate::parser::to_snake_case(name) == assigned,
-                    Expr::FieldAccess(receiver, name) => {
+                    Expr::Var(name, _) => crate::parser::to_snake_case(name) == assigned,
+                    Expr::FieldAccess(receiver, name, _) => {
                         matches!(receiver.as_ref(), Expr::This)
                             && crate::parser::to_snake_case(name) == assigned
                     }
@@ -4435,7 +4435,7 @@ fn anonymous_source_class_super_method_body_is_supported(
         ] => {
             let [
                 Stmt::Assign {
-                    target: Expr::FieldAccess(then_receiver, then_assigned),
+                    target: Expr::FieldAccess(then_receiver, then_assigned, _),
                     value: then_value,
                 },
             ] = then_block.statements.as_slice()
@@ -4444,7 +4444,7 @@ fn anonymous_source_class_super_method_body_is_supported(
             };
             let [
                 Stmt::Assign {
-                    target: Expr::FieldAccess(else_receiver, else_assigned),
+                    target: Expr::FieldAccess(else_receiver, else_assigned, _),
                     value: else_value,
                 },
             ] = else_block.statements.as_slice()
@@ -4466,8 +4466,8 @@ fn anonymous_source_class_super_method_body_is_supported(
                     field_names,
                 )
                 && match returned {
-                    Expr::Var(name) => crate::parser::to_snake_case(name) == assigned,
-                    Expr::FieldAccess(receiver, name) => {
+                    Expr::Var(name, _) => crate::parser::to_snake_case(name) == assigned,
+                    Expr::FieldAccess(receiver, name, _) => {
                         matches!(receiver.as_ref(), Expr::This)
                             && crate::parser::to_snake_case(name) == assigned
                     }
@@ -4484,7 +4484,7 @@ fn anonymous_source_class_super_method_body_is_supported(
         ] => {
             let [
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, assigned),
+                    target: Expr::FieldAccess(receiver, assigned, _),
                     value,
                 },
             ] = then_block.statements.as_slice()
@@ -4497,8 +4497,8 @@ fn anonymous_source_class_super_method_body_is_supported(
                 && mutable_field_names.iter().any(|field| field == &assigned)
                 && anonymous_source_class_mutable_assignment_value_is_supported(value, field_names)
                 && match returned {
-                    Expr::Var(name) => crate::parser::to_snake_case(name) == assigned,
-                    Expr::FieldAccess(receiver, name) => {
+                    Expr::Var(name, _) => crate::parser::to_snake_case(name) == assigned,
+                    Expr::FieldAccess(receiver, name, _) => {
                         matches!(receiver.as_ref(), Expr::This)
                             && crate::parser::to_snake_case(name) == assigned
                     }
@@ -4513,11 +4513,11 @@ fn anonymous_source_class_super_method_body_is_supported(
             Stmt::Return(Some(returned)),
         ] => {
             (matches!(initializer, Expr::Call { receiver: Some(receiver), .. } if matches!(receiver.as_ref(), Expr::Super))
-                && matches!(returned, Expr::Var(_) | Expr::Binary { .. }))
+                && matches!(returned, Expr::Var(_, _) | Expr::Binary { .. }))
                 || (anonymous_source_class_mutable_assignment_value_is_supported(
                     initializer,
                     field_names,
-                ) && matches!(returned, Expr::Var(_) | Expr::Binary { .. }))
+                ) && matches!(returned, Expr::Var(_, _) | Expr::Binary { .. }))
         }
         _ => false,
     }
@@ -4530,14 +4530,14 @@ fn anonymous_source_class_direct_reference_member_write_body_is_supported(
     let Some((returned, before_return)) = statements.split_last() else {
         return false;
     };
-    let Stmt::Return(Some(Expr::FieldAccess(return_receiver, _))) = returned else {
+    let Stmt::Return(Some(Expr::FieldAccess(return_receiver, _, _))) = returned else {
         return false;
     };
     let Some((assignment, locals)) = before_return.split_last() else {
         return false;
     };
     let Stmt::Assign {
-        target: Expr::FieldAccess(receiver, _),
+        target: Expr::FieldAccess(receiver, _, _),
         ..
     } = assignment
     else {
@@ -4549,10 +4549,10 @@ fn anonymous_source_class_direct_reference_member_write_body_is_supported(
             initializer: Some(initializer),
             ..
         } if anonymous_source_class_super_return_is_supported(initializer, field_names))
-    }) && matches!(receiver.as_ref(), Expr::FieldAccess(this, field)
+    }) && matches!(receiver.as_ref(), Expr::FieldAccess(this, field, _)
         if matches!(this.as_ref(), Expr::This)
             && field_names.iter().any(|candidate| candidate == &crate::parser::to_snake_case(field)))
-        && matches!(return_receiver.as_ref(), Expr::FieldAccess(return_this, return_adapter_field)
+        && matches!(return_receiver.as_ref(), Expr::FieldAccess(return_this, return_adapter_field, _)
             if matches!(return_this.as_ref(), Expr::This)
                 && field_names.iter().any(|candidate| candidate == &crate::parser::to_snake_case(return_adapter_field)))
 }
@@ -4584,16 +4584,16 @@ fn anonymous_source_class_local_statement_body_is_supported(
                 | crate::java_ir::UnaryOp::PreDec
                 | crate::java_ir::UnaryOp::PostDec,
             expr,
-        }) if matches!(expr.as_ref(), Expr::Var(_)) => true,
+        }) if matches!(expr.as_ref(), Expr::Var(_, _)) => true,
         Stmt::Expr(Expr::Binary {
             op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
             left,
             right,
-        }) if matches!(left.as_ref(), Expr::Var(_)) => {
+        }) if matches!(left.as_ref(), Expr::Var(_, _)) => {
             anonymous_source_class_super_return_is_supported(right, field_names)
         }
         Stmt::Assign {
-            target: Expr::Var(_),
+            target: Expr::Var(_, _),
             value,
         }
         | Stmt::Expr(value)
@@ -4602,21 +4602,21 @@ fn anonymous_source_class_local_statement_body_is_supported(
                 || anonymous_source_class_primitive_array_access_is_supported(value, params)
         }
         Stmt::Assign {
-            target: Expr::FieldAccess(receiver, _),
+            target: Expr::FieldAccess(receiver, _, _),
             value,
-        } if matches!(receiver.as_ref(), Expr::Var(name) if aliases.contains(name)) => {
+        } if matches!(receiver.as_ref(), Expr::Var(name, _) if aliases.contains(name)) => {
             anonymous_source_class_alias_write_value_is_supported(value, aliases, params)
         }
         Stmt::Assign {
-            target: Expr::FieldAccess(receiver, _),
+            target: Expr::FieldAccess(receiver, _, _),
             value,
-        } if matches!(receiver.as_ref(), Expr::FieldAccess(this, field)
+        } if matches!(receiver.as_ref(), Expr::FieldAccess(this, field, _)
             if matches!(this.as_ref(), Expr::This)
                 && field_names.iter().any(|candidate| candidate == &crate::parser::to_snake_case(field))) => {
             anonymous_source_class_super_return_is_supported(value, field_names)
         }
         Stmt::Assign {
-            target: Expr::FieldAccess(receiver, field),
+            target: Expr::FieldAccess(receiver, field, _),
             value,
         } => {
             matches!(receiver.as_ref(), Expr::This)
@@ -4758,10 +4758,10 @@ fn anonymous_source_class_local_statement_body_is_supported(
                             | crate::java_ir::UnaryOp::PostInc
                             | crate::java_ir::UnaryOp::PreDec
                             | crate::java_ir::UnaryOp::PostDec,
-                            expr } if matches!(expr.as_ref(), Expr::Var(_)))
+                            expr } if matches!(expr.as_ref(), Expr::Var(_, _)))
                         || matches!(update,
                             Expr::Binary { op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_), left, right }
-                            if matches!(left.as_ref(), Expr::Var(_))
+                            if matches!(left.as_ref(), Expr::Var(_, _))
                                 && anonymous_source_class_super_return_is_supported(right, field_names))
                 })
                 && anonymous_source_class_local_statement_body_is_supported(
@@ -4776,7 +4776,7 @@ fn anonymous_source_class_local_statement_body_is_supported(
         }
         Stmt::EnhancedFor {
             var_type,
-            iterable: Expr::Var(name),
+            iterable: Expr::Var(name, _),
             body,
             label,
             ..
@@ -4841,7 +4841,7 @@ fn anonymous_source_class_local_statement_body_is_supported(
                     name,
                     source_name,
                     ty: JavaType::Named { .. },
-                    initializer: Some(Expr::FieldAccess(receiver, field)),
+                    initializer: Some(Expr::FieldAccess(receiver, field, _)),
                     ..
                 } if matches!(receiver.as_ref(), Expr::This)
                     && field_names
@@ -4858,7 +4858,7 @@ fn anonymous_source_class_local_statement_body_is_supported(
                     aliases.remove(source_name);
                 }
                 Stmt::Assign {
-                    target: Expr::Var(name),
+                    target: Expr::Var(name, _),
                     ..
                 } => {
                     aliases.remove(name);
@@ -4867,7 +4867,7 @@ fn anonymous_source_class_local_statement_body_is_supported(
                     op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
                     left,
                     ..
-                }) if let Expr::Var(name) = left.as_ref() => {
+                }) if let Expr::Var(name, _) = left.as_ref() => {
                     aliases.remove(name);
                 }
                 Stmt::Try { .. } => {
@@ -4892,9 +4892,9 @@ fn anonymous_source_class_alias_write_value_is_supported(
 ) -> bool {
     match expr {
         Expr::Literal(_) => true,
-        Expr::Var(name) => aliases.contains(name) || params.contains_key(name),
-        Expr::FieldAccess(receiver, _) => {
-            matches!(receiver.as_ref(), Expr::Var(name) if aliases.contains(name))
+        Expr::Var(name, _) => aliases.contains(name) || params.contains_key(name),
+        Expr::FieldAccess(receiver, _, _) => {
+            matches!(receiver.as_ref(), Expr::Var(name, _) if aliases.contains(name))
         }
         Expr::Binary { left, right, .. } => {
             anonymous_source_class_alias_write_value_is_supported(left, aliases, params)
@@ -4914,7 +4914,7 @@ fn anonymous_source_class_primitive_array_access_is_supported(
     let Expr::ArrayAccess(array, index) = expr else {
         return false;
     };
-    let Expr::Var(name) = array.as_ref() else {
+    let Expr::Var(name, _) = array.as_ref() else {
         return false;
     };
     matches!(params.get(name), Some(JavaType::Array(element)) if matches!(element.as_ref(), JavaType::Primitive(_)))
@@ -4925,7 +4925,7 @@ fn anonymous_source_class_primitive_array_access_is_supported(
 }
 
 fn anonymous_source_class_guard_condition_is_supported(expr: &Expr) -> bool {
-    matches!(expr, Expr::Var(_) | Expr::Literal(_))
+    matches!(expr, Expr::Var(_, _) | Expr::Literal(_))
 }
 
 /// The first mutable class-carrier tier rewrites only primitive arithmetic and
@@ -4937,8 +4937,8 @@ fn anonymous_source_class_mutable_assignment_value_is_supported(
     field_names: &[String],
 ) -> bool {
     match expr {
-        Expr::Literal(_) | Expr::Var(_) => true,
-        Expr::FieldAccess(receiver, field) => {
+        Expr::Literal(_) | Expr::Var(_, _) => true,
+        Expr::FieldAccess(receiver, field, _) => {
             matches!(receiver.as_ref(), Expr::This)
                 && field_names
                     .iter()
@@ -4985,7 +4985,7 @@ fn anonymous_source_class_super_return_is_supported(expr: &Expr, field_names: &[
     {
         return anonymous_source_class_super_return_is_supported(expr, field_names);
     }
-    if matches!(expr, Expr::Var(_)) {
+    if matches!(expr, Expr::Var(_, _)) {
         // A lexical outer value is materialized as an adapter field by class
         // anonymous lowering; method parameters use the same direct path.
         return true;
@@ -4996,10 +4996,10 @@ fn anonymous_source_class_super_return_is_supported(expr: &Expr, field_names: &[
         // is decided.  It is therefore safe to admit a plain named `new`.
         return true;
     }
-    if matches!(expr, Expr::FieldAccess(receiver, _) if matches!(receiver.as_ref(), Expr::Var(_))) {
+    if matches!(expr, Expr::FieldAccess(receiver, _, _) if matches!(receiver.as_ref(), Expr::Var(_, _))) {
         return true;
     }
-    if matches!(expr, Expr::Call { receiver: Some(receiver), .. } if matches!(receiver.as_ref(), Expr::Var(_)))
+    if matches!(expr, Expr::Call { receiver: Some(receiver), .. } if matches!(receiver.as_ref(), Expr::Var(_, _)))
     {
         return true;
     }
@@ -5012,7 +5012,7 @@ fn anonymous_source_class_super_return_is_supported(expr: &Expr, field_names: &[
         return true;
     }
     if matches!(expr, Expr::Call { receiver: Some(receiver), .. }
-        if matches!(receiver.as_ref(), Expr::FieldAccess(this, field)
+        if matches!(receiver.as_ref(), Expr::FieldAccess(this, field, _)
             if matches!(this.as_ref(), Expr::This)
                 && field_names.iter().any(|candidate| candidate == &crate::parser::to_snake_case(field))))
     {
@@ -5020,14 +5020,14 @@ fn anonymous_source_class_super_return_is_supported(expr: &Expr, field_names: &[
         // the receiver lowering path supplies any shared-handle borrow.
         return true;
     }
-    if matches!(expr, Expr::FieldAccess(receiver, field)
+    if matches!(expr, Expr::FieldAccess(receiver, field, _)
         if matches!(receiver.as_ref(), Expr::This)
             && field_names.iter().any(|candidate| candidate == &crate::parser::to_snake_case(field)))
     {
         return true;
     }
-    if matches!(expr, Expr::FieldAccess(receiver, _)
-        if matches!(receiver.as_ref(), Expr::FieldAccess(this, field)
+    if matches!(expr, Expr::FieldAccess(receiver, _, _)
+        if matches!(receiver.as_ref(), Expr::FieldAccess(this, field, _)
             if matches!(this.as_ref(), Expr::This)
                 && field_names.iter().any(|candidate| candidate == &crate::parser::to_snake_case(field))))
     {
@@ -5212,7 +5212,7 @@ fn anonymous_fieldless_interface_object_is_supported(
                     matches!(body.statements.as_slice(), [Stmt::Return(Some(expr))]
                         if !stateful_anonymous_return_expr_has_super(expr))
                         || matches!(body.statements.as_slice(), [
-                            Stmt::Assign { target: Expr::FieldAccess(receiver, assigned), .. },
+                            Stmt::Assign { target: Expr::FieldAccess(receiver, assigned, _), .. },
                             Stmt::Return(Some(returned)),
                         ] if matches!(receiver.as_ref(), Expr::This)
                             && fields.iter().any(|field| field.name == crate::parser::to_snake_case_unescaped(assigned)
@@ -5234,11 +5234,11 @@ fn stateful_anonymous_reference_member_write_body(
     matches!(
         body.statements.as_slice(),
         [Stmt::Assign {
-            target: Expr::FieldAccess(receiver, _),
+            target: Expr::FieldAccess(receiver, _, _),
             ..
         }]
             if matches!(return_type, JavaType::Void)
-                && matches!(receiver.as_ref(), Expr::FieldAccess(owner, field)
+                && matches!(receiver.as_ref(), Expr::FieldAccess(owner, field, _)
                     if matches!(owner.as_ref(), Expr::This)
                         && fields.iter().any(|candidate| {
                             candidate.name == crate::parser::to_snake_case_unescaped(field)
@@ -5277,7 +5277,7 @@ fn stateful_anonymous_guarded_counter_mutator_body(
     };
     let [
         Stmt::Assign {
-            target: Expr::FieldAccess(receiver, assigned),
+            target: Expr::FieldAccess(receiver, assigned, _),
             ..
         },
     ] = then_block.statements.as_slice()
@@ -5287,7 +5287,7 @@ fn stateful_anonymous_guarded_counter_mutator_body(
     let else_assigned = else_block.as_ref().map(|else_block| {
         let [
             Stmt::Assign {
-                target: Expr::FieldAccess(receiver, assigned),
+                target: Expr::FieldAccess(receiver, assigned, _),
                 ..
             },
         ] = else_block.statements.as_slice()
@@ -5329,13 +5329,13 @@ fn stateful_anonymous_counter_mutator_body(
     let (assigned, returned) = match body.statements.as_slice() {
         [
             Stmt::Assign {
-                target: Expr::FieldAccess(receiver, assigned),
+                target: Expr::FieldAccess(receiver, assigned, _),
                 ..
             },
         ] if matches!(receiver.as_ref(), Expr::This) => (assigned, None),
         [
             Stmt::Assign {
-                target: Expr::FieldAccess(receiver, assigned),
+                target: Expr::FieldAccess(receiver, assigned, _),
                 ..
             },
             Stmt::Return(Some(returned)),
@@ -5343,7 +5343,7 @@ fn stateful_anonymous_counter_mutator_body(
         [
             prefix @ ..,
             Stmt::Assign {
-                target: Expr::FieldAccess(receiver, assigned),
+                target: Expr::FieldAccess(receiver, assigned, _),
                 ..
             },
             Stmt::Return(Some(returned)),
@@ -5397,7 +5397,7 @@ pub(crate) fn stateful_anonymous_sequential_mutator_body(
     let mut segment_start = 0;
     for (index, stmt) in statements[..normal_end].iter().enumerate() {
         let Stmt::Assign {
-            target: Expr::FieldAccess(receiver, assigned),
+            target: Expr::FieldAccess(receiver, assigned, _),
             value,
         } = stmt
         else {
@@ -5474,7 +5474,7 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
                     ..
                 }
                 | Stmt::Assign {
-                    target: Expr::Var(_),
+                    target: Expr::Var(_, _),
                     value: expr,
                 }
                 | Stmt::Return(Some(expr)) => !stateful_anonymous_return_expr_has_super(expr),
@@ -5486,7 +5486,7 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
                 Stmt::Throw(expr) => !stateful_anonymous_return_expr_has_super(expr),
                 Stmt::VarDecl {
                     ty: ty @ JavaType::Named { .. },
-                    initializer: Some(Expr::FieldAccess(receiver, name)),
+                    initializer: Some(Expr::FieldAccess(receiver, name, _)),
                     ..
                 } if matches!(receiver.as_ref(), Expr::This)
                     && fields.iter().any(|field| {
@@ -5500,7 +5500,7 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
                     op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
                     left,
                     right,
-                }) if matches!(left.as_ref(), Expr::Var(_)) => {
+                }) if matches!(left.as_ref(), Expr::Var(_, _)) => {
                     !stateful_anonymous_return_expr_has_super(right)
                 }
                 Stmt::Expr(expr @ Expr::Call { .. }) => {
@@ -5513,7 +5513,7 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
                         | crate::java_ir::UnaryOp::PreDec
                         | crate::java_ir::UnaryOp::PostDec,
                     expr,
-                }) if matches!(expr.as_ref(), Expr::FieldAccess(receiver, field)
+                }) if matches!(expr.as_ref(), Expr::FieldAccess(receiver, field, _)
                 if matches!(receiver.as_ref(), Expr::This)
                     && stateful_anonymous_incrementable_cell_field(field, fields)) =>
                 {
@@ -5527,19 +5527,19 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
                         | crate::java_ir::UnaryOp::PreDec
                         | crate::java_ir::UnaryOp::PostDec,
                     expr,
-                }) if matches!(expr.as_ref(), Expr::Var(_)) => true,
+                }) if matches!(expr.as_ref(), Expr::Var(_, _)) => true,
                 Stmt::Return(None) => true,
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, _),
+                    target: Expr::FieldAccess(receiver, _, _),
                     value,
-                } if matches!(receiver.as_ref(), Expr::Var(name) if aliases.contains(name))
+                } if matches!(receiver.as_ref(), Expr::Var(name, _) if aliases.contains(name))
                     && !stateful_anonymous_return_expr_has_super(value) =>
                 {
                     *writes += 1;
                     true
                 }
                 Stmt::Assign {
-                    target: Expr::FieldAccess(receiver, assigned),
+                    target: Expr::FieldAccess(receiver, assigned, _),
                     value,
                 } if matches!(receiver.as_ref(), Expr::This)
                     && !stateful_anonymous_return_expr_has_super(value)
@@ -5688,13 +5688,13 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
                                 | crate::java_ir::UnaryOp::PreDec
                                 | crate::java_ir::UnaryOp::PostDec,
                             expr,
-                        } => matches!(expr.as_ref(), Expr::Var(_)),
+                        } => matches!(expr.as_ref(), Expr::Var(_, _)),
                         Expr::Binary {
                             op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
                             left,
                             right,
                         } => {
-                            matches!(left.as_ref(), Expr::Var(_))
+                            matches!(left.as_ref(), Expr::Var(_, _))
                                 && !stateful_anonymous_return_expr_has_super(right)
                         }
                         _ => false,
@@ -5713,7 +5713,7 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
                     var_type,
                     var_name,
                     source_var_name,
-                    iterable: Expr::Var(iterable),
+                    iterable: Expr::Var(iterable, _),
                     body,
                     label,
                     ..
@@ -5752,7 +5752,7 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
                         ty: JavaType::Named { .. },
                         name,
                         source_name,
-                        initializer: Some(Expr::FieldAccess(receiver, _)),
+                        initializer: Some(Expr::FieldAccess(receiver, _, _)),
                         ..
                     } if matches!(receiver.as_ref(), Expr::This) => {
                         aliases.insert(name.clone());
@@ -5765,7 +5765,7 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
                         aliases.remove(source_name);
                     }
                     Stmt::Assign {
-                        target: Expr::Var(name),
+                        target: Expr::Var(name, _),
                         ..
                     } => {
                         aliases.remove(name);
@@ -5774,7 +5774,7 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
                         op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
                         left,
                         ..
-                    }) if let Expr::Var(name) = left.as_ref() => {
+                    }) if let Expr::Var(name, _) = left.as_ref() => {
                         aliases.remove(name);
                     }
                     _ => {}
@@ -5907,7 +5907,7 @@ pub(crate) fn anonymous_primitive_cell_compound<'a>(
     let Stmt::Expr(Expr::Binary {
         op: crate::java_ir::BinaryOp::CompoundAssign(operation), left, right,
     }) = statement else { return None; };
-    let Expr::FieldAccess(receiver, name) = left.as_ref() else { return None; };
+    let Expr::FieldAccess(receiver, name, _) = left.as_ref() else { return None; };
     if !matches!(receiver.as_ref(), Expr::This) { return None; }
     let name = crate::parser::to_snake_case_unescaped(name);
     let field = fields.iter().copied().find(|field| field.name == name)?;
@@ -5963,7 +5963,7 @@ fn stateful_anonymous_local_prefix_is_supported(prefix: &[Stmt]) -> bool {
             ..
         } => !stateful_anonymous_return_expr_has_super(initializer),
         Stmt::Assign {
-            target: Expr::Var(_),
+            target: Expr::Var(_, _),
             value,
         } => !stateful_anonymous_return_expr_has_super(value),
         Stmt::If {
@@ -6017,7 +6017,7 @@ fn stateful_anonymous_read_only_block_is_supported(body: &Block) -> bool {
                 Stmt::Expr(expr @ Expr::Call { .. })
                     if !stateful_anonymous_return_expr_has_super(expr) => {}
                 Stmt::Assign {
-                    target: Expr::Var(name),
+                    target: Expr::Var(name, _),
                     value,
                 } if locals.contains(name) && !stateful_anonymous_return_expr_has_super(value) => {}
                 Stmt::If {
@@ -6058,9 +6058,9 @@ fn stateful_anonymous_read_only_block_is_supported(body: &Block) -> bool {
                                 | crate::java_ir::UnaryOp::PostInc
                                 | crate::java_ir::UnaryOp::PreDec
                                 | crate::java_ir::UnaryOp::PostDec, expr }
-                                if matches!(expr.as_ref(), Expr::Var(name) if loop_locals.contains(name)) => true,
+                                if matches!(expr.as_ref(), Expr::Var(name, _) if loop_locals.contains(name)) => true,
                             Expr::Binary { op: crate::java_ir::BinaryOp::Assign, left, right }
-                                if matches!(left.as_ref(), Expr::Var(name) if loop_locals.contains(name))
+                                if matches!(left.as_ref(), Expr::Var(name, _) if loop_locals.contains(name))
                                     && !stateful_anonymous_return_expr_has_super(right) => true,
                             _ => false,
                         })
@@ -6173,7 +6173,7 @@ fn anonymous_functional_interface_is_supported(
 
 fn stateful_anonymous_counter_body(body: &Block, fields: &[&crate::java_ir::FieldDecl]) -> bool {
     matches!(body.statements.as_slice(), [
-        Stmt::Assign { target: Expr::FieldAccess(receiver, assigned), .. },
+        Stmt::Assign { target: Expr::FieldAccess(receiver, assigned, _), .. },
         Stmt::Return(Some(returned_expr)),
     ] if matches!(receiver.as_ref(), Expr::This)
         && fields.iter().any(|field| field.name == crate::parser::to_snake_case_unescaped(assigned)
@@ -6182,8 +6182,8 @@ fn stateful_anonymous_counter_body(body: &Block, fields: &[&crate::java_ir::Fiel
 }
 
 fn stateful_anonymous_counter_return_reads_field(expr: &Expr, field: &str) -> bool {
-    matches!(expr, Expr::Var(name) if name == field)
-        || matches!(expr, Expr::FieldAccess(receiver, name)
+    matches!(expr, Expr::Var(name, _) if name == field)
+        || matches!(expr, Expr::FieldAccess(receiver, name, _)
             if matches!(receiver.as_ref(), Expr::This) && name == field)
 }
 
@@ -6207,12 +6207,12 @@ fn stateful_anonymous_return_expr_has_super(expr: &Expr) -> bool {
         }
         Expr::This
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::MethodReference { receiver: None, .. }
         | Expr::ClassLiteral(_)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => false,
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -6585,7 +6585,7 @@ fn collect_anonymous_erased_boundary_type_names_for_expr(
                 }
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -6668,7 +6668,7 @@ fn collect_anonymous_erased_boundary_type_names_for_expr(
             }
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -6982,14 +6982,14 @@ class PlainFieldMap {
             ty: node_type,
             name: "alias".to_string(),
             source_name: "alias".to_string(),
-            initializer: Some(Expr::FieldAccess(Box::new(Expr::This), "node".to_string())),
+            initializer: Some(Expr::FieldAccess(Box::new(Expr::This), "node".to_string(), Default::default())),
             binding: None,
             is_final: false,
         };
         let write = Stmt::Assign {
             target: Expr::FieldAccess(
-                Box::new(Expr::Var("alias".to_string())),
-                "value".to_string(),
+                Box::new(Expr::Var("alias".to_string(), Default::default())),
+                "value".to_string(), Default::default(),
             ),
             value: Expr::Literal(crate::java_ir::Literal::Int(1)),
         };
@@ -7010,8 +7010,8 @@ class PlainFieldMap {
                 statements: vec![
                     alias,
                     Stmt::Assign {
-                        target: Expr::Var("alias".to_string()),
-                        value: Expr::Var("other".to_string()),
+                        target: Expr::Var("alias".to_string(), Default::default()),
+                        value: Expr::Var("other".to_string(), Default::default()),
                     },
                     write,
                     returned,
@@ -7033,14 +7033,14 @@ class PlainFieldMap {
             },
             name: "alias".to_string(),
             source_name: "alias".to_string(),
-            initializer: Some(Expr::FieldAccess(Box::new(Expr::This), "node".to_string())),
+            initializer: Some(Expr::FieldAccess(Box::new(Expr::This), "node".to_string(), Default::default())),
             binding: None,
             is_final: false,
         };
         let write = Stmt::Assign {
             target: Expr::FieldAccess(
-                Box::new(Expr::Var("alias".to_string())),
-                "value".to_string(),
+                Box::new(Expr::Var("alias".to_string(), Default::default())),
+                "value".to_string(), Default::default(),
             ),
             value: Expr::Literal(crate::java_ir::Literal::Int(1)),
         };
@@ -7059,8 +7059,8 @@ class PlainFieldMap {
         assert!(!supports(vec![
             alias,
             Stmt::Assign {
-                target: Expr::Var("alias".to_string()),
-                value: Expr::Var("other".to_string()),
+                target: Expr::Var("alias".to_string(), Default::default()),
+                value: Expr::Var("other".to_string(), Default::default()),
             },
             write,
         ]));

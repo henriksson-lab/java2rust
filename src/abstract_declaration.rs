@@ -273,7 +273,7 @@ fn construction_exprs_are_statically_bound(
     let mut bound_this_receivers = 0usize;
     walk(&mut |expr| match expr {
         Expr::This => this_values += 1,
-        Expr::FieldAccess(receiver, _) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::FieldAccess(receiver, _, _) if matches!(receiver.as_ref(), Expr::This) => {
             bound_this_receivers += 1;
         }
         Expr::Call {
@@ -477,7 +477,7 @@ impl ValueTypeUses {
                     self.block(block);
                 }
             }
-            Expr::Var(name) | Expr::MethodReference { target: name, .. } => {
+            Expr::Var(name, _) | Expr::MethodReference { target: name, .. } => {
                 self.names.insert(name.clone());
                 self.names.insert(leaf(name).to_string());
             }

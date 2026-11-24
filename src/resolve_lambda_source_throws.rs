@@ -285,7 +285,7 @@ impl SourceThrows<'_> {
                     );
                 }
             }
-            Expr::FieldAccess(value, _)
+            Expr::FieldAccess(value, _, _)
             | Expr::Unary { expr: value, .. }
             | Expr::Cast { expr: value, .. }
             | Expr::InstanceOf { expr: value, .. } => self.expr(value, env, caught)?,

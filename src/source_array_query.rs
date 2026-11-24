@@ -118,10 +118,10 @@ fn scalar_expression(expr:&Expr,array:&str,scalars:&HashSet<&str>,lengths:&mut u
     match expr {
         Expr::Literal(Literal::Bool(_) | Literal::Int(_) | Literal::Long(_)
             | Literal::Char(_) | Literal::CharUtf16(_))=>true,
-        Expr::Var(name)=>scalars.contains(name.as_str()),
-        Expr::FieldAccess(receiver,name) if name=="length" && matches!(receiver.as_ref(),Expr::Var(name) if name==array)=>{*lengths+=1;true},
+        Expr::Var(name, _)=>scalars.contains(name.as_str()),
+        Expr::FieldAccess(receiver,name, _) if name=="length" && matches!(receiver.as_ref(),Expr::Var(name, _) if name==array)=>{*lengths+=1;true},
         Expr::Binary{op:BinaryOp::Eq|BinaryOp::Ne,left,right}
-            if matches!((left.as_ref(),right.as_ref()),(Expr::Var(name),Expr::Literal(Literal::Null))|(Expr::Literal(Literal::Null),Expr::Var(name))if name==array)=>true,
+            if matches!((left.as_ref(),right.as_ref()),(Expr::Var(name, _),Expr::Literal(Literal::Null))|(Expr::Literal(Literal::Null),Expr::Var(name, _))if name==array)=>true,
         Expr::Binary{op,left,right} if *op!=BinaryOp::Assign=>
             scalar_expression(left,array,scalars,lengths) && scalar_expression(right,array,scalars,lengths),
         Expr::Unary{op:UnaryOp::Not|UnaryOp::BitNot|UnaryOp::Neg|UnaryOp::Pos,expr}=>scalar_expression(expr,array,scalars,lengths),

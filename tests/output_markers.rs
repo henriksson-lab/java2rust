@@ -789,7 +789,7 @@ fn noop_facade_constructor_call_sites_are_counted_per_call() {
 
 #[test]
 fn noop_facade_method_call_sites_are_marked_at_lowering_time() {
-    let receiver = Expr::Var("o".to_string());
+    let receiver = Expr::Var("o".to_string(), Default::default());
     let lowered = apply_call_target(
         &CallTargetPlan::ExternalFacadeReceiver {
             receiver: &receiver,

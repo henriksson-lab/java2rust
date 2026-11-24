@@ -56,7 +56,7 @@ fn nominal_character_labels_without_selected_source_or_current_provider_do_not_r
     let mut fake = physical_source_erased_result_shape(producer, base).unwrap();
     fake.nominal_java_ty = Some(crate::java_character_reference_plan::java_type());
     let mut arbitrary = ShapeEnv::new(); arbitrary.insert_local_shape("erased", fake);
-    assert!(receiver_shape(&Expr::Var("erased".into()), &arbitrary, base).is_none(), "a nominal label cannot replace current source invocation authority");
+    assert!(receiver_shape(&Expr::Var("erased".into(), Default::default()), &arbitrary, base).is_none(), "a nominal label cannot replace current source invocation authority");
     let source_actual = physical_source_erased_result_shape(producer, base).unwrap();
     let JavaType::Named { name, .. } = crate::types::without_nullable(source_actual.nominal_java_type())
         else { panic!("selected source Character nominal owner: {source_actual:?}"); };

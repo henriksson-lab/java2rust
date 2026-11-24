@@ -1,8 +1,13 @@
-public class CallbackBodyProbe {
+public class CallbackBodyProbe extends CallbackFieldDerived {
+    public static final int OUTER_CONSTANT = 71;
+    public static int marks;
+    public static int qualifierCalls;
+    public static int rhsCalls;
+    private final Object kept;
     private int value = 7;
     private char[] units = {'a', 'b'};
 
-    public CallbackBodyProbe(int value) { value++; this.value = value; }
+    public CallbackBodyProbe(int value) { this.kept = this; value++; this.value = value; }
     public int get() { return value; }
     public void set(int value) { this.value = value; }
     public char first() { return units[0]; }
@@ -34,4 +39,70 @@ public class CallbackBodyProbe {
     public void check(boolean invalid) {
         if (invalid) { throw new IllegalArgumentException("invalid"); }
     }
+
+    public String collisionAlias() { String ReadPos = "A"; String read_pos = "B"; ReadPos = "C"; return ReadPos; }
+    public Object getKept() { return kept; }
+    public int readHidden(CallbackFieldBase target) { return target.hidden; }
+    public int readDerivedHidden(CallbackFieldDerived target) { return target.hidden; }
+    public int readInherited(CallbackFieldDerived target) { return target.inherited; }
+    public void writeHidden(CallbackFieldBase target, int next) { target.hidden = next; }
+    public void writeDerivedHidden(CallbackFieldDerived target, int next) { target.hidden = next; }
+    public Object transfer(CallbackFieldBase target, Object value) {
+        Object local = value;
+        local = value;
+        value = local;
+        target.alias = value;
+        return local;
+    }
+    public Object baseAlias(CallbackFieldBase target) { return target.alias; }
+    public Object derivedAlias(CallbackFieldDerived target) { return target.alias; }
+    public static int mark(int tag) { marks = marks * 10 + tag; return tag; }
+    public void resetMarks() { marks = 0; }
+    private CallbackConstantOwner constantQualifier(CallbackConstantOwner target) {
+        qualifierCalls = qualifierCalls + 1;
+        return target;
+    }
+    private CallbackFieldBase baseQualifier(CallbackFieldBase target) {
+        qualifierCalls = qualifierCalls + 1;
+        return target;
+    }
+    public int staticConstant(CallbackConstantOwner target) { return constantQualifier(target).FOLDED; }
+    public String constantText(CallbackConstantOwner target) { return constantQualifier(target).TEXT; }
+    public int instanceConstant(CallbackFieldBase target) { return baseQualifier(target).INSTANCE_CONSTANT; }
+    public int outerConstant() { return ConstantReader.readOuter(); }
+    public int staticThroughChild() { return CallbackStaticChild.live; }
+    private int rhs() { rhsCalls = rhsCalls + 1; return 37; }
+    public void plainStore(CallbackFieldBase target) { target.hidden = rhs(); }
+    public void compoundStore(CallbackFieldBase target) { target.hidden += rhs(); }
+    public static class ConstantReader {
+        public ConstantReader() {}
+        public static int readOuter() { return OUTER_CONSTANT; }
+    }
+}
+class CallbackFieldBase {
+    public int hidden = 10;
+    public int inherited = 20;
+    public Object alias;
+    public final int INSTANCE_CONSTANT = 29;
+    public CallbackFieldBase() {}
+}
+class CallbackFieldDerived extends CallbackFieldBase {
+    public int hidden = 30;
+    public Object alias;
+    public CallbackFieldDerived() { super(); }
+}
+class CallbackConstantOwner {
+    public static final int FOLDED = 41;
+    public static final String TEXT = "A\ud800B";
+    static { CallbackBodyProbe.mark(8); }
+    public CallbackConstantOwner() {}
+}
+class CallbackStaticOwner {
+    public static int live = CallbackBodyProbe.mark(5);
+    static { CallbackBodyProbe.mark(6); }
+    public CallbackStaticOwner() {}
+}
+class CallbackStaticChild extends CallbackStaticOwner {
+    static { CallbackBodyProbe.mark(7); }
+    public CallbackStaticChild() { super(); }
 }

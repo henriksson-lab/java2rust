@@ -53,7 +53,7 @@ fn fallback_facts(source_owner: Option<&str>) -> FactSet {
 fn values_call(resolved: bool, element: JavaType) -> Expr {
     Expr::Call { origin: Default::default(),
         type_args: Vec::new(),
-        receiver: Some(Box::new(Expr::Var("bucket".to_string()))),
+        receiver: Some(Box::new(Expr::Var("bucket".to_string(), Default::default()))),
         name: "values".to_string(),
         args: vec![],
         resolved: resolved.then(|| ResolvedCall {

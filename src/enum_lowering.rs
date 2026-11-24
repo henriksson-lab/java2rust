@@ -112,8 +112,8 @@ pub(super) fn update(
     }
     let this = Expr::This;
     let (receiver, field) = match expr {
-        Expr::Var(name) if env.local_shape(name).is_none() => (&this, name.as_str()),
-        Expr::FieldAccess(receiver, field) => (receiver.as_ref(), field.as_str()),
+        Expr::Var(name, _) if env.local_shape(name).is_none() => (&this, name.as_str()),
+        Expr::FieldAccess(receiver, field, _) => (receiver.as_ref(), field.as_str()),
         _ => return None,
     };
     let accessor = source_java_enum_field_accessor_name_for_receiver(receiver, field, env, ctx)?;
@@ -479,7 +479,7 @@ pub(super) fn initialize_constant(stmt: &Stmt, env: &ShapeEnv, ctx: LowerCtx) ->
         return None;
     }
     let Stmt::Assign {
-        target: Expr::Var(name),
+        target: Expr::Var(name, _),
         value: Expr::New { args, resolved, .. },
     } = stmt
     else {

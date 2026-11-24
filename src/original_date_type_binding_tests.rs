@@ -195,7 +195,7 @@ fn qualified_date_uses_the_original_java_prefix_and_keeps_value_receivers() {
     else {
         panic!("value call");
     };
-    assert_eq!(receiver.as_ref(), &Expr::Var("Date".into()));
+    assert_eq!(receiver.as_ref(), &Expr::Var("Date".into(), Default::default()));
 }
 
 #[test]

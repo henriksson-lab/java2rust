@@ -70,7 +70,7 @@ fn finish(pass:Continuation,program:&mut Program) {
     });program.initializer_type_context=Some(snapshot);
 }
 pub(crate) fn bind_raw_units(units:&mut[(&mut Program,&str)],binding:Option<crate::original_string_type_binding::OriginalTypeContextBinding<'_>>)->Vec<String>{
-    let exact=units.iter().all(|(program,source)|**program==crate::parser::parse_java_source(source).program);
+    let exact=units.iter().all(|(program,source)|crate::parser::parse_exact_original(source,program).is_some());
     let identities=units.iter().map(|(program,_)|ids(program)).collect::<Vec<_>>();
     // This is the same actual complete source/path/role census consumed by the
     // binder, not source text/name membership or a registry of prior snapshots.
@@ -173,8 +173,8 @@ fn aliases_match(context:&InitializerTypeContext,init:&InstanceInitializerDecl)-
     let mut matched=std::collections::BTreeSet::new();let mut valid=true;
     paths::sites(init.body(),&mut|path,site|if let paths::Site::Expression(expr)=site{
         if let Some(alias)=context.aliases.iter().find(|alias|alias.path==path){
-            let receiver=match expr {Expr::Call{receiver:Some(value),..}|Expr::FieldAccess(value,_)=>Some(value.as_ref()),Expr::MethodReference{receiver:Some(value),..}=>Some(value.as_ref()),_=>None};
-            valid&=matches!(receiver,Some(Expr::Var(token))if token==&alias.token)&&matched.insert(path);
+            let receiver=match expr {Expr::Call{receiver:Some(value),..}|Expr::FieldAccess(value,_, _)=>Some(value.as_ref()),Expr::MethodReference{receiver:Some(value),..}=>Some(value.as_ref()),_=>None};
+            valid&=matches!(receiver,Some(Expr::Var(token, _))if token==&alias.token)&&matched.insert(path);
         }
     });valid&&matched.len()==context.aliases.len()
 }
@@ -264,7 +264,7 @@ impl<'a> CurrentInitializerTypeScope<'a>{
     pub(crate) fn selected_owner(&self,receiver:&Expr)->Option<String>{
         let mut result=None;
         paths::sites(self.init.body(),&mut|path,site|if let paths::Site::Expression(expr)=site{
-            let child=match expr {Expr::Call{receiver:Some(value),..}|Expr::FieldAccess(value,_)=>Some(value.as_ref()),Expr::MethodReference{receiver:Some(value),..}=>Some(value.as_ref()),_=>None};
+            let child=match expr {Expr::Call{receiver:Some(value),..}|Expr::FieldAccess(value,_, _)=>Some(value.as_ref()),Expr::MethodReference{receiver:Some(value),..}=>Some(value.as_ref()),_=>None};
             if !child.is_some_and(|child|std::ptr::eq(child,receiver)){return;}
             if let Some(alias)=self.context.aliases.iter().find(|alias|alias.path==path){result=Some(alias.owner.clone());return;}
             if let Some(qualifier)=self.context.selection.qualifiers.iter().find(|qualifier|qualifier.path==path&&qualifier.type_qualifier){

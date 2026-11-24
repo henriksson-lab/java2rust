@@ -2476,8 +2476,8 @@ fn local_type_with_synthetic_capture_constructor(
                 .captures
                 .iter()
                 .map(|capture| Stmt::Assign {
-                    target: Expr::FieldAccess(Box::new(Expr::This), capture.name.clone()),
-                    value: Expr::Var(capture.name.clone()),
+                    target: Expr::FieldAccess(Box::new(Expr::This), capture.name.clone(), Default::default()),
+                    value: Expr::Var(capture.name.clone(), Default::default()),
                 })
                 .collect(),
         }),
@@ -2929,25 +2929,25 @@ fn rewrite_type_name_in_expr(expr: &mut Expr, old_name: &str, new_name: &str) {
     // descending, otherwise merged Rust-name collision repairs miss it.
     fn is_path(expr: &Expr, path: &str) -> bool {
         match expr {
-            Expr::Var(name) => name == path,
-            Expr::FieldAccess(owner, member) => path
+            Expr::Var(name, _) => name == path,
+            Expr::FieldAccess(owner, member, _) => path
                 .rsplit_once('.')
                 .is_some_and(|(prefix, tail)| tail == member && is_path(owner, prefix)),
             _ => false,
         }
     }
     if old_name.contains('.') && is_path(expr, old_name) {
-        *expr = Expr::Var(new_name.to_string());
+        *expr = Expr::Var(new_name.to_string(), expr.value_origin().cloned().unwrap_or_default());
         return;
     }
     match expr {
         Expr::Literal(_) | Expr::This | Expr::Super | Expr::Raw(_) | Expr::Unsupported { .. } => {}
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             if name == old_name {
                 *name = new_name.to_string();
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -3443,7 +3443,7 @@ fn qualify_same_package_class_literals_in_expr(
     top_level_type_names: &BTreeSet<String>,
 ) {
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -3557,7 +3557,7 @@ fn qualify_same_package_class_literals_in_expr(
             qualify_same_package_class_literal_type(ty, package, top_level_type_names);
         }
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }

@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     fn array_expr_builds_structured_array_values() {
-        let sized_dimensions = [Expr::Var("len".to_string())];
+        let sized_dimensions = [Expr::Var("len".to_string(), Default::default())];
         let sized_primitive_plan = ArrayExprPlan::Creation {
             element_type: &JavaType::Primitive(PrimitiveType::Byte),
             dimensions: &sized_dimensions,
@@ -549,8 +549,8 @@ mod tests {
 
         let typed_elements = [Expr::Binary {
             op: BinaryOp::Add,
-            left: Box::new(Expr::Var("prefix".to_string())),
-            right: Box::new(Expr::Var("comment".to_string())),
+            left: Box::new(Expr::Var("prefix".to_string(), Default::default())),
+            right: Box::new(Expr::Var("comment".to_string(), Default::default())),
         }];
         let typed_initializer_plan = ArrayExprPlan::TypedInitializer {
             element_type: &JavaType::String,
@@ -568,7 +568,7 @@ mod tests {
         );
         assert!(matches!(typed_initializer_array, RustExpr::VecLiteral(_)));
 
-        let dimensions = [Expr::Var("rows".to_string()), Expr::Var("cols".to_string())];
+        let dimensions = [Expr::Var("rows".to_string(), Default::default()), Expr::Var("cols".to_string(), Default::default())];
         let array2_creation = array_expr(
             &ArrayExprPlan::Creation {
                 element_type: &JavaType::Primitive(PrimitiveType::Int),
@@ -589,9 +589,9 @@ mod tests {
             &ArrayExprPlan::Creation {
                 element_type: &JavaType::Primitive(PrimitiveType::Double),
                 dimensions: &[
-                    Expr::Var("planes".to_string()),
-                    Expr::Var("rows".to_string()),
-                    Expr::Var("cols".to_string()),
+                    Expr::Var("planes".to_string(), Default::default()),
+                    Expr::Var("rows".to_string(), Default::default()),
+                    Expr::Var("cols".to_string(), Default::default()),
                 ],
             },
             vec![

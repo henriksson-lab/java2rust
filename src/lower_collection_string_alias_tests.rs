@@ -19,14 +19,14 @@ fn collection_string_alias_components_require_the_same_default_native_owner() {
         let custom_ctx = tests::lower_test_ctx_with_facts(custom);
         assert!(!collection_array_components_match(&actual, &target, custom_ctx),
             "logical alias matching cannot grant the default backend's array contract to a custom carrier");
-        assert!(!existing_array_has_exact_component(&Expr::Var("destination".into()), &qualified(), &ShapeEnv::new(), custom_ctx),
+        assert!(!existing_array_has_exact_component(&Expr::Var("destination".into(), Default::default()), &qualified(), &ShapeEnv::new(), custom_ctx),
             "a qualified name alone cannot certify a custom carrier's component contract");
     }
     let source = JavaType::Named { name: "source.String".into(), args: vec![] };
     assert!(!collection_array_components_match(&source, &JavaType::String, ctx));
     assert!(!collection_array_components_match(&JavaType::String, &source, ctx));
-    assert!(!existing_array_has_exact_component(&Expr::Var("destination".into()), &source, &ShapeEnv::new(), ctx));
-    assert!(existing_array_has_exact_component(&Expr::Var("destination".into()), &qualified(), &ShapeEnv::new(), ctx),
+    assert!(!existing_array_has_exact_component(&Expr::Var("destination".into(), Default::default()), &source, &ShapeEnv::new(), ctx));
+    assert!(existing_array_has_exact_component(&Expr::Var("destination".into(), Default::default()), &qualified(), &ShapeEnv::new(), ctx),
         "the final native String component remains exact under qualified spelling");
 }
 

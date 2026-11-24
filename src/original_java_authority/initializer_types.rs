@@ -415,7 +415,7 @@ mod initializer_current_transport_contracts {
         let original=init(&pa.program.types[0]);assert!(original.analysis_frame().original_type_context.is_none());
         let Stmt::VarDecl{initializer:Some(Expr::Call{receiver:Some(receiver),..}),ty,..}=&original.body().statements[0]else{panic!()};
         assert_eq!(ty,&JavaType::Named{name:"java.lang.String".into(),args:vec![]});
-        assert!(matches!(receiver.as_ref(),Expr::Var(token)if token.starts_with('\0')),"only the sealed actual TYPE role receives a compiler alias");
+        assert!(matches!(receiver.as_ref(),Expr::Var(token, _)if token.starts_with('\0')),"only the sealed actual TYPE role receives a compiler alias");
         crate::prepare_program_after_parse(&mut pa.program,host);crate::prepare_program_after_parse(&mut pb.program,peer);crate::prepare_program_after_parse(&mut pc.program,helper);
         {let mut units=vec![&mut pa.program,&mut pb.program,&mut pc.program];crate::qualify_duplicate_program_type_names(&mut units);let binders=crate::scoped_type_parameters::BinderCatalog::collect_many(&mut units);for unit in &mut units{binders.normalize(unit);}crate::resolve::normalize_native_optional_units(&mut units);}
         let mut namespace=Program::default();crate::merge_program_context(&mut namespace,pa.program.clone());crate::merge_program_context(&mut namespace,pb.program.clone());crate::merge_program_context(&mut namespace,pc.program.clone());

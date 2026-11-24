@@ -7,9 +7,9 @@ fn class(marker: JavaType) -> RustSlotShape {
 }
 fn choice() -> Expr {
     Expr::Ternary {
-        condition: Box::new(Expr::Var("condition".into())),
-        then_expr: Box::new(Expr::Var("left".into())),
-        else_expr: Box::new(Expr::Var("right".into())),
+        condition: Box::new(Expr::Var("condition".into(), Default::default())),
+        then_expr: Box::new(Expr::Var("left".into(), Default::default())),
+        else_expr: Box::new(Expr::Var("right".into(), Default::default())),
     }
 }
 fn run(
@@ -24,8 +24,8 @@ fn run(
         facts,
         &RepresentationPlan::default(),
         |expr| match expr {
-            Expr::Var(name) if name == "left" => Some(left.clone()),
-            Expr::Var(name) if name == "right" => Some(right.clone()),
+            Expr::Var(name, _) if name == "left" => Some(left.clone()),
+            Expr::Var(name, _) if name == "right" => Some(right.clone()),
             _ => None,
         },
     )
@@ -130,9 +130,9 @@ fn canonical_nullable_object_domains_are_explicit_and_mixed_modes_decline() {
     sync.native_allocation = crate::storage_strategy::StoragePlacement::new(true, false, true);
     assert!(run(class.clone(), sync.clone(), &env, &facts).is_some());
     let expr = Expr::Ternary {
-        condition: Box::new(Expr::Var("c".into())),
+        condition: Box::new(Expr::Var("c".into(), Default::default())),
         then_expr: Box::new(choice()),
-        else_expr: Box::new(Expr::Var("sync".into())),
+        else_expr: Box::new(Expr::Var("sync".into(), Default::default())),
     };
     assert!(
         plan(
@@ -141,8 +141,8 @@ fn canonical_nullable_object_domains_are_explicit_and_mixed_modes_decline() {
             &facts,
             &RepresentationPlan::default(),
             |leaf| match leaf {
-                Expr::Var(name) if name == "left" => Some(class.clone()),
-                Expr::Var(name) if name == "right" => Some(local.clone()),
+                Expr::Var(name, _) if name == "left" => Some(class.clone()),
+                Expr::Var(name, _) if name == "right" => Some(local.clone()),
                 _ => Some(sync.clone()),
             }
         )
@@ -154,8 +154,8 @@ fn explicit_null_is_union_and_source_owners_do_not_borrow_native_class_or_object
     let facts = crate::stdlib::rust_stdlib_signature_facts();
     let env = TypeEnv::default();
     let expr = Expr::Ternary {
-        condition: Box::new(Expr::Var("c".into())),
-        then_expr: Box::new(Expr::Var("token".into())),
+        condition: Box::new(Expr::Var("c".into(), Default::default())),
+        then_expr: Box::new(Expr::Var("token".into(), Default::default())),
         else_expr: Box::new(Expr::Literal(Literal::Null)),
     };
     assert!(

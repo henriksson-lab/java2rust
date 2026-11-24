@@ -82,8 +82,8 @@ fn expr_absent(expr: &Expr, binder: &str) -> bool {
     let e=|x:&Expr|expr_absent(x,binder);
     match expr {
         Expr::Literal(_) | Expr::This | Expr::Super => true,
-        Expr::Var(name) => name != binder,
-        Expr::FieldAccess(receiver,_) | Expr::Unary{expr:receiver,..} => e(receiver),
+        Expr::Var(name, _) => name != binder,
+        Expr::FieldAccess(receiver,_, _) | Expr::Unary{expr:receiver,..} => e(receiver),
         Expr::ArrayAccess(a,b) | Expr::Binary{left:a,right:b,..} => e(a)&&e(b),
         Expr::ArrayCreation{element_type,dimensions,initializer} => ty_absent(element_type,binder)
             && dimensions.iter().all(e)&&initializer.as_ref().is_none_or(|xs|xs.iter().all(e)),

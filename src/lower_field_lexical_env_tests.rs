@@ -112,14 +112,14 @@ fn inherited_field_env_maps_hidden_parent_field_and_preserves_value_prefix_veto(
         Some(expected.as_str())
     );
     let lowered = lower_expr_with_refinements(
-        &Expr::Var("value".into()),
+        &Expr::Var("value".into(), Default::default()),
         &fresh,
         ctx,
         &ExprRefinements::default(),
     );
     assert_eq!(lowered, field_projection(this_expr(), &expected));
     assert!(
-        selected_lexical_type_owner(&Expr::Var("Math".into()), &fresh, ctx).is_none(),
+        selected_lexical_type_owner(&Expr::Var("Math".into(), Default::default()), &fresh, ctx).is_none(),
         "an actual lexical VALUE field still shadows a TYPE prefix after rebasing"
     );
 }

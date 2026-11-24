@@ -1,0 +1,87 @@
+A930 field-selection and reference-storage checkpoint — verified bounded checkpoint
+
+This batch adds original value-site provenance and strict javac-selected field
+receipts, general JVM field access/storage, reference assignment boundaries,
+canonical JVM local/parameter slots, mutable parameter handling, and typed throw
+IR. Default Native parsing preserves existing expression equality; JVM parsing
+retains original value origins. Two real exact parser products are accepted;
+hybrid products remain rejected. Field generic capture storage views require
+actual javac assignability and same-erasure evidence, not inferred conversions.
+
+R3 terminal .tmp/a930-focused-r3/RESULT.json FAIL_PRESERVED, all children reaped,
+all per-command guards equal. All cohorts except assignment and callback parity
+passed, including runtime four hosts and seven doctests. Assignment exposed raw
+static blocks missing bindings that existed only in executed synthetic <clinit>.
+Parity exposed a blanket constructor parameter-write guard rejecting mutation
+within one trailing callback after the last final store, before any emission.
+Neither failed run is accepted parity evidence.
+
+R4 repairs process synthetic static blocks once and use pass-local checked
+inverse transport to original endpoints, validating every endpoint before writes.
+Constructor suffix mutation stays in one original statements slice; mutation
+before/between final cuts and in final RHS remains a frontier. Whole shared
+parameter-frame support is not claimed. New direct guards exercise stale copies,
+layout/order/owner/header changes, binding/resolved-call preservation and terminal
+constructor frame behavior. R4 terminal evidence follows below.
+
+R2 Numbers/RNG/CSV preservation passed six unit and six behavior cases, attributed
+to its exact frozen source/producer only. R2→R3 shared parser/resolver changes were
+separately audited; R3 real false/true parser-policy contracts passed. R4 adds a
+fresh Native allocation_order integration because R2 fixtures lack static blocks.
+
+Scope limitations: no current whole-CLI Rust compile/parity acceptance. Actual
+Option.Builder closure still awaits fresh production verification; plan in
+.tmp/a930-builder-milestone/PLAN.txt. Full goal remains all26 production sources,
+all declarations and the complete real dependency/resource closure. Conditional
+reference returns need genuine attributed result/arm authority, independently
+planned in .tmp/a930-conditional-authority-audit/PLAN.txt. A929 full420 audit is
+historical diagnostic baseline, not current acceptance. Interface calls, functional
+creation and Try remain larger real architectural frontiers.
+
+Current evidence, 2026-11-24:
+- .tmp/a930-focused-r4/RESULT.json PASS_BOUNDED_CHECKPOINT, all57 observed
+  tests pass (including4CLI audit contracts and1component parity host), all
+  command guards equal, all started children reaped. This is explicitly a
+  focused contract selection, not a complete-suite or whole-CLI pass.
+- Expanded original/generated component:52callbacks,0unbound,7SOURCEclasses,
+  19output rows exactly equal. Generated Rust compiles and runs against actual
+  JVM storage. Field identity, inheritance/hiding, outer constants, UTF16,
+  null/error order, qualifier side effects, static initialization, reference
+  assignments, terminal constructor parameter mutation and alias collisions
+  are exercised. Artifacts under .tmp/a930-focused-r4/tmp/jvm-callback-component-*.
+- R4 root-libtest SHA256
+   6afc46242512fbbd20bbbab81cd1427576861426a719d953f81c613fd90e9168
+  R4 cli-libtest SHA256
+   30624846ed03f1c3af5b1efe5686b7a05800d96bd841ebc8f9f4afc30226281c
+- .tmp/a930-native-static-order-r4/CONSOLIDATED.json
+  PASS_A930_R4_NATIVE_STATIC_ORDER: exact allocation_order1/1, expected12
+  distinguishes missing2, wrong-order21 and duplicate112 initialization.
+  Same frozen3926source rows as R4; manifest SHA256
+   ce67843d19c171c903dc322622bcf7037ded79aa17f27a195d7bf700c76c0b78
+  Immutable normal CLI SHA256
+   c1aef9054047a249635e5e606047ed9fe1eac3be50f217d00d90119dff985cb7
+  Regular rlib SHA256
+   fcf6f2e05e6f3ab0f955843629570c3410013d8ebaab22b727d1466a95732fb6
+  Source/tool/producer/host guards equal and all children reaped.
+- Rust standalone hosts use RUST_MIN_STACK=8388608. Native allocation_order
+  records JAVA_TOOL_OPTIONS=-Xss8m with local JDK19. Original standalone
+  component oracle uses javac -J-Xss8m / java -Xss8m; owned analyzer retains
+  its separately recorded recipe. No claim that every Java child uses8MB.
+- Verifier Python contracts15/15 pass. Focused selection retains mandatory
+  owned-parser preparation and executable parity, records all omitted cohorts
+  as unaccepted, and cannot be combined with --actual-cli. Default remains
+  the full contract suite; initializer contracts are now included there.
+
+Repeat verification using scripts/verify-jvm-callback-checkpoint.py with fresh
+--workspace, --root, --jdk-home and offline --cargo-home. Full default runs all
+contracts/runtime. For the R4 repair scope use --skip-runtime and repeated
+--contract-cohort constructor-actions / assignment / class-initialization /
+class-initialization-plan / raw-origin-policy / world. The mandatory owned
+parser preparation and component parity remain automatic. Runtime results on
+R3 remain R3-only; omitted R4 cohorts are not silently promoted.
+
+Independent downstream review found duplicate static-call analysis bookkeeping
+can conservatively refuse transport optimization; duplicate Spliterator
+retention entries are diagnostic-only today. Native runtime initialization
+still emits one synthetic initializer. No demonstrated incorrect execution
+or ownership failure was found; this is an explicit optimization limitation.

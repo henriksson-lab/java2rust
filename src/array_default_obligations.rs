@@ -217,7 +217,7 @@ fn collect_in_expr(expr: &Expr, names: &mut BTreeSet<String>) {
         Expr::Unary { expr, .. }
         | Expr::Cast { expr, .. }
         | Expr::InstanceOf { expr, .. }
-        | Expr::FieldAccess(expr, _)
+        | Expr::FieldAccess(expr, _, _)
         | Expr::MethodReference {
             receiver: Some(expr),
             ..
@@ -272,7 +272,7 @@ fn collect_in_expr(expr: &Expr, names: &mut BTreeSet<String>) {
             LambdaBody::Block(block) => collect_in_block(block, names),
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }

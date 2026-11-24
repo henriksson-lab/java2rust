@@ -46,7 +46,7 @@ fn native_integer_general_object_store_keeps_header_factory_and_nullable_shell()
         assert_eq!(crate::emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&target,ctx.facts,ctx.representations)),
             if nullable { "Option<JavaErasedValue>" } else { "JavaErasedValue" },
             "canonical Object is the owning header, not an outer mutable shell");
-        let expr=Expr::Var("value".into());
+        let expr=Expr::Var("value".into(), Default::default());
         let value=lower_canonical_erased_reference_for_slot(&expr,&env,&Slot::Assignment(target.clone()),ctx,&ExprRefinements::default()).expect("actual native Integer header");
         let rust=emit_expr(&value);
         assert!(rust.contains("JavaErasedValue::from_java_boxed_integer_with_object_equals"),"{rust}");
@@ -59,7 +59,7 @@ fn native_integer_general_object_store_keeps_header_factory_and_nullable_shell()
 
 #[test]
 fn integer_object_store_refuses_source_scalar_and_mapped_backend_even_same_rust_name() {
-    let expr=Expr::Var("value".into());let target=Slot::Assignment(object(false,true,false));
+    let expr=Expr::Var("value".into(), Default::default());let target=Slot::Assignment(object(false,true,false));
     let mut env=ShapeEnv::new();env.insert_local_shape("value",RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int)));
     assert!(lower_canonical_erased_reference_for_slot(&expr,&env,&target,lower_test_ctx_with_facts(facts()),&ExprRefinements::default()).is_none());
     for owner in ["Integer","java.lang.Integer"] {

@@ -62,7 +62,7 @@ fn bare_number_foreign_type_alias_cannot_strip_its_cast_at_canonical_boundary() 
     let mut env=ShapeEnv::new();
     env.insert_local("original",crate::parser::parse_type("java.lang.Long"));
     env.insert_static_type_alias("Number","foreign.Number");
-    let expr=Expr::Cast{ty:crate::parser::parse_type("Number"),expr:Box::new(Expr::Var("original".into()))};
+    let expr=Expr::Cast{ty:crate::parser::parse_type("Number"),expr:Box::new(Expr::Var("original".into(), Default::default()))};
     let mut target=RustSlotShape::for_storage(crate::parser::parse_type("java.lang.Object"));
     target.erased_reference_storage.require_canonical_at(&[]);
     assert!(lower_native_numeric_canonical_boundary(&expr,&env,&Slot::Return(target),ctx,&ExprRefinements::default()).is_none(),
@@ -75,7 +75,7 @@ fn qualified_number_cast_cannot_borrow_shadowed_type_parameter_prefix() {
     let mut env=ShapeEnv::new();
     env.insert_local("original",crate::parser::parse_type("java.lang.Long"));
     env.insert_type_param_bound("java",crate::parser::parse_type("java.lang.Object"));
-    let expr=Expr::Cast{ty:crate::parser::parse_type("java.lang.Number"),expr:Box::new(Expr::Var("original".into()))};
+    let expr=Expr::Cast{ty:crate::parser::parse_type("java.lang.Number"),expr:Box::new(Expr::Var("original".into(), Default::default()))};
     let mut target=RustSlotShape::for_storage(crate::parser::parse_type("java.lang.Object"));
     target.erased_reference_storage.require_canonical_at(&[]);
     assert!(lower_native_numeric_canonical_boundary(&expr,&env,&Slot::Return(target),ctx,&ExprRefinements::default()).is_none());

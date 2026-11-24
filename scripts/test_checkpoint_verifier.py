@@ -12,6 +12,11 @@ runner = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(runner)
 
 class VerifierContracts(unittest.TestCase):
+    def test_focused_contracts_keep_preparation_and_cannot_claim_actual_cli(self):
+        self.assertEqual(runner.contract_labels(['assignment']),{'owned-parser-preparation','assignment'})
+        self.assertEqual(runner.contract_labels(None),{label for label,_ in runner.CORE})
+        args=['--root','/repo','--workspace','/evidence','--jdk-home','/jdk','--actual-cli','--commons-cli-source','/pin','--contract-cohort','assignment']
+        with self.assertRaises(SystemExit):runner.arguments(args)
     def test_exact_execution_and_summary(self):
         text='running 1 test\ntest case ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n'
         self.assertTrue(s.verdict(text,['case'])['exact_nonzero_pass'])

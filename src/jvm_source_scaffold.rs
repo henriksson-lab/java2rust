@@ -552,7 +552,7 @@ impl<'a> Emitter<'a> {
                 && matches!(declaration.ty, JavaType::Primitive(_) | JavaType::String)
                 && matches!(
                     expr,
-                    Expr::Var(_)
+                    Expr::Var(_, _)
                         | Expr::FieldAccess(..)
                         | Expr::Binary { .. }
                         | Expr::Cast { .. }

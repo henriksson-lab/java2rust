@@ -2,7 +2,7 @@ use super::*;
 use crate::facts::{CallableKey,FacadeAbiFact,FacadeSlot,FactProvenance,ReceiverAbi,ResultAbi,TypePattern};
 fn text() -> Vec<Expr> { vec![Expr::Literal(crate::java_ir::Literal::String("42".into()))] }
 fn selected(owner:&str, args:&[Expr], env:&TypeEnv, facts:&FactSet)->Option<NativeBoxedNumericTextFactory> {
-    selected_native_boxed_numeric_text_factory(&Expr::Var(owner.into()),"valueOf",args,None,env,facts,None)
+    selected_native_boxed_numeric_text_factory(&Expr::Var(owner.into(), Default::default()),"valueOf",args,None,env,facts,None)
 }
 #[test]
 fn exact_default_numeric_text_factories_preserve_owner_and_signature() {
@@ -18,7 +18,7 @@ fn exact_default_numeric_text_factories_preserve_owner_and_signature() {
     let radix=vec![text().remove(0),Expr::Literal(crate::java_ir::Literal::Int(16))];
     assert!(selected("Integer",&radix,&env,&facts).is_some());
     assert!(selected("Double",&radix,&env,&facts).is_none());
-    assert!(selected_native_boxed_numeric_text_factory(&Expr::Var("Integer".into()),"decode",
+    assert!(selected_native_boxed_numeric_text_factory(&Expr::Var("Integer".into(), Default::default()),"decode",
         &[Expr::Literal(crate::java_ir::Literal::Int(7))],None,&env,&facts,None).is_none());
 }
 #[test]

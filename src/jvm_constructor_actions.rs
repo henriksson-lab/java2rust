@@ -126,8 +126,8 @@ fn final_target<'a>(
     bindings: &BTreeSet<String>,
 ) -> Result<Option<&'a FieldDecl>, Error> {
     let name = match target {
-        Expr::Var(name) if !bindings.contains(name) => name,
-        Expr::FieldAccess(receiver, name) if matches!(receiver.as_ref(), Expr::This) => name,
+        Expr::Var(name, _) if !bindings.contains(name) => name,
+        Expr::FieldAccess(receiver, name, _) if matches!(receiver.as_ref(), Expr::This) => name,
         _ => return Ok(None),
     };
     Ok(own_field(owner, name)?.filter(|field| field.modifiers.contains(&Modifier::Final)))
@@ -160,7 +160,7 @@ fn update_target_is_mutable(
     bindings: &BTreeMap<String, bool>,
 ) -> Result<bool, Error> {
     match target {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             if let Some(mutable) = bindings.get(name) {
                 Ok(*mutable)
             } else {
@@ -168,7 +168,7 @@ fn update_target_is_mutable(
                     .is_some_and(|field| !field.modifiers.contains(&Modifier::Final)))
             }
         }
-        Expr::FieldAccess(receiver, name) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::FieldAccess(receiver, name, _) if matches!(receiver.as_ref(), Expr::This) => {
             Ok(own_field(owner, name)?
                 .is_some_and(|field| !field.modifiers.contains(&Modifier::Final)))
         }
@@ -217,7 +217,7 @@ fn check_expression_syntax(
                 }
             }
             parameter_written |=
-                matches!(target.as_ref(),Expr::Var(name)if parameters.contains(name));
+                matches!(target.as_ref(),Expr::Var(name, _)if parameters.contains(name));
         }
     });
     if let Some(error) = error {
@@ -244,7 +244,7 @@ fn check_scoped_syntax(
             }
         }
         parameter_written |=
-            matches!(statement,Stmt::Assign{target:Expr::Var(name),..}if parameters.contains(name));
+            matches!(statement,Stmt::Assign{target:Expr::Var(name, _),..}if parameters.contains(name));
         match statement {
             Stmt::VarDecl {
                 name,
@@ -383,8 +383,12 @@ fn split<'a>(
     mut bindings: BTreeSet<String>,
     actions: &mut Vec<Action<'a>>,
 ) -> Result<(), Error> {
-    let parameter_written = check_syntax(owner, statements, &bindings)?;
-    let action_start = actions.len();
+    // Each callback receives the constructor's original Java parameters.
+    // Parameter writes can stay local to the final statements callback, but
+    // cannot cross a later final-store callback without a shared frame.
+    check_syntax(owner, statements, &bindings)?;
+    let initial_bindings = bindings.clone();
+    let mut final_store_prefix_end = None;
     let mut start = 0;
     let mut local_declared = false;
     for (index, statement) in statements.iter().enumerate() {
@@ -411,6 +415,7 @@ fn split<'a>(
                 value,
             });
             start = index + 1;
+            final_store_prefix_end = Some(index + 1);
         } else {
             // Conditional/loop/try final stores need a structured continuation
             // plan. Reject them rather than moving a store across its control flow.
@@ -441,11 +446,12 @@ fn split<'a>(
             statements: &statements[start..],
         });
     }
-    if parameter_written
-        && actions[action_start..]
-            .iter()
-            .any(|action| matches!(action, Action::FinalStore { .. }))
+    if let Some(end) = final_store_prefix_end
+        && check_syntax(owner, &statements[..end], &initial_bindings)?
     {
+        // Keep writes in final RHS callbacks and all earlier segments outside
+        // this tier. Only the suffix after the last final store owns one
+        // uninterrupted parameter frame through constructor completion.
         return Err(Error::ParameterAcrossFinalStore);
     }
     Ok(())

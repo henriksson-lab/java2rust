@@ -4488,7 +4488,7 @@ mod tests {
 
     #[test]
     fn optional_get_native_fallback_uses_uncaught_java_exception_adapter() {
-        let receiver = Expr::Var("value".to_string());
+        let receiver = Expr::Var("value".to_string(), Default::default());
         let target = CallTargetPlan::NativeJavaInstance {
             receiver: &receiver,
             method: NativeJavaInstanceMethod::OptionalGet,
@@ -4508,7 +4508,7 @@ mod tests {
 
     #[test]
     fn tree_map_last_key_native_fallback_uses_uncaught_java_exception_adapter() {
-        let receiver = Expr::Var("values".to_string());
+        let receiver = Expr::Var("values".to_string(), Default::default());
         let target = CallTargetPlan::NativeCollectionMethod {
             receiver: &receiver,
             receiver_ty: None,
@@ -4529,7 +4529,7 @@ mod tests {
 
     #[test]
     fn string_char_at_native_fallback_uses_uncaught_java_exception_adapter() {
-        let receiver = Expr::Var("value".to_string());
+        let receiver = Expr::Var("value".to_string(), Default::default());
         let target = CallTargetPlan::NativeJavaInstance {
             receiver: &receiver,
             method: NativeJavaInstanceMethod::StringCharAt,
@@ -4549,7 +4549,7 @@ mod tests {
 
     #[test]
     fn string_search_methods_use_owned_or_borrowed_needle_adapter() {
-        let receiver = Expr::Var("value".to_string());
+        let receiver = Expr::Var("value".to_string(), Default::default());
         for (method, helper) in [
             (
                 NativeJavaInstanceMethod::StringContains,
@@ -4583,7 +4583,7 @@ mod tests {
 
     #[test]
     fn one_arg_substring_evaluates_receiver_once() {
-        let receiver = Expr::Var("value".to_string());
+        let receiver = Expr::Var("value".to_string(), Default::default());
         let target = CallTargetPlan::NativeJavaInstance {
             receiver: &receiver,
             method: NativeJavaInstanceMethod::StringSubstring,

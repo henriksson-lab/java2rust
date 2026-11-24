@@ -718,7 +718,7 @@ class ClassHeaderLoanProbe {
         let nullable = RustSlotShape::for_storage(crate::types::nullable_java_type(token.clone()));
         let mut env = ShapeEnv::new();
         env.insert_field_shape("value", nullable.clone());
-        let expr = Expr::Var("value".into());
+        let expr = Expr::Var("value".into(), Default::default());
         let guard = ExprRefinements::default().with_non_null_local("value");
         assert!(
             read_shape(&expr, &env, ctx, &guard)

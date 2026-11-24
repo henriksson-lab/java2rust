@@ -98,7 +98,7 @@ pub enum AssignmentStatementPlan {
 }
 
 pub(crate) fn assignment_target_is_direct_optional_place(target: &Expr) -> bool {
-    matches!(target, Expr::Var(_) | Expr::FieldAccess(..))
+    matches!(target, Expr::Var(_, _) | Expr::FieldAccess(..))
 }
 
 pub fn assignment_statement_plan_for_target(
@@ -6326,7 +6326,7 @@ pub(crate) fn implicit_java_display_operands<'a>(
             return vec![];
         }
         resolved.declaring_type.as_str()
-    } else if let Expr::Var(owner) = receiver.as_ref() {
+    } else if let Expr::Var(owner, _) = receiver.as_ref() {
         if types.local_type(owner).is_some() {
             return vec![];
         }

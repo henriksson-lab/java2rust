@@ -8,6 +8,9 @@ mod executable_sites;
 mod executable_selection;
 mod executable_types;
 mod executable_adaptation;
+mod field_selection;
+pub use field_selection::{ValueExprOrigin,OriginalFieldSiteId,FieldSiteKind};
+pub(crate) use field_selection::{VerifiedFieldSelection,FieldReceiverRole,FieldConstantValue};
 pub(crate) use executable_adaptation::{VerifiedInvocationAdaptation,InvocationArity,ArgumentConversionKind,ArgumentConversion,ConversionBridge};
 pub(crate) use executable_types::VerifiedExecutableTypeSelection;
 pub use executable_sites::{CallExprOrigin,OriginalCallSiteId,OriginalExecutableContext,OriginalExecutableTypeSiteId};
@@ -206,11 +209,13 @@ struct OriginalFormalTypeUse {
 pub struct OriginalSyntaxIndex {
     unit: Arc<str>,
     valid_syntax: bool,
+    capture_value_origins: bool,
     uses: Vec<OriginalTypeUseId>,
     named_declarations: Vec<OriginalDeclarationId>,
     anonymous_classes: Vec<OriginalAnonymousClassId>,
     functional_sites: Vec<OriginalFunctionalSiteId>,
     call_sites: Vec<OriginalCallSiteId>,
+    field_sites: Vec<OriginalFieldSiteId>,
     executable_new_sites:Vec<(OriginalExecutableContext,crate::diagnostics::Span)>,
     executable_type_sites:Vec<OriginalExecutableTypeSiteId>,
     executable_contexts: Vec<OriginalExecutableContext>,
@@ -221,11 +226,21 @@ pub struct OriginalSyntaxIndex {
 impl OriginalSyntaxIndex {
     pub(crate) fn original_source_text(&self) -> &str { &self.unit }
     pub(crate) fn valid_original_syntax(&self) -> bool { self.valid_syntax }
+    /// Parser reconstruction policy only; field-site identities/selection do
+    /// not depend on whether expression payloads carry the optional metadata.
+    pub(crate) fn captures_value_origins(&self) -> bool { self.capture_value_origins }
+    pub(crate) fn set_value_origin_capture(&mut self, enabled: bool) { self.capture_value_origins = enabled; }
     pub fn type_uses(&self) -> &[OriginalTypeUseId] {
         &self.uses
     }
     pub fn anonymous_classes(&self)->&[OriginalAnonymousClassId]{&self.anonymous_classes}
     pub fn functional_sites(&self)->&[OriginalFunctionalSiteId]{&self.functional_sites}
+    pub fn field_sites(&self)->&[OriginalFieldSiteId]{&self.field_sites}
+    pub(crate) fn field_site_at(&self,span:crate::diagnostics::Span,kind:FieldSiteKind)->Option<&OriginalFieldSiteId>{
+        if !self.valid_syntax{return None;}
+        let mut sites=self.field_sites.iter().filter(|site|site.source_span()==span&&site.kind()==kind);
+        let site=sites.next()?;sites.next().is_none().then_some(site)
+    }
     pub(crate) fn functional_site_at(&self,span:crate::diagnostics::Span,kind:FunctionalSiteKind)->Option<&OriginalFunctionalSiteId>{
         if !self.valid_syntax{return None;}
         let mut sites=self.functional_sites.iter().filter(|site|site.source_span()==span&&site.kind()==kind);
@@ -442,10 +457,12 @@ impl OriginalSyntaxIndex {
         let mut result = Self {
             unit: Arc::from(source),
             valid_syntax: !root.has_error(),
+            capture_value_origins: false,
             uses: Vec::new(),
             named_declarations: Vec::new(),
             anonymous_classes: Vec::new(),
             functional_sites: Vec::new(),
+            field_sites: Vec::new(),
             call_sites:Vec::new(),executable_contexts:Vec::new(),executable_new_sites:Vec::new(),executable_type_sites:Vec::new(),
             initializers: Vec::new(),
             formals: Vec::new(),
@@ -455,6 +472,7 @@ impl OriginalSyntaxIndex {
         result.functional_sites = functional_sites::capture(root, &result.unit);
         result.initializers = initializer_types::capture_initializers(root, &result);
         (result.executable_contexts,result.call_sites,result.executable_new_sites,result.executable_type_sites)=executable_sites::capture(root,&result);
+        result.field_sites=field_selection::capture(root,&result);
         result
     }
 }
@@ -463,7 +481,9 @@ mod attach_syntax {
     use crate::java_ir::{Block,Expr,LambdaBody,Member,Stmt,SwitchLabel};
         pub(super) fn expr(value:&mut Expr,index:&Arc<OriginalSyntaxIndex>){
             match value {
-                Expr::FieldAccess(v,_)|Expr::Unary{expr:v,..}|Expr::Cast{expr:v,..}|Expr::InstanceOf{expr:v,..}=>expr(v,index),
+                Expr::Var(_,origin)=>origin.attach(index),
+                Expr::FieldAccess(v,_,origin)=>{origin.attach(index);expr(v,index);},
+                Expr::Unary{expr:v,..}|Expr::Cast{expr:v,..}|Expr::InstanceOf{expr:v,..}=>expr(v,index),
                 Expr::ArrayAccess(a,b)|Expr::Binary{left:a,right:b,..}=>{expr(a,index);expr(b,index);},
                 Expr::ArrayCreation{dimensions,initializer,..}=>{for v in dimensions{expr(v,index);}if let Some(values)=initializer{for v in values{expr(v,index);}}},
                 Expr::ArrayInitializer(values)=>for v in values{expr(v,index);},
@@ -482,7 +502,7 @@ mod attach_syntax {
                 },
                 Expr::Lambda{origin,body,..}=>{origin.attach(index,FunctionalSiteKind::Lambda);match body{LambdaBody::Expr(v)=>expr(v,index),LambdaBody::Block(b)=>block(b,index)}},
                 Expr::MethodReference{origin,receiver,..}=>{origin.attach(index,FunctionalSiteKind::MethodReference);if let Some(v)=receiver{expr(v,index);}},
-                Expr::Literal(_)|Expr::Var(_)|Expr::This|Expr::Super|Expr::ClassLiteral(_)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
+                Expr::Literal(_)|Expr::This|Expr::Super|Expr::ClassLiteral(_)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
             }
         }
         pub(super) fn stmt(value:&mut Stmt,index:&Arc<OriginalSyntaxIndex>){
@@ -579,6 +599,7 @@ pub struct VerifiedOriginalEnvironment {
     executable_edges: Vec<executable_selection::OwnedExecutableEdge>,
     executable_type_rows:Vec<executable_types::OwnedExecutableType>,
     invocation_adaptations:Vec<executable_adaptation::OwnedInvocationAdaptation>,
+    field_selections:Vec<field_selection::OwnedFieldSelection>,
     execution: OwnedAnalysisExecution,
     encoding: OwnedEncodingPolicy,
     source_plan: Option<LoadedSourcePlan>,
@@ -1179,11 +1200,15 @@ impl VerifiedOriginalEnvironment {
         let mut executable_edges = Vec::new();
         let mut executable_type_rows=Vec::new();
         let mut invocation_adaptations=Vec::new();
+        let mut field_selections=Vec::new();
         let mut constructor_units = BTreeMap::new();
         for line in observations.lines() {
             let mut columns = line.split('\t');
             let kind = columns.next().unwrap_or("");
             let fields = columns.map(decode64).collect::<Result<Vec<_>, _>>()?;
+            if kind == "EXECUTABLE_FIELD_V1" {
+                field_selections.push(field_selection::parse_observation(&fields,&sources,&mut constructor_units)?);
+            }
             if kind == "EXECUTABLE_ADAPTATION_V1" {
                 invocation_adaptations.push(executable_adaptation::parse_observation(&fields,&sources,&mut constructor_units)?);
             }
@@ -1312,7 +1337,7 @@ impl VerifiedOriginalEnvironment {
             }
         }
         Ok(Self {
-            constructor_edges,executable_edges,executable_type_rows,invocation_adaptations,
+            constructor_edges,executable_edges,executable_type_rows,invocation_adaptations,field_selections,
             // Only completed, validated actual execution mints this witness.
             execution: OwnedAnalysisExecution(Arc::new(())),
             encoding: if plan.is_some() { OwnedEncodingPolicy::PerSourceV2 } else { OwnedEncodingPolicy::UniformV1(request.encoding) },
@@ -2984,6 +3009,7 @@ struct OriginalTypeSelectionUnitSnapshot {
     role: OriginalTypeUnitRole,
     source: String,
     program: crate::java_ir::Program,
+    captures_value_origins: bool,
     fields: Vec<(crate::java_ir::FieldDecl, Option<VerifiedDeclaredTypeSelection>)>,
     methods: Vec<OriginalMethodTypeSelections>,
     constructors: Vec<OriginalConstructorTypeSelections>,
@@ -3155,6 +3181,10 @@ impl<'a> OriginalTypeSelectionCensus<'a> {
     }
 }
 impl<'a> OriginalTypeSelectionUnit<'a> {
+    /// Policy of the exact caller-supplied raw ParsedProgram validated together
+    /// with its complete immutable syntax index, even when no value use exists.
+    pub(crate) fn captures_value_origins(&self) -> bool { self.snapshot.captures_value_origins }
+
     /// Exact named executable body selection. No declaration slot can lend
     /// permission to another expression or an unselected callable body.
     pub(crate) fn bind_callable_body_types(
@@ -3466,11 +3496,13 @@ impl VerifiedOriginalEnvironment {
             let path=path.canonicalize().map_err(|e|e.to_string())?;
             if !used.insert(path.clone()){return Err("duplicate original TYPE source unit".into());}
             let source=self.sources.get(&path).ok_or("unknown original TYPE source unit")?;
-            let reparsed=crate::parser::parse_java_source(source);
+            let reparsed=if unit.original_syntax.captures_value_origins() {
+                crate::parser::parse_java_source_for_jvm(source)
+            } else { crate::parser::parse_java_source(source) };
             if !unit.original_syntax.valid_syntax||unit.diagnostics.has_errors()||reparsed.diagnostics.has_errors()||unit.program!=reparsed.program||unit.original_syntax!=reparsed.original_syntax{
                 return Err("original TYPE context requires exact raw parser products".into());
             }
-            let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new(),anonymous:Vec::new(),hierarchy:Vec::new(),hierarchy_anonymous:unit.original_syntax.anonymous_classes.clone(),initializers:Vec::new(),callables:Vec::new()};
+            let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),captures_value_origins:unit.original_syntax.captures_value_origins(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new(),anonymous:Vec::new(),hierarchy:Vec::new(),hierarchy_anonymous:unit.original_syntax.anonymous_classes.clone(),initializers:Vec::new(),callables:Vec::new()};
             for original in initializer_types::raw_initializer_values(&unit.program) {
                 if let Some(selection)=self.join_initializer(&path,&unit.original_syntax,&original) {
                     snapshot.initializers.push(selection);
@@ -3975,7 +4007,7 @@ mod source_type_observation_index_contracts {
     fn environment(path: &Path, types: Vec<OwnedBinding>, formals: Vec<OwnedFormalBinding>) -> VerifiedOriginalEnvironment {
         // Query-only test data. No owned execution/context is minted or used.
         VerifiedOriginalEnvironment {
-            constructor_edges: Vec::new(),executable_edges:Vec::new(),executable_type_rows:Vec::new(),invocation_adaptations:Vec::new(),
+            constructor_edges: Vec::new(),executable_edges:Vec::new(),executable_type_rows:Vec::new(),invocation_adaptations:Vec::new(),field_selections:Vec::new(),
             execution: OwnedAnalysisExecution(Arc::new(())), encoding: OwnedEncodingPolicy::UniformV1(OriginalEncoding::Utf8),
             source_plan: None, observations: String::new(), input_bytes: BTreeMap::new(),
             sources: BTreeMap::from([(path.to_path_buf(), SOURCE.into())]), source_request_count: 1,
@@ -4103,7 +4135,7 @@ mod named_method_receipt_contracts {
         // Query-only snapshots contain no selected TYPE evidence or execution.
         let mut snapshot = OriginalTypeSelectionUnitSnapshot {
             path: "/query/Receipts.java".into(), role: OriginalTypeUnitRole::Primary,
-            source: SOURCE.into(), program: parsed.program, fields: vec![],
+            source: SOURCE.into(), captures_value_origins: parsed.original_syntax.captures_value_origins(), program: parsed.program, fields: vec![],
             methods: originals.into_iter().map(|original| OriginalMethodTypeSelections {
                 original, result: None, parameters: vec![], locals: BTreeMap::new(),
             }).collect(), constructors: vec![], anonymous: vec![], hierarchy: vec![], hierarchy_anonymous: vec![],
@@ -4240,3 +4272,47 @@ mod owned_object_hash_tests {
 #[cfg(test)]
 #[path = "original_comparator_equals_tests.rs"]
 mod comparator_class_chain_equals_contracts;
+
+#[cfg(test)]
+mod raw_parser_policy_context_contracts {
+    use super::*;
+    #[test]
+    fn owned_type_context_preserves_complete_parser_policy_through_prepared_source_units() {
+        let root=std::env::temp_dir().join(format!("owned-raw-policy-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let sources=["class FieldOnly { int initial=1; }", "class Named { int echo(int input){return input+input;} }"];
+        let paths=[root.join("FieldOnly.java"),root.join("Named.java")];
+        for(path,source)in paths.iter().zip(sources){std::fs::write(path,source).unwrap();}
+        let environment=Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{
+            jdk_home:std::env::var_os("JAVA_HOME").map(PathBuf::from).unwrap_or_else(||PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64")),
+            source_files:paths.to_vec(),encoding:OriginalEncoding::Utf8,workspace:root.join("analysis"),
+        }).unwrap());
+        assert_eq!(crate::parser::parse_java_source(sources[0]).program,crate::parser::parse_java_source_for_jvm(sources[0]).program,
+            "literal-only field unit must exercise indistinguishable Program images with distinct index policies");
+        for policy in [false,true] {
+            let parsed=sources.iter().map(|source|if policy{crate::parser::parse_java_source_for_jvm(source)}else{crate::parser::parse_java_source(source)}).collect::<Vec<_>>();
+            let roles=paths.iter().map(|path|(Some(path.as_path()),OriginalTypeUnitRole::Primary)).collect::<Vec<_>>();
+            let context=environment.type_selection_context(&paths.iter().zip(&parsed).map(|(path,unit)|(path.clone(),OriginalTypeUnitRole::Primary,unit)).collect::<Vec<_>>()).unwrap();
+            let mut programs=parsed.iter().map(|p|p.program.clone()).collect::<Vec<_>>();
+            let receipt={let mut units=programs.iter_mut().zip(sources).map(|(program,source)|(program,source)).collect::<Vec<_>>();
+                crate::original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(&mut units,Some(crate::original_string_type_binding::OriginalTypeContextBinding{context:&context,units:&roles})).unwrap()};
+            for(program,source)in programs.iter_mut().zip(sources){crate::prepare_program_after_parse(program,source);}
+            {let mut units=programs.iter_mut().collect::<Vec<_>>();crate::qualify_duplicate_program_type_names(&mut units);
+                let binders=crate::scoped_type_parameters::BinderCatalog::collect_many(&mut units);for unit in &mut units{assert!(binders.normalize(unit).is_empty());}}
+            let mut namespace=crate::java_ir::Program::default();for program in &programs{crate::merge_program_context(&mut namespace,program.clone());}
+            let prepared=receipt.seal_prepared(&namespace,&programs.iter().collect::<Vec<_>>(),crate::original_string_type_binding::PreparedNamespaceMerge::Empty).unwrap();
+            assert_eq!(prepared.raw_value_origin_policies(),&sources.map(|source|(source.to_owned(),policy)));
+            assert!(crate::resolve::source_symbols_from_prepared_original_types(&namespace,prepared).is_ok());
+        }
+        let mut hybrid=crate::parser::parse_java_source_for_jvm(sources[1]);
+        let crate::java_ir::Member::Method(method)=&mut hybrid.program.types[0].members[0] else{panic!("method")};
+        let crate::java_ir::Stmt::Return(Some(crate::java_ir::Expr::Binary{right,..}))=&mut method.body.as_mut().unwrap().statements[0] else{panic!("binary return")};
+        let crate::java_ir::Expr::Var(_,origin)=right.as_mut() else{panic!("variable")};*origin=Default::default();
+        assert_ne!(hybrid.program,crate::parser::parse_java_source(sources[1]).program);
+        assert_ne!(hybrid.program,crate::parser::parse_java_source_for_jvm(sources[1]).program);
+        let field=crate::parser::parse_java_source_for_jvm(sources[0]);
+        assert!(environment.type_selection_context(&[(paths[0].clone(),OriginalTypeUnitRole::Primary,&field),(paths[1].clone(),OriginalTypeUnitRole::Primary,&hybrid)]).is_err());
+        environment.validate_unchanged().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

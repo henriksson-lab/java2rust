@@ -534,7 +534,7 @@ fn has_known_uncanonical_creation(program:&Program,target:&str,all:&[&TypeDecl],
             Stmt::VarDecl{ty,initializer:Some(value),..} if outer_target(ty)&&contains_creation(value)&&!certified(value,ty)=>blocked=true,
             Stmt::Return(Some(value)) if returned.is_some_and(&outer_target)&&direct_creation(value) && !returned.is_some_and(|ty|certified(value,ty))=>blocked=true,
             Stmt::Assign{target,value} if direct_creation(value)=> {
-                let name=match target {Expr::Var(name)|Expr::FieldAccess(_,name)=>Some(name),_=>None};
+                let name=match target {Expr::Var(name, _)|Expr::FieldAccess(_,name, _)=>Some(name),_=>None};
                 if name.is_some_and(|name|names.get(name.strip_prefix("this.").unwrap_or(name))
                     .is_some_and(|types|types.iter().any(&outer_target)
                         && !types.iter().all(|ty|certified(value,ty)))) {blocked=true;}
@@ -546,7 +546,7 @@ fn has_known_uncanonical_creation(program:&Program,target:&str,all:&[&TypeDecl],
             if let Expr::Binary{op:crate::java_ir::BinaryOp::Assign,left,right}=expr
                 && direct_creation(right)
             {
-                let name=match left.as_ref(){Expr::Var(name)|Expr::FieldAccess(_,name)=>Some(name),_=>None};
+                let name=match left.as_ref(){Expr::Var(name, _)|Expr::FieldAccess(_,name, _)=>Some(name),_=>None};
                 if name.is_some_and(|name|names.get(name.strip_prefix("this.").unwrap_or(name))
                     .is_some_and(|types|types.iter().any(&outer_target)
                         && !types.iter().all(|ty|certified(right,ty)))) {blocked=true;}

@@ -4104,11 +4104,11 @@ fn block_assigns_source_enum_field(block: &Block, field_name: &str) -> bool {
 fn stmt_assigns_source_enum_field(stmt: &Stmt, field_name: &str) -> bool {
     match stmt {
         Stmt::Assign { target, .. } => match target {
-            Expr::Var(name) => {
+            Expr::Var(name, _) => {
                 crate::parser::to_snake_case(name.strip_prefix("this.").unwrap_or(name))
                     == field_name
             }
-            Expr::FieldAccess(receiver, name) if matches!(receiver.as_ref(), Expr::This) => {
+            Expr::FieldAccess(receiver, name, _) if matches!(receiver.as_ref(), Expr::This) => {
                 crate::parser::to_snake_case(name) == field_name
             }
             _ => false,
@@ -4226,8 +4226,8 @@ fn java_enum_evaluate_constructor_block(
         match stmt {
             Stmt::Assign { target, value } => {
                 let field_name = match target {
-                    Expr::Var(name) => name.strip_prefix("this.").map(str::to_string),
-                    Expr::FieldAccess(receiver, name)
+                    Expr::Var(name, _) => name.strip_prefix("this.").map(str::to_string),
+                    Expr::FieldAccess(receiver, name, _)
                         if matches!(receiver.as_ref(), Expr::This) =>
                     {
                         Some(name.clone())
@@ -4279,11 +4279,11 @@ fn java_enum_constant_expr_value(
         Expr::Literal(Literal::Double(value)) => Some(JavaEnumConstantValue::Double(*value)),
         Expr::Literal(Literal::String(value)) => Some(JavaEnumConstantValue::String(value.clone())),
         Expr::Literal(Literal::Char(value)) => Some(JavaEnumConstantValue::Char(*value)),
-        Expr::Var(name) => params
+        Expr::Var(name, _) => params
             .get(name)
             .or_else(|| fields.get(&crate::parser::to_snake_case(name)))
             .cloned(),
-        Expr::FieldAccess(receiver, field) if field == "length" => {
+        Expr::FieldAccess(receiver, field, _) if field == "length" => {
             let JavaEnumConstantValue::Array(values) =
                 java_enum_constant_expr_value(receiver, params, fields)?
             else {
@@ -4291,7 +4291,7 @@ fn java_enum_constant_expr_value(
             };
             Some(JavaEnumConstantValue::Int(values.len() as i32))
         }
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             fields.get(&crate::parser::to_snake_case(field)).cloned()
         }
         Expr::ArrayAccess(array, index) => {
@@ -4459,10 +4459,10 @@ fn java_enum_constructor_field_initializers(
                 return None;
             };
             let field_name = match target {
-                Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+                Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
                     crate::parser::to_snake_case(field)
                 }
-                Expr::Var(name) => crate::parser::to_snake_case(name.strip_prefix("this.")?),
+                Expr::Var(name, _) => crate::parser::to_snake_case(name.strip_prefix("this.")?),
                 _ => return None,
             };
             java_enum_payload_initializer(value, &param_indices)
@@ -4475,7 +4475,7 @@ fn java_enum_payload_initializer(
     value: &Expr,
     param_indices: &HashMap<String, (usize, bool)>,
 ) -> Option<JavaEnumPayloadInitializer> {
-    if let Expr::Var(param_name) = value {
+    if let Expr::Var(param_name, _) = value {
         return param_indices
             .get(param_name)
             .copied()
@@ -4496,10 +4496,10 @@ fn java_enum_payload_initializer(
     else {
         return None;
     };
-    let Expr::Var(owner) = receiver.as_ref() else {
+    let Expr::Var(owner, _) = receiver.as_ref() else {
         return None;
     };
-    let [Expr::Var(param_name)] = args.as_slice() else {
+    let [Expr::Var(param_name, _)] = args.as_slice() else {
         return None;
     };
     (crate::stdlib::canonical_external_receiver_type_key(owner) == "Pattern"
@@ -4671,10 +4671,10 @@ fn java_enum_payload_arg_value(arg: &Expr, field_ty: &JavaType, facts: &FactSet,
                 &crate::call_lowering::apply_class_literal_token_with_rust_type(class_ty, token_ty),
             ))
         }
-        (JavaType::Named { .. }, Expr::FieldAccess(receiver, field))
-            if matches!(receiver.as_ref(), Expr::Var(_)) =>
+        (JavaType::Named { .. }, Expr::FieldAccess(receiver, field, _))
+            if matches!(receiver.as_ref(), Expr::Var(_, _)) =>
         {
-            let Expr::Var(owner) = receiver.as_ref() else {
+            let Expr::Var(owner, _) = receiver.as_ref() else {
                 unreachable!("guarded source static owner")
             };
             Some(format!(

@@ -153,8 +153,8 @@ fn negated_stream_equals_uses_original_dispatch_before_operator_shortcuts() {
     let ctx=context();let mut env=ShapeEnv::new();
     env.insert_local_shape("base",optional("InputStream"));
     env.insert_local_shape("first",optional("FileInputStream"));
-    let value=lower_java_equality_call_expr_for_op(BinaryOp::Ne,Some(&Expr::Var("base".into())),"equals",
-        &[Expr::Var("first".into())],None,&env,ctx,&ExprRefinements::default()).unwrap();
+    let value=lower_java_equality_call_expr_for_op(BinaryOp::Ne,Some(&Expr::Var("base".into(), Default::default())),"equals",
+        &[Expr::Var("first".into(), Default::default())],None,&env,ctx,&ExprRefinements::default()).unwrap();
     let text=emit::emit_expr(&value);
     assert!(text.contains("java_erased_any_equals_result"),"{text}");
     assert!(!text.contains("base != first") && !text.contains("base == first"),"{text}");

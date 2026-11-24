@@ -48,7 +48,7 @@ impl<'a> OriginalInitializerTypeSelection<'a> {
                 let graph=qualifier.selected.as_ref().ok_or("initializer TYPE qualifier has no selected graph")?;
                 qualifier_owner(graph,&names).ok_or("initializer TYPE qualifier needs a complete owner/binder/generic projection")?;
             }
-            if qualifier.type_qualifier&&matches!(qualifier.original,Expr::Var(_)) {
+            if qualifier.type_qualifier&&matches!(qualifier.original,Expr::Var(_, _)) {
                 let graph=qualifier.selected.as_ref().ok_or("initializer TYPE qualifier has no selected graph")?;
                 let owner=qualifier_owner(graph,&names).ok_or("initializer TYPE qualifier owner is unproved")?;
                 aliases.push(InitializerQualifierAlias{path:qualifier.path.clone(),token:next_alias().ok_or("initializer qualifier identity space exhausted")?,owner});
@@ -67,8 +67,8 @@ impl<'a> OriginalInitializerTypeSelection<'a> {
                 SiteMut::Expression(expr)=>{
                     if let Some(alias)=aliases.iter().find(|alias|alias.path==path) {
                         let original=self.selection.qualifiers.iter().find(|q|q.path==path&&q.type_qualifier).expect("alias minted only from this exact original role");
-                        let receiver=match expr {Expr::Call{receiver:Some(value),..}|Expr::FieldAccess(value,_)=>Some(value.as_mut()),Expr::MethodReference{receiver:Some(value),..}=>Some(value.as_mut()),_=>None};
-                        if let Some(receiver)=receiver {if receiver==&original.original&&alias_used.insert(path.clone()){*receiver=Expr::Var(alias.token.clone());}else{failed.set(true);}}else{failed.set(true);}
+                        let receiver=match expr {Expr::Call{receiver:Some(value),..}|Expr::FieldAccess(value,_, _)=>Some(value.as_mut()),Expr::MethodReference{receiver:Some(value),..}=>Some(value.as_mut()),_=>None};
+                        if let Some(receiver)=receiver {if receiver==&original.original&&alias_used.insert(path.clone()){*receiver=Expr::Var(alias.token.clone(), receiver.value_origin().cloned().unwrap_or_default());}else{failed.set(true);}}else{failed.set(true);}
                     }
                     match expr{
                     Expr::Cast{ty,..}=>apply(TypePosition::Cast,ty),

@@ -44,6 +44,15 @@ fn authenticated_boolean_calls_compose_lazily_without_native_result_inference() 
  static boolean mixed(char[] chars,char c,Object owner){return chars[0]==c && owner!=null;}
  static boolean mixedCall(char[] chars,char c,Object owner){return mixed(chars,c,owner);}
  static String expanded(String text,char c,Object owner){return String.format("%s%s%s",text,c,owner);}
+ static final int CONSTANT=7;
+ final int instanceConstant=9;
+ int value;
+ static int staticConstantValue(BoolComposition rhs){return rhs.CONSTANT;}
+ static int staticConstantType(){return BoolComposition.CONSTANT;}
+ static int instanceConstantValue(BoolComposition rhs){return rhs.instanceConstant;}
+ int externalRead(BoolComposition rhs){return rhs.value;}
+ void externalWrite(BoolComposition rhs,int input){rhs.value=input;}
+ void externalCompound(BoolComposition rhs,int input){rhs.value+=input;}
  static Boolean boxed(){return null;}
  static boolean unprovedUnbox(){return !boxed();}
 }"#,
@@ -93,12 +102,18 @@ fn authenticated_boolean_calls_compose_lazily_without_native_result_inference() 
                             | "arrayCall"
                             | "mixedCall"
                             | "expanded"
+                            | "staticConstantValue"
+                            | "staticConstantType"
+                            | "instanceConstantValue"
+                            | "externalRead"
+                            | "externalWrite"
+                            | "externalCompound"
                     )
                 })
         })
         .map(|site| site.id())
         .collect::<Vec<_>>();
-    assert_eq!(ids.len(), 8);
+    assert_eq!(ids.len(), 14);
     let request = jvm_component::Request {
         source_files: vec![path],
         jdk_home: jdk,
@@ -126,6 +141,25 @@ fn authenticated_boolean_calls_compose_lazily_without_native_result_inference() 
         component.rust
     );
     assert!(component.rust.contains("invoke_static") && component.rust.contains("invoke_virtual"));
+    // These come from exact selected external fields rather than the legacy
+    // own-this shortcut. The instance constant must keep its null check even
+    // though its value is inlined; static qualifiers do not invent a getter.
+    assert!(
+        component.rust.contains("__jvm_field_receiver"),
+        "{}",
+        component.rust
+    );
+    assert!(
+        component.rust.contains("check_receiver"),
+        "{}",
+        component.rust
+    );
+    assert!(
+        component.rust.contains("get_int") && component.rust.contains("set_int"),
+        "{}",
+        component.rust
+    );
+
     for name in ["unprovedUnbox", "unprovedArray"] {
         let rejected = plan
             .callbacks()

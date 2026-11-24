@@ -682,7 +682,7 @@ impl<'p, 'c> SelectorSession<'p, 'c> {
             .original_units()
             .iter()
             .map(|unit| {
-                let parsed = crate::parser::parse_java_source(unit.source());
+                let parsed = crate::parser::parse_java_source_for_jvm(unit.source());
                 let syntax = if parsed.diagnostics.has_errors() {
                     Err(fail("original callback unit does not parse"))
                 } else {

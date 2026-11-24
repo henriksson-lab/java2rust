@@ -858,7 +858,7 @@ mod tests {
     use crate::java_ir::{Block, CatchClause, Expr, JavaType, Stmt};
 
     fn var(name: &str) -> Expr {
-        Expr::Var(name.to_string())
+        Expr::Var(name.to_string(), Default::default())
     }
 
     fn decl(name: &str, init: Expr) -> Stmt {
@@ -1403,7 +1403,7 @@ mod tests {
             statements: vec![
                 decl("first", var("source")),
                 Stmt::Assign {
-                    target: Expr::FieldAccess(Box::new(var("first")), "value".to_string()),
+                    target: Expr::FieldAccess(Box::new(var("first")), "value".to_string(), Default::default()),
                     value: int(7),
                 },
             ],

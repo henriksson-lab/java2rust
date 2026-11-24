@@ -47,7 +47,7 @@ fn local_compared_to_null<'a>(
     if !matches!(maybe_null, Expr::Literal(Literal::Null)) {
         return None;
     }
-    let Expr::Var(name) = maybe_local else {
+    let Expr::Var(name, _) = maybe_local else {
         return None;
     };
     Some((name.as_str(), op))
@@ -60,7 +60,7 @@ mod tests {
     fn var_null_test(name: &str, op: BinaryOp) -> Expr {
         Expr::Binary {
             op,
-            left: Box::new(Expr::Var(name.to_string())),
+            left: Box::new(Expr::Var(name.to_string(), Default::default())),
             right: Box::new(Expr::Literal(Literal::Null)),
         }
     }
@@ -84,7 +84,7 @@ mod tests {
             }
         );
         assert_eq!(
-            plan_ternary_null_refinement(&Expr::Var("ready".to_string())),
+            plan_ternary_null_refinement(&Expr::Var("ready".to_string(), Default::default())),
             TernaryNullRefinementPlan::None
         );
     }

@@ -17,7 +17,7 @@ fn nullable_character_payload_loan_clones_contained_owner_and_preserves_null() {
     env.insert_local_shape("value",actual.clone());
     assert_eq!(emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
         &actual,ctx.facts,ctx.representations)),"Option<&JavaBoxedCharacter>");
-    let (value,shape)=native_file::materialize_receiver(&Expr::Var("value".into()),&actual,&env,ctx,&ExprRefinements::default()).unwrap();
+    let (value,shape)=native_file::materialize_receiver(&Expr::Var("value".into(), Default::default()),&actual,&env,ctx,&ExprRefinements::default()).unwrap();
     assert_eq!(emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
         &shape,ctx.facts,ctx.representations)),"Option<JavaBoxedCharacter>");
     let text=emit::emit_expr(&value);
@@ -30,7 +30,7 @@ fn refined_local_snapshot_publishes_nonnullable_owned_header() {
     let ctx=context();let actual=loan();let mut env=ShapeEnv::new();
     env.insert_local_shape("value",actual.clone());
     let mut refinements=ExprRefinements::default();refinements.non_null_locals.insert("value".into());
-    let (value,shape)=native_file::materialize_receiver(&Expr::Var("value".into()),&actual,&env,ctx,&refinements).unwrap();
+    let (value,shape)=native_file::materialize_receiver(&Expr::Var("value".into(), Default::default()),&actual,&env,ctx,&refinements).unwrap();
     assert!(shape.optional_element_type().is_none());
     assert_eq!(emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
         &shape,ctx.facts,ctx.representations)),"JavaBoxedCharacter");
@@ -41,12 +41,12 @@ fn builtin_file_existing_header_copy_is_preserved_and_payload_view_is_rejected()
     let ctx=context();let mut env=ShapeEnv::new();
     let actual=RustSlotShape::for_storage(crate::types::nullable_java_type(crate::parser::parse_type("java.io.File")));
     env.insert_local_shape("file",actual.clone());
-    let (value,shape)=native_file::materialize_receiver(&Expr::Var("file".into()),&actual,&env,ctx,&ExprRefinements::default()).unwrap();
+    let (value,shape)=native_file::materialize_receiver(&Expr::Var("file".into(), Default::default()),&actual,&env,ctx,&ExprRefinements::default()).unwrap();
     assert!(shape.optional_element_type().is_some());
     assert!(emit::emit_expr(&value).contains("<Option<File> as std::clone::Clone>::clone"));
     let mut invalid=loan();invalid.ownership=OwnershipShape::MutableBorrow;invalid.view=ViewShape::Slice;
     env.insert_local_shape("invalid",invalid.clone());
-    assert!(native_file::materialize_receiver(&Expr::Var("invalid".into()),&invalid,&env,ctx,&ExprRefinements::default()).is_none());
+    assert!(native_file::materialize_receiver(&Expr::Var("invalid".into(), Default::default()),&invalid,&env,ctx,&ExprRefinements::default()).is_none());
 }
 #[test]
 fn original_character_call_audit_nullable_formal_uses_real_owner_copy() {

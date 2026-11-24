@@ -57,7 +57,7 @@ mod tests {
     #[test]
     fn plans_array_creation_and_initializer_children_without_rendering() {
         let creation_dimensions =
-            vec![Expr::Var("rows".to_string()), Expr::Var("cols".to_string())];
+            vec![Expr::Var("rows".to_string(), Default::default()), Expr::Var("cols".to_string(), Default::default())];
         let creation_expr = Expr::ArrayCreation {
             element_type: JavaType::Primitive(PrimitiveType::Int),
             dimensions: creation_dimensions,
@@ -73,7 +73,7 @@ mod tests {
         assert_eq!(element_type, &JavaType::Primitive(PrimitiveType::Int));
         assert_eq!(dimensions.len(), 2);
 
-        let sized_primitive_dimensions = vec![Expr::Var("len".to_string())];
+        let sized_primitive_dimensions = vec![Expr::Var("len".to_string(), Default::default())];
         let sized_primitive_expr = Expr::ArrayCreation {
             element_type: JavaType::Primitive(PrimitiveType::Byte),
             dimensions: sized_primitive_dimensions,
@@ -123,6 +123,6 @@ mod tests {
             elements,
             "array plan exposes child expressions without rendering them"
         );
-        assert_eq!(plan_array_expr(&Expr::Var("value".to_string())), None);
+        assert_eq!(plan_array_expr(&Expr::Var("value".to_string(), Default::default())), None);
     }
 }

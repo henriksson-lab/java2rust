@@ -40,7 +40,7 @@ fn statement(stmt:&mut Stmt,visit:&mut impl FnMut(&mut InstanceInitializerDecl))
 }
 fn expression(expr:&mut Expr,visit:&mut impl FnMut(&mut InstanceInitializerDecl)) {
     match expr {
-        Expr::FieldAccess(expr,_)|Expr::Unary{expr,..}|Expr::Cast{expr,..}|Expr::InstanceOf{expr,..}=>expression(expr,visit),
+        Expr::FieldAccess(expr,_, _)|Expr::Unary{expr,..}|Expr::Cast{expr,..}|Expr::InstanceOf{expr,..}=>expression(expr,visit),
         Expr::ArrayAccess(a,b)|Expr::Binary{left:a,right:b,..}=>{expression(a,visit);expression(b,visit);},
         Expr::ArrayCreation{dimensions,initializer,..}=>{for expr in dimensions{expression(expr,visit);}if let Some(values)=initializer{for expr in values{expression(expr,visit);}}},
         Expr::ArrayInitializer(values)=>for expr in values{expression(expr,visit);},
@@ -50,7 +50,7 @@ fn expression(expr:&mut Expr,visit:&mut impl FnMut(&mut InstanceInitializerDecl)
         Expr::New{qualifier,args,body,..}=>{if let Some(expr)=qualifier{expression(expr,visit);}for expr in args{expression(expr,visit);}if let Some(items)=body{for item in items{member(item,visit);}}},
         Expr::Lambda{body,..}=>match body{LambdaBody::Expr(expr)=>expression(expr,visit),LambdaBody::Block(body)=>block(body,visit)},
         Expr::MethodReference{receiver,..}=>if let Some(expr)=receiver{expression(expr,visit);},
-        Expr::Literal(_)|Expr::Var(_)|Expr::This|Expr::Super|Expr::ClassLiteral(_)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
+        Expr::Literal(_)|Expr::Var(_, _)|Expr::This|Expr::Super|Expr::ClassLiteral(_)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
     }
 }
 
@@ -86,7 +86,7 @@ fn immutable_statement(stmt:&Stmt,visit:&mut impl FnMut(&InstanceInitializerDecl
 }
 fn immutable_expression(expr:&Expr,visit:&mut impl FnMut(&InstanceInitializerDecl)) {
     match expr {
-        Expr::FieldAccess(expr,_)|Expr::Unary{expr,..}|Expr::Cast{expr,..}|Expr::InstanceOf{expr,..}=>immutable_expression(expr,visit),
+        Expr::FieldAccess(expr,_, _)|Expr::Unary{expr,..}|Expr::Cast{expr,..}|Expr::InstanceOf{expr,..}=>immutable_expression(expr,visit),
         Expr::ArrayAccess(a,b)|Expr::Binary{left:a,right:b,..}=>{immutable_expression(a,visit);immutable_expression(b,visit);},
         Expr::ArrayCreation{dimensions,initializer,..}=>{for expr in dimensions{immutable_expression(expr,visit);}if let Some(values)=initializer{for expr in values{immutable_expression(expr,visit);}}},
         Expr::ArrayInitializer(values)=>for expr in values{immutable_expression(expr,visit);},
@@ -96,7 +96,7 @@ fn immutable_expression(expr:&Expr,visit:&mut impl FnMut(&InstanceInitializerDec
         Expr::New{qualifier,args,body,..}=>{if let Some(expr)=qualifier{immutable_expression(expr,visit);}for expr in args{immutable_expression(expr,visit);}if let Some(items)=body{for item in items{immutable_member(item,visit);}}},
         Expr::Lambda{body,..}=>match body{LambdaBody::Expr(expr)=>immutable_expression(expr,visit),LambdaBody::Block(body)=>immutable_block(body,visit)},
         Expr::MethodReference{receiver,..}=>if let Some(expr)=receiver{immutable_expression(expr,visit);},
-        Expr::Literal(_)|Expr::Var(_)|Expr::This|Expr::Super|Expr::ClassLiteral(_)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
+        Expr::Literal(_)|Expr::Var(_, _)|Expr::This|Expr::Super|Expr::ClassLiteral(_)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
     }
 }
 

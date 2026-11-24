@@ -68,7 +68,7 @@ fn scalar_observer(expr: &Expr, param: &str, object: &TypeDecl) -> bool {
             crate::java_ir::Literal::Bool(_) | crate::java_ir::Literal::Int(_) |
             crate::java_ir::Literal::Long(_) | crate::java_ir::Literal::Float(_) |
             crate::java_ir::Literal::Double(_) | crate::java_ir::Literal::Char(_)),
-        Expr::FieldAccess(base, name) if matches!(base.as_ref(), Expr::Var(n) if n == param) => {
+        Expr::FieldAccess(base, name, _) if matches!(base.as_ref(), Expr::Var(n, _) if n == param) => {
             object.members.iter().any(|member| matches!(member, Member::Field(field)
                 if field.name == *name && matches!(field.ty, JavaType::Primitive(_)) && !field.modifiers.contains(&Modifier::Static)))
         }
@@ -156,7 +156,7 @@ fn candidate(
     let mut field_copy_sites = 0;
     if placement.interior_mutable() {
         crate::semantic_analysis::walk_expr(expr, &mut |expr| {
-            if matches!(expr, Expr::FieldAccess(base, _) if matches!(base.as_ref(), Expr::Var(n) if n == param.name()))
+            if matches!(expr, Expr::FieldAccess(base, _, _) if matches!(base.as_ref(), Expr::Var(n, _) if n == param.name()))
             {
                 field_copy_sites += 1;
             }
@@ -257,7 +257,7 @@ fn observe_body(
                 };
                 let candidate = &mut candidates[index];
                 candidate.observed_calls += 1;
-                let [Expr::Var(name)] = args.as_slice() else {
+                let [Expr::Var(name, _)] = args.as_slice() else {
                     candidate.rejected = Some("non_variable_actual");
                     return;
                 };

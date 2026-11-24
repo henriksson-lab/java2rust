@@ -34,7 +34,7 @@ fn expression_type<'a>(expr:&'a Expr,role:&str,index:usize)->Option<(&'a JavaTyp
     }
 }
 fn qualifier(expr:&Expr,reference:bool)->Option<&Expr>{match expr {
-    Expr::FieldAccess(value,_) if !reference=>Some(value),
+    Expr::FieldAccess(value,_, _) if !reference=>Some(value),
     Expr::Call{receiver:Some(value),..} if !reference=>Some(value),
     Expr::MethodReference{receiver:Some(value),..} if reference=>Some(value),
     _=>None,

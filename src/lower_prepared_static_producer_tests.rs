@@ -47,7 +47,7 @@ fn nullable_static_producer_getter_keeps_exact_current_header_authority() {
     assert_eq!(actual_recipe.declaration.original_owner(), target_recipe.declaration.original_owner());
     assert_eq!(actual_recipe.header.owned_rust_type, target_recipe.header.owned_rust_type);
     let env = shape_env_for_method(owner, method, signature, ctx.signatures);
-    let Stmt::Return(Some(Expr::FieldAccess(receiver, name))) = &method.body.as_ref().unwrap().statements[0]
+    let Stmt::Return(Some(Expr::FieldAccess(receiver, name, origin))) = &method.body.as_ref().unwrap().statements[0]
         else { panic!("exact cross-owner static field read"); };
     let lowered = lower_static_storage_field_access_for_slot(receiver, name, &env,
         &Slot::Return(target.clone()), ctx).expect("selected SOURCE static accessor");
@@ -57,7 +57,7 @@ fn nullable_static_producer_getter_keeps_exact_current_header_authority() {
         "copy only the retained optional owning header: {rust}");
     assert!(!rust.contains("compile_error!") && !rust.contains("Box::new")
         && !rust.contains("try_downcast") && !rust.contains(".apply("), "{rust}");
-    let expr = Expr::FieldAccess(receiver.clone(), name.clone());
+    let expr = Expr::FieldAccess(receiver.clone(), name.clone(), origin.clone());
     for value in [
         lower_argument_for_explicit_slot(&expr, &env, Slot::Argument(target.clone()), ctx),
         lower_map_insert_args(std::slice::from_ref(&expr), &env,

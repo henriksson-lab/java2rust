@@ -247,7 +247,12 @@ public final class OwnedBindingAnalysis {
         @Override public Void visitNewArray(NewArrayTree node,Void value) {
             emitInitializerType("ARRAY_ELEMENT",node.getType());return super.visitNewArray(node,value);
         }
+        @Override public Void visitIdentifier(IdentifierTree node,Void value) {
+            if(!node.getName().contentEquals("this")&&!node.getName().contentEquals("super"))emitExecutableField(node);
+            return super.visitIdentifier(node,value);
+        }
         @Override public Void visitMemberSelect(MemberSelectTree node,Void value) {
+            if(!node.getIdentifier().contentEquals("class")&&!node.getIdentifier().contentEquals("this")&&!node.getIdentifier().contentEquals("super"))emitExecutableField(node);
             if(node.getIdentifier().contentEquals("class"))emitExecutableClassLiteral(node);
             emitInitializerType(node.getIdentifier().contentEquals("class")?"CLASS_LITERAL":"QUALIFIER",node.getExpression());
             return super.visitMemberSelect(node,value);
@@ -398,6 +403,73 @@ public final class OwnedBindingAnalysis {
             long sa=positions.getStartPosition(unit,node),sb=positions.getEndPosition(unit,node);
             if(ca<0||cb<=ca||cb>source.length()||oa<0||ob<=oa||ob>source.length()||sa<ca||sb<=sa||sb>cb)return null;
             return new ExecutableContext(contextKind,contextName,callerOwner,ca,cb,oa,ob);
+        }
+        String constantPayload(Object value) {
+            if(value instanceof String) {
+                StringBuilder out=new StringBuilder();String text=(String)value;
+                for(int i=0;i<text.length();i++)out.append(String.format(java.util.Locale.ROOT,"%04x",(int)text.charAt(i)));
+                return out.toString();
+            }
+            if(value instanceof Character)return Integer.toString((int)((Character)value).charValue());
+            if(value instanceof Float)return Integer.toUnsignedString(Float.floatToRawIntBits((Float)value),16);
+            if(value instanceof Double)return Long.toUnsignedString(Double.doubleToRawLongBits((Double)value),16);
+            return value==null?"":String.valueOf(value);
+        }
+        void emitExecutableField(Tree node) {
+            if(!(node instanceof IdentifierTree)&&!(node instanceof MemberSelectTree))return;
+            // Array.length is a JVM array operation, not an ordinary member
+            // of javac's synthetic array class. Keep its existing array path.
+            if(node instanceof MemberSelectTree&&((MemberSelectTree)node).getIdentifier().contentEquals("length")) {
+                TreePath receiverPath=new TreePath(getCurrentPath(),((MemberSelectTree)node).getExpression());
+                TypeMirror receiverType=trees.getTypeMirror(receiverPath);
+                if(receiverType!=null&&receiverType.getKind()==TypeKind.ARRAY)return;
+            }
+            Element element=trees.getElement(getCurrentPath());
+            if(!(element instanceof VariableElement)||!(element.getEnclosingElement() instanceof TypeElement)
+                ||!(element.getKind()==ElementKind.FIELD||element.getKind()==ElementKind.ENUM_CONSTANT))return;
+            ExecutableContext c=executableContext(node);if(c==null)return;
+            VariableElement variable=(VariableElement)element;TypeElement targetOwner=(TypeElement)variable.getEnclosingElement();
+            long a=positions.getStartPosition(unit,node),b=positions.getEndPosition(unit,node);
+            if(a<c.start||b<=a||b>c.end)return;
+            String origin="CLASS",uri="",da="",db="",ds="",oa="",ob="",os="";
+            TreePath ownerPath=trees.getPath(targetOwner),declarationPath=trees.getPath(variable);
+            if(ownerPath!=null)try {
+                CompilationUnitTree targetUnit=ownerPath.getCompilationUnit();String text=targetUnit.getSourceFile().getCharContent(true).toString();
+                long x=positions.getStartPosition(targetUnit,ownerPath.getLeaf()),z=positions.getEndPosition(targetUnit,ownerPath.getLeaf());
+                if(x<0||z<=x||z>text.length())return;
+                origin="SOURCE_UNPOSITIONED";uri=targetUnit.getSourceFile().toUri().toString();oa=Long.toString(x);ob=Long.toString(z);os=text.substring((int)x,(int)z);
+                if(declarationPath!=null&&declarationPath.getCompilationUnit()==targetUnit) {
+                    x=positions.getStartPosition(targetUnit,declarationPath.getLeaf());z=positions.getEndPosition(targetUnit,declarationPath.getLeaf());
+                    if(x>=0&&z>x&&z<=text.length()){origin="SOURCE_DECLARED";da=Long.toString(x);db=Long.toString(z);ds=text.substring((int)x,(int)z);}
+                }
+            }catch(IOException error){throw new java.io.UncheckedIOException(error);}
+            Tree receiver=node instanceof MemberSelectTree?((MemberSelectTree)node).getExpression():null;
+            String role="IMPLICIT",ra="",rb="",rs="",receiverType="<none>";
+            if(receiver!=null) {
+                TreePath receiverPath=new TreePath(getCurrentPath(),receiver);Element selected=trees.getElement(receiverPath);
+                boolean isSuper=receiver instanceof IdentifierTree&&((IdentifierTree)receiver).getName().contentEquals("super")
+                    ||receiver instanceof MemberSelectTree&&((MemberSelectTree)receiver).getIdentifier().contentEquals("super");
+                role=isSuper?"SUPER":selected instanceof TypeElement?"TYPE":selected instanceof PackageElement?"PACKAGE":"VALUE";
+                long x=positions.getStartPosition(unit,receiver),z=positions.getEndPosition(unit,receiver);
+                if(x<a||z<=x||z>b)return;ra=Long.toString(x);rb=Long.toString(z);rs=source.substring((int)x,(int)z);
+                receiverType=describeTypeSelection(trees.getTypeMirror(receiverPath));
+            }
+            Object constant=variable.getConstantValue();String constantKind=constant==null?"NONE":constant instanceof String?"STRING":jvmTypeDescriptor(variable.asType());
+            TypeMirror useType=trees.getTypeMirror(getCurrentPath());
+            // A declared-storage view is weaker than the attributed expression
+            // type. It grants no consumer cast, call adaptation or assignment.
+            boolean storageAssignable=types.isAssignable(useType,variable.asType());
+            boolean storageSameErasure=types.isSameType(types.erasure(useType),types.erasure(variable.asType()));
+            record("EXECUTABLE_FIELD_V1",unit.getSourceFile().toUri().toString(),c.kind,Long.toString(c.start),Long.toString(c.end),source.substring((int)c.start,(int)c.end),c.name,
+                Long.toString(c.ownerStart),Long.toString(c.ownerEnd),source.substring((int)c.ownerStart,(int)c.ownerEnd),elements.getBinaryName(c.owner).toString(),
+                receiver==null?"NAME":"FIELD",Long.toString(a),Long.toString(b),source.substring((int)a,(int)b),variable.getSimpleName().toString(),
+                elements.getBinaryName(targetOwner).toString(),targetOwner.getQualifiedName().toString(),elements.getModuleOf(targetOwner).getQualifiedName().toString(),origin,
+                jvmTypeDescriptor(variable.asType()),describeTypeSelection(variable.asType()),describeTypeSelection(useType),jvmTypeDescriptor(useType),modifiers(variable),variable.getKind().toString(),
+                uri,da,db,ds,oa,ob,os,role,ra,rb,rs,constantKind,constantPayload(constant),
+                elements.getPackageOf(c.owner).getQualifiedName().toString(),elements.getModuleOf(c.owner).getQualifiedName().toString(),nestHost(c.owner),nestHost(targetOwner),targetOwner.getNestingKind().name(),
+                "DECLARED_FIELD_ERASURE_ATTRIBUTED_USE_V1",receiverType,
+                Boolean.toString(storageAssignable),Boolean.toString(storageSameErasure),
+                storageAssignable&&storageSameErasure?"DECLARED_STORAGE_VIEW":"NO_DECLARED_STORAGE_VIEW");
         }
         void emitExecutableClassLiteral(MemberSelectTree literal) {
             ExecutableContext c=executableContext(literal);if(c==null)return;

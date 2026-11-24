@@ -96,11 +96,11 @@ impl Reads<'_> {
             .find(|field| ident(&field.name) == ident(name))
     }
     fn writes_outer(&self, expr: &Expr) -> bool {
-        matches!(expr, Expr::Var(name) if self.field(name).is_some_and(|f| !static_field(f)))
+        matches!(expr, Expr::Var(name, _) if self.field(name).is_some_and(|f| !static_field(f)))
     }
     fn expr(&mut self, expr: &Expr) -> bool {
         match expr {
-            Expr::Var(name) => {
+            Expr::Var(name, _) => {
                 if let Some(field) = self.field(name) {
                     if !static_field(field) {
                         if !private_final(field) {
@@ -118,10 +118,10 @@ impl Reads<'_> {
             | Expr::Raw(_)
             | Expr::Unsupported { .. } => false,
             Expr::Literal(_) | Expr::ClassLiteral(_) => true,
-            Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+            Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
                 self.own.contains(&ident(field))
             }
-            Expr::FieldAccess(receiver, field) => field != "this" && self.expr(receiver),
+            Expr::FieldAccess(receiver, field, _) => field != "this" && self.expr(receiver),
             Expr::Call {
                 receiver,
                 args,
@@ -237,8 +237,8 @@ impl Reads<'_> {
 fn storage_expr(expr: &Expr, storage: &HashSet<String>, methods: &HashSet<String>) -> bool {
     fn is_storage(expr: &Expr, storage: &HashSet<String>) -> bool {
         match expr {
-            Expr::Var(name) => storage.contains(&ident(name)),
-            Expr::FieldAccess(_, field) => storage.contains(&ident(field)),
+            Expr::Var(name, _) => storage.contains(&ident(name)),
+            Expr::FieldAccess(_, field, _) => storage.contains(&ident(field)),
             _ => false,
         }
     }
@@ -279,8 +279,8 @@ struct Initialization<'a> {
 impl Initialization<'_> {
     fn field(&self, target: &Expr) -> Option<&FieldDecl> {
         let name = match target {
-            Expr::Var(name) if !self.bound.contains(&ident(name)) => name,
-            Expr::FieldAccess(receiver, name) if matches!(receiver.as_ref(), Expr::This) => name,
+            Expr::Var(name, _) if !self.bound.contains(&ident(name)) => name,
+            Expr::FieldAccess(receiver, name, _) if matches!(receiver.as_ref(), Expr::This) => name,
             _ => return None,
         };
         self.fields
@@ -556,8 +556,8 @@ fn candidate(
             crate::semantic_analysis::walk_block_stmts(body, &mut |s| {
                 valid &= match s {
                     Stmt::Assign { target, value } => {
-                        let initialization_target = matches!(target, Expr::Var(name) if storage.contains(&ident(name)))
-                            || matches!(target, Expr::FieldAccess(receiver, name)
+                        let initialization_target = matches!(target, Expr::Var(name, _) if storage.contains(&ident(name)))
+                            || matches!(target, Expr::FieldAccess(receiver, name, _)
                                 if matches!(receiver.as_ref(), Expr::This) && storage.contains(&ident(name)));
                         (initialization_target || storage_expr(target, storage, methods))
                             && storage_expr(value, storage, methods)
@@ -678,7 +678,7 @@ pub(crate) fn analyze(program: &Program, captures: &mut CaptureFacts) {
                 }) || receiver.as_ref().is_some_and(|receiver| {
                     crate::stdlib::qualified_static_owner_java_name(receiver)
                         .is_some_and(|name| observer_name(&name))
-                        || matches!(receiver.as_ref(), Expr::Var(name) if observer_name(name))
+                        || matches!(receiver.as_ref(), Expr::Var(name, _) if observer_name(name))
                 })
             }
             _ => false,

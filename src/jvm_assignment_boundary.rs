@@ -5,7 +5,7 @@
 //! The planner certificate is reachable only after guarded original javac
 //! success and exact raw/canonical-prepared current-body correspondence.
 use crate::{
-    java_ir::{Expr, JavaType, Literal, Stmt},
+    java_ir::{BinaryOp, Expr, FieldDecl, JavaType, Literal, Modifier, Param, Stmt},
     jvm_operation_plan::{BodyFragment, CertifiedCurrentBody, Frontier},
     slot_shape::{BorrowTarget, DispatchShape, OwnershipShape, RustSlotShape, ViewShape},
 };
@@ -16,6 +16,13 @@ use crate::{
 struct BoundarySite<'body> {
     expression: &'body Expr,
     target: JavaType,
+    destination: Destination,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Destination {
+    Field(crate::original_java_authority::OriginalDeclarationId),
+    Binding(crate::binding_id::BindingId),
+    Return,
 }
 impl BoundarySite<'_> {
     fn matches(&self, expression: &Expr, target: &JavaType) -> bool {
@@ -46,77 +53,349 @@ fn canonical_header(shape: &RustSlotShape) -> bool {
         && shape.nested_collection_views.is_empty()
         && shape.erased_reference_storage == Default::default()
 }
-fn return_sites<'body>(
-    statements: &'body [Stmt],
-    target: &JavaType,
-    out: &mut Vec<BoundarySite<'body>>,
-) {
-    for statement in statements {
-        match statement {
-            Stmt::Return(Some(expression)) => out.push(BoundarySite {
-                expression,
+/// Every lexical declaration shadows outer bindings/fields even when its
+/// identity is absent or ambiguous. Such a declaration cannot mint a witness.
+#[derive(Default)]
+struct Scope(
+    Vec<std::collections::HashMap<String, Option<(crate::binding_id::BindingId, JavaType)>>>,
+);
+impl Scope {
+    fn enter(&mut self) {
+        self.0.push(Default::default());
+    }
+    fn declare(
+        &mut self,
+        name: &str,
+        source: &str,
+        ty: &JavaType,
+        binding: Option<&crate::binding_id::BindingId>,
+    ) {
+        for alias in [name, source]
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            let scope = self.0.last_mut().expect("lexical scope");
+            let value = binding.map(|id| (id.clone(), ty.clone()));
+            match scope.entry(alias.to_owned()) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(value);
+                }
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    entry.insert(None);
+                }
+            }
+        }
+    }
+    fn lookup(&self, name: &str) -> Option<&Option<(crate::binding_id::BindingId, JavaType)>> {
+        self.0.iter().rev().find_map(|scope| scope.get(name))
+    }
+}
+struct Inventory<'body, F> {
+    sites: Vec<BoundarySite<'body>>,
+    scope: Scope,
+    return_type: Option<&'body JavaType>,
+    field: F,
+}
+impl<'body, F: Fn(&Expr) -> Option<&'body FieldDecl>> Inventory<'body, F> {
+    fn push(&mut self, value: &'body Expr, target: &JavaType, destination: Destination) {
+        if java_reference(target) {
+            self.sites.push(BoundarySite {
+                expression: value,
                 target: target.clone(),
-            }),
-            Stmt::Block(body) | Stmt::LabeledBlock { body, .. } => {
-                return_sites(&body.statements, target, out)
+                destination,
+            });
+        }
+    }
+    fn field_rhs(&mut self, field: &'body FieldDecl, value: &'body Expr) {
+        if let Some(origin) = &field.original_type_use {
+            self.push(
+                value,
+                &field.ty,
+                Destination::Field(origin.declaration().clone()),
+            );
+        }
+        self.expression(value);
+    }
+    fn assignment(&mut self, target: &'body Expr, value: &'body Expr) {
+        let local = match target {
+            Expr::Var(name, _) => self.scope.lookup(name).cloned(),
+            _ => None,
+        };
+        match local {
+            Some(Some((id, ty))) => self.push(value, &ty, Destination::Binding(id)),
+            Some(None) => {}
+            None => {
+                if let Some(field) = (self.field)(target) {
+                    // Final fields have dedicated immediate JVM scaffold actions.
+                    if !field.modifiers.contains(&Modifier::Final) {
+                        if let Some(origin) = &field.original_type_use {
+                            self.push(
+                                value,
+                                &field.ty,
+                                Destination::Field(origin.declaration().clone()),
+                            );
+                        }
+                    }
+                }
             }
-            Stmt::If {
-                then_block,
-                else_block,
+        }
+    }
+    fn expression(&mut self, expr: &'body Expr) {
+        match expr {
+            Expr::Binary { op, left, right } => {
+                if *op == BinaryOp::Assign {
+                    self.assignment(left, right);
+                }
+                self.expression(left);
+                self.expression(right);
+            }
+            Expr::Call { receiver, args, .. } => {
+                if let Some(receiver) = receiver {
+                    self.expression(receiver);
+                }
+                for arg in args {
+                    self.expression(arg);
+                }
+            }
+            Expr::New {
+                qualifier, args, ..
+            } => {
+                if let Some(qualifier) = qualifier {
+                    self.expression(qualifier);
+                }
+                for arg in args {
+                    self.expression(arg);
+                }
+            }
+            Expr::Unary { expr, .. }
+            | Expr::Cast { expr, .. }
+            | Expr::InstanceOf { expr, .. }
+            | Expr::FieldAccess(expr, _, _) => self.expression(expr),
+            Expr::ArrayAccess(array, index) => {
+                self.expression(array);
+                self.expression(index);
+            }
+            Expr::Ternary {
+                condition,
+                then_expr,
+                else_expr,
+            } => {
+                self.expression(condition);
+                self.expression(then_expr);
+                self.expression(else_expr);
+            }
+            Expr::ArrayCreation {
+                dimensions,
+                initializer,
                 ..
             } => {
-                return_sites(&then_block.statements, target, out);
-                if let Some(body) = else_block {
-                    return_sites(&body.statements, target, out);
+                for expr in dimensions {
+                    self.expression(expr);
+                }
+                if let Some(initializer) = initializer {
+                    for expr in initializer {
+                        self.expression(expr);
+                    }
                 }
             }
-            Stmt::While { body, .. }
-            | Stmt::DoWhile { body, .. }
-            | Stmt::For { body, .. }
-            | Stmt::EnhancedFor { body, .. } => return_sites(&body.statements, target, out),
-            Stmt::Switch { cases, .. } => {
-                for case in cases {
-                    return_sites(&case.statements, target, out);
+            Expr::ArrayInitializer(values) => {
+                for value in values {
+                    self.expression(value);
                 }
             }
-            // Try is currently a BodyPlan frontier. Retain exact inventory semantics
-            // for a future checked JVM completion consumer; no standalone grant.
-            Stmt::Try {
-                body,
-                catches,
-                finally_block,
-                ..
-            } => {
-                return_sites(&body.statements, target, out);
-                for catch in catches {
-                    return_sites(&catch.body.statements, target, out);
-                }
-                if let Some(body) = finally_block {
-                    return_sites(&body.statements, target, out);
-                }
-            }
-            // In particular do not enter lambda, anonymous or local-class bodies.
+            // Never borrow a deferred lambda/anonymous/local-class execution scope.
             _ => {}
         }
     }
-}
-fn inventory(fragment: BodyFragment<'_>) -> Vec<BoundarySite<'_>> {
-    let mut sites = vec![];
-    match fragment {
-        BodyFragment::FieldRhs { field, value } if java_reference(&field.ty) => {
-            sites.push(BoundarySite {
-                expression: value,
-                target: field.ty.clone(),
-            })
-        }
-        BodyFragment::Method(method) if java_reference(&method.return_type) => {
-            if let Some(body) = &method.body {
-                return_sites(&body.statements, &method.return_type, &mut sites);
+    fn prefix_bindings(&mut self, parent: &'body [Stmt], statements: &'body [Stmt]) {
+        let Some(first) = statements.first() else {
+            return;
+        };
+        let Some(at) = parent.iter().position(|stmt| std::ptr::eq(stmt, first)) else {
+            return;
+        };
+        // A split constructor/initializer action inherits only declarations in
+        // its exact enclosing statement list, never earlier nested-block names.
+        for statement in &parent[..at] {
+            if let Stmt::VarDecl {
+                name,
+                source_name,
+                ty,
+                binding,
+                ..
+            } = statement
+            {
+                self.scope.declare(name, source_name, ty, binding.as_ref());
             }
         }
-        _ => {}
     }
-    sites
+    fn block(&mut self, statements: &'body [Stmt]) {
+        self.scope.enter();
+        self.statements(statements);
+        self.scope.0.pop();
+    }
+    fn statements(&mut self, statements: &'body [Stmt]) {
+        for statement in statements {
+            match statement {
+                Stmt::VarDecl {
+                    name,
+                    source_name,
+                    ty,
+                    binding,
+                    initializer,
+                    ..
+                } => {
+                    self.scope.declare(name, source_name, ty, binding.as_ref());
+                    if let Some(value) = initializer {
+                        if let Some(binding) = binding {
+                            self.push(value, ty, Destination::Binding(binding.clone()));
+                        }
+                        self.expression(value);
+                    }
+                }
+                Stmt::Assign { target, value } => {
+                    self.assignment(target, value);
+                    self.expression(target);
+                    self.expression(value);
+                }
+                Stmt::Expr(value) | Stmt::Throw(value) => self.expression(value),
+                Stmt::Return(Some(value)) => {
+                    if let Some(target) = self.return_type {
+                        self.push(value, target, Destination::Return);
+                    }
+                    self.expression(value);
+                }
+                Stmt::Block(body) | Stmt::LabeledBlock { body, .. } => self.block(&body.statements),
+                Stmt::If {
+                    condition,
+                    then_block,
+                    else_block,
+                } => {
+                    self.expression(condition);
+                    self.block(&then_block.statements);
+                    if let Some(body) = else_block {
+                        self.block(&body.statements);
+                    }
+                }
+                Stmt::While {
+                    condition, body, ..
+                }
+                | Stmt::DoWhile {
+                    condition, body, ..
+                } => {
+                    self.expression(condition);
+                    self.block(&body.statements);
+                }
+                Stmt::For {
+                    init,
+                    condition,
+                    update,
+                    body,
+                    ..
+                } => {
+                    self.scope.enter();
+                    self.statements(init);
+                    if let Some(condition) = condition {
+                        self.expression(condition);
+                    }
+                    for expr in update {
+                        self.expression(expr);
+                    }
+                    self.block(&body.statements);
+                    self.scope.0.pop();
+                }
+                Stmt::EnhancedFor {
+                    var_type,
+                    var_name,
+                    source_var_name,
+                    binding,
+                    iterable,
+                    body,
+                    ..
+                } => {
+                    self.expression(iterable);
+                    self.scope.enter();
+                    self.scope
+                        .declare(var_name, source_var_name, var_type, binding.as_ref());
+                    self.block(&body.statements);
+                    self.scope.0.pop();
+                }
+                Stmt::Switch { selector, cases } => {
+                    self.expression(selector);
+                    self.scope.enter();
+                    for case in cases {
+                        self.statements(&case.statements);
+                    }
+                    self.scope.0.pop();
+                }
+                // Try is still a whole-body frontier. No catch/resource grants.
+                _ => {}
+            }
+        }
+    }
+}
+fn inventory_with_fields<'body>(
+    fragment: BodyFragment<'body>,
+    field: impl Fn(&Expr) -> Option<&'body FieldDecl>,
+) -> Vec<BoundarySite<'body>> {
+    let mut inventory = Inventory {
+        sites: vec![],
+        scope: Scope::default(),
+        return_type: None,
+        field,
+    };
+    inventory.scope.enter();
+    let params: &[Param] = match fragment {
+        BodyFragment::Method(method) => &method.params,
+        BodyFragment::ConstructorStatements { constructor, .. }
+        | BodyFragment::ConstructorFinalRhs { constructor, .. } => &constructor.params,
+        _ => &[],
+    };
+    for param in params {
+        inventory.scope.declare(
+            &param.name,
+            &param.source_name,
+            &param.ty,
+            param.binding.as_ref(),
+        );
+    }
+    match fragment {
+        BodyFragment::FieldRhs { field, value }
+        | BodyFragment::ConstructorFinalRhs { field, value, .. }
+        | BodyFragment::InitializerFinalRhs { field, value, .. } => {
+            inventory.field_rhs(field, value)
+        }
+        BodyFragment::Method(method) => {
+            inventory.return_type = Some(&method.return_type);
+            if let Some(body) = &method.body {
+                inventory.block(&body.statements);
+            }
+        }
+        BodyFragment::ConstructorStatements {
+            constructor,
+            statements,
+            ..
+        } => {
+            if let Some(body) = &constructor.body {
+                inventory.prefix_bindings(&body.statements, statements);
+            }
+            inventory.block(statements);
+        }
+        BodyFragment::InitializerStatements {
+            initializer,
+            statements,
+            ..
+        } => {
+            inventory.prefix_bindings(&initializer.body().statements, statements);
+            inventory.block(statements);
+        }
+        BodyFragment::StaticBlock { block, .. } => inventory.block(&block.block.statements),
+    }
+    inventory.sites
+}
+#[cfg(test)]
+fn inventory(fragment: BodyFragment<'_>) -> Vec<BoundarySite<'_>> {
+    inventory_with_fields(fragment, |_| None)
 }
 
 /// Unforgeable outside this module: construction needs the planner's opaque
@@ -135,7 +414,9 @@ impl<'plan, 'body> AssignmentBoundaries<'plan, 'body> {
                 "certified current body changed",
             ));
         }
-        let sites = inventory(certificate.fragment());
+        let sites = inventory_with_fields(certificate.fragment(), |target| {
+            certificate.source_field_target(target)
+        });
         Ok(Self { certificate, sites })
     }
     /// `target` is a consumer query, never authority. The inventory supplies the
@@ -148,20 +429,23 @@ impl<'plan, 'body> AssignmentBoundaries<'plan, 'body> {
         if !self.certificate.matches_current() {
             return None;
         }
-        let certified_target = self
-            .certificate
-            .direct_field_rhs(expression)
-            .map(|field| &field.ty)
-            .or_else(|| self.certificate.return_target(expression))?;
-        if !same_target(certified_target, target) {
-            return None;
-        }
+        // Recompute lexical binding/field membership from the immutable current
+        // fragment, rather than minting a destination from this consumer query.
+        let current = inventory_with_fields(self.certificate.fragment(), |target| {
+            self.certificate.source_field_target(target)
+        });
         let mut rows = self
             .sites
             .iter()
             .filter(|site| site.matches(expression, target));
         let site = rows.next()?;
         if rows.next().is_some() {
+            return None;
+        }
+        if !current
+            .iter()
+            .any(|row| row.matches(expression, target) && row.destination == site.destination)
+        {
             return None;
         }
         Some(ReferenceAssignment {

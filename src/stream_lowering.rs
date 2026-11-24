@@ -335,7 +335,7 @@ fn emit_stream_lambda_shared_native_call(
         .env
         .map(|env| env.type_env().clone())
         .unwrap_or_default();
-    let type_env = if let Expr::Var(receiver_name) = receiver {
+    let type_env = if let Expr::Var(receiver_name, _) = receiver {
         if receiver_name == param {
             if let Some(param_shape) = param_shape {
                 typed_lambda_env.insert_local(param.to_string(), param_shape.java_ty.clone());
@@ -395,7 +395,7 @@ fn emit_stream_lambda_shared_native_call(
                 method: crate::call_plan::NativeJavaInstanceMethod::Equals,
                 ..
             },
-            Expr::Var(receiver_name)
+            Expr::Var(receiver_name, _)
         ) if receiver_name == param && !matches!(value, StreamLambdaValue::OwnedItem)
     );
     let lowered_receiver = emit_stream_lambda_receiver_with_locals_expr(
@@ -455,7 +455,7 @@ fn emit_stream_lambda_shared_native_call(
         }
     ) {
         let shape = stream_lambda_arg_actual_shape(receiver, param, locals, ctx, param_shape)?;
-        let is_param = matches!(receiver, Expr::Var(name) if name == param);
+        let is_param = matches!(receiver, Expr::Var(name, _) if name == param);
         let mut operand = lowered_receiver?;
         if is_param && matches!(value, StreamLambdaValue::FilterBorrowed) {
             // Filter lends an additional callback reference, not another
@@ -888,7 +888,7 @@ fn emit_stream_lambda_body_with_locals_prec_impl(
             let precedence = crate::emit::expr_precedence(&expr);
             stream_lambda_expr(expr, precedence)
         }
-        Expr::Var(name) if name == param => {
+        Expr::Var(name, _) if name == param => {
             let mut projected = stream_lambda_value_expr(value, param_rust);
             if let Some(shape) = param_shape
                 && shape.capabilities().is_copy()
@@ -906,7 +906,7 @@ fn emit_stream_lambda_body_with_locals_prec_impl(
             }
             stream_lambda_expr(projected, 12)
         }
-        Expr::Var(name) => stream_lambda_expr(ctx.bare_name_expr(name, locals), 12),
+        Expr::Var(name, _) => stream_lambda_expr(ctx.bare_name_expr(name, locals), 12),
         Expr::Cast { ty, expr } => {
             let plan = stream_lambda_cast_plan(ty, expr, param, locals, ctx, param_shape)?;
             // Checked casts and primitive unboxing still use their existing
@@ -1053,7 +1053,7 @@ fn emit_stream_lambda_body_with_locals_prec_impl(
             )?;
             stream_lambda_expr(stream_unary_expr_projection(op, expr), 10)
         }
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             if is_static_constant_member(field)
                 && let Some(owner) = stream_static_owner_expr_type_name(receiver, locals, ctx)
                     .or_else(|| stream_static_constant_owner_name(receiver, locals, ctx))
@@ -1284,7 +1284,7 @@ fn emit_stream_lambda_body_with_locals_prec_impl(
             }
             if matches!(name.as_str(), "newBuilder" | "new_builder")
                 && args.is_empty()
-                && let Expr::Var(receiver_name) = receiver.as_ref()
+                && let Expr::Var(receiver_name, _) = receiver.as_ref()
                 && ctx.env.is_none_or(|env| {
                     env.local_type(receiver_name).is_none()
                         && env.field_type(receiver_name).is_none()
@@ -2443,7 +2443,7 @@ fn lambda_collection_flat_map_element_shape(
     param_shape: &RustSlotShape,
     ctx: StreamRenderContext<'_>,
 ) -> Option<RustSlotShape> {
-    if matches!(plan.source(), Expr::Var(name) if name == plan.lambda().param_name()) {
+    if matches!(plan.source(), Expr::Var(name, _) if name == plan.lambda().param_name()) {
         return collection_flat_map_element_shape(param_shape, ctx);
     }
     let default_facts;
@@ -3484,7 +3484,7 @@ fn render_stream_sub_pipeline_expr(
         ctx,
     )?;
     let source_is_lambda_param =
-        matches!(pipeline.source().expr(), Expr::Var(name) if name == &lambda.param_name());
+        matches!(pipeline.source().expr(), Expr::Var(name, _) if name == &lambda.param_name());
     let iteration = if source_is_lambda_param {
         sequence_iteration_projection(pipeline.source().iteration())
     } else {
@@ -3721,7 +3721,7 @@ fn emit_stream_collect_to_map_lambda_body_expr(
     param_shape: Option<&RustSlotShape>,
 ) -> Option<RustExpr> {
     let return_expr = lambda.body().return_expr()?;
-    if matches!(return_expr, Expr::Var(name) if name == &lambda.param_name()) {
+    if matches!(return_expr, Expr::Var(name, _) if name == &lambda.param_name()) {
         if matches!(value, StreamLambdaValue::OwnedItem) {
             return Some(RustExpr::Var(lambda.rust_param_name().to_string()));
         }
@@ -3813,13 +3813,13 @@ fn emit_stream_method_reference_body_expr(
         let current_receiver = matches!(target, "this" | "self");
         let unbound = !static_call && !current_receiver && bound.is_none();
         let receiver = if static_call {
-            Expr::Var(owner.clone())
+            Expr::Var(owner.clone(), Default::default())
         } else if let Some(bound) = bound {
             bound.source_expr()
         } else if current_receiver {
             Expr::This
         } else {
-            Expr::Var(lambda.param_name().to_string())
+            Expr::Var(lambda.param_name().to_string(), Default::default())
         };
         let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
@@ -3828,7 +3828,7 @@ fn emit_stream_method_reference_body_expr(
             args: if unbound {
                 Vec::new()
             } else {
-                vec![Expr::Var(lambda.param_name().to_string())]
+                vec![Expr::Var(lambda.param_name().to_string(), Default::default())]
             },
             resolved: Some(crate::java_ir::ResolvedCall {
                 invocation: None,
@@ -3898,7 +3898,7 @@ fn emit_stream_method_reference_body_expr(
             type_args: Vec::new(),
             receiver: Some(Box::new(bound.source_expr())),
             name: method.to_string(),
-            args: vec![Expr::Var(lambda.param_name().to_string())],
+            args: vec![Expr::Var(lambda.param_name().to_string(), Default::default())],
             resolved,
         };
         // A bound method reference forwards its input exactly once. A map
@@ -3963,7 +3963,7 @@ fn emit_stream_method_reference_body_expr(
         && !matches!(signature.receiver(), crate::signature::ReceiverPlan::None)
         && let Some(param_slot) = signature.params().first()
     {
-        let source_arg = Expr::Var(lambda.param_name().to_string());
+        let source_arg = Expr::Var(lambda.param_name().to_string(), Default::default());
         let lowered_arg = adapt_stream_lambda_arg_for_slot_expr(
             &source_arg,
             stream_lambda_expr(value_expr, 12),
@@ -4035,7 +4035,7 @@ fn emit_stream_method_reference_body_through_call_plan(
     ) {
         return Some(expr);
     }
-    let owner_expr = Expr::Var(target.to_string());
+    let owner_expr = Expr::Var(target.to_string(), Default::default());
     let target_plan = plan_stream_lambda_call_target(
         Some(&owner_expr),
         method,
@@ -4062,7 +4062,7 @@ fn emit_stream_method_reference_body_through_call_plan(
     {
         return None;
     }
-    let arg_exprs = vec![Expr::Var(param.to_string())];
+    let arg_exprs = vec![Expr::Var(param.to_string(), Default::default())];
     let default_signatures;
     let signatures = match ctx.signatures {
         Some(signatures) => signatures,
@@ -4119,7 +4119,7 @@ fn emit_stream_instance_method_reference_body_through_call_plan(
     )?;
     let mut typed_lambda_env = typed_lambda_env.clone();
     typed_lambda_env.insert_local(param.to_string(), receiver_ty);
-    let receiver_expr = Expr::Var(param.to_string());
+    let receiver_expr = Expr::Var(param.to_string(), Default::default());
     let target_plan = plan_stream_lambda_call_target(
         Some(&receiver_expr),
         method,
@@ -4756,7 +4756,7 @@ fn emit_stream_lambda_assignment_value(
         false,
     )?
     .expr;
-    let Expr::Var(target_name) = target else {
+    let Expr::Var(target_name, _) = target else {
         return Some(lowered);
     };
     let Some(target_shape) = ctx
@@ -5058,7 +5058,7 @@ fn collect_stream_expr_mutated_locals(
                 collect_stream_expr_mutated_locals(&case.value, mutated, ctx);
             }
         }
-        Expr::FieldAccess(receiver, _) => {
+        Expr::FieldAccess(receiver, _, _) => {
             collect_stream_expr_mutated_locals(receiver, mutated, ctx)
         }
         Expr::ArrayAccess(array, index) => {
@@ -5115,7 +5115,7 @@ fn collect_stream_expr_mutated_locals(
         Expr::Lambda { .. }
         | Expr::MethodReference { .. }
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -5155,11 +5155,11 @@ fn collect_stream_assignment_target(
     ctx: StreamRenderContext<'_>,
 ) {
     match expr {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             mutated.insert(name.clone());
             mutated.insert(crate::parser::to_snake_case(name));
         }
-        Expr::FieldAccess(receiver, _) | Expr::ArrayAccess(receiver, _) => {
+        Expr::FieldAccess(receiver, _, _) | Expr::ArrayAccess(receiver, _) => {
             collect_stream_assignment_target(receiver, mutated, ctx);
         }
         _ => collect_stream_expr_mutated_locals(expr, mutated, ctx),
@@ -5230,13 +5230,13 @@ fn emit_stream_lambda_call_args_for_receiver_exprs(
         // Native argument planning must see the same qualified collection
         // element domain as the emitted receiver, including captured fields.
         match receiver {
-            Expr::Var(name) if env.local_shape(name).is_some() => {
+            Expr::Var(name, _) if env.local_shape(name).is_some() => {
                 typed_lambda_env.insert_local(name.clone(), shape.java_ty);
             }
-            Expr::Var(name) => {
+            Expr::Var(name, _) => {
                 typed_lambda_env.insert_field(name.clone(), shape.java_ty);
             }
-            Expr::FieldAccess(owner, field) if matches!(owner.as_ref(), Expr::This) => {
+            Expr::FieldAccess(owner, field, _) if matches!(owner.as_ref(), Expr::This) => {
                 typed_lambda_env.insert_field(field.clone(), shape.java_ty);
             }
             _ => {}
@@ -5413,7 +5413,7 @@ fn emit_stream_lambda_call_args_for_resolved_exprs(
                             })
                     })
                     .unwrap_or_else(|| {
-                        if matches!(arg, Expr::Var(name) if name == param)
+                        if matches!(arg, Expr::Var(name, _) if name == param)
                             && stream_lambda_borrowed_item_expr(lowered.expr(), param)
                         {
                             recover_stream_lambda_owned_arg_move_expr(
@@ -5481,7 +5481,7 @@ fn stream_source_call_signature<'a>(
     let arg_types = args
         .iter()
         .map(|arg| {
-            if matches!(arg, Expr::Var(arg_name) if arg_name == param)
+            if matches!(arg, Expr::Var(arg_name, _) if arg_name == param)
                 && let Some(param_shape) = param_shape
             {
                 param_shape.java_ty.clone()
@@ -5668,7 +5668,7 @@ fn render_stream_lambda_arg_to_slot_through_plan_expr(
     ) && matches!(
         actual.ownership,
         OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
-    ) && matches!(arg, Expr::Var(name) if name == param)
+    ) && matches!(arg, Expr::Var(name, _) if name == param)
         && let RustExpr::Unary { op, expr } = lowered.expr.unshaped()
         && op == "*"
     {
@@ -5681,7 +5681,7 @@ fn render_stream_lambda_arg_to_slot_through_plan_expr(
             OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
         )
         && !actual.capabilities().is_copy()
-        && matches!(arg, Expr::Var(name) if name == param)
+        && matches!(arg, Expr::Var(name, _) if name == param)
         && matches!(lowered.expr.unshaped(), RustExpr::Unary { op, .. } if op == "*")
     {
         // The projector produced an owned Rust place behind the cursor loan,
@@ -5770,21 +5770,21 @@ fn stream_lambda_arg_actual_shape(
     param_shape: Option<&RustSlotShape>,
 ) -> Option<RustSlotShape> {
     match arg {
-        Expr::Var(name) if name == param => param_shape
+        Expr::Var(name, _) if name == param => param_shape
             .cloned()
             .or_else(|| ctx.env.and_then(|env| env.local_shape(name)).cloned()),
         Expr::Cast { ty, expr } => {
             stream_lambda_cast_plan(ty, expr, param, locals, ctx, param_shape)
                 .map(|plan| plan.target().clone())
         }
-        Expr::Var(name) if locals.iter().any(|local| *local == name) => {
+        Expr::Var(name, _) if locals.iter().any(|local| *local == name) => {
             ctx.env.and_then(|env| env.local_shape(name)).cloned()
         }
-        Expr::Var(name) => ctx
+        Expr::Var(name, _) => ctx
             .env
             .and_then(|env| env.local_shape(name).or_else(|| env.field_shape(name)))
             .cloned(),
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             ctx.env.and_then(|env| env.field_shape(field)).cloned()
         }
         _ => ctx.env.map(|env| {
@@ -5808,13 +5808,13 @@ fn recover_stream_lambda_owned_arg_move_expr(
         return lowered;
     }
     match arg {
-        Expr::Var(name) if name == param && !single_use_owned_input => {
+        Expr::Var(name, _) if name == param && !single_use_owned_input => {
             stream_lambda_expr(apply_clone_projection(lowered.expr), 11)
         }
-        Expr::Var(name) if locals.iter().all(|local| *local != name) => {
+        Expr::Var(name, _) if locals.iter().all(|local| *local != name) => {
             stream_lambda_expr(apply_clone_projection(lowered.expr), 11)
         }
-        Expr::FieldAccess(receiver, _) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::FieldAccess(receiver, _, _) if matches!(receiver.as_ref(), Expr::This) => {
             stream_lambda_expr(apply_clone_projection(lowered.expr), 11)
         }
         _ => lowered,
@@ -5829,7 +5829,7 @@ fn recover_stream_lambda_borrowed_string_param_move_expr(
     ctx: StreamRenderContext<'_>,
     param_shape: Option<&RustSlotShape>,
 ) -> StreamLambdaRenderedExpr {
-    if matches!(arg, Expr::Var(name) if name == param)
+    if matches!(arg, Expr::Var(name, _) if name == param)
         && stream_lambda_borrowed_item_expr(lowered.expr(), param)
         && stream_lambda_arg_actual_shape(arg, param, locals, ctx, param_shape)
             .is_some_and(|shape| shape.java_ty == JavaType::String)
@@ -5922,7 +5922,7 @@ fn stream_static_owner_expr_java_name(
     ctx: StreamRenderContext<'_>,
 ) -> Option<String> {
     match receiver {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             if locals.iter().any(|local| *local == name) {
                 return None;
             }
@@ -5939,7 +5939,7 @@ fn stream_static_owner_expr_java_name(
                     .to_string(),
             )
         }
-        Expr::FieldAccess(_, _) => crate::stdlib::qualified_static_owner_java_name(receiver),
+        Expr::FieldAccess(_, _, _) => crate::stdlib::qualified_static_owner_java_name(receiver),
         _ => None,
     }
 }
@@ -5982,7 +5982,7 @@ fn stream_static_constant_owner_name(
     locals: &[&str],
     ctx: StreamRenderContext<'_>,
 ) -> Option<String> {
-    let Expr::Var(name) = receiver else {
+    let Expr::Var(name, _) = receiver else {
         return None;
     };
     if locals.iter().any(|local| *local == name) {
@@ -6049,7 +6049,7 @@ fn stream_static_owner_expr_segment(
     ctx: StreamRenderContext<'_>,
 ) -> Option<String> {
     match receiver {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             if locals.iter().any(|local| *local == name) {
                 return None;
             }
@@ -6070,7 +6070,7 @@ fn stream_static_owner_expr_segment(
             }
             Some(stream_static_owner_type_name_with_context(name, ctx))
         }
-        Expr::FieldAccess(inner, field) => {
+        Expr::FieldAccess(inner, field, _) => {
             if let Some(owner) = crate::stdlib::qualified_static_owner_java_name(receiver) {
                 return Some(stream_static_owner_type_name_with_context(&owner, ctx));
             }
@@ -6157,7 +6157,7 @@ fn emit_stream_lambda_receiver_with_locals_expr(
     param_shape: Option<&RustSlotShape>,
 ) -> Option<RustExpr> {
     match expr {
-        Expr::Var(name) if name == param => Some(match value {
+        Expr::Var(name, _) if name == param => Some(match value {
             StreamLambdaValue::FilterBorrowed
             | StreamLambdaValue::BorrowedItem
             | StreamLambdaValue::OwnedItem => RustExpr::Var(param_rust.to_string()),
@@ -6449,7 +6449,7 @@ mod tests {
             ty: JavaType::Unknown("Inner".to_string()),
             qualifier: Some(Box::new(Expr::Unary {
                 op: UnaryOp::PostInc,
-                expr: Box::new(Expr::Var("value".to_string())),
+                expr: Box::new(Expr::Var("value".to_string(), Default::default())),
             })),
             args: Vec::new(),
             body: None,
@@ -6777,7 +6777,7 @@ mod tests {
         assert_eq!(alias_env.type_env().static_type_alias("Cfg"), Some("AB.C"));
         assert_eq!(
             emit_stream_lambda_body_with_context(
-                &Expr::FieldAccess(Box::new(Expr::Var("Cfg".to_string())), "N".to_string()),
+                &Expr::FieldAccess(Box::new(Expr::Var("Cfg".to_string(), Default::default())), "N".to_string(), Default::default()),
                 "partition",
                 StreamLambdaValue::BorrowedItem,
                 StreamRenderContext::new(&alias_env),

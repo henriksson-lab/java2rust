@@ -381,7 +381,7 @@ fn trivial_setter_fact(
         _ => return None,
     };
     let field_name = assigned_this_field_name(assign.0)?;
-    if !matches!(assign.1, Expr::Var(name) if name == &param.name) {
+    if !matches!(assign.1, Expr::Var(name, _) if name == &param.name) {
         return None;
     }
     let field_ty = field_types.get(field_name)?;
@@ -937,7 +937,7 @@ fn collect_stmt_type_names(stmt: &Stmt, names: &mut HashSet<String>) {
 
 fn collect_expr_type_names(expr: &Expr, names: &mut HashSet<String>) {
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -1027,7 +1027,7 @@ fn collect_expr_type_names(expr: &Expr, names: &mut HashSet<String>) {
             LambdaBody::Block(block) => collect_block_type_names(block, names),
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -1973,7 +1973,7 @@ fn collect_external_api_effects_from_expr_with_env(
             if !is_non_external_method_reference(target, method) {
                 let receiver = receiver
                     .as_deref()
-                    .filter(|receiver| !matches!(receiver, Expr::Var(_) | Expr::This | Expr::Super))
+                    .filter(|receiver| !matches!(receiver, Expr::Var(_, _) | Expr::This | Expr::Super))
                     .map(|receiver| MethodReferenceReceiver {
                         type_key: crate::stdlib::external_api_receiver_owner_key(
                             &infer_expr_type(receiver, env),
@@ -2076,7 +2076,7 @@ fn collect_external_api_effects_from_expr_with_env(
                 args.len(),
             );
         }
-        if let Expr::FieldAccess(receiver, field) = expr
+        if let Expr::FieldAccess(receiver, field, _) = expr
             && let Some(receiver_type_key) = external_api_receiver_expr_type_key(receiver, env)
         {
             push_external_field_fact_guess(
@@ -2782,7 +2782,7 @@ fn external_api_role_can_be_fluent_from_context(
 fn walk_expr_with_condition_env(expr: &Expr, env: &TypeEnv, visit: &mut impl FnMut(&Expr, &TypeEnv)) {
     visit(expr, env);
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -2862,7 +2862,7 @@ fn walk_expr_with_condition_env(expr: &Expr, env: &TypeEnv, visit: &mut impl FnM
         }
         Expr::Lambda { .. }
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -2875,7 +2875,7 @@ fn walk_expr_with_condition_env(expr: &Expr, env: &TypeEnv, visit: &mut impl FnM
 pub(crate) fn walk_expr_outside_lambdas(expr: &Expr, visit: &mut impl FnMut(&Expr)) {
     visit(expr);
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -2950,7 +2950,7 @@ pub(crate) fn walk_expr_outside_lambdas(expr: &Expr, visit: &mut impl FnMut(&Exp
         }
         Expr::Lambda { .. }
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -3337,7 +3337,7 @@ fn external_api_receiver_expr_type_key(receiver: &Expr, env: &TypeEnv) -> Option
 }
 
 fn infer_external_field_access_type(expr: &Expr, env: &TypeEnv) -> Option<JavaType> {
-    let Expr::FieldAccess(receiver, field) = expr else {
+    let Expr::FieldAccess(receiver, field, _) = expr else {
         return None;
     };
     let receiver_ty = infer_external_field_access_type(receiver, env)
@@ -3357,7 +3357,7 @@ fn external_pack_or_stdlib_field_type(receiver_ty: &JavaType, field: &str) -> Op
 
 fn weak_unknown_field_access_receiver(receiver: &Expr, inferred: &JavaType) -> bool {
     match (receiver, inferred) {
-        (Expr::FieldAccess(_, field), JavaType::Unknown(name)) => {
+        (Expr::FieldAccess(_, field, _), JavaType::Unknown(name)) => {
             name == field
                 || crate::parser::to_snake_case(name) == crate::parser::to_snake_case(field)
         }
@@ -4236,7 +4236,7 @@ fn collect_thrown_exception_types_from_expr(
     thrown: &mut Vec<JavaType>,
 ) {
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -4364,7 +4364,7 @@ fn collect_thrown_exception_types_from_expr(
         }
         Expr::Lambda { .. } => {}
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -4420,7 +4420,7 @@ fn thrown_exception_type_from_expr(
 ) -> Option<JavaType> {
     match expr {
         Expr::New { ty, .. } => Some(ty.clone()),
-        Expr::Var(name) => exception_env.get(name).cloned(),
+        Expr::Var(name, _) => exception_env.get(name).cloned(),
         _ => None,
     }
 }
@@ -4921,7 +4921,7 @@ fn collect_dispatch_requirement_facts_from_expr(expr: &Expr, facts: &mut FactSet
             push_dispatch_requirement_fact(facts, ty, DispatchRequirementKind::NeedsInstanceof);
             collect_dispatch_requirement_facts_from_expr(expr, facts);
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -5015,7 +5015,7 @@ fn collect_dispatch_requirement_facts_from_expr(expr: &Expr, facts: &mut FactSet
             }
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -5407,8 +5407,8 @@ fn external_boundary_pack_for_call_receiver(
 
 fn unmodeled_static_external_boundary_pack(expr: &Expr) -> Option<&'static str> {
     match expr {
-        Expr::Var(name) if is_unmodeled_disq_static_owner(name) => Some("org.disq_bio.disq"),
-        Expr::FieldAccess(receiver, _) => unmodeled_static_external_boundary_pack(receiver),
+        Expr::Var(name, _) if is_unmodeled_disq_static_owner(name) => Some("org.disq_bio.disq"),
+        Expr::FieldAccess(receiver, _, _) => unmodeled_static_external_boundary_pack(receiver),
         Expr::Call {
             receiver: Some(receiver),
             ..
@@ -5629,7 +5629,7 @@ fn assignment_fragment_plan(
     if *op != BinaryOp::Assign {
         return None;
     }
-    let Expr::Var(local_name) = left.as_ref() else {
+    let Expr::Var(local_name, _) = left.as_ref() else {
         return None;
     };
     let Expr::Call { name, .. } = right.as_ref() else {
@@ -6624,7 +6624,7 @@ fn collect_field_assignments_from_expr(
                 assignments,
             );
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -6950,7 +6950,7 @@ fn bare_field_assignment_nullability(
 ) -> AssignmentNullability {
     match expr {
         Expr::Literal(Literal::Null) => NullabilityState::DefinitelyNull,
-        Expr::Var(name) if local_shadows.contains(name) => NullabilityState::MaybeNull,
+        Expr::Var(name, _) if local_shadows.contains(name) => NullabilityState::MaybeNull,
         Expr::Call { .. } => NullabilityState::MaybeNull,
         Expr::Ternary {
             then_expr,
@@ -6978,12 +6978,12 @@ fn bare_assignment_targets_unshadowed_field(
     field_name: &str,
     local_shadows: &HashSet<String>,
 ) -> bool {
-    matches!(target, Expr::Var(name) if name == field_name && !local_shadows.contains(name))
+    matches!(target, Expr::Var(name, _) if name == field_name && !local_shadows.contains(name))
 }
 
 fn assigned_this_field_name(target: &Expr) -> Option<&str> {
     match target {
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             Some(field)
         }
         _ => None,
@@ -6996,8 +6996,8 @@ fn local_shadows_from_params(params: &[Param]) -> HashSet<String> {
 
 fn returned_field_name(expr: &Expr) -> Option<&str> {
     match expr {
-        Expr::Var(name) => Some(name),
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+        Expr::Var(name, _) => Some(name),
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             Some(field)
         }
         _ => None,
@@ -7224,7 +7224,7 @@ fn expr_looks_like_assignment_fragment(expr: &Expr) -> bool {
             op: BinaryOp::Assign,
             left,
             right,
-        } if matches!(left.as_ref(), Expr::Var(_))
+        } if matches!(left.as_ref(), Expr::Var(_, _))
             && matches!(right.as_ref(), Expr::Call { .. })
     )
 }
@@ -7679,7 +7679,7 @@ pub(crate) fn walk_stmts(statements: &[Stmt], visit: &mut impl FnMut(&Stmt)) {
 pub(crate) fn walk_expr(expr: &Expr, visit: &mut impl FnMut(&Expr)) {
     visit(expr);
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -7765,7 +7765,7 @@ pub(crate) fn walk_expr(expr: &Expr, visit: &mut impl FnMut(&Expr)) {
             crate::java_ir::LambdaBody::Block(block) => walk_block_exprs(block, visit),
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -8171,7 +8171,7 @@ mod tests {
                     name: "Target".to_string(),
                     args: Vec::new(),
                 },
-                expr: Box::new(Expr::Var("value".to_string())),
+                expr: Box::new(Expr::Var("value".to_string(), Default::default())),
             },
             Vec::new(),
         );
@@ -8280,10 +8280,10 @@ fn stmt_assigns_ragged_array_creation_to_field(stmt: &Stmt, field_names: &[Strin
 
 fn static_field_assignment_target_matches(target: &Expr, field_names: &[String]) -> bool {
     match target {
-        Expr::Var(name) => field_names.iter().any(|field_name| field_name == name),
-        Expr::FieldAccess(receiver, field) => {
+        Expr::Var(name, _) => field_names.iter().any(|field_name| field_name == name),
+        Expr::FieldAccess(receiver, field, _) => {
             field_names.iter().any(|field_name| field_name == field)
-                && matches!(receiver.as_ref(), Expr::This | Expr::Var(_))
+                && matches!(receiver.as_ref(), Expr::This | Expr::Var(_, _))
         }
         _ => false,
     }

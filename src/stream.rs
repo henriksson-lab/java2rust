@@ -52,7 +52,7 @@ impl<'a> StreamPlan<'a> {
     pub(crate) fn forwards_source_reference_domain(&self) -> bool {
         fn forwards(expr: &Expr, param: &str) -> bool {
             match expr {
-                Expr::Var(name) => name == param,
+                Expr::Var(name, _) => name == param,
                 Expr::Cast { ty, expr }
                     if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) =>
                 {
@@ -657,7 +657,7 @@ fn stream_call_is_source_implementation(expr: &Expr, env: &TypeEnv, facts: &Fact
     resolved.as_ref().is_some_and(|call|
         crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type, env, facts))
         || (matches!(name.as_str(), "stream" | "parallelStream" | "parallel_stream" | "range" | "range_closed")
-            && matches!(receiver.as_deref(), Some(Expr::Var(owner))
+            && matches!(receiver.as_deref(), Some(Expr::Var(owner, _))
                 if crate::call_plan::java_type_owner_is_parsed_source(owner, env, facts)))
 }
 
@@ -771,13 +771,13 @@ fn stream_collect_terminal<'a>(
         return None;
     };
     let owner = match receiver.as_ref() {
-        Expr::Var(owner) if env.local_type(owner).is_none() && env.field_type(owner).is_none() => {
+        Expr::Var(owner, _) if env.local_type(owner).is_none() && env.field_type(owner).is_none() => {
             env.static_type_alias(owner).unwrap_or(owner).to_string()
         }
         // Qualified Java names are FieldAccess chains in the source IR.
         // Reuse their resolved declaration identity instead of reconstructing
         // a path or guessing from the final spelling.
-        Expr::FieldAccess(_, _) => {
+        Expr::FieldAccess(_, _, _) => {
             let written_owner = crate::stdlib::qualified_static_owner_java_name(receiver)?;
             let root = written_owner.split('.').next()?;
             if env.local_type(root).is_some() || env.field_type(root).is_some() {
@@ -895,7 +895,7 @@ fn collect_stream_chain_source(expr: &Expr) -> Option<StreamSourceSpec<'_>> {
             .map(|expr| StreamSourceSpec { expr, range: None }),
         "stream"
             if args.len() == 1
-                && matches!(receiver.as_deref(), Some(Expr::Var(owner))
+                && matches!(receiver.as_deref(), Some(Expr::Var(owner, _))
                     if crate::stdlib::canonical_external_receiver_type_key(owner) == "Arrays") =>
         {
             args.first()
@@ -903,7 +903,7 @@ fn collect_stream_chain_source(expr: &Expr) -> Option<StreamSourceSpec<'_>> {
         }
         "stream"
             if args.len() == 3
-                && matches!(receiver.as_deref(), Some(Expr::Var(owner))
+                && matches!(receiver.as_deref(), Some(Expr::Var(owner, _))
                     if crate::stdlib::canonical_external_receiver_type_key(owner) == "Arrays") =>
         {
             Some(StreamSourceSpec {
@@ -916,7 +916,7 @@ fn collect_stream_chain_source(expr: &Expr) -> Option<StreamSourceSpec<'_>> {
         }
         "range" | "range_closed"
             if args.len() == 2
-                && matches!(receiver.as_deref(), Some(Expr::Var(owner))
+                && matches!(receiver.as_deref(), Some(Expr::Var(owner, _))
                     if crate::stdlib::canonical_external_receiver_type_key(owner) == "IntStream") =>
         {
             Some(StreamSourceSpec { expr, range: None })
@@ -955,21 +955,21 @@ fn collect_stream_chain<'a>(
             .map(|source| (source, Vec::new(), input_shape)),
         "stream"
             if args.len() == 1
-                && matches!(receiver.as_deref(), Some(Expr::Var(owner))
+                && matches!(receiver.as_deref(), Some(Expr::Var(owner, _))
                     if crate::stdlib::canonical_external_receiver_type_key(owner) == "Arrays") =>
         {
             args.first().map(|source| (source, Vec::new(), input_shape))
         }
         "stream"
             if args.len() == 3
-                && matches!(receiver.as_deref(), Some(Expr::Var(owner))
+                && matches!(receiver.as_deref(), Some(Expr::Var(owner, _))
                     if crate::stdlib::canonical_external_receiver_type_key(owner) == "Arrays") =>
         {
             args.first().map(|source| (source, Vec::new(), input_shape))
         }
         "range" | "range_closed"
             if args.len() == 2
-                && matches!(receiver.as_deref(), Some(Expr::Var(owner))
+                && matches!(receiver.as_deref(), Some(Expr::Var(owner, _))
                     if crate::stdlib::canonical_external_receiver_type_key(owner) == "IntStream") =>
         {
             Some((expr, Vec::new(), input_shape))
@@ -1073,13 +1073,13 @@ fn stream_source_iteration(source: &Expr) -> StreamSourceIteration {
             args,
             ..
         } if args.len() == 2
-            && matches!(receiver.as_ref(), Expr::Var(owner)
+            && matches!(receiver.as_ref(), Expr::Var(owner, _)
                 if crate::stdlib::canonical_external_receiver_type_key(owner) == "IntStream")
             && matches!(name.as_str(), "range" | "range_closed") =>
         {
             StreamSourceIteration::OwnedValue
         }
-        Expr::Var(_) | Expr::FieldAccess(_, _) | Expr::ArrayAccess(_, _) => {
+        Expr::Var(_, _) | Expr::FieldAccess(_, _, _) | Expr::ArrayAccess(_, _) => {
             StreamSourceIteration::Borrowed
         }
         _ => StreamSourceIteration::OwnedValue,
@@ -1278,15 +1278,15 @@ fn is_non_null_predicate_expr(expr: &Expr, param_name: &str) -> bool {
             args,
             ..
         } if args.len() == 1
-            && matches!(args.first(), Some(Expr::Var(name)) if name == param_name)
+            && matches!(args.first(), Some(Expr::Var(name, _)) if name == param_name)
             && matches!(name.as_str(), "nonNull" | "non_null")
-            && matches!(receiver.as_ref(), Expr::Var(owner)
+            && matches!(receiver.as_ref(), Expr::Var(owner, _)
                 if crate::stdlib::canonical_external_receiver_type_key(owner) == "Objects")
     )
 }
 
 fn is_param_and_null(left: &Expr, right: &Expr, param_name: &str) -> bool {
-    matches!(left, Expr::Var(name) if name == param_name)
+    matches!(left, Expr::Var(name, _) if name == param_name)
         && matches!(right, Expr::Literal(crate::java_ir::Literal::Null))
 }
 
@@ -1340,7 +1340,7 @@ fn lambda_collection_stream_plan<'a>(
     if name != "stream" || !args.is_empty() {
         return None;
     }
-    let iteration = if matches!(source.as_ref(), Expr::Var(name) if name == &lambda.param_name) {
+    let iteration = if matches!(source.as_ref(), Expr::Var(name, _) if name == &lambda.param_name) {
         StreamSourceIteration::Borrowed
     } else {
         StreamSourceIteration::OwnedValue
@@ -1637,9 +1637,9 @@ mod collector_tests {
             resolved: None,
         };
         let source = call(
-            Expr::Var("Arrays".to_string()),
+            Expr::Var("Arrays".to_string(), Default::default()),
             "stream",
-            vec![Expr::Var("values".to_string())],
+            vec![Expr::Var("values".to_string(), Default::default())],
         );
         let mapped = call(
             source,
@@ -1750,7 +1750,7 @@ class Use {
             unreachable!()
         };
         *receiver = Some(Box::new(Expr::Var(
-            "java.util.stream.Collectors".to_string(),
+            "java.util.stream.Collectors".to_string(), Default::default(),
         )));
         assert!(matches!(
             stream_collect_terminal(&collector, &env, &facts),

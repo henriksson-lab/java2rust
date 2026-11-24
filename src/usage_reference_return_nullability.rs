@@ -61,7 +61,7 @@ pub(super) fn record_sources(
                 restore_scoped_binding_uses(facts, patterns);
             }
         }
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             if facts
                 .current_visible_binding_facts_for_name(name)
                 .is_some_and(|binding| binding.binding().is_none())
@@ -106,7 +106,7 @@ pub(super) fn record_sources(
                 );
             }
         }
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             let receiver_ty = native_storage_expr_type(receiver, facts, owner, types, context);
             if let Some((declaring, name, ty)) = context
                 .source_symbols

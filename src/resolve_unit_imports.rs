@@ -19,18 +19,18 @@ impl MemberScopes {
         }
         for ty in &input.types{sources_for(ty,&mut sources)}
         if sources.is_empty(){return Self::default()}
-        let parsed=sources.iter().map(|source|crate::parser::parse_java_source(source)).collect::<Vec<_>>();
-        if parsed.iter().any(|p|p.diagnostics.has_errors()){return Self::default()}
-        if prepared.is_some_and(|p|input!=p.namespace()){return Self::default()}
-        if prepared.is_none() {
-            let mut merged=parsed[0].program.clone();
-            for p in &parsed[1..]{crate::merge_program_context(&mut merged,p.program.clone());}
-            // Whole legacy input equality proves both body/header association
-            // and exact unit import/package composition. Stale contexts cannot
-            // retain old import authority after a caller mutates its imports.
-            if merged!=*input{return Self::default()}
-        }
-        let mut out=Self{units:sources.into_iter().zip(parsed.iter()).map(|(source,p)|(source,p.program.imports.clone(),p.program.package.clone().unwrap_or_default())).collect(),members:HashSet::new()};
+        let programs=if prepared.is_some() {
+            let parsed=sources.iter().map(|source|crate::parser::parse_java_source(source)).collect::<Vec<_>>();
+            if parsed.iter().any(|p|p.diagnostics.has_errors()){return Self::default()}
+            if prepared.is_some_and(|p|input!=p.namespace()){return Self::default()}
+            parsed.into_iter().map(|p|p.program).collect::<Vec<_>>()
+        } else {
+            let Some(units)=crate::original_string_type_binding::exact_raw_unit_images(input,crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput) else{return Self::default()};
+            let mut programs=Vec::new();
+            for source in &sources {let Some((_,program))=units.iter().find(|(text,_)|text==source) else{return Self::default()};programs.push(program.clone());}
+            programs
+        };
+        let mut out=Self{units:sources.into_iter().zip(programs.iter()).map(|(source,p)|(source,p.imports.clone(),p.package.clone().unwrap_or_default())).collect(),members:HashSet::new()};
         fn record(ty:&TypeDecl,unit:usize,out:&mut MemberScopes){
             for member in &ty.members{match member{
                 Member::Method(m)=>{out.members.insert((unit,m.span.start(),m.span.end(),false));if let Some(body)=&m.body{locals(body,unit,out)}},
@@ -41,9 +41,9 @@ impl MemberScopes {
         fn locals(body:&Block,unit:usize,out:&mut MemberScopes){
             crate::semantic_analysis::walk_block_stmts(body,&mut |s|if let Stmt::LocalType(t)=s{record(t,unit,out)});
         }
-        for(unit,p)in parsed.iter().enumerate(){
-            for ty in &p.program.types{record(ty,unit,&mut out)}
-            crate::semantic_analysis::walk_program_exprs(&p.program,&mut |expr|if let Expr::New{body:Some(members),..}=expr{
+        for(unit,p)in programs.iter().enumerate(){
+            for ty in &p.types{record(ty,unit,&mut out)}
+            crate::semantic_analysis::walk_program_exprs(p,&mut |expr|if let Expr::New{body:Some(members),..}=expr{
                 for m in members{match m{Member::Method(m)=>{out.members.insert((unit,m.span.start(),m.span.end(),false));},Member::Type(t)=>record(t,unit,&mut out),_=>{}}}
             });
         }

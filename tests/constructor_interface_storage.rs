@@ -212,7 +212,7 @@ fn generic_field_access_specializes_declared_parameter_names_and_preserves_nulla
         }),
     );
     let shape = infer_expr_shape_with_context(
-        &Expr::FieldAccess(Box::new(Expr::Var("holder".into())), "item".into()),
+        &Expr::FieldAccess(Box::new(Expr::Var("holder".into(), Default::default())), "item".into(), Default::default()),
         &env,
         ExprShapeContext::new(Some(&signatures), Some(&reps), Some(&semantic.facts)),
     );

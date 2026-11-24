@@ -13,8 +13,8 @@ fn selected(ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx) -> bool {
 }
 fn lexical_name(expr: &Expr) -> Option<String> {
     match expr {
-        Expr::Var(name) => Some(name.clone()),
-        Expr::FieldAccess(base, name) => Some(format!("{}.{}", lexical_name(base)?, name)),
+        Expr::Var(name, _) => Some(name.clone()),
+        Expr::FieldAccess(base, name, _) => Some(format!("{}.{}", lexical_name(base)?, name)),
         _ => None,
     }
 }
@@ -47,7 +47,7 @@ pub(super) fn method_reference_lambda(arg: &Expr, inputs: &[JavaType], env: &Sha
         binding: None, source_name: name.clone(), name: name.clone(), ty: Some(inputs[0].clone()),
     }], body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
         receiver: Some(Box::new(crate::parser::parse_expr(target))), name: "get".into(),
-        type_args: vec![], args: vec![Expr::Var(name)], resolved: None,
+        type_args: vec![], args: vec![Expr::Var(name, Default::default())], resolved: None,
     })) })
 }
 

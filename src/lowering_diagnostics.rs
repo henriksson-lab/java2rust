@@ -963,7 +963,7 @@ fn collect_expr_reference_identity_equality_diagnostics(
         ));
     }
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -1165,7 +1165,7 @@ fn collect_expr_reference_identity_equality_diagnostics(
             ),
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -1329,8 +1329,8 @@ fn stmt_reads_name(stmt: &Stmt, name: &str) -> bool {
 
 fn expr_reads_name(expr: &Expr, name: &str) -> bool {
     match expr {
-        Expr::Var(candidate) => candidate == name,
-        Expr::FieldAccess(receiver, _)
+        Expr::Var(candidate, _) => candidate == name,
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..

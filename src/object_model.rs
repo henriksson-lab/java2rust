@@ -1309,8 +1309,8 @@ fn expr_accesses_instance_field(expr: &Expr, field_names: &HashSet<String>) -> b
             receiver: Some(receiver),
             ..
         } => expr_accesses_instance_field(receiver, field_names),
-        Expr::Var(name) => field_names.contains(name),
-        Expr::FieldAccess(receiver, field_name) => {
+        Expr::Var(name, _) => field_names.contains(name),
+        Expr::FieldAccess(receiver, field_name, _) => {
             matches!(receiver.as_ref(), Expr::This) && field_names.contains(field_name)
                 || expr_accesses_instance_field(receiver, field_names)
         }
@@ -2602,7 +2602,7 @@ mod tests {
     #[test]
     fn instance_field_access_scan_sees_qualified_new_receiver() {
         let expr = qualified_new_expr(
-            Expr::FieldAccess(Box::new(Expr::This), "state".to_string()),
+            Expr::FieldAccess(Box::new(Expr::This), "state".to_string(), Default::default()),
             Vec::new(),
         );
         let field_names = HashSet::from(["state".to_string()]);

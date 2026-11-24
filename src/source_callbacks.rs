@@ -591,7 +591,7 @@ fn method_passes_ordering_comparator_value(
     crate::semantic_analysis::walk_block_exprs_with_types(body, &types, &mut |expr, types| {
         // Null is an ordering policy, not a callback invocation failure.
         // Keep its value identity through the existing forwarding graph.
-        if let Some((_, _, Expr::Var(name))) =
+        if let Some((_, _, Expr::Var(name, _))) =
             crate::call_plan::native_ordering_consumer(expr, facts, types)
         {
             required |= name == &parameter.name;
@@ -1020,7 +1020,7 @@ fn scan_expr_for_callback_param(
     forwarding: Option<&dyn Fn(&Expr, usize) -> bool>,
 ) {
     match expr {
-        Expr::Var(name) if name == param_name => *escaped = true,
+        Expr::Var(name, _) if name == param_name => *escaped = true,
         Expr::MethodReference {
             target,
             method,
@@ -1033,7 +1033,7 @@ fn scan_expr_for_callback_param(
             name,
             args,
             ..
-        } if matches!(receiver.as_ref(), Expr::Var(receiver_name) if receiver_name == param_name)
+        } if matches!(receiver.as_ref(), Expr::Var(receiver_name, _) if receiver_name == param_name)
             // The interface's own single abstract method, from
             // `functional_interface_shape` -- not a list of names kept beside
             // it. The list held six and stopped at `Comparator::compare`, so a
@@ -1087,7 +1087,7 @@ fn scan_expr_for_callback_param(
                 );
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -1197,7 +1197,7 @@ fn scan_expr_for_callback_param(
                 );
             }
             for (index, arg) in args.iter().enumerate() {
-                if matches!(arg, Expr::Var(name) if name == param_name)
+                if matches!(arg, Expr::Var(name, _) if name == param_name)
                     && forwarding.is_some_and(|accepts| accepts(expr, index))
                 {
                     // Execution flows from the target contract, not from the
@@ -1298,7 +1298,7 @@ fn scan_expr_for_callback_param(
             }
         }
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -1445,7 +1445,7 @@ fn stmt_references_callback_param(stmt: &crate::java_ir::Stmt, param_name: &str)
 
 pub(crate) fn expr_references_callback_param(expr: &Expr, param_name: &str) -> bool {
     match expr {
-        Expr::Var(name) => name == param_name,
+        Expr::Var(name, _) => name == param_name,
         Expr::MethodReference {
             target,
             method,
@@ -1453,7 +1453,7 @@ pub(crate) fn expr_references_callback_param(expr: &Expr, param_name: &str) -> b
          ..} if method != "new" && method_reference_target_is_callback_param(target, param_name) => {
             true
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -1549,11 +1549,11 @@ fn native_collections_sort_consumes_callback_param(
     if name != "sort" || args.len() != 2 {
         return false;
     }
-    let Some(Expr::Var(receiver_name)) = receiver else {
+    let Some(Expr::Var(receiver_name, _)) = receiver else {
         return false;
     };
     crate::stdlib::canonical_external_receiver_type_key(receiver_name) == "Collections"
-        && matches!(&args[1], Expr::Var(arg_name) if arg_name == param_name)
+        && matches!(&args[1], Expr::Var(arg_name, _) if arg_name == param_name)
 }
 
 fn priority_queue_constructor_consumes_callback_param(
@@ -1568,7 +1568,7 @@ fn priority_queue_constructor_consumes_callback_param(
         .rsplit('.')
         .next()
         .is_some_and(|simple| simple == "PriorityQueue")
-        && matches!(args, [Expr::Var(arg_name)] if arg_name == param_name)
+        && matches!(args, [Expr::Var(arg_name, _)] if arg_name == param_name)
 }
 
 pub(crate) fn method_stores_priority_queue_comparator_callback(
@@ -1680,7 +1680,7 @@ pub(crate) fn expr_stores_priority_queue_comparator_callback(
                 || expr_stores_priority_queue_comparator_callback(then_expr, param_name)
                 || expr_stores_priority_queue_comparator_callback(else_expr, param_name)
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..

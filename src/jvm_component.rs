@@ -87,7 +87,7 @@ pub fn compile(request: &Request) -> Result<String, String> {
 
 /// Shared original-source preparation; the physical world is selected before
 /// normalizations, and the existing owned TYPE/binder receipt is retained.
-fn prepare_context(
+pub(crate) fn prepare_context(
     request: &Request,
     original: &Arc<VerifiedOriginalEnvironment>,
     texts: &[String],
@@ -101,7 +101,7 @@ fn prepare_context(
 > {
     let mut parsed = texts
         .iter()
-        .map(|text| crate::parser::parse_java_source(text))
+        .map(|text| if world_mode == crate::execution_world::ExecutionWorld::Jvm { crate::parser::parse_java_source_for_jvm(text) } else { crate::parser::parse_java_source(text) })
         .collect::<Vec<_>>();
     if parsed.iter().any(|unit| unit.diagnostics.has_errors()) {
         return Err("component input parse failure".into());

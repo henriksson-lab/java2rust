@@ -244,7 +244,7 @@ fn static_lexical_field_type(name:&str,frames:&[&TypeDecl])->Option<JavaType>{st
 fn collect_lexical_static_fields(members:&[Member],frames:&[&TypeDecl])->Option<Vec<AnonymousLexicalStaticField>>{
     use std::collections::{BTreeMap,BTreeSet};
     fn expr(value:&Expr,bound:&BTreeSet<String>,frames:&[&TypeDecl],fields:&mut BTreeMap<String,AnonymousLexicalStaticField>)->Option<()>{
-        if let Expr::Var(name)=value {
+        if let Expr::Var(name, _)=value {
             if !bound.contains(name) {
                 let(owner,field)=static_lexical_field(name,frames)?;
                 let names=owner.source_names.as_ref()?;
@@ -286,7 +286,7 @@ fn null_comparison(expr:&Expr)->bool{matches!(expr,Expr::Binary{op:BinaryOp::Eq|
 fn primitive_value(expr:&Expr,bound:&std::collections::BTreeMap<String,JavaType>,frames:&[&TypeDecl])->bool{
     match expr{
         Expr::Literal(Literal::Bool(_)|Literal::Int(_)|Literal::Long(_)|Literal::Float(_)|Literal::Double(_)|Literal::Char(_)|Literal::CharUtf16(_))=>true,
-        Expr::Var(name)=>bound.get(name).cloned().or_else(||static_lexical_field_type(name,frames)).is_some_and(|t|matches!(t,JavaType::Primitive(_))),
+        Expr::Var(name, _)=>bound.get(name).cloned().or_else(||static_lexical_field_type(name,frames)).is_some_and(|t|matches!(t,JavaType::Primitive(_))),
         Expr::Unary{expr,..}=>primitive_value(expr,bound,frames),
         Expr::Binary{left,right,..}=>null_comparison(expr)||(primitive_value(left,bound,frames)&&primitive_value(right,bound,frames)),
         Expr::Ternary{condition,then_expr,else_expr}=>[condition.as_ref(),then_expr.as_ref(),else_expr.as_ref()].into_iter().all(|e|primitive_value(e,bound,frames)),
@@ -296,7 +296,7 @@ fn primitive_value(expr:&Expr,bound:&std::collections::BTreeMap<String,JavaType>
 fn stateless_expr(expr:&Expr,bound:&std::collections::BTreeMap<String,JavaType>,outer:&BTreeSet<String>,frames:&[&TypeDecl])->bool{
     match expr{
         Expr::Literal(_)=>true,
-        Expr::Var(name)=>bound.contains_key(name)||(!outer.contains(name)&&static_lexical_field_type(name,frames).is_some()),
+        Expr::Var(name, _)=>bound.contains_key(name)||(!outer.contains(name)&&static_lexical_field_type(name,frames).is_some()),
         Expr::Binary{left,right,..}=>stateless_expr(left,bound,outer,frames)&&stateless_expr(right,bound,outer,frames)
             &&(null_comparison(expr)||(primitive_value(left,bound,frames)&&primitive_value(right,bound,frames))),
         Expr::Unary{expr,..}=>stateless_expr(expr,bound,outer,frames)&&primitive_value(expr,bound,frames),
@@ -424,7 +424,7 @@ fn walk_block_exprs(block:&mut Block,visit:&mut impl FnMut(&mut Expr)){for stmt 
     Stmt::LocalType(_)|Stmt::Break(_)|Stmt::Continue(_)|Stmt::Unsupported(_)=>{},
 }}}
 fn walk_expr_children(expr:&mut Expr,visit:&mut impl FnMut(&mut Expr)){match expr{
-    Expr::FieldAccess(v,_)|Expr::Unary{expr:v,..}|Expr::Cast{expr:v,..}|Expr::InstanceOf{expr:v,..}=>visit(v),
+    Expr::FieldAccess(v,_, _)|Expr::Unary{expr:v,..}|Expr::Cast{expr:v,..}|Expr::InstanceOf{expr:v,..}=>visit(v),
     Expr::Binary{left,right,..}|Expr::ArrayAccess(left,right)=>{visit(left);visit(right);},
     Expr::Ternary{condition,then_expr,else_expr}=>{visit(condition);visit(then_expr);visit(else_expr);},
     Expr::Call{receiver,args,..}|Expr::New{qualifier:receiver,args,body:None,..}=>{if let Some(r)=receiver{visit(r);}for a in args{visit(a);}},

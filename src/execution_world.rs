@@ -32,8 +32,10 @@ impl WorldPlan {
         }
         let mut hashes = Vec::new();
         for (program, source) in units {
-            let parsed = crate::parser::parse_java_source(source);
-            if parsed.diagnostics.has_errors() || &parsed.program != *program {
+            // Accept only one complete genuine raw parser image. JVM policy
+            // stamps value origins; Native policy preserves legacy AST equality.
+            // Neither image permits already-normalized or hybrid metadata.
+            if crate::parser::parse_exact_original(source, program).is_none() {
                 return Err(
                     "JVM world must be selected before native type/Optional preparation".into(),
                 );

@@ -238,7 +238,7 @@ mod completion_contracts {
             ), "completed nullable producer is not another unchecked Result");
             env.insert_local_shape("peer", shape.clone());
             let identity = lower_native_text_reference_identity(
-                BinaryOp::Eq, &getter, &shape, &Expr::Var("peer".into()), &shape,
+                BinaryOp::Eq, &getter, &shape, &Expr::Var("peer".into(), Default::default()), &shape,
                 &env, ctx, &ExprRefinements::default(),
             ).expect("actual native String headers retain identity");
             let text = crate::emit::emit_expr(&identity);

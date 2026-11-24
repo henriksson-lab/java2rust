@@ -1753,8 +1753,7 @@ impl<'a> OriginalTypeNameScopes<'a> {
             if let Some(first)=unit.types.first() {
                 let source=first.source_names.as_ref().and_then(|names|names.original_declaration.as_ref())
                     .ok_or_else(||BindError::MissingSourceOwner(first.name.clone()))?.original_source_arc();
-                let parsed=crate::parser::parse_java_source(&source);
-                if parsed.diagnostics.has_errors() || parsed.program != **unit {
+                if crate::parser::parse_exact_original(&source, unit).is_none() {
                     return Err(BindError::MissingSourceOwner("non-original TYPE namespace census".into()));
                 }
             }

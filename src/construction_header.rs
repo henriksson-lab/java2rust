@@ -92,7 +92,7 @@ fn expression_supported(expr: &Expr) -> bool {
                 && if selected.kind == CallKind::Static {
                     receiver
                         .as_deref()
-                        .is_none_or(|expr| matches!(expr, Expr::Var(_) | Expr::This))
+                        .is_none_or(|expr| matches!(expr, Expr::Var(_, _) | Expr::This))
                 } else {
                     receiver
                         .as_deref()
@@ -221,7 +221,7 @@ fn initializer_operations_supported(
                     // unresolved SOURCE operations are not admitted here.
                     let CallTargetPlan::NativeCollectionMethod { receiver, receiver_ty: Some(receiver_ty), method } = &target else { valid = false; return; };
                     if let Some((representations, signatures)) = physical {
-                        let Expr::Var(name) = receiver else { valid = false; return; };
+                        let Expr::Var(name, _) = receiver else { valid = false; return; };
                         let Some(binding) = bindings.get(name) else { valid = false; return; };
                         let Some(signature) = signatures.method_signature(owner, init.analysis_frame()) else { valid = false; return; };
                         let Some(actual) = signatures.local_shape_by_binding(signature.locals(), binding) else { valid = false; return; };

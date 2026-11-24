@@ -20593,7 +20593,7 @@ fn collect_expr_class_literal_token_types(
                 collect_expr_class_literal_token_types(arg, facts, token_types);
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -20678,7 +20678,7 @@ fn collect_expr_class_literal_token_types(
         }
         Expr::MethodReference { .. }
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::Raw(_)
@@ -21221,13 +21221,13 @@ fn stmt_mentions_java_type(stmt: &Stmt, target_simple_name: &str) -> bool {
 
 fn expr_mentions_java_type(expr: &Expr, target_simple_name: &str) -> bool {
     match expr {
-        Expr::Literal(_) | Expr::Var(_) | Expr::This | Expr::Super | Expr::Raw(_) => false,
-        Expr::FieldAccess(receiver, _)
+        Expr::Literal(_) | Expr::Var(_, _) | Expr::This | Expr::Super | Expr::Raw(_) => false,
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
         } => {
-            if let Expr::Var(receiver_name) = receiver.as_ref()
+            if let Expr::Var(receiver_name, _) = receiver.as_ref()
                 && external_receiver_name_matches_simple(receiver_name, target_simple_name)
             {
                 return true;
@@ -24375,7 +24375,7 @@ fn collect_local_type_keys_from_expr(
                 }
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -24446,7 +24446,7 @@ fn collect_local_type_keys_from_expr(
             LambdaBody::Block(block) => collect_local_type_keys_from_block(block, enclosing, types),
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -27446,7 +27446,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         local_types: &BTreeSet<String>,
     ) {
         match expr {
-            Expr::FieldAccess(receiver, _)
+            Expr::FieldAccess(receiver, _, _)
             | Expr::MethodReference {
                 receiver: Some(receiver),
                 ..
@@ -27604,7 +27604,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             }
             Expr::ClassLiteral(ty) => self.add_declared_java_type(ty, local_types),
             Expr::Literal(_)
-            | Expr::Var(_)
+            | Expr::Var(_, _)
             | Expr::This
             | Expr::Super
             | Expr::MethodReference { .. }
@@ -32881,7 +32881,7 @@ fn collect_expr_imported_static_owner_calls(
             args,
             ..
         } => {
-            if let Some(Expr::Var(receiver_name)) = receiver.as_deref()
+            if let Some(Expr::Var(receiver_name, _)) = receiver.as_deref()
                 && !shadows.contains(receiver_name)
                 && let Some(owner) = aliases.get(receiver_name)
             {
@@ -32890,7 +32890,7 @@ fn collect_expr_imported_static_owner_calls(
                     .or_default()
                     .insert(args.len());
             }
-            if let Some(Expr::Var(receiver_name)) = receiver.as_deref()
+            if let Some(Expr::Var(receiver_name, _)) = receiver.as_deref()
                 && !shadows.contains(receiver_name)
                 && let Some(owner) = external_static_call_owner_key(receiver_name, name, args.len())
             {
@@ -32899,7 +32899,7 @@ fn collect_expr_imported_static_owner_calls(
                     .or_default()
                     .insert(args.len());
             }
-            if let Some(Expr::Var(receiver_name)) = receiver.as_deref()
+            if let Some(Expr::Var(receiver_name, _)) = receiver.as_deref()
                 && !shadows.contains(receiver_name)
                 && aliases.get(receiver_name).is_none()
                 && external_static_call_owner_key(receiver_name, name, args.len()).is_none()
@@ -32952,7 +32952,7 @@ fn collect_expr_imported_static_owner_calls(
                 );
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -33196,7 +33196,7 @@ fn collect_expr_imported_static_owner_calls(
             }
         }
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -33255,7 +33255,7 @@ fn lowercase_static_owner_candidate(receiver_name: &str) -> bool {
 }
 
 pub(crate) fn qualified_static_owner_java_name(expr: &Expr) -> Option<String> {
-    let Expr::FieldAccess(_, _) = expr else {
+    let Expr::FieldAccess(_, _, _) = expr else {
         return None;
     };
     let root = static_owner_root_segment(expr)?;
@@ -33281,16 +33281,16 @@ pub(crate) fn qualified_static_owner_java_name(expr: &Expr) -> Option<String> {
 
 fn static_owner_root_segment(expr: &Expr) -> Option<&str> {
     match expr {
-        Expr::Var(name) => Some(name.as_str()),
-        Expr::FieldAccess(receiver, _) => static_owner_root_segment(receiver),
+        Expr::Var(name, _) => Some(name.as_str()),
+        Expr::FieldAccess(receiver, _, _) => static_owner_root_segment(receiver),
         _ => None,
     }
 }
 
 fn static_owner_java_name(expr: &Expr) -> Option<String> {
     match expr {
-        Expr::Var(name) => Some(name.clone()),
-        Expr::FieldAccess(receiver, field) => {
+        Expr::Var(name, _) => Some(name.clone()),
+        Expr::FieldAccess(receiver, field, _) => {
             Some(format!("{}.{}", static_owner_java_name(receiver)?, field))
         }
         _ => None,
@@ -33371,11 +33371,11 @@ impl DisplayHintTypeContext {
 
     fn java_type_for_expr(&self, expr: &Expr) -> Option<JavaType> {
         match expr {
-            Expr::Var(name) => self.bindings.get(name).cloned(),
-            Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => {
+            Expr::Var(name, _) => self.bindings.get(name).cloned(),
+            Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
                 self.bindings.get(field).cloned()
             }
-            Expr::FieldAccess(receiver, field) => {
+            Expr::FieldAccess(receiver, field, _) => {
                 let receiver_ty = self.java_type_for_expr(receiver)?;
                 let receiver_name = match receiver_ty {
                     JavaType::Named { name, .. } | JavaType::Unknown(name) => name,
@@ -33703,7 +33703,7 @@ fn collect_expr_display_return_hints(
                 collect_expr_display_return_hints(arg, ctx, hints);
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -33798,7 +33798,7 @@ fn collect_expr_display_return_hints(
             collect_lambda_display_return_hints(params, body, ctx, hints, None);
         }
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -35725,7 +35725,7 @@ fn collect_expr_constructor_arities(
                 collect_expr_constructor_arities(arg, constructors);
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -35787,7 +35787,7 @@ fn collect_expr_constructor_arities(
             }
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -35968,7 +35968,7 @@ fn collect_expr_call_arities(expr: &Expr, calls: &mut BTreeMap<String, BTreeSet<
                 collect_expr_call_arities(arg, calls);
             }
         }
-        Expr::FieldAccess(receiver, _) => collect_expr_call_arities(receiver, calls),
+        Expr::FieldAccess(receiver, _, _) => collect_expr_call_arities(receiver, calls),
         Expr::ArrayAccess(array, index) => {
             collect_expr_call_arities(array, calls);
             collect_expr_call_arities(index, calls);
@@ -36067,7 +36067,7 @@ fn collect_expr_call_arities(expr: &Expr, calls: &mut BTreeMap<String, BTreeSet<
             arities.insert(1);
         }
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -39976,7 +39976,7 @@ fn source_summary_param_is_nullable(
 
 fn source_summary_method_returns_param_index(method: &MethodDecl) -> Option<usize> {
     if let Some(body) = method.body.as_ref() {
-        if let [Stmt::Return(Some(Expr::Var(returned)))] = body.statements.as_slice() {
+        if let [Stmt::Return(Some(Expr::Var(returned, _)))] = body.statements.as_slice() {
             return method
                 .params
                 .iter()
@@ -40143,7 +40143,7 @@ fn source_summary_expr_calls_fallible_external(
                 .iter()
                 .any(|arg| source_summary_expr_calls_fallible_external(facts, arg, param_types))
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -40179,7 +40179,7 @@ fn source_summary_receiver_param_type<'a>(
     receiver: &Expr,
     param_types: &BTreeMap<&str, &'a JavaType>,
 ) -> Option<&'a JavaType> {
-    let Expr::Var(name) = receiver else {
+    let Expr::Var(name, _) = receiver else {
         return None;
     };
     param_types.get(name.as_str()).copied()
@@ -42372,7 +42372,7 @@ fn is_native_lowered_static_method(owner: &str, method: &str, arg_count: usize) 
     // still appear in the imported-call inventory, but do not need parallel
     // unmodelled facade methods. Preserve source-summary owners at the caller.
     let args = (0..arg_count)
-        .map(|index| Expr::Var(format!("__native_argument_{index}")))
+        .map(|index| Expr::Var(format!("__native_argument_{index}"), Default::default()))
         .collect::<Vec<_>>();
     crate::call_plan::plan_native_java_static_owner_call(
         owner,
@@ -43216,7 +43216,7 @@ fn collect_external_static_string_constants_expr(
     constants_by_owner: &mut BTreeMap<String, BTreeMap<String, StaticConstantFact>>,
 ) {
     match expr {
-        Expr::FieldAccess(receiver, field) => {
+        Expr::FieldAccess(receiver, field, _) => {
             if let Some((owner, constant)) =
                 external_static_constant_owner(receiver, field, facts, imported_owner_aliases)
                 && !local_type_keys_contain_rust_owner(local_types, &owner)
@@ -43477,7 +43477,7 @@ fn collect_external_static_string_constants_expr(
             }
         },
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -43602,8 +43602,8 @@ fn external_static_constant_owner(
 
 fn static_constant_receiver_java_name(receiver: &Expr) -> Option<String> {
     match receiver {
-        Expr::Var(receiver_name) => Some(receiver_name.clone()),
-        Expr::FieldAccess(_, field) => {
+        Expr::Var(receiver_name, _) => Some(receiver_name.clone()),
+        Expr::FieldAccess(_, field, _) => {
             qualified_static_owner_java_name(receiver).or_else(|| Some(field.clone()))
         }
         _ => None,
@@ -44829,8 +44829,8 @@ fn expr_uses_java_platform_facades(expr: &Expr) -> bool {
                     .is_some_and(expr_uses_java_platform_facades)
                 || args.iter().any(expr_uses_java_platform_facades)
         }
-        Expr::FieldAccess(receiver, field) => {
-            matches!(receiver.as_ref(), Expr::Var(owner)
+        Expr::FieldAccess(receiver, field, _) => {
+            matches!(receiver.as_ref(), Expr::Var(owner, _)
                 if canonical_external_receiver_type_key(owner) == "System"
                     && matches!(field.as_str(), "out" | "err" | "OUT" | "ERR"))
                 || expr_uses_java_platform_facades(receiver)
@@ -44903,7 +44903,7 @@ fn expr_uses_java_platform_facades(expr: &Expr) -> bool {
         }
         Expr::ClassLiteral(_)
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::Raw(_)
@@ -44912,7 +44912,7 @@ fn expr_uses_java_platform_facades(expr: &Expr) -> bool {
 }
 
 fn expr_is_java_platform_static_call(receiver: &Expr, name: &str, args: &[Expr]) -> bool {
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return false;
     };
     let receiver_key = crate::stdlib::canonical_external_receiver_type_key(receiver_name);
@@ -44949,7 +44949,7 @@ fn expr_is_java_platform_static_call(receiver: &Expr, name: &str, args: &[Expr])
 }
 
 fn expr_is_java_logging_receiver_call(receiver: &Expr, name: &str, args: &[Expr]) -> bool {
-    let Expr::Var(receiver_name) = receiver else {
+    let Expr::Var(receiver_name, _) = receiver else {
         return false;
     };
     is_java_logging_receiver_name(receiver_name) && is_java_logging_method(name, args.len())
@@ -45216,7 +45216,7 @@ fn expr_contains_string_concat(expr: &Expr) -> bool {
             receiver.as_deref().is_some_and(expr_contains_string_concat)
                 || args.iter().any(expr_contains_string_concat)
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -45275,7 +45275,7 @@ fn expr_contains_string_concat(expr: &Expr) -> bool {
         }
         Expr::ClassLiteral(_)
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::Raw(_)
@@ -45470,7 +45470,7 @@ fn expr_uses_java_erased_object_runtime_support(expr: &Expr) -> bool {
                 && receiver
                     .as_deref()
                     .and_then(|receiver| match receiver {
-                        Expr::Var(name) => Some(canonical_external_receiver_type_key(name)),
+                        Expr::Var(name, _) => Some(canonical_external_receiver_type_key(name)),
                         _ => None,
                     })
                     .is_some_and(|receiver| receiver == "String");
@@ -45485,7 +45485,7 @@ fn expr_uses_java_erased_object_runtime_support(expr: &Expr) -> bool {
                     .iter()
                     .any(expr_uses_java_erased_object_runtime_support)
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -45574,7 +45574,7 @@ fn expr_uses_java_erased_object_runtime_support(expr: &Expr) -> bool {
         }
         Expr::ClassLiteral(_)
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::Raw(_)
@@ -45731,7 +45731,7 @@ fn expr_uses_java_string_format(expr: &Expr) -> bool {
             receiver
                 .as_deref()
                 .and_then(|receiver| match receiver {
-                    Expr::Var(name) => Some(canonical_external_receiver_type_key(name)),
+                    Expr::Var(name, _) => Some(canonical_external_receiver_type_key(name)),
                     _ => None,
                 })
                 .is_some_and(|receiver| receiver == "String" && name == "format")
@@ -45741,7 +45741,7 @@ fn expr_uses_java_string_format(expr: &Expr) -> bool {
                     .is_some_and(expr_uses_java_string_format)
                 || args.iter().any(expr_uses_java_string_format)
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -45803,7 +45803,7 @@ fn expr_uses_java_string_format(expr: &Expr) -> bool {
         }
         Expr::ClassLiteral(_)
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::Raw(_)
@@ -45986,33 +45986,33 @@ fn expr_uses_java_string_runtime_helpers(expr: &Expr) -> bool {
                 && receiver.as_deref().is_some_and(|receiver| {
                     matches!(
                         receiver,
-                        Expr::Var(owner) if canonical_external_receiver_type_key(owner) == "String"
+                        Expr::Var(owner, _) if canonical_external_receiver_type_key(owner) == "String"
                     )
                 }))
                 || matches!(
                     (receiver.as_deref(), name.as_str(), args.len()),
-                    (Some(Expr::Var(owner)), "floorDiv" | "floor_div" | "floorMod" | "floor_mod", 2)
+                    (Some(Expr::Var(owner, _)), "floorDiv" | "floor_div" | "floorMod" | "floor_mod", 2)
                         if canonical_owner_is_native_math_alias(owner)
                 )
                 || matches!(
                     (receiver.as_deref(), name.as_str(), args.len()),
-                    (Some(Expr::Var(owner)), "equals", 2 | 6)
-                        | (Some(Expr::Var(owner)), "deepEquals" | "deep_equals", 2)
-                        | (Some(Expr::Var(owner)), "hashCode" | "hash_code", 1)
-                        | (Some(Expr::Var(owner)), "deepHashCode" | "deep_hash_code", 1)
-                        | (Some(Expr::Var(owner)), "deepToString" | "deep_to_string", 1)
-                        | (Some(Expr::Var(owner)), "compare", 2 | 6)
-                        | (Some(Expr::Var(owner)), "mismatch", 2 | 6)
+                    (Some(Expr::Var(owner, _)), "equals", 2 | 6)
+                        | (Some(Expr::Var(owner, _)), "deepEquals" | "deep_equals", 2)
+                        | (Some(Expr::Var(owner, _)), "hashCode" | "hash_code", 1)
+                        | (Some(Expr::Var(owner, _)), "deepHashCode" | "deep_hash_code", 1)
+                        | (Some(Expr::Var(owner, _)), "deepToString" | "deep_to_string", 1)
+                        | (Some(Expr::Var(owner, _)), "compare", 2 | 6)
+                        | (Some(Expr::Var(owner, _)), "mismatch", 2 | 6)
                         if canonical_external_receiver_type_key(owner) == "Arrays"
                 )
                 || matches!(
                     (receiver.as_deref(), name.as_str(), args.len()),
-                    (Some(Expr::Var(owner)), "round" | "abs", 1)
+                    (Some(Expr::Var(owner, _)), "round" | "abs", 1)
                         if canonical_owner_is_native_math_alias(owner)
                 )
                 || matches!(
                     (receiver.as_deref(), name.as_str(), args.len()),
-                    (Some(Expr::Var(owner)), "max" | "min", 2)
+                    (Some(Expr::Var(owner, _)), "max" | "min", 2)
                         if canonical_owner_is_native_math_alias(owner)
                 );
             uses_runtime_helper
@@ -46021,7 +46021,7 @@ fn expr_uses_java_string_runtime_helpers(expr: &Expr) -> bool {
                     .is_some_and(expr_uses_java_string_runtime_helpers)
                 || args.iter().any(expr_uses_java_string_runtime_helpers)
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -46097,7 +46097,7 @@ fn expr_uses_java_string_runtime_helpers(expr: &Expr) -> bool {
         }
         Expr::ClassLiteral(_)
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::Raw(_)
@@ -46223,7 +46223,7 @@ fn expr_uses_java_string_split(expr: &Expr) -> bool {
                 || receiver.as_deref().is_some_and(expr_uses_java_string_split)
                 || args.iter().any(expr_uses_java_string_split)
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -46285,7 +46285,7 @@ fn expr_uses_java_string_split(expr: &Expr) -> bool {
         }
         Expr::ClassLiteral(_)
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::Raw(_)
@@ -46404,14 +46404,14 @@ fn expr_uses_java_class_tokens(expr: &Expr) -> bool {
             ..
         } => {
             let calls_class_for_name = receiver.as_deref().is_some_and(|receiver| {
-                matches!(receiver, Expr::Var(receiver_name) if canonical_external_receiver_type_key(receiver_name) == "Class")
+                matches!(receiver, Expr::Var(receiver_name, _) if canonical_external_receiver_type_key(receiver_name) == "Class")
             }) && name == "forName";
             calls_class_for_name
                 || matches!(name.as_str(), "getClass" | "get_class")
                 || receiver.as_deref().is_some_and(expr_uses_java_class_tokens)
                 || args.iter().any(expr_uses_java_class_tokens)
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -46474,7 +46474,7 @@ fn expr_uses_java_class_tokens(expr: &Expr) -> bool {
         },
         Expr::MethodReference { .. }
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::Raw(_)
@@ -50637,7 +50637,7 @@ mod qualified_new_support_detection_tests {
         let expr = qualified_new_expr(
             Expr::Call { origin: Default::default(),
                 type_args: Vec::new(),
-                receiver: Some(Box::new(Expr::Var("owner".to_string()))),
+                receiver: Some(Box::new(Expr::Var("owner".to_string(), Default::default()))),
                 name: "format".to_string(),
                 args: vec![Expr::Literal(Literal::String("%s".to_string()))],
                 resolved: None,
@@ -50707,11 +50707,11 @@ mod qualified_new_support_detection_tests {
         let expr = qualified_new_expr(
             Expr::Call { origin: Default::default(),
                 type_args: Vec::new(),
-                receiver: Some(Box::new(Expr::Var("String".to_string()))),
+                receiver: Some(Box::new(Expr::Var("String".to_string(), Default::default()))),
                 name: "format".to_string(),
                 args: vec![
                     Expr::Literal(Literal::String("%s".to_string())),
-                    Expr::Var("value".to_string()),
+                    Expr::Var("value".to_string(), Default::default()),
                 ],
                 resolved: None,
             },

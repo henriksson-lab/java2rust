@@ -41856,7 +41856,7 @@ fn translates_external_exception_super_constructor_without_placeholder() {
 
 #[test]
 fn corpus_picard_imported_constants_need_source_summary_facts() {
-    let receiver = new_java2rust::java_ir::Expr::Var("HelpConstants".to_string());
+    let receiver = new_java2rust::java_ir::Expr::Var("HelpConstants".to_string(), Default::default());
     let type_env = new_java2rust::types::TypeEnv::new();
     assert_eq!(
         new_java2rust::member_access_plan::java_member_access_policy_with_facts(

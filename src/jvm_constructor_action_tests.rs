@@ -317,7 +317,7 @@ fn unary_modified_constructor_parameter_cannot_cross_any_final_store_cut() {
     for source in [
         "class P {final int key;P(int value){value++;key=value;}}",
         "class P {final int key;P(int value){key=value++;}}",
-        "class P {final int key;P(int value){key=value;value++;}}",
+        "class P {final int key;final int tail;P(int value){key=value;value++;tail=value;}}",
         "class P {final int key;P(int value){if(value>0){++value;}key=value;}}",
     ] {
         let program = bound(source);
@@ -392,5 +392,26 @@ fn scoped_mutable_locals_and_array_contents_do_not_rebind_final_fields() {
         let program = bound(source);
         let owner = &program.types[0];
         assert!(plan(owner, ctors(owner)[0]).is_ok(), "{source}");
+    }
+}
+
+#[test]
+fn parameter_writes_after_last_final_store_keep_one_terminal_callback_frame() {
+    for (source, suffix_length) in [
+        ("class P {final Object kept;int value;P(int value){this.kept=this;value++;this.value=value;}}", 2),
+        ("class P {final int key;final int tail;int value;P(int value){key=value;tail=value;value++;this.value=value;}}", 2),
+        ("class P {final int key;int value;P(int value){key=value;value=3;this.value=value;}}", 2),
+        // Former blanket-rejection case: its only parameter write is terminal.
+        ("class P {final int key;P(int value){key=value;value++;}}", 1),
+    ] {
+        let program=bound(source);
+        let owner=&program.types[0];
+        let constructor=ctors(owner)[0];
+        let planned=plan(owner,constructor).unwrap();
+        let Some(Action::Statements{phase:Phase::Body,statements})=planned.actions().last() else{panic!("terminal original statements: {:?}",planned.actions())};
+        let body=&constructor.body.as_ref().unwrap().statements;
+        assert_eq!(statements.len(),suffix_length,"{source}");
+        assert!(std::ptr::eq(statements.as_ptr(),body[body.len()-suffix_length..].as_ptr()),"terminal mutation and read must remain one borrowed original slice: {source}");
+        assert!(planned.actions()[..planned.actions().len()-1].iter().all(|action|matches!(action,Action::FinalStore{..})),"{source}");
     }
 }

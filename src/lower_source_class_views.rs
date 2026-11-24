@@ -132,7 +132,7 @@ pub(super) fn fresh_new(expr:&Expr,env:&ShapeEnv,slot:&Slot,ctx:LowerCtx<'_>,ref
     Some(lower_conversion(&value,&actual,target,ctx,env).unwrap_or_else(||unsupported_class_view("SOURCE class view constructor/header conversion is unproved")))
 }
 pub(super) fn dependent_access(expr:&Expr,env:&ShapeEnv,ctx:LowerCtx<'_>)->Option<RustExpr>{
-    let receiver=match expr{Expr::FieldAccess(receiver,_)=>receiver.as_ref(),Expr::Cast{expr,..}|Expr::InstanceOf{expr,..}=>expr.as_ref(),_=>return None};
+    let receiver=match expr{Expr::FieldAccess(receiver,_, _)=>receiver.as_ref(),Expr::Cast{expr,..}|Expr::InstanceOf{expr,..}=>expr.as_ref(),_=>return None};
     let shape=infer_expr_shape_with_context(receiver,env,ctx.expr_shape_context());
     if matches!(expr,Expr::Cast{..}|Expr::InstanceOf{..})
         && crate::source_class_views::array_contains_view(&shape.java_ty,ctx.representations){

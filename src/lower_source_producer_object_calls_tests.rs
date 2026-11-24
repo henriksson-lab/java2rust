@@ -71,7 +71,7 @@ fn legacy_equals_argument_requires_fresh_emitted_owning_object_call() {
         let Expr::Call{args,..}=expression(ctx)else{panic!("actual equals call")};
         let actual=legacy_owned_source_argument(&args[0],&env,ctx).expect("actual legacy owning SOURCE result transport");
         assert_eq!(actual.optional_element_type().is_some(),nullable);
-        assert!(legacy_owned_source_argument(&Expr::Var("other".into()),&env,ctx).is_none(),"no move/clone or field-loan receipt for an old Any local");
+        assert!(legacy_owned_source_argument(&Expr::Var("other".into(), Default::default()),&env,ctx).is_none(),"no move/clone or field-loan receipt for an old Any local");
         let mut unresolved=args[0].clone();let Expr::Call{resolved,..}=&mut unresolved else{unreachable!()};*resolved=None;
         assert!(legacy_owned_source_argument(&unresolved,&env,ctx).is_none());
         let mut provider=ctx.facts.clone();provider.external_rust_result_facts.push(crate::facts::ExternalRustResultFact{

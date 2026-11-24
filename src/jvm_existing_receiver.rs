@@ -269,11 +269,11 @@ impl<'a> Validator<'a> {
     }
     fn place(&mut self, expr: &Expr, bindings: &Bindings) -> Result<PrimitiveKind, PlanError> {
         match expr {
-            Expr::Var(name) => match bindings.get(name) {
+            Expr::Var(name, _) => match bindings.get(name) {
                 Some(kind) => Ok(*kind),
                 None => self.field(name, true),
             },
-            Expr::FieldAccess(base, name) if matches!(base.as_ref(), Expr::This) => {
+            Expr::FieldAccess(base, name, _) if matches!(base.as_ref(), Expr::This) => {
                 self.field(name, true)
             }
             _ => Err(PlanError::UnsupportedExpression),
@@ -282,11 +282,11 @@ impl<'a> Validator<'a> {
     fn expr(&mut self, expr: &Expr, bindings: &Bindings) -> Result<PrimitiveKind, PlanError> {
         match expr {
             Expr::Literal(value) => literal_kind(value).ok_or(PlanError::UnsupportedExpression),
-            Expr::Var(name) => match bindings.get(name) {
+            Expr::Var(name, _) => match bindings.get(name) {
                 Some(kind) => Ok(*kind),
                 None => self.field(name, false),
             },
-            Expr::FieldAccess(base, name) if matches!(base.as_ref(), Expr::This) => {
+            Expr::FieldAccess(base, name, _) if matches!(base.as_ref(), Expr::This) => {
                 self.field(name, false)
             }
             Expr::Unary { op, expr } => {

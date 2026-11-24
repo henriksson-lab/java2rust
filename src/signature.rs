@@ -17360,9 +17360,9 @@ fn partially_specified_array_assignment_to_field(
 
 fn assignment_target_may_name_field(target: &Expr, field_name: &str) -> bool {
     match target {
-        Expr::Var(name) => name == field_name,
-        Expr::FieldAccess(receiver, name) => {
-            name == field_name && matches!(receiver.as_ref(), Expr::This | Expr::Var(_))
+        Expr::Var(name, _) => name == field_name,
+        Expr::FieldAccess(receiver, name, _) => {
+            name == field_name && matches!(receiver.as_ref(), Expr::This | Expr::Var(_, _))
         }
         _ => false,
     }
@@ -20715,7 +20715,7 @@ fn expr_uses_field_as_native_collection_receiver(
                     })
                 })
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -20776,7 +20776,7 @@ fn expr_uses_field_as_native_collection_receiver(
         },
         Expr::MethodReference { .. }
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -20787,8 +20787,8 @@ fn expr_uses_field_as_native_collection_receiver(
 
 fn expr_is_this_field(expr: &Expr, field_name: &str) -> bool {
     match expr {
-        Expr::Var(name) => name == field_name,
-        Expr::FieldAccess(receiver, field) => {
+        Expr::Var(name, _) => name == field_name,
+        Expr::FieldAccess(receiver, field, _) => {
             field == field_name && matches!(receiver.as_ref(), Expr::This)
         }
         _ => false,
@@ -20839,7 +20839,7 @@ fn target_constructor_param_initializes_field(
     body.statements.iter().any(|stmt| match stmt {
         Stmt::Assign { target, value } => {
             constructor_assignment_targets_field(target, field_name)
-                && matches!(value, Expr::Var(name) if name == param_name)
+                && matches!(value, Expr::Var(name, _) if name == param_name)
         }
         Stmt::Expr(Expr::Binary {
             op: BinaryOp::Assign,
@@ -20847,7 +20847,7 @@ fn target_constructor_param_initializes_field(
             right,
         }) => {
             constructor_assignment_targets_field(left, field_name)
-                && matches!(right.as_ref(), Expr::Var(name) if name == param_name)
+                && matches!(right.as_ref(), Expr::Var(name, _) if name == param_name)
         }
         _ => false,
     })
@@ -20855,8 +20855,8 @@ fn target_constructor_param_initializes_field(
 
 fn constructor_assignment_targets_field(expr: &Expr, field_name: &str) -> bool {
     match expr {
-        Expr::Var(name) => name == field_name,
-        Expr::FieldAccess(receiver, field)
+        Expr::Var(name, _) => name == field_name,
+        Expr::FieldAccess(receiver, field, _)
             if matches!(receiver.as_ref(), Expr::This) && field == field_name =>
         {
             true
@@ -21287,8 +21287,8 @@ fn stmt_assigns_field(stmt: &Stmt, field_name: &str) -> bool {
 #[cfg(test)]
 fn assignment_targets_field(target: &Expr, field_name: &str) -> bool {
     match target {
-        Expr::Var(name) => name == field_name,
-        Expr::FieldAccess(receiver, field) => {
+        Expr::Var(name, _) => name == field_name,
+        Expr::FieldAccess(receiver, field, _) => {
             field == field_name && matches!(receiver.as_ref(), Expr::This)
         }
         _ => false,
@@ -21342,7 +21342,7 @@ fn expr_assigns_field(expr: &Expr, field_name: &str) -> bool {
                 .is_some_and(|qualifier| expr_assigns_field(qualifier, field_name))
                 || args.iter().any(|arg| expr_assigns_field(arg, field_name))
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -21369,7 +21369,7 @@ fn expr_assigns_field(expr: &Expr, field_name: &str) -> bool {
             .any(|element| expr_assigns_field(element, field_name)),
         Expr::Lambda { .. } => false,
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -21884,7 +21884,7 @@ fn expr_casts_param_through_closed_enum(
                 || expr_casts_param_through_closed_enum(expr, names, param_ty, representations)
         }
         Expr::Unary { expr, .. }
-        | Expr::FieldAccess(expr, _)
+        | Expr::FieldAccess(expr, _, _)
         | Expr::MethodReference {
             receiver: Some(expr),
             ..
@@ -22007,7 +22007,7 @@ fn expr_casts_param_through_closed_enum(
             }
         },
         Expr::MethodReference { .. }
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -22018,7 +22018,7 @@ fn expr_casts_param_through_closed_enum(
 }
 
 fn expr_is_named_param(expr: &Expr, names: &[&String; 2]) -> bool {
-    matches!(expr, Expr::Var(name) if names.iter().any(|candidate| *candidate == name))
+    matches!(expr, Expr::Var(name, _) if names.iter().any(|candidate| *candidate == name))
 }
 
 fn captured_binding_names_for_method(
@@ -22515,7 +22515,7 @@ fn collect_returned_local_initializer_call_states_from_stmts(
                 }
             }
             Stmt::Assign { target, value } => {
-                if let Expr::Var(name) = target {
+                if let Expr::Var(name, _) = target {
                     match same_type_source_call_nullability_state(ty, current_method, value, facts)
                     {
                         Some(state) => {
@@ -22527,7 +22527,7 @@ fn collect_returned_local_initializer_call_states_from_stmts(
                     }
                 }
             }
-            Stmt::Return(Some(Expr::Var(name))) => {
+            Stmt::Return(Some(Expr::Var(name, _))) => {
                 if let Some(state) = local_states.get(name).copied() {
                     return_states.push(state);
                 }
@@ -22708,16 +22708,16 @@ impl<'a> SourceReturnNullabilityContext<'a> {
         scopes: &[SourceScope],
     ) -> Option<NullabilityState> {
         let field_name = match expr {
-            Expr::Var(name)
+            Expr::Var(name, _)
                 if self.field_names.contains(name)
                     && scoped_binding(scopes, name).is_none()
                     && !scoped_name_is_shadowed(scopes, name) =>
             {
                 name.as_str()
             }
-            Expr::FieldAccess(receiver, field) if is_this_receiver_expr(receiver) => field.as_str(),
-            Expr::FieldAccess(receiver, field)
-                if matches!(receiver.as_ref(), Expr::Var(name)
+            Expr::FieldAccess(receiver, field, _) if is_this_receiver_expr(receiver) => field.as_str(),
+            Expr::FieldAccess(receiver, field, _)
+                if matches!(receiver.as_ref(), Expr::Var(name, _)
                     if (name == self.type_name || self.owner.source_names.as_ref().is_some_and(|names|
                         name == &names.canonical || name == &names.binary))
                         && !self.binding_types.contains_key(name)
@@ -22768,7 +22768,7 @@ impl<'a> SourceReturnNullabilityContext<'a> {
         if let Some(state) = self.type_param_bound_call_nullability_state(expr) {
             return Some(state);
         }
-        if let Expr::FieldAccess(receiver, field) = expr
+        if let Expr::FieldAccess(receiver, field, _) = expr
             && let Some(bound) = self.type_param_bound_for_receiver(receiver)
         {
             // A generic class bound grants access to the same nullable field
@@ -22838,7 +22838,7 @@ impl<'a> SourceReturnNullabilityContext<'a> {
         }
         if args.len() == 1 && matches!(name.as_str(), "valueOf" | "value_of")
             && receiver_key.or_else(|| match receiver.as_deref() {
-                Some(Expr::Var(owner)) if !self.binding_types.contains_key(owner) => Some(owner.as_str()),
+                Some(Expr::Var(owner, _)) if !self.binding_types.contains_key(owner) => Some(owner.as_str()),
                 _ => None,
             }).is_some_and(|owner| crate::stdlib::canonical_external_receiver_type_key(owner) == "String"
                 && EffectiveFacts::new(self.facts).allows_platform_hierarchy_fallback(owner))
@@ -22902,8 +22902,8 @@ impl<'a> SourceReturnNullabilityContext<'a> {
     fn java_type_for_expr(&self, expr: &Expr) -> Option<JavaType> {
         match expr {
             Expr::Literal(literal) => Some(crate::types::literal_type(literal)),
-            Expr::Var(name) => self.binding_types.get(name).cloned(),
-            Expr::FieldAccess(receiver, field) if is_this_receiver_expr(receiver) => {
+            Expr::Var(name, _) => self.binding_types.get(name).cloned(),
+            Expr::FieldAccess(receiver, field, _) if is_this_receiver_expr(receiver) => {
                 self.binding_types.get(field).cloned()
             }
             Expr::Ternary {
@@ -22961,7 +22961,7 @@ impl<'a> SourceReturnNullabilityContext<'a> {
                 .map(|element_ty| JavaType::Array(Box::new(element_ty))),
             Expr::Unary { expr, .. } => self.java_type_for_expr(expr),
             Expr::Binary { .. }
-            | Expr::FieldAccess(_, _)
+            | Expr::FieldAccess(_, _, _)
             | Expr::MethodReference {
                 receiver: Some(_), ..
             }
@@ -23023,7 +23023,7 @@ fn type_param_bound_method_return_nullability(java_ty: &JavaType) -> Nullability
 }
 
 fn is_this_receiver_expr(expr: &Expr) -> bool {
-    matches!(expr, Expr::This) || matches!(expr, Expr::Var(name) if name == "this")
+    matches!(expr, Expr::This) || matches!(expr, Expr::Var(name, _) if name == "this")
 }
 
 #[allow(dead_code)]
@@ -23452,7 +23452,7 @@ fn source_return_expr_nullability_state(
             // primitive unboxing can require a non-null value.
             source_return_expr_nullability_state(expr, source_nullability, ctx, scopes, refinements)
         }
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             if refinements.contains(name) {
                 NullabilityState::DefinitelyNonNull
             } else {
@@ -23462,7 +23462,7 @@ fn source_return_expr_nullability_state(
                     .unwrap_or(NullabilityState::Unknown)
             }
         }
-        Expr::FieldAccess(_, _) => ctx
+        Expr::FieldAccess(_, _, _) => ctx
             .and_then(|ctx| ctx.field_nullability_for_expr(expr, scopes))
             .unwrap_or_else(|| {
                 ctx.and_then(|ctx| ctx.expr_nullability_state(expr))
@@ -23554,7 +23554,7 @@ fn receiver_expr_java_type(
     binding_types: &HashMap<String, JavaType>,
 ) -> Option<JavaType> {
     match expr {
-        Expr::Var(name) => binding_types.get(name).cloned(),
+        Expr::Var(name, _) => binding_types.get(name).cloned(),
         Expr::Cast { ty, .. } => Some(ty.clone()),
         Expr::ArrayAccess(array, _) => {
             let ty = receiver_expr_java_type(array, binding_types)?;
@@ -23564,7 +23564,7 @@ fn receiver_expr_java_type(
                 _ => None,
             }
         }
-        Expr::FieldAccess(receiver, field) if is_this_receiver_expr(receiver) => {
+        Expr::FieldAccess(receiver, field, _) if is_this_receiver_expr(receiver) => {
             binding_types.get(field).cloned()
         }
         _ => None,
@@ -23746,7 +23746,7 @@ fn collect_binding_nullability_states_from_stmt(
             collect_binding_nullability_states_from_expr(initializer, states, scopes);
         }
         Stmt::Assign { target, value } => {
-            if let Expr::Var(name) = target {
+            if let Expr::Var(name, _) = target {
                 collect_binding_nullability_assignment(name, value, states, scopes);
             }
             collect_binding_nullability_states_from_expr(target, states, scopes);
@@ -23931,7 +23931,7 @@ fn collect_binding_nullability_states_from_expr(
             left,
             right,
         } => {
-            if let Expr::Var(name) = left.as_ref() {
+            if let Expr::Var(name, _) = left.as_ref() {
                 collect_binding_nullability_assignment(name, right, states, scopes);
             }
             collect_binding_nullability_states_from_expr(left, states, scopes);
@@ -23968,7 +23968,7 @@ fn collect_binding_nullability_states_from_expr(
         Expr::Unary { expr, .. }
         | Expr::Cast { expr, .. }
         | Expr::InstanceOf { expr, .. }
-        | Expr::FieldAccess(expr, _)
+        | Expr::FieldAccess(expr, _, _)
         | Expr::MethodReference {
             receiver: Some(expr),
             ..
@@ -24076,7 +24076,7 @@ fn collect_binding_nullability_states_from_expr(
             scopes.pop();
         }
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -24135,7 +24135,7 @@ fn collect_null_comparison_binding(
     scopes: &[SourceScope],
 ) {
     if matches!(maybe_null, Expr::Literal(Literal::Null))
-        && let Expr::Var(name) = maybe_binding
+        && let Expr::Var(name, _) = maybe_binding
         && !scoped_name_is_shadowed(scopes, name)
     {
         merge_binding_nullability_state(states, name, NullabilityState::MaybeNull);
@@ -24159,7 +24159,7 @@ fn collect_null_comparison_assignment(
     else {
         return;
     };
-    if let Expr::Var(name) = left.as_ref() {
+    if let Expr::Var(name, _) = left.as_ref() {
         if !scoped_name_is_shadowed(scopes, name) {
             merge_binding_nullability_state(states, name, NullabilityState::MaybeNull);
         }
@@ -24186,7 +24186,7 @@ fn source_expr_nullability_state(expr: &Expr) -> Option<NullabilityState> {
             ..
         } if matches!(name.as_str(), "toString" | "to_string")
             && matches!(args.as_slice(), [_, Expr::Literal(Literal::Null)])
-            && matches!(receiver.as_ref(), Expr::Var(owner) if matches!(owner.as_str(), "Objects" | "objects" | "java.util.Objects")) =>
+            && matches!(receiver.as_ref(), Expr::Var(owner, _) if matches!(owner.as_str(), "Objects" | "objects" | "java.util.Objects")) =>
         {
             Some(NullabilityState::MaybeNull)
         }
@@ -24277,7 +24277,7 @@ fn initializer_receiver_key(
     receiver: &Expr,
     local_types: &HashMap<String, JavaType>,
 ) -> Option<String> {
-    if let Expr::Var(name) = receiver
+    if let Expr::Var(name, _) = receiver
         && let Some(java_ty) = local_types.get(name)
         && let Some(type_key) = external_api_receiver_type_key_without_type_env(java_ty)
     {
@@ -24288,8 +24288,8 @@ fn initializer_receiver_key(
 
 fn static_initializer_receiver_key(receiver: &Expr) -> Option<String> {
     match receiver {
-        Expr::Var(name) => Some(crate::stdlib::canonical_external_receiver_type_key(name)),
-        Expr::FieldAccess(_, _) => static_initializer_receiver_java_name(receiver)
+        Expr::Var(name, _) => Some(crate::stdlib::canonical_external_receiver_type_key(name)),
+        Expr::FieldAccess(_, _, _) => static_initializer_receiver_java_name(receiver)
             .map(|name| crate::stdlib::canonical_external_receiver_type_key(&name)),
         _ => None,
     }
@@ -24297,8 +24297,8 @@ fn static_initializer_receiver_key(receiver: &Expr) -> Option<String> {
 
 fn static_initializer_receiver_java_name(expr: &Expr) -> Option<String> {
     match expr {
-        Expr::Var(name) => Some(name.clone()),
-        Expr::FieldAccess(receiver, field) => Some(format!(
+        Expr::Var(name, _) => Some(name.clone()),
+        Expr::FieldAccess(receiver, field, _) => Some(format!(
             "{}.{}",
             static_initializer_receiver_java_name(receiver)?,
             field
@@ -24379,7 +24379,7 @@ fn collect_binding_nullability_states_by_binding_from_stmt(
             }
         }
         Stmt::Assign { target, value } => {
-            if let Expr::Var(name) = target
+            if let Expr::Var(name, _) = target
                 && let Some(binding) = scoped_binding(scopes, name).cloned()
                 && let Some(state) = source_expr_nullability_state(value)
                     .or_else(|| ctx.and_then(|ctx| ctx.field_nullability_for_expr(value, scopes)))
@@ -24387,7 +24387,7 @@ fn collect_binding_nullability_states_by_binding_from_stmt(
                 merge_binding_nullability_state_by_id(states, &binding, state);
                 merge_binding_nullability_state_by_id(return_states, &binding, state);
             }
-            if let Expr::Var(name) = target
+            if let Expr::Var(name, _) = target
                 && let Some(binding) = scoped_binding(scopes, name).cloned()
                 && let Some(state) = source_return_direct_nullability_state(value)
                     .or_else(|| ctx.and_then(|ctx| ctx.field_nullability_for_expr(value, scopes)))
@@ -24711,14 +24711,14 @@ fn collect_binding_nullability_states_by_binding_from_expr(
             left,
             right,
         } => {
-            if let Expr::Var(name) = left.as_ref()
+            if let Expr::Var(name, _) = left.as_ref()
                 && let Some(binding) = scoped_binding(scopes, name).cloned()
                 && let Some(state) = source_expr_nullability_state(right)
             {
                 merge_binding_nullability_state_by_id(states, &binding, state);
                 merge_binding_nullability_state_by_id(return_states, &binding, state);
             }
-            if let Expr::Var(name) = left.as_ref()
+            if let Expr::Var(name, _) = left.as_ref()
                 && let Some(binding) = scoped_binding(scopes, name).cloned()
                 && let Some(state) = source_return_direct_nullability_state(right)
             {
@@ -24792,7 +24792,7 @@ fn collect_binding_nullability_states_by_binding_from_expr(
         Expr::Unary { expr, .. }
         | Expr::Cast { expr, .. }
         | Expr::InstanceOf { expr, .. }
-        | Expr::FieldAccess(expr, _)
+        | Expr::FieldAccess(expr, _, _)
         | Expr::MethodReference {
             receiver: Some(expr),
             ..
@@ -24975,7 +24975,7 @@ fn collect_null_comparison_binding_by_id(
     return_states: &mut HashMap<BindingId, NullabilityState>,
 ) {
     if matches!(maybe_null, Expr::Literal(Literal::Null))
-        && let Expr::Var(name) = maybe_binding
+        && let Expr::Var(name, _) = maybe_binding
         && let Some(binding) = scoped_binding(scopes, name)
     {
         merge_binding_nullability_state_by_id(states, binding, NullabilityState::MaybeNull);
@@ -25001,7 +25001,7 @@ fn collect_null_comparison_assignment_by_id(
     else {
         return;
     };
-    if let Expr::Var(name) = left.as_ref()
+    if let Expr::Var(name, _) = left.as_ref()
         && let Some(binding) = scoped_binding(scopes, name)
     {
         merge_binding_nullability_state_by_id(states, binding, NullabilityState::MaybeNull);
@@ -25682,7 +25682,7 @@ fn collect_local_constraint_sets_from_expr(
         };
     }
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -25827,7 +25827,7 @@ fn collect_local_constraint_sets_from_expr(
             }
         }
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -25856,7 +25856,7 @@ fn jdk_map_entry_nullable_accessor_initializer(
     ) {
         return false;
     }
-    let Expr::Var(receiver_name) = receiver.as_ref() else {
+    let Expr::Var(receiver_name, _) = receiver.as_ref() else {
         return false;
     };
     matches!(
@@ -26290,7 +26290,7 @@ fn collect_local_plans_from_expr(
         )
     };
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -26402,7 +26402,7 @@ fn collect_local_plans_from_expr(
             }
         }
         Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
@@ -26475,7 +26475,7 @@ mod tests {
             let mut getters = 0;
             for member in &owner.members {
                 let Member::Method(method) = member else { continue; };
-                let Some(Stmt::Return(Some(Expr::Var(field_name)))) = method.body.as_ref()
+                let Some(Stmt::Return(Some(Expr::Var(field_name, _)))) = method.body.as_ref()
                     .and_then(|body| body.statements.first()) else { continue; };
                 if !matches!(field_name.as_str(), "values" | "empty") { continue; }
                 let field = owner.members.iter().find_map(|member| match member {
@@ -26804,18 +26804,18 @@ mod tests {
             Vec::new(),
         );
         assert_eq!(
-            context.field_nullability_for_expr(&Expr::Var("alias".into()), &[]),
+            context.field_nullability_for_expr(&Expr::Var("alias".into(), Default::default()), &[]),
             Some(NullabilityState::MaybeNull)
         );
         let mut shadow = SourceScope::default();
         shadow.idless_shadows.insert("alias".into());
         assert_eq!(
-            context.field_nullability_for_expr(&Expr::Var("alias".into()), &[shadow.clone()]),
+            context.field_nullability_for_expr(&Expr::Var("alias".into(), Default::default()), &[shadow.clone()]),
             None
         );
         assert_eq!(
             context.field_nullability_for_expr(
-                &Expr::FieldAccess(Box::new(Expr::This), "alias".into()),
+                &Expr::FieldAccess(Box::new(Expr::This), "alias".into(), Default::default()),
                 &[shadow]
             ),
             Some(NullabilityState::MaybeNull)
@@ -29774,14 +29774,14 @@ class NullableArrayBoundary {
         let block = Block {
             statements: vec![Stmt::Assign {
                 target: Expr::ArrayAccess(
-                    Box::new(Expr::Var("items".to_string())),
+                    Box::new(Expr::Var("items".to_string(), Default::default())),
                     Box::new(Expr::Binary {
                         op: BinaryOp::Assign,
                         left: Box::new(Expr::FieldAccess(
                             Box::new(Expr::This),
-                            "comparator".to_string(),
+                            "comparator".to_string(), Default::default(),
                         )),
-                        right: Box::new(Expr::Var("next".to_string())),
+                        right: Box::new(Expr::Var("next".to_string(), Default::default())),
                     }),
                 ),
                 value: Expr::Literal(Literal::Int(1)),
@@ -29800,14 +29800,14 @@ class NullableArrayBoundary {
             statements: vec![Stmt::Expr(Expr::Binary {
                 op: BinaryOp::Assign,
                 left: Box::new(Expr::ArrayAccess(
-                    Box::new(Expr::Var("items".to_string())),
+                    Box::new(Expr::Var("items".to_string(), Default::default())),
                     Box::new(Expr::Binary {
                         op: BinaryOp::Assign,
                         left: Box::new(Expr::FieldAccess(
                             Box::new(Expr::This),
-                            "comparator".to_string(),
+                            "comparator".to_string(), Default::default(),
                         )),
-                        right: Box::new(Expr::Var("next".to_string())),
+                        right: Box::new(Expr::Var("next".to_string(), Default::default())),
                     }),
                 )),
                 right: Box::new(Expr::Literal(Literal::Int(1))),
@@ -30496,12 +30496,12 @@ class TrackingStream extends InputStream {
                                 binding: Some(BindingId::new(BindingKind::Local, "value", 0)),
                             },
                             Stmt::Assign {
-                                target: Expr::Var("value".to_string()),
+                                target: Expr::Var("value".to_string(), Default::default()),
                                 value: Expr::Literal(Literal::String("shadow".to_string())),
                             },
                         ],
                     }),
-                    Stmt::Return(Some(Expr::Var("value".to_string()))),
+                    Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
                 ],
             }),
             span: Span::default(),
@@ -30598,8 +30598,8 @@ class TrackingStream extends InputStream {
             body: Some(Block {
                 statements: vec![Stmt::Assign {
                     target: Expr::FieldAccess(
-                        Box::new(Expr::Var("type".to_string())),
-                        "value".to_string(),
+                        Box::new(Expr::Var("type".to_string(), Default::default())),
+                        "value".to_string(), Default::default(),
                     ),
                     value: Expr::Literal(Literal::String("next".to_string())),
                 }],
@@ -30742,7 +30742,7 @@ class FormatLine extends CompoundLine {
             body: Some(Block {
                 statements: vec![Stmt::Assign {
                     target: Expr::ArrayAccess(
-                        Box::new(Expr::Var("type".to_string())),
+                        Box::new(Expr::Var("type".to_string(), Default::default())),
                         Box::new(Expr::Literal(Literal::Int(0))),
                     ),
                     value: Expr::Literal(Literal::Int(1)),
@@ -30787,7 +30787,7 @@ class FormatLine extends CompoundLine {
             modifiers: Vec::new(),
             body: Some(Block {
                 statements: vec![Stmt::Assign {
-                    target: Expr::Var("self".to_string()),
+                    target: Expr::Var("self".to_string(), Default::default()),
                     value: Expr::Literal(Literal::Null),
                 }],
             }),
@@ -31016,7 +31016,7 @@ class FormatLine extends CompoundLine {
                     source_name: "value".to_string(),
                     body: Block {
                         statements: vec![Stmt::Assign {
-                            target: Expr::Var("value".to_string()),
+                            target: Expr::Var("value".to_string(), Default::default()),
                             value: Expr::Literal(Literal::Null),
                         }],
                     },
@@ -31324,10 +31324,10 @@ class SourceEnhancedForNullableLocalOnly {
                 },
                 Stmt::Assign {
                     target: Expr::ArrayAccess(
-                        Box::new(Expr::Var("items".to_string())),
+                        Box::new(Expr::Var("items".to_string(), Default::default())),
                         Box::new(Expr::Binary {
                             op: BinaryOp::Assign,
-                            left: Box::new(Expr::Var("value".to_string())),
+                            left: Box::new(Expr::Var("value".to_string(), Default::default())),
                             right: Box::new(Expr::Literal(Literal::Null)),
                         }),
                     ),
@@ -31366,7 +31366,7 @@ class SourceEnhancedForNullableLocalOnly {
                     },
                     qualifier: Some(Box::new(Expr::Binary {
                         op: BinaryOp::Assign,
-                        left: Box::new(Expr::Var("value".to_string())),
+                        left: Box::new(Expr::Var("value".to_string(), Default::default())),
                         right: Box::new(Expr::Literal(Literal::Null)),
                     })),
                     args: Vec::new(),
@@ -31418,7 +31418,7 @@ class SourceEnhancedForNullableLocalOnly {
                             modifiers: Vec::new(),
                             body: Some(Block {
                                 statements: vec![Stmt::Assign {
-                                    target: Expr::Var("value".to_string()),
+                                    target: Expr::Var("value".to_string(), Default::default()),
                                     value: Expr::Literal(Literal::Null),
                                 }],
                             }),
@@ -31458,13 +31458,13 @@ class SourceEnhancedForNullableLocalOnly {
         let body = Block {
             statements: vec![Stmt::If {
                 condition: Expr::InstanceOf {
-                    expr: Box::new(Expr::Var("input".to_string())),
+                    expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
                 },
                 then_block: Block {
                     statements: vec![Stmt::Assign {
-                        target: Expr::Var("value".to_string()),
+                        target: Expr::Var("value".to_string(), Default::default()),
                         value: Expr::Literal(Literal::Null),
                     }],
                 },
@@ -31505,7 +31505,7 @@ class SourceEnhancedForNullableLocalOnly {
             statements: vec![Stmt::Expr(Expr::Binary {
                 op: BinaryOp::And,
                 left: Box::new(Expr::InstanceOf {
-                    expr: Box::new(Expr::Var("input".to_string())),
+                    expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
                 }),
@@ -31513,7 +31513,7 @@ class SourceEnhancedForNullableLocalOnly {
                     op: BinaryOp::Eq,
                     left: Box::new(Expr::Binary {
                         op: BinaryOp::Assign,
-                        left: Box::new(Expr::Var("value".to_string())),
+                        left: Box::new(Expr::Var("value".to_string(), Default::default())),
                         right: Box::new(Expr::Literal(Literal::Null)),
                     }),
                     right: Box::new(Expr::Literal(Literal::Null)),
@@ -31708,7 +31708,7 @@ class PublicMapLookup {
                 initializer: Some(helper_call_expr()),
                 binding: Some(BindingId::new(BindingKind::Local, "value", 0)),
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
 
         assert!(method_returns_local_initialized_from_call(&method));
@@ -31737,7 +31737,7 @@ class PublicMapLookup {
                     binding: Some(BindingId::new(BindingKind::Local, "value", 1)),
                 }],
             }),
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
 
         assert!(!method_returns_local_initialized_from_call(&method));
@@ -31756,10 +31756,10 @@ class PublicMapLookup {
                 binding: Some(BindingId::new(BindingKind::Local, "value", 0)),
             },
             Stmt::Assign {
-                target: Expr::Var("value".to_string()),
+                target: Expr::Var("value".to_string(), Default::default()),
                 value: Expr::Literal(Literal::String("literal".to_string())),
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
 
         assert!(!method_returns_local_initialized_from_call(&method));
@@ -31782,10 +31782,10 @@ class PublicMapLookup {
                 binding: Some(BindingId::new(BindingKind::Local, "value", 0)),
             },
             Stmt::Assign {
-                target: Expr::Var("value".to_string()),
+                target: Expr::Var("value".to_string(), Default::default()),
                 value: Expr::Literal(Literal::String("literal".to_string())),
             },
-            Stmt::Return(Some(Expr::Var("value".to_string()))),
+            Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
         ]);
         let mut ty = test_owner_type();
         ty.members = vec![
@@ -32673,7 +32673,7 @@ class GuardFlow {
             body: Some(Block {
                 statements: vec![
                     Stmt::If {
-                        condition: Expr::Var("choose".to_string()),
+                        condition: Expr::Var("choose".to_string(), Default::default()),
                         then_block: Block {
                             statements: vec![Stmt::VarDecl {
                 original_span: Default::default(),
@@ -32687,7 +32687,7 @@ class GuardFlow {
                         },
                         else_block: None,
                     },
-                    Stmt::Return(Some(Expr::Var("value".to_string()))),
+                    Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
                 ],
             }),
             span: Span::default(),
@@ -32758,11 +32758,11 @@ class GuardFlow {
                         source_name: "old".to_string(),
                         initializer: Some(Expr::FieldAccess(
                             Box::new(Expr::This),
-                            "value".to_string(),
+                            "value".to_string(), Default::default(),
                         )),
                         binding: Some(old),
                     },
-                    Stmt::Return(Some(Expr::Var("old".to_string()))),
+                    Stmt::Return(Some(Expr::Var("old".to_string(), Default::default()))),
                 ],
             }),
             span: Span::default(),
@@ -32834,7 +32834,7 @@ class GuardFlow {
                         initializer: None,
                         binding: Some(local),
                     },
-                    Stmt::Return(Some(Expr::Var("value".to_string()))),
+                    Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
                 ],
             }),
             span: Span::default(),
@@ -32905,12 +32905,12 @@ class GuardFlow {
                 statements: vec![
                     Stmt::If {
                         condition: Expr::InstanceOf {
-                            expr: Box::new(Expr::Var("input".to_string())),
+                            expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                             ty: JavaType::String,
                             binding: Some("value".to_string()),
                         },
                         then_block: Block {
-                            statements: vec![Stmt::Return(Some(Expr::Var("value".to_string())))],
+                            statements: vec![Stmt::Return(Some(Expr::Var("value".to_string(), Default::default())))],
                         },
                         else_block: None,
                     },
@@ -33002,19 +33002,19 @@ class GuardFlow {
                 statements: vec![
                     Stmt::If {
                         condition: Expr::InstanceOf {
-                            expr: Box::new(Expr::Var("input".to_string())),
+                            expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                             ty: JavaType::String,
                             binding: Some("value".to_string()),
                         },
                         then_block: Block {
                             statements: vec![Stmt::Assign {
-                                target: Expr::Var("value".to_string()),
+                                target: Expr::Var("value".to_string(), Default::default()),
                                 value: Expr::Literal(Literal::Null),
                             }],
                         },
                         else_block: None,
                     },
-                    Stmt::Return(Some(Expr::Var("value".to_string()))),
+                    Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
                 ],
             }),
             span: Span::default(),
@@ -33047,12 +33047,12 @@ class GuardFlow {
             body: Some(Block {
                 statements: vec![Stmt::Return(Some(Expr::Ternary {
                     condition: Box::new(Expr::InstanceOf {
-                        expr: Box::new(Expr::Var("input".to_string())),
+                        expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                         ty: JavaType::String,
                         binding: Some("value".to_string()),
                     }),
-                    then_expr: Box::new(Expr::Var("value".to_string())),
-                    else_expr: Box::new(Expr::Var("value".to_string())),
+                    then_expr: Box::new(Expr::Var("value".to_string(), Default::default())),
+                    else_expr: Box::new(Expr::Var("value".to_string(), Default::default())),
                 }))],
             }),
             span: Span::default(),
@@ -33133,18 +33133,18 @@ class GuardFlow {
                 statements: vec![
                     Stmt::Expr(Expr::Ternary {
                         condition: Box::new(Expr::InstanceOf {
-                            expr: Box::new(Expr::Var("input".to_string())),
+                            expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                             ty: JavaType::String,
                             binding: Some("value".to_string()),
                         }),
                         then_expr: Box::new(Expr::Binary {
                             op: BinaryOp::Assign,
-                            left: Box::new(Expr::Var("value".to_string())),
+                            left: Box::new(Expr::Var("value".to_string(), Default::default())),
                             right: Box::new(Expr::Literal(Literal::Null)),
                         }),
                         else_expr: Box::new(Expr::Literal(Literal::Null)),
                     }),
-                    Stmt::Return(Some(Expr::Var("value".to_string()))),
+                    Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
                 ],
             }),
             span: Span::default(),
@@ -33189,7 +33189,7 @@ class GuardFlow {
                     Stmt::Expr(Expr::Binary {
                         op: BinaryOp::And,
                         left: Box::new(Expr::InstanceOf {
-                            expr: Box::new(Expr::Var("input".to_string())),
+                            expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                             ty: JavaType::String,
                             binding: Some("value".to_string()),
                         }),
@@ -33197,13 +33197,13 @@ class GuardFlow {
                             op: BinaryOp::Eq,
                             left: Box::new(Expr::Binary {
                                 op: BinaryOp::Assign,
-                                left: Box::new(Expr::Var("value".to_string())),
+                                left: Box::new(Expr::Var("value".to_string(), Default::default())),
                                 right: Box::new(Expr::Literal(Literal::Null)),
                             }),
                             right: Box::new(Expr::Literal(Literal::Null)),
                         }),
                     }),
-                    Stmt::Return(Some(Expr::Var("value".to_string()))),
+                    Stmt::Return(Some(Expr::Var("value".to_string(), Default::default()))),
                 ],
             }),
             span: Span::default(),
@@ -33242,7 +33242,7 @@ class GuardFlow {
                     condition: None,
                     update: Vec::new(),
                     body: Block {
-                        statements: vec![Stmt::Return(Some(Expr::Var("value".to_string())))],
+                        statements: vec![Stmt::Return(Some(Expr::Var("value".to_string(), Default::default())))],
                     },
                     label: None,
                 }],
@@ -33280,10 +33280,10 @@ class GuardFlow {
             body: Some(Block {
                 statements: vec![
                     Stmt::Assign {
-                        target: Expr::Var("self".to_string()),
+                        target: Expr::Var("self".to_string(), Default::default()),
                         value: Expr::Literal(Literal::Null),
                     },
-                    Stmt::Return(Some(Expr::Var("self".to_string()))),
+                    Stmt::Return(Some(Expr::Var("self".to_string(), Default::default()))),
                 ],
             }),
             span: Span::default(),
@@ -33330,9 +33330,9 @@ class GuardFlow {
             body: Some(Block {
                 statements: vec![Stmt::Return(Some(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
-                    receiver: Some(Box::new(Expr::Var("type".to_string()))),
+                    receiver: Some(Box::new(Expr::Var("type".to_string(), Default::default()))),
                     name: "get".to_string(),
-                    args: vec![Expr::Var("key".to_string())],
+                    args: vec![Expr::Var("key".to_string(), Default::default())],
                     resolved: None,
                 }))],
             }),
@@ -33376,10 +33376,10 @@ class GuardFlow {
                         binding: Some(binding),
                     },
                     Stmt::Assign {
-                        target: Expr::Var("self".to_string()),
+                        target: Expr::Var("self".to_string(), Default::default()),
                         value: Expr::Literal(Literal::Null),
                     },
-                    Stmt::Return(Some(Expr::Var("self".to_string()))),
+                    Stmt::Return(Some(Expr::Var("self".to_string(), Default::default()))),
                 ],
             }),
             span: Span::default(),
@@ -33411,14 +33411,14 @@ class GuardFlow {
                     var_type: JavaType::Unknown("Object".to_string()),
                     var_name: "item".to_string(),
                     source_var_name: "item".to_string(),
-                    iterable: Expr::Var("values".to_string()),
+                    iterable: Expr::Var("values".to_string(), Default::default()),
                     body: Block {
                         statements: vec![
                             Stmt::Assign {
-                                target: Expr::Var("item".to_string()),
+                                target: Expr::Var("item".to_string(), Default::default()),
                                 value: Expr::Literal(Literal::Null),
                             },
-                            Stmt::Return(Some(Expr::Var("item".to_string()))),
+                            Stmt::Return(Some(Expr::Var("item".to_string(), Default::default()))),
                         ],
                     },
                     label: None,
@@ -33454,14 +33454,14 @@ class GuardFlow {
                     var_type: JavaType::Unknown("Object".to_string()),
                     var_name: "self__".to_string(),
                     source_var_name: "self".to_string(),
-                    iterable: Expr::Var("values".to_string()),
+                    iterable: Expr::Var("values".to_string(), Default::default()),
                     body: Block {
                         statements: vec![
                             Stmt::Assign {
-                                target: Expr::Var("self".to_string()),
+                                target: Expr::Var("self".to_string(), Default::default()),
                                 value: Expr::Literal(Literal::Null),
                             },
-                            Stmt::Return(Some(Expr::Var("self".to_string()))),
+                            Stmt::Return(Some(Expr::Var("self".to_string(), Default::default()))),
                         ],
                     },
                     label: None,
@@ -33505,7 +33505,7 @@ class GuardFlow {
             }],
             modifiers: Vec::new(),
             body: Some(Block {
-                statements: vec![Stmt::Return(Some(Expr::Var("type".to_string())))],
+                statements: vec![Stmt::Return(Some(Expr::Var("type".to_string(), Default::default())))],
             }),
             span: Span::default(),
         };
@@ -33543,7 +33543,7 @@ class GuardFlow {
                         initializer: None,
                         binding: Some(BindingId::new(BindingKind::Local, "self", 0)),
                     },
-                    Stmt::Return(Some(Expr::Var("self".to_string()))),
+                    Stmt::Return(Some(Expr::Var("self".to_string(), Default::default()))),
                 ],
             }),
             span: Span::default(),
@@ -33576,9 +33576,9 @@ class GuardFlow {
                     var_type: loop_ty.clone(),
                     var_name: "self__".to_string(),
                     source_var_name: "self".to_string(),
-                    iterable: Expr::Var("values".to_string()),
+                    iterable: Expr::Var("values".to_string(), Default::default()),
                     body: Block {
-                        statements: vec![Stmt::Return(Some(Expr::Var("self".to_string())))],
+                        statements: vec![Stmt::Return(Some(Expr::Var("self".to_string(), Default::default())))],
                     },
                     label: None,
                     binding: Some(BindingId::new(BindingKind::LoopVariable, "self", 0)),
@@ -33643,9 +33643,9 @@ class GuardFlow {
             body: Some(Block {
                 statements: vec![Stmt::Expr(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
-                    receiver: Some(Box::new(Expr::Var("BufferFacade".to_string()))),
+                    receiver: Some(Box::new(Expr::Var("BufferFacade".to_string(), Default::default()))),
                     name: "fill".to_string(),
-                    args: vec![Expr::Var("self".to_string())],
+                    args: vec![Expr::Var("self".to_string(), Default::default())],
                     resolved: None,
                 })],
             }),
@@ -33701,7 +33701,7 @@ class GuardFlow {
                 },
                 Stmt::Expr(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
-                    receiver: Some(Box::new(Expr::Var("self".to_string()))),
+                    receiver: Some(Box::new(Expr::Var("self".to_string(), Default::default()))),
                     name: "touch".to_string(),
                     args: Vec::new(),
                     resolved: None,
@@ -33729,11 +33729,11 @@ class GuardFlow {
                 var_type: buffer_facade_type(),
                 var_name: "self__".to_string(),
                 source_var_name: "self".to_string(),
-                iterable: Expr::Var("buffers".to_string()),
+                iterable: Expr::Var("buffers".to_string(), Default::default()),
                 body: Block {
                     statements: vec![Stmt::Expr(Expr::Call { origin: Default::default(),
                         type_args: Vec::new(),
-                        receiver: Some(Box::new(Expr::Var("self".to_string()))),
+                        receiver: Some(Box::new(Expr::Var("self".to_string(), Default::default()))),
                         name: "touch".to_string(),
                         args: Vec::new(),
                         resolved: None,
@@ -33770,7 +33770,7 @@ class GuardFlow {
                 },
                 qualifier: Some(Box::new(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
-                    receiver: Some(Box::new(Expr::Var("self".to_string()))),
+                    receiver: Some(Box::new(Expr::Var("self".to_string(), Default::default()))),
                     name: "touch".to_string(),
                     args: Vec::new(),
                     resolved: None,
@@ -33806,10 +33806,10 @@ class GuardFlow {
                 }],
                 body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
-                    receiver: Some(Box::new(Expr::Var("input".to_string()))),
+                    receiver: Some(Box::new(Expr::Var("input".to_string(), Default::default()))),
                     name: "read".to_string(),
                     args: vec![
-                        Expr::Var("type".to_string()),
+                        Expr::Var("type".to_string(), Default::default()),
                         Expr::Literal(Literal::Int(0)),
                         Expr::Literal(Literal::Int(1)),
                     ],
@@ -33837,10 +33837,10 @@ class GuardFlow {
                 },
                 qualifier: Some(Box::new(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
-                    receiver: Some(Box::new(Expr::Var("input".to_string()))),
+                    receiver: Some(Box::new(Expr::Var("input".to_string(), Default::default()))),
                     name: "read".to_string(),
                     args: vec![
-                        Expr::Var("buffer".to_string()),
+                        Expr::Var("buffer".to_string(), Default::default()),
                         Expr::Literal(Literal::Int(0)),
                         Expr::Literal(Literal::Int(1)),
                     ],
@@ -33865,13 +33865,13 @@ class GuardFlow {
         let mut names = HashSet::new();
         collect_input_stream_read_buffer_argument_names_from_expr(
             &Expr::ArrayAccess(
-                Box::new(Expr::Var("items".to_string())),
+                Box::new(Expr::Var("items".to_string(), Default::default())),
                 Box::new(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
-                    receiver: Some(Box::new(Expr::Var("input".to_string()))),
+                    receiver: Some(Box::new(Expr::Var("input".to_string(), Default::default()))),
                     name: "read".to_string(),
                     args: vec![
-                        Expr::Var("buffer".to_string()),
+                        Expr::Var("buffer".to_string(), Default::default()),
                         Expr::Literal(Literal::Int(0)),
                         Expr::Literal(Literal::Int(1)),
                     ],
@@ -33901,7 +33901,7 @@ class GuardFlow {
                 }],
                 body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
-                    receiver: Some(Box::new(Expr::Var("type".to_string()))),
+                    receiver: Some(Box::new(Expr::Var("type".to_string(), Default::default()))),
                     name: "clear".to_string(),
                     args: Vec::new(),
                     resolved: None,
@@ -33928,7 +33928,7 @@ class GuardFlow {
                 },
                 qualifier: Some(Box::new(Expr::Binary {
                     op: BinaryOp::Assign,
-                    left: Box::new(Expr::Var("value".to_string())),
+                    left: Box::new(Expr::Var("value".to_string(), Default::default())),
                     right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
                 })),
                 args: Vec::new(),
@@ -33964,7 +33964,7 @@ class GuardFlow {
                         modifiers: Vec::new(),
                         initializer: Some(Expr::Binary {
                             op: BinaryOp::Assign,
-                            left: Box::new(Expr::Var("value".to_string())),
+                            left: Box::new(Expr::Var("value".to_string(), Default::default())),
                             right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
                         }),
                         span: Span::default(),
@@ -34005,7 +34005,7 @@ class GuardFlow {
                         modifiers: Vec::new(),
                         body: Some(Block {
                             statements: vec![Stmt::Assign {
-                                target: Expr::Var("value".to_string()),
+                                target: Expr::Var("value".to_string(), Default::default()),
                                 value: Expr::Literal(Literal::String("changed".to_string())),
                             }],
                         }),
@@ -34042,8 +34042,8 @@ class GuardFlow {
                         ty: JavaType::String,
                         modifiers: Vec::new(),
                         initializer: Some(Expr::FieldAccess(
-                            Box::new(Expr::Var("value".to_string())),
-                            "field".to_string(),
+                            Box::new(Expr::Var("value".to_string(), Default::default())),
+                            "field".to_string(), Default::default(),
                         )),
                         span: Span::default(),
                     },
@@ -34073,8 +34073,8 @@ class GuardFlow {
                 body: LambdaBody::Block(Block {
                     statements: vec![Stmt::Assign {
                         target: Expr::FieldAccess(
-                            Box::new(Expr::Var("type".to_string())),
-                            "value".to_string(),
+                            Box::new(Expr::Var("type".to_string(), Default::default())),
+                            "value".to_string(), Default::default(),
                         ),
                         value: Expr::Literal(Literal::String("changed".to_string())),
                     }],
@@ -34096,12 +34096,12 @@ class GuardFlow {
             &Expr::Binary {
                 op: BinaryOp::Assign,
                 left: Box::new(Expr::ArrayAccess(
-                    Box::new(Expr::Var("items".to_string())),
+                    Box::new(Expr::Var("items".to_string(), Default::default())),
                     Box::new(Expr::Binary {
                         op: BinaryOp::Assign,
                         left: Box::new(Expr::FieldAccess(
-                            Box::new(Expr::Var("value".to_string())),
-                            "field".to_string(),
+                            Box::new(Expr::Var("value".to_string(), Default::default())),
+                            "field".to_string(), Default::default(),
                         )),
                         right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
                     }),
@@ -34130,8 +34130,8 @@ class GuardFlow {
                 qualifier: Some(Box::new(Expr::Binary {
                     op: BinaryOp::Assign,
                     left: Box::new(Expr::FieldAccess(
-                        Box::new(Expr::Var("value".to_string())),
-                        "field".to_string(),
+                        Box::new(Expr::Var("value".to_string(), Default::default())),
+                        "field".to_string(), Default::default(),
                     )),
                     right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
                 })),
@@ -34169,8 +34169,8 @@ class GuardFlow {
                         initializer: Some(Expr::Binary {
                             op: BinaryOp::Assign,
                             left: Box::new(Expr::FieldAccess(
-                                Box::new(Expr::Var("value".to_string())),
-                                "field".to_string(),
+                                Box::new(Expr::Var("value".to_string(), Default::default())),
+                                "field".to_string(), Default::default(),
                             )),
                             right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
                         }),
@@ -34202,7 +34202,7 @@ class GuardFlow {
                 body: LambdaBody::Expr(Box::new(Expr::Binary {
                     op: BinaryOp::Assign,
                     left: Box::new(Expr::ArrayAccess(
-                        Box::new(Expr::Var("type".to_string())),
+                        Box::new(Expr::Var("type".to_string(), Default::default())),
                         Box::new(Expr::Literal(Literal::Int(0))),
                     )),
                     right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
@@ -34227,12 +34227,12 @@ class GuardFlow {
                     Box::new(Expr::Binary {
                         op: BinaryOp::Assign,
                         left: Box::new(Expr::ArrayAccess(
-                            Box::new(Expr::Var("values".to_string())),
+                            Box::new(Expr::Var("values".to_string(), Default::default())),
                             Box::new(Expr::Literal(Literal::Int(0))),
                         )),
                         right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
                     }),
-                    "field".to_string(),
+                    "field".to_string(), Default::default(),
                 )),
                 right: Box::new(Expr::Literal(Literal::Int(1))),
             },
@@ -34258,7 +34258,7 @@ class GuardFlow {
                 qualifier: Some(Box::new(Expr::Binary {
                     op: BinaryOp::Assign,
                     left: Box::new(Expr::ArrayAccess(
-                        Box::new(Expr::Var("values".to_string())),
+                        Box::new(Expr::Var("values".to_string(), Default::default())),
                         Box::new(Expr::Literal(Literal::Int(0))),
                     )),
                     right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
@@ -34301,7 +34301,7 @@ class GuardFlow {
                         body: Some(Block {
                             statements: vec![Stmt::Assign {
                                 target: Expr::ArrayAccess(
-                                    Box::new(Expr::Var("values".to_string())),
+                                    Box::new(Expr::Var("values".to_string(), Default::default())),
                                     Box::new(Expr::Literal(Literal::Int(0))),
                                 ),
                                 value: Expr::Literal(Literal::String("changed".to_string())),
@@ -34334,7 +34334,7 @@ class GuardFlow {
                 }],
                 body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
-                    receiver: Some(Box::new(Expr::Var("view".to_string()))),
+                    receiver: Some(Box::new(Expr::Var("view".to_string(), Default::default()))),
                     name: "clear".to_string(),
                     args: Vec::new(),
                     resolved: None,
@@ -34375,7 +34375,7 @@ class GuardFlow {
                         body: Some(Block {
                             statements: vec![Stmt::Expr(Expr::Call { origin: Default::default(),
                                 type_args: Vec::new(),
-                                receiver: Some(Box::new(Expr::Var("view".to_string()))),
+                                receiver: Some(Box::new(Expr::Var("view".to_string(), Default::default()))),
                                 name: "clear".to_string(),
                                 args: Vec::new(),
                                 resolved: None,
@@ -34403,31 +34403,31 @@ class GuardFlow {
             kind: crate::java_ir::ConstructorInvocationKind::This,
             args: vec![
                 Expr::FieldAccess(
-                    Box::new(Expr::Var("owner".to_string())),
-                    "field".to_string(),
+                    Box::new(Expr::Var("owner".to_string(), Default::default())),
+                    "field".to_string(), Default::default(),
                 ),
                 Expr::Binary {
                     op: BinaryOp::Assign,
                     left: Box::new(Expr::FieldAccess(
-                        Box::new(Expr::Var("mut_owner".to_string())),
-                        "field".to_string(),
+                        Box::new(Expr::Var("mut_owner".to_string(), Default::default())),
+                        "field".to_string(), Default::default(),
                     )),
                     right: Box::new(Expr::Literal(Literal::Int(1))),
                 },
                 Expr::Binary {
                     op: BinaryOp::Assign,
                     left: Box::new(Expr::ArrayAccess(
-                        Box::new(Expr::Var("items".to_string())),
+                        Box::new(Expr::Var("items".to_string(), Default::default())),
                         Box::new(Expr::Literal(Literal::Int(0))),
                     )),
                     right: Box::new(Expr::Literal(Literal::Int(1))),
                 },
                 Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
-                    receiver: Some(Box::new(Expr::Var("input".to_string()))),
+                    receiver: Some(Box::new(Expr::Var("input".to_string(), Default::default()))),
                     name: "read".to_string(),
                     args: vec![
-                        Expr::Var("buffer".to_string()),
+                        Expr::Var("buffer".to_string(), Default::default()),
                         Expr::Literal(Literal::Int(0)),
                         Expr::Literal(Literal::Int(1)),
                     ],
@@ -34435,14 +34435,14 @@ class GuardFlow {
                 },
                 Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
-                    receiver: Some(Box::new(Expr::Var("view".to_string()))),
+                    receiver: Some(Box::new(Expr::Var("view".to_string(), Default::default()))),
                     name: "clear".to_string(),
                     args: Vec::new(),
                     resolved: None,
                 },
                 Expr::Binary {
                     op: BinaryOp::Assign,
-                    left: Box::new(Expr::Var("local".to_string())),
+                    left: Box::new(Expr::Var("local".to_string(), Default::default())),
                     right: Box::new(Expr::Literal(Literal::String("changed".to_string()))),
                 },
             ],
@@ -34497,7 +34497,7 @@ class GuardFlow {
                     kind: crate::java_ir::ConstructorInvocationKind::Super,
                     args: vec![Expr::Binary {
                         op: BinaryOp::Assign,
-                        left: Box::new(Expr::Var("value".to_string())),
+                        left: Box::new(Expr::Var("value".to_string(), Default::default())),
                         right: Box::new(Expr::Literal(Literal::Null)),
                     }],
                     resolved: None,
@@ -34538,7 +34538,7 @@ class GuardFlow {
             }],
             modifiers: Vec::new(),
             body: Some(Block {
-                statements: vec![Stmt::Return(Some(Expr::Var("type".to_string())))],
+                statements: vec![Stmt::Return(Some(Expr::Var("type".to_string(), Default::default())))],
             }),
             span: Span::default(),
         };
@@ -34576,7 +34576,7 @@ class GuardFlow {
                     type_args: Vec::new(),
                     receiver: None,
                     name: "consume".to_string(),
-                    args: vec![Expr::Var("value".to_string())],
+                    args: vec![Expr::Var("value".to_string(), Default::default())],
                     resolved: None,
                 }))],
             }),
@@ -39131,7 +39131,7 @@ fn collect_facade_mut_borrow_argument_names_from_expr(
                     && abi.args.len() == args.len()
                     && {
                         let receiver_ty = receiver.as_deref().and_then(|receiver| match receiver {
-                            Expr::Var(name) => local_types.get(name),
+                            Expr::Var(name, _) => local_types.get(name),
                             _ => None,
                         });
                         let receiver_owner = receiver_ty.and_then(|ty| match ty {
@@ -39150,7 +39150,7 @@ fn collect_facade_mut_borrow_argument_names_from_expr(
                     && receiver.as_deref().is_some_and(|receiver| {
                         facade_abi_matches_receiver_expr(abi, receiver, local_types)
                     })
-                    && let Some(Expr::Var(name)) = receiver.as_deref()
+                    && let Some(Expr::Var(name, _)) = receiver.as_deref()
                 {
                     mutated.insert(name.clone());
                 }
@@ -39158,7 +39158,7 @@ fn collect_facade_mut_borrow_argument_names_from_expr(
                     if !slot.contains_mut_borrow() {
                         continue;
                     }
-                    if let Some(Expr::Var(name)) = args.get(index) {
+                    if let Some(Expr::Var(name, _)) = args.get(index) {
                         mutated.insert(name.clone());
                     }
                 }
@@ -39180,7 +39180,7 @@ fn collect_facade_mut_borrow_argument_names_from_expr(
                 );
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -39320,7 +39320,7 @@ fn collect_facade_mut_borrow_argument_names_from_expr(
         Expr::Lambda { .. }
         | Expr::MethodReference { .. }
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -39381,7 +39381,7 @@ fn local_receiver_type<'a>(
     local_types: &'a HashMap<String, JavaType>,
 ) -> Option<&'a JavaType> {
     match receiver {
-        Expr::Var(name) => local_types.get(name),
+        Expr::Var(name, _) => local_types.get(name),
         _ => None,
     }
 }
@@ -39491,12 +39491,12 @@ fn collect_field_receiver_read_names_from_stmts(statements: &[Stmt], read: &mut 
 
 fn collect_field_receiver_read_names_from_expr(expr: &Expr, read: &mut HashSet<String>) {
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
         } => {
-            if let Expr::Var(name) = receiver.as_ref() {
+            if let Expr::Var(name, _) = receiver.as_ref() {
                 read.insert(name.clone());
             }
             collect_field_receiver_read_names_from_expr(receiver, read);
@@ -39583,7 +39583,7 @@ fn collect_field_receiver_read_names_from_expr(expr: &Expr, read: &mut HashSet<S
         },
         Expr::MethodReference { .. }
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -39739,7 +39739,7 @@ fn collect_map_view_backing_receiver_mutated_names_from_expr(
             {
                 mutated.insert(root.to_string());
             }
-            if let Some(Expr::Var(receiver_name)) = receiver.as_deref()
+            if let Some(Expr::Var(receiver_name, _)) = receiver.as_deref()
                 && crate::stdlib::native_collection_method_name_mutates_receiver(name)
                 && let Some(root) = aliases.get(receiver_name)
             {
@@ -39787,7 +39787,7 @@ fn collect_map_view_backing_receiver_mutated_names_from_expr(
                 );
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -39869,7 +39869,7 @@ fn collect_map_view_backing_receiver_mutated_names_from_expr(
             mutated.extend(lambda_mutated);
         }
         Expr::MethodReference { .. }
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -39929,7 +39929,7 @@ fn collect_field_receiver_mutated_names_from_expr(expr: &Expr, mutated: &mut Has
         Expr::Unary { expr, .. }
         | Expr::Cast { expr, .. }
         | Expr::InstanceOf { expr, .. }
-        | Expr::FieldAccess(expr, _)
+        | Expr::FieldAccess(expr, _, _)
         | Expr::MethodReference {
             receiver: Some(expr),
             ..
@@ -40029,7 +40029,7 @@ fn collect_field_receiver_mutated_names_from_expr(expr: &Expr, mutated: &mut Has
         }
         Expr::MethodReference { .. }
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -40072,7 +40072,7 @@ fn collection_view_mutating_receiver_name(receiver: Option<&Expr>, call: &Expr) 
     if !mutates_view {
         return None;
     }
-    let Expr::Var(name) = map_receiver.as_ref() else {
+    let Expr::Var(name, _) = map_receiver.as_ref() else {
         return None;
     };
     Some(name.clone())
@@ -40080,12 +40080,12 @@ fn collection_view_mutating_receiver_name(receiver: Option<&Expr>, call: &Expr) 
 
 fn collect_field_receiver_assignment_target_name(expr: &Expr, mutated: &mut HashSet<String>) {
     match expr {
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
         } => {
-            if let Expr::Var(name) = receiver.as_ref() {
+            if let Expr::Var(name, _) = receiver.as_ref() {
                 mutated.insert(name.clone());
             }
             collect_field_receiver_mutated_names_from_expr(receiver, mutated);
@@ -40233,7 +40233,7 @@ fn collect_array_element_mutated_names_from_expr(expr: &Expr, mutated: &mut Hash
         Expr::Unary { expr, .. }
         | Expr::Cast { expr, .. }
         | Expr::InstanceOf { expr, .. }
-        | Expr::FieldAccess(expr, _)
+        | Expr::FieldAccess(expr, _, _)
         | Expr::MethodReference {
             receiver: Some(expr),
             ..
@@ -40330,7 +40330,7 @@ fn collect_array_element_mutated_names_from_expr(expr: &Expr, mutated: &mut Hash
         }
         Expr::MethodReference { .. }
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -40548,7 +40548,7 @@ fn collect_input_stream_read_buffer_argument_names_from_expr(
         } => {
             if name == "read"
                 && args.len() == 3
-                && let Some(Expr::Var(name)) = args.first()
+                && let Some(Expr::Var(name, _)) = args.first()
             {
                 names.insert(name.clone());
             }
@@ -40586,7 +40586,7 @@ fn collect_input_stream_read_buffer_argument_names_from_expr(
                 collect_input_stream_read_buffer_argument_names_from_expr(&case.value, names);
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -40654,7 +40654,7 @@ fn collect_input_stream_read_buffer_argument_names_from_expr(
         }
         Expr::MethodReference { .. }
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -40820,7 +40820,7 @@ fn collect_mutated_local_names_from_expr(expr: &Expr, mutated: &mut HashSet<Stri
                 collect_mutated_local_names_from_expr(&case.value, mutated);
             }
         }
-        Expr::FieldAccess(receiver, _)
+        Expr::FieldAccess(receiver, _, _)
         | Expr::MethodReference {
             receiver: Some(receiver),
             ..
@@ -40919,7 +40919,7 @@ fn collect_mutated_local_names_from_expr(expr: &Expr, mutated: &mut HashSet<Stri
         }
         Expr::MethodReference { .. }
         | Expr::Literal(_)
-        | Expr::Var(_)
+        | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
         | Expr::ClassLiteral(_)
@@ -40975,7 +40975,7 @@ fn map_view_call_backing_receiver(receiver: &Expr) -> Option<&Expr> {
 
 fn collect_assignment_target_name(expr: &Expr, mutated: &mut HashSet<String>) {
     match expr {
-        Expr::Var(name) => {
+        Expr::Var(name, _) => {
             mutated.insert(name.clone());
         }
         Expr::ArrayAccess(array, index) => {
@@ -40985,8 +40985,8 @@ fn collect_assignment_target_name(expr: &Expr, mutated: &mut HashSet<String>) {
             collect_mutated_local_names_from_expr(array, mutated);
             collect_mutated_local_names_from_expr(index, mutated);
         }
-        Expr::FieldAccess(receiver, _) => {
-            if let Expr::Var(name) = receiver.as_ref() {
+        Expr::FieldAccess(receiver, _, _) => {
+            if let Expr::Var(name, _) = receiver.as_ref() {
                 mutated.insert(name.clone());
             }
             collect_mutated_local_names_from_expr(receiver, mutated);
@@ -40997,7 +40997,7 @@ fn collect_assignment_target_name(expr: &Expr, mutated: &mut HashSet<String>) {
 
 fn array_access_root_name(expr: &Expr) -> Option<&str> {
     match expr {
-        Expr::Var(name) => Some(name),
+        Expr::Var(name, _) => Some(name),
         Expr::ArrayAccess(array, _) => array_access_root_name(array),
         _ => None,
     }
@@ -41005,15 +41005,15 @@ fn array_access_root_name(expr: &Expr) -> Option<&str> {
 
 fn static_receiver_name(receiver: &Expr) -> Option<&str> {
     match receiver {
-        Expr::Var(name) => Some(name),
+        Expr::Var(name, _) => Some(name),
         _ => None,
     }
 }
 
 fn receiver_root_name(expr: &Expr) -> Option<&str> {
     match expr {
-        Expr::Var(name) => Some(name),
-        Expr::FieldAccess(receiver, _) | Expr::ArrayAccess(receiver, _) => {
+        Expr::Var(name, _) => Some(name),
+        Expr::FieldAccess(receiver, _, _) | Expr::ArrayAccess(receiver, _) => {
             receiver_root_name(receiver)
         }
         Expr::Call {
@@ -41368,7 +41368,7 @@ fn stmt_returns_only_refined_non_null_locals(
     saw_return: &mut bool,
 ) -> bool {
     match stmt {
-        Stmt::Return(Some(Expr::Var(name))) if refinements.contains(name) => {
+        Stmt::Return(Some(Expr::Var(name, _))) if refinements.contains(name) => {
             *saw_return = true;
             true
         }
@@ -41601,7 +41601,7 @@ fn source_static_initialized_singleton_getter<'a>(
         return None;
     }
     let body = method.body.as_ref()?;
-    let [Stmt::Return(Some(Expr::Var(field_name)))] = body.statements.as_slice() else {
+    let [Stmt::Return(Some(Expr::Var(field_name, _)))] = body.statements.as_slice() else {
         return None;
     };
     ty.members.iter().find_map(|member| {
@@ -41636,8 +41636,8 @@ fn direct_self_field_return_type(ty: &TypeDecl, method: &MethodDecl) -> Option<J
         return None;
     };
     let field_name = match expr {
-        Expr::Var(name) => name,
-        Expr::FieldAccess(receiver, field) if matches!(receiver.as_ref(), Expr::This) => field,
+        Expr::Var(name, _) => name,
+        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => field,
         _ => return None,
     };
     ty.members.iter().find_map(|member| match member {
@@ -41725,13 +41725,13 @@ fn stmt_returns_local_initialized_from_call(
             false
         }
         Stmt::Assign { target, value } => {
-            if let Expr::Var(name) = target {
+            if let Expr::Var(name, _) = target {
                 let is_call_alias = expr_is_call_result_or_call_alias(value, visible_call_aliases);
                 visible_call_aliases.insert(name.clone(), is_call_alias);
             }
             false
         }
-        Stmt::Return(Some(Expr::Var(name))) => visible_call_aliases.get(name) == Some(&true),
+        Stmt::Return(Some(Expr::Var(name, _))) => visible_call_aliases.get(name) == Some(&true),
         Stmt::If {
             then_block,
             else_block,
@@ -41758,7 +41758,7 @@ fn expr_is_call_result_or_call_alias(
 ) -> bool {
     match expr {
         Expr::Call { .. } | Expr::New { .. } => true,
-        Expr::Var(name) => visible_call_aliases.get(name) == Some(&true),
+        Expr::Var(name, _) => visible_call_aliases.get(name) == Some(&true),
         Expr::Cast { expr, .. } => expr_is_call_result_or_call_alias(expr, visible_call_aliases),
         _ => false,
     }
@@ -42029,7 +42029,7 @@ fn collect_exact_returned_var_names_from_stmts<'a>(
 ) {
     for stmt in statements {
         match stmt {
-            Stmt::Return(Some(Expr::Var(name))) => {
+            Stmt::Return(Some(Expr::Var(name, _))) => {
                 names.insert(name.as_str());
             }
             Stmt::If {
@@ -42767,7 +42767,7 @@ fn collect_returned_var_types_from_stmt<'a>(
     out: &mut Vec<&'a JavaType>,
 ) -> bool {
     match stmt {
-        Stmt::Return(Some(Expr::Var(name))) => {
+        Stmt::Return(Some(Expr::Var(name, _))) => {
             let Some(Some(java_ty)) = local_types.get(name.as_str()) else {
                 return false;
             };
@@ -45264,7 +45264,7 @@ fn seed_identity_set_birth_allocations(
                     }
                 }
                 Stmt::Assign { target, value } => match target {
-                    Expr::Var(name) => {
+                    Expr::Var(name, _) => {
                         if let Some(binding) = active.get(name) {
                             if let Some(ty) = env.local_type(name)
                                 && is_birth(value, ty, &env, program, facts, reps, binders)
@@ -45288,7 +45288,7 @@ fn seed_identity_set_birth_allocations(
                             out.push(Target::Field(FieldKey::rust_identity(&owner.name, name)));
                         }
                     }
-                    Expr::FieldAccess(receiver, name)
+                    Expr::FieldAccess(receiver, name, _)
                         if matches!(receiver.as_ref(), Expr::This) =>
                     {
                         if let Some(field) = owner.members.iter().find_map(|m| match m {

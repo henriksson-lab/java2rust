@@ -53,8 +53,8 @@ impl SourceLocalSlots {
                 | Expr::ArrayAccess(..)
                 | Expr::InstanceOf { .. }
                 | Expr::Literal(Literal::Null) => true,
-                Expr::Var(name) => scope.runtime.contains(name),
-                Expr::FieldAccess(receiver, field) if field == "length" => matches!(
+                Expr::Var(name, _) => scope.runtime.contains(name),
+                Expr::FieldAccess(receiver, field, _) if field == "length" => matches!(
                     crate::types::infer_expr_type(receiver, &scope.types),
                     JavaType::Array(_)
                 ),

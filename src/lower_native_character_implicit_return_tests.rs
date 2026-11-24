@@ -12,7 +12,7 @@ fn nullable_character_unboxing_uses_physical_header_in_both_text_backends() {
             shape.ownership=ownership;
             env.insert_local_shape("value",shape);
             let value=lower_optional_boxed_primitive_expr_for_primitive_context(
-                &Expr::Var("value".into()),PrimitiveType::Char,&env,ctx,&ExprRefinements::default()).unwrap();
+                &Expr::Var("value".into(), Default::default()),PrimitiveType::Char,&env,ctx,&ExprRefinements::default()).unwrap();
             let text=emit::emit_expr(&value);
             assert!(text.contains(".char_value()"),"text={managed_text}, ownership={ownership:?}: {text}");
             assert!(!text.contains(".copied()"),"the owning header is never Copy: {text}");

@@ -63,6 +63,7 @@ fn mixed_frontiers_keep_every_manifest_row_and_later_lowering() {
  public int[] array(int n) { return new int[n]; }
  public long wide(long x) { return x + 1L; }
  public int later() { return value; }
+ public void fail(RuntimeException error) { throw error; }
 }
 "#,
     )
@@ -201,6 +202,19 @@ fn mixed_frontiers_keep_every_manifest_row_and_later_lowering() {
         later[0].stages.values().all(|s| s.status == "ok"),
         "later valid method must still be fully inspected: {:#?}",
         later[0]
+    );
+    let throwing = report
+        .rows
+        .iter()
+        .find(|r| {
+            r.original_declaration_identity
+                .as_deref()
+                .is_some_and(|id| id.contains("raw_name: \"fail\""))
+        })
+        .expect("original throw callback");
+    assert!(
+        throwing.stages.values().all(|s| s.status == "ok"),
+        "actual Throwable check must remain inspectable structured IR: {throwing:#?}"
     );
     assert!(
         report.rows.iter().any(|r| r.kind == "FieldInitializerRhs"
