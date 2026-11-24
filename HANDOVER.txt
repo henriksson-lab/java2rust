@@ -1,3 +1,51 @@
+A931 ACTUAL BUILDER MILESTONE PASSED — goal ACTIVE / fullCLI UNFULFILLED
+2026-11-24. Latest note supersedes pending-run status below. Code ea00f60;
+this documentation commit records its fresh production evidence.
+
+.tmp/a931-builder-r3-execution/CONSOLIDATED.json TERMINAL PASS, allguardsEqual/
+childrenreaped. Actual51translated productioncallbacks compile and execute56rows
+BYTE-EXACT to untouchedJava oracle (SHAce50e3d67329038a0cfd87cde87ec5b315f726e401dcc95177f3fc76901874a5).
+32definitionclasses/369otherexplicitunbound/420manifest retained; pin26sources/
+116trackedrows unchanged. Generated runtime classpath empty, checkJNI true,
+Rust/Java8MB. Actual598.450s. APIproducer .tmp/a931-focused-r3/producer/root-libtest
+ aa2358aa3143a2e84080646d884f7898d5b8e0a792968e641a03b9c163ee1487.
+R2full167coretests attribution and exact2testonlydelta revalidated. No wholeCLI
+Rust/parity or completeR3fullsuite claim. Profilingflag enabled but libtest capture
+suppressed successfulphase logs; no fabricated timing split. Controller94086
+terminal; allMain/frozen verification guards released. Allwritersclosed.
+
+Next coherent batch plan ready, not implemented yet:
+- .tmp/a931-public-interface-option-plan/PLAN.txt: exactpublicInterfaceReceipt
+  fromownedjavac mode+publicmember/owner+CLASS/java.base/TOP_LEVEL initialtier,
+  carriedMemberKey→binderpreparedcallsite→backendinvoke_interface. Preserve
+  genericdeclared/instantiated result equality, original operandconversions,
+  expansion andvirtual/special/static distinctions. No targetname whitelist.
+- Runtime design from date_vertical_fixture: C-side opaque preparedcallsite
+  (prepare/call/drop) owns fixedarity publicLookup.unreflect MethodHandle;
+  Rust Method::prepare_public_interface returnsMethod withOptionArc<Callsite>
+  retainingArc<Member>, Method::invoke_interface explicit. Existing virtual/
+  nonvirtual interfaceguards remain. Receiver/args validation, I/Z/Ctransport
+  boxing/declaredresult decode, Throwableidentity, global/local cleanup and
+  publiclookup/moduleaccessfailures musthavefocusedtests beforecompileenable.
+- Original/JNI mechanism8record probes PASS onunchangedruntime24files:
+  .tmp/a932-interface-methodhandle-probe/RESULT.json,
+  .tmp/a932-interface-jni-prototype/RESULT.json. No runtime/compilerimplementation
+  or translatedinterfaceacceptance yet. No representationredesign needed for
+  publicjava.util slice; Source/nonpublic/modulecaller contracts remainfrontiers.
+- ActualnextOptionclosure adds5methods toBuilder51: acceptsArg()Z, private
+  add(String)V, clearValues()V, hasValueSeparator()Z, processValue(String)V.
+  CallsList.size/add/clear plusexistingString.indexOf/substring. processValue is
+  package-private correctentry; addValueForProcessing DOESNOTEXIST inpin and
+  publicdeprecatedaddValue(String) alwaysthrows, neverrepurposeit.
+  KeepgetValue/getValues/checkcast/Utilarrayclosure separate untiltheirproofs.
+
+Needexplainpublic-interface boundedruntime/compiler approach beforecoding
+(alreadyreviewedmechanism); coordinateexplicitfileownership andcheapcontracts.
+Current verified Main clean except.tmp beforethisdocupdate. Commitcoherent
+verifiedboundaries, exclude.tmp/pins/generated. Fullall26/allmembers goal unchanged.
+
+----- Earlier notes (historical where superseded) -----
+
 A931 VERIFIED CONDITIONAL/ARGUMENT CHECKPOINT — goal ACTIVE / fullCLI UNFULFILLED
 2026-11-24. This leading note supersedes older in-progress A931 notes below.
 Current code checkpoint is the commit containing this note. See

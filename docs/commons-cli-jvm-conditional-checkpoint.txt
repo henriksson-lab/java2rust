@@ -74,7 +74,7 @@ Native explicit probe 7b3b21d1831adee6cd392d1e0fd840a08fbded33272f4877dc9ee7ffb0
 Producer binaries live in their named scratch checkpoint producer/ directories;
 never substitute target/debug or a later build for these roles.
 
-Actual production Builder milestone (still unaccepted at this checkpoint)
+Actual production Builder milestone (verified bounded component)
 The maintained ignored actual-CLI test now selects51 exact callbacks (including
 private Option(Builder) and Builder(String)), with369remaining explicit unbound
 entries and complete420manifest; untouched26production/116pinrows/32headers.
@@ -89,11 +89,26 @@ sameErasure=true for Class<capture>→Class<?>. The general argument repair abov
 addresses that exact guard. Evidence .tmp/a931-builder-r4-execution/CONSOLIDATED.json
 and .tmp/a931-builder-argument-localization/. This failure is not a pass.
 
-A fresh actual-Builder-only execution on immutable R3 is pending/running under
-.tmp/a931-builder-r3-execution/. Its controller requires terminal R3 basic parity,
-rechecks all33R2core logs/verdicts and the exact two-test-file delta, authenticates
-R3 API producer/pin116/tools, and enables profiling with a1200s timeout. Inspect
-its final RESULT before claiming any Builder compile or behavioral acceptance.
+Fresh actual-Builder-only execution on immutable R3 is TERMINAL
+PASS_R3_BUILDER_WITH_ATTRIBUTED_R2_CORE. Evidence:
+.tmp/a931-builder-r3-execution/{RESULT,CONSOLIDATED}.json.
+The maintained ignored test compiles the generated Rust and runs all51selected
+production callbacks with0selected unbound,369other explicit unbound entries,
+32definition classes and an empty generated runtime classpath. Original56rows
+and translated56rows match BYTE-EXACT SHA256
+ ce50e3d67329038a0cfd87cde87ec5b315f726e401dcc95177f3fc76901874a5.
+Actual test598.450s, -Xcheck:jni enabled. FrozenR2/R3source trees, exact two-test
+file delta, all33R2core log/verdicts, R3API producer, pin116/commit, tools and
+artifacts rechecked; all guards equal and all children reaped. This is bounded
+Builder/Option/Validator parity, not all420callback/whole-CLI acceptance.
+
+The controller required terminal R3 basic parity and authenticated API host
+ aa2358aa3143a2e84080646d884f7898d5b8e0a792968e641a03b9c163ee1487.
+Failed prelaunch setup/schema/cache checks are retained. No actual test child
+ran before all preconditions passed. Profiling was enabled, but successful
+libtest capture suppressed detailed phase stderr; only aggregate timings and
+artifact boundaries are available. No timing decomposition is fabricated and
+no expensive rerun was performed merely to recover logs.
 
 Limits and next work
 - Boxed conditional conditions/operands, unsupported numeric lanes, result type
