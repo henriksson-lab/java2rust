@@ -1,3 +1,12 @@
+CURRENT ENTRY — 2026-11-24 A923
+Optional JNI field/reference runtime now independently verified; see
+commons-cli-jvm-field-runtime-checkpoint.txt. Actual objects/fields, UTF16,
+metadata initialization timing, type/null/identity checks and scoped-thread/TLS
+lifetime coverage pass; no native object mirror. Root translator is unchanged.
+Next checked JVM SOURCE reference family and existing-receiver field lowering
+must precede constructor scaffold activation. No fullCLI/JVM backend acceptance;
+latest complete corpus measurement remains historicalA920 RustFAIL4.
+
 CURRENT ENTRY — 2026-11-24 A922
 Declared and implicit constructor syntax phases now share the native initializer
 inventory. Source compiles; new9/preservation25 and real pinned-JDK prepared TYPE

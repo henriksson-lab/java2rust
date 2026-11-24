@@ -1,0 +1,11 @@
+[package]
+name = "java2rust-jvm"
+version = "0.1.0"
+edition = "2024"
+links = "java2rust_jvm_bridge"
+build = "build.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

@@ -1,0 +1,74 @@
+A923 JVM field runtime foundation — 2026-11-24
+Goal ACTIVE / UNFULFILLED. New opt-in runtime/java-jvm crate is independently
+verified. No translator dependency, runtime-bundle registration, SOURCE backend
+activation or full CLI acceptance is claimed. Existing compiler/runtime3174
+tracked inputs remained byte-identical throughout verification.
+
+Implemented
+Actual JNI global references, UTF16 Strings, Class objects and declared field
+metadata. Rust reference Clone shares an owned global; explicit duplication uses
+NewGlobalRef; identity uses IsSameObject. No native Java object payload, peer-ID
+state or field-value mirror. Class/type/reflected Field globals retain metadata.
+Declared lookup checks exact owner/name/descriptor, not a superclass search.
+Int/boolean/char/reference operations validate kind/receiver/assignability before
+JNI access; static accesses and final writes are refused. Null accesses retain
+actual JVM NPE objects; pending errors never become a successful null/default.
+Actual public-zero construction is a low-level reflection primitive, not SOURCE
+constructor authority. Void calls are low-level JNI dispatch, not reflective
+caller-access policy. Class loading currently selects the explicit system loader.
+
+Lifetimes and threads
+Jvm is creator-thread-owned (!Send, Sync). References and field metadata borrow
+it; mutable close is unavailable while live handles borrow it. Scoped workers
+use their own JNI environments. attach_thread scopes preserve Java thread identity
+across operations and support nested guards dropped in any order. Unscoped calls
+on detached workers use temporary attachments, not a persistent Java thread.
+Native owned-attachment leases, independent of Rust Drop, delay destruction until
+TLS cleanup completes. This is essential: std::thread::scope completion can
+precede OS TLS destructors, and safe mem::forget must not produce use-after-free.
+Unexpected detach failure retains the lease and may block shutdown rather than
+free a still-used VM. Future raw import/callback APIs must preserve entry/close
+coordination; this batch does not supply callback registration or those receipts.
+
+Evidence
+.tmp/a923-jvm-field-runtime/final-r1/verification-r2/RESULT.json terminal PASS:
+strict C/Rust build, actual -Xcheck:jni integration1PASS, compile-fail5PASS;
+all source/tool/artifact guards equal and all children reaped. Source9 files,
+existing3174 inputs, JDK19 binaries/modules/libjvm/headers, Rust/C tools and actual
+regular library/test-host/native archive hashes are recorded. ldd proves selected
+libjvm resolution. The five compile-fail cases check owner thread, reference
+escape, live-reference/field shutdown and moving a thread attachment guard.
+Integration covers hidden fields, declared-only lookup, descriptor/kind/static/
+final/type refusals, aliases/null/real Throwable identity, lossless UTF16, Java
+mutation seen in Rust, metadata without class initialization, references surviving
+receiver/metadata drop, foreign-thread deletion, four worker identities and eight
+forgotten guards followed by creator shutdown. Actual field IDs are obtained only
+after validated access, not metadata lookup.
+
+Independent original Java receipt:
+ .tmp/a923-jvm-field-runtime-original-r4/RESULT.json
+Its four classfiles are byte-identical to the integrated test's javac output.
+Java fixture SHA768f8ebe7d23ddfc45f2e72024851cf85601611454a7c85930e030aada4549eb.
+RUST_MIN_STACK=8388608; original javac/java and embedded JVM use8MB stacks;
+embedded JVM enables -Xcheck:jni. Build artifacts/probes remain outside snapshots.
+A prototype caught actual premature initialization by FromReflectedField;
+preserved pre-fix source/receipt: .tmp/a923-jvm-field-runtime/prototype-r1.
+First final runner's commands all passed but its guessed classfile count5 was
+wrong (actual4); final-r1/verification preserves that failure. Replay compares the
+complete classfile hash map with the independent original receipt instead.
+
+Scope / next
+Linux JNI layout and selected JDK19+ are explicit optional dependencies. Root
+native translator and accepted other-corpus behavior are untouched, so no broad
+preservation rebuild was justified. Reproduction command and deployment/library
+search requirements are in runtime/java-jvm/README.md. This is a runtime
+foundation, not translated algorithms or unrestricted JVM interoperability.
+
+Next add the checked JVM SOURCE reference family through representation, slots,
+signatures, field places and existing-receiver bodies; then real JVM constructor
+scaffolds interleaving Rust phases and immediate final stores. Source/header and
+constructor authority must be settled before activation. Class/array/List/SAM,
+clone, loader and callback contracts remain open. Use the concrete Option plan
+.tmp/a923-option-constructor-scaffold-plan/PLAN.txt and representation review
+.tmp/a922-jvm-source-family-review/PLAN.txt. Latest full CLI remains historical
+A920 RustFAIL4 reflection/URL; no new full corpus or behavioral parity claim.

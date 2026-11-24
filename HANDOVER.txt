@@ -1,3 +1,27 @@
+LATEST A923 JVM FIELD RUNTIME — 2026-11-24
+Goal ACTIVE/UNFULFILLED. Read docs/commons-cli-jvm-field-runtime-checkpoint.txt.
+New optional runtime/java-jvm provides actual JNI globals/declared instancefields,
+UTF16, checked null/type/receiver operations and safe scoped-thread attachments.
+No rootCargo dependency/runtimebundle registration/SOURCEbackend activation.
+Final strictbuild+JNIintegration1+compilefail5PASS; originalJDKfixturePASS;
+4classfiles byte-identical. All9source/3174existingcore/tool/artifactguards equal,
+all final children reaped. Actor15169 firstfinal metadata-count recipeFAIL retained;
+27137 replay terminalPASS with independent complete classfile-map comparison.
+Metadata lookup eagerly initialized owner in first prototype; fixed by deferred
+field-ID acquisition. Threadscope native leases fix Rustscope/TLS cleanup race,
+including forgotten guards. Do not rely on Rust Drop or automatic scope join alone.
+
+Receipts .tmp/a923-jvm-field-runtime/final-r1/{CHECKPOINT-RESULT.json,
+verification-r2/RESULT.json}; independent .tmp/a923-jvm-field-runtime-original-r4/.
+Runtime artifacts /tmp/new-java2rust-a923-final-r2/target, exact regular/host/native
+paths+hashes in receipt. No translator emission/newCLIpair/fullcorpus run here;
+existing A922 frozenpair and A920 pairs remain authoritative for their scopes.
+All writers/controllers terminal at checkpoint. Scratch/pins/generated outputs
+excluded from commit. Next checked JVM SOURCE reference family+field lowering,
+then actual Option constructor scaffolds and callback/clone closure; current
+runtime is mechanics, not executable source/access/constructor authority.
+Latest fullCLI remains historicalA920 FAIL4; A663 unpromoted work untouched.
+
 LATEST A922 CONSTRUCTOR PHASE FOUNDATION — 2026-11-24
 Goal ACTIVE/UNFULFILLED. Read docs/commons-cli-constructor-phases-checkpoint.txt.
 This commit contains compiling general declared/implicit constructor phase views
