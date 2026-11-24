@@ -1,3 +1,15 @@
+CURRENT ENTRY — 2026-11-24 A921
+Latest complete full CLI is A920, terminal RustFAIL4 after all26 emission and
+independent original javac pass. A920 removed four additional initialization
+consumer regressions; see commons-cli-initialization-consumer-repair-checkpoint.txt.
+A921 local shared-JVM static-authority diagnostic passes with actual generated
+Rust algorithms and externalJava callbacks; see
+ commons-cli-jvm-authority-diagnostic-checkpoint.txt.
+It is not compiler/backend/wholeCLI acceptance. Instance SOURCE construction,
+clone and callback graphs require the next coherent backend contract. Goal stays
+ACTIVE/UNFULFILLED; no runtime-world restriction is adopted. Older entries below
+are historical where they describe an in-flight full run or earlier baseline.
+
 CURRENT ENTRY — 2026-11-24 after09a41d6
 Shared native SOURCE initialization is now implemented and component-verified:
  docs/commons-cli-class-initialization-checkpoint.txt.

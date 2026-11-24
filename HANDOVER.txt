@@ -1,3 +1,17 @@
+LATEST A921 LOCAL DIAGNOSTIC — 2026-11-24
+Goal ACTIVE/UNFULFILLED. Read docs/commons-cli-jvm-authority-diagnostic-checkpoint.txt.
+Main translator unchanged from verified6480909/A920; latest wholeCLI still FAIL4.
+A921probe-r4 terminalPASS diagnostic only: actual generated Rust clinit/bump share
+JVM fields/Date/String/System with real externalJava constructors and callbacks;
+Java original4records exact, ordinaryRust29->32, -Xcheck:jni clean, guards equal,
+allchildren reaped. r3alsoPASS; r4 independently reconstructs included algorithms.
+No backend activation, fullCLI pass, arbitraryloader/thread support or goal scope
+change. No Husky/network needed. Scratch .tmp/a921-jvm-authority-probe preserved.
+Next instance SOURCE/constructor/clone/callback contract is a substantial backend
+boundary; existing Option native payload cannot be solved by static helper swaps.
+URL remains an invalid native owner; do not register it merely to remove errors.
+All A921 source writers/controllers terminal at this checkpoint.
+
 VERIFIED A920 CONSUMER REPAIR CHECKPOINT — 2026-11-24
 Goal ACTIVE/UNFULFILLED. Current Main source followup verified and staged for
 commit; commit containing this note is checkpoint (git log identifies hash).

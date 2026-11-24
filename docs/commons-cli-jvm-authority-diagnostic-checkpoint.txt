@@ -1,0 +1,95 @@
+A921 local JVM authority diagnostic checkpoint — 2026-11-24
+
+Goal ACTIVE / UNFULFILLED. No scope restriction or production backend activation.
+This diagnostic ran locally; it required neither Husky nor network access.
+Main translator code remains the compiling, verified 6480909/A920 checkpoint.
+Latest complete CLI measurement remains A920: all 26 production files translated,
+original javac passed, whole Rust compilation failed on four reflection/URL errors.
+No fresh whole-CLI compilation/parity acceptance follows from this experiment.
+
+Result
+.tmp/a921-jvm-authority-probe/probe-r4/RESULT.json records:
+ DIAGNOSTIC_SHARED_JVM_AUTHORITY_SLICE_PASS_NOT_BACKEND_ACCEPTANCE
+C bridge compilation, static archive, Rust compilation and execution all exit0;
+all direct children reaped; source/tool/class/producer guards equal. JVM options
+include -Xss8m and -Xcheck:jni; RUST_MIN_STACK=8388608. No JNI checker warnings.
+Execution 0.115s; compile 0.116s C +0.316s Rust (guard hashing excluded).
+An earlier complete r3 also passed. r4 adds independent reconstruction of the
+included algorithm file from authenticated generated-source byte spans.
+
+What executed
+Independent original JDK19 Oracle/Counter first established four exact records.
+A separate adapter classpath contains Counter with identical fields and JVM
+clinit/method entries delegating to Rust native callbacks. Its original algorithm
+bytecode is absent. Real ExternalCtor and the same Java Oracle run unchanged.
+Class-load logs prove all four diagnostic classes came from classes-adapter.
+
+An authenticated A920 optimized producer emitted the original Counter once:
+ EMISSION-R3-RESULT.json; extraction provenance extracted/MANIFEST.json.
+Generated source SHA256:
+ bf500bf87b390853aeb08adfb9c68be15e0708e173cbe918abce7c119a64a420
+Unchanged included Rust algorithm methods SHA256:
+ 8aa9e79120e82db90661e76e2eb7c23586ac095b1188723b495ab28f39d68b1f
+Both generated method bodies run literally through include!: class initializer
+and bump. Separate handwritten adapters replace storage/initialization helpers
+and native String/Date leaves with real JNI objects. This is explicitly a
+runtime substitution experiment, not output the current compiler can deliver.
+
+Observed original and adapter records match exactly:
+ births=2;fresh=true;constructorsFresh=true;constructorsEqual=true
+ callbacks=15,18,23,26;ordinary=29;value=29;initcount=1
+ date=27;dateAlias=true;textAlias=true;propertyAlias=true
+ utf16=0041,d800,0042;sourceClass=true;externalClass=true
+Rust then reads those same fields, Date27 and unpaired-surrogate String; actual
+JVM property and intern identities agree. A direct call to generated Rust bump
+updates shared value29 to32 with initialization count still1. Callback counts
+prove one Rust initializer and five Rust bumps occurred during the Java Oracle.
+
+JNI retains real global object/Throwable references; identity is IsSameObject.
+No copied native Date/String/System state or reconstructed exception strings.
+Callback TLS releases its RefCell borrow before reentry. Creator-thread-only
+execution is enforced; unsupported host failures terminate, not fabricate values.
+Independent read-only reviews found no fixture blocker. Conditional diagnostic
+failure-reporting cleanup limitation: a second JNI error while printing a first
+error can bypass TLS cleanup before process exit. Success cleanup passed.
+
+Corrected harness failures / reproducibility
+Emission attempts1/2 failed before generation because separate original TYPE
+analysis workspaces did not satisfy producer requirements. Attempt3 used the same
+fresh owned-analysis workspace for both; guarded emission passed. Internal Java
+analysis uses the producer's default JVM stack, not an asserted -Xss8m.
+Probe attempts1/2 failed before compilation: extractor method spans exclude LF,
+but method files include the observed original LF. r3 hashes span+LF; r4 verifies
+that LF exists and reconstructs the combined file independently. No algorithm
+bytes or expected results changed to obtain a pass. Failed artifacts preserved.
+Use a fresh output directory if repeating run-probe-r4.py; existing runs are
+sealed evidence, not reusable mutable destinations. Scripts currently reside in
+scratch and reference pinned local receipts; they are diagnostic infrastructure,
+not the required portable CLI delivery runner.
+
+Next architectural boundary
+A921 covers static primitive fields and reference fields with existing explicit
+helper calls. Actual A920 Option constructor reads twelve Builder fields into a
+native Rust JavaOption payload; Builder::build allocates Arc<Mutex<...>>, and
+clone copies the native payload before allocating another Arc. Replacing static
+helpers cannot make these instance objects JVM-authoritative while keeping the
+current emitted operations. Need one backend contract through instance storage,
+constructor initialization of an existing JVM receiver, final-field publication,
+ordinary allocation, clone and virtual callbacks. Never add a peer-ID cache while
+leaving native and JVM field state independently mutable.
+
+Next compact actual-CLI gate is Builder -> Option with retained Converter,
+clone with fresh outer object/distinct values list and shallow retained aliases,
+then external Converter reentry that mutates the Option and throws the original
+Throwable. Include this/super constructor delegation before claiming general
+SOURCE construction. See runtime-world census and backend audits linked from
+commons-cli-reflection-runtime-plan.txt. Full loader/thread/monitor/subclass
+semantics remain additional obligations; a creator-thread/system-loader probe
+does not establish unrestricted reflection.
+
+URL audit independently confirms no safe two-line compile repair: the current
+String-backed JavaNetURL has colon-only validation, derived value Eq/Hash/Default
+and incorrect get_file; adding erasure or lossy text conversion would promote an
+invalid owner. Preserve the explicit boundary until a real runtime supplies its
+constructor, identity, equality/hash/handler and UTF16/null/error semantics.
+No broad corpus rebuild was justified by this scratch-only work.
