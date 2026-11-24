@@ -202,7 +202,7 @@ impl Check<'_>{
                     }
                 }
             },
-            Expr::Ternary{condition,then_expr,else_expr}=>{
+            Expr::Ternary{origin: _,condition,then_expr,else_expr}=>{
                 self.expr(condition);let env=self.env.clone();let a=self.expr(then_expr);let after_a=self.env.clone();
                 self.env=env;let b=self.expr(else_expr);let after_b=self.env.clone();self.merge_env(after_a,after_b);self.join(a,b)
             },

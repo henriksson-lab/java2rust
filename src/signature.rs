@@ -20746,6 +20746,7 @@ fn expr_uses_field_as_native_collection_receiver(
             expr_uses_field_as_native_collection_receiver(expr, field_name, field_ty)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -21314,6 +21315,7 @@ fn expr_assigns_field(expr: &Expr, field_name: &str) -> bool {
             expr_assigns_field(expr, field_name)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -21897,6 +21899,7 @@ fn expr_casts_param_through_closed_enum(
                 || expr_casts_param_through_closed_enum(right, names, param_ty, representations)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -23469,6 +23472,7 @@ fn source_return_expr_nullability_state(
                     .unwrap_or(NullabilityState::Unknown)
             }),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -23978,6 +23982,7 @@ fn collect_binding_nullability_states_from_expr(
             collect_binding_nullability_states_from_expr(index, states, scopes);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -24819,6 +24824,7 @@ fn collect_binding_nullability_states_by_binding_from_expr(
             );
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -25717,6 +25723,7 @@ fn collect_local_constraint_sets_from_expr(
             }
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -26325,6 +26332,7 @@ fn collect_local_plans_from_expr(
             }
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -33046,6 +33054,7 @@ class GuardFlow {
             modifiers: Vec::new(),
             body: Some(Block {
                 statements: vec![Stmt::Return(Some(Expr::Ternary {
+                    origin: Default::default(),
                     condition: Box::new(Expr::InstanceOf {
                         expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                         ty: JavaType::String,
@@ -33132,6 +33141,7 @@ class GuardFlow {
             body: Some(Block {
                 statements: vec![
                     Stmt::Expr(Expr::Ternary {
+                        origin: Default::default(),
                         condition: Box::new(Expr::InstanceOf {
                             expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                             ty: JavaType::String,
@@ -39198,6 +39208,7 @@ fn collect_facade_mut_borrow_argument_names_from_expr(
             collect_facade_mut_borrow_argument_names_from_expr(right, facts, local_types, mutated);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -39509,6 +39520,7 @@ fn collect_field_receiver_read_names_from_expr(expr: &Expr, read: &mut HashSet<S
             collect_field_receiver_read_names_from_expr(right, read);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -39762,6 +39774,7 @@ fn collect_map_view_backing_receiver_mutated_names_from_expr(
             collect_map_view_backing_receiver_mutated_names_from_expr(right, aliases, mutated);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -39939,6 +39952,7 @@ fn collect_field_receiver_mutated_names_from_expr(expr: &Expr, mutated: &mut Has
             collect_field_receiver_mutated_names_from_expr(right, mutated);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -40243,6 +40257,7 @@ fn collect_array_element_mutated_names_from_expr(expr: &Expr, mutated: &mut Hash
             collect_array_element_mutated_names_from_expr(right, mutated);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -40567,6 +40582,7 @@ fn collect_input_stream_read_buffer_argument_names_from_expr(
             collect_input_stream_read_buffer_argument_names_from_expr(right, names);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -40801,6 +40817,7 @@ fn collect_mutated_local_names_from_expr(expr: &Expr, mutated: &mut HashSet<Stri
             collect_mutated_local_names_from_expr(right, mutated);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

@@ -1295,6 +1295,7 @@ fn expr_has_escaping_inline_native_map_entry(expr: &Expr) -> bool {
             nested(left) || nested(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -1573,6 +1574,7 @@ fn expr_mutates_map_entry_local(expr: &Expr, local: &str) -> bool {
             expr_mutates_map_entry_local(left, local) || expr_mutates_map_entry_local(right, local)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -1682,6 +1684,7 @@ fn expr_passes_map_entry_local_as_argument(expr: &Expr, local: &str) -> bool {
             nested(left) || nested(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -1972,6 +1975,7 @@ fn expr_nullable_map_field_put_slots(
             merge_nullable_map_slots(&mut slots, nested(right));
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -2114,6 +2118,7 @@ fn expr_uses_native_map_entry_next_on_field(
             nested(left) || nested(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -4034,6 +4039,7 @@ fn collect_anonymous_class_diagnostics_for_expr(
             );
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -6244,6 +6250,7 @@ fn stateful_anonymous_return_expr_has_super(expr: &Expr) -> bool {
                 || stateful_anonymous_return_expr_has_super(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -6623,6 +6630,7 @@ fn collect_anonymous_erased_boundary_type_names_for_expr(
             collect_anonymous_erased_boundary_type_names_for_expr(expr, facts, type_names);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

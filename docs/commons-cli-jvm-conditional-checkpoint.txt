@@ -1,0 +1,112 @@
+A931 conditional typing and checked-reference argument checkpoint
+2026-11-24. Verified bounded support, not full Commons CLI acceptance.
+
+General changes
+- Expr::Ternary has an original conditional site only under explicit JVM parsing.
+  Native/synthetic origins remain absent; real reconstructions preserve origins.
+  Exact private syntax IDs bind context, whole expression and all three children.
+- Additive strict45field EXECUTABLE_CONDITIONAL_V1 contains actual owned javac
+  TYPE/category/descriptor/assignability facts. NULL is a dedicated category.
+  Foreign/stale syntax, inconsistent records and duplicates fail closed.
+- JVM scalar conditionals retain actual Z/I/C result and arm types. Lazy arms
+  perform identity, char-to-int widening or conditional-specific constant int
+  narrowing to char. They cannot fall through ordinary binary numeric promotion.
+- Reference conditionals retain the attributed logical result. Each exact arm
+  needs a private current-body witness and its own completed JVM producer;
+  the outer assignment/return witness remains separate. No allocation, boxing,
+  unchecked result cast or arbitrary equal-header conversion is granted.
+- Shared primitive conditional typing now informs both ordinary expression
+  inference and overload resolution. Equal primitives, byte/short joins and
+  proved representable closed int constants use Java conditional rules.
+  Native raw emission consumes the same result/arm recipe with existing casts.
+- Parameterized arguments allow null or checked same-erasure reference subtypes
+  after genuine javac assignability. Class<capture> to Class<?> therefore uses
+  the existing ReferenceWiden packet. Unchecked raw conversions and parameterized
+  conversions with different erasures remain refused. No generic-result checkcast
+  capability is added.
+
+Current evidence and exact attribution
+1. .tmp/a931-focused-r2/RESULT.json is terminal FAIL_PRESERVED, with all167core
+   tests in33groups passing. All command guards equal/started children reaped.
+   It stopped before component emission at a stale23-row assertion after the
+   original oracle correctly printed24rows. Actual CLI was explicitly skipped.
+   This failed overall run is not retrospectively called a complete pass.
+2. .tmp/a931-focused-r3/RESULT.json PASS_BOUNDED_CHECKPOINT: owned parser gate,
+   four CLI-audit contracts and component parity pass, guarded/reaped. Component
+   compiles/runs all64fixture callbacks,0unbound,7SOURCEclasses,24matching Java/
+   Rust output rows. It covers reference/null identity, lazy selected NPE versus
+   skipped null receiver, Class fallback/capture/null arguments and16char
+   conditional/call results, including lone surrogates, char/char, constant
+   narrowing and widening. Previous19row field/storage prefix stays unchanged.
+   R3 is a focused scope, not a repeated full contract suite.
+3. R2→R3 source manifests differ at exactly TWO test paths:
+   src/jvm_component_callback_tests.rs (row-count23→24), and
+   tests/corpus/commons-sweep/CharNarrowingProbe.java (four explicit local types).
+   All production code and all core contract test sources are identical.
+   Receipt .tmp/a931-focused-r3/R2-R3-TEST-ONLY-DELTA.json.
+4. Fresh Native sameepochCLI/regular + existing char_narrowing_contracts host:
+   .tmp/a931-native-char-r2-explicit/CONSOLIDATED.json PASS. Independent original
+   Java run0 and generated Native run0 agree on the expanded source overload,
+   byte/short/char/int range/selection and runtime checks. All source/test/tool/
+   producer/host guards equal; all children reaped. Only four probe-local var
+   declarations were replaced with original-JDK-verified explicit Java8 types.
+   Initial .tmp/a931-native-char-r2/CONSOLIDATED.json failed on unresolved var;
+   .tmp/a931-native-var-attribution/RESULT.json proves this independently in
+   BOTH unchanged R4 and R2 translators. No var support is claimed, no production
+   algorithm was changed for this fixture correction, and the failure is retained.
+5. Python verifier contracts15/15 pass; cheap --lib --bins --tests compile passes.
+   Runtime source is unchanged from the earlier accepted runtime checks; no new
+   broad runtime pass or Numbers/RNG/CSV sweep is claimed. R2/R3 include focused
+   Native join/shape contracts; affected primitive execution is covered above.
+
+All standalone Rust hosts use RUST_MIN_STACK=8388608. Native original Java
+preflights/standalone integration record8MB Java stacks and JDK19. Owned analysis
+retains its separately recorded command recipe; do not infer8MB for every child.
+
+Producer/source provenance
+R2 root-libtest ef44ba58d83dcbe6db254d3d162ccbb926d00158dafedb0cc04d037483800cab
+R3 root-libtest aa2358aa3143a2e84080646d884f7898d5b8e0a792968e641a03b9c163ee1487
+R3 cli-libtest 3224bd086d8223d6f9f4b8706d9fbb6adf396dd5dccb8bfac522700d42f8e05d
+R2 normalCLI eb675a778f8c8edaef41e885dc09bddca7b577811fb8dcf6be769619af42b012
+R2 regularrlib f550a6ede456a13811dd6ec63e02c56e86a85c5434c1592c39df921833b35134
+R2 source manifest b167b6dab6dab6571988d66045f7f3f1f5b518bcc222f300f60f101e2cfe22c5
+Native explicit probe 7b3b21d1831adee6cd392d1e0fd840a08fbded33272f4877dc9ee7ffb0e25646
+Producer binaries live in their named scratch checkpoint producer/ directories;
+never substitute target/debug or a later build for these roles.
+
+Actual production Builder milestone (still unaccepted at this checkpoint)
+The maintained ignored actual-CLI test now selects51 exact callbacks (including
+private Option(Builder) and Builder(String)), with369remaining explicit unbound
+entries and complete420manifest; untouched26production/116pinrows/32headers.
+Original Java passes56rows: previous45 plus11Builder cases. Enter through actual
+public Option.builder(String)/Builder.build and selected setters/getters; caller
+adapters contain no source algorithms.
+
+The first R4-production+test-only run failed597.354s before Rust generation at
+callback235 Option.Builder.type(Class<?>) -> toType(type). Actual original JDK
+analysis of Option.java proves assignable=true, same=false, subtype=true,
+sameErasure=true for Class<capture>→Class<?>. The general argument repair above
+addresses that exact guard. Evidence .tmp/a931-builder-r4-execution/CONSOLIDATED.json
+and .tmp/a931-builder-argument-localization/. This failure is not a pass.
+
+A fresh actual-Builder-only execution on immutable R3 is pending/running under
+.tmp/a931-builder-r3-execution/. Its controller requires terminal R3 basic parity,
+rechecks all33R2core logs/verdicts and the exact two-test-file delta, authenticates
+R3 API producer/pin116/tools, and enables profiling with a1200s timeout. Inspect
+its final RESULT before claiming any Builder compile or behavioral acceptance.
+
+Limits and next work
+- Boxed conditional conditions/operands, unsupported numeric lanes, result type
+  variables/captures and generic enclosing-owner projection remain frontiers.
+- Syntax-only primitive constant proof excludes named constants and nonfoldable
+  dead-arm subexpressions; no name-based constant authority is fabricated.
+- Historical A929 reference witness failures are not current facts: fresh R4
+  inspection already accepted simple reference/Builder-shaped conditionals.
+- Full goal remains all26production/allmembers/actual dependency/resource closure,
+  whole generated Rust compilation and comprehensive independent CLI parity.
+  Interface calls, generic result-use casts, functional creation, Try and
+  constructor-argument frames are separate real remaining contracts.
+- An independent scratch MethodHandle/JNI probe supports the next public-interface
+  mechanism without eager interface initialization; it is not runtime/compiler
+  implementation or production acceptance. Keep current interface guards until
+  a separately reviewed implementation and exact contract tests pass.

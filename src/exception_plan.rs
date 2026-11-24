@@ -482,6 +482,7 @@ fn expr_has_integer_div_rem_expr(expr: &Expr) -> bool {
         }
         Expr::ArrayInitializer(elements) => elements.iter().any(expr_has_integer_div_rem_expr),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -607,6 +608,7 @@ fn expr_has_throwing_integer_div_rem_expr(expr: &Expr, env: &TypeEnv) -> bool {
             .iter()
             .any(|element| expr_has_throwing_integer_div_rem_expr(element, env)),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -1903,6 +1905,7 @@ fn expr_has_checked_native_arithmetic_call(expr: &Expr) -> bool {
                 || args.iter().any(expr_has_checked_native_arithmetic_call)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -4646,6 +4649,7 @@ fn expr_has_unhandled_direct_throw(expr: &Expr, facts: &FactSet, handled: &[Java
     match expr {
         Expr::Lambda { .. } => false,
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -4984,6 +4988,7 @@ fn expr_has_nullable_receiver_deref(expr: &Expr, names: &HashSet<String>) -> boo
             expr_has_nullable_receiver_deref(expr, names)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -5731,6 +5736,7 @@ pub(crate) fn plan_throw_expr(expr: &Expr) -> ThrowExprPlan<'_> {
             args,
         },
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -7870,6 +7876,7 @@ class Use {
             resolved: None,
         };
         let cause_runtime_rethrow = Expr::Ternary {
+            origin: Default::default(),
             condition: Box::new(Expr::InstanceOf {
                 expr: Box::new(cause_expr.clone()),
                 ty: JavaType::Named {

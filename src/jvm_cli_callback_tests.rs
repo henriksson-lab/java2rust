@@ -157,6 +157,26 @@ public class CallbackOracle {
    System.out.println(prefix+"ok|"+hex(o.getOpt())+"|"+hex(o.getLongOpt())+"|"+hex(o.getDescription())+"|"+o.getArgs()+"|"+hex(o.getArgName())+"|"+hex(type.getName())+"|"+ch(o.getValueSeparator())+"|"+o.hasArg()+":"+o.hasArgs()+":"+o.hasLongOpt()+":"+o.hasOptionalArg()+":"+o.isRequired()+"|"+(o.getOpt()==input)+":"+(o.getLongOpt()==(mode==2?LONG:null))+":"+(o.getDescription()==DESC)+":"+(type==String.class));
   }catch(Throwable e){System.out.println(prefix+"err|"+hex(e.getClass().getName())+"|"+hex(e.getMessage()));}
  }
+ static void built(String tag,Option o){
+  Class<?> type=(Class<?>)o.getType();
+  System.out.println("builder-"+tag+"|"+hex(o.getOpt())+"|"+hex(o.getLongOpt())+"|"+hex(o.getDescription())+"|"+o.getArgs()+"|"+hex(o.getArgName())+"|"+hex(o.getSince())+"|"+hex(type.getName())+"|"+ch(o.getValueSeparator())+"|"+o.hasOptionalArg()+":"+o.isRequired()+"|"+(o.getDeprecated()==null)+"|"+o.getValuesList().size());
+ }
+ static void builders(){
+  String input=new String("builder"),arg="arg\udfff",since="v\ud800",nextDesc="next\udfff",nextLong="next\ud800";
+  Option.Builder b=Option.builder(input);Option initial=b.build();built("default",initial);
+  built("long",Option.builder(null).longOpt(LONG).build());
+  try{Option.builder(null).build();throw new AssertionError("missing builder error");}
+  catch(IllegalArgumentException e){System.out.println("builder-error|"+hex(e.getClass().getName())+"|"+hex(e.getMessage()));}
+  boolean[] fluent={b.argName(arg)==b,b.desc(DESC)==b,b.longOpt(LONG)==b,b.numberOfArgs(2)==b,b.optionalArg(true)==b,b.required(true)==b,b.since(since)==b,b.valueSeparator('\udfff')==b,b.type(null)==b};
+  System.out.print("builder-fluent|");for(int i=0;i<fluent.length;i++){if(i>0)System.out.print(':');System.out.print(fluent[i]);}System.out.println();
+  Option configured=b.build();built("configured",configured);
+  b.desc(nextDesc).longOpt(nextLong).numberOfArgs(4).required(false);
+  Option mutated=b.build();built("mutated",mutated);built("snapshot",configured);
+  System.out.println("builder-identity|"+(initial!=configured)+":"+(configured!=mutated)+":"+(configured.getOpt()==input)+":"+(mutated.getOpt()==input)+":"+(configured.getDescription()==DESC)+":"+(mutated.getDescription()==nextDesc)+":"+(configured.getLongOpt()==LONG)+":"+(mutated.getLongOpt()==nextLong)+":"+(configured.getArgName()==arg)+":"+(configured.getSince()==since)+":"+(initial.getValuesList()!=configured.getValuesList())+":"+(configured.getValuesList()!=mutated.getValuesList()));
+  b.type(Integer.class);Option typed=b.build();built("typed",typed);
+  b.type(null);Option reset=b.build();built("reset-type",reset);
+  System.out.println("builder-types|"+(initial.getType()==String.class)+":"+(typed.getType()==Integer.class)+":"+(reset.getType()==String.class));
+ }
  public static void main(String[] args)throws Exception{
   String[] inputs={null,"","?","@","-","a","7","a-b","a.b","\ud800","a\u0301","\u0301"};
   for(int i=0;i<inputs.length;i++)for(int mode=0;mode<3;mode++)emit("base"+i,mode,inputs[i],i%2==0);
@@ -166,6 +186,7 @@ public class CallbackOracle {
   emit("mutated0",0,"!",false);emit("mutated1",1,"?",false);emit("mutated2",2,"a.",true);emit("mutated3",0,"a-",false);
   opts[0]='?';longs[0]='-';emit("restored0",0,"!",false);emit("restored1",2,"a-",true);
   Option separator=new Option("sep",DESC);separator.setValueSeparator('=');System.out.println("separator|"+ch(separator.getValueSeparator()));separator.setValueSeparator('\udfff');System.out.println("separator|"+ch(separator.getValueSeparator()));
+  builders();
  }
 }
 "#;
@@ -197,6 +218,65 @@ fn emit<'a>(vm:&'a Jvm,ctors:&[Constructor<'a>],m:&Methods<'a>,desc:&JavaRef<'a>
   Err(host)=>return Err(host),
  }Ok(())
 }
+fn getter_ref<'a>(vm:&'a Jvm,class:&JavaClass<'a>,object:&JavaRef<'a>,name:&str,desc:&str)->java2rust_jvm::Result<'a,Option<JavaRef<'a>>>{method(vm,class,name,desc)?.invoke_virtual(Some(object),&[])?.into_reference()}
+fn built<'a>(vm:&'a Jvm,class:&JavaClass<'a>,m:&Methods<'a>,tag:&str,object:&JavaRef<'a>)->java2rust_jvm::Result<'a,()>{
+ let mut refs=Vec::new();for name in ["getOpt","getLongOpt","getDescription","getArgName","getSince"]{refs.push(getter_ref(vm,class,object,name,"()Ljava/lang/String;")?);}
+ let type_=m.type_.invoke_virtual(Some(object),&[])?.into_reference()?.expect("actual Class");
+ let type_name=m.class_name.invoke_virtual(Some(&type_),&[])?.into_reference()?.expect("Class name");
+ let args=m.args.invoke_virtual(Some(object),&[])?.into_int()?;let separator=m.sep.invoke_virtual(Some(object),&[])?.into_char()?;
+ let optional=m.bools[3].invoke_virtual(Some(object),&[])?.into_boolean()?;let required=m.bools[4].invoke_virtual(Some(object),&[])?.into_boolean()?;
+ let deprecated=getter_ref(vm,class,object,"getDeprecated","()Lorg/apache/commons/cli/DeprecatedAttributes;")?;
+ let values=getter_ref(vm,class,object,"getValuesList","()Ljava/util/List;")?.expect("real values list");
+ let array_list=vm.load_class(&u("java.util.ArrayList"),false)?;
+ let size=method(vm,&array_list,"size","()I")?.invoke_virtual(Some(&values),&[])?.into_int()?;
+ println!("builder-{tag}|{}|{}|{}|{}|{}|{}|{}|{:04x}|{}:{}|{}|{}",encoded(vm,refs[0].as_ref())?,encoded(vm,refs[1].as_ref())?,encoded(vm,refs[2].as_ref())?,args,encoded(vm,refs[3].as_ref())?,encoded(vm,refs[4].as_ref())?,encoded(vm,Some(&type_name))?,separator,optional,required,deprecated.is_none(),size);Ok(())
+}
+fn builders<'a>(vm:&'a Jvm,class:&JavaClass<'a>,m:&Methods<'a>,desc:&JavaRef<'a>,long:&JavaRef<'a>)->java2rust_jvm::Result<'a,()>{
+ let factory=method(vm,class,"builder","(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;")?;
+ let input=vm.new_string(&u("builder"))?;let arg=vm.new_string(&[97,114,103,0xdfff])?;let since=vm.new_string(&[118,0xd800])?;
+ let next_desc=vm.new_string(&[110,101,120,116,0xdfff])?;let next_long=vm.new_string(&[110,101,120,116,0xd800])?;
+ let b=factory.invoke_static(&[A::Reference(Some(&input))])?.into_reference()?.expect("Builder");
+ let builder_class=vm.class_of(&b)?;let build=method(vm,&builder_class,"build","()Lorg/apache/commons/cli/Option;")?;
+ let initial=build.invoke_virtual(Some(&b),&[])?.into_reference()?.expect("Option");built(vm,class,m,"default",&initial)?;
+ let long_builder=factory.invoke_static(&[A::Reference(None)])?.into_reference()?.expect("Builder");
+ let set_long=method(vm,&builder_class,"longOpt","(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;")?;
+ let long_result=set_long.invoke_virtual(Some(&long_builder),&[A::Reference(Some(long))])?.into_reference()?.expect("fluent Builder");assert!(vm.same(Some(&long_result),Some(&long_builder))?);
+ let long_option=build.invoke_virtual(Some(&long_builder),&[])?.into_reference()?.expect("Option");built(vm,class,m,"long",&long_option)?;
+ let invalid=factory.invoke_static(&[A::Reference(None)])?.into_reference()?.expect("Builder");
+ match build.invoke_virtual(Some(&invalid),&[]){Err(Error::Java(error))=>{let name=vm.class_name(&vm.class_of(&error)?)?;let message=vm.throwable_message(&error)?;println!("builder-error|{}|{}",hex(&name),encoded(vm,message.as_ref())?);},Err(host)=>return Err(host),Ok(_)=>panic!("missing builder error")}
+ let mut fluent=Vec::new();
+ for (name,descriptor,argument) in [
+  ("argName","(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;",A::Reference(Some(&arg))),
+  ("desc","(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;",A::Reference(Some(desc))),
+  ("longOpt","(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;",A::Reference(Some(long))),
+  ("numberOfArgs","(I)Lorg/apache/commons/cli/Option$Builder;",A::Int(2)),
+  ("optionalArg","(Z)Lorg/apache/commons/cli/Option$Builder;",A::Boolean(true)),
+  ("required","(Z)Lorg/apache/commons/cli/Option$Builder;",A::Boolean(true)),
+  ("since","(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;",A::Reference(Some(&since))),
+  ("valueSeparator","(C)Lorg/apache/commons/cli/Option$Builder;",A::Char(0xdfff)),
+  ("type","(Ljava/lang/Class;)Lorg/apache/commons/cli/Option$Builder;",A::Reference(None)),
+ ]{let returned=method(vm,&builder_class,name,descriptor)?.invoke_virtual(Some(&b),&[argument])?.into_reference()?.expect("fluent Builder");fluent.push(vm.same(Some(&returned),Some(&b))?);}
+ println!("builder-fluent|{}",fluent.iter().map(|v|v.to_string()).collect::<Vec<_>>().join(":"));
+ let configured=build.invoke_virtual(Some(&b),&[])?.into_reference()?.expect("Option");built(vm,class,m,"configured",&configured)?;
+ for (name,descriptor,argument) in [
+  ("desc","(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;",A::Reference(Some(&next_desc))),
+  ("longOpt","(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;",A::Reference(Some(&next_long))),
+  ("numberOfArgs","(I)Lorg/apache/commons/cli/Option$Builder;",A::Int(4)),
+  ("required","(Z)Lorg/apache/commons/cli/Option$Builder;",A::Boolean(false)),
+ ]{let returned=method(vm,&builder_class,name,descriptor)?.invoke_virtual(Some(&b),&[argument])?.into_reference()?.expect("fluent Builder");assert!(vm.same(Some(&returned),Some(&b))?);}
+ let mutated=build.invoke_virtual(Some(&b),&[])?.into_reference()?.expect("Option");built(vm,class,m,"mutated",&mutated)?;built(vm,class,m,"snapshot",&configured)?;
+ let get=|object:&JavaRef<'a>,name:&str|getter_ref(vm,class,object,name,"()Ljava/lang/String;");
+ let initial_values=getter_ref(vm,class,&initial,"getValuesList","()Ljava/util/List;")?;let configured_values=getter_ref(vm,class,&configured,"getValuesList","()Ljava/util/List;")?;let mutated_values=getter_ref(vm,class,&mutated,"getValuesList","()Ljava/util/List;")?;
+ let identities=[!vm.same(Some(&initial),Some(&configured))?,!vm.same(Some(&configured),Some(&mutated))?,vm.same(get(&configured,"getOpt")?.as_ref(),Some(&input))?,vm.same(get(&mutated,"getOpt")?.as_ref(),Some(&input))?,vm.same(get(&configured,"getDescription")?.as_ref(),Some(desc))?,vm.same(get(&mutated,"getDescription")?.as_ref(),Some(&next_desc))?,vm.same(get(&configured,"getLongOpt")?.as_ref(),Some(long))?,vm.same(get(&mutated,"getLongOpt")?.as_ref(),Some(&next_long))?,vm.same(get(&configured,"getArgName")?.as_ref(),Some(&arg))?,vm.same(get(&configured,"getSince")?.as_ref(),Some(&since))?,!vm.same(initial_values.as_ref(),configured_values.as_ref())?,!vm.same(configured_values.as_ref(),mutated_values.as_ref())?];
+ println!("builder-identity|{}",identities.iter().map(|v|v.to_string()).collect::<Vec<_>>().join(":"));
+ let type_setter=method(vm,&builder_class,"type","(Ljava/lang/Class;)Lorg/apache/commons/cli/Option$Builder;")?;let integer=vm.load_class(&u("java.lang.Integer"),false)?;
+ type_setter.invoke_virtual(Some(&b),&[A::Reference(Some(integer.as_reference()))])?.into_reference()?;
+ let typed=build.invoke_virtual(Some(&b),&[])?.into_reference()?.expect("Option");built(vm,class,m,"typed",&typed)?;
+ type_setter.invoke_virtual(Some(&b),&[A::Reference(None)])?.into_reference()?;
+ let reset=build.invoke_virtual(Some(&b),&[])?.into_reference()?.expect("Option");built(vm,class,m,"reset-type",&reset)?;
+ let initial_type=m.type_.invoke_virtual(Some(&initial),&[])?.into_reference()?;let typed_type=m.type_.invoke_virtual(Some(&typed),&[])?.into_reference()?;let reset_type=m.type_.invoke_virtual(Some(&reset),&[])?.into_reference()?;
+ println!("builder-types|{}:{}:{}",vm.same(initial_type.as_ref(),Some(m.string_class.as_reference()))?,vm.same(typed_type.as_ref(),Some(integer.as_reference()))?,vm.same(reset_type.as_ref(),Some(m.string_class.as_reference()))?);Ok(())
+}
 pub fn run(){let mut vm=Jvm::start("",true).unwrap();{let absent=vm.load_class(&u("org.apache.commons.cli.Option"),false);assert!(matches!(absent,Err(Error::Java(_))));}
  with_selected_jvm_callbacks(&vm,|context|{
   let option=context._definitions.classes.get("org.apache.commons.cli.Option").expect("exact SOURCE definition");let class=option.class();
@@ -214,6 +294,7 @@ pub fn run(){let mut vm=Jvm::start("",true).unwrap();{let absent=vm.load_class(&
   for (tag,mode,input,arg) in [("mutated0",0,vec![33],false),("mutated1",1,vec![63],false),("mutated2",2,vec![97,46],true),("mutated3",0,vec![97,45],false)]{emit(&vm,&ctors,&m,&desc,&long,tag,mode,Some(input),arg)?;}
   vm.char_array_set(Some(&a),0,63)?;vm.char_array_set(Some(&b),0,45)?;emit(&vm,&ctors,&m,&desc,&long,"restored0",0,Some(vec![33]),false)?;emit(&vm,&ctors,&m,&desc,&long,"restored1",2,Some(vec![97,45]),true)?;
   let sep=ctors[1].begin_birth()?.finish(&[A::Reference(Some(&vm.new_string(&u("sep"))?)),A::Reference(Some(&desc))])?;let setter=method(&vm,class,"setValueSeparator","(C)V")?;for value in [61u16,0xdfff]{setter.invoke_virtual(Some(&sep),&[A::Char(value)])?.into_void()?;println!("separator|{:04x}",m.sep.invoke_virtual(Some(&sep),&[])?.into_char()?);}
+  builders(&vm,class,&m,&desc,&long)?;
   Ok(())
  }).unwrap();vm.close().unwrap();}
 }
@@ -329,7 +410,7 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
             .unwrap()
             .lines()
             .count(),
-        45
+        56
     );
     let original = Arc::new(
         VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
@@ -402,6 +483,57 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         ("hasLongOpt", "()Z"),
         ("hasOptionalArg", "()Z"),
         ("isRequired", "()Z"),
+        ("getSince", "()Ljava/lang/String;"),
+        ("getValuesList", "()Ljava/util/List;"),
+        (
+            "getDeprecated",
+            "()Lorg/apache/commons/cli/DeprecatedAttributes;",
+        ),
+        (
+            "builder",
+            "(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;",
+        ),
+    ];
+    let builder_methods = [
+        ("toType", "(Ljava/lang/Class;)Ljava/lang/Class;"),
+        (
+            "argName",
+            "(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;",
+        ),
+        ("build", "()Lorg/apache/commons/cli/Option;"),
+        (
+            "desc",
+            "(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;",
+        ),
+        (
+            "longOpt",
+            "(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;",
+        ),
+        ("numberOfArgs", "(I)Lorg/apache/commons/cli/Option$Builder;"),
+        (
+            "option",
+            "(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;",
+        ),
+        ("optionalArg", "(Z)Lorg/apache/commons/cli/Option$Builder;"),
+        ("required", "(Z)Lorg/apache/commons/cli/Option$Builder;"),
+        (
+            "since",
+            "(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;",
+        ),
+        (
+            "type",
+            "(Ljava/lang/Class;)Lorg/apache/commons/cli/Option$Builder;",
+        ),
+        (
+            "valueSeparator",
+            "(C)Lorg/apache/commons/cli/Option$Builder;",
+        ),
+    ];
+    let validator_methods = [
+        ("isValidChar", "(C)Z"),
+        ("isValidOpt", "(C)Z"),
+        ("search", "([CC)Z"),
+        ("validate", "(Ljava/lang/String;)Ljava/lang/String;"),
     ];
     let ctor_descriptors = [
         "(Ljava/lang/String;ZLjava/lang/String;)V",
@@ -411,15 +543,34 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
     .into_iter()
     .collect::<BTreeSet<_>>();
     let mut observed_ctors = BTreeSet::new();
-    for (unit_index, parsed) in parsed.iter().enumerate() {
-        for owner in &parsed.program.types {
-            let binary = &owner.source_names.as_ref().unwrap().binary;
-            if binary != "org.apache.commons.cli.Option"
-                && binary != "org.apache.commons.cli.OptionValidator"
-            {
-                continue;
+    let mut observed_methods = BTreeSet::new();
+    let mut observed_fields = BTreeSet::new();
+    fn owners<'a>(
+        types: &'a [crate::java_ir::TypeDecl],
+        out: &mut Vec<&'a crate::java_ir::TypeDecl>,
+    ) {
+        for owner in types {
+            out.push(owner);
+            for member in &owner.members {
+                if let Member::Type(child) = member {
+                    owners(std::slice::from_ref(child), out);
+                }
             }
+        }
+    }
+    for (unit_index, parsed) in parsed.iter().enumerate() {
+        let mut declarations = Vec::new();
+        owners(&parsed.program.types, &mut declarations);
+        for owner in declarations {
+            let binary = &owner.source_names.as_ref().unwrap().binary;
+            let wanted: &[(&str, &str)] = match binary.as_str() {
+                "org.apache.commons.cli.Option" => &getters,
+                "org.apache.commons.cli.Option$Builder" => &builder_methods,
+                "org.apache.commons.cli.OptionValidator" => &validator_methods,
+                _ => continue,
+            };
             let validator = binary.ends_with(".OptionValidator");
+            let builder = binary.ends_with(".Option$Builder");
             let header =
                 crate::jvm_class_metadata::parse(expected.class_bytes(binary).unwrap()).unwrap();
             let type_unit = census.unit(unit_index).unwrap();
@@ -433,11 +584,7 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
             for member in &owner.members {
                 match member {
                     Member::Method(method)
-                        if (validator
-                            && ["isValidChar", "isValidOpt", "search", "validate"]
-                                .contains(&method.name.as_str()))
-                            || (!validator
-                                && getters.iter().any(|(name, _)| *name == method.name)) =>
+                        if wanted.iter().any(|(name, _)| *name == method.name) =>
                     {
                         let id = method
                             .original_type_context
@@ -446,16 +593,24 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
                             .named_declaration_at(method.span, "method_declaration")
                             .unwrap();
                         assert!(id.is_direct_method_of(original_owner));
-                        let mut desc = "(".to_string();
-                        for i in 0..method.params.len() {
+                        let mut desc = "(".to_owned();
+                        for index in 0..method.params.len() {
                             desc.push_str(&descriptor(
-                                type_unit.method_parameter(method, i).unwrap().selected(),
+                                type_unit
+                                    .method_parameter(method, index)
+                                    .unwrap()
+                                    .selected(),
                             ));
                         }
                         desc.push(')');
                         desc.push_str(&descriptor(
                             type_unit.method_return(method).unwrap().selected(),
                         ));
+                        if !wanted.iter().any(|(name, expected)| {
+                            *name == id.original_name() && *expected == desc
+                        }) {
+                            continue;
+                        }
                         let compiled = header
                             .methods()
                             .iter()
@@ -463,19 +618,16 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
                             .collect::<Vec<_>>();
                         assert_eq!(compiled.len(), 1);
                         assert_eq!(compiled[0].flags() & 0x051f, flags(&method.modifiers));
-                        if validator {
+                        if validator || (builder && id.original_name() == "toType") {
                             assert!(method.modifiers.contains(&Modifier::Static));
                         } else {
                             assert!(method.modifiers.contains(&Modifier::Public));
-                            assert_eq!(
-                                getters
-                                    .iter()
-                                    .find(|(name, _)| *name == method.name)
-                                    .unwrap()
-                                    .1,
-                                desc
-                            );
                         }
+                        assert!(observed_methods.insert((
+                            binary.clone(),
+                            id.original_name().to_owned(),
+                            desc.clone()
+                        )));
                         method_ids.push(id.clone());
                         selection_rows.push(format!(
                             "method {binary}.{} {desc} flags={:x}",
@@ -491,10 +643,13 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
                             .named_declaration_at(ctor.span, "constructor_declaration")
                             .unwrap();
                         assert!(id.is_direct_constructor_of(original_owner));
-                        let mut desc = "(".to_string();
-                        for i in 0..ctor.params.len() {
+                        let mut desc = "(".to_owned();
+                        for index in 0..ctor.params.len() {
                             desc.push_str(&descriptor(
-                                type_unit.constructor_parameter(ctor, i).unwrap().selected(),
+                                type_unit
+                                    .constructor_parameter(ctor, index)
+                                    .unwrap()
+                                    .selected(),
                             ));
                         }
                         desc.push_str(")V");
@@ -506,12 +661,20 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
                         assert_eq!(compiled.len(), 1);
                         assert_eq!(compiled[0].flags() & 0x051f, flags(&ctor.modifiers));
                         if ctor.modifiers.contains(&Modifier::Public) {
+                            assert!(!builder);
                             assert!(ctor_descriptors.contains(desc.as_str()));
                             observed_ctors.insert(desc.clone());
                             public_ctors.push(id.clone());
                         } else {
                             assert!(ctor.modifiers.contains(&Modifier::Private));
-                            assert_eq!(desc, "(Lorg/apache/commons/cli/Option$Builder;)V");
+                            assert_eq!(
+                                desc,
+                                if builder {
+                                    "(Ljava/lang/String;)V"
+                                } else {
+                                    "(Lorg/apache/commons/cli/Option$Builder;)V"
+                                }
+                            );
                             private_ctors.push(id.clone());
                         }
                         selection_rows.push(format!(
@@ -519,41 +682,35 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
                             compiled[0].flags()
                         ));
                     }
-                    Member::Field(field)
-                        if field.initializer.is_some()
-                            && ((validator
-                                && ["ADDITIONAL_OPTION_CHARS", "ADDITIONAL_LONG_CHARS"]
-                                    .contains(
-                                        &field
-                                            .original_type_use
-                                            .as_ref()
-                                            .unwrap()
-                                            .declaration()
-                                            .original_name(),
-                                    ))
-                                || (!validator
-                                    && (!field.modifiers.contains(&Modifier::Static)
-                                        || field
-                                            .original_type_use
-                                            .as_ref()
-                                            .unwrap()
-                                            .declaration()
-                                            .original_name()
-                                            == "EMPTY_ARRAY"))) =>
-                    {
+                    Member::Field(field) if field.initializer.is_some() => {
                         let id = field.original_type_use.as_ref().unwrap().declaration();
+                        let expected_descriptor = match (validator, builder, id.original_name()) {
+                            (true, false, "ADDITIONAL_OPTION_CHARS" | "ADDITIONAL_LONG_CHARS") => {
+                                "[C"
+                            }
+                            (false, true, "DEFAULT_TYPE" | "type") => "Ljava/lang/Class;",
+                            (false, _, "argCount") => "I",
+                            (false, false, "type") => "Ljava/lang/Class;",
+                            (false, false, "values") => "Ljava/util/List;",
+                            (false, false, "EMPTY_ARRAY") => "[Lorg/apache/commons/cli/Option;",
+                            _ => continue,
+                        };
                         assert!(id.is_direct_field_of(original_owner));
                         let desc = descriptor(type_unit.field(field).unwrap().selected());
+                        assert_eq!(desc, expected_descriptor);
                         let compiled = header
                             .fields()
                             .iter()
                             .filter(|f| f.name() == id.original_name() && f.descriptor() == desc)
                             .collect::<Vec<_>>();
                         assert_eq!(compiled.len(), 1);
-                        if validator {
-                            assert_eq!(desc, "[C");
-                            assert!(compiled[0].is_static() && compiled[0].is_final());
-                        }
+                        assert_eq!(
+                            compiled[0].flags() & 0x005f,
+                            flags(&field.modifiers) & 0x005f
+                        );
+                        assert!(
+                            observed_fields.insert((binary.clone(), id.original_name().to_owned()))
+                        );
                         field_ids.push(id.clone());
                         selection_rows
                             .push(format!("field {binary}.{} {desc}", id.original_name()));
@@ -563,14 +720,37 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
             }
         }
     }
+    let expected_methods = [
+        ("org.apache.commons.cli.Option", getters.as_slice()),
+        (
+            "org.apache.commons.cli.Option$Builder",
+            builder_methods.as_slice(),
+        ),
+        (
+            "org.apache.commons.cli.OptionValidator",
+            validator_methods.as_slice(),
+        ),
+    ]
+    .into_iter()
+    .flat_map(|(owner, methods)| {
+        methods
+            .iter()
+            .map(move |(name, desc)| (owner.to_owned(), (*name).to_owned(), (*desc).to_owned()))
+    })
+    .collect::<BTreeSet<_>>();
+    assert_eq!(
+        observed_methods, expected_methods,
+        "exact selected original methods including overload descriptors"
+    );
+    assert_eq!(observed_fields.len(), 9);
     assert_eq!(
         observed_ctors,
         ctor_descriptors.into_iter().map(str::to_owned).collect()
     );
-    assert_eq!(method_ids.len(), 17);
-    assert_eq!(field_ids.len(), 6);
+    assert_eq!(method_ids.len(), 33);
+    assert_eq!(field_ids.len(), 9);
     assert_eq!(public_ctors.len(), 3);
-    assert_eq!(private_ctors.len(), 1);
+    assert_eq!(private_ctors.len(), 2);
     let ids = plan
         .callbacks()
         .iter()
@@ -578,13 +758,21 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
             (CallbackKind::MethodBody, Some(id)) => method_ids.contains(id),
             (CallbackKind::FieldInitializerRhs, Some(id)) => field_ids.contains(id),
             (CallbackKind::ConstructorStatements | CallbackKind::ConstructorFinalRhs, Some(id)) => {
-                public_ctors.contains(id)
+                public_ctors.contains(id) || private_ctors.contains(id)
             }
             _ => false,
         })
         .map(|site| site.id())
         .collect::<Vec<_>>();
-    assert!(!ids.is_empty());
+    assert_eq!(
+        ids.len(),
+        51,
+        "complete selected Builder/private-constructor milestone"
+    );
+    assert_eq!(
+        ids.iter().copied().collect::<BTreeSet<_>>().len(),
+        ids.len()
+    );
     for id in &method_ids {
         assert_eq!(
             plan.callbacks()
@@ -614,9 +802,10 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         .iter()
         .filter(|s| s.declaration().is_some_and(|id| private_ctors.contains(id)))
         .collect::<Vec<_>>();
-    assert!(
-        !private_sites.is_empty(),
-        "private Builder constructor must remain represented and unbound"
+    assert_eq!(
+        private_sites.len(),
+        6,
+        "all five private Option(Builder) actions and the Builder(String) body must be selected"
     );
     assert!(
         plan.callbacks()
@@ -633,7 +822,7 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         plan.callbacks()
             .iter()
             .filter(|s| s.declaration().is_some_and(|id| private_ctors.contains(id)))
-            .all(|s| !ids.contains(&s.id()))
+            .all(|s| ids.contains(&s.id()))
     );
     assert!(
         plan.callbacks()
@@ -641,8 +830,13 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
             .filter(|s| s.declaration().is_some_and(|id| public_ctors.contains(id)))
             .all(|s| s.kind() != CallbackKind::ConstructorArgument)
     );
+    assert_eq!(
+        plan.callbacks().len(),
+        420,
+        "complete untouched CLI callback manifest"
+    );
     let unbound=plan.callbacks().iter().filter(|s|!ids.contains(&s.id())).map(|s|serde_json::json!({"id":s.id(),"kind":format!("{:?}",s.kind()),"owner":s.owner().original_name(),"source":s.source(),"range":s.original_range()})).collect::<Vec<_>>();
-    std::fs::write(work.join("SELECTION.json"),serde_json::to_vec_pretty(&serde_json::json!({"selected":ids,"declarations":selection_rows,"unbound":unbound,"private_builder_constructor":"explicitly unbound"})).unwrap()).unwrap();
+    std::fs::write(work.join("SELECTION.json"),serde_json::to_vec_pretty(&serde_json::json!({"selected":ids,"declarations":selection_rows,"unbound":unbound,"private_builder_constructors":"exact original Option(Builder) and Builder(String) actions selected"})).unwrap()).unwrap();
     let component = jvm_component::compile_selected_callbacks(
         &jvm_component::Request {
             source_files: sources.clone(),
@@ -716,5 +910,5 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         .map(|p| (p.clone(), hash(p)))
         .collect::<BTreeMap<_, _>>();
     assert_eq!(tools_before, tools_after);
-    std::fs::write(work.join("RESULT.json"),serde_json::to_vec_pretty(&serde_json::json!({"status":"PASS_SELECTED_ACTUAL_CLI_COMPONENT_PARITY_NOT_WHOLE_SOURCE_AUTHORITY","pin_before":before,"pin_after":after,"tools_before":tools_before,"tools_after":tools_after,"selected":ids,"unbound":unbound,"definition_classes":expected.classes().len(),"original_rows":45,"external_target":target,"stdout_sha256":digest(&actual.stdout)})).unwrap()).unwrap();
+    std::fs::write(work.join("RESULT.json"),serde_json::to_vec_pretty(&serde_json::json!({"status":"PASS_SELECTED_ACTUAL_CLI_COMPONENT_PARITY_NOT_WHOLE_SOURCE_AUTHORITY","pin_before":before,"pin_after":after,"tools_before":tools_before,"tools_after":tools_after,"selected":ids,"unbound":unbound,"definition_classes":expected.classes().len(),"original_rows":56,"external_target":target,"stdout_sha256":digest(&actual.stdout)})).unwrap()).unwrap();
 }

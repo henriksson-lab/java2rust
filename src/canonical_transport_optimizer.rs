@@ -74,7 +74,7 @@ fn scalar_observer(expr: &Expr, param: &str, object: &TypeDecl) -> bool {
         }
         Expr::Binary { left, right, .. } => scalar_observer(left, param, object) && scalar_observer(right, param, object),
         Expr::Unary { op: UnaryOp::Not | UnaryOp::BitNot | UnaryOp::Neg | UnaryOp::Pos, expr } => scalar_observer(expr, param, object),
-        Expr::Ternary { condition, then_expr, else_expr } => scalar_observer(condition, param, object) && scalar_observer(then_expr, param, object) && scalar_observer(else_expr, param, object),
+        Expr::Ternary {origin: _, condition, then_expr, else_expr } => scalar_observer(condition, param, object) && scalar_observer(then_expr, param, object) && scalar_observer(else_expr, param, object),
         _ => false,
     }
 }

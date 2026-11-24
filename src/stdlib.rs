@@ -20631,6 +20631,7 @@ fn collect_expr_class_literal_token_types(
             collect_expr_class_literal_token_types(right, facts, token_types);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -21262,6 +21263,7 @@ fn expr_mentions_java_type(expr: &Expr, target_simple_name: &str) -> bool {
         }
         Expr::Unary { expr, .. } => expr_mentions_java_type(expr, target_simple_name),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -24411,6 +24413,7 @@ fn collect_local_type_keys_from_expr(
             collect_local_type_keys_from_expr(right, enclosing, types);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -27482,6 +27485,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 }
             }
             Expr::Ternary {
+                origin: _,
                 condition,
                 then_expr,
                 else_expr,
@@ -33035,6 +33039,7 @@ fn collect_expr_imported_static_owner_calls(
             collect_expr_imported_static_owner_calls(expr, aliases, static_members, shadows, calls)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -33737,6 +33742,7 @@ fn collect_expr_display_return_hints(
             collect_expr_display_return_hints(expr, ctx, hints);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -33857,6 +33863,7 @@ fn collect_display_sink_arg_return_hints(
             collect_expr_display_return_hints(expr, ctx, hints);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -35759,6 +35766,7 @@ fn collect_expr_constructor_arities(
             collect_expr_constructor_arities(expr, constructors);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -35998,6 +36006,7 @@ fn collect_expr_call_arities(expr: &Expr, calls: &mut BTreeMap<String, BTreeSet<
             collect_expr_call_arities(expr, calls);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -40163,6 +40172,7 @@ fn source_summary_expr_calls_fallible_external(
                 || source_summary_expr_calls_fallible_external(facts, index, param_types)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -43311,6 +43321,7 @@ fn collect_external_static_string_constants_expr(
             );
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -44855,6 +44866,7 @@ fn expr_uses_java_platform_facades(expr: &Expr) -> bool {
             expr_uses_java_platform_facades(left) || expr_uses_java_platform_facades(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -45237,6 +45249,7 @@ fn expr_contains_string_concat(expr: &Expr) -> bool {
         Expr::ArrayInitializer(values) => values.iter().any(expr_contains_string_concat),
         Expr::Cast { expr, .. } | Expr::Unary { expr, .. } => expr_contains_string_concat(expr),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -45521,6 +45534,7 @@ fn expr_uses_java_erased_object_runtime_support(expr: &Expr) -> bool {
                 || expr_uses_java_erased_object_runtime_support(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -45765,6 +45779,7 @@ fn expr_uses_java_string_format(expr: &Expr) -> bool {
             expr_uses_java_string_format(left) || expr_uses_java_string_format(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -46050,6 +46065,7 @@ fn expr_uses_java_string_runtime_helpers(expr: &Expr) -> bool {
                 || expr_uses_java_string_runtime_helpers(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -46247,6 +46263,7 @@ fn expr_uses_java_string_split(expr: &Expr) -> bool {
             expr_uses_java_string_split(left) || expr_uses_java_string_split(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -46424,6 +46441,7 @@ fn expr_uses_java_class_tokens(expr: &Expr) -> bool {
             expr_uses_java_class_tokens(left) || expr_uses_java_class_tokens(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

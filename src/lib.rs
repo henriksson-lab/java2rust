@@ -27,6 +27,7 @@ mod native_path_original_provider;
 mod native_stream_reference_plan;
 mod java_character_reference_plan;
 mod reference_aggregate_join;
+mod primitive_conditional_type;
 mod external_original_reference_provider;
 mod external_original_reference_runtime;
 mod native_class_header;
@@ -2982,6 +2983,7 @@ fn rewrite_type_name_in_expr(expr: &mut Expr, old_name: &str, new_name: &str) {
         }
         Expr::Unary { expr, .. } => rewrite_type_name_in_expr(expr, old_name, new_name),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -3489,6 +3491,7 @@ fn qualify_same_package_class_literals_in_expr(
             qualify_same_package_class_literals_in_expr(expr, package, top_level_type_names);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

@@ -9,6 +9,9 @@ mod executable_selection;
 mod executable_types;
 mod executable_adaptation;
 mod field_selection;
+mod conditional_selection;
+pub use conditional_selection::{ConditionalExprOrigin,OriginalConditionalSiteId};
+pub(crate) use conditional_selection::{VerifiedConditionalSelection,ConditionalType,ConditionalConditionAdaptation};
 pub use field_selection::{ValueExprOrigin,OriginalFieldSiteId,FieldSiteKind};
 pub(crate) use field_selection::{VerifiedFieldSelection,FieldReceiverRole,FieldConstantValue};
 pub(crate) use executable_adaptation::{VerifiedInvocationAdaptation,InvocationArity,ArgumentConversionKind,ArgumentConversion,ConversionBridge};
@@ -216,6 +219,7 @@ pub struct OriginalSyntaxIndex {
     functional_sites: Vec<OriginalFunctionalSiteId>,
     call_sites: Vec<OriginalCallSiteId>,
     field_sites: Vec<OriginalFieldSiteId>,
+    conditional_sites: Vec<OriginalConditionalSiteId>,
     executable_new_sites:Vec<(OriginalExecutableContext,crate::diagnostics::Span)>,
     executable_type_sites:Vec<OriginalExecutableTypeSiteId>,
     executable_contexts: Vec<OriginalExecutableContext>,
@@ -463,6 +467,7 @@ impl OriginalSyntaxIndex {
             anonymous_classes: Vec::new(),
             functional_sites: Vec::new(),
             field_sites: Vec::new(),
+            conditional_sites: Vec::new(),
             call_sites:Vec::new(),executable_contexts:Vec::new(),executable_new_sites:Vec::new(),executable_type_sites:Vec::new(),
             initializers: Vec::new(),
             formals: Vec::new(),
@@ -473,6 +478,7 @@ impl OriginalSyntaxIndex {
         result.initializers = initializer_types::capture_initializers(root, &result);
         (result.executable_contexts,result.call_sites,result.executable_new_sites,result.executable_type_sites)=executable_sites::capture(root,&result);
         result.field_sites=field_selection::capture(root,&result);
+        result.conditional_sites=conditional_selection::capture(root,&result);
         result
     }
 }
@@ -487,7 +493,7 @@ mod attach_syntax {
                 Expr::ArrayAccess(a,b)|Expr::Binary{left:a,right:b,..}=>{expr(a,index);expr(b,index);},
                 Expr::ArrayCreation{dimensions,initializer,..}=>{for v in dimensions{expr(v,index);}if let Some(values)=initializer{for v in values{expr(v,index);}}},
                 Expr::ArrayInitializer(values)=>for v in values{expr(v,index);},
-                Expr::Ternary{condition,then_expr,else_expr}=>{expr(condition,index);expr(then_expr,index);expr(else_expr,index);},
+                Expr::Ternary{origin,condition,then_expr,else_expr}=>{origin.attach(index);expr(condition,index);expr(then_expr,index);expr(else_expr,index);},
                 Expr::Switch{selector,cases}=>{expr(selector,index);for case in cases{for label in &mut case.labels{if let SwitchLabel::Expr(v)=label{expr(v,index);}}expr(&mut case.value,index);}},
                 Expr::Call{origin,receiver,args,..}=>{origin.attach(index);if let Some(v)=receiver{expr(v,index);}for v in args{expr(v,index);}},
                 Expr::New{origin,ty,qualifier,args,body,..}=>{
@@ -600,6 +606,7 @@ pub struct VerifiedOriginalEnvironment {
     executable_type_rows:Vec<executable_types::OwnedExecutableType>,
     invocation_adaptations:Vec<executable_adaptation::OwnedInvocationAdaptation>,
     field_selections:Vec<field_selection::OwnedFieldSelection>,
+    conditional_selections:Vec<conditional_selection::OwnedConditionalSelection>,
     execution: OwnedAnalysisExecution,
     encoding: OwnedEncodingPolicy,
     source_plan: Option<LoadedSourcePlan>,
@@ -1201,11 +1208,15 @@ impl VerifiedOriginalEnvironment {
         let mut executable_type_rows=Vec::new();
         let mut invocation_adaptations=Vec::new();
         let mut field_selections=Vec::new();
+        let mut conditional_selections=Vec::new();
         let mut constructor_units = BTreeMap::new();
         for line in observations.lines() {
             let mut columns = line.split('\t');
             let kind = columns.next().unwrap_or("");
             let fields = columns.map(decode64).collect::<Result<Vec<_>, _>>()?;
+            if kind == "EXECUTABLE_CONDITIONAL_V1" {
+                conditional_selections.push(conditional_selection::parse_observation(&fields,&sources,&mut constructor_units)?);
+            }
             if kind == "EXECUTABLE_FIELD_V1" {
                 field_selections.push(field_selection::parse_observation(&fields,&sources,&mut constructor_units)?);
             }
@@ -1336,8 +1347,9 @@ impl VerifiedOriginalEnvironment {
                     base_descriptor:fields[6].clone(),expression_descriptor:fields[7].clone(),constructor:fields[8].clone()});
             }
         }
+        conditional_selection::validate_unique(&conditional_selections)?;
         Ok(Self {
-            constructor_edges,executable_edges,executable_type_rows,invocation_adaptations,field_selections,
+            constructor_edges,executable_edges,executable_type_rows,invocation_adaptations,field_selections,conditional_selections,
             // Only completed, validated actual execution mints this witness.
             execution: OwnedAnalysisExecution(Arc::new(())),
             encoding: if plan.is_some() { OwnedEncodingPolicy::PerSourceV2 } else { OwnedEncodingPolicy::UniformV1(request.encoding) },
@@ -4007,7 +4019,7 @@ mod source_type_observation_index_contracts {
     fn environment(path: &Path, types: Vec<OwnedBinding>, formals: Vec<OwnedFormalBinding>) -> VerifiedOriginalEnvironment {
         // Query-only test data. No owned execution/context is minted or used.
         VerifiedOriginalEnvironment {
-            constructor_edges: Vec::new(),executable_edges:Vec::new(),executable_type_rows:Vec::new(),invocation_adaptations:Vec::new(),field_selections:Vec::new(),
+            constructor_edges: Vec::new(),executable_edges:Vec::new(),executable_type_rows:Vec::new(),invocation_adaptations:Vec::new(),field_selections:Vec::new(),conditional_selections:Vec::new(),
             execution: OwnedAnalysisExecution(Arc::new(())), encoding: OwnedEncodingPolicy::UniformV1(OriginalEncoding::Utf8),
             source_plan: None, observations: String::new(), input_bytes: BTreeMap::new(),
             sources: BTreeMap::from([(path.to_path_buf(), SOURCE.into())]), source_request_count: 1,

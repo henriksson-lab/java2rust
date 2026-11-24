@@ -1,5 +1,6 @@
 public class CallbackBodyProbe extends CallbackFieldDerived {
     public static final int OUTER_CONSTANT = 71;
+    private static final Class<?> DEFAULT_TYPE = String.class;
     public static int marks;
     public static int qualifierCalls;
     public static int rhsCalls;
@@ -36,6 +37,18 @@ public class CallbackBodyProbe extends CallbackFieldDerived {
         if (present) { return label(); }
         return null;
     }
+    public Object choose(boolean first, Object left, Object right) { return first ? left : right; }
+    public Object chooseNull(boolean present, Object value) { return present ? value : null; }
+    public String chooseLabel(boolean direct, CallbackBodyProbe other) { return direct ? label() : other.label(); }
+    private static Class<?> passType(Class<?> type) { return type; }
+    public static Class<?> defaultType(Class<?> type) { return type != null ? passType(type) : DEFAULT_TYPE; }
+    public static Class<?> nullType() { return passType(null); }
+    private static char keepUnit(char value) { return value; }
+    public char unitChoice(boolean c, char value) { return c ? value : 1; }
+    public char unitArgument(boolean c, char value) { return keepUnit(c ? value : 1); }
+    public char unitPair(boolean c, char x, char y) { return keepUnit(c ? x : y); }
+    public int unitWiden(boolean c, char value) { return c ? value : -1; }
+
     public void check(boolean invalid) {
         if (invalid) { throw new IllegalArgumentException("invalid"); }
     }

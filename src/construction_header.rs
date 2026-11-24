@@ -68,6 +68,7 @@ fn expression_supported(expr: &Expr) -> bool {
         }
         Expr::Unary { expr, .. } => expression_supported(expr),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

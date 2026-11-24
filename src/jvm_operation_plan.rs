@@ -14,6 +14,9 @@ use crate::{
 #[path = "jvm_field_plan.rs"]
 mod field_ops;
 pub(crate) use field_ops::FieldPlan;
+#[path = "jvm_conditional_plan.rs"]
+mod conditional_ops;
+pub(crate) use conditional_ops::{ConditionalPlan, ScalarConditionalPlan};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -961,7 +964,8 @@ pub(crate) enum Operation {
     },
     ReferenceIdentity,
     PrimitiveCast,
-    Conditional,
+    Conditional(ScalarConditionalPlan),
+    ReferenceConditional(ConditionalPlan),
 }
 #[derive(Debug, Clone)]
 pub(crate) enum Route {
@@ -1322,6 +1326,20 @@ impl<'plan, 'body> CertifiedCurrentBody<'plan, 'body> {
     pub(crate) fn matches_current(&self) -> bool {
         self.body.matches_current() && self.body.frontiers.is_empty()
     }
+    /// Only a checked conditional recipe can authorize transport from an exact
+    /// arm into its attributed result. An outer return/store witness cannot.
+    pub(crate) fn reference_conditional_arm_target(
+        &self, conditional: &Expr, arm: &Expr,
+    ) -> Option<JavaType> {
+        if !self.matches_current() { return None; }
+        let Expr::Ternary { origin, then_expr, else_expr, .. } = conditional else { return None; };
+        if !std::ptr::eq(then_expr.as_ref(), arm) && !std::ptr::eq(else_expr.as_ref(), arm) {
+            return None;
+        }
+        let Route::Planned(Operation::ReferenceConditional(plan)) = self.body.operation(conditional) else { return None; };
+        if origin.original_site() != Some(plan.original_site()) { return None; }
+        Some(plan.result_type().clone())
+    }
     pub(crate) fn direct_field_rhs(&self, expression: &Expr) -> Option<&'body FieldDecl> {
         if !self.matches_current() {
             return None;
@@ -1505,6 +1523,7 @@ fn collect_expression<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
             collect_expression(index, out);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -2405,7 +2424,7 @@ fn plan_expression(
                     "reference cast/instanceof requires exact original target Class receipt",
                 ));
             }
-            Expr::Ternary { .. } => Some(Operation::Conditional),
+            Expr::Ternary { .. } => Some(conditional_ops::plan(input, expr)?),
             Expr::Super => {
                 return Err(Frontier::new(
                     "jvm_super_value",

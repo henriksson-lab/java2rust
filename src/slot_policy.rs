@@ -616,6 +616,7 @@ fn expr_assigns_to_binding(expr: &Expr, binding_name: &str, binding_shadowed: bo
                 || expr_assigns_to_binding(right, binding_name, binding_shadowed)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -1982,6 +1983,7 @@ mod tests {
     fn idless_borrowed_return_policy_ignores_ternary_pattern_binding_assignment() {
         let method = private_static_idless_method_with_body(vec![
             Stmt::Expr(Expr::Ternary {
+                origin: Default::default(),
                 condition: Box::new(Expr::InstanceOf {
                     expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,

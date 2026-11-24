@@ -2524,7 +2524,7 @@ impl ConstructorPublicationScan {
                 }
                 self.expression(expr, locals); false
             }
-            Expr::Ternary { condition, then_expr, else_expr } => {
+            Expr::Ternary {origin: _, condition, then_expr, else_expr } => {
                 self.expression(condition, locals);
                 let mut left = locals.clone(); let mut right = locals.clone();
                 let a = self.expression(then_expr, &mut left); let b = self.expression(else_expr, &mut right);
@@ -3629,7 +3629,7 @@ fn argument_rebinds_local(expr: &Expr, local: &str) -> bool {
                 || initializer.iter().flatten().any(child)
         }
         Expr::ArrayInitializer(values) => values.iter().any(child),
-        Expr::Ternary { condition, then_expr, else_expr } => {
+        Expr::Ternary {origin: _, condition, then_expr, else_expr } => {
             child(condition) || child(then_expr) || child(else_expr)
         }
         Expr::Switch { selector, cases } => child(selector) || cases.iter().any(|case| child(&case.value)),
@@ -3852,6 +3852,7 @@ fn collect_anonymous_body_facts_from_expr(
             collect_anonymous_body_facts_from_expr(right, owner, program, declared, locals, into);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -4404,6 +4405,7 @@ fn mark_captures_in_expr(
             mark_captures_in_expr(right, owner, declared, outer_locals, bound, into);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

@@ -258,7 +258,7 @@ fn collect_lexical_static_fields(members:&[Member],frames:&[&TypeDecl])->Option<
             Expr::Literal(_)=>Some(()),
             Expr::Unary{expr:value,..}=>expr(value,bound,frames,fields),
             Expr::Binary{left,right,..}=>{expr(left,bound,frames,fields)?;expr(right,bound,frames,fields)},
-            Expr::Ternary{condition,then_expr,else_expr}=>{expr(condition,bound,frames,fields)?;expr(then_expr,bound,frames,fields)?;expr(else_expr,bound,frames,fields)},
+            Expr::Ternary{origin: _,condition,then_expr,else_expr}=>{expr(condition,bound,frames,fields)?;expr(then_expr,bound,frames,fields)?;expr(else_expr,bound,frames,fields)},
             _=>None,
         }
     }
@@ -289,7 +289,7 @@ fn primitive_value(expr:&Expr,bound:&std::collections::BTreeMap<String,JavaType>
         Expr::Var(name, _)=>bound.get(name).cloned().or_else(||static_lexical_field_type(name,frames)).is_some_and(|t|matches!(t,JavaType::Primitive(_))),
         Expr::Unary{expr,..}=>primitive_value(expr,bound,frames),
         Expr::Binary{left,right,..}=>null_comparison(expr)||(primitive_value(left,bound,frames)&&primitive_value(right,bound,frames)),
-        Expr::Ternary{condition,then_expr,else_expr}=>[condition.as_ref(),then_expr.as_ref(),else_expr.as_ref()].into_iter().all(|e|primitive_value(e,bound,frames)),
+        Expr::Ternary{origin: _,condition,then_expr,else_expr}=>[condition.as_ref(),then_expr.as_ref(),else_expr.as_ref()].into_iter().all(|e|primitive_value(e,bound,frames)),
         _=>false,
     }
 }
@@ -300,7 +300,7 @@ fn stateless_expr(expr:&Expr,bound:&std::collections::BTreeMap<String,JavaType>,
         Expr::Binary{left,right,..}=>stateless_expr(left,bound,outer,frames)&&stateless_expr(right,bound,outer,frames)
             &&(null_comparison(expr)||(primitive_value(left,bound,frames)&&primitive_value(right,bound,frames))),
         Expr::Unary{expr,..}=>stateless_expr(expr,bound,outer,frames)&&primitive_value(expr,bound,frames),
-        Expr::Ternary{condition,then_expr,else_expr}=>[condition.as_ref(),then_expr.as_ref(),else_expr.as_ref()].into_iter().all(|e|stateless_expr(e,bound,outer,frames)&&primitive_value(e,bound,frames)),
+        Expr::Ternary{origin: _,condition,then_expr,else_expr}=>[condition.as_ref(),then_expr.as_ref(),else_expr.as_ref()].into_iter().all(|e|stateless_expr(e,bound,outer,frames)&&primitive_value(e,bound,frames)),
         // Reference casts, arbitrary receiver calls and reference copying need
         // their own operation/header receipts; no broad positive admission is
         // inferred merely from a primitive return or absence of captures.
@@ -426,7 +426,7 @@ fn walk_block_exprs(block:&mut Block,visit:&mut impl FnMut(&mut Expr)){for stmt 
 fn walk_expr_children(expr:&mut Expr,visit:&mut impl FnMut(&mut Expr)){match expr{
     Expr::FieldAccess(v,_, _)|Expr::Unary{expr:v,..}|Expr::Cast{expr:v,..}|Expr::InstanceOf{expr:v,..}=>visit(v),
     Expr::Binary{left,right,..}|Expr::ArrayAccess(left,right)=>{visit(left);visit(right);},
-    Expr::Ternary{condition,then_expr,else_expr}=>{visit(condition);visit(then_expr);visit(else_expr);},
+    Expr::Ternary{origin: _,condition,then_expr,else_expr}=>{visit(condition);visit(then_expr);visit(else_expr);},
     Expr::Call{receiver,args,..}|Expr::New{qualifier:receiver,args,body:None,..}=>{if let Some(r)=receiver{visit(r);}for a in args{visit(a);}},
     Expr::ArrayCreation{dimensions,initializer,..}=>{for d in dimensions{visit(d);}if let Some(a)=initializer{for e in a{visit(e);}}},
     Expr::ArrayInitializer(a)=>for e in a{visit(e);},

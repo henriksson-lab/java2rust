@@ -803,10 +803,12 @@ pub fn infer_expr_type(expr: &Expr, env: &TypeEnv) -> JavaType {
             then_expr,
             else_expr,
             ..
-        } => common_type(
-            &infer_expr_type(then_expr, env),
-            &infer_expr_type(else_expr, env),
-        ),
+        } => {
+            let yes=infer_expr_type(then_expr,env);
+            let no=infer_expr_type(else_expr,env);
+            crate::primitive_conditional_type::result_type(then_expr,&yes,else_expr,&no)
+                .unwrap_or_else(||common_type(&yes,&no))
+        },
         Expr::Switch { cases, .. } => cases
             .iter()
             .map(|case| infer_expr_type(&case.value, env))

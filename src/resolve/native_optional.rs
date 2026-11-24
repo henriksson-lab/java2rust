@@ -637,6 +637,7 @@ impl Walker<'_> {
                 }
             }
             Expr::Ternary {
+                origin: _,
                 condition,
                 then_expr,
                 else_expr,

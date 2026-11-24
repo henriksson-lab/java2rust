@@ -227,6 +227,7 @@ fn collect_in_expr(expr: &Expr, names: &mut BTreeSet<String>) {
             collect_in_expr(index, names);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

@@ -2073,6 +2073,7 @@ fn collect_emittable_local_capture_types_from_expr(
             collect_emittable_local_capture_types_from_expr(right, facts, emitted, out);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -2420,6 +2421,7 @@ fn expr_uses_native_collections_sort_comparator(expr: &Expr) -> bool {
             expr_uses_native_collections_sort_comparator(expr)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -9848,6 +9850,7 @@ fn expr_uses_zero_arg_constructor_for_type(expr: &Expr, type_name: &str) -> bool
                 || expr_uses_zero_arg_constructor_for_type(right, type_name)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -13375,6 +13378,7 @@ fn constructor_expr_needs_self_temporary(expr: &Expr, env: &ShapeEnv, ctx: Lower
                 || constructor_expr_needs_self_temporary(right, env, ctx)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -16991,10 +16995,12 @@ fn substitute_source_constructor_param_expr_vars_by_name_compat(
             ),
         },
         Expr::Ternary {
+            origin,
             condition,
             then_expr,
             else_expr,
         } => Expr::Ternary {
+            origin: origin.clone(),
             condition: Box::new(
                 substitute_source_constructor_param_expr_vars_by_name_compat(condition, bindings),
             ),
@@ -19688,6 +19694,7 @@ fn expr_uses_native_map_entry_next_on_param(expr: &Expr, param: &str) -> bool {
                 || expr_uses_native_map_entry_next_on_param(right, param)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -20085,6 +20092,7 @@ fn method_param_is_retained_by_anonymous_field(method: &MethodDecl, param: &Para
                 ..
             } => in_expr(array, param) || in_expr(index, param),
             Expr::Ternary {
+                origin: _,
                 condition,
                 then_expr,
                 else_expr,
@@ -21158,6 +21166,7 @@ fn promote_live_native_map_entries_in_expr(
             promote_live_native_map_entries_in_expr(right, env, ctx, out);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -21369,6 +21378,7 @@ fn row_alias_expr_uses_are_element_projections(expr: &Expr, alias: &str) -> bool
             row_alias_expr_uses_are_element_projections(receiver, alias)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -25166,6 +25176,7 @@ fn lower_instanceof_pattern_value_expr(
         }
         // `(o instanceof T s) ? a(s) : b`
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -31309,7 +31320,7 @@ fn lower_throw_expr_with_refinements(
                     rust_string_literal_projection("Java null throwable"),
                 );
             }
-            if let Expr::Ternary { condition, then_expr, else_expr } = value {
+            if let Expr::Ternary {origin: _, condition, then_expr, else_expr } = value {
                 // A Java throw evaluates only the selected reference. Convert
                 // each branch to the runtime throwable after selection, rather
                 // than joining unrelated source payload/handle Rust types.
@@ -32916,6 +32927,7 @@ fn collect_expr_assigned_names(expr: &Expr, names: &mut std::collections::HashSe
             collect_expr_assigned_names(right, names);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -33240,6 +33252,7 @@ fn collect_expr_read_counts(expr: &Expr, counts: &mut HashMap<String, usize>) {
             collect_expr_read_counts(right, counts);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -33582,6 +33595,7 @@ fn collect_expr_read_names(expr: &Expr, names: &mut std::collections::HashSet<St
             collect_expr_read_names(right, names);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -34926,6 +34940,7 @@ fn expr_reads_self(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
             expr_reads_self(left, env, ctx) || expr_reads_self(right, env, ctx)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -38867,6 +38882,7 @@ fn expr_contains_map_entry_set_value_call(expr: &Expr, entry_name: &str) -> bool
                 || expr_contains_map_entry_set_value_call(right, entry_name)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -40821,6 +40837,7 @@ fn lower_expr_with_refinements_impl(
             lower_unary_expr_with_refinements(*op, expr, env, ctx, refinements)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -47104,6 +47121,27 @@ fn lower_ternary_expr(
     refinements: &ExprRefinements,
 ) -> RustExpr {
     let (then_refinements, else_refinements) = branch_refinements(condition, refinements);
+    if let (JavaType::Primitive(then_type), JavaType::Primitive(else_type)) = (
+        crate::types::infer_expr_type(then_expr, env.type_env()),
+        crate::types::infer_expr_type(else_expr, env.type_env()),
+    ) && let Some(recipe) = crate::primitive_conditional_type::plan(
+        then_expr, then_type, else_expr, else_type,
+    ) {
+        // Conditional typing includes equal small primitives, byte/short joins
+        // and representable int constants. Binary numeric promotion alone loses
+        // those types before a raw call argument or inferred local can use them.
+        return ternary_expr(
+            lower_expr_for_slot(condition, env, condition_slot(), ctx),
+            crate::conversion_lowering::apply_primitive_numeric_cast(
+                lower_expr_with_refinements(then_expr, env, ctx, &then_refinements),
+                recipe.then_type(), recipe.result(),
+            ),
+            crate::conversion_lowering::apply_primitive_numeric_cast(
+                lower_expr_with_refinements(else_expr, env, ctx, &else_refinements),
+                recipe.else_type(), recipe.result(),
+            ),
+        );
+    }
     let then_ty = numeric_operand_java_type(then_expr, env, ctx);
     let else_ty = numeric_operand_java_type(else_expr, env, ctx);
     if let Some(promotion) = plan_numeric_binary_promotion(BinaryOp::Eq, &then_ty, &else_ty) {
@@ -47971,7 +48009,7 @@ fn captured_dense_array2_expression_is_nonmutating(expr: &Expr, env: &ShapeEnv, 
         Expr::Binary {op,left,right} if !op.is_assignment() => primitive(expr,env,ctx)
             && captured_dense_array2_expression_is_nonmutating(left,env,ctx)
             && captured_dense_array2_expression_is_nonmutating(right,env,ctx),
-        Expr::Ternary {condition,then_expr,else_expr} => primitive(expr,env,ctx)
+        Expr::Ternary {origin: _,condition,then_expr,else_expr} => primitive(expr,env,ctx)
             && captured_dense_array2_expression_is_nonmutating(condition,env,ctx)
             && captured_dense_array2_expression_is_nonmutating(then_expr,env,ctx)
             && captured_dense_array2_expression_is_nonmutating(else_expr,env,ctx),
@@ -50699,6 +50737,7 @@ fn value_writes_name(value: &Expr, name: &str) -> bool {
             value_writes_name(array, name) || value_writes_name(index, name)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -50786,6 +50825,7 @@ fn expr_has_assignment_order_side_effect(expr: &Expr) -> bool {
                 || expr_has_assignment_order_side_effect(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -60438,6 +60478,7 @@ fn expr_reads_local_name(expr: &Expr, name: &str) -> bool {
             expr_reads_local_name(left, name) || expr_reads_local_name(right, name)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -65762,6 +65803,7 @@ fn lower_string_value_of_erased_object_display(
         return None;
     }
     if let Expr::Ternary {
+        origin,
         condition,
         then_expr,
         else_expr,
@@ -65775,6 +65817,7 @@ fn lower_string_value_of_erased_object_display(
         // String while preserving Java's branch-local evaluation and virtual
         // display semantics.
         return Some(lower_ternary_expr_for_slot(
+            origin,
             condition,
             then_expr,
             else_expr,
@@ -65832,6 +65875,7 @@ fn null_guarded_ternary_has_nullable_string_value(
     ctx: LowerCtx,
 ) -> bool {
     let Expr::Ternary {
+        origin: _,
         condition,
         then_expr,
         else_expr,
@@ -72491,6 +72535,7 @@ fn expr_requires_current_self_identity_handle(expr: &Expr) -> bool {
                 || expr_requires_current_self_identity_handle(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -73221,6 +73266,7 @@ fn expr_constructs_inner_with_outer_capture(expr: &Expr, outer_type: &str, ctx: 
                 || expr_constructs_inner_with_outer_capture(right, outer_type, ctx)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -84655,6 +84701,7 @@ fn arraycopy_operands_allow_deferred_plain_places(
                 read_only(left, env, ctx) && read_only(right, env, ctx)
             }
             Expr::Ternary {
+                origin: _,
                 condition,
                 then_expr,
                 else_expr,
@@ -92805,10 +92852,12 @@ fn bind_anonymous_counter_field_reads(expr: &Expr, field: &str) -> Option<Expr> 
             expr: Box::new(bind_anonymous_counter_field_reads(expr, field)?),
         }),
         Expr::Ternary {
+            origin,
             condition,
             then_expr,
             else_expr,
         } => Some(Expr::Ternary {
+            origin: origin.clone(),
             condition: Box::new(bind_anonymous_counter_field_reads(condition, field)?),
             then_expr: Box::new(bind_anonymous_counter_field_reads(then_expr, field)?),
             else_expr: Box::new(bind_anonymous_counter_field_reads(else_expr, field)?),
@@ -93042,7 +93091,7 @@ fn anonymous_return_expr_mentions_super(expr: &Expr) -> bool {
             || initializer.as_ref().is_some_and(|items| items.iter().any(anonymous_return_expr_mentions_super)),
         Expr::ArrayInitializer(items) => items.iter().any(anonymous_return_expr_mentions_super),
         Expr::Binary { left, right, .. } => anonymous_return_expr_mentions_super(left) || anonymous_return_expr_mentions_super(right),
-        Expr::Ternary { condition, then_expr, else_expr } => anonymous_return_expr_mentions_super(condition)
+        Expr::Ternary {origin: _, condition, then_expr, else_expr } => anonymous_return_expr_mentions_super(condition)
             || anonymous_return_expr_mentions_super(then_expr) || anonymous_return_expr_mentions_super(else_expr),
         Expr::Switch { selector, cases } => anonymous_return_expr_mentions_super(selector)
             || cases.iter().any(|case| case.labels.iter().any(|label| matches!(label, SwitchLabel::Expr(value) if anonymous_return_expr_mentions_super(value)))
@@ -97138,12 +97187,14 @@ fn lower_expr_for_slot_with_refinements_impl(
         return apply_slot_expr_conversion(lowered, &plan);
     }
     if let Expr::Ternary {
+        origin,
         condition,
         then_expr,
         else_expr,
     } = expr
     {
         return lower_ternary_expr_for_slot(
+            origin,
             condition,
             then_expr,
             else_expr,
@@ -117673,6 +117724,7 @@ fn super_copyback_safe_expr(
                 && super_copyback_safe_expr(right, fields, params, locals)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -130522,6 +130574,7 @@ fn recover_reused_conditional_branch(
 }
 
 fn lower_ternary_expr_for_slot(
+    origin: &crate::original_java_authority::ConditionalExprOrigin,
     condition: &Expr,
     then_expr: &Expr,
     else_expr: &Expr,
@@ -130667,6 +130720,7 @@ fn lower_ternary_expr_for_slot(
     {
         return lower_present_expr_for_optional_target(
             &Expr::Ternary {
+                origin: origin.clone(),
                 condition: Box::new(condition.clone()),
                 then_expr: Box::new(then_expr.clone()),
                 else_expr: Box::new(else_expr.clone()),
@@ -130936,6 +130990,7 @@ fn lower_present_expr_for_optional_target(
     refinements: &ExprRefinements,
 ) -> RustExpr {
     if let Expr::Ternary {
+        origin,
         condition,
         then_expr,
         else_expr,
@@ -130953,6 +131008,7 @@ fn lower_present_expr_for_optional_target(
         // A Java String declaration is not proof that its source method or
         // stored field is represented by a non-null Rust String.
         return lower_ternary_expr_for_slot(
+            origin,
             condition,
             then_expr,
             else_expr,
@@ -130963,6 +131019,7 @@ fn lower_present_expr_for_optional_target(
         );
     }
     if let Expr::Ternary {
+        origin: _,
         condition,
         then_expr,
         else_expr,
@@ -133696,6 +133753,7 @@ fn simple_loop_expr_is_syntactically_non_throwing(expr: &Expr) -> bool {
             simple_loop_expr_is_syntactically_non_throwing(expr)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -137647,7 +137705,7 @@ class Child extends Base {}
             shape
         }
         fn conditional(left: Expr, right: Expr) -> Expr {
-            Expr::Ternary { condition:Box::new(Expr::Var("condition".into(), Default::default())), then_expr:Box::new(left), else_expr:Box::new(right) }
+            Expr::Ternary {origin: Default::default(), condition:Box::new(Expr::Var("condition".into(), Default::default())), then_expr:Box::new(left), else_expr:Box::new(right) }
         }
         #[test]
         fn native_string_join_materializes_null_and_borrowed_header_before_join() {
@@ -137691,7 +137749,7 @@ class Child extends Base {}
                 assert!(native_string_conditional_has_headers(&expr,&env,ctx));
                 let (value,actual)=lower_owned_native_string_reference_value(&expr,&loan(true),&env,ctx,&ExprRefinements::default());
                 let text=emit_expr(&value);
-                let Expr::Ternary {condition,then_expr,else_expr}=&expr else {unreachable!()};
+                let Expr::Ternary {origin: _,condition,then_expr,else_expr}=&expr else {unreachable!()};
                 let predicates=[condition,then_expr,else_expr].map(|part|slot_expr_needs_result_propagation(part,&env,ctx));
                 let whole_needs_result=slot_expr_needs_result_propagation(&expr,&env,ctx);
                 let twice=apply_result_propagation_policy_from_ctx(value.clone(),&expr,&env,ctx);

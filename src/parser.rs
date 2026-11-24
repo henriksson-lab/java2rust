@@ -105,6 +105,11 @@ fn parsed_value_origin(span: Span, field: bool) -> crate::original_java_authorit
         else { crate::original_java_authority::ValueExprOrigin::parsed_name(span) }
     } else { Default::default() }
 }
+fn parsed_conditional_origin(span: Span) -> crate::original_java_authority::ConditionalExprOrigin {
+    if CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get) {
+        crate::original_java_authority::ConditionalExprOrigin::parsed(span)
+    } else { Default::default() }
+}
 /// Native parsing retains value-based name/member equality. Field-use identity
 /// is enabled explicitly by the JVM compiler and its independent source replay.
 pub fn parse_java_source(source: &str) -> ParsedProgram {
@@ -570,6 +575,7 @@ fn qualify_java_sql_expr(expr: &mut Expr, imported: &JavaSqlImports) {
         }
         Expr::Unary { expr, .. } => qualify_java_sql_expr(expr, imported),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -2481,6 +2487,7 @@ fn parse_expr_node(node: tree_sitter::Node, source: &str) -> Expr {
                     unsupported_expr_node(node, "ternary_expression without else branch")
                 });
             Expr::Ternary {
+                origin: parsed_conditional_origin(span(node)),
                 condition: Box::new(condition),
                 then_expr: Box::new(then_expr),
                 else_expr: Box::new(else_expr),
@@ -4676,6 +4683,30 @@ mod compound_parser_public_pipeline_contracts {
 
 #[cfg(test)]
 mod value_origin_policy_contracts {
+    #[test]
+    fn identical_conditionals_keep_native_equality_and_distinct_jvm_sites() {
+        let source = "class P {String a(){return true?\"x\":\"y\";}String b(){return true?\"x\":\"y\";}}";
+        let conditionals = |parsed: &ParsedProgram| {
+            let mut result = Vec::new();
+            crate::semantic_analysis::walk_program_exprs(&parsed.program, &mut |expr| {
+                if let Expr::Ternary { origin, .. } = expr {
+                    result.push(origin.clone());
+                }
+            });
+            result
+        };
+        let native = conditionals(&parse_java_source(source));
+        assert_eq!(native.len(), 2);
+        assert!(native.iter().all(|origin| origin == &Default::default()));
+        let jvm = conditionals(&parse_java_source_for_jvm(source));
+        assert_eq!(jvm.len(), 2);
+        assert_ne!(jvm[0], jvm[1]);
+        assert!(jvm.iter().all(|origin| origin.original_site().is_some()));
+        assert_ne!(jvm[0].source_span(), jvm[1].source_span());
+        // Parsing a JVM source must not change the next default Native parse.
+        assert_eq!(conditionals(&parse_java_source(source)), native);
+    }
+
     use super::*;
 
     const SELF_REMOVE: &str =

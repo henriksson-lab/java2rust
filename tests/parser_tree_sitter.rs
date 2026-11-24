@@ -543,6 +543,7 @@ class CastedConditionTernary {
         .unwrap();
     let body = method.body.as_ref().unwrap();
     let Stmt::Return(Some(Expr::Ternary {
+        origin: _,
         condition,
         then_expr,
         else_expr,
@@ -775,6 +776,7 @@ fn parses_ternary_return_expression() {
         matches!(
             stmt,
             Stmt::Return(Some(Expr::Ternary {
+                origin: _,
                 condition: _,
                 then_expr: _,
                 else_expr: _
@@ -1837,6 +1839,7 @@ fn collect_expr_fallbacks(expr: &Expr, out: &mut Vec<String>) {
             collect_expr_fallbacks(expr, out);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -1964,6 +1967,7 @@ fn expr_has_unary(expr: &Expr, op: UnaryOp) -> bool {
         Expr::Binary { left, right, .. } => expr_has_unary(left, op) || expr_has_unary(right, op),
         Expr::Cast { expr, .. } | Expr::InstanceOf { expr, .. } => expr_has_unary(expr, op),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -2056,6 +2060,7 @@ fn expr_has_lambda(expr: &Expr) -> bool {
             expr_has_lambda(expr)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

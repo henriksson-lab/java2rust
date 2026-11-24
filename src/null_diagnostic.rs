@@ -61,6 +61,7 @@ impl SourceLocalSlots {
                 Expr::Unary { expr, .. } | Expr::Cast { expr, .. } => runtime(expr, scope),
                 Expr::Binary { left, right, .. } => runtime(left, scope) || runtime(right, scope),
                 Expr::Ternary {
+                    origin: _,
                     condition,
                     then_expr,
                     else_expr,

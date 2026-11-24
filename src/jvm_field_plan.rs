@@ -127,7 +127,7 @@ fn current_source_type(
     };
     Ok(field.ty.clone())
 }
-fn graph_type(
+pub(super) fn graph_type(
     graph: &OriginalJavaTypeSelection,
     census: &MetadataCensus,
 ) -> Result<JavaType, Frontier> {

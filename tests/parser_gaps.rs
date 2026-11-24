@@ -1521,6 +1521,7 @@ fn collect_expr_fallbacks(expr: &Expr, out: &mut Vec<String>) {
             collect_expr_fallbacks(expr, out);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

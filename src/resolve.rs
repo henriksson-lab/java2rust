@@ -2262,6 +2262,7 @@ fn assign_local_binding_ids_for_expr(
             }
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -2760,6 +2761,7 @@ fn qualify_nested_expr_types(
             }
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -4320,6 +4322,7 @@ impl ProgramSymbols {
                 }
             }
             Expr::Ternary {
+                origin: _,
                 condition,
                 then_expr,
                 else_expr,
@@ -6916,6 +6919,7 @@ fn resolve_expr_calls_with_target(
             enclosing_member,
         ),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -8721,28 +8725,12 @@ fn infer_resolver_expr_type_with_facts(
             &infer_resolver_expr_type_with_facts(array, current_type, symbols, env, external_facts),
         )
         .unwrap_or_else(|| infer_expr_type(expr, env)),
-        Expr::Ternary {
-            then_expr,
-            else_expr,
-            ..
-        } => resolver_common_type(
-            &infer_resolver_expr_type_with_facts(
-                then_expr,
-                current_type,
-                symbols,
-                env,
-                external_facts,
-            ),
-            &infer_resolver_expr_type_with_facts(
-                else_expr,
-                current_type,
-                symbols,
-                env,
-                external_facts,
-            ),
-            symbols,
-            external_facts,
-        ),
+        Expr::Ternary { then_expr, else_expr, .. } => {
+            let yes=infer_resolver_expr_type_with_facts(then_expr,current_type,symbols,env,external_facts);
+            let no=infer_resolver_expr_type_with_facts(else_expr,current_type,symbols,env,external_facts);
+            crate::primitive_conditional_type::result_type(then_expr,&yes,else_expr,&no)
+                .unwrap_or_else(||resolver_common_type(&yes,&no,symbols,external_facts))
+        },
         Expr::New {
             resolved: Some(resolved),
             ..
@@ -13792,6 +13780,7 @@ impl CaptureAnalyzer<'_> {
                 self.analyze_expr(expr, ctx);
             }
             Expr::Ternary {
+                origin: _,
                 condition,
                 then_expr,
                 else_expr,
@@ -13837,6 +13826,7 @@ impl CaptureAnalyzer<'_> {
                 }
             }
             Expr::Ternary {
+                origin: _,
                 condition,
                 then_expr,
                 else_expr,
@@ -14075,6 +14065,7 @@ impl CaptureAnalyzer<'_> {
                 self.collect_expr_captures(expr, ctx, captures);
             }
             Expr::Ternary {
+                origin: _,
                 condition,
                 then_expr,
                 else_expr,
@@ -14461,6 +14452,7 @@ fn collect_mutated_names_expr(expr: &Expr, out: &mut HashSet<String>) {
             collect_mutated_names_expr(right, out);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -18532,3 +18524,42 @@ mod inherited_source_identity_candidate_contracts {
 #[cfg(test)]
 #[path = "resolve_source_interface_object_tests.rs"]
 mod source_interface_object_contracts;
+
+#[cfg(test)]
+mod primitive_conditional_argument_contracts {
+    use super::*;
+    #[test]
+    fn conditional_argument_types_select_actual_char_short_and_int_source_overloads() {
+        let source=r#"class ConditionalArg {
+ static int choose(char value){return 1;}
+ static int choose(short value){return 2;}
+ static int choose(int value){return 3;}
+ static char identity(char value){return value;}
+ static int dynamicInt(){return 7;}
+ int literal(boolean flag,char c){return choose(flag?c:1);}
+ int reversed(boolean flag,char c){return choose(flag?1:c);}
+ int unary(boolean flag,char c){return choose(flag?c:+1);}
+ int arithmetic(boolean flag,char c){return choose(flag?c:(1+2));}
+ int dynamic(boolean flag,char c,int i){return choose(flag?c:i);}
+ int outside(boolean flag,char c){return choose(flag?c:65536);}
+ int signed(boolean flag,char c){return choose(flag?c:-1);}
+ int bytes(boolean flag,byte b,short s){return choose(flag?b:s);}
+ int deadCall(boolean flag,char c){return choose(flag?c:(false?dynamicInt():1));}
+ char call(boolean flag,char c){return identity(flag?c:1);}
+}"#;
+        let parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        let resolved=resolve_program(&parsed.program,parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let owner=&resolved.program.types[0];
+        for (name,formal) in [("literal",PrimitiveType::Char),("reversed",PrimitiveType::Char),("unary",PrimitiveType::Char),("arithmetic",PrimitiveType::Char),("dynamic",PrimitiveType::Int),("outside",PrimitiveType::Int),("signed",PrimitiveType::Int),("bytes",PrimitiveType::Short),("deadCall",PrimitiveType::Int),("call",PrimitiveType::Char)] {
+            let method=owner.members.iter().find_map(|member|match member{Member::Method(method) if method.name==name || method.name==crate::parser::to_snake_case(name)=>Some(method),_=>None}).unwrap();
+            let Stmt::Return(Some(Expr::Call{resolved:Some(call),args,..}))=&method.body.as_ref().unwrap().statements[0]else{panic!("selected source call {name}")};
+            assert_eq!(call.declaring_type,"ConditionalArg","{name}");
+            assert_eq!(call.arg_target_types,vec![JavaType::Primitive(formal)],"exact selected overload {name}: {call:?}");
+            assert_eq!(args.len(),1);
+            assert!(matches!(args[0],Expr::Ternary{..}),"original conditional syntax must survive resolution");
+            assert_eq!(call.return_type,JavaType::Primitive(if name=="call"{PrimitiveType::Char}else{PrimitiveType::Int}));
+        }
+    }
+}

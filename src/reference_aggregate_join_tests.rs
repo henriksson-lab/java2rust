@@ -7,6 +7,7 @@ fn class(marker: JavaType) -> RustSlotShape {
 }
 fn choice() -> Expr {
     Expr::Ternary {
+        origin: Default::default(),
         condition: Box::new(Expr::Var("condition".into(), Default::default())),
         then_expr: Box::new(Expr::Var("left".into(), Default::default())),
         else_expr: Box::new(Expr::Var("right".into(), Default::default())),
@@ -130,6 +131,7 @@ fn canonical_nullable_object_domains_are_explicit_and_mixed_modes_decline() {
     sync.native_allocation = crate::storage_strategy::StoragePlacement::new(true, false, true);
     assert!(run(class.clone(), sync.clone(), &env, &facts).is_some());
     let expr = Expr::Ternary {
+        origin: Default::default(),
         condition: Box::new(Expr::Var("c".into(), Default::default())),
         then_expr: Box::new(choice()),
         else_expr: Box::new(Expr::Var("sync".into(), Default::default())),
@@ -154,6 +156,7 @@ fn explicit_null_is_union_and_source_owners_do_not_borrow_native_class_or_object
     let facts = crate::stdlib::rust_stdlib_signature_facts();
     let env = TypeEnv::default();
     let expr = Expr::Ternary {
+        origin: Default::default(),
         condition: Box::new(Expr::Var("c".into(), Default::default())),
         then_expr: Box::new(Expr::Var("token".into(), Default::default())),
         else_expr: Box::new(Expr::Literal(Literal::Null)),

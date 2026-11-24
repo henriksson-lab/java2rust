@@ -724,6 +724,7 @@ fn walk_expr(
             }
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

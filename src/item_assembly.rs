@@ -2307,6 +2307,7 @@ fn expr_delegates_type_param_to_clone_requiring_method(
             )
         }),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -2794,6 +2795,7 @@ fn expr_type_param_collection_bulk_copy_needs_clone(
             .iter()
             .any(|expr| expr_type_param_collection_bulk_copy_needs_clone(type_param, expr, locals)),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -12301,6 +12303,7 @@ fn constructor_expr_reads_self(expr: &Expr) -> bool {
             constructor_expr_reads_self(left) || constructor_expr_reads_self(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -13689,6 +13692,7 @@ fn collect_mutable_array_target_params_in_expr(expr: &Expr, names: &mut HashSet<
             collect_mutable_array_target_params_in_expr(right, names);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

@@ -1124,6 +1124,7 @@ fn scan_expr_for_callback_param(
             );
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -1469,6 +1470,7 @@ pub(crate) fn expr_references_callback_param(expr: &Expr, param_name: &str) -> b
                 || expr_references_callback_param(right, param_name)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -1672,6 +1674,7 @@ pub(crate) fn expr_stores_priority_queue_comparator_callback(
                 || expr_stores_priority_queue_comparator_callback(right, param_name)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

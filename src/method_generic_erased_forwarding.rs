@@ -83,7 +83,7 @@ impl Check<'_>{
             Expr::ArrayCreation{element_type,dimensions,initializer}=>!contains(element_type,self.binder)
                 &&dimensions.iter().all(|e|self.expr(e))&&initializer.as_ref().is_none_or(|xs|xs.iter().all(|e|self.expr(e))),
             Expr::ArrayInitializer(xs)=>xs.iter().all(|e|self.expr(e)),
-            Expr::Ternary{condition,then_expr,else_expr}=>self.expr(condition)&&self.expr(then_expr)&&self.expr(else_expr),
+            Expr::Ternary{origin: _,condition,then_expr,else_expr}=>self.expr(condition)&&self.expr(then_expr)&&self.expr(else_expr),
             Expr::Switch{selector,cases}=>self.expr(selector)&&cases.iter().all(|c|self.labels(&c.labels)&&self.expr(&c.value)),
             Expr::Call{receiver,type_args,args,resolved,..}=>{
                 if let Some(call)=resolved {

@@ -109,7 +109,7 @@ fn body_type_demands(program:&Program)->HashSet<String> {
         Expr::ArrayAccess(a,i)|Expr::Binary{left:a,right:i,..}=>{expr(a,out);expr(i,out)},
         Expr::ArrayCreation{element_type,dimensions,initializer}=>{ty(element_type,out);for e in dimensions{expr(e,out)}if let Some(es)=initializer{for e in es{expr(e,out)}}},
         Expr::ArrayInitializer(es)=>for e in es{expr(e,out)},
-        Expr::Ternary{condition,then_expr,else_expr}=>{expr(condition,out);expr(then_expr,out);expr(else_expr,out)},
+        Expr::Ternary{origin: _,condition,then_expr,else_expr}=>{expr(condition,out);expr(then_expr,out);expr(else_expr,out)},
         Expr::Switch{selector,cases}=>{expr(selector,out);for c in cases{for l in &c.labels{label(l,out)}expr(&c.value,out)}},
         Expr::Call{receiver,type_args,args,..}=>{if let Some(e)=receiver{expr(e,out)}for t in type_args{ty(t,out)}for e in args{expr(e,out)}},
         Expr::New{ty:t,qualifier,args,body,..}=>{ty(t,out);if let Some(e)=qualifier{expr(e,out)}for e in args{expr(e,out)}if let Some(ms)=body{for m in ms{member(m,out)}}},

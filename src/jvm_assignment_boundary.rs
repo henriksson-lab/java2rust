@@ -176,6 +176,7 @@ impl<'body, F: Fn(&Expr) -> Option<&'body FieldDecl>> Inventory<'body, F> {
                 self.expression(index);
             }
             Expr::Ternary {
+                origin: _,
                 condition,
                 then_expr,
                 else_expr,
@@ -405,6 +406,12 @@ pub(crate) struct AssignmentBoundaries<'plan, 'body> {
     sites: Vec<BoundarySite<'body>>,
 }
 impl<'plan, 'body> AssignmentBoundaries<'plan, 'body> {
+    pub(crate) fn conditional_arm<'witness>(
+        &'witness self, conditional: &'witness Expr, arm: &'witness Expr,
+    ) -> Option<ReferenceConditionalArm<'witness, 'plan, 'body>> {
+        let target = self.certificate.reference_conditional_arm_target(conditional, arm)?;
+        Some(ReferenceConditionalArm { boundaries: self, conditional, arm, target })
+    }
     pub(crate) fn for_body(
         certificate: CertifiedCurrentBody<'plan, 'body>,
     ) -> Result<Self, Frontier> {
@@ -452,6 +459,48 @@ impl<'plan, 'body> AssignmentBoundaries<'plan, 'body> {
             boundaries: self,
             site,
         })
+    }
+}
+
+/// Separate from an assignment destination: this witness belongs to one exact
+/// lazy arm and the attributed result of its own conditional expression.
+pub(crate) struct ReferenceConditionalArm<'witness, 'plan, 'body> {
+    boundaries: &'witness AssignmentBoundaries<'plan, 'body>,
+    conditional: &'witness Expr,
+    arm: &'witness Expr,
+    target: JavaType,
+}
+impl ReferenceConditionalArm<'_, '_, '_> {
+    pub(crate) fn transport(
+        &self, arm: &Expr, actual: &RustSlotShape, target: &RustSlotShape,
+        value: crate::rust_ir::RustExpr,
+    ) -> Result<crate::rust_ir::RustExpr, Frontier> {
+        let current = self.boundaries.certificate
+            .reference_conditional_arm_target(self.conditional, arm);
+        let null = matches!(arm, Expr::Literal(Literal::Null));
+        if !std::ptr::eq(self.arm, arm)
+            || current.as_ref() != Some(&self.target)
+            || !same_target(&self.target, &target.java_ty)
+            || !same_target(&self.target, target.nominal_java_type())
+            || !canonical_header(actual) || !canonical_header(target)
+            || !java_reference(&target.java_ty)
+            || if null {
+                !matches!(&actual.java_ty, JavaType::Unknown(name) if name == "null")
+                    || !matches!(actual.nominal_java_type(), JavaType::Unknown(name) if name == "null")
+            } else {
+                !java_reference(&actual.java_ty) || !java_reference(actual.nominal_java_type())
+            }
+        {
+            return Err(Frontier::new("jvm_conditional_boundary", "conditional arm/attributed result witness does not match exact current headers"));
+        }
+        if value.recorded_slot_shape() != Some(actual)
+            || !crate::coercion::expr_is_result_propagated(&value)
+        {
+            return Err(Frontier::new("jvm_conditional_completion", "conditional arm producer must complete its own JVM operation before transport"));
+        }
+        Ok(crate::rust_ir::RustExpr::shaped_as(
+            crate::rust_ir::RustExprShape::ResultPropagated, Some(target.clone()), value,
+        ))
     }
 }
 

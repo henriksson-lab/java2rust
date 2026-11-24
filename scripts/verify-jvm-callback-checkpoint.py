@@ -19,6 +19,13 @@ CORE_MINIMUM['world']=8
 CORE_MINIMUM['lower']=13
 CORE += [('class-initialization','class_initialization::tests::'),('class-initialization-plan','class_initialization::plan::tests::')]
 CORE_MINIMUM.update({'class-initialization':2,'class-initialization-plan':11})
+CORE[1:1]=[('conditional-authority','original_java_authority::conditional_selection::tests::'),('conditional-recipes','jvm_operation_plan::conditional_ops::tests::')]
+CORE_MINIMUM.update({'conditional-authority':4,'conditional-recipes':1})
+CORE_MINIMUM['value-origin-policy']=6
+CORE += [('native-reference-joins','reference_aggregate_join::tests::'),('native-null-conditional-shape','expr_shape::tests::null_ternary_preserves_the_other_branchs_allocation_and_dispatch')]
+CORE_MINIMUM.update({'native-reference-joins':7,'native-null-conditional-shape':1})
+CORE[1:1]=[('primitive-conditional-types','primitive_conditional_type::tests::'),('primitive-conditional-resolver','resolve::primitive_conditional_argument_contracts::'),('parameterized-arguments','original_java_authority::executable_adaptation::parameterized_argument_contracts::')]
+CORE_MINIMUM.update({'primitive-conditional-types':4,'primitive-conditional-resolver':1,'parameterized-arguments':1})
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'
 PIN_SHA='9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1'
 
@@ -155,9 +162,9 @@ def main(argv=None):
                 result['skipped'].append({'gate':label,'reason':'focused contract selection','accepted':False});save()
                 continue
             passed=cohort(label,host,names,ignored,prefix,minimum=CORE_MINIMUM[label])
-            if label=='owned-parser-preparation' and not passed:
-                result['skipped'].append({'gate':'remaining-contracts-and-runtime','reason':'owned parser preparation prerequisite failed','accepted':False});save()
-                raise RuntimeError('owned parser preparation failed; repair shared pipeline before expensive component gates')
+            if label in {'owned-parser-preparation','primitive-conditional-types','primitive-conditional-resolver','parameterized-arguments','conditional-recipes'} and not passed:
+                result['skipped'].append({'gate':'remaining-contracts-and-runtime','reason':label+' prerequisite failed','accepted':False});save()
+                raise RuntimeError(label+' failed; repair shared pipeline before expensive component gates')
         basic=cohort('callback-parity',host,names,ignored,'jvm_component_callback_tests::',count=1)
         composition=next((c for c in commands if c['label']=='primitive-composition'),None)
         composition_ok=composition is not None and support.lifecycle_ok(composition['outcome'])and composition.get('verdict',{}).get('exact_nonzero_pass',False)

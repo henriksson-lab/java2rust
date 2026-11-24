@@ -1341,6 +1341,7 @@ fn expr_accesses_instance_field(expr: &Expr, field_names: &HashSet<String>) -> b
         }
         Expr::Unary { expr, .. } => expr_accesses_instance_field(expr, field_names),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

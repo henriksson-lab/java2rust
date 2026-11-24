@@ -143,12 +143,10 @@ fn owned_invocation_adaptation_keeps_boxing_varargs_and_early_unbox_stages() {
         .unwrap()
         .clone();
     duplicate.invocation_adaptations.push(row);
-    assert!(
-        duplicate
-            .method_invocation_adaptation(&source, site.executable_context(), site)
-            .unwrap_err()
-            .contains("ambiguous")
-    );
+    assert!(duplicate
+        .method_invocation_adaptation(&source, site.executable_context(), site)
+        .unwrap_err()
+        .contains("ambiguous"));
     let all = rows(&env);
     assert!(all.iter().all(|r| r.len() == 28));
     let mut units = BTreeMap::new();
@@ -167,17 +165,14 @@ fn owned_invocation_adaptation_keeps_boxing_varargs_and_early_unbox_stages() {
         .find(|row| row.site == site.source_span())
         .unwrap();
     row.owner = "foreign.Adaptations".into();
-    assert!(
-        changed
-            .method_invocation_adaptation(&source, site.executable_context(), site)
-            .unwrap_err()
-            .contains("target/signature")
-    );
+    assert!(changed
+        .method_invocation_adaptation(&source, site.executable_context(), site)
+        .unwrap_err()
+        .contains("target/signature"));
     std::fs::write(&source, SOURCE.replace("effects++", "effects+=2")).unwrap();
-    assert!(
-        env.method_invocation_adaptation(&source, site.executable_context(), site)
-            .is_err()
-    );
+    assert!(env
+        .method_invocation_adaptation(&source, site.executable_context(), site)
+        .is_err());
     std::fs::remove_dir_all(w).unwrap();
 }
 #[test]

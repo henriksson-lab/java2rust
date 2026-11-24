@@ -76,5 +76,16 @@ public class CallbackBodyOracle {
         try { probe.compoundStore(null); } catch (NullPointerException expected) { compoundNull = true; }
         System.out.println("stores=" + plain + ":" + compound + ":" + afterPlain + ":" + afterCompound + ":" + plainNull + ":" + afterPlainNull + ":" + compoundNull + ":" + CallbackBodyProbe.rhsCalls);
         System.out.println("collision=" + probe.collisionAlias());
+        System.out.println("conditional-identity=" + (probe.choose(true,label,probe)==label) + ":" + (probe.choose(false,label,probe)==probe) + ":" + (probe.choose(true,null,probe)==null) + ":" + (probe.choose(false,label,null)==null) + ":" + (probe.chooseNull(true,label)==label) + ":" + (probe.chooseNull(false,label)==null));
+        boolean conditionalNull=false;
+        String conditionalSkipped=probe.chooseLabel(true,null);
+        String conditionalCalled=probe.chooseLabel(false,second);
+        try { probe.chooseLabel(false,null); } catch (NullPointerException expected) { conditionalNull=true; }
+        System.out.println("conditional-lazy=" + (conditionalSkipped==label) + ":" + (conditionalCalled==second.label()) + ":" + conditionalNull);
+        System.out.println("conditional-class=" + (CallbackBodyProbe.defaultType(null)==String.class) + ":" + (CallbackBodyProbe.defaultType(Integer.class)==Integer.class) + ":" + (CallbackBodyProbe.defaultType(null)==CallbackBodyProbe.defaultType(null)));
+        System.out.println("conditional-units=" + (int)probe.unitChoice(true,'\ud800') + ":" + (int)probe.unitChoice(false,'\ud800') + ":" + (int)probe.unitChoice(true,'\uffff') + ":" + (int)probe.unitChoice(false,'\uffff') + ":" + (int)probe.unitArgument(true,'\ud800') + ":" + (int)probe.unitArgument(false,'\ud800') + ":" + (int)probe.unitArgument(true,'\uffff') + ":" + (int)probe.unitArgument(false,'\uffff') + ":" + (int)probe.unitPair(true,'\ud800','\uffff') + ":" + (int)probe.unitPair(false,'\ud800','\uffff') + ":" + (int)probe.unitPair(true,'\uffff','\ud800') + ":" + (int)probe.unitPair(false,'\uffff','\ud800') + ":" + probe.unitWiden(true,'\ud800') + ":" + probe.unitWiden(false,'\ud800') + ":" + probe.unitWiden(true,'\uffff') + ":" + probe.unitWiden(false,'\uffff'));
+        System.out.println("conditional-null-argument=" + (CallbackBodyProbe.nullType()==null));
+
+
     }
 }

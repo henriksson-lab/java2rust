@@ -125,7 +125,7 @@ fn scalar_expression(expr:&Expr,array:&str,scalars:&HashSet<&str>,lengths:&mut u
         Expr::Binary{op,left,right} if *op!=BinaryOp::Assign=>
             scalar_expression(left,array,scalars,lengths) && scalar_expression(right,array,scalars,lengths),
         Expr::Unary{op:UnaryOp::Not|UnaryOp::BitNot|UnaryOp::Neg|UnaryOp::Pos,expr}=>scalar_expression(expr,array,scalars,lengths),
-        Expr::Ternary{condition,then_expr,else_expr}=>scalar_expression(condition,array,scalars,lengths)
+        Expr::Ternary{origin: _,condition,then_expr,else_expr}=>scalar_expression(condition,array,scalars,lengths)
             && scalar_expression(then_expr,array,scalars,lengths) && scalar_expression(else_expr,array,scalars,lengths),
         Expr::Cast{ty:JavaType::Primitive(_),expr}=>scalar_expression(expr,array,scalars,lengths),
         _=>false,

@@ -342,6 +342,7 @@ impl<'a> Validator<'a> {
                 }
             }
             Expr::Ternary {
+                origin: _,
                 condition,
                 then_expr,
                 else_expr,

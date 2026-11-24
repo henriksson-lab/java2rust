@@ -175,6 +175,36 @@ pub fn run(){
 
   let collision=object(method(&vm,class,"collisionAlias","()Ljava/lang/String;")?.invoke_virtual(Some(&probe),&[])?)?;
   println!("collision={}",String::from_utf16(&vm.string_units(&collision)?).unwrap());
+  let choose=method(&vm,class,"choose","(ZLjava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")?;
+  let choose_null=method(&vm,class,"chooseNull","(ZLjava/lang/Object;)Ljava/lang/Object;")?;
+  let first_ref=choose.invoke_virtual(Some(&probe),&[A::Boolean(true),A::Reference(Some(&text)),A::Reference(Some(&probe))])?.into_reference()?;
+  let second_ref=choose.invoke_virtual(Some(&probe),&[A::Boolean(false),A::Reference(Some(&text)),A::Reference(Some(&probe))])?.into_reference()?;
+  let first_null=choose.invoke_virtual(Some(&probe),&[A::Boolean(true),A::Reference(None),A::Reference(Some(&probe))])?.into_reference()?;
+  let second_null=choose.invoke_virtual(Some(&probe),&[A::Boolean(false),A::Reference(Some(&text)),A::Reference(None)])?.into_reference()?;
+  let nullable_present=choose_null.invoke_virtual(Some(&probe),&[A::Boolean(true),A::Reference(Some(&text))])?.into_reference()?;
+  let nullable_missing=choose_null.invoke_virtual(Some(&probe),&[A::Boolean(false),A::Reference(Some(&text))])?.into_reference()?;
+  println!("conditional-identity={}:{}:{}:{}:{}:{}",vm.same(first_ref.as_ref(),Some(&text))?,vm.same(second_ref.as_ref(),Some(&probe))?,first_null.is_none(),second_null.is_none(),vm.same(nullable_present.as_ref(),Some(&text))?,nullable_missing.is_none());
+  let choose_label=method(&vm,class,"chooseLabel","(ZLCallbackBodyProbe;)Ljava/lang/String;")?;
+  let conditional_skipped=choose_label.invoke_virtual(Some(&probe),&[A::Boolean(true),A::Reference(None)])?.into_reference()?;
+  let conditional_called=choose_label.invoke_virtual(Some(&probe),&[A::Boolean(false),A::Reference(Some(&second))])?.into_reference()?;
+  let conditional_null=npe(&vm,choose_label.invoke_virtual(Some(&probe),&[A::Boolean(false),A::Reference(None)]))?;
+  let second_label=label.invoke_virtual(Some(&second),&[])?.into_reference()?;
+  println!("conditional-lazy={}:{}:{}",vm.same(conditional_skipped.as_ref(),Some(&text))?,vm.same(conditional_called.as_ref(),second_label.as_ref())?,conditional_null);
+  let default_type=method(&vm,class,"defaultType","(Ljava/lang/Class;)Ljava/lang/Class;")?;
+  let string_class=vm.load_class(&u("java.lang.String"),false)?;let integer_class=vm.load_class(&u("java.lang.Integer"),false)?;
+  let default_class=default_type.invoke_static(&[A::Reference(None)])?.into_reference()?;
+  let input_class=default_type.invoke_static(&[A::Reference(Some(integer_class.as_reference()))])?.into_reference()?;
+  let default_again=default_type.invoke_static(&[A::Reference(None)])?.into_reference()?;
+  println!("conditional-class={}:{}:{}",vm.same(default_class.as_ref(),Some(string_class.as_reference()))?,vm.same(input_class.as_ref(),Some(integer_class.as_reference()))?,vm.same(default_class.as_ref(),default_again.as_ref())?);
+  let mut conditional_units=Vec::new();
+  for name in ["unitChoice","unitArgument"] {let selected=method(&vm,class,name,"(ZC)C")?;for (c,value) in [(true,0xd800u16),(false,0xd800),(true,0xffff),(false,0xffff)]{conditional_units.push(selected.invoke_virtual(Some(&probe),&[A::Boolean(c),A::Char(value)])?.into_char()?.to_string());}}
+  let unit_pair=method(&vm,class,"unitPair","(ZCC)C")?;for (c,x,y) in [(true,0xd800u16,0xffffu16),(false,0xd800,0xffff),(true,0xffff,0xd800),(false,0xffff,0xd800)]{conditional_units.push(unit_pair.invoke_virtual(Some(&probe),&[A::Boolean(c),A::Char(x),A::Char(y)])?.into_char()?.to_string());}
+  let unit_widen=method(&vm,class,"unitWiden","(ZC)I")?;for (c,value) in [(true,0xd800u16),(false,0xd800),(true,0xffff),(false,0xffff)]{conditional_units.push(unit_widen.invoke_virtual(Some(&probe),&[A::Boolean(c),A::Char(value)])?.into_int()?.to_string());}
+  println!("conditional-units={}",conditional_units.join(":"));
+  let null_type=method(&vm,class,"nullType","()Ljava/lang/Class;")?;
+  println!("conditional-null-argument={}",null_type.invoke_static(&[])?.into_reference()?.is_none());
+
+
   Ok(())
  }).unwrap();
  vm.close().unwrap();
@@ -262,11 +292,11 @@ fn selected_callback_component_runs_original_algorithms_on_actual_jvm_storage() 
     );
     assert_eq!(
         String::from_utf8_lossy(&baseline.stdout),
-        "created=12:97:207\nalias=true:55296:55406\nmutated=-3:64:159\nshift=-3:2147483646:1:-3:2147483646:1:-3:1:1\nlazy=true:false:true:true:true:true:true:false:2\ncomposed=true:true:false:false:false:x:y:42\nparse=java.lang.NumberFormatException:For input string: \"bad\"\nlabel=callback:true:true\nerror=java.lang.IllegalArgumentException:invalid\nfresh=6:97:true\nfields=10:30:20:true\nhidden=42:43:42:43\nreferences=true:true:true:true\nconstants-null=41:0041d8000042:71:2:0\nconstants-live=29:true:41:5:8\nstatic-init=5:56:5:56\nstatic-child=567\nstores=37:74:1:2:true:3:true:3\ncollision=C\n"
+        "created=12:97:207\nalias=true:55296:55406\nmutated=-3:64:159\nshift=-3:2147483646:1:-3:2147483646:1:-3:1:1\nlazy=true:false:true:true:true:true:true:false:2\ncomposed=true:true:false:false:false:x:y:42\nparse=java.lang.NumberFormatException:For input string: \"bad\"\nlabel=callback:true:true\nerror=java.lang.IllegalArgumentException:invalid\nfresh=6:97:true\nfields=10:30:20:true\nhidden=42:43:42:43\nreferences=true:true:true:true\nconstants-null=41:0041d8000042:71:2:0\nconstants-live=29:true:41:5:8\nstatic-init=5:56:5:56\nstatic-child=567\nstores=37:74:1:2:true:3:true:3\ncollision=C\nconditional-identity=true:true:true:true:true:true\nconditional-lazy=true:true:true\nconditional-class=true:true:true\nconditional-units=55296:1:65535:1:55296:1:65535:1:55296:65535:65535:55296:55296:-1:65535:-1\nconditional-null-argument=true\n"
     );
     assert_eq!(
         String::from_utf8_lossy(&baseline.stdout).lines().count(),
-        19
+        24
     );
     let original = Arc::new(
         VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {

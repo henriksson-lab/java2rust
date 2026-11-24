@@ -1730,6 +1730,7 @@ fn visit_subexpressions(expr: &Expr, visit: &mut impl FnMut(&Expr)) {
             visit(right);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

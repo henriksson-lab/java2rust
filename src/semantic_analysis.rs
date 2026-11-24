@@ -974,6 +974,7 @@ fn collect_expr_type_names(expr: &Expr, names: &mut HashSet<String>) {
             }
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -2541,6 +2542,7 @@ fn seed_typed_external_call_effects_for_expected_type(
             allow_named_return_type,
         ),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -2823,6 +2825,7 @@ fn walk_expr_with_condition_env(expr: &Expr, env: &TypeEnv, visit: &mut impl FnM
             walk_expr_with_condition_env(expr, env, visit);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -2911,6 +2914,7 @@ pub(crate) fn walk_expr_outside_lambdas(expr: &Expr, visit: &mut impl FnMut(&Exp
             walk_expr_outside_lambdas(expr, visit);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -4274,6 +4278,7 @@ fn collect_thrown_exception_types_from_expr(
             collect_thrown_exception_types_from_expr(expr, exception_env, facts, thrown);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -4957,6 +4962,7 @@ fn collect_dispatch_requirement_facts_from_expr(expr: &Expr, facts: &mut FactSet
         }
         Expr::Unary { expr, .. } => collect_dispatch_requirement_facts_from_expr(expr, facts),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -6592,6 +6598,7 @@ fn collect_field_assignments_from_expr(
             );
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -7202,6 +7209,7 @@ fn expr_looks_like_assignment_condition(expr: &Expr) -> bool {
                 || expr_looks_like_assignment_condition(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -7715,6 +7723,7 @@ pub(crate) fn walk_expr(expr: &Expr, visit: &mut impl FnMut(&Expr)) {
             walk_expr(expr, visit);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

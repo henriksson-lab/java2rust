@@ -88,7 +88,7 @@ fn expr_absent(expr: &Expr, binder: &str) -> bool {
         Expr::ArrayCreation{element_type,dimensions,initializer} => ty_absent(element_type,binder)
             && dimensions.iter().all(e)&&initializer.as_ref().is_none_or(|xs|xs.iter().all(e)),
         Expr::ArrayInitializer(xs) => xs.iter().all(e),
-        Expr::Ternary{condition,then_expr,else_expr} => e(condition)&&e(then_expr)&&e(else_expr),
+        Expr::Ternary{origin: _,condition,then_expr,else_expr} => e(condition)&&e(then_expr)&&e(else_expr),
         Expr::Switch{selector,cases} => e(selector)&&cases.iter().all(|c|labels_absent(&c.labels,binder)&&e(&c.value)),
         Expr::Call{receiver,type_args,args,resolved,..} => receiver.as_deref().is_none_or(e)
             && type_args.iter().all(|t|ty_absent(t,binder))&&args.iter().all(e)

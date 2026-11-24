@@ -297,6 +297,7 @@ impl SourceThrows<'_> {
                 self.expr(b, env, caught)?;
             }
             Expr::Ternary {
+                origin: _,
                 condition,
                 then_expr,
                 else_expr,

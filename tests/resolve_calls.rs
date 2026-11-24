@@ -15311,6 +15311,7 @@ fn collect_calls<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
             collect_calls(right, out);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

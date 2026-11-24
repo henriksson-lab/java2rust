@@ -808,7 +808,8 @@ fn expression_primitive(
             primitive_array_element(plan, array, env, ctx)
         }
         Route::Planned(Operation::ArrayLength | Operation::ReferenceIdentity) => true,
-        Route::Planned(Operation::PrimitiveCast | Operation::Conditional)
+        Route::Planned(Operation::Conditional(_)) => true,
+        Route::Planned(Operation::PrimitiveCast)
         | Route::DelegatePrimitive => primitive_only(plan, expr, env, ctx),
         Route::Unsupported(reason) if reason.code() == "jvm_foreign_expression" => {
             matches!(expr,Expr::Var(name, _)if captured_assignment_name_has_lexical_binding(name,env))
@@ -839,6 +840,7 @@ fn primitive_only(
             expr,
         } => expression_primitive(plan, expr, env, ctx),
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -1089,62 +1091,57 @@ pub(super) fn lower(
                     ))
                 }
             }
-            Route::Planned(Operation::Conditional) => {
-                if primitive_only(plan, expr, env, ctx) {
-                    None
-                } else {
-                    let Expr::Ternary {
-                        condition,
-                        then_expr,
-                        else_expr,
-                    } = expr
-                    else {
-                        return Err(Frontier::new(
-                            "jvm_conditional_shape",
-                            "conditional/source node mismatch",
-                        ));
-                    };
-                    if !expression_primitive(plan, condition, env, ctx)
-                        || expression_primitive(plan, then_expr, env, ctx)
-                        || expression_primitive(plan, else_expr, env, ctx)
-                    {
-                        return Err(Frontier::new(
-                            "jvm_conditional_conversion",
-                            "conditional boxing/unboxing is unproved",
-                        ));
-                    }
-                    let actual = infer_expr_shape_with_context(expr, env, ctx.expr_shape_context());
-                    if !crate::execution_world::is_java_reference(&actual.java_ty) {
-                        return Err(Frontier::new(
-                            "jvm_conditional_conversion",
-                            "conditional result lost its reference family",
-                        ));
-                    }
-                    Some((
-                        RustExpr::If {
-                            condition: Box::new(lower_expr_with_refinements(
-                                condition,
-                                env,
-                                ctx,
-                                refinements,
-                            )),
-                            then_expr: Box::new(lower_expr_with_refinements(
-                                then_expr,
-                                env,
-                                ctx,
-                                refinements,
-                            )),
-                            else_expr: Box::new(lower_expr_with_refinements(
-                                else_expr,
-                                env,
-                                ctx,
-                                refinements,
-                            )),
+            Route::Planned(Operation::Conditional(selected)) => {
+                let Expr::Ternary { condition, then_expr, else_expr, .. } = expr else {
+                    return Err(Frontier::new("jvm_conditional_shape", "scalar conditional/source mismatch"));
+                };
+                let arm = |source: &Expr, kind: PrimitiveType| -> Result<RustExpr, Frontier> {
+                    let value = lower_expr_with_refinements(source, env, ctx, refinements);
+                    Ok(match (kind, selected.result()) {
+                        (from, to) if from == to => value,
+                        (PrimitiveType::Char, PrimitiveType::Int) => RustExpr::Cast {
+                            expr: Box::new(call(value, "as_u16", vec![])), ty: "i32".into(),
                         },
-                        ctx.representations.project_world_slot(&actual),
-                    ))
-                }
+                        (PrimitiveType::Int, PrimitiveType::Char) => function_call_projection(
+                            RustExpr::path(["JavaCodeUnit"]), vec![RustExpr::Cast {
+                                expr: Box::new(value), ty: "u16".into(),
+                            }],
+                        ),
+                        _ => return Err(Frontier::new("jvm_conditional_conversion", "unproved scalar arm conversion")),
+                    })
+                };
+                Some((RustExpr::If {
+                    condition: Box::new(lower_expr_with_refinements(condition, env, ctx, refinements)),
+                    then_expr: Box::new(arm(then_expr, selected.then_type())?),
+                    else_expr: Box::new(arm(else_expr, selected.else_type())?),
+                }, RustSlotShape::conservative(JavaType::Primitive(selected.result()))))
             }
+            Route::Planned(Operation::ReferenceConditional(conditional)) => {
+                let Expr::Ternary { condition, then_expr, else_expr, .. } = expr else {
+                    return Err(Frontier::new("jvm_conditional_shape", "conditional/source node mismatch"));
+                };
+                let certificate = plan.body().certified_current_body()?;
+                let boundaries = crate::jvm_assignment_boundary::AssignmentBoundaries::for_body(certificate)?;
+                let target = ctx.representations.project_world_slot(
+                    &RustSlotShape::conservative(conditional.result_type().clone()),
+                );
+                let arm = |source: &Expr| -> Result<RustExpr, Frontier> {
+                    let witness = boundaries.conditional_arm(expr, source).ok_or_else(||
+                        Frontier::new("jvm_conditional_boundary", "missing exact attributed arm boundary"))?;
+                    let Dispatch::Handled(value, actual) = lower(plan, source, env, ctx, refinements) else {
+                        return Err(Frontier::new("jvm_conditional_completion", "reference arm did not publish a completed JVM producer"));
+                    };
+                    witness.transport(source, &actual, &target, value)
+                };
+                // Rust's If preserves the original lazy choice. Metadata may
+                // cover both arms, but no arm evaluation escapes this branch.
+                Some((RustExpr::If {
+                    condition: Box::new(lower_expr_with_refinements(condition, env, ctx, refinements)),
+                    then_expr: Box::new(arm(then_expr)?),
+                    else_expr: Box::new(arm(else_expr)?),
+                }, target))
+            }
+
         })
     })();
     match result {

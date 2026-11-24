@@ -1,3 +1,125 @@
+A931 VERIFIED CONDITIONAL/ARGUMENT CHECKPOINT — goal ACTIVE / fullCLI UNFULFILLED
+2026-11-24. This leading note supersedes older in-progress A931 notes below.
+Current code checkpoint is the commit containing this note. See
+ docs/commons-cli-jvm-conditional-checkpoint.txt for source/producer hashes,
+ exact evidence attribution, recipes, retained failures and explicit limits.
+
+R2 full core167tests/33groupsPASS, overallFAIL only stale23-row fixture count
+beforeemission; actualCLI correctlySKIPPED. R3 focused terminalPASS after ONLY
+2test-data/file changes: fixture rowcount24, four Native probe var→explicitlocals.
+Production code and all core contracts identical R2↔R3. R3 actual fixture compiled
+64callbacks/0unbound/7SOURCEclasses and24matching Java/Rust rows. Native explicit
+char probe sameR2normalCLI+regular PASS, originalJava0/generatedRust0, guarded/
+reaped8MB. InitialNativevarfailure retained; independentR4/R2 tinyVarOnly proves
+pre-existingunsupportedlanguagegap, no var support claimed. All main writers closed.
+
+Root sessions95438(R1),1073(R2),10741(R3) terminal/reaped; Main sourceguardsreleased.
+Actual Builder-only controller agent date_native_review session94086 ACTIVE in.tmp/a931-builder-r3-execution; mayread frozenR2+R3 only, notMainDocs.
+Check its currenthandle/finalRESULT rather than restarting on observationtimeout.
+FreshR3 APIhost aa2358aa3143a2e84080646d884f7898d5b8e0a792968e641a03b9c163ee1487.
+Root and agent can stage/commit checkpoint while that immutable run proceeds.
+
+ActualCLI test src/jvm_cli_callback_tests.rs: original56rowsPASS; exact51selected
+callbacks/privateBuilder constructors+setter/copy/identity state,369explicitunbound,
+complete420manifest, all26sources/pin116/32headers retained. First R4+newtest-only
+run FAILED597s beforeRustgen at Option.Builder.type(Class<?>)→toType(type), actual
+Class<capture> same-erasure checked subtype. General exporter repair now verified
+Classcapture/null packet and sharedfixture behavior, but realBuilder fresh outcome
+STILL PENDING. Do notclaim Builder/fullCLI pass until fresh controllerRESULT proves.
+No current full420 rerun after this batch; A929 diagnostic remains historical.
+
+Newgeneral code: opt-in ConditionalExprOrigin onTernary (Native/synthetic absent),
+strict45field owned conditional authority; actual Z/I/C scalarresult+arm conversions
+and separate exactlazy reference-arm witness; shared Java primitive conditional
+inference for Sourceoverloads and Native raw emission; checkedsame-erasure subtype/
+null exception to parameterized argument veto (unchecked/different-erasure refused).
+The helper excludes named constants/nonfoldable deadarms; genericenclosing args,
+boxed conditional conversions and wider runtime lanes remain frontiers.
+
+Next: inspect actualBuilder R3 result. Ifpass, report concreteactual milestone and
+plannext coherent interface call/result-cast/Iterable batch. Ifnewfailure, audit
+actualgenerated code/owned receipts before incrementalpatches. Profiling nowenabled.
+Prior597s run had NO detailed profiling; cannot attribute beyond~529s postselection
+aggregate (ALL51bodyplans built before binding235failure). Latency review
+.tmp/a931-builder-latency-review/REPORT.txt proposes measuredscope, no perf edits.
+
+Nextarchitecture evidence ONLY: .tmp/a932-interface-methodhandle-probe/RESULT.json
+originalJava8recordPASS and .tmp/a932-interface-jni-prototype/RESULT.json actual
+unchanged runtime JNI8recordPASS; interfaceinit0, Throwable/alias/nullorder/fixed
+varargs/privateJDKimplementation/wrongreceiver. Runtime/java-jvm24files unchanged.
+No compiler/runtime interface implementation or production acceptance. Existing
+GetMethodID eager-init guards remain. Need public exported interface mechanism,
+then separate generic result-use/checkcast and nonarray-enhancedfor contracts;
+nonpublicSourcecaller/module authority remains an additional explicit boundary.
+
+Do not shrink fullgoal, promoteA663, changepins or commit.tmp/generatedoutputs.
+No pushes. No pause requested. Earlier handover epochs below are historical.
+
+A931 CURRENT WORK AFTER COMMITTED A930 CHECKPOINT — goal ACTIVE / UNFULFILLED
+Last verified commit7d93131. Earlier A930 leading note below describes that commit.
+CURRENT MAIN HAS UNCOMMITTED, NOT YET COMPILED conditional-origin batch; do not
+claim latestMain is verified from R4. Authority writer date_vertical_fixture owns
+src/original_java_authority.rs + OwnedBindingAnalysis.java + new
+src/original_java_authority/conditional_selection.rs. Wait writer CLOSED before
+Main build/freeze. Root owns all other AST/parser/lowering migration files.
+
+A930 evidence: focusedR4 PASS57tests and52callback/19rowfixture,0unbound;
+Native R4 allocation_order PASS. .tmp/a930-focused-r4/RESULT.json terminal,
+root43728/69308 reaped. Commit excludes all.tmp. FullCLI still unaccepted.
+
+New actual production Builder test (writer CLOSED date_lower_review):
+src/jvm_cli_callback_tests.rs extends SAME ignored test to51 exactcallbacks,
+369explicitunbound, all420manifest retained;45priorrows+11Builderrows=56.
+OriginalJava preflight .tmp/a931-builder-original-oracle/RESULT.json PASS56,
+exactuntouched26/116pin, tool/source/classbytesguardsEqual/allreaped, JDK19
+javac-J-Xss8m/java-Xss8m-Xcheck:jni. stdoutSHA
+ce50e3d67329038a0cfd87cde87ec5b315f726e401dcc95177f3fc76901874a5.
+This is originalJava only, NOT generatedRust pass.
+Agent date_native_review preparing .tmp/a931-builder-r4-execution on immutable
+R4production + latesttestONLY, separatelyguarded; wrapperbuildsession72416
+terminalFAIL at privateAPI boundaries (preserved WRAPPER-RESULT.json); authorized
+fallback R4snapshot+ONLYtestreplacement now being prepared with fresh libtest
+producer/newmanifest. Agent owns all handles; check its latest message. ExactR4pair c1aef9054047a249635e5e606047ed9fe1eac3be50f217d00d90119dff985cb7 CLI,
+fcf6f2e05e6f3ab0f955843629570c3410013d8ebaab22b727d1466a95732fb6 regular,
+under.tmp/a930-native-static-order-r4/producer. OriginaloraclePASS communicated;
+actualBuilderexecution authorized. Do not use currentMain/targetdebug producer.
+
+IMPORTANT revised diagnosis: fresh immutableR4 tiny audits show pure Class<?>
+reference conditional AND actualBuilder-shaped DEFAULT_TYPE field+toType clean
+throughplanning/lowering INSPECTION. Setter/pass-through clean too. Numeric
+Integer/Long conditional remains explicitlowerfrontier. Thus do NOT assert old
+A929215/referencewitness failure remains current. ActualRustcompile/runtime next.
+Baseline .tmp/a931-conditional-association-review/R4-BASELINE-SUMMARY.json.
+DirectString.class inside ternaryarm stillclassliteralfrontier; actualBuilder uses
+staticfield DEFAULT_TYPE, whose literalRHS is supported. No need currentconditional
+authority work to block independent R4 actualBuilderexecution.
+
+Unverified conditional-origin batch:
+- Chosen explicit ConditionalExprOrigin on Expr::Ternary, JVM opt-in stamp;
+  NativeDefaultabsent. Newauthority owns exactsite/context/armspans and genuine
+  attributedTYPEs/assignability. Numeric/boxing cannot get reference grant.
+- RootAST-awaremigration .tmp/a931-conditional-origin-migration:183sites54files,
+ 14constructors.2genuine sourcereconstructions cloneorigin, ephemeralNative ternary
+  slothelper threadsoriginalorigin; synthetic/testconstructors Defaultabsent.
+  Existing ..patterns leftunchanged. java_ir newfield, parser stamp+new Native/
+  duplicateJvmidentitycontract added. Parentattach ownedbyauthorityagent.
+- Planner/boundary/backend for new ConditionalPlan NOT IMPLEMENTED YET.
+  Reuse genuine TYPEgraph logicalslot and per-arm exactlazytransport capability;
+  do not use Nativecommon_type or merely clone outerreturnwitness tochildren.
+  Current code already emits pure refs clean, so investigate actual remaining
+  semantic gaps rather than blindly fixing historical mismatch.
+- Original Java mixedwrapper semantics independentlyverified:
+  .tmp/a931-conditional-original-oracle/RESULT.json PASS; numeric picks Long,
+  distinctfromIntegeridentity; cast Object arm preservesIntegeridentity;
+  sameInteger wrapper preservesidentity/null; chosennull numeric NPE,
+  unchosennull ignored. javap retained, allguardsEqual, Java8MB/reaped.
+
+No newcheckpoint until batch compiles+meaningfulfocusedtests. Fullgoal all26/
+allmembers/dependencies/resources unchanged. Stage/commit coherent verified
+boundary; scratch/pins/generatedoutputs excluded. No goal pause requested.
+
+----- Prior checkpoint notes follow (historical where superseded) -----
+
 A930 VERIFIED FIELD/STORAGE CHECKPOINT — goal ACTIVE / full CLI UNFULFILLED
 2026-11-24. This leading note supersedes in-progress A930 notes below; older
 sections are historical. Code checkpoint is the commit containing this note.

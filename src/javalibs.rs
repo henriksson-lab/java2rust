@@ -752,6 +752,7 @@ fn expr_uses_broad_ioutils_facade(expr: &Expr) -> bool {
             expr_uses_broad_ioutils_facade(left) || expr_uses_broad_ioutils_facade(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

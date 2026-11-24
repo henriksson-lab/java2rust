@@ -529,3 +529,91 @@ impl VerifiedOriginalEnvironment {
 #[cfg(test)]
 #[path = "../original_executable_adaptation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod parameterized_argument_contracts {
+    use super::*;
+
+    #[test]
+    fn genuine_captured_class_and_null_transport_keep_parameterized_refusals() {
+        let root = std::env::temp_dir().join(format!(
+            "owned-parameterized-arguments-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let source = root.join("CapturePass.java");
+        let text = r#"import java.util.List;
+import java.util.Collection;
+class CapturePass {
+ Class<?> stored;
+ static Class<?> pass(Class<?> value){return value;}
+ void put(Class<?> value){stored=pass(value);}
+ Class<?> nil(){return pass(null);}
+ static void strings(List<String> value){}
+ static void collection(Collection<String> value){}
+ static void unchecked(List raw){strings(raw);}
+ static void differentErasure(List<String> typed){collection(typed);}
+}"#;
+        std::fs::write(&source, text).unwrap();
+        let environment = VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: std::env::var_os("JAVA_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64")),
+            source_files: vec![source.clone()],
+            encoding: OriginalEncoding::Utf8,
+            workspace: root.join("analysis"),
+        })
+        .unwrap();
+        let parsed = crate::parser::parse_java_source(text);
+        assert!(!parsed.diagnostics.has_errors());
+        let selected = |method: &str, call: &str| {
+            let sites = parsed.original_syntax.call_sites().iter().filter(|site|
+                site.original_name() == call && matches!(site.executable_context(), OriginalExecutableContext::NamedCallable(id) if id.original_name() == method)
+            ).collect::<Vec<_>>();
+            let [site] = sites.as_slice() else {
+                panic!("missing unique {method}::{call}")
+            };
+            environment
+                .method_invocation_adaptation(&source, site.executable_context(), site)
+                .unwrap()
+                .unwrap_or_else(|| panic!("missing genuine invocation receipt {method}::{call}"))
+        };
+        for (method, expected, source_descriptor) in [
+            (
+                "put",
+                ArgumentConversionKind::ReferenceWiden,
+                "Ljava/lang/Class;",
+            ),
+            ("nil", ArgumentConversionKind::NullReference, "NULL"),
+        ] {
+            let receipt = selected(method, "pass");
+            assert_eq!(receipt.arity(), InvocationArity::Fixed);
+            assert!(receipt.frontier().is_none());
+            let [conversion] = receipt.conversions() else {
+                panic!("one actual argument")
+            };
+            assert_eq!(conversion.kind(), expected);
+            assert_eq!(conversion.source_descriptor(), source_descriptor);
+            assert_eq!(conversion.target_descriptor(), "Ljava/lang/Class;");
+            assert!(
+                conversion.bridge().is_none(),
+                "header transport grants no boxing/unboxing/result cast"
+            );
+        }
+        for (method, call) in [("unchecked", "strings"), ("differentErasure", "collection")] {
+            let receipt = selected(method, call);
+            assert_eq!(receipt.arity(), InvocationArity::Unsupported);
+            assert_eq!(
+                receipt.frontier(),
+                Some("unsupported invocation conversion at argument 0")
+            );
+            assert!(receipt.conversions().is_empty());
+        }
+        environment.validate_unchanged().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

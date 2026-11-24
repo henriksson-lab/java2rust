@@ -186,6 +186,7 @@ impl Reads<'_> {
                         .is_none_or(|values| values.iter().all(|v| self.expr(v)))
             }
             Expr::Ternary {
+                origin: _,
                 condition,
                 then_expr,
                 else_expr,
@@ -311,6 +312,7 @@ impl Initialization<'_> {
                 true
             }
             Expr::Ternary {
+                origin: _,
                 condition,
                 then_expr,
                 else_expr,

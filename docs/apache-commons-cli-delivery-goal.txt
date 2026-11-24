@@ -1,3 +1,10 @@
+Latest JVM checkpoint, 2026-11-24:
+docs/commons-cli-jvm-conditional-checkpoint.txt records the verified conditional/
+checked-reference batch and pending actual Option.Builder measurement. Prior
+A920/native and A929/JVM full-scope measurements below/in linked reports remain
+historical. No whole-CLI generated Rust compilation or full parity acceptance is
+claimed. All scope and final acceptance requirements below remain unchanged.
+
 Immediate delivery goal: Apache Commons CLI 1.9.0
 
 Execution strategy revised with user authorization, 2026-11-17

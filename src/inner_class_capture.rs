@@ -432,6 +432,7 @@ fn collect_unsupported_outer_this_constructed_type_names_from_expr(
             }
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -690,6 +691,7 @@ fn collect_constructed_type_names_from_expr(expr: &Expr, names: &mut HashSet<Str
             }
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

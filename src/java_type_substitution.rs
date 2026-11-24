@@ -318,7 +318,7 @@ pub(crate) fn visit_original_anonymous_scope_roots(member: &mut Member, visit: &
             Expr::ArrayAccess(a, b) | Expr::Binary { left: a, right: b, .. } => { expression(a, visit); expression(b, visit); },
             Expr::ArrayCreation { dimensions, initializer, .. } => { for v in dimensions { expression(v, visit); } if let Some(values) = initializer { for v in values { expression(v, visit); } } },
             Expr::ArrayInitializer(values) => for v in values { expression(v, visit); },
-            Expr::Ternary { condition, then_expr, else_expr } => { expression(condition, visit); expression(then_expr, visit); expression(else_expr, visit); },
+            Expr::Ternary {origin: _, condition, then_expr, else_expr } => { expression(condition, visit); expression(then_expr, visit); expression(else_expr, visit); },
             Expr::Switch { selector, cases } => { expression(selector, visit); for case in cases { for label in &mut case.labels { if let SwitchLabel::Expr(v) = label { expression(v, visit); } } expression(&mut case.value, visit); } },
             Expr::Call { receiver, args, .. } => { if let Some(v) = receiver { expression(v, visit); } for v in args { expression(v, visit); } },
             Expr::New { qualifier, args, .. } => { if let Some(v) = qualifier { expression(v, visit); } for v in args { expression(v, visit); } },
@@ -953,6 +953,7 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &ValueScope<'_>
             }
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

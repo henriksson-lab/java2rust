@@ -1053,6 +1053,7 @@ fn collect_expr_reference_identity_equality_diagnostics(
             )
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -1356,6 +1357,7 @@ fn expr_reads_name(expr: &Expr, name: &str) -> bool {
             expr_reads_name(expr, name)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

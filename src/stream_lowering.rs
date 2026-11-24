@@ -5039,6 +5039,7 @@ fn collect_stream_expr_mutated_locals(
             collect_stream_expr_mutated_locals(right, mutated, ctx);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

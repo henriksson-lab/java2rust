@@ -1198,6 +1198,7 @@ impl Capture<'_, '_> {
                 self.expression(b, u, o, env)?;
             }
             Expr::Ternary {
+                origin: _,
                 condition,
                 then_expr,
                 else_expr,

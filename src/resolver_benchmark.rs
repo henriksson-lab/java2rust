@@ -1620,6 +1620,7 @@ fn collect_anonymous_constructor_target_names_for_expr(
             collect_anonymous_constructor_target_names_for_expr(expr, target_names);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -4639,6 +4640,7 @@ fn collect_expr_source_dependency_resolution_counts(
             }
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -5559,6 +5561,7 @@ fn collect_expr_resolved_external_pack_field_access_counts(
             );
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -7437,6 +7440,7 @@ fn collect_source_expr_type_names(expr: &Expr, names: &mut HashSet<String>) {
             }
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

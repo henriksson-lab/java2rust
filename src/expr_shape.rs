@@ -4843,6 +4843,7 @@ mod tests {
         let mut env = ShapeEnv::new();
         env.insert_local_shape("empty", RustSlotShape::for_storage(parse("java.util.Optional<Value>")));
         let expr = Expr::Ternary {
+            origin: Default::default(),
             condition: Box::new(Expr::Literal(crate::java_ir::Literal::Bool(true))),
             then_expr: Box::new(Expr::Literal(crate::java_ir::Literal::Null)),
             else_expr: Box::new(Expr::Var("empty".into(), Default::default())),
@@ -5017,6 +5018,7 @@ mod tests {
                     (value, null)
                 };
                 let conditional = Expr::Ternary {
+                    origin: Default::default(),
                     condition: Box::new(Expr::Literal(crate::java_ir::Literal::Bool(true))),
                     then_expr: Box::new(then_expr),
                     else_expr: Box::new(else_expr),

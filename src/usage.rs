@@ -4244,6 +4244,7 @@ fn collect_call_graph_edges_from_expr(
             }
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
@@ -13197,6 +13198,7 @@ fn analyze_expr_with_context(
             }
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

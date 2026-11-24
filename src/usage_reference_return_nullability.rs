@@ -38,6 +38,7 @@ pub(super) fn record_sources(
             record_sources(expr, facts, owner, types, context);
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,

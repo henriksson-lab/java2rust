@@ -237,6 +237,10 @@ public final class OwnedBindingAnalysis {
                 describeTypeSelection(trees.getTypeMirror(path)),actual==null?"":owner(actual),
                 actual==null?"":actual.getKind().toString(),provenance);
         }
+        @Override public Void visitConditionalExpression(ConditionalExpressionTree node,Void value) {
+            emitExecutableConditional(node);
+            return super.visitConditionalExpression(node,value);
+        }
         @Override public Void visitTypeCast(TypeCastTree node,Void value) {
             emitInitializerType("CAST",node.getType());return super.visitTypeCast(node,value);
         }
@@ -471,6 +475,57 @@ public final class OwnedBindingAnalysis {
                 Boolean.toString(storageAssignable),Boolean.toString(storageSameErasure),
                 storageAssignable&&storageSameErasure?"DECLARED_STORAGE_VIEW":"NO_DECLARED_STORAGE_VIEW");
         }
+        String conditionalGraph(TypeMirror type) {
+            return type.getKind()==TypeKind.NULL?"NULL":describeTypeSelection(type);
+        }
+        String conditionalDescriptor(TypeMirror type) {
+            try { return jvmTypeDescriptor(type); }
+            catch(IllegalStateException unsupported) { return ""; }
+        }
+        void emitExecutableConditional(ConditionalExpressionTree node) {
+            ExecutableContext c=executableContext(node);if(c==null)return;
+            Tree[] nodes={node,node.getCondition(),node.getTrueExpression(),node.getFalseExpression()};
+            long[] starts=new long[4],ends=new long[4];
+            for(int i=0;i<nodes.length;i++) {
+                starts[i]=positions.getStartPosition(unit,nodes[i]);ends[i]=positions.getEndPosition(unit,nodes[i]);
+                if(starts[i]<c.start||ends[i]<=starts[i]||ends[i]>c.end)return;
+                if(i>0&&(starts[i]<starts[0]||ends[i]>ends[0]))return;
+            }
+            TypeMirror condition=trees.getTypeMirror(new TreePath(getCurrentPath(),node.getCondition()));
+            TypeMirror result=trees.getTypeMirror(getCurrentPath());
+            TypeMirror yes=trees.getTypeMirror(new TreePath(getCurrentPath(),node.getTrueExpression()));
+            TypeMirror no=trees.getTypeMirror(new TreePath(getCurrentPath(),node.getFalseExpression()));
+            TypeMirror booleanType=types.getPrimitiveType(TypeKind.BOOLEAN);
+            String mode="UNSUPPORTED",bo="",bm="",bn="",bd="",proof="",frontier="";
+            if(condition.getKind()==TypeKind.BOOLEAN)mode="BOOLEAN_IDENTITY";
+            else {
+                String conversion=argumentConversion(0,condition,booleanType);
+                if(conversion!=null) {
+                    String[] parts=conversion.split("\t",-1);
+                    if(parts.length==9&&parts[1].equals("UNBOX")&&parts[3].equals("Z")
+                        &&parts[4].equals("java.lang.Boolean")&&parts[5].equals("java.base")
+                        &&parts[6].equals("booleanValue")&&parts[7].equals("()Z")) {
+                        mode="BOOLEAN_UNBOX";bo=parts[4];bm=parts[5];bn=parts[6];bd=parts[7];proof="JDK_LANGUAGE_UNBOX_V1";
+                    }
+                }
+                if(mode.equals("UNSUPPORTED"))frontier="unsupported conditional condition conversion";
+            }
+            // These are actual attributed expression types, never the enclosing
+            // destination's requested Java type. Integer/Long numeric conditionals
+            // therefore retain primitive LONG even in an Object assignment.
+            record("EXECUTABLE_CONDITIONAL_V1",unit.getSourceFile().toUri().toString(),c.kind,Long.toString(c.start),Long.toString(c.end),source.substring((int)c.start,(int)c.end),c.name,
+                Long.toString(c.ownerStart),Long.toString(c.ownerEnd),source.substring((int)c.ownerStart,(int)c.ownerEnd),elements.getBinaryName(c.owner).toString(),
+                Long.toString(starts[0]),Long.toString(ends[0]),source.substring((int)starts[0],(int)ends[0]),
+                Long.toString(starts[1]),Long.toString(ends[1]),source.substring((int)starts[1],(int)ends[1]),
+                Long.toString(starts[2]),Long.toString(ends[2]),source.substring((int)starts[2],(int)ends[2]),
+                Long.toString(starts[3]),Long.toString(ends[3]),source.substring((int)starts[3],(int)ends[3]),
+                condition.getKind().name(),conditionalGraph(condition),conditionalDescriptor(condition),
+                result.getKind().name(),conditionalGraph(result),conditionalDescriptor(result),
+                yes.getKind().name(),conditionalGraph(yes),conditionalDescriptor(yes),
+                no.getKind().name(),conditionalGraph(no),conditionalDescriptor(no),
+                Boolean.toString(types.isAssignable(condition,booleanType)),Boolean.toString(types.isAssignable(yes,result)),Boolean.toString(types.isAssignable(no,result)),
+                mode,bo,bm,bn,bd,proof,"JAVAC_ATTRIBUTED_CONDITIONAL_TYPES_V1",frontier);
+        }
         void emitExecutableClassLiteral(MemberSelectTree literal) {
             ExecutableContext c=executableContext(literal);if(c==null)return;
             Tree written=literal.getExpression();TreePath p=TreePath.getPath(unit,written);if(p==null)return;
@@ -578,9 +633,16 @@ public final class OwnedBindingAnalysis {
         }
         String argumentConversion(int index,TypeMirror actual,TypeMirror formal) {
             if(!types.isAssignable(actual,formal))return null;
-            // Parameterized nonidentity conversions need a distinct unchecked/
-            // capture proof; the first finite family does not claim one.
-            if(!types.isSameType(actual,formal)&&formal.getKind()==TypeKind.DECLARED&&!((DeclaredType)formal).getTypeArguments().isEmpty())return null;
+            // Permit only genuine checked same-erasure reference transport
+            // (including captured wildcards), or null. Assignability alone also
+            // admits unchecked raw conversions; erasure alone loses generics.
+            if(!types.isSameType(actual,formal)&&formal.getKind()==TypeKind.DECLARED&&!((DeclaredType)formal).getTypeArguments().isEmpty()) {
+                boolean nullReference=actual.getKind()==TypeKind.NULL;
+                boolean sameHeaderSubtype=!nullReference&&!actual.getKind().isPrimitive()&&!formal.getKind().isPrimitive()
+                    &&types.isSubtype(actual,formal)
+                    &&types.isSameType(types.erasure(actual),types.erasure(formal));
+                if(!nullReference&&!sameHeaderSubtype)return null;
+            }
             String source=jvmTypeDescriptor(actual),target=jvmTypeDescriptor(formal),kind="",bo="",bm="",bn="",bd="",boxedDescriptor="";
             if(types.isSameType(actual,formal))kind="IDENTITY";
             else if(actual.getKind()==TypeKind.NULL&&!formal.getKind().isPrimitive())kind="NULL_REFERENCE";

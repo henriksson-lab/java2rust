@@ -576,6 +576,8 @@ pub enum Expr {
         expr: Box<Expr>,
     },
     Ternary {
+        /// Original conditional site; synthesized expressions remain unowned.
+        origin: crate::original_java_authority::ConditionalExprOrigin,
         condition: Box<Expr>,
         then_expr: Box<Expr>,
         else_expr: Box<Expr>,
@@ -784,6 +786,7 @@ fn expr_mentions_this_or_super(expr: &Expr) -> bool {
             expr_mentions_this_or_super(left) || expr_mentions_this_or_super(right)
         }
         Expr::Ternary {
+            origin: _,
             condition,
             then_expr,
             else_expr,
