@@ -1,0 +1,2333 @@
+Compiled from "Locale.java"
+public final class java.util.Locale implements java.lang.Cloneable,java.io.Serializable {
+  public static final java.util.Locale ENGLISH;
+
+  public static final java.util.Locale FRENCH;
+
+  public static final java.util.Locale GERMAN;
+
+  public static final java.util.Locale ITALIAN;
+
+  public static final java.util.Locale JAPANESE;
+
+  public static final java.util.Locale KOREAN;
+
+  public static final java.util.Locale CHINESE;
+
+  public static final java.util.Locale SIMPLIFIED_CHINESE;
+
+  public static final java.util.Locale TRADITIONAL_CHINESE;
+
+  public static final java.util.Locale FRANCE;
+
+  public static final java.util.Locale GERMANY;
+
+  public static final java.util.Locale ITALY;
+
+  public static final java.util.Locale JAPAN;
+
+  public static final java.util.Locale KOREA;
+
+  public static final java.util.Locale UK;
+
+  public static final java.util.Locale US;
+
+  public static final java.util.Locale CANADA;
+
+  public static final java.util.Locale CANADA_FRENCH;
+
+  public static final java.util.Locale ROOT;
+
+  private static final java.util.Map<sun.util.locale.BaseLocale, java.util.Locale> CONSTANT_LOCALES;
+
+  public static final java.util.Locale CHINA;
+
+  public static final java.util.Locale PRC;
+
+  public static final java.util.Locale TAIWAN;
+
+  public static final char PRIVATE_USE_EXTENSION;
+
+  public static final char UNICODE_LOCALE_EXTENSION;
+
+  static final long serialVersionUID;
+
+  private static final int DISPLAY_LANGUAGE;
+
+  private static final int DISPLAY_COUNTRY;
+
+  private static final int DISPLAY_VARIANT;
+
+  private static final int DISPLAY_SCRIPT;
+
+  private static final int DISPLAY_UEXT_KEY;
+
+  private static final int DISPLAY_UEXT_TYPE;
+
+  private transient sun.util.locale.BaseLocale baseLocale;
+
+  private transient sun.util.locale.LocaleExtensions localeExtensions;
+
+  private transient int hashCodeValue;
+
+  private static volatile java.util.Locale defaultLocale;
+
+  private static volatile java.util.Locale defaultDisplayLocale;
+
+  private static volatile java.util.Locale defaultFormatLocale;
+
+  private volatile transient java.lang.String languageTag;
+
+  private static final java.io.ObjectStreamField[] serialPersistentFields;
+
+  private static volatile java.lang.String[] isoLanguages;
+
+  private static volatile java.lang.String[] isoCountries;
+
+  static final boolean $assertionsDisabled;
+
+  private static java.util.Locale createConstant(byte);
+    Code:
+       0: getstatic     #1                  // Field sun/util/locale/BaseLocale.constantBaseLocales:[Lsun/util/locale/BaseLocale;
+       3: iload_0
+       4: aaload
+       5: astore_1
+       6: new           #7                  // class java/util/Locale
+       9: dup
+      10: aload_1
+      11: aconst_null
+      12: invokespecial #9                  // Method "<init>":(Lsun/util/locale/BaseLocale;Lsun/util/locale/LocaleExtensions;)V
+      15: astore_2
+      16: getstatic     #13                 // Field CONSTANT_LOCALES:Ljava/util/Map;
+      19: aload_1
+      20: aload_2
+      21: invokeinterface #17,  3           // InterfaceMethod java/util/Map.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      26: pop
+      27: aload_2
+      28: areturn
+
+  private java.util.Locale(sun.util.locale.BaseLocale, sun.util.locale.LocaleExtensions);
+    Code:
+       0: aload_0
+       1: invokespecial #23                 // Method java/lang/Object."<init>":()V
+       4: aload_0
+       5: aload_1
+       6: putfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       9: aload_0
+      10: aload_2
+      11: putfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      14: return
+
+  public java.util.Locale(java.lang.String, java.lang.String, java.lang.String);
+    Code:
+       0: aload_0
+       1: invokespecial #23                 // Method java/lang/Object."<init>":()V
+       4: aload_1
+       5: ifnull        16
+       8: aload_2
+       9: ifnull        16
+      12: aload_3
+      13: ifnonnull     24
+      16: new           #36                 // class java/lang/NullPointerException
+      19: dup
+      20: invokespecial #38                 // Method java/lang/NullPointerException."<init>":()V
+      23: athrow
+      24: aload_0
+      25: aload_1
+      26: invokestatic  #39                 // Method convertOldISOCodes:(Ljava/lang/String;)Ljava/lang/String;
+      29: ldc           #43                 // String
+      31: aload_2
+      32: aload_3
+      33: invokestatic  #45                 // Method sun/util/locale/BaseLocale.getInstance:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lsun/util/locale/BaseLocale;
+      36: putfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      39: aload_0
+      40: aload_1
+      41: ldc           #43                 // String
+      43: aload_2
+      44: aload_3
+      45: invokestatic  #49                 // Method getCompatibilityExtensions:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lsun/util/locale/LocaleExtensions;
+      48: putfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      51: return
+
+  public java.util.Locale(java.lang.String, java.lang.String);
+    Code:
+       0: aload_0
+       1: aload_1
+       2: aload_2
+       3: ldc           #43                 // String
+       5: invokespecial #53                 // Method "<init>":(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+       8: return
+
+  public java.util.Locale(java.lang.String);
+    Code:
+       0: aload_0
+       1: aload_1
+       2: ldc           #43                 // String
+       4: ldc           #43                 // String
+       6: invokespecial #53                 // Method "<init>":(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+       9: return
+
+  public static java.util.Locale of(java.lang.String, java.lang.String, java.lang.String);
+    Code:
+       0: aload_0
+       1: ldc           #43                 // String
+       3: aload_1
+       4: aload_2
+       5: aconst_null
+       6: invokestatic  #56                 // Method getInstance:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lsun/util/locale/LocaleExtensions;)Ljava/util/Locale;
+       9: areturn
+
+  public static java.util.Locale of(java.lang.String, java.lang.String);
+    Code:
+       0: aload_0
+       1: ldc           #43                 // String
+       3: aload_1
+       4: ldc           #43                 // String
+       6: aconst_null
+       7: invokestatic  #56                 // Method getInstance:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lsun/util/locale/LocaleExtensions;)Ljava/util/Locale;
+      10: areturn
+
+  public static java.util.Locale of(java.lang.String);
+    Code:
+       0: aload_0
+       1: ldc           #43                 // String
+       3: ldc           #43                 // String
+       5: ldc           #43                 // String
+       7: aconst_null
+       8: invokestatic  #56                 // Method getInstance:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lsun/util/locale/LocaleExtensions;)Ljava/util/Locale;
+      11: areturn
+
+  static java.util.Locale getInstance(java.lang.String, java.lang.String, java.lang.String);
+    Code:
+       0: aload_0
+       1: ldc           #43                 // String
+       3: aload_1
+       4: aload_2
+       5: aconst_null
+       6: invokestatic  #56                 // Method getInstance:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lsun/util/locale/LocaleExtensions;)Ljava/util/Locale;
+       9: areturn
+
+  static java.util.Locale getInstance(java.lang.String, java.lang.String, java.lang.String, java.lang.String, sun.util.locale.LocaleExtensions);
+    Code:
+       0: aload_0
+       1: ifnull        16
+       4: aload_1
+       5: ifnull        16
+       8: aload_2
+       9: ifnull        16
+      12: aload_3
+      13: ifnonnull     24
+      16: new           #36                 // class java/lang/NullPointerException
+      19: dup
+      20: invokespecial #38                 // Method java/lang/NullPointerException."<init>":()V
+      23: athrow
+      24: aload         4
+      26: ifnonnull     38
+      29: aload_0
+      30: aload_1
+      31: aload_2
+      32: aload_3
+      33: invokestatic  #49                 // Method getCompatibilityExtensions:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lsun/util/locale/LocaleExtensions;
+      36: astore        4
+      38: aload_0
+      39: invokestatic  #39                 // Method convertOldISOCodes:(Ljava/lang/String;)Ljava/lang/String;
+      42: aload_1
+      43: aload_2
+      44: aload_3
+      45: invokestatic  #45                 // Method sun/util/locale/BaseLocale.getInstance:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lsun/util/locale/BaseLocale;
+      48: astore        5
+      50: aload         5
+      52: aload         4
+      54: invokestatic  #59                 // Method getInstance:(Lsun/util/locale/BaseLocale;Lsun/util/locale/LocaleExtensions;)Ljava/util/Locale;
+      57: areturn
+
+  static java.util.Locale getInstance(sun.util.locale.BaseLocale, sun.util.locale.LocaleExtensions);
+    Code:
+       0: aload_1
+       1: ifnonnull     34
+       4: getstatic     #13                 // Field CONSTANT_LOCALES:Ljava/util/Map;
+       7: aload_0
+       8: invokeinterface #62,  2           // InterfaceMethod java/util/Map.get:(Ljava/lang/Object;)Ljava/lang/Object;
+      13: checkcast     #7                  // class java/util/Locale
+      16: astore_2
+      17: aload_2
+      18: ifnull        23
+      21: aload_2
+      22: areturn
+      23: getstatic     #66                 // Field java/util/Locale$Cache.LOCALECACHE:Ljava/util/Locale$Cache;
+      26: aload_0
+      27: invokevirtual #72                 // Method java/util/Locale$Cache.get:(Ljava/lang/Object;)Ljava/lang/Object;
+      30: checkcast     #7                  // class java/util/Locale
+      33: areturn
+      34: new           #73                 // class java/util/Locale$LocaleKey
+      37: dup
+      38: aload_0
+      39: aload_1
+      40: invokespecial #75                 // Method java/util/Locale$LocaleKey."<init>":(Lsun/util/locale/BaseLocale;Lsun/util/locale/LocaleExtensions;)V
+      43: astore_2
+      44: getstatic     #66                 // Field java/util/Locale$Cache.LOCALECACHE:Ljava/util/Locale$Cache;
+      47: aload_2
+      48: invokevirtual #72                 // Method java/util/Locale$Cache.get:(Ljava/lang/Object;)Ljava/lang/Object;
+      51: checkcast     #7                  // class java/util/Locale
+      54: areturn
+
+  public static java.util.Locale getDefault();
+    Code:
+       0: getstatic     #76                 // Field defaultLocale:Ljava/util/Locale;
+       3: areturn
+
+  public static java.util.Locale getDefault(java.util.Locale$Category);
+    Code:
+       0: aload_0
+       1: invokestatic  #80                 // Method java/util/Objects.requireNonNull:(Ljava/lang/Object;)Ljava/lang/Object;
+       4: pop
+       5: aload_0
+       6: getstatic     #85                 // Field java/util/Locale$Category.DISPLAY:Ljava/util/Locale$Category;
+       9: if_acmpne     26
+      12: getstatic     #91                 // Field defaultDisplayLocale:Ljava/util/Locale;
+      15: astore_1
+      16: aload_1
+      17: ifnonnull     24
+      20: invokestatic  #94                 // Method getDisplayLocale:()Ljava/util/Locale;
+      23: astore_1
+      24: aload_1
+      25: areturn
+      26: getstatic     #98                 // Field $assertionsDisabled:Z
+      29: ifne          49
+      32: aload_0
+      33: getstatic     #102                // Field java/util/Locale$Category.FORMAT:Ljava/util/Locale$Category;
+      36: if_acmpeq     49
+      39: new           #105                // class java/lang/AssertionError
+      42: dup
+      43: ldc           #107                // String Unknown category
+      45: invokespecial #109                // Method java/lang/AssertionError."<init>":(Ljava/lang/Object;)V
+      48: athrow
+      49: getstatic     #112                // Field defaultFormatLocale:Ljava/util/Locale;
+      52: astore_1
+      53: aload_1
+      54: ifnonnull     61
+      57: invokestatic  #115                // Method getFormatLocale:()Ljava/util/Locale;
+      60: astore_1
+      61: aload_1
+      62: areturn
+
+  private static synchronized java.util.Locale getDisplayLocale();
+    Code:
+       0: getstatic     #91                 // Field defaultDisplayLocale:Ljava/util/Locale;
+       3: astore_0
+       4: aload_0
+       5: ifnonnull     19
+       8: getstatic     #85                 // Field java/util/Locale$Category.DISPLAY:Ljava/util/Locale$Category;
+      11: invokestatic  #118                // Method initDefault:(Ljava/util/Locale$Category;)Ljava/util/Locale;
+      14: dup
+      15: putstatic     #91                 // Field defaultDisplayLocale:Ljava/util/Locale;
+      18: astore_0
+      19: aload_0
+      20: areturn
+
+  private static synchronized java.util.Locale getFormatLocale();
+    Code:
+       0: getstatic     #112                // Field defaultFormatLocale:Ljava/util/Locale;
+       3: astore_0
+       4: aload_0
+       5: ifnonnull     19
+       8: getstatic     #102                // Field java/util/Locale$Category.FORMAT:Ljava/util/Locale$Category;
+      11: invokestatic  #118                // Method initDefault:(Ljava/util/Locale$Category;)Ljava/util/Locale;
+      14: dup
+      15: putstatic     #112                // Field defaultFormatLocale:Ljava/util/Locale;
+      18: astore_0
+      19: aload_0
+      20: areturn
+
+  private static java.util.Locale initDefault();
+    Code:
+       0: invokestatic  #122                // Method sun/security/action/GetPropertyAction.privilegedGetProperties:()Ljava/util/Properties;
+       3: astore        5
+       5: aload         5
+       7: ldc           #128                // String user.language
+       9: ldc           #130                // String en
+      11: invokevirtual #132                // Method java/util/Properties.getProperty:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+      14: astore_0
+      15: aload         5
+      17: ldc           #138                // String user.region
+      19: invokevirtual #140                // Method java/util/Properties.getProperty:(Ljava/lang/String;)Ljava/lang/String;
+      22: astore_1
+      23: aload_1
+      24: ifnull        73
+      27: aload_1
+      28: bipush        95
+      30: invokevirtual #142                // Method java/lang/String.indexOf:(I)I
+      33: istore        6
+      35: iload         6
+      37: iflt          61
+      40: aload_1
+      41: iconst_0
+      42: iload         6
+      44: invokevirtual #148                // Method java/lang/String.substring:(II)Ljava/lang/String;
+      47: astore_3
+      48: aload_1
+      49: iload         6
+      51: iconst_1
+      52: iadd
+      53: invokevirtual #152                // Method java/lang/String.substring:(I)Ljava/lang/String;
+      56: astore        4
+      58: goto          67
+      61: aload_1
+      62: astore_3
+      63: ldc           #43                 // String
+      65: astore        4
+      67: ldc           #43                 // String
+      69: astore_2
+      70: goto          104
+      73: aload         5
+      75: ldc           #155                // String user.script
+      77: ldc           #43                 // String
+      79: invokevirtual #132                // Method java/util/Properties.getProperty:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+      82: astore_2
+      83: aload         5
+      85: ldc           #157                // String user.country
+      87: ldc           #43                 // String
+      89: invokevirtual #132                // Method java/util/Properties.getProperty:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+      92: astore_3
+      93: aload         5
+      95: ldc           #159                // String user.variant
+      97: ldc           #43                 // String
+      99: invokevirtual #132                // Method java/util/Properties.getProperty:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+     102: astore        4
+     104: aload_0
+     105: aload_2
+     106: aload_3
+     107: aload         4
+     109: aload         5
+     111: ldc           #161                // String user.extensions
+     113: ldc           #43                 // String
+     115: invokevirtual #132                // Method java/util/Properties.getProperty:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+     118: invokestatic  #163                // Method getDefaultExtensions:(Ljava/lang/String;)Ljava/util/Optional;
+     121: aconst_null
+     122: invokevirtual #167                // Method java/util/Optional.orElse:(Ljava/lang/Object;)Ljava/lang/Object;
+     125: checkcast     #172                // class sun/util/locale/LocaleExtensions
+     128: invokestatic  #56                 // Method getInstance:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lsun/util/locale/LocaleExtensions;)Ljava/util/Locale;
+     131: areturn
+
+  private static java.util.Locale initDefault(java.util.Locale$Category);
+    Code:
+       0: invokestatic  #122                // Method sun/security/action/GetPropertyAction.privilegedGetProperties:()Ljava/util/Properties;
+       3: astore_1
+       4: getstatic     #76                 // Field defaultLocale:Ljava/util/Locale;
+       7: astore_2
+       8: aload_1
+       9: aload_0
+      10: getfield      #174                // Field java/util/Locale$Category.languageKey:Ljava/lang/String;
+      13: aload_2
+      14: invokevirtual #178                // Method getLanguage:()Ljava/lang/String;
+      17: invokevirtual #132                // Method java/util/Properties.getProperty:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+      20: aload_1
+      21: aload_0
+      22: getfield      #182                // Field java/util/Locale$Category.scriptKey:Ljava/lang/String;
+      25: aload_2
+      26: invokevirtual #185                // Method getScript:()Ljava/lang/String;
+      29: invokevirtual #132                // Method java/util/Properties.getProperty:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+      32: aload_1
+      33: aload_0
+      34: getfield      #188                // Field java/util/Locale$Category.countryKey:Ljava/lang/String;
+      37: aload_2
+      38: invokevirtual #191                // Method getCountry:()Ljava/lang/String;
+      41: invokevirtual #132                // Method java/util/Properties.getProperty:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+      44: aload_1
+      45: aload_0
+      46: getfield      #194                // Field java/util/Locale$Category.variantKey:Ljava/lang/String;
+      49: aload_2
+      50: invokevirtual #197                // Method getVariant:()Ljava/lang/String;
+      53: invokevirtual #132                // Method java/util/Properties.getProperty:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+      56: aload_1
+      57: aload_0
+      58: getfield      #200                // Field java/util/Locale$Category.extensionsKey:Ljava/lang/String;
+      61: ldc           #43                 // String
+      63: invokevirtual #132                // Method java/util/Properties.getProperty:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+      66: invokestatic  #163                // Method getDefaultExtensions:(Ljava/lang/String;)Ljava/util/Optional;
+      69: aload_2
+      70: invokevirtual #203                // Method getLocaleExtensions:()Lsun/util/locale/LocaleExtensions;
+      73: invokevirtual #167                // Method java/util/Optional.orElse:(Ljava/lang/Object;)Ljava/lang/Object;
+      76: checkcast     #172                // class sun/util/locale/LocaleExtensions
+      79: invokestatic  #56                 // Method getInstance:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lsun/util/locale/LocaleExtensions;)Ljava/util/Locale;
+      82: areturn
+
+  private static java.util.Optional<sun.util.locale.LocaleExtensions> getDefaultExtensions(java.lang.String);
+    Code:
+       0: aload_0
+       1: invokestatic  #207                // Method sun/util/locale/LocaleUtils.isEmpty:(Ljava/lang/String;)Z
+       4: ifeq          11
+       7: invokestatic  #213                // Method java/util/Optional.empty:()Ljava/util/Optional;
+      10: areturn
+      11: aconst_null
+      12: astore_1
+      13: new           #217                // class sun/util/locale/InternalLocaleBuilder
+      16: dup
+      17: invokespecial #219                // Method sun/util/locale/InternalLocaleBuilder."<init>":()V
+      20: aload_0
+      21: invokevirtual #220                // Method sun/util/locale/InternalLocaleBuilder.setExtensions:(Ljava/lang/String;)Lsun/util/locale/InternalLocaleBuilder;
+      24: invokevirtual #224                // Method sun/util/locale/InternalLocaleBuilder.getLocaleExtensions:()Lsun/util/locale/LocaleExtensions;
+      27: astore_1
+      28: goto          32
+      31: astore_2
+      32: aload_1
+      33: invokestatic  #227                // Method java/util/Optional.ofNullable:(Ljava/lang/Object;)Ljava/util/Optional;
+      36: areturn
+    Exception table:
+       from    to  target type
+          13    28    31   Class sun/util/locale/LocaleSyntaxException
+
+  public static synchronized void setDefault(java.util.Locale);
+    Code:
+       0: getstatic     #85                 // Field java/util/Locale$Category.DISPLAY:Ljava/util/Locale$Category;
+       3: aload_0
+       4: invokestatic  #231                // Method setDefault:(Ljava/util/Locale$Category;Ljava/util/Locale;)V
+       7: getstatic     #102                // Field java/util/Locale$Category.FORMAT:Ljava/util/Locale$Category;
+      10: aload_0
+      11: invokestatic  #231                // Method setDefault:(Ljava/util/Locale$Category;Ljava/util/Locale;)V
+      14: aload_0
+      15: putstatic     #76                 // Field defaultLocale:Ljava/util/Locale;
+      18: return
+
+  public static synchronized void setDefault(java.util.Locale$Category, java.util.Locale);
+    Code:
+       0: aload_0
+       1: ifnonnull     14
+       4: new           #36                 // class java/lang/NullPointerException
+       7: dup
+       8: ldc           #235                // String Category cannot be NULL
+      10: invokespecial #237                // Method java/lang/NullPointerException."<init>":(Ljava/lang/String;)V
+      13: athrow
+      14: aload_1
+      15: ifnonnull     28
+      18: new           #36                 // class java/lang/NullPointerException
+      21: dup
+      22: ldc           #240                // String Can\'t set default locale to NULL
+      24: invokespecial #237                // Method java/lang/NullPointerException."<init>":(Ljava/lang/String;)V
+      27: athrow
+      28: invokestatic  #242                // Method java/lang/System.getSecurityManager:()Ljava/lang/SecurityManager;
+      31: astore_2
+      32: aload_2
+      33: ifnull        51
+      36: aload_2
+      37: new           #248                // class java/util/PropertyPermission
+      40: dup
+      41: ldc           #128                // String user.language
+      43: ldc           #250                // String write
+      45: invokespecial #252                // Method java/util/PropertyPermission."<init>":(Ljava/lang/String;Ljava/lang/String;)V
+      48: invokevirtual #255                // Method java/lang/SecurityManager.checkPermission:(Ljava/security/Permission;)V
+      51: getstatic     #261                // Field java/util/Locale$1.$SwitchMap$java$util$Locale$Category:[I
+      54: aload_0
+      55: invokevirtual #267                // Method java/util/Locale$Category.ordinal:()I
+      58: iaload
+      59: lookupswitch  { // 2
+                     1: 84
+                     2: 91
+               default: 98
+          }
+      84: aload_1
+      85: putstatic     #91                 // Field defaultDisplayLocale:Ljava/util/Locale;
+      88: goto          115
+      91: aload_1
+      92: putstatic     #112                // Field defaultFormatLocale:Ljava/util/Locale;
+      95: goto          115
+      98: getstatic     #98                 // Field $assertionsDisabled:Z
+     101: ifne          115
+     104: new           #105                // class java/lang/AssertionError
+     107: dup
+     108: ldc_w         #271                // String Unknown Category
+     111: invokespecial #109                // Method java/lang/AssertionError."<init>":(Ljava/lang/Object;)V
+     114: athrow
+     115: return
+
+  public static java.util.Locale[] getAvailableLocales();
+    Code:
+       0: invokestatic  #273                // Method sun/util/locale/provider/LocaleServiceProviderPool.getAllAvailableLocales:()[Ljava/util/Locale;
+       3: areturn
+
+  public static java.lang.String[] getISOCountries();
+    Code:
+       0: getstatic     #279                // Field isoCountries:[Ljava/lang/String;
+       3: ifnonnull     15
+       6: ldc_w         #285                // String ADANDAEAREAFAFGAGATGAIAIAALALBAMARMAOAGOAQATAARARGASASMATAUTAUAUSAWABWAXALAAZAZEBABIHBBBRBBDBGDBEBELBFBFABGBGRBHBHRBIBDIBJBENBLBLMBMBMUBNBRNBOBOLBQBESBRBRABSBHSBTBTNBVBVTBWBWABYBLRBZBLZCACANCCCCKCDCODCFCAFCGCOGCHCHECICIVCKCOKCLCHLCMCMRCNCHNCOCOLCRCRICUCUBCVCPVCWCUWCXCXRCYCYPCZCZEDEDEUDJDJIDKDNKDMDMADODOMDZDZAECECUEEESTEGEGYEHESHERERIESESPETETHFIFINFJFJIFKFLKFMFSMFOFROFRFRAGAGABGBGBRGDGRDGEGEOGFGUFGGGGYGHGHAGIGIBGLGRLGMGMBGNGINGPGLPGQGNQGRGRCGSSGSGTGTMGUGUMGWGNBGYGUYHKHKGHMHMDHNHNDHRHRVHTHTIHUHUNIDIDNIEIRLILISRIMIMNININDIOIOTIQIRQIRIRNISISLITITAJEJEYJMJAMJOJORJPJPNKEKENKGKGZKHKHMKIKIRKMCOMKNKNAKPPRKKRKORKWKWTKYCYMKZKAZLALAOLBLBNLCLCALILIELKLKALRLBRLSLSOLTLTULULUXLVLVALYLBYMAMARMCMCOMDMDAMEMNEMFMAFMGMDGMHMHLMKMKDMLMLIMMMMRMNMNGMOMACMPMNPMQMTQMRMRTMSMSRMTMLTMUMUSMVMDVMWMWIMXMEXMYMYSMZMOZNANAMNCNCLNENERNFNFKNGNGANINICNLNLDNONORNPNPLNRNRUNUNIUNZNZLOMOMNPAPANPEPERPFPYFPGPNGPHPHLPKPAKPLPOLPMSPMPNPCNPRPRIPSPSEPTPRTPWPLWPYPRYQAQATREREUROROURSSRBRURUSRWRWASASAUSBSLBSCSYCSDSDNSESWESGSGPSHSHNSISVNSJSJMSKSVKSLSLESMSMRSNSENSOSOMSRSURSSSSDSTSTPSVSLVSXSXMSYSYRSZSWZTCTCATDTCDTFATFTGTGOTHTHATJTJKTKTKLTLTLSTMTKMTNTUNTOTONTRTURTTTTOTVTUVTWTWNTZTZAUAUKRUGUGAUMUMIUSUSAUYURYUZUZBVAVATVCVCTVEVENVGVGBVIVIRVNVNMVUVUTWFWLFWSWSMYEYEMYTMYTZAZAFZMZMBZWZWE
+       9: invokestatic  #287                // Method getISO2Table:(Ljava/lang/String;)[Ljava/lang/String;
+      12: putstatic     #279                // Field isoCountries:[Ljava/lang/String;
+      15: getstatic     #279                // Field isoCountries:[Ljava/lang/String;
+      18: arraylength
+      19: anewarray     #143                // class java/lang/String
+      22: astore_0
+      23: getstatic     #279                // Field isoCountries:[Ljava/lang/String;
+      26: iconst_0
+      27: aload_0
+      28: iconst_0
+      29: getstatic     #279                // Field isoCountries:[Ljava/lang/String;
+      32: arraylength
+      33: invokestatic  #291                // Method java/lang/System.arraycopy:(Ljava/lang/Object;ILjava/lang/Object;II)V
+      36: aload_0
+      37: areturn
+
+  public static java.util.Set<java.lang.String> getISOCountries(java.util.Locale$IsoCountryCode);
+    Code:
+       0: aload_0
+       1: invokestatic  #80                 // Method java/util/Objects.requireNonNull:(Ljava/lang/Object;)Ljava/lang/Object;
+       4: pop
+       5: aload_0
+       6: invokestatic  #295                // Method java/util/Locale$IsoCountryCode.retrieveISOCountryCodes:(Ljava/util/Locale$IsoCountryCode;)Ljava/util/Set;
+       9: areturn
+
+  public static java.lang.String[] getISOLanguages();
+    Code:
+       0: getstatic     #301                // Field isoLanguages:[Ljava/lang/String;
+       3: astore_0
+       4: aload_0
+       5: ifnonnull     19
+       8: ldc_w         #304                // String aaaarababkaeaveafafrakakaamamhanargararaasasmavavaayaymazazebabakbebelbgbulbhbihbibisbmbambnbenbobodbrbrebsboscacatcechechchacocoscrcrecscescuchucvchvcycymdadandedeudvdivdzdzoeeeweelellenengeoepoesspaetesteueusfafasfffulfifinfjfijfofaofrfrafyfrygaglegdglaglglggngrngugujgvglvhahauhehebhihinhohmohrhrvhthathuhunhyhyehzheriainaidindieileigiboiiiiiikipkinindioidoisislititaiuikuiwhebjajpnjiyidjvjavkakatkgkonkikikkjkuakkkazklkalkmkhmknkankokorkrkaukskaskukurkvkomkwcorkykirlalatlbltzlgluglilimlnlinlolaoltlitlulublvlavmgmlgmhmahmimrimkmkdmlmalmnmonmomolmrmarmsmsamtmltmymyananaunbnobndndenenepngndonlnldnnnnononornrnblnvnavnynyaocociojojiomormororiososspapanpipliplpolpspusptporququermrohrnrunroronrurusrwkinsasanscsrdsdsndsesmesgsagsisinskslkslslvsmsmosnsnasosomsqsqisrsrpsssswstsotsusunsvsweswswatatamteteltgtgkththatitirtktuktltgltntsntotontrturtstsotttattwtwitytahuguigukukrururduzuzbvevenvivievovolwawlnwowolxhxhoyiyidyoyorzazhazhzhozuzul
+      11: invokestatic  #287                // Method getISO2Table:(Ljava/lang/String;)[Ljava/lang/String;
+      14: dup
+      15: astore_0
+      16: putstatic     #301                // Field isoLanguages:[Ljava/lang/String;
+      19: aload_0
+      20: arraylength
+      21: anewarray     #143                // class java/lang/String
+      24: astore_1
+      25: aload_0
+      26: iconst_0
+      27: aload_1
+      28: iconst_0
+      29: aload_0
+      30: arraylength
+      31: invokestatic  #291                // Method java/lang/System.arraycopy:(Ljava/lang/Object;ILjava/lang/Object;II)V
+      34: aload_1
+      35: areturn
+
+  private static java.lang.String[] getISO2Table(java.lang.String);
+    Code:
+       0: aload_0
+       1: invokevirtual #306                // Method java/lang/String.length:()I
+       4: iconst_5
+       5: idiv
+       6: istore_1
+       7: iload_1
+       8: anewarray     #143                // class java/lang/String
+      11: astore_2
+      12: iconst_0
+      13: istore_3
+      14: iconst_0
+      15: istore        4
+      17: iload_3
+      18: iload_1
+      19: if_icmpge     44
+      22: aload_2
+      23: iload_3
+      24: aload_0
+      25: iload         4
+      27: iload         4
+      29: iconst_2
+      30: iadd
+      31: invokevirtual #148                // Method java/lang/String.substring:(II)Ljava/lang/String;
+      34: aastore
+      35: iinc          3, 1
+      38: iinc          4, 5
+      41: goto          17
+      44: aload_2
+      45: areturn
+
+  public java.lang.String getLanguage();
+    Code:
+       0: aload_0
+       1: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       4: invokevirtual #309                // Method sun/util/locale/BaseLocale.getLanguage:()Ljava/lang/String;
+       7: areturn
+
+  public java.lang.String getScript();
+    Code:
+       0: aload_0
+       1: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       4: invokevirtual #310                // Method sun/util/locale/BaseLocale.getScript:()Ljava/lang/String;
+       7: areturn
+
+  public java.lang.String getCountry();
+    Code:
+       0: aload_0
+       1: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       4: invokevirtual #311                // Method sun/util/locale/BaseLocale.getRegion:()Ljava/lang/String;
+       7: areturn
+
+  public java.lang.String getVariant();
+    Code:
+       0: aload_0
+       1: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       4: invokevirtual #314                // Method sun/util/locale/BaseLocale.getVariant:()Ljava/lang/String;
+       7: areturn
+
+  public boolean hasExtensions();
+    Code:
+       0: aload_0
+       1: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+       4: ifnull        11
+       7: iconst_1
+       8: goto          12
+      11: iconst_0
+      12: ireturn
+
+  public java.util.Locale stripExtensions();
+    Code:
+       0: aload_0
+       1: invokevirtual #315                // Method hasExtensions:()Z
+       4: ifeq          18
+       7: aload_0
+       8: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      11: aconst_null
+      12: invokestatic  #59                 // Method getInstance:(Lsun/util/locale/BaseLocale;Lsun/util/locale/LocaleExtensions;)Ljava/util/Locale;
+      15: goto          19
+      18: aload_0
+      19: areturn
+
+  public java.lang.String getExtension(char);
+    Code:
+       0: iload_1
+       1: invokestatic  #319                // Method sun/util/locale/LocaleExtensions.isValidKey:(C)Z
+       4: ifne          35
+       7: new           #323                // class java/lang/IllegalArgumentException
+      10: dup
+      11: new           #325                // class java/lang/StringBuilder
+      14: dup
+      15: invokespecial #327                // Method java/lang/StringBuilder."<init>":()V
+      18: ldc_w         #328                // String Ill-formed extension key:
+      21: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      24: iload_1
+      25: invokevirtual #334                // Method java/lang/StringBuilder.append:(C)Ljava/lang/StringBuilder;
+      28: invokevirtual #337                // Method java/lang/StringBuilder.toString:()Ljava/lang/String;
+      31: invokespecial #340                // Method java/lang/IllegalArgumentException."<init>":(Ljava/lang/String;)V
+      34: athrow
+      35: aload_0
+      36: invokevirtual #315                // Method hasExtensions:()Z
+      39: ifeq          56
+      42: aload_0
+      43: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      46: iload_1
+      47: invokestatic  #341                // Method java/lang/Character.valueOf:(C)Ljava/lang/Character;
+      50: invokevirtual #347                // Method sun/util/locale/LocaleExtensions.getExtensionValue:(Ljava/lang/Character;)Ljava/lang/String;
+      53: goto          57
+      56: aconst_null
+      57: areturn
+
+  public java.util.Set<java.lang.Character> getExtensionKeys();
+    Code:
+       0: aload_0
+       1: invokevirtual #315                // Method hasExtensions:()Z
+       4: ifne          11
+       7: invokestatic  #351                // Method java/util/Collections.emptySet:()Ljava/util/Set;
+      10: areturn
+      11: aload_0
+      12: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      15: invokevirtual #357                // Method sun/util/locale/LocaleExtensions.getKeys:()Ljava/util/Set;
+      18: areturn
+
+  public java.util.Set<java.lang.String> getUnicodeLocaleAttributes();
+    Code:
+       0: aload_0
+       1: invokevirtual #315                // Method hasExtensions:()Z
+       4: ifne          11
+       7: invokestatic  #351                // Method java/util/Collections.emptySet:()Ljava/util/Set;
+      10: areturn
+      11: aload_0
+      12: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      15: invokevirtual #360                // Method sun/util/locale/LocaleExtensions.getUnicodeLocaleAttributes:()Ljava/util/Set;
+      18: areturn
+
+  public java.lang.String getUnicodeLocaleType(java.lang.String);
+    Code:
+       0: aload_1
+       1: invokestatic  #363                // Method isUnicodeExtensionKey:(Ljava/lang/String;)Z
+       4: ifne          35
+       7: new           #323                // class java/lang/IllegalArgumentException
+      10: dup
+      11: new           #325                // class java/lang/StringBuilder
+      14: dup
+      15: invokespecial #327                // Method java/lang/StringBuilder."<init>":()V
+      18: ldc_w         #366                // String Ill-formed Unicode locale key:
+      21: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      24: aload_1
+      25: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      28: invokevirtual #337                // Method java/lang/StringBuilder.toString:()Ljava/lang/String;
+      31: invokespecial #340                // Method java/lang/IllegalArgumentException."<init>":(Ljava/lang/String;)V
+      34: athrow
+      35: aload_0
+      36: invokevirtual #315                // Method hasExtensions:()Z
+      39: ifeq          53
+      42: aload_0
+      43: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      46: aload_1
+      47: invokevirtual #368                // Method sun/util/locale/LocaleExtensions.getUnicodeLocaleType:(Ljava/lang/String;)Ljava/lang/String;
+      50: goto          54
+      53: aconst_null
+      54: areturn
+
+  public java.util.Set<java.lang.String> getUnicodeLocaleKeys();
+    Code:
+       0: aload_0
+       1: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+       4: ifnonnull     11
+       7: invokestatic  #351                // Method java/util/Collections.emptySet:()Ljava/util/Set;
+      10: areturn
+      11: aload_0
+      12: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      15: invokevirtual #371                // Method sun/util/locale/LocaleExtensions.getUnicodeLocaleKeys:()Ljava/util/Set;
+      18: areturn
+
+  sun.util.locale.BaseLocale getBaseLocale();
+    Code:
+       0: aload_0
+       1: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       4: areturn
+
+  sun.util.locale.LocaleExtensions getLocaleExtensions();
+    Code:
+       0: aload_0
+       1: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+       4: areturn
+
+  public final java.lang.String toString();
+    Code:
+       0: aload_0
+       1: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       4: invokevirtual #309                // Method sun/util/locale/BaseLocale.getLanguage:()Ljava/lang/String;
+       7: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      10: ifne          17
+      13: iconst_1
+      14: goto          18
+      17: iconst_0
+      18: istore_1
+      19: aload_0
+      20: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      23: invokevirtual #310                // Method sun/util/locale/BaseLocale.getScript:()Ljava/lang/String;
+      26: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      29: ifne          36
+      32: iconst_1
+      33: goto          37
+      36: iconst_0
+      37: istore_2
+      38: aload_0
+      39: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      42: invokevirtual #311                // Method sun/util/locale/BaseLocale.getRegion:()Ljava/lang/String;
+      45: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      48: ifne          55
+      51: iconst_1
+      52: goto          56
+      55: iconst_0
+      56: istore_3
+      57: aload_0
+      58: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      61: invokevirtual #314                // Method sun/util/locale/BaseLocale.getVariant:()Ljava/lang/String;
+      64: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      67: ifne          74
+      70: iconst_1
+      71: goto          75
+      74: iconst_0
+      75: istore        4
+      77: aload_0
+      78: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      81: ifnull        101
+      84: aload_0
+      85: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      88: invokevirtual #376                // Method sun/util/locale/LocaleExtensions.getID:()Ljava/lang/String;
+      91: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      94: ifne          101
+      97: iconst_1
+      98: goto          102
+     101: iconst_0
+     102: istore        5
+     104: new           #325                // class java/lang/StringBuilder
+     107: dup
+     108: aload_0
+     109: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+     112: invokevirtual #309                // Method sun/util/locale/BaseLocale.getLanguage:()Ljava/lang/String;
+     115: invokespecial #379                // Method java/lang/StringBuilder."<init>":(Ljava/lang/String;)V
+     118: astore        6
+     120: iload_3
+     121: ifne          142
+     124: iload_1
+     125: ifeq          160
+     128: iload         4
+     130: ifne          142
+     133: iload_2
+     134: ifne          142
+     137: iload         5
+     139: ifeq          160
+     142: aload         6
+     144: bipush        95
+     146: invokevirtual #334                // Method java/lang/StringBuilder.append:(C)Ljava/lang/StringBuilder;
+     149: aload_0
+     150: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+     153: invokevirtual #311                // Method sun/util/locale/BaseLocale.getRegion:()Ljava/lang/String;
+     156: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     159: pop
+     160: iload         4
+     162: ifeq          191
+     165: iload_1
+     166: ifne          173
+     169: iload_3
+     170: ifeq          191
+     173: aload         6
+     175: bipush        95
+     177: invokevirtual #334                // Method java/lang/StringBuilder.append:(C)Ljava/lang/StringBuilder;
+     180: aload_0
+     181: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+     184: invokevirtual #314                // Method sun/util/locale/BaseLocale.getVariant:()Ljava/lang/String;
+     187: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     190: pop
+     191: iload_2
+     192: ifeq          222
+     195: iload_1
+     196: ifne          203
+     199: iload_3
+     200: ifeq          222
+     203: aload         6
+     205: ldc_w         #380                // String _#
+     208: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     211: aload_0
+     212: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+     215: invokevirtual #310                // Method sun/util/locale/BaseLocale.getScript:()Ljava/lang/String;
+     218: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     221: pop
+     222: iload         5
+     224: ifeq          268
+     227: iload_1
+     228: ifne          235
+     231: iload_3
+     232: ifeq          268
+     235: aload         6
+     237: bipush        95
+     239: invokevirtual #334                // Method java/lang/StringBuilder.append:(C)Ljava/lang/StringBuilder;
+     242: pop
+     243: iload_2
+     244: ifne          255
+     247: aload         6
+     249: bipush        35
+     251: invokevirtual #334                // Method java/lang/StringBuilder.append:(C)Ljava/lang/StringBuilder;
+     254: pop
+     255: aload         6
+     257: aload_0
+     258: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+     261: invokevirtual #376                // Method sun/util/locale/LocaleExtensions.getID:()Ljava/lang/String;
+     264: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     267: pop
+     268: aload         6
+     270: invokevirtual #337                // Method java/lang/StringBuilder.toString:()Ljava/lang/String;
+     273: areturn
+
+  public java.lang.String toLanguageTag();
+    Code:
+       0: aload_0
+       1: getfield      #382                // Field languageTag:Ljava/lang/String;
+       4: astore_1
+       5: aload_1
+       6: ifnull        11
+       9: aload_1
+      10: areturn
+      11: aload_0
+      12: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      15: aload_0
+      16: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      19: invokestatic  #385                // Method sun/util/locale/LanguageTag.parseLocale:(Lsun/util/locale/BaseLocale;Lsun/util/locale/LocaleExtensions;)Lsun/util/locale/LanguageTag;
+      22: astore_2
+      23: new           #325                // class java/lang/StringBuilder
+      26: dup
+      27: invokespecial #327                // Method java/lang/StringBuilder."<init>":()V
+      30: astore_3
+      31: aload_2
+      32: invokevirtual #391                // Method sun/util/locale/LanguageTag.getLanguage:()Ljava/lang/String;
+      35: astore        4
+      37: aload         4
+      39: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      42: ifne          55
+      45: aload_3
+      46: aload         4
+      48: invokestatic  #392                // Method sun/util/locale/LanguageTag.canonicalizeLanguage:(Ljava/lang/String;)Ljava/lang/String;
+      51: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      54: pop
+      55: aload_2
+      56: invokevirtual #395                // Method sun/util/locale/LanguageTag.getScript:()Ljava/lang/String;
+      59: astore        4
+      61: aload         4
+      63: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      66: ifne          87
+      69: aload_3
+      70: ldc_w         #396                // String -
+      73: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      76: pop
+      77: aload_3
+      78: aload         4
+      80: invokestatic  #398                // Method sun/util/locale/LanguageTag.canonicalizeScript:(Ljava/lang/String;)Ljava/lang/String;
+      83: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      86: pop
+      87: aload_2
+      88: invokevirtual #401                // Method sun/util/locale/LanguageTag.getRegion:()Ljava/lang/String;
+      91: astore        4
+      93: aload         4
+      95: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      98: ifne          119
+     101: aload_3
+     102: ldc_w         #396                // String -
+     105: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     108: pop
+     109: aload_3
+     110: aload         4
+     112: invokestatic  #402                // Method sun/util/locale/LanguageTag.canonicalizeRegion:(Ljava/lang/String;)Ljava/lang/String;
+     115: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     118: pop
+     119: aload_2
+     120: invokevirtual #405                // Method sun/util/locale/LanguageTag.getVariants:()Ljava/util/List;
+     123: astore        5
+     125: aload         5
+     127: invokeinterface #409,  1          // InterfaceMethod java/util/List.iterator:()Ljava/util/Iterator;
+     132: astore        6
+     134: aload         6
+     136: invokeinterface #415,  1          // InterfaceMethod java/util/Iterator.hasNext:()Z
+     141: ifeq          174
+     144: aload         6
+     146: invokeinterface #420,  1          // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     151: checkcast     #143                // class java/lang/String
+     154: astore        7
+     156: aload_3
+     157: ldc_w         #396                // String -
+     160: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     163: pop
+     164: aload_3
+     165: aload         7
+     167: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     170: pop
+     171: goto          134
+     174: aload_2
+     175: invokevirtual #424                // Method sun/util/locale/LanguageTag.getExtensions:()Ljava/util/List;
+     178: astore        5
+     180: aload         5
+     182: invokeinterface #409,  1          // InterfaceMethod java/util/List.iterator:()Ljava/util/Iterator;
+     187: astore        6
+     189: aload         6
+     191: invokeinterface #415,  1          // InterfaceMethod java/util/Iterator.hasNext:()Z
+     196: ifeq          232
+     199: aload         6
+     201: invokeinterface #420,  1          // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     206: checkcast     #143                // class java/lang/String
+     209: astore        7
+     211: aload_3
+     212: ldc_w         #396                // String -
+     215: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     218: pop
+     219: aload_3
+     220: aload         7
+     222: invokestatic  #427                // Method sun/util/locale/LanguageTag.canonicalizeExtension:(Ljava/lang/String;)Ljava/lang/String;
+     225: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     228: pop
+     229: goto          189
+     232: aload_2
+     233: invokevirtual #430                // Method sun/util/locale/LanguageTag.getPrivateuse:()Ljava/lang/String;
+     236: astore        4
+     238: aload         4
+     240: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+     243: ifne          282
+     246: aload_3
+     247: invokevirtual #433                // Method java/lang/StringBuilder.length:()I
+     250: ifle          261
+     253: aload_3
+     254: ldc_w         #396                // String -
+     257: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     260: pop
+     261: aload_3
+     262: ldc_w         #434                // String x
+     265: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     268: ldc_w         #396                // String -
+     271: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     274: pop
+     275: aload_3
+     276: aload         4
+     278: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     281: pop
+     282: aload_3
+     283: invokevirtual #337                // Method java/lang/StringBuilder.toString:()Ljava/lang/String;
+     286: astore        6
+     288: aload_0
+     289: dup
+     290: astore        7
+     292: monitorenter
+     293: aload_0
+     294: getfield      #382                // Field languageTag:Ljava/lang/String;
+     297: ifnonnull     306
+     300: aload_0
+     301: aload         6
+     303: putfield      #382                // Field languageTag:Ljava/lang/String;
+     306: aload         7
+     308: monitorexit
+     309: goto          320
+     312: astore        8
+     314: aload         7
+     316: monitorexit
+     317: aload         8
+     319: athrow
+     320: aload         6
+     322: areturn
+    Exception table:
+       from    to  target type
+         293   309   312   any
+         312   317   312   any
+
+  public static java.util.Locale forLanguageTag(java.lang.String);
+    Code:
+       0: aload_0
+       1: aconst_null
+       2: invokestatic  #436                // Method sun/util/locale/LanguageTag.parse:(Ljava/lang/String;Lsun/util/locale/ParseStatus;)Lsun/util/locale/LanguageTag;
+       5: astore_1
+       6: new           #217                // class sun/util/locale/InternalLocaleBuilder
+       9: dup
+      10: invokespecial #219                // Method sun/util/locale/InternalLocaleBuilder."<init>":()V
+      13: astore_2
+      14: aload_2
+      15: aload_1
+      16: invokevirtual #440                // Method sun/util/locale/InternalLocaleBuilder.setLanguageTag:(Lsun/util/locale/LanguageTag;)Lsun/util/locale/InternalLocaleBuilder;
+      19: pop
+      20: aload_2
+      21: invokevirtual #444                // Method sun/util/locale/InternalLocaleBuilder.getBaseLocale:()Lsun/util/locale/BaseLocale;
+      24: astore_3
+      25: aload_2
+      26: invokevirtual #224                // Method sun/util/locale/InternalLocaleBuilder.getLocaleExtensions:()Lsun/util/locale/LocaleExtensions;
+      29: astore        4
+      31: aload         4
+      33: ifnonnull     67
+      36: aload_3
+      37: invokevirtual #314                // Method sun/util/locale/BaseLocale.getVariant:()Ljava/lang/String;
+      40: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      43: ifne          67
+      46: aload_3
+      47: invokevirtual #309                // Method sun/util/locale/BaseLocale.getLanguage:()Ljava/lang/String;
+      50: aload_3
+      51: invokevirtual #310                // Method sun/util/locale/BaseLocale.getScript:()Ljava/lang/String;
+      54: aload_3
+      55: invokevirtual #311                // Method sun/util/locale/BaseLocale.getRegion:()Ljava/lang/String;
+      58: aload_3
+      59: invokevirtual #314                // Method sun/util/locale/BaseLocale.getVariant:()Ljava/lang/String;
+      62: invokestatic  #49                 // Method getCompatibilityExtensions:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lsun/util/locale/LocaleExtensions;
+      65: astore        4
+      67: aload_3
+      68: aload         4
+      70: invokestatic  #59                 // Method getInstance:(Lsun/util/locale/BaseLocale;Lsun/util/locale/LocaleExtensions;)Ljava/util/Locale;
+      73: areturn
+
+  public java.lang.String getISO3Language() throws java.util.MissingResourceException;
+    Code:
+       0: aload_0
+       1: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       4: invokevirtual #309                // Method sun/util/locale/BaseLocale.getLanguage:()Ljava/lang/String;
+       7: astore_1
+       8: aload_1
+       9: invokevirtual #306                // Method java/lang/String.length:()I
+      12: iconst_3
+      13: if_icmpne     18
+      16: aload_1
+      17: areturn
+      18: aload_1
+      19: ldc_w         #304                // String aaaarababkaeaveafafrakakaamamhanargararaasasmavavaayaymazazebabakbebelbgbulbhbihbibisbmbambnbenbobodbrbrebsboscacatcechechchacocoscrcrecscescuchucvchvcycymdadandedeudvdivdzdzoeeeweelellenengeoepoesspaetesteueusfafasfffulfifinfjfijfofaofrfrafyfrygaglegdglaglglggngrngugujgvglvhahauhehebhihinhohmohrhrvhthathuhunhyhyehzheriainaidindieileigiboiiiiiikipkinindioidoisislititaiuikuiwhebjajpnjiyidjvjavkakatkgkonkikikkjkuakkkazklkalkmkhmknkankokorkrkaukskaskukurkvkomkwcorkykirlalatlbltzlgluglilimlnlinlolaoltlitlulublvlavmgmlgmhmahmimrimkmkdmlmalmnmonmomolmrmarmsmsamtmltmymyananaunbnobndndenenepngndonlnldnnnnononornrnblnvnavnynyaocociojojiomormororiososspapanpipliplpolpspusptporququermrohrnrunroronrurusrwkinsasanscsrdsdsndsesmesgsagsisinskslkslslvsmsmosnsnasosomsqsqisrsrpsssswstsotsusunsvsweswswatatamteteltgtgkththatitirtktuktltgltntsntotontrturtstsotttattwtwitytahuguigukukrururduzuzbvevenvivievovolwawlnwowolxhxhoyiyidyoyorzazhazhzhozuzul
+      22: invokestatic  #448                // Method getISO3Code:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+      25: astore_2
+      26: aload_2
+      27: ifnonnull     84
+      30: new           #451                // class java/util/MissingResourceException
+      33: dup
+      34: new           #325                // class java/lang/StringBuilder
+      37: dup
+      38: invokespecial #327                // Method java/lang/StringBuilder."<init>":()V
+      41: ldc_w         #453                // String Couldn\'t find 3-letter language code for
+      44: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      47: aload_1
+      48: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      51: invokevirtual #337                // Method java/lang/StringBuilder.toString:()Ljava/lang/String;
+      54: new           #325                // class java/lang/StringBuilder
+      57: dup
+      58: invokespecial #327                // Method java/lang/StringBuilder."<init>":()V
+      61: ldc_w         #455                // String FormatData_
+      64: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      67: aload_0
+      68: invokevirtual #457                // Method toString:()Ljava/lang/String;
+      71: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      74: invokevirtual #337                // Method java/lang/StringBuilder.toString:()Ljava/lang/String;
+      77: ldc_w         #458                // String ShortLanguage
+      80: invokespecial #460                // Method java/util/MissingResourceException."<init>":(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+      83: athrow
+      84: aload_2
+      85: areturn
+
+  public java.lang.String getISO3Country() throws java.util.MissingResourceException;
+    Code:
+       0: aload_0
+       1: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       4: invokevirtual #311                // Method sun/util/locale/BaseLocale.getRegion:()Ljava/lang/String;
+       7: ldc_w         #285                // String ADANDAEAREAFAFGAGATGAIAIAALALBAMARMAOAGOAQATAARARGASASMATAUTAUAUSAWABWAXALAAZAZEBABIHBBBRBBDBGDBEBELBFBFABGBGRBHBHRBIBDIBJBENBLBLMBMBMUBNBRNBOBOLBQBESBRBRABSBHSBTBTNBVBVTBWBWABYBLRBZBLZCACANCCCCKCDCODCFCAFCGCOGCHCHECICIVCKCOKCLCHLCMCMRCNCHNCOCOLCRCRICUCUBCVCPVCWCUWCXCXRCYCYPCZCZEDEDEUDJDJIDKDNKDMDMADODOMDZDZAECECUEEESTEGEGYEHESHERERIESESPETETHFIFINFJFJIFKFLKFMFSMFOFROFRFRAGAGABGBGBRGDGRDGEGEOGFGUFGGGGYGHGHAGIGIBGLGRLGMGMBGNGINGPGLPGQGNQGRGRCGSSGSGTGTMGUGUMGWGNBGYGUYHKHKGHMHMDHNHNDHRHRVHTHTIHUHUNIDIDNIEIRLILISRIMIMNININDIOIOTIQIRQIRIRNISISLITITAJEJEYJMJAMJOJORJPJPNKEKENKGKGZKHKHMKIKIRKMCOMKNKNAKPPRKKRKORKWKWTKYCYMKZKAZLALAOLBLBNLCLCALILIELKLKALRLBRLSLSOLTLTULULUXLVLVALYLBYMAMARMCMCOMDMDAMEMNEMFMAFMGMDGMHMHLMKMKDMLMLIMMMMRMNMNGMOMACMPMNPMQMTQMRMRTMSMSRMTMLTMUMUSMVMDVMWMWIMXMEXMYMYSMZMOZNANAMNCNCLNENERNFNFKNGNGANINICNLNLDNONORNPNPLNRNRUNUNIUNZNZLOMOMNPAPANPEPERPFPYFPGPNGPHPHLPKPAKPLPOLPMSPMPNPCNPRPRIPSPSEPTPRTPWPLWPYPRYQAQATREREUROROURSSRBRURUSRWRWASASAUSBSLBSCSYCSDSDNSESWESGSGPSHSHNSISVNSJSJMSKSVKSLSLESMSMRSNSENSOSOMSRSURSSSSDSTSTPSVSLVSXSXMSYSYRSZSWZTCTCATDTCDTFATFTGTGOTHTHATJTJKTKTKLTLTLSTMTKMTNTUNTOTONTRTURTTTTOTVTUVTWTWNTZTZAUAUKRUGUGAUMUMIUSUSAUYURYUZUZBVAVATVCVCTVEVENVGVGBVIVIRVNVNMVUVUTWFWLFWSWSMYEYEMYTMYTZAZAFZMZMBZWZWE
+      10: invokestatic  #448                // Method getISO3Code:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+      13: astore_1
+      14: aload_1
+      15: ifnonnull     78
+      18: new           #451                // class java/util/MissingResourceException
+      21: dup
+      22: new           #325                // class java/lang/StringBuilder
+      25: dup
+      26: invokespecial #327                // Method java/lang/StringBuilder."<init>":()V
+      29: ldc_w         #461                // String Couldn\'t find 3-letter country code for
+      32: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      35: aload_0
+      36: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      39: invokevirtual #311                // Method sun/util/locale/BaseLocale.getRegion:()Ljava/lang/String;
+      42: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      45: invokevirtual #337                // Method java/lang/StringBuilder.toString:()Ljava/lang/String;
+      48: new           #325                // class java/lang/StringBuilder
+      51: dup
+      52: invokespecial #327                // Method java/lang/StringBuilder."<init>":()V
+      55: ldc_w         #455                // String FormatData_
+      58: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      61: aload_0
+      62: invokevirtual #457                // Method toString:()Ljava/lang/String;
+      65: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      68: invokevirtual #337                // Method java/lang/StringBuilder.toString:()Ljava/lang/String;
+      71: ldc_w         #463                // String ShortCountry
+      74: invokespecial #460                // Method java/util/MissingResourceException."<init>":(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+      77: athrow
+      78: aload_1
+      79: areturn
+
+  private static java.lang.String getISO3Code(java.lang.String, java.lang.String);
+    Code:
+       0: aload_0
+       1: invokevirtual #306                // Method java/lang/String.length:()I
+       4: istore_2
+       5: iload_2
+       6: ifne          12
+       9: ldc           #43                 // String
+      11: areturn
+      12: aload_1
+      13: invokevirtual #306                // Method java/lang/String.length:()I
+      16: istore_3
+      17: iload_3
+      18: istore        4
+      20: iload_2
+      21: iconst_2
+      22: if_icmpne     81
+      25: aload_0
+      26: iconst_0
+      27: invokevirtual #465                // Method java/lang/String.charAt:(I)C
+      30: istore        5
+      32: aload_0
+      33: iconst_1
+      34: invokevirtual #465                // Method java/lang/String.charAt:(I)C
+      37: istore        6
+      39: iconst_0
+      40: istore        4
+      42: iload         4
+      44: iload_3
+      45: if_icmpge     81
+      48: aload_1
+      49: iload         4
+      51: invokevirtual #465                // Method java/lang/String.charAt:(I)C
+      54: iload         5
+      56: if_icmpne     75
+      59: aload_1
+      60: iload         4
+      62: iconst_1
+      63: iadd
+      64: invokevirtual #465                // Method java/lang/String.charAt:(I)C
+      67: iload         6
+      69: if_icmpne     75
+      72: goto          81
+      75: iinc          4, 5
+      78: goto          42
+      81: iload         4
+      83: iload_3
+      84: if_icmpge     102
+      87: aload_1
+      88: iload         4
+      90: iconst_2
+      91: iadd
+      92: iload         4
+      94: iconst_5
+      95: iadd
+      96: invokevirtual #148                // Method java/lang/String.substring:(II)Ljava/lang/String;
+      99: goto          103
+     102: aconst_null
+     103: areturn
+
+  public final java.lang.String getDisplayLanguage();
+    Code:
+       0: aload_0
+       1: getstatic     #85                 // Field java/util/Locale$Category.DISPLAY:Ljava/util/Locale$Category;
+       4: invokestatic  #469                // Method getDefault:(Ljava/util/Locale$Category;)Ljava/util/Locale;
+       7: invokevirtual #472                // Method getDisplayLanguage:(Ljava/util/Locale;)Ljava/lang/String;
+      10: areturn
+
+  public java.lang.String getDisplayLanguage(java.util.Locale);
+    Code:
+       0: aload_0
+       1: aload_0
+       2: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       5: invokevirtual #309                // Method sun/util/locale/BaseLocale.getLanguage:()Ljava/lang/String;
+       8: aconst_null
+       9: aload_1
+      10: iconst_0
+      11: invokevirtual #476                // Method getDisplayString:(Ljava/lang/String;Ljava/lang/String;Ljava/util/Locale;I)Ljava/lang/String;
+      14: areturn
+
+  public java.lang.String getDisplayScript();
+    Code:
+       0: aload_0
+       1: getstatic     #85                 // Field java/util/Locale$Category.DISPLAY:Ljava/util/Locale$Category;
+       4: invokestatic  #469                // Method getDefault:(Ljava/util/Locale$Category;)Ljava/util/Locale;
+       7: invokevirtual #480                // Method getDisplayScript:(Ljava/util/Locale;)Ljava/lang/String;
+      10: areturn
+
+  public java.lang.String getDisplayScript(java.util.Locale);
+    Code:
+       0: aload_0
+       1: aload_0
+       2: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       5: invokevirtual #310                // Method sun/util/locale/BaseLocale.getScript:()Ljava/lang/String;
+       8: aconst_null
+       9: aload_1
+      10: iconst_3
+      11: invokevirtual #476                // Method getDisplayString:(Ljava/lang/String;Ljava/lang/String;Ljava/util/Locale;I)Ljava/lang/String;
+      14: areturn
+
+  public final java.lang.String getDisplayCountry();
+    Code:
+       0: aload_0
+       1: getstatic     #85                 // Field java/util/Locale$Category.DISPLAY:Ljava/util/Locale$Category;
+       4: invokestatic  #469                // Method getDefault:(Ljava/util/Locale$Category;)Ljava/util/Locale;
+       7: invokevirtual #483                // Method getDisplayCountry:(Ljava/util/Locale;)Ljava/lang/String;
+      10: areturn
+
+  public java.lang.String getDisplayCountry(java.util.Locale);
+    Code:
+       0: aload_0
+       1: aload_0
+       2: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       5: invokevirtual #311                // Method sun/util/locale/BaseLocale.getRegion:()Ljava/lang/String;
+       8: aconst_null
+       9: aload_1
+      10: iconst_1
+      11: invokevirtual #476                // Method getDisplayString:(Ljava/lang/String;Ljava/lang/String;Ljava/util/Locale;I)Ljava/lang/String;
+      14: areturn
+
+  private java.lang.String getDisplayString(java.lang.String, java.lang.String, java.util.Locale, int);
+    Code:
+       0: aload_3
+       1: invokestatic  #80                 // Method java/util/Objects.requireNonNull:(Ljava/lang/Object;)Ljava/lang/Object;
+       4: pop
+       5: aload_1
+       6: invokestatic  #80                 // Method java/util/Objects.requireNonNull:(Ljava/lang/Object;)Ljava/lang/Object;
+       9: pop
+      10: aload_1
+      11: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      14: ifeq          20
+      17: ldc           #43                 // String
+      19: areturn
+      20: ldc_w         #486                // class java/util/spi/LocaleNameProvider
+      23: invokestatic  #488                // Method sun/util/locale/provider/LocaleServiceProviderPool.getPool:(Ljava/lang/Class;)Lsun/util/locale/provider/LocaleServiceProviderPool;
+      26: astore        5
+      28: iload         4
+      30: iconst_2
+      31: if_icmpne     57
+      34: new           #325                // class java/lang/StringBuilder
+      37: dup
+      38: invokespecial #327                // Method java/lang/StringBuilder."<init>":()V
+      41: ldc_w         #492                // String %%
+      44: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      47: aload_1
+      48: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      51: invokevirtual #337                // Method java/lang/StringBuilder.toString:()Ljava/lang/String;
+      54: goto          58
+      57: aload_1
+      58: astore        6
+      60: aload         5
+      62: getstatic     #494                // Field java/util/Locale$LocaleNameGetter.INSTANCE:Ljava/util/Locale$LocaleNameGetter;
+      65: aload_3
+      66: aload         6
+      68: iconst_3
+      69: anewarray     #24                 // class java/lang/Object
+      72: dup
+      73: iconst_0
+      74: iload         4
+      76: invokestatic  #500                // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      79: aastore
+      80: dup
+      81: iconst_1
+      82: aload_1
+      83: aastore
+      84: dup
+      85: iconst_2
+      86: aload_2
+      87: aastore
+      88: invokevirtual #505                // Method sun/util/locale/provider/LocaleServiceProviderPool.getLocalizedObject:(Lsun/util/locale/provider/LocaleServiceProviderPool$LocalizedObjectGetter;Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/Object;
+      91: checkcast     #143                // class java/lang/String
+      94: astore        7
+      96: aload         7
+      98: ifnull        106
+     101: aload         7
+     103: goto          107
+     106: aload_1
+     107: areturn
+
+  public final java.lang.String getDisplayVariant();
+    Code:
+       0: aload_0
+       1: getstatic     #85                 // Field java/util/Locale$Category.DISPLAY:Ljava/util/Locale$Category;
+       4: invokestatic  #469                // Method getDefault:(Ljava/util/Locale$Category;)Ljava/util/Locale;
+       7: invokevirtual #509                // Method getDisplayVariant:(Ljava/util/Locale;)Ljava/lang/String;
+      10: areturn
+
+  public java.lang.String getDisplayVariant(java.util.Locale);
+    Code:
+       0: aload_0
+       1: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       4: invokevirtual #314                // Method sun/util/locale/BaseLocale.getVariant:()Ljava/lang/String;
+       7: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      10: ifeq          16
+      13: ldc           #43                 // String
+      15: areturn
+      16: invokestatic  #512                // Method sun/util/locale/provider/LocaleProviderAdapter.getResourceBundleBased:()Lsun/util/locale/provider/LocaleProviderAdapter;
+      19: aload_1
+      20: invokevirtual #518                // Method sun/util/locale/provider/LocaleProviderAdapter.getLocaleResources:(Ljava/util/Locale;)Lsun/util/locale/provider/LocaleResources;
+      23: astore_2
+      24: aload_0
+      25: aload_1
+      26: invokevirtual #522                // Method getDisplayVariantArray:(Ljava/util/Locale;)[Ljava/lang/String;
+      29: astore_3
+      30: aload_3
+      31: aload_2
+      32: ldc_w         #526                // String ListCompositionPattern
+      35: invokevirtual #528                // Method sun/util/locale/provider/LocaleResources.getLocaleName:(Ljava/lang/String;)Ljava/lang/String;
+      38: invokestatic  #533                // Method formatList:([Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+      41: areturn
+
+  public final java.lang.String getDisplayName();
+    Code:
+       0: aload_0
+       1: getstatic     #85                 // Field java/util/Locale$Category.DISPLAY:Ljava/util/Locale$Category;
+       4: invokestatic  #469                // Method getDefault:(Ljava/util/Locale$Category;)Ljava/util/Locale;
+       7: invokevirtual #537                // Method getDisplayName:(Ljava/util/Locale;)Ljava/lang/String;
+      10: areturn
+
+  public java.lang.String getDisplayName(java.util.Locale);
+    Code:
+       0: invokestatic  #512                // Method sun/util/locale/provider/LocaleProviderAdapter.getResourceBundleBased:()Lsun/util/locale/provider/LocaleProviderAdapter;
+       3: aload_1
+       4: invokevirtual #518                // Method sun/util/locale/provider/LocaleProviderAdapter.getLocaleResources:(Ljava/util/Locale;)Lsun/util/locale/provider/LocaleResources;
+       7: astore_2
+       8: aload_0
+       9: aload_1
+      10: invokevirtual #472                // Method getDisplayLanguage:(Ljava/util/Locale;)Ljava/lang/String;
+      13: astore_3
+      14: aload_0
+      15: aload_1
+      16: invokevirtual #480                // Method getDisplayScript:(Ljava/util/Locale;)Ljava/lang/String;
+      19: astore        4
+      21: aload_0
+      22: aload_1
+      23: invokevirtual #483                // Method getDisplayCountry:(Ljava/util/Locale;)Ljava/lang/String;
+      26: astore        5
+      28: aload_0
+      29: aload_1
+      30: invokevirtual #522                // Method getDisplayVariantArray:(Ljava/util/Locale;)[Ljava/lang/String;
+      33: astore        6
+      35: aload_2
+      36: ldc_w         #540                // String DisplayNamePattern
+      39: invokevirtual #528                // Method sun/util/locale/provider/LocaleResources.getLocaleName:(Ljava/lang/String;)Ljava/lang/String;
+      42: astore        7
+      44: aload_2
+      45: ldc_w         #526                // String ListCompositionPattern
+      48: invokevirtual #528                // Method sun/util/locale/provider/LocaleResources.getLocaleName:(Ljava/lang/String;)Ljava/lang/String;
+      51: astore        8
+      53: aload_3
+      54: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      57: ifeq          93
+      60: aload         4
+      62: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      65: ifeq          93
+      68: aload         5
+      70: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      73: ifeq          93
+      76: aload         6
+      78: arraylength
+      79: ifne          85
+      82: ldc           #43                 // String
+      84: areturn
+      85: aload         6
+      87: aload         8
+      89: invokestatic  #533                // Method formatList:([Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+      92: areturn
+      93: new           #542                // class java/util/ArrayList
+      96: dup
+      97: iconst_4
+      98: invokespecial #544                // Method java/util/ArrayList."<init>":(I)V
+     101: astore        11
+     103: aload_3
+     104: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+     107: ifne          117
+     110: aload         11
+     112: aload_3
+     113: invokevirtual #547                // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     116: pop
+     117: aload         4
+     119: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+     122: ifne          133
+     125: aload         11
+     127: aload         4
+     129: invokevirtual #547                // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     132: pop
+     133: aload         5
+     135: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+     138: ifne          149
+     141: aload         11
+     143: aload         5
+     145: invokevirtual #547                // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     148: pop
+     149: aload         6
+     151: arraylength
+     152: ifeq          166
+     155: aload         11
+     157: aload         6
+     159: invokestatic  #551                // Method java/util/Arrays.asList:([Ljava/lang/Object;)Ljava/util/List;
+     162: invokevirtual #557                // Method java/util/ArrayList.addAll:(Ljava/util/Collection;)Z
+     165: pop
+     166: aload_0
+     167: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+     170: ifnull        256
+     173: aload_0
+     174: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+     177: invokevirtual #360                // Method sun/util/locale/LocaleExtensions.getUnicodeLocaleAttributes:()Ljava/util/Set;
+     180: invokeinterface #561,  1          // InterfaceMethod java/util/Set.stream:()Ljava/util/stream/Stream;
+     185: aload_0
+     186: aload_1
+     187: invokedynamic #567,  0            // InvokeDynamic #0:apply:(Ljava/util/Locale;Ljava/util/Locale;)Ljava/util/function/Function;
+     192: invokeinterface #571,  2          // InterfaceMethod java/util/stream/Stream.map:(Ljava/util/function/Function;)Ljava/util/stream/Stream;
+     197: aload         11
+     199: dup
+     200: invokestatic  #80                 // Method java/util/Objects.requireNonNull:(Ljava/lang/Object;)Ljava/lang/Object;
+     203: pop
+     204: invokedynamic #577,  0            // InvokeDynamic #1:accept:(Ljava/util/ArrayList;)Ljava/util/function/Consumer;
+     209: invokeinterface #581,  2          // InterfaceMethod java/util/stream/Stream.forEach:(Ljava/util/function/Consumer;)V
+     214: aload_0
+     215: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+     218: invokevirtual #371                // Method sun/util/locale/LocaleExtensions.getUnicodeLocaleKeys:()Ljava/util/Set;
+     221: invokeinterface #561,  1          // InterfaceMethod java/util/Set.stream:()Ljava/util/stream/Stream;
+     226: aload_0
+     227: aload_2
+     228: aload_1
+     229: invokedynamic #585,  0            // InvokeDynamic #2:apply:(Ljava/util/Locale;Lsun/util/locale/provider/LocaleResources;Ljava/util/Locale;)Ljava/util/function/Function;
+     234: invokeinterface #571,  2          // InterfaceMethod java/util/stream/Stream.map:(Ljava/util/function/Function;)Ljava/util/stream/Stream;
+     239: aload         11
+     241: dup
+     242: invokestatic  #80                 // Method java/util/Objects.requireNonNull:(Ljava/lang/Object;)Ljava/lang/Object;
+     245: pop
+     246: invokedynamic #577,  0            // InvokeDynamic #1:accept:(Ljava/util/ArrayList;)Ljava/util/function/Consumer;
+     251: invokeinterface #581,  2          // InterfaceMethod java/util/stream/Stream.forEach:(Ljava/util/function/Consumer;)V
+     256: aload         11
+     258: iconst_0
+     259: invokevirtual #588                // Method java/util/ArrayList.get:(I)Ljava/lang/Object;
+     262: checkcast     #143                // class java/lang/String
+     265: astore        9
+     267: aload         11
+     269: invokevirtual #591                // Method java/util/ArrayList.size:()I
+     272: istore        12
+     274: iload         12
+     276: iconst_1
+     277: if_icmple     306
+     280: aload         11
+     282: iconst_1
+     283: iload         12
+     285: invokevirtual #594                // Method java/util/ArrayList.subList:(II)Ljava/util/List;
+     288: iload         12
+     290: iconst_1
+     291: isub
+     292: anewarray     #143                // class java/lang/String
+     295: invokeinterface #598,  2          // InterfaceMethod java/util/List.toArray:([Ljava/lang/Object;)[Ljava/lang/Object;
+     300: checkcast     #602                // class "[Ljava/lang/String;"
+     303: goto          310
+     306: iconst_0
+     307: anewarray     #143                // class java/lang/String
+     310: astore        10
+     312: iconst_3
+     313: anewarray     #24                 // class java/lang/Object
+     316: dup
+     317: iconst_0
+     318: aload         10
+     320: arraylength
+     321: ifeq          328
+     324: iconst_2
+     325: goto          329
+     328: iconst_1
+     329: invokestatic  #500                // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     332: aastore
+     333: dup
+     334: iconst_1
+     335: aload         9
+     337: aastore
+     338: dup
+     339: iconst_2
+     340: aload         10
+     342: arraylength
+     343: ifeq          356
+     346: aload         10
+     348: aload         8
+     350: invokestatic  #533                // Method formatList:([Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+     353: goto          357
+     356: aconst_null
+     357: aastore
+     358: astore        13
+     360: aload         7
+     362: ifnull        380
+     365: new           #603                // class java/text/MessageFormat
+     368: dup
+     369: aload         7
+     371: invokespecial #605                // Method java/text/MessageFormat."<init>":(Ljava/lang/String;)V
+     374: aload         13
+     376: invokevirtual #606                // Method java/text/MessageFormat.format:(Ljava/lang/Object;)Ljava/lang/String;
+     379: areturn
+     380: new           #325                // class java/lang/StringBuilder
+     383: dup
+     384: invokespecial #327                // Method java/lang/StringBuilder."<init>":()V
+     387: astore        14
+     389: aload         14
+     391: aload         13
+     393: iconst_1
+     394: aaload
+     395: checkcast     #143                // class java/lang/String
+     398: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     401: pop
+     402: aload         13
+     404: arraylength
+     405: iconst_2
+     406: if_icmple     439
+     409: aload         14
+     411: ldc_w         #610                // String  (
+     414: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     417: pop
+     418: aload         14
+     420: aload         13
+     422: iconst_2
+     423: aaload
+     424: checkcast     #143                // class java/lang/String
+     427: invokevirtual #330                // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     430: pop
+     431: aload         14
+     433: bipush        41
+     435: invokevirtual #334                // Method java/lang/StringBuilder.append:(C)Ljava/lang/StringBuilder;
+     438: pop
+     439: aload         14
+     441: invokevirtual #337                // Method java/lang/StringBuilder.toString:()Ljava/lang/String;
+     444: areturn
+
+  public java.lang.Object clone();
+    Code:
+       0: aload_0
+       1: invokespecial #612                // Method java/lang/Object.clone:()Ljava/lang/Object;
+       4: checkcast     #7                  // class java/util/Locale
+       7: astore_1
+       8: aload_1
+       9: areturn
+      10: astore_1
+      11: new           #617                // class java/lang/InternalError
+      14: dup
+      15: aload_1
+      16: invokespecial #619                // Method java/lang/InternalError."<init>":(Ljava/lang/Throwable;)V
+      19: athrow
+    Exception table:
+       from    to  target type
+           0     9    10   Class java/lang/CloneNotSupportedException
+
+  public int hashCode();
+    Code:
+       0: aload_0
+       1: getfield      #622                // Field hashCodeValue:I
+       4: istore_1
+       5: iload_1
+       6: ifne          39
+       9: aload_0
+      10: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      13: invokevirtual #626                // Method sun/util/locale/BaseLocale.hashCode:()I
+      16: istore_1
+      17: aload_0
+      18: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      21: ifnull        34
+      24: iload_1
+      25: aload_0
+      26: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      29: invokevirtual #629                // Method sun/util/locale/LocaleExtensions.hashCode:()I
+      32: ixor
+      33: istore_1
+      34: aload_0
+      35: iload_1
+      36: putfield      #622                // Field hashCodeValue:I
+      39: iload_1
+      40: ireturn
+
+  public boolean equals(java.lang.Object);
+    Code:
+       0: aload_0
+       1: aload_1
+       2: if_acmpne     7
+       5: iconst_1
+       6: ireturn
+       7: aload_1
+       8: instanceof    #7                  // class java/util/Locale
+      11: ifne          16
+      14: iconst_0
+      15: ireturn
+      16: aload_1
+      17: checkcast     #7                  // class java/util/Locale
+      20: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      23: astore_2
+      24: aload_0
+      25: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      28: aload_2
+      29: invokevirtual #630                // Method sun/util/locale/BaseLocale.equals:(Ljava/lang/Object;)Z
+      32: ifne          37
+      35: iconst_0
+      36: ireturn
+      37: aload_0
+      38: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      41: ifnonnull     60
+      44: aload_1
+      45: checkcast     #7                  // class java/util/Locale
+      48: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      51: ifnonnull     58
+      54: iconst_1
+      55: goto          59
+      58: iconst_0
+      59: ireturn
+      60: aload_0
+      61: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      64: aload_1
+      65: checkcast     #7                  // class java/util/Locale
+      68: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      71: invokevirtual #633                // Method sun/util/locale/LocaleExtensions.equals:(Ljava/lang/Object;)Z
+      74: ireturn
+
+  private java.lang.String[] getDisplayVariantArray(java.util.Locale);
+    Code:
+       0: new           #634                // class java/util/StringTokenizer
+       3: dup
+       4: aload_0
+       5: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       8: invokevirtual #314                // Method sun/util/locale/BaseLocale.getVariant:()Ljava/lang/String;
+      11: ldc_w         #636                // String _
+      14: invokespecial #638                // Method java/util/StringTokenizer."<init>":(Ljava/lang/String;Ljava/lang/String;)V
+      17: astore_2
+      18: aload_2
+      19: invokevirtual #639                // Method java/util/StringTokenizer.countTokens:()I
+      22: anewarray     #143                // class java/lang/String
+      25: astore_3
+      26: iconst_0
+      27: istore        4
+      29: iload         4
+      31: aload_3
+      32: arraylength
+      33: if_icmpge     57
+      36: aload_3
+      37: iload         4
+      39: aload_0
+      40: aload_2
+      41: invokevirtual #642                // Method java/util/StringTokenizer.nextToken:()Ljava/lang/String;
+      44: aconst_null
+      45: aload_1
+      46: iconst_2
+      47: invokevirtual #476                // Method getDisplayString:(Ljava/lang/String;Ljava/lang/String;Ljava/util/Locale;I)Ljava/lang/String;
+      50: aastore
+      51: iinc          4, 1
+      54: goto          29
+      57: aload_3
+      58: areturn
+
+  private java.lang.String getDisplayKeyTypeExtensionString(java.lang.String, sun.util.locale.provider.LocaleResources, java.util.Locale);
+    Code:
+       0: aload_0
+       1: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+       4: aload_1
+       5: invokevirtual #368                // Method sun/util/locale/LocaleExtensions.getUnicodeLocaleType:(Ljava/lang/String;)Ljava/lang/String;
+       8: astore        4
+      10: aload_0
+      11: aload         4
+      13: aload_1
+      14: aload_3
+      15: iconst_5
+      16: invokevirtual #476                // Method getDisplayString:(Ljava/lang/String;Ljava/lang/String;Ljava/util/Locale;I)Ljava/lang/String;
+      19: astore        5
+      21: aload         5
+      23: ifnull        36
+      26: aload         5
+      28: aload         4
+      30: invokevirtual #645                // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+      33: ifeq          279
+      36: aload         4
+      38: astore        6
+      40: aload_1
+      41: astore        7
+      43: iconst_m1
+      44: istore        8
+      46: aload         7
+      48: invokevirtual #646                // Method java/lang/String.hashCode:()I
+      51: lookupswitch  { // 3
+                  3186: 84
+                  3637: 101
+                  3718: 118
+               default: 132
+          }
+      84: aload         7
+      86: ldc_w         #647                // String cu
+      89: invokevirtual #645                // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+      92: ifeq          132
+      95: iconst_0
+      96: istore        8
+      98: goto          132
+     101: aload         7
+     103: ldc_w         #649                // String rg
+     106: invokevirtual #645                // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     109: ifeq          132
+     112: iconst_1
+     113: istore        8
+     115: goto          132
+     118: aload         7
+     120: ldc_w         #651                // String tz
+     123: invokevirtual #645                // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     126: ifeq          132
+     129: iconst_2
+     130: istore        8
+     132: iload         8
+     134: tableswitch   { // 0 to 2
+                     0: 160
+                     1: 177
+                     2: 215
+               default: 239
+          }
+     160: aload_2
+     161: aload         4
+     163: getstatic     #653                // Field ROOT:Ljava/util/Locale;
+     166: invokevirtual #656                // Method java/lang/String.toLowerCase:(Ljava/util/Locale;)Ljava/lang/String;
+     169: invokevirtual #659                // Method sun/util/locale/provider/LocaleResources.getCurrencyName:(Ljava/lang/String;)Ljava/lang/String;
+     172: astore        6
+     174: goto          239
+     177: aload         4
+     179: ifnull        239
+     182: aload         4
+     184: ldc_w         #662                // String ^[a-zA-Z]{2}[zZ]{4}$
+     187: invokevirtual #664                // Method java/lang/String.matches:(Ljava/lang/String;)Z
+     190: ifeq          239
+     193: aload_2
+     194: aload         4
+     196: iconst_0
+     197: iconst_2
+     198: invokevirtual #148                // Method java/lang/String.substring:(II)Ljava/lang/String;
+     201: getstatic     #653                // Field ROOT:Ljava/util/Locale;
+     204: invokevirtual #667                // Method java/lang/String.toUpperCase:(Ljava/util/Locale;)Ljava/lang/String;
+     207: invokevirtual #528                // Method sun/util/locale/provider/LocaleResources.getLocaleName:(Ljava/lang/String;)Ljava/lang/String;
+     210: astore        6
+     212: goto          239
+     215: aload         4
+     217: invokestatic  #670                // Method sun/util/locale/provider/TimeZoneNameUtility.convertLDMLShortID:(Ljava/lang/String;)Ljava/util/Optional;
+     220: aload_3
+     221: invokedynamic #675,  0            // InvokeDynamic #3:apply:(Ljava/util/Locale;)Ljava/util/function/Function;
+     226: invokevirtual #678                // Method java/util/Optional.map:(Ljava/util/function/Function;)Ljava/util/Optional;
+     229: aload         4
+     231: invokevirtual #167                // Method java/util/Optional.orElse:(Ljava/lang/Object;)Ljava/lang/Object;
+     234: checkcast     #143                // class java/lang/String
+     237: astore        6
+     239: aload_2
+     240: ldc_w         #681                // String ListKeyTypePattern
+     243: invokevirtual #528                // Method sun/util/locale/provider/LocaleResources.getLocaleName:(Ljava/lang/String;)Ljava/lang/String;
+     246: iconst_2
+     247: anewarray     #24                 // class java/lang/Object
+     250: dup
+     251: iconst_0
+     252: aload_0
+     253: aload_1
+     254: aconst_null
+     255: aload_3
+     256: iconst_4
+     257: invokevirtual #476                // Method getDisplayString:(Ljava/lang/String;Ljava/lang/String;Ljava/util/Locale;I)Ljava/lang/String;
+     260: aastore
+     261: dup
+     262: iconst_1
+     263: aload         6
+     265: invokestatic  #227                // Method java/util/Optional.ofNullable:(Ljava/lang/Object;)Ljava/util/Optional;
+     268: aload         4
+     270: invokevirtual #167                // Method java/util/Optional.orElse:(Ljava/lang/Object;)Ljava/lang/Object;
+     273: aastore
+     274: invokestatic  #683                // Method java/text/MessageFormat.format:(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;
+     277: astore        5
+     279: aload         5
+     281: areturn
+
+  private static java.lang.String formatList(java.lang.String[], java.lang.String);
+    Code:
+       0: aload_1
+       1: ifnonnull     23
+       4: aload_0
+       5: invokestatic  #686                // Method java/util/Arrays.stream:([Ljava/lang/Object;)Ljava/util/stream/Stream;
+       8: ldc_w         #689                // String ,
+      11: invokestatic  #691                // Method java/util/stream/Collectors.joining:(Ljava/lang/CharSequence;)Ljava/util/stream/Collector;
+      14: invokeinterface #697,  2          // InterfaceMethod java/util/stream/Stream.collect:(Ljava/util/stream/Collector;)Ljava/lang/Object;
+      19: checkcast     #143                // class java/lang/String
+      22: areturn
+      23: aload_0
+      24: arraylength
+      25: lookupswitch  { // 2
+                     0: 52
+                     1: 57
+               default: 63
+          }
+      52: ldc           #43                 // String
+      54: goto          83
+      57: aload_0
+      58: iconst_0
+      59: aaload
+      60: goto          83
+      63: aload_0
+      64: invokestatic  #686                // Method java/util/Arrays.stream:([Ljava/lang/Object;)Ljava/util/stream/Stream;
+      67: ldc           #43                 // String
+      69: aload_1
+      70: invokedynamic #701,  0            // InvokeDynamic #4:apply:(Ljava/lang/String;)Ljava/util/function/BinaryOperator;
+      75: invokeinterface #704,  3          // InterfaceMethod java/util/stream/Stream.reduce:(Ljava/lang/Object;Ljava/util/function/BinaryOperator;)Ljava/lang/Object;
+      80: checkcast     #143                // class java/lang/String
+      83: areturn
+
+  private static boolean isUnicodeExtensionKey(java.lang.String);
+    Code:
+       0: aload_0
+       1: invokevirtual #306                // Method java/lang/String.length:()I
+       4: iconst_2
+       5: if_icmpne     19
+       8: aload_0
+       9: invokestatic  #708                // Method sun/util/locale/LocaleUtils.isAlphaNumericString:(Ljava/lang/String;)Z
+      12: ifeq          19
+      15: iconst_1
+      16: goto          20
+      19: iconst_0
+      20: ireturn
+
+  private void writeObject(java.io.ObjectOutputStream) throws java.io.IOException;
+    Code:
+       0: aload_1
+       1: invokevirtual #711                // Method java/io/ObjectOutputStream.putFields:()Ljava/io/ObjectOutputStream$PutField;
+       4: astore_2
+       5: aload_2
+       6: ldc_w         #717                // String language
+       9: aload_0
+      10: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      13: invokevirtual #309                // Method sun/util/locale/BaseLocale.getLanguage:()Ljava/lang/String;
+      16: invokevirtual #719                // Method java/io/ObjectOutputStream$PutField.put:(Ljava/lang/String;Ljava/lang/Object;)V
+      19: aload_2
+      20: ldc_w         #724                // String script
+      23: aload_0
+      24: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      27: invokevirtual #310                // Method sun/util/locale/BaseLocale.getScript:()Ljava/lang/String;
+      30: invokevirtual #719                // Method java/io/ObjectOutputStream$PutField.put:(Ljava/lang/String;Ljava/lang/Object;)V
+      33: aload_2
+      34: ldc_w         #726                // String country
+      37: aload_0
+      38: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      41: invokevirtual #311                // Method sun/util/locale/BaseLocale.getRegion:()Ljava/lang/String;
+      44: invokevirtual #719                // Method java/io/ObjectOutputStream$PutField.put:(Ljava/lang/String;Ljava/lang/Object;)V
+      47: aload_2
+      48: ldc_w         #728                // String variant
+      51: aload_0
+      52: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      55: invokevirtual #314                // Method sun/util/locale/BaseLocale.getVariant:()Ljava/lang/String;
+      58: invokevirtual #719                // Method java/io/ObjectOutputStream$PutField.put:(Ljava/lang/String;Ljava/lang/Object;)V
+      61: aload_2
+      62: ldc_w         #730                // String extensions
+      65: aload_0
+      66: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      69: ifnonnull     77
+      72: ldc           #43                 // String
+      74: goto          84
+      77: aload_0
+      78: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      81: invokevirtual #376                // Method sun/util/locale/LocaleExtensions.getID:()Ljava/lang/String;
+      84: invokevirtual #719                // Method java/io/ObjectOutputStream$PutField.put:(Ljava/lang/String;Ljava/lang/Object;)V
+      87: aload_2
+      88: ldc_w         #732                // String hashcode
+      91: iconst_m1
+      92: invokevirtual #734                // Method java/io/ObjectOutputStream$PutField.put:(Ljava/lang/String;I)V
+      95: aload_1
+      96: invokevirtual #737                // Method java/io/ObjectOutputStream.writeFields:()V
+      99: return
+
+  private void readObject(java.io.ObjectInputStream) throws java.io.IOException, java.lang.ClassNotFoundException;
+    Code:
+       0: aload_1
+       1: invokevirtual #740                // Method java/io/ObjectInputStream.readFields:()Ljava/io/ObjectInputStream$GetField;
+       4: astore_2
+       5: aload_2
+       6: ldc_w         #717                // String language
+       9: ldc           #43                 // String
+      11: invokevirtual #746                // Method java/io/ObjectInputStream$GetField.get:(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;
+      14: checkcast     #143                // class java/lang/String
+      17: astore_3
+      18: aload_2
+      19: ldc_w         #724                // String script
+      22: ldc           #43                 // String
+      24: invokevirtual #746                // Method java/io/ObjectInputStream$GetField.get:(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;
+      27: checkcast     #143                // class java/lang/String
+      30: astore        4
+      32: aload_2
+      33: ldc_w         #726                // String country
+      36: ldc           #43                 // String
+      38: invokevirtual #746                // Method java/io/ObjectInputStream$GetField.get:(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;
+      41: checkcast     #143                // class java/lang/String
+      44: astore        5
+      46: aload_2
+      47: ldc_w         #728                // String variant
+      50: ldc           #43                 // String
+      52: invokevirtual #746                // Method java/io/ObjectInputStream$GetField.get:(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;
+      55: checkcast     #143                // class java/lang/String
+      58: astore        6
+      60: aload_2
+      61: ldc_w         #730                // String extensions
+      64: ldc           #43                 // String
+      66: invokevirtual #746                // Method java/io/ObjectInputStream$GetField.get:(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;
+      69: checkcast     #143                // class java/lang/String
+      72: astore        7
+      74: aload_0
+      75: aload_3
+      76: invokestatic  #39                 // Method convertOldISOCodes:(Ljava/lang/String;)Ljava/lang/String;
+      79: aload         4
+      81: aload         5
+      83: aload         6
+      85: invokestatic  #45                 // Method sun/util/locale/BaseLocale.getInstance:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lsun/util/locale/BaseLocale;
+      88: putfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      91: aload         7
+      93: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      96: ifne          143
+      99: new           #217                // class sun/util/locale/InternalLocaleBuilder
+     102: dup
+     103: invokespecial #219                // Method sun/util/locale/InternalLocaleBuilder."<init>":()V
+     106: astore        8
+     108: aload         8
+     110: aload         7
+     112: invokevirtual #220                // Method sun/util/locale/InternalLocaleBuilder.setExtensions:(Ljava/lang/String;)Lsun/util/locale/InternalLocaleBuilder;
+     115: pop
+     116: aload_0
+     117: aload         8
+     119: invokevirtual #224                // Method sun/util/locale/InternalLocaleBuilder.getLocaleExtensions:()Lsun/util/locale/LocaleExtensions;
+     122: putfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+     125: goto          148
+     128: astore        8
+     130: new           #751                // class java/util/IllformedLocaleException
+     133: dup
+     134: aload         8
+     136: invokevirtual #753                // Method sun/util/locale/LocaleSyntaxException.getMessage:()Ljava/lang/String;
+     139: invokespecial #756                // Method java/util/IllformedLocaleException."<init>":(Ljava/lang/String;)V
+     142: athrow
+     143: aload_0
+     144: aconst_null
+     145: putfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+     148: return
+    Exception table:
+       from    to  target type
+          99   125   128   Class sun/util/locale/LocaleSyntaxException
+
+  private java.lang.Object readResolve() throws java.io.ObjectStreamException;
+    Code:
+       0: aload_0
+       1: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+       4: invokevirtual #309                // Method sun/util/locale/BaseLocale.getLanguage:()Ljava/lang/String;
+       7: aload_0
+       8: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      11: invokevirtual #310                // Method sun/util/locale/BaseLocale.getScript:()Ljava/lang/String;
+      14: aload_0
+      15: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      18: invokevirtual #311                // Method sun/util/locale/BaseLocale.getRegion:()Ljava/lang/String;
+      21: aload_0
+      22: getfield      #28                 // Field baseLocale:Lsun/util/locale/BaseLocale;
+      25: invokevirtual #314                // Method sun/util/locale/BaseLocale.getVariant:()Ljava/lang/String;
+      28: aload_0
+      29: getfield      #32                 // Field localeExtensions:Lsun/util/locale/LocaleExtensions;
+      32: invokestatic  #56                 // Method getInstance:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lsun/util/locale/LocaleExtensions;)Ljava/util/Locale;
+      35: areturn
+
+  private static java.lang.String convertOldISOCodes(java.lang.String);
+    Code:
+       0: aload_0
+       1: invokestatic  #757                // Method sun/util/locale/LocaleUtils.toLowerString:(Ljava/lang/String;)Ljava/lang/String;
+       4: invokevirtual #760                // Method java/lang/String.intern:()Ljava/lang/String;
+       7: invokestatic  #763                // Method sun/util/locale/BaseLocale.convertOldISOCodes:(Ljava/lang/String;)Ljava/lang/String;
+      10: areturn
+
+  private static sun.util.locale.LocaleExtensions getCompatibilityExtensions(java.lang.String, java.lang.String, java.lang.String, java.lang.String);
+    Code:
+       0: aconst_null
+       1: astore        4
+       3: aload_0
+       4: ldc_w         #764                // String ja
+       7: invokestatic  #766                // Method sun/util/locale/LocaleUtils.caseIgnoreMatch:(Ljava/lang/String;Ljava/lang/String;)Z
+      10: ifeq          48
+      13: aload_1
+      14: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      17: ifeq          48
+      20: aload_2
+      21: ldc_w         #770                // String jp
+      24: invokestatic  #766                // Method sun/util/locale/LocaleUtils.caseIgnoreMatch:(Ljava/lang/String;Ljava/lang/String;)Z
+      27: ifeq          48
+      30: ldc_w         #772                // String JP
+      33: aload_3
+      34: invokevirtual #645                // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+      37: ifeq          48
+      40: getstatic     #774                // Field sun/util/locale/LocaleExtensions.CALENDAR_JAPANESE:Lsun/util/locale/LocaleExtensions;
+      43: astore        4
+      45: goto          90
+      48: aload_0
+      49: ldc_w         #777                // String th
+      52: invokestatic  #766                // Method sun/util/locale/LocaleUtils.caseIgnoreMatch:(Ljava/lang/String;Ljava/lang/String;)Z
+      55: ifeq          90
+      58: aload_1
+      59: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      62: ifeq          90
+      65: aload_2
+      66: ldc_w         #777                // String th
+      69: invokestatic  #766                // Method sun/util/locale/LocaleUtils.caseIgnoreMatch:(Ljava/lang/String;Ljava/lang/String;)Z
+      72: ifeq          90
+      75: ldc_w         #779                // String TH
+      78: aload_3
+      79: invokevirtual #645                // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+      82: ifeq          90
+      85: getstatic     #781                // Field sun/util/locale/LocaleExtensions.NUMBER_THAI:Lsun/util/locale/LocaleExtensions;
+      88: astore        4
+      90: aload         4
+      92: areturn
+
+  public static java.util.List<java.util.Locale> filter(java.util.List<java.util.Locale$LanguageRange>, java.util.Collection<java.util.Locale>, java.util.Locale$FilteringMode);
+    Code:
+       0: aload_0
+       1: aload_1
+       2: aload_2
+       3: invokestatic  #784                // Method sun/util/locale/LocaleMatcher.filter:(Ljava/util/List;Ljava/util/Collection;Ljava/util/Locale$FilteringMode;)Ljava/util/List;
+       6: areturn
+
+  public static java.util.List<java.util.Locale> filter(java.util.List<java.util.Locale$LanguageRange>, java.util.Collection<java.util.Locale>);
+    Code:
+       0: aload_0
+       1: aload_1
+       2: getstatic     #790                // Field java/util/Locale$FilteringMode.AUTOSELECT_FILTERING:Ljava/util/Locale$FilteringMode;
+       5: invokestatic  #796                // Method filter:(Ljava/util/List;Ljava/util/Collection;Ljava/util/Locale$FilteringMode;)Ljava/util/List;
+       8: areturn
+
+  public static java.util.List<java.lang.String> filterTags(java.util.List<java.util.Locale$LanguageRange>, java.util.Collection<java.lang.String>, java.util.Locale$FilteringMode);
+    Code:
+       0: aload_0
+       1: aload_1
+       2: aload_2
+       3: invokestatic  #797                // Method sun/util/locale/LocaleMatcher.filterTags:(Ljava/util/List;Ljava/util/Collection;Ljava/util/Locale$FilteringMode;)Ljava/util/List;
+       6: areturn
+
+  public static java.util.List<java.lang.String> filterTags(java.util.List<java.util.Locale$LanguageRange>, java.util.Collection<java.lang.String>);
+    Code:
+       0: aload_0
+       1: aload_1
+       2: getstatic     #790                // Field java/util/Locale$FilteringMode.AUTOSELECT_FILTERING:Ljava/util/Locale$FilteringMode;
+       5: invokestatic  #800                // Method filterTags:(Ljava/util/List;Ljava/util/Collection;Ljava/util/Locale$FilteringMode;)Ljava/util/List;
+       8: areturn
+
+  public static java.util.Locale lookup(java.util.List<java.util.Locale$LanguageRange>, java.util.Collection<java.util.Locale>);
+    Code:
+       0: aload_0
+       1: aload_1
+       2: invokestatic  #801                // Method sun/util/locale/LocaleMatcher.lookup:(Ljava/util/List;Ljava/util/Collection;)Ljava/util/Locale;
+       5: areturn
+
+  public static java.lang.String lookupTag(java.util.List<java.util.Locale$LanguageRange>, java.util.Collection<java.lang.String>);
+    Code:
+       0: aload_0
+       1: aload_1
+       2: invokestatic  #805                // Method sun/util/locale/LocaleMatcher.lookupTag:(Ljava/util/List;Ljava/util/Collection;)Ljava/lang/String;
+       5: areturn
+
+  private static java.lang.String lambda$formatList$3(java.lang.String, java.lang.String, java.lang.String);
+    Code:
+       0: aload_1
+       1: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+       4: ifeq          9
+       7: aload_2
+       8: areturn
+       9: aload_2
+      10: invokevirtual #374                // Method java/lang/String.isEmpty:()Z
+      13: ifeq          18
+      16: aload_1
+      17: areturn
+      18: aload_0
+      19: iconst_2
+      20: anewarray     #24                 // class java/lang/Object
+      23: dup
+      24: iconst_0
+      25: aload_1
+      26: aastore
+      27: dup
+      28: iconst_1
+      29: aload_2
+      30: aastore
+      31: invokestatic  #683                // Method java/text/MessageFormat.format:(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;
+      34: areturn
+
+  private static java.lang.String lambda$getDisplayKeyTypeExtensionString$2(java.util.Locale, java.lang.String);
+    Code:
+       0: aload_1
+       1: iconst_1
+       2: aload_0
+       3: invokestatic  #811                // Method sun/util/locale/provider/TimeZoneNameUtility.retrieveGenericDisplayName:(Ljava/lang/String;ILjava/util/Locale;)Ljava/lang/String;
+       6: areturn
+
+  private java.lang.String lambda$getDisplayName$1(sun.util.locale.provider.LocaleResources, java.util.Locale, java.lang.String);
+    Code:
+       0: aload_0
+       1: aload_3
+       2: aload_1
+       3: aload_2
+       4: invokevirtual #815                // Method getDisplayKeyTypeExtensionString:(Ljava/lang/String;Lsun/util/locale/provider/LocaleResources;Ljava/util/Locale;)Ljava/lang/String;
+       7: areturn
+
+  private java.lang.String lambda$getDisplayName$0(java.util.Locale, java.lang.String);
+    Code:
+       0: aload_0
+       1: aload_2
+       2: aconst_null
+       3: aload_1
+       4: iconst_4
+       5: invokevirtual #476                // Method getDisplayString:(Ljava/lang/String;Ljava/lang/String;Ljava/util/Locale;I)Ljava/lang/String;
+       8: areturn
+
+  static {};
+    Code:
+       0: ldc           #7                  // class java/util/Locale
+       2: invokevirtual #819                // Method java/lang/Class.desiredAssertionStatus:()Z
+       5: ifne          12
+       8: iconst_1
+       9: goto          13
+      12: iconst_0
+      13: putstatic     #98                 // Field $assertionsDisabled:Z
+      16: new           #824                // class java/util/HashMap
+      19: dup
+      20: invokespecial #826                // Method java/util/HashMap."<init>":()V
+      23: putstatic     #13                 // Field CONSTANT_LOCALES:Ljava/util/Map;
+      26: iconst_0
+      27: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+      30: putstatic     #831                // Field ENGLISH:Ljava/util/Locale;
+      33: iconst_1
+      34: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+      37: putstatic     #834                // Field FRENCH:Ljava/util/Locale;
+      40: iconst_2
+      41: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+      44: putstatic     #837                // Field GERMAN:Ljava/util/Locale;
+      47: iconst_3
+      48: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+      51: putstatic     #840                // Field ITALIAN:Ljava/util/Locale;
+      54: iconst_4
+      55: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+      58: putstatic     #843                // Field JAPANESE:Ljava/util/Locale;
+      61: iconst_5
+      62: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+      65: putstatic     #846                // Field KOREAN:Ljava/util/Locale;
+      68: bipush        6
+      70: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+      73: putstatic     #849                // Field CHINESE:Ljava/util/Locale;
+      76: bipush        7
+      78: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+      81: putstatic     #852                // Field SIMPLIFIED_CHINESE:Ljava/util/Locale;
+      84: bipush        8
+      86: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+      89: putstatic     #855                // Field TRADITIONAL_CHINESE:Ljava/util/Locale;
+      92: bipush        9
+      94: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+      97: putstatic     #858                // Field FRANCE:Ljava/util/Locale;
+     100: bipush        10
+     102: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+     105: putstatic     #861                // Field GERMANY:Ljava/util/Locale;
+     108: bipush        11
+     110: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+     113: putstatic     #864                // Field ITALY:Ljava/util/Locale;
+     116: bipush        12
+     118: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+     121: putstatic     #867                // Field JAPAN:Ljava/util/Locale;
+     124: bipush        13
+     126: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+     129: putstatic     #870                // Field KOREA:Ljava/util/Locale;
+     132: bipush        14
+     134: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+     137: putstatic     #873                // Field UK:Ljava/util/Locale;
+     140: bipush        15
+     142: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+     145: putstatic     #876                // Field US:Ljava/util/Locale;
+     148: bipush        16
+     150: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+     153: putstatic     #879                // Field CANADA:Ljava/util/Locale;
+     156: bipush        17
+     158: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+     161: putstatic     #882                // Field CANADA_FRENCH:Ljava/util/Locale;
+     164: bipush        18
+     166: invokestatic  #827                // Method createConstant:(B)Ljava/util/Locale;
+     169: putstatic     #653                // Field ROOT:Ljava/util/Locale;
+     172: getstatic     #852                // Field SIMPLIFIED_CHINESE:Ljava/util/Locale;
+     175: putstatic     #885                // Field CHINA:Ljava/util/Locale;
+     178: getstatic     #852                // Field SIMPLIFIED_CHINESE:Ljava/util/Locale;
+     181: putstatic     #888                // Field PRC:Ljava/util/Locale;
+     184: getstatic     #855                // Field TRADITIONAL_CHINESE:Ljava/util/Locale;
+     187: putstatic     #891                // Field TAIWAN:Ljava/util/Locale;
+     190: invokestatic  #894                // Method initDefault:()Ljava/util/Locale;
+     193: putstatic     #76                 // Field defaultLocale:Ljava/util/Locale;
+     196: bipush        6
+     198: anewarray     #896                // class java/io/ObjectStreamField
+     201: dup
+     202: iconst_0
+     203: new           #896                // class java/io/ObjectStreamField
+     206: dup
+     207: ldc_w         #717                // String language
+     210: ldc           #143                // class java/lang/String
+     212: invokespecial #898                // Method java/io/ObjectStreamField."<init>":(Ljava/lang/String;Ljava/lang/Class;)V
+     215: aastore
+     216: dup
+     217: iconst_1
+     218: new           #896                // class java/io/ObjectStreamField
+     221: dup
+     222: ldc_w         #726                // String country
+     225: ldc           #143                // class java/lang/String
+     227: invokespecial #898                // Method java/io/ObjectStreamField."<init>":(Ljava/lang/String;Ljava/lang/Class;)V
+     230: aastore
+     231: dup
+     232: iconst_2
+     233: new           #896                // class java/io/ObjectStreamField
+     236: dup
+     237: ldc_w         #728                // String variant
+     240: ldc           #143                // class java/lang/String
+     242: invokespecial #898                // Method java/io/ObjectStreamField."<init>":(Ljava/lang/String;Ljava/lang/Class;)V
+     245: aastore
+     246: dup
+     247: iconst_3
+     248: new           #896                // class java/io/ObjectStreamField
+     251: dup
+     252: ldc_w         #732                // String hashcode
+     255: getstatic     #901                // Field java/lang/Integer.TYPE:Ljava/lang/Class;
+     258: invokespecial #898                // Method java/io/ObjectStreamField."<init>":(Ljava/lang/String;Ljava/lang/Class;)V
+     261: aastore
+     262: dup
+     263: iconst_4
+     264: new           #896                // class java/io/ObjectStreamField
+     267: dup
+     268: ldc_w         #724                // String script
+     271: ldc           #143                // class java/lang/String
+     273: invokespecial #898                // Method java/io/ObjectStreamField."<init>":(Ljava/lang/String;Ljava/lang/Class;)V
+     276: aastore
+     277: dup
+     278: iconst_5
+     279: new           #896                // class java/io/ObjectStreamField
+     282: dup
+     283: ldc_w         #730                // String extensions
+     286: ldc           #143                // class java/lang/String
+     288: invokespecial #898                // Method java/io/ObjectStreamField."<init>":(Ljava/lang/String;Ljava/lang/Class;)V
+     291: aastore
+     292: putstatic     #905                // Field serialPersistentFields:[Ljava/io/ObjectStreamField;
+     295: return
+}

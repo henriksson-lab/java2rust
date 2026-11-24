@@ -1,0 +1,43 @@
+environment	LANG	43,2e,55,54,46,2d,38
+environment	LC_ALL	43,2e,55,54,46,2d,38
+environment	LC_CTYPE	<null>
+environment	TZ	55,54,43
+property	before	user.language	65,6e
+property	before	user.script	4c,61,74,6e
+property	before	user.country	55,53
+property	before	user.variant	50,4f,53,49,58
+property	before	user.extensions	<null>
+property	before	user.region	<null>
+property	before	user.language.format	<null>
+property	before	user.script.format	43,79,72,6c
+property	before	user.country.format	<null>
+property	before	user.variant.format	46,4f,52,4d
+property	before	user.extensions.format	<null>
+property	before	user.language.display	<null>
+property	before	user.script.display	<null>
+property	before	user.country.display	<null>
+property	before	user.variant.display	<null>
+property	before	user.extensions.display	<null>
+property	before	user.timezone	<null>
+identity	generic-format=false	generic-display=true	format-display=false	generic-US=false	format-US=false	stable-generic=true	stable-format=true
+zone	id=UTC	raw=0	savings=0	class=sun.util.calendar.ZoneInfo	getter-same=false	same-rules=true
+locale	generic	tag=en-Latn-US-POSIX	key=en_US_POSIX_#Latn	language=65,6e	script=4c,61,74,6e	country=55,53	variant=50,4f,53,49,58	extensions=[]	u=<null>	calendar=gregory	calendarZone=UTC	zero=48	negativePrefix=2d
+locale	format	tag=en-Cyrl-US-x-lvariant-FORM	key=en_US_FORM_#Cyrl	language=65,6e	script=43,79,72,6c	country=55,53	variant=46,4f,52,4d	extensions=[]	u=<null>	calendar=gregory	calendarZone=UTC	zero=48	negativePrefix=2d
+locale	display	tag=en-Latn-US-POSIX	key=en_US_POSIX_#Latn	language=65,6e	script=4c,61,74,6e	country=55,53	variant=50,4f,53,49,58	extensions=[]	u=<null>	calendar=gregory	calendarZone=UTC	zero=48	negativePrefix=2d
+property	after	user.language	65,6e
+property	after	user.script	4c,61,74,6e
+property	after	user.country	55,53
+property	after	user.variant	50,4f,53,49,58
+property	after	user.extensions	<null>
+property	after	user.region	<null>
+property	after	user.language.format	<null>
+property	after	user.script.format	43,79,72,6c
+property	after	user.country.format	<null>
+property	after	user.variant.format	46,4f,52,4d
+property	after	user.extensions.format	<null>
+property	after	user.language.display	<null>
+property	after	user.script.display	<null>
+property	after	user.country.display	<null>
+property	after	user.variant.display	<null>
+property	after	user.extensions.display	<null>
+property	after	user.timezone	55,54,43

@@ -50,6 +50,7 @@ pub enum RuntimeSupport {
     NativeFileReference,
     NativePath,
     NativePrintWriterCore,
+    NativeDateEnvironment,
 }
 
 impl RuntimeSupport {
@@ -65,6 +66,7 @@ impl RuntimeSupport {
             "native-file-reference" => Some(Self::NativeFileReference),
             "native-path" => Some(Self::NativePath),
             "native-print-writer-core" => Some(Self::NativePrintWriterCore),
+            "native-date-environment" => Some(Self::NativeDateEnvironment),
             _ => None,
         }
     }
@@ -82,6 +84,9 @@ impl RuntimeSupport {
             Self::NativePath => stdlib::java_nio_path_runtime_support_item(),
             Self::NativePrintWriterCore => rust_ir::RustItem::Raw(format!(
                 "mod java_print_writer_core {{\n{}\n}}", include_str!("java_print_writer_core.rs"))),
+            Self::NativeDateEnvironment => rust_ir::RustItem::Raw(format!(
+                "// java2rust-runtime-bundle: java-text-case\n// java2rust-runtime-bundle: java-date\nmod java_date_environment {{\n{}\n}}",
+                include_str!("java_date_environment.rs"))),
         };
         emit::emit_file(&rust_ir::RustFile { items: vec![item] })
     }

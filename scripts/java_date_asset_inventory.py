@@ -12,6 +12,7 @@ def inventory_content(root):
     paths += [root / "scripts" / name for name in (
         "export-java-date-data.java", "export-java-date-data.py",
         "export-java-legacy-zone-data.java", "export-java-legacy-zone-data.py",
+        "export-java-date-profile-data.java", "export-java-date-profile-data.py",
         "java_date_asset_inventory.py",
     )]
     if any(not path.is_file() or path.is_symlink() for path in paths):

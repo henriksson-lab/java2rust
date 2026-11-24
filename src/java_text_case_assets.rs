@@ -18,5 +18,6 @@ pub(crate) const FILES: &[crate::runtime_assets::RuntimeAsset] = &[
     crate::runtime_assets::RuntimeAsset { path: "runtime/java-text-case/tests/defaults_oracle.rs", bytes: include_bytes!("../runtime/java-text-case/tests/defaults_oracle.rs") },
     crate::runtime_assets::RuntimeAsset { path: "runtime/java-text-case/tests/locale_oracle.rs", bytes: include_bytes!("../runtime/java-text-case/tests/locale_oracle.rs") },
     crate::runtime_assets::RuntimeAsset { path: "runtime/java-text-case/tests/oracle.rs", bytes: include_bytes!("../runtime/java-text-case/tests/oracle.rs") },
+    crate::runtime_assets::RuntimeAsset { path: "runtime/java-text-case/tests/resolved_locale_parts.rs", bytes: include_bytes!("../runtime/java-text-case/tests/resolved_locale_parts.rs") },
     crate::runtime_assets::RuntimeAsset { path: "scripts/GenerateJavaCaseData.java", bytes: include_bytes!("../scripts/GenerateJavaCaseData.java") },
 ];

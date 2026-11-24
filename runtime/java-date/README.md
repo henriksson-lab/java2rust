@@ -36,6 +36,13 @@ transition boundaries and recurring SimpleTimeZone tail rules. These immutable
 profiles do not admit Java timezone setters, custom SOURCE subclasses or default
 selection. Numeric GMT offsets in date text remain parser work.
 
+`format_profile::FormatProfileData` separately retains actual fixed-formatter
+integer affixes/flags, the nullable Calendar YEAR display map, and Japanese era
+selection inputs. All text is UTF16. Exact locale lookup supplies no resource
+fallback; a matching symbol table does not imply identical calendar/number
+policy. The Japanese era rows supply dates and names, not a frozen current era
+or initialization clock. These profiles do not implement a parser.
+
 `data/manifest.json` records locale keys, per-locale original symbol/ordered-zone
 SHA256, provider launch profile, pinned JDK runtime/vendor, tool/module/tzdb/data
 notice/exporter hashes, counts, format version and final binary SHA256. Export
@@ -49,10 +56,12 @@ python3 scripts/export-java-date-data.py --receipt /tmp/java-date-export.json
 python3 scripts/export-java-date-data.py --check --receipt /tmp/java-date-check.json
 python3 scripts/export-java-legacy-zone-data.py --receipt /tmp/java-zone-export.json
 python3 scripts/export-java-legacy-zone-data.py --check --receipt /tmp/java-zone-check.json
+python3 scripts/export-java-date-profile-data.py --receipt /tmp/java-format-export.json
+python3 scripts/export-java-date-profile-data.py --check --receipt /tmp/java-format-check.json
 python3 scripts/java_date_asset_inventory.py --check
 ```
 
-In an exported standalone bundle, run the two exporter scripts with
+In an exported standalone bundle, run the three exporter scripts with
 `--standalone` (with or without `--check`). The inventory helper is
 repository-only: do not run it in an exported bundle, where the translator's
 `src/java_date_assets.rs` is deliberately absent.

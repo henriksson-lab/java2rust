@@ -1,0 +1,161 @@
+INSTALLED UBUNTU / JDK19 BOOT AND DEFAULT POLICY — BOUNDED ORIGINAL AUDIT
+
+Evidence/status
+No Main edits, Rust builds, translator emissions, network or host configuration
+changes. r1 has29 successful original boot cases and3 actual JDK bytecode dumps;
+r2 adds6 successful original boot cases. All required child commands pass,
+JDK java/javac/javap/modules/tzdb/libjava/libjvm/release, source/controller,
+locale archive/tool and observed timezone files/symlinks bookend equal; children
+reaped. RESULT.json holds full commands/environment, SUMMARY.json counts required
+successes separately, CASES.json is a derived index of actual stdout/property
+UTF16. The Java source is the reproducible original fixture, identical in r1/r2.
+
+Two OPTIONAL strace attempts failed with kernel PTRACE_TRACEME Operation not
+permitted. No escalation or host change attempted. They are NOT successful Java
+observations and provide no file-access-order evidence. JDK bytecode and direct
+original queries below remain successful. Native filesystem discovery priority
+when configuration files disagree is explicitly unproved.
+
+Available locale constraint
+locale -a on this host includes C, C.utf8, POSIX, installed English country
+locales including en_US.utf8, plus sv_SE.utf8. fr_FR is NOT installed. Therefore
+fr_FR.UTF-8 environmental fallback to en-US is NOT proof of French locale
+selection. Explicit -Duser.language=fr -Duser.country=FR still selects fr-FR:
+Java provider resources and OS locale installation are independent.
+Host /etc/localtime -> /usr/share/zoneinfo/Europe/Stockholm and /etc/timezone
+contains Europe/Stockholm. File contents, resolved target and symlink spelling
+are preserved in receipts. With TZ unset/empty, observed default is Stockholm.
+Both files agree; their precedence cannot be inferred from that result alone.
+
+Actual native-input observations (sanitized child env, no inherited Java options)
+- LANG=C without LC_ALL/LC_CTYPE -> generic/DISPLAY/FORMAT en-US; generic is the
+  exact Locale.US owner. LANG/LC_ALL=C.UTF-8 -> en without country, not Locale.US.
+- LANG=en_US.UTF-8, no LC_ALL/LC_CTYPE -> en-US. Uninstalled fr_FR.UTF-8 or invalid
+  LC_ALL=fr_FR.UTF-8 -> en-US on this installed host, even with LC_CTYPE=sv.
+- LANG=en_US.UTF-8 + LC_CTYPE=sv_SE.UTF-8 -> generic/DISPLAY en-US but FORMATsv-SE.
+  Swedish integer negative prefix is U+2212, not ASCII hyphen.
+- LANG=sv_SE.UTF-8 + LC_ALL=en_US.UTF-8 overrides LC_CTYPE=sv to all en-US.
+- r2 LC_MESSAGES=sv_SE.UTF-8 with LANG=en_US affects generic/DISPLAYsv-SE while
+  FORMAT remains en-US. LC_TIME=sv_SE.UTF-8 has no effect in the otherwise same
+  environment. Do not intuitively choose LC_TIME for Java FORMAT initialization.
+These are measured installed-platform inputs, not a complete locale-alias table.
+
+Property fill is a separate layer, verified in SystemProps bytecode
+jdk.internal.util.SystemProps.initProperties calls fillI18nProps independently
+for user.language/script/country/variant with native display and format values.
+fillI18nProps returns immediately when the base property already exists (-D,
+including an empty String). Otherwise it installs native display as base and
+adds absent .display/.format property only when its native value differs from
+that base. Explicit category properties are preserved. Thus copying getenv of
+user.language or one LANG string is not equivalent to JVM boot property setup.
+Per-field overrides matter; do not replace the entire native profile simply
+because one -D field was supplied.
+
+Locale initialization, verified in java.util.Locale bytecode and originals
+- Generic Locale.initDefault reads user.language (default en). If user.region
+  exists it splits at FIRST underscore into country/variant and forces empty
+  script, overriding user.country/user.variant/script. Otherwise it reads the
+  individual fields with empty fallback. Original -Dcountry=DE -Dvariant=WIN
+  -Dregion=GB_POSIX yields en-GB-POSIX, not en-DE-WIN.
+- Generic extensions are independently parsed with InternalLocaleBuilder;
+  invalid/empty extension text gives no extension, not a user-visible parse error.
+- FORMAT/DISPLAY are separately lazy. initDefault(category) takes each category
+  field from its property or current generic field; partial country.format=GB
+  with generic fr-FR yields fr-GB. Category script/variant work too.
+- Category valid extensions REPLACE generic extensions. Empty or invalid category
+  extension text inherits generic extensions (getDefaultExtensions Optional.empty
+  then orElse(generic extensions)); it does NOT clear them. r2 proves both.
+- user.extensions=u-ca-japanese-nu-arab on en-US selects Japanese calendar and
+  ArabicIndic zero/ALM-hyphen number profile. Replacing FORMAT extensions with
+  u-nu-thai selects Gregorian calendar and Thai zero instead. Those independent
+  axes are not representable by a zero_digit-only or symbol-table-only resolver.
+- Original lazy test obtains generic US, changes FORMAT properties to fr-FR
+  before first category access, then observes FORMATfr-FR. Changing those
+  properties to sv-SE after initialization leaves the exact original FORMAT
+  owner fr-FR. Repeated generic/category getters retain their headers, and
+  equal profiles share cached owners; unchanged en-US categories equal Locale.US
+  by reference. This matches reuse of LocaleDefaults + shared resolved factory,
+  not reconstruction from static tags on every getter.
+
+Default timezone policy, verified TimeZone bytecode plus direct originals
+TimeZone.getDefault clones the cached default reference: repeated getter owners
+are distinct but haveSameRules true. Internal default reference is initialized
+lazily by synchronized setDefaultZone and cached. Calendar uses matching zone ID.
+Do not expose the coordinator's cached TimeZone owner directly as getDefault.
+
+setDefaultZone algorithm:
+1. Read user.timezone from Java properties. If null/empty, call native
+   getSystemTimeZoneID(javaHome); null/error fallback is GMT.
+2. Resolve selected ID with getTimeZone(id,false), i.e. without immediate default
+   substitution. If unavailable, call native getSystemGMTOffsetID; if nonnull
+   replace ID, then getTimeZone(id,true).
+3. Write selected input/fallback ID to user.timezone and cache the real zone.
+   Zone object's own ID normalization and the property's spelling need not match.
+
+Measured examples:
+- TZ=UTC -> UTC; US/Eastern is retained as US/Eastern, not forced to canonicalNY;
+  America/New_York remains its own ID. Leading ':' before America/New_York is
+  removed by native discovery. Empty TZ follows host Stockholm on this JDK.
+- TZ=EST5EDT is an actual available legacy ID and retains recurring rules.
+- Invalid TZ=NoSuch/Zone under this host -> GMT. A custom POSIX
+  XXX3YYY,M3.2.0,M11.1.0 -> fixed GMT-03:00 (raw-10800000, savings0), NOT a
+  synthesized recurring-rule zone with the requested DST. Do not substitute
+  ordinary legacy EST5EDT policy for arbitrary POSIX expressions.
+- Explicit -Duser.timezone=America/New_York beats TZ=UTC; an empty property falls
+  back to native TZ/environment discovery.
+- Invalid -Dtimezone with TZ=UTC -> GMT, but SAME invalid property with
+  TZ=US/Eastern -> GMT-05:00. Thus the previously observed GMT result was not a
+  universal unknown-property rule: fallback uses native GMT offset discovery.
+- GMT+5:30 yields object ID GMT+05:30/raw19800000, while user.timezone retains
+  property spelling GMT+5:30. Keep property text separate from normalized zone ID.
+Original before user.timezone is null unless explicitly set; default discovery
+populates it afterward. That is observable shared property state, not just a
+parser-local ID choice.
+
+Smallest correct current-target adapter / support gates
+Reuse existing LocaleDefaults and factory_resolved_parts. Implement the verified
+property-fill + generic/category lazy resolution policy as pure functions over a
+shared boot-property map and normalized native display/format inputs. Keep those
+functions separate from Linux native discovery. Validated extension parsing and
+ISO/casing policy belong to the input resolver, not the raw owning factory.
+Do not route boot metadata through legacy constructors that synthesize different
+compatibility extensions or erase script/category differences.
+
+Native input discovery needs a small Linux adapter, not a Java startup engine:
+  native_locale_inputs(env, installedLocaleCapability) -> display/format fields
+  native_zone_candidate(env, readonlyPlatformFiles) -> candidate ID
+  native_gmt_offset_fallback(env/platformState) -> fixed offset ID
+Existing observations establish common current-host LC_ALL/LC_MESSAGES/LC_CTYPE
+cases and exact recognized legacy/custom GMT IDs. They do not establish all
+glibc alias validation/mappings or /etc conflict precedence. Parsing LANG alone
+and accepting an uninstalled locale is demonstrably wrong. A libc locale adapter
+(isolated/audited newlocale or equivalent, avoiding process-global setlocale
+mutation after threads start) is one concrete route to installation validation;
+its exact mappings and raw input behavior still need a bounded native probe before
+claiming equivalence. Calling an external locale executable silently at runtime
+would add a deployment dependency; do not disguise it as pure-std semantics.
+
+Represent selected timezone as LegacyExact(ID,LegacyZone) OR FixedGmtOffset
+(normalized ID,raw). The verified GMT+05:30/GMT-03:00 fallbacks cannot be looked up
+in the finite available-ID inventory or converted to zero-offset GMT. Retain the
+exact alias for name-row preference and a separate property value. Preserve lazy
+initialization/cache and getter clone contract; SOURCE TimeZone setters/custom
+classes remain separately unadmitted until their actual owner policy exists.
+
+For initial coordinator tests an explicit supplied native-input/property snapshot
+is truthful and reusable. It is not permission to change unconfigured Java
+programs into applications requiring hidden EnglishUTC settings. Native Linux
+autodetection can first implement the proven current-host cases and return a
+clear UnsupportedBootConfiguration for unproved mappings/conflicting files/
+unsupported POSIX discovery. That is an explicit incomplete backend gate, NEVER
+java.text.ParseException or a fabricated locale/TZ choice. Full SDF admission
+must either close the needed real boot configurations or have an explicit
+approved embedding/launch-profile contract. No finish criterion is relaxed here.
+
+Next bounded implementation acceptance
+Pure boot-property/category policy + retained-owner tests should use all35
+original records and preserve null-vs-empty properties. Then a Linux adapter
+proves installed locale selection/fallback and timezone discovery independently;
+only afterward compose fixed parser/Date owner/SOURCE SAM. Keep actual remaining
+five whole-CLI errors and Date/SDF/default admission open until whole-path tests.
+No further exhaustive startup/provider/OS campaign is recommended by this audit.

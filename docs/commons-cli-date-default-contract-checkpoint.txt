@@ -1,0 +1,62 @@
+2026-11-24 — Apache Commons CLI delivery, date default/profile checkpoint
+
+Goal remains active and incomplete. Husky is unavailable; this checkpoint uses
+local offline Rust and pinned OpenJDK19. No pinned Java or generated production
+body was edited. Other Commons corpora remain preservation/backlog scope.
+
+Changes
+- NativeDateEnvironment is an INTERNAL emitted module with both runtime bundles,
+  not Java Locale/TimeZone/SDF API admission. It coordinates lazy FORMAT/default
+  timezone reads, retained snapshots, reentrant setters, reset generations and
+  explicit unsupported configuration. Property callbacks run outside locks.
+- Locale::factory_resolved_parts retains exact normalized five-field metadata,
+  factory cache/constant identity and weak-cache ownership. It does not parse tags.
+- Separate format-profile observations preserve all1034 original available locales,
+  DecimalFormat integer affixes/flags, nullable YEAR display maps and Japanese era
+  INPUTS. No current-era clock is frozen. FPF1 binary189453bytes SHA256
+  7332821f0c3a1d8ec1940725588769d624cb024e3b74ad9cbdda9bdd82ddc8bd.
+  Existing name/legacy-zone data hashes remain unchanged.
+-35 original controlled Linux/JDK boot cases, source, bytecodes and provenance are
+  preserved under tests/fixtures/java_date_boot. Failed optional ptrace attempts
+  are explicitly excluded from proof of filesystem lookup precedence.
+
+Verification evidence
+Frozen3707-file source: .tmp/a879-date-default-contract/package/source
+SOURCE-MANIFEST.json/SOURCE-ROWS.json; build-r1/RESULT.json PASS72.655s,
+normal regular-rlib plus CLI and both maintained focused test hosts compiled.
+Actual CLI SHA256:
+0d28370b4d1f99a85f6ced73e85424645fadfeb33f38e3385b105c1b57d7dff8
+Actual regular-rlib SHA256:
+e5d0a659eeceac80ff5e9fae291e7cc1e449d8b6c84ced53d9a9f7c7b928dbd5
+ROLES.json records exact paths; these are API0 focused-package producers.
+Standalone package-verification-r1/RESULT.json PASS15tests (5zone/4names/6profile).
+environment-core-r2/RESULT.json PASS4 state/reentry/reset contracts.
+Locale standalone core-r2:3new+2existing contracts PASS; eight original Java
+identity observations checked in original-r2 under .tmp/a878-locale-resolved-parts.
+All standalone recipes use RUST_MIN_STACK=8388608 and guarded inputs/reaped children.
+Independent FINAL-BATCH-REVIEW.txt and ENVIRONMENT-FINAL-REVIEW.json: no blockers.
+Maintained asset-contracts-r1/RESULT.json PASS9asset tests plus1environment test
+(the latter compiles/runs all4 embedded state contracts through actual emitted
+support and exported dependencies). Source/producer guards and reaping PASS.
+CLI emit-runtime-support native-date-environment also PASS (cli-support-r1).
+portable-replay-r1/RESULT.json PASS:31asset bundle export, all three repository
+checks, all three relocated standalone checks and deleted-data/manifest/license
+regeneration byteexact. No translator src in relocated layout; no check mutation.
+All nine exporter receipts/source/data/JDK guards and child reaping PASS.
+
+Remaining delivery gaps
+No automatic Linux boot adapter, locale resource fallback/extension resolver,
+public TimeZone facade, Date owner or SDF parser is admitted by this batch.
+Installed native locales, category environment variables, timezone property versus
+object ID and native numeric-offset fallback must not be replaced with English/UTC
+constants. Japanese/Buddhist calendar and initialization-clock policies remain open.
+No full CLI rerun for this internal runtime/data batch. Last fresh full result is
+A876/ec0ab77:5Rust errors (Class/reflection/URL/Date), one reached SDF placeholder,
+no whole-crate compilation or behavioral parity pass. It is historical evidence,
+not proof for the new producer. Reuse NEXT-DATE-INTEGRATION-PLAN.txt under A878.
+
+Disk maintenance
+Removed7450 rebuildable historical paired .rmeta files (22.35GiB) only after
+checking matching regular .rlib retention; current A876/A878 producers unchanged.
+Receipt .tmp/a879-date-default-contract/rmeta-cleanup.json. Sources, pinned inputs,
+executables, regular libraries and verification evidence were preserved.

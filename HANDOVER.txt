@@ -1,3 +1,33 @@
+LATEST 2026-11-24: GOAL ACTIVE; date default/profile checkpoint verified locally.
+Read docs/commons-cli-date-default-contract-checkpoint.txt. New INTERNAL
+NativeDateEnvironment coordinates lazy FORMAT/zone defaults, snapshots and
+reentrant setters/resets; no Java API or automatic Linux bootstrap admission.
+Locale resolved-five-field factory preserves ownership/cache. Separate format
+metadata1034profiles+Japanese era INPUTS (no frozen currentEra), FPF1 SHA
+7332821f0c3a1d8ec1940725588769d624cb024e3b74ad9cbdda9bdd82ddc8bd.
+35original Linux boot cases/source/bytecodes preserved in tests/fixtures/java_date_boot.
+
+A879 frozen3707files: buildPASS72.655s, asset9+maintainedenvironment1PASS
+(environment runs4 embedded contracts), standaloneDate15PASS, Locale3new+2old
+PASS;31asset export and all3dataset repository/relocatedcheck/regenerationPASS.
+RUST_MIN_STACK8388608, source/producer/data/tool guards+childrenreapedPASS.
+Actual CLI0d28370b4d1f99a85f6ced73e85424645fadfeb33f38e3385b105c1b57d7dff8;
+regular e5d0a659eeceac80ff5e9fae291e7cc1e449d8b6c84ced53d9a9f7c7b928dbd5.
+Evidence .tmp/a879-date-default-contract/{package/ROLES.json,
+package/asset-contracts-r1/RESULT.json,package-verification-r1/RESULT.json,
+portable-replay-r1/RESULT.json,FINAL-BATCH-REVIEW.txt,ENVIRONMENT-FINAL-REVIEW.json}.
+
+No fullCLI rerun for this internal batch. Last A876 still5compileerrors,
+1reachedSDFplaceholder, no wholecrate/parity pass. Next should be actual fixed
+SDF→Date→Converter SAM, not another metadata-only milestone. Wholepath plan
+.tmp/a879-date-default-contract/NEXT-WHOLE-PATH-BATCH.txt; prior detailed A878 plan
+also useful. Work boot/profile resolver, fixedUTF16 parser and Date owner/frontend
+integration in parallel with clear ownership. Exact1034locale lookup cannot
+replace fallback/extensions; native host en/enUS/sv gives genuine vertical cases.
+Husky unavailable; local offlineJDK19/Rust still usable. Do not fake English/UTC.
+Historical pairedmetadata cleanup freed22.35GiB, retaininglibs/executables/evidence;
+receipt .tmp/a879-date-default-contract/rmeta-cleanup.json. No activeMainwriters.
+
 LATEST 2026-11-24: GOAL ACTIVE; immutable legacy timezone backend verified.
 Read docs/commons-cli-legacy-zone-checkpoint.txt. New java-date legacy_zone
 module computes UTC/standard/wall offsets from exact pinned JDK19 profiles,

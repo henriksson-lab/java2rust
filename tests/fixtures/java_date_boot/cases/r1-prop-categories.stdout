@@ -1,0 +1,43 @@
+environment	LANG	43,2e,55,54,46,2d,38
+environment	LC_ALL	43,2e,55,54,46,2d,38
+environment	LC_CTYPE	<null>
+environment	TZ	55,54,43
+property	before	user.language	64,65
+property	before	user.script	<null>
+property	before	user.country	44,45
+property	before	user.variant	<null>
+property	before	user.extensions	<null>
+property	before	user.region	<null>
+property	before	user.language.format	73,76
+property	before	user.script.format	<null>
+property	before	user.country.format	53,45
+property	before	user.variant.format	<null>
+property	before	user.extensions.format	<null>
+property	before	user.language.display	6a,61
+property	before	user.script.display	<null>
+property	before	user.country.display	4a,50
+property	before	user.variant.display	<null>
+property	before	user.extensions.display	<null>
+property	before	user.timezone	<null>
+identity	generic-format=false	generic-display=false	format-display=false	generic-US=false	format-US=false	stable-generic=true	stable-format=true
+zone	id=UTC	raw=0	savings=0	class=sun.util.calendar.ZoneInfo	getter-same=false	same-rules=true
+locale	generic	tag=de-DE	key=de_DE	language=64,65	script=	country=44,45	variant=	extensions=[]	u=<null>	calendar=gregory	calendarZone=UTC	zero=48	negativePrefix=2d
+locale	format	tag=sv-SE	key=sv_SE	language=73,76	script=	country=53,45	variant=	extensions=[]	u=<null>	calendar=gregory	calendarZone=UTC	zero=48	negativePrefix=2212
+locale	display	tag=ja-JP	key=ja_JP	language=6a,61	script=	country=4a,50	variant=	extensions=[]	u=<null>	calendar=gregory	calendarZone=UTC	zero=48	negativePrefix=2d
+property	after	user.language	64,65
+property	after	user.script	<null>
+property	after	user.country	44,45
+property	after	user.variant	<null>
+property	after	user.extensions	<null>
+property	after	user.region	<null>
+property	after	user.language.format	73,76
+property	after	user.script.format	<null>
+property	after	user.country.format	53,45
+property	after	user.variant.format	<null>
+property	after	user.extensions.format	<null>
+property	after	user.language.display	6a,61
+property	after	user.script.display	<null>
+property	after	user.country.display	4a,50
+property	after	user.variant.display	<null>
+property	after	user.extensions.display	<null>
+property	after	user.timezone	55,54,43

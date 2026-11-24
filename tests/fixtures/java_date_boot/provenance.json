@@ -1,0 +1,199 @@
+{
+  "all_expected_stdout_byte_identical": true,
+  "classification": "controlled original Linux/JDK19 boot observations, not a native bootstrap implementation",
+  "files": {
+    "BOOT-POLICY-PLAN.txt": {
+      "bytes": 10938,
+      "sha256": "2ee9d449c0d760dfc2d5089322c96ed5505ebf6c3a5685ab4f5ec1a46743d226"
+    },
+    "LinuxBootDefaults.java": {
+      "bytes": 3400,
+      "sha256": "984ed28bc0b41470cf5ffac330e17295f85bccd7db726176f6649ca1f4c8cd6c"
+    },
+    "README.md": {
+      "bytes": 2602,
+      "sha256": "f0797f45d0b0bac45c95444784979e10f82c0c7674629e228a8f65596890197b"
+    },
+    "bytecode/locale.javap": {
+      "bytes": 117564,
+      "sha256": "2cc0787eb092d8d6d1cb932df52913e2797035d399c694f6badf3bdd9b70e5af"
+    },
+    "bytecode/systemprops.javap": {
+      "bytes": 21935,
+      "sha256": "68505f99d6f1a53e7bbcbfeb53fc91cc751189e4ba95020747b1d00a17f3f4ef"
+    },
+    "bytecode/timezone.javap": {
+      "bytes": 28133,
+      "sha256": "e6b21a5a4effa886c0e64aa64553fa82a575d667939e907ea0b3aba691246ee8"
+    },
+    "case-index.json": {
+      "bytes": 17643,
+      "sha256": "0d8d8ebadae371183e5affc35fec872fd6cce993b39b31d36f2174372aa613d5"
+    },
+    "cases/r1-C-UTF8.stdout": {
+      "bytes": 2301,
+      "sha256": "edbd6492e3497ccd03e2d3292b20ec40dfc03e8b483e2546c9669f45d668201f"
+    },
+    "cases/r1-C.stdout": {
+      "bytes": 2298,
+      "sha256": "b112dfcf2c8867ad0c7b96cde96c55ebb9306b67aaaa3f4f8ca4e7a00860bafd"
+    },
+    "cases/r1-LANG-en-LCTYPE-sv.stdout": {
+      "bytes": 2254,
+      "sha256": "2c352086e7e3bc03c7ab9736884161746725d9a8256bb69851a6cf5582537bbe"
+    },
+    "cases/r1-LANG-sv-LCALL-en.stdout": {
+      "bytes": 2279,
+      "sha256": "07e01545d959ac9f625e7c27b2c7a20d48556dd6fa263fb9f53f0bd5ad252841"
+    },
+    "cases/r1-TZ-America-NY.stdout": {
+      "bytes": 2344,
+      "sha256": "56c252458573a9a6f035c8adb5edbd922ea2aaae1e242aa65a7b472aeafe730e"
+    },
+    "cases/r1-TZ-POSIX-custom.stdout": {
+      "bytes": 2307,
+      "sha256": "dc89e6b1021147e0088b937a18e70b40d6ce53853d4b3be6f5fe746840bb0b8e"
+    },
+    "cases/r1-TZ-POSIX-installed.stdout": {
+      "bytes": 2254,
+      "sha256": "faf43a87539ae2b4af8a0707fa8d0670945b9b050338c9be15bb4348ebe331fd"
+    },
+    "cases/r1-TZ-US-Eastern.stdout": {
+      "bytes": 2284,
+      "sha256": "929493c2551dd5d3c1664fbbc6207801d161440d84c41f6981ce71840071ac19"
+    },
+    "cases/r1-TZ-UTC.stdout": {
+      "bytes": 2200,
+      "sha256": "f06cb304f4ce74b0448cae1ba9c077ba65666b136dc8f3294a33faf0c2a7d4aa"
+    },
+    "cases/r1-TZ-colon.stdout": {
+      "bytes": 2347,
+      "sha256": "78e8fe5dd8c45922c76a893bd2d94c3fd1a1c4417f0994b8170604d276a9908f"
+    },
+    "cases/r1-TZ-empty.stdout": {
+      "bytes": 2295,
+      "sha256": "f0761448a0bb4e0074bf5366b03361cfa0d4b821379205203cf5f3ea86732a3d"
+    },
+    "cases/r1-TZ-invalid.stdout": {
+      "bytes": 2224,
+      "sha256": "715e4e9b69a7c572875bdf274f6880bc431e71396b669c65dc1a07888055803a"
+    },
+    "cases/r1-en-US.stdout": {
+      "bytes": 2328,
+      "sha256": "6264b1d2df5408cf1041503c059d3689a241e7b3a93d294a797320a61c738d71"
+    },
+    "cases/r1-fr-FR-uninstalled.stdout": {
+      "bytes": 2328,
+      "sha256": "0a382169762edac93e721c38329bcf406b62c76a1365dad5b05c5019337d6b69"
+    },
+    "cases/r1-invalid-LCALL.stdout": {
+      "bytes": 2279,
+      "sha256": "98d29e6ae1e79104f99b3261cb2dbeea3e8f9204c35aa5ec8326965b15aa4f8b"
+    },
+    "cases/r1-lazy-category.stdout": {
+      "bytes": 2441,
+      "sha256": "7c9845d4eaf9ae158016ccfecbc8ce171a17f0de93229a0a56d110b38e76baf8"
+    },
+    "cases/r1-prop-categories.stdout": {
+      "bytes": 2228,
+      "sha256": "22c8771cdcd2822c69e6bea4b6247ce33d38716b90b7ec5c82aaf4b3de7eb569"
+    },
+    "cases/r1-prop-category-country.stdout": {
+      "bytes": 2231,
+      "sha256": "f5be9b0bf03038c9b3924ab85eea6900b3b16feda143be5ca412de48e773b00b"
+    },
+    "cases/r1-prop-category-extensions.stdout": {
+      "bytes": 2489,
+      "sha256": "09cc29937b77750cf45b4e4079081f9585f14149b5b0a65dd44de77c375d72ae"
+    },
+    "cases/r1-prop-empty-language.stdout": {
+      "bytes": 2160,
+      "sha256": "3a871ed3b4f597c9e288d45c9f4b2be5ada692fd1b9f43a8d312f3122a415a80"
+    },
+    "cases/r1-prop-extensions.stdout": {
+      "bytes": 2652,
+      "sha256": "f421c0c27c98dff19b5799169e0b0f2a02aa33a4f536b1c36663cbe966ea8b46"
+    },
+    "cases/r1-prop-fr.stdout": {
+      "bytes": 2231,
+      "sha256": "c777ee9c7e5f8cb9f0b46351a528de8df8f3f76048dec77299fd05b6c53fdefe"
+    },
+    "cases/r1-prop-invalid-extensions.stdout": {
+      "bytes": 2311,
+      "sha256": "d582cb9ee2dd228d13e7048b27e81d87f83b26650868452b7b7cfb24c935292c"
+    },
+    "cases/r1-prop-region.stdout": {
+      "bytes": 2347,
+      "sha256": "905752ce62312ec42b68f82da2d3b27444ade911d686021705508196f9e6d801"
+    },
+    "cases/r1-prop-script-variant.stdout": {
+      "bytes": 2429,
+      "sha256": "5c570bf0cc7fbf60fde8f094edec110d6260f8fc6b53031ef244a069bf694828"
+    },
+    "cases/r1-prop-zone-NY.stdout": {
+      "bytes": 2346,
+      "sha256": "820866f894b623d124616d5ad4d40bc4137762c6816dfcbc0aefbc31463e4ef7"
+    },
+    "cases/r1-prop-zone-empty.stdout": {
+      "bytes": 2194,
+      "sha256": "64d5b117e875a59eb4c5b1e76d555ed82c4c7004b256f25c76af330a4bfcaf72"
+    },
+    "cases/r1-prop-zone-invalid.stdout": {
+      "bytes": 2226,
+      "sha256": "148995d9106a945ebb608f683f771f969d27a16f38b888e1689eebf8a806f8a6"
+    },
+    "cases/r1-prop-zone-offset.stdout": {
+      "bytes": 2269,
+      "sha256": "aafb2969ceba9c54cd60cec6e8c5215c73dd1a6918efc19d703defa1b9a6d742"
+    },
+    "cases/r2-LC-MESSAGES-sv.stdout": {
+      "bytes": 2230,
+      "sha256": "ad185623db9da8b49936ff64134c0c675f8db9f412d94dded8b96d27f52b5b1b"
+    },
+    "cases/r2-LC-TIME-sv.stdout": {
+      "bytes": 2227,
+      "sha256": "5c40d9dbfcdb1363894a8ee8805a49c307a42d96bf3d2e8b04db4bc8f6d9801b"
+    },
+    "cases/r2-empty-category-extension.stdout": {
+      "bytes": 2454,
+      "sha256": "a85325ad1bbd1110450cfd593227a0f820287ba226ba309aa2c9eaffe938ed77"
+    },
+    "cases/r2-invalid-category-extension.stdout": {
+      "bytes": 2548,
+      "sha256": "d9de2006bb84cd5a0c25702b1ca52a2f18c8946df6569faa3941ad90f06d4140"
+    },
+    "cases/r2-invalid-prop-TZ-Eastern.stdout": {
+      "bytes": 2297,
+      "sha256": "e525ba1f443e6d44aa96c8c7cb9387b3c483a85012ec2f74095c6ec69a4a4bf8"
+    },
+    "cases/r2-normalized-GMT-property.stdout": {
+      "bytes": 2263,
+      "sha256": "773b2c27dd3acddc3007c186222c2cd286f887bd46c139a694c207f7f940d391"
+    },
+    "provenance/original-r1.json": {
+      "bytes": 46531,
+      "sha256": "90defd8e6050c1d0b6eec881acd2076603e9ccf120c9d12715d2ae3d72d34ee3"
+    },
+    "provenance/original-r2.json": {
+      "bytes": 15080,
+      "sha256": "26ab2ff3909f64487e4e5691705b2fd62f2783320c8b9d88d887fbdcf3d2e6bb"
+    },
+    "provenance/trace-TZ-Eastern.stderr": {
+      "bytes": 275,
+      "sha256": "38ba0d3a72d5839099e13d9fe3833e36c9a6096e545cdbd974b0cf6a482e3b49"
+    },
+    "provenance/trace-TZ-unset.stderr": {
+      "bytes": 275,
+      "sha256": "5d88c84a3b8eda4cab87eab910c740bb587025e0497c52abbeacb16521a706f4"
+    }
+  },
+  "host_available_constraints": "en_US and sv_SE installed; fr_FR uninstalled; C and C.UTF8 differ",
+  "no_host_configuration_file_bytes_copied": true,
+  "optional_trace_status": "two strace attempts failed kernel PTRACE_TRACEME Operation not permitted; not accepted Java cases, no filesystem-priority proof",
+  "original_success_records": [
+    "provenance/original-r1.json",
+    "provenance/original-r2.json"
+  ],
+  "source_byte_identical_to_guarded_original": true,
+  "successful_java_boot_cases": 35
+}

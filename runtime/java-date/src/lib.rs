@@ -6,6 +6,7 @@
 //! The separate `legacy_zone` module supplies pinned immutable offset rules;
 //! it does not select defaults or admit Java timezone implementations.
 pub mod legacy_zone;
+pub mod format_profile;
 
 use std::sync::OnceLock;
 

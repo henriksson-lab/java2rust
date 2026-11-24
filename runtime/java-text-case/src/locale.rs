@@ -139,11 +139,41 @@ impl Locale {
         variant: &[u16],
         old_iso_codes: bool,
     ) -> Self {
+        Self::factory_metadata(Self::from_legacy_parts(language, country, variant, old_iso_codes))
+    }
+
+    /// Internal boot/provider factory for already resolved metadata, not a Java
+    /// language-tag parser or Locale.Builder implementation. The caller owns
+    /// validation, canonical casing, extension ordering and startup ISO policy.
+    /// In particular, legacy variants may contain arbitrary UTF-16 units.
+    ///
+    /// No parsing, lossy text conversion, ISO alias replacement or ja/th legacy
+    /// extension synthesis occurs here: every supplied unit is retained. All
+    /// five fields participate in the shared factory cache, so unrelated
+    /// scripts/extensions cannot acquire another Locale's owning header.
+    pub fn factory_resolved_parts(
+        language: &[u16],
+        script: &[u16],
+        country: &[u16],
+        variant: &[u16],
+        extensions: &[u16],
+    ) -> Self {
+        Self::factory_metadata(Self {
+            header: Header::Allocated(Arc::new(Metadata {
+                language: Cow::Owned(language.to_vec()),
+                script: Cow::Owned(script.to_vec()),
+                country: Cow::Owned(country.to_vec()),
+                variant: Cow::Owned(variant.to_vec()),
+                extensions: Cow::Owned(extensions.to_vec()),
+            })),
+        })
+    }
+
+    fn factory_metadata(candidate: Self) -> Self {
         use std::{
             collections::HashMap,
             sync::{Mutex, OnceLock, Weak},
         };
-        let candidate = Self::from_legacy_parts(language, country, variant, old_iso_codes);
         for constant in [
             Self::ROOT,
             Self::ENGLISH,

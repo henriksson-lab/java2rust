@@ -1,0 +1,43 @@
+environment	LANG	43,2e,55,54,46,2d,38
+environment	LC_ALL	43,2e,55,54,46,2d,38
+environment	LC_CTYPE	<null>
+environment	TZ	55,54,43
+property	before	user.language	65,6e
+property	before	user.script	<null>
+property	before	user.country	55,53
+property	before	user.variant	<null>
+property	before	user.extensions	75,2d,63,61,2d,6a,61,70,61,6e,65,73,65
+property	before	user.region	<null>
+property	before	user.language.format	<null>
+property	before	user.script.format	<null>
+property	before	user.country.format	<null>
+property	before	user.variant.format	<null>
+property	before	user.extensions.format	
+property	before	user.language.display	<null>
+property	before	user.script.display	<null>
+property	before	user.country.display	<null>
+property	before	user.variant.display	<null>
+property	before	user.extensions.display	<null>
+property	before	user.timezone	<null>
+identity	generic-format=true	generic-display=true	format-display=true	generic-US=false	format-US=false	stable-generic=true	stable-format=true
+zone	id=UTC	raw=0	savings=0	class=sun.util.calendar.ZoneInfo	getter-same=false	same-rules=true
+locale	generic	tag=en-US-u-ca-japanese	key=en_US_#u-ca-japanese	language=65,6e	script=	country=55,53	variant=	extensions=[u]	u=63,61,2d,6a,61,70,61,6e,65,73,65	calendar=japanese	calendarZone=UTC	zero=48	negativePrefix=2d
+locale	format	tag=en-US-u-ca-japanese	key=en_US_#u-ca-japanese	language=65,6e	script=	country=55,53	variant=	extensions=[u]	u=63,61,2d,6a,61,70,61,6e,65,73,65	calendar=japanese	calendarZone=UTC	zero=48	negativePrefix=2d
+locale	display	tag=en-US-u-ca-japanese	key=en_US_#u-ca-japanese	language=65,6e	script=	country=55,53	variant=	extensions=[u]	u=63,61,2d,6a,61,70,61,6e,65,73,65	calendar=japanese	calendarZone=UTC	zero=48	negativePrefix=2d
+property	after	user.language	65,6e
+property	after	user.script	<null>
+property	after	user.country	55,53
+property	after	user.variant	<null>
+property	after	user.extensions	75,2d,63,61,2d,6a,61,70,61,6e,65,73,65
+property	after	user.region	<null>
+property	after	user.language.format	<null>
+property	after	user.script.format	<null>
+property	after	user.country.format	<null>
+property	after	user.variant.format	<null>
+property	after	user.extensions.format	
+property	after	user.language.display	<null>
+property	after	user.script.display	<null>
+property	after	user.country.display	<null>
+property	after	user.variant.display	<null>
+property	after	user.extensions.display	<null>
+property	after	user.timezone	55,54,43

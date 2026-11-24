@@ -1,0 +1,1361 @@
+{
+  "status": "ORIGINAL_PASS",
+  "classification": "controlled installed Linux/JDK19 boot/default original queries only; no host configuration writes, Main edits or Rust/translator work",
+  "before": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap": "bd0840b3992fed79fc1a103bcdc1d7361f789eb6e9de66f6a6ef7b1a6a064da7",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/tzdb.dat": "bb4f4d771d79ed49bd7f09e2be97c934625b672d393ad178b09cae82e996e999",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/libjava.so": "bfe4183b557b230c0059ddc16bd0a8dafcc0fabef9ef20a9645b7953a73f95aa",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/server/libjvm.so": "a8426af20708600f3f4121b7b70bc4244694f899a488c573c7f61177e5e02ea4",
+    "/usr/lib/jvm/java-19-openjdk-amd64/release": "4c138c83c3daa010eb47a16f525a5d556256d6074b30ffaf6ef4e9c2e36255c8",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/LinuxBootDefaults.java": "984ed28bc0b41470cf5ffac330e17295f85bccd7db726176f6649ca1f4c8cd6c",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/run.py": "7995c7dbfc69a96194b4a3c1a264019793a2afd8b1cda40c5ee22eb577d371bf",
+    "/usr/bin/locale": "3a170560cfb65df11896965d7b6d8861d1d336aa8d2c686cc1a766e32bd46cb5",
+    "/usr/bin/strace": "38a5c75cb29dd85ddd7780d54f5bf595554d7a1b5c42524b23065f5dc4c4b01d",
+    "/usr/lib/locale/locale-archive": "05d3da7dce26668fa9cc4cb7f1f7ac25967003becbfdf0346955bee713c7aa7e",
+    "/etc/timezone": "94dd5c87abe6733303e565fbbf0d37777ebfccfaf56f9cb699f8de5aa9317ccc",
+    "/usr/share/zoneinfo/Europe/Stockholm": "5e0a7819287cfa9cdd78978ff13436d235830d48f5ed1ebd87a4584db2d87768",
+    "/usr/share/zoneinfo/Etc/UTC": "8b85846791ab2c8a5463c83a5be3c043e2570d7448434d41398969ed47e3e6f2",
+    "/usr/share/zoneinfo/America/New_York": "e9ed07d7bee0c76a9d442d091ef1f01668fee7c4f26014c0a868b19fe6c18a95"
+  },
+  "links_before": {
+    "/etc/localtime": "/usr/share/zoneinfo/Europe/Stockholm",
+    "/usr/share/zoneinfo/UTC": "Etc/UTC",
+    "/usr/share/zoneinfo/US/Eastern": "../America/New_York"
+  },
+  "environment": {
+    "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+    "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "TZ": "UTC",
+    "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+    "RUST_MIN_STACK": "8388608"
+  },
+  "commands": [
+    {
+      "label": "version",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-version"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 3,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.06527671503135934,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "available-locales",
+      "command": [
+        "/usr/bin/locale",
+        "-a"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 21,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.004000208980869502,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "javac",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac",
+        "-encoding",
+        "UTF-8",
+        "-d",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/LinuxBootDefaults.java"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 22,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.6202839710167609,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "C",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 52,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.21487201796844602,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "C-UTF8",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 76,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.21508264896692708,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "en-US",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "en_US.UTF-8",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 101,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.21508062398061156,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "fr-FR-uninstalled",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "fr_FR.UTF-8",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 125,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.32699477300047874,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "LANG-en-LCTYPE-sv",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "en_US.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608",
+        "LC_CTYPE": "sv_SE.UTF-8"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 149,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.21516942098969594,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "LANG-sv-LCALL-en",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "sv_SE.UTF-8",
+        "LC_ALL": "en_US.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608",
+        "LC_CTYPE": "sv_SE.UTF-8"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 174,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.16940599301597103,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "invalid-LCALL",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "en_US.UTF-8",
+        "LC_ALL": "fr_FR.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608",
+        "LC_CTYPE": "sv_SE.UTF-8"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 199,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.2149788509705104,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "TZ-UTC",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 223,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.21501603798242286,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "TZ-US-Eastern",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "US/Eastern",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 247,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.16471232601907104,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "TZ-America-NY",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "America/New_York",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 271,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.214973485970404,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "TZ-invalid",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "NoSuch/Zone",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 295,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.1650838530040346,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "TZ-POSIX-installed",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "EST5EDT",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 319,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.16464635002193972,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "TZ-POSIX-custom",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "XXX3YYY,M3.2.0,M11.1.0",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 343,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.21492037503048778,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "TZ-colon",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": ":America/New_York",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 367,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.21463788603432477,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "TZ-empty",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 391,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.2151106770033948,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "prop-fr",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.language=fr",
+        "-Duser.country=FR",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 415,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.2151985340169631,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "prop-categories",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.language=de",
+        "-Duser.country=DE",
+        "-Duser.language.format=sv",
+        "-Duser.country.format=SE",
+        "-Duser.language.display=ja",
+        "-Duser.country.display=JP",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 439,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.21499477699398994,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "prop-category-country",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.language=fr",
+        "-Duser.country=FR",
+        "-Duser.country.format=GB",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 465,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.21574937901459634,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "prop-script-variant",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.language=en",
+        "-Duser.country=US",
+        "-Duser.script=Latn",
+        "-Duser.variant=POSIX",
+        "-Duser.script.format=Cyrl",
+        "-Duser.variant.format=FORM",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 491,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.2650279229856096,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "prop-region",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.language=en",
+        "-Duser.country=DE",
+        "-Duser.variant=WIN",
+        "-Duser.region=GB_POSIX",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 520,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.21475830598501489,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "prop-extensions",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.language=en",
+        "-Duser.country=US",
+        "-Duser.extensions=u-ca-japanese-nu-arab",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 546,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.21501164103392512,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "prop-category-extensions",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.language=en",
+        "-Duser.country=US",
+        "-Duser.extensions=u-ca-japanese",
+        "-Duser.extensions.format=u-nu-thai",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 570,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.2150056599639356,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "prop-invalid-extensions",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.language=en",
+        "-Duser.country=US",
+        "-Duser.extensions=not-an-extension",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 595,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.2151970710256137,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "prop-empty-language",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.language=",
+        "-Duser.country=",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 619,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.21521110902540386,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "prop-zone-NY",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.timezone=America/New_York",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 643,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.16691093996632844,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "prop-zone-invalid",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.timezone=NoSuch/Zone",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 667,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.21492136199958622,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "prop-zone-offset",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.timezone=GMT+05:30",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 691,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.16486865800106898,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "prop-zone-empty",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.timezone=",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 715,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.16491762100486085,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "lazy-category",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.language=en",
+        "-Duser.country=US",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults",
+        "lazy"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 739,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.21509448799770325,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "trace-TZ-unset",
+      "command": [
+        "/usr/bin/strace",
+        "-f",
+        "-e",
+        "trace=openat,readlink,readlinkat",
+        "-o",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/trace-TZ-unset.strace",
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 1,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 763,
+            "returncode": 1,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.01611368596786633,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "trace-TZ-Eastern",
+      "command": [
+        "/usr/bin/strace",
+        "-f",
+        "-e",
+        "trace=openat,readlink,readlinkat",
+        "-o",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/trace-TZ-Eastern.strace",
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+        "LinuxBootDefaults"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "US/Eastern",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 1,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 767,
+            "returncode": 1,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.01697114802664146,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "locale-bytecode",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap",
+        "-p",
+        "-c",
+        "java.util.Locale"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 771,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.36567071598256007,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "timezone-bytecode",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap",
+        "-p",
+        "-c",
+        "java.util.TimeZone"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 799,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.3151771519915201,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "systemprops-bytecode",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap",
+        "-p",
+        "-c",
+        "jdk.internal.util.SystemProps"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 825,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.2651340179727413,
+        "error": null,
+        "pending_signal": null
+      }
+    }
+  ],
+  "after": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap": "bd0840b3992fed79fc1a103bcdc1d7361f789eb6e9de66f6a6ef7b1a6a064da7",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/tzdb.dat": "bb4f4d771d79ed49bd7f09e2be97c934625b672d393ad178b09cae82e996e999",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/libjava.so": "bfe4183b557b230c0059ddc16bd0a8dafcc0fabef9ef20a9645b7953a73f95aa",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/server/libjvm.so": "a8426af20708600f3f4121b7b70bc4244694f899a488c573c7f61177e5e02ea4",
+    "/usr/lib/jvm/java-19-openjdk-amd64/release": "4c138c83c3daa010eb47a16f525a5d556256d6074b30ffaf6ef4e9c2e36255c8",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/LinuxBootDefaults.java": "984ed28bc0b41470cf5ffac330e17295f85bccd7db726176f6649ca1f4c8cd6c",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/run.py": "7995c7dbfc69a96194b4a3c1a264019793a2afd8b1cda40c5ee22eb577d371bf",
+    "/usr/bin/locale": "3a170560cfb65df11896965d7b6d8861d1d336aa8d2c686cc1a766e32bd46cb5",
+    "/usr/bin/strace": "38a5c75cb29dd85ddd7780d54f5bf595554d7a1b5c42524b23065f5dc4c4b01d",
+    "/usr/lib/locale/locale-archive": "05d3da7dce26668fa9cc4cb7f1f7ac25967003becbfdf0346955bee713c7aa7e",
+    "/etc/timezone": "94dd5c87abe6733303e565fbbf0d37777ebfccfaf56f9cb699f8de5aa9317ccc",
+    "/usr/share/zoneinfo/Europe/Stockholm": "5e0a7819287cfa9cdd78978ff13436d235830d48f5ed1ebd87a4584db2d87768",
+    "/usr/share/zoneinfo/Etc/UTC": "8b85846791ab2c8a5463c83a5be3c043e2570d7448434d41398969ed47e3e6f2",
+    "/usr/share/zoneinfo/America/New_York": "e9ed07d7bee0c76a9d442d091ef1f01668fee7c4f26014c0a868b19fe6c18a95"
+  },
+  "links_after": {
+    "/etc/localtime": "/usr/share/zoneinfo/Europe/Stockholm",
+    "/usr/share/zoneinfo/UTC": "Etc/UTC",
+    "/usr/share/zoneinfo/US/Eastern": "../America/New_York"
+  },
+  "bookends_equal": true,
+  "all_children_reaped": true
+}

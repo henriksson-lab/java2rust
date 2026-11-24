@@ -22,6 +22,8 @@ fn date_bundle_contains_complete_observations_and_its_reproduction_tools() {
         "scripts/export-java-date-data.java".to_owned(),
         "scripts/export-java-legacy-zone-data.py".to_owned(),
         "scripts/export-java-legacy-zone-data.java".to_owned(),
+        "scripts/export-java-date-profile-data.java".to_owned(),
+        "scripts/export-java-date-profile-data.py".to_owned(),
         "scripts/java_date_asset_inventory.py".to_owned(),
     ]);
     let mut actual = BTreeSet::new();
@@ -58,6 +60,10 @@ fn date_observations_export_as_a_standalone_generated_dependency() {
     let new_york=zones.exact_zone("America/New_York").unwrap();
     assert_eq!(new_york.offsets(0,OffsetMode::Utc),ZoneOffsets{raw:-18_000_000,dst:0});
     assert!(zones.exact_zone("unexported-configuration").is_none());
+    let profiles=java_date_runtime::format_profile::FormatProfileData::bundled();
+    let arabic=profiles.by_java_key(&"ar_EG".encode_utf16().collect::<Vec<_>>()).unwrap();
+    assert_eq!(arabic.negative_prefix,[0x061c,0x002d]);
+    assert!(arabic.parse_integer_only);assert!(!arabic.grouping_used);
 }
 "#,
         }],

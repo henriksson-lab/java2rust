@@ -1,0 +1,401 @@
+Compiled from "SystemProps.java"
+public final class jdk.internal.util.SystemProps {
+  static final boolean $assertionsDisabled;
+
+  private jdk.internal.util.SystemProps();
+    Code:
+       0: aload_0
+       1: invokespecial #1                  // Method java/lang/Object."<init>":()V
+       4: return
+
+  public static java.util.Map<java.lang.String, java.lang.String> initProperties();
+    Code:
+       0: new           #7                  // class jdk/internal/util/SystemProps$Raw
+       3: dup
+       4: invokespecial #9                  // Method jdk/internal/util/SystemProps$Raw."<init>":()V
+       7: astore_0
+       8: aload_0
+       9: invokevirtual #10                 // Method jdk/internal/util/SystemProps$Raw.cmdProperties:()Ljava/util/HashMap;
+      12: astore_1
+      13: aload_1
+      14: ldc           #14                 // String java.home
+      16: invokevirtual #16                 // Method java/util/HashMap.get:(Ljava/lang/Object;)Ljava/lang/Object;
+      19: checkcast     #22                 // class java/lang/String
+      22: astore_2
+      23: getstatic     #24                 // Field $assertionsDisabled:Z
+      26: ifne          43
+      29: aload_2
+      30: ifnonnull     43
+      33: new           #30                 // class java/lang/AssertionError
+      36: dup
+      37: ldc           #32                 // String java.home not set
+      39: invokespecial #34                 // Method java/lang/AssertionError."<init>":(Ljava/lang/Object;)V
+      42: athrow
+      43: aload_1
+      44: ldc           #37                 // String user.home
+      46: aload_0
+      47: bipush        37
+      49: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+      52: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+      55: aload_1
+      56: ldc           #47                 // String user.dir
+      58: aload_0
+      59: bipush        36
+      61: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+      64: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+      67: aload_1
+      68: ldc           #49                 // String user.name
+      70: aload_0
+      71: bipush        38
+      73: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+      76: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+      79: aload_1
+      80: ldc           #51                 // String sun.jnu.encoding
+      82: aload_0
+      83: bipush        34
+      85: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+      88: invokestatic  #53                 // Method put:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+      91: aload_0
+      92: iconst_4
+      93: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+      96: ifnonnull     108
+      99: aload_0
+     100: bipush        34
+     102: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     105: goto          113
+     108: aload_0
+     109: iconst_4
+     110: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     113: astore_3
+     114: aload_1
+     115: ldc           #56                 // String native.encoding
+     117: aload_3
+     118: invokestatic  #53                 // Method put:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     121: aload_1
+     122: ldc           #58                 // String file.encoding
+     124: ldc           #60                 // String UTF-8
+     126: invokevirtual #62                 // Method java/util/HashMap.getOrDefault:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     129: checkcast     #22                 // class java/lang/String
+     132: astore        4
+     134: ldc           #66                 // String COMPAT
+     136: aload         4
+     138: invokevirtual #68                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     141: ifeq          154
+     144: aload_1
+     145: ldc           #58                 // String file.encoding
+     147: aload_3
+     148: invokestatic  #53                 // Method put:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     151: goto          162
+     154: aload_1
+     155: ldc           #58                 // String file.encoding
+     157: aload         4
+     159: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     162: aload_1
+     163: ldc           #72                 // String stdout.encoding
+     165: aload_1
+     166: ldc           #74                 // String sun.stdout.encoding
+     168: aload_0
+     169: bipush        28
+     171: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     174: invokevirtual #62                 // Method java/util/HashMap.getOrDefault:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     177: checkcast     #22                 // class java/lang/String
+     180: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     183: aload_1
+     184: ldc           #72                 // String stdout.encoding
+     186: aload_3
+     187: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     190: aload_1
+     191: ldc           #76                 // String stderr.encoding
+     193: aload_1
+     194: ldc           #78                 // String sun.stderr.encoding
+     196: aload_0
+     197: bipush        27
+     199: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     202: invokevirtual #62                 // Method java/util/HashMap.getOrDefault:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     205: checkcast     #22                 // class java/lang/String
+     208: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     211: aload_1
+     212: ldc           #76                 // String stderr.encoding
+     214: aload_3
+     215: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     218: aload_1
+     219: ldc           #80                 // String os.name
+     221: aload_0
+     222: bipush        21
+     224: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     227: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     230: aload_1
+     231: ldc           #82                 // String os.arch
+     233: aload_0
+     234: bipush        20
+     236: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     239: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     242: aload_1
+     243: ldc           #84                 // String os.version
+     245: aload_0
+     246: bipush        22
+     248: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     251: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     254: aload_1
+     255: ldc           #86                 // String line.separator
+     257: aload_0
+     258: bipush        19
+     260: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     263: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     266: aload_1
+     267: ldc           #88                 // String file.separator
+     269: aload_0
+     270: iconst_5
+     271: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     274: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     277: aload_1
+     278: ldc           #90                 // String path.separator
+     280: aload_0
+     281: bipush        23
+     283: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     286: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     289: aload_1
+     290: ldc           #92                 // String java.io.tmpdir
+     292: aload_0
+     293: bipush        18
+     295: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     298: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     301: aload_1
+     302: ldc           #94                 // String http.proxyHost
+     304: aload_0
+     305: bipush        14
+     307: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     310: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     313: aload_1
+     314: ldc           #96                 // String http.proxyPort
+     316: aload_0
+     317: bipush        15
+     319: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     322: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     325: aload_1
+     326: ldc           #98                 // String https.proxyHost
+     328: aload_0
+     329: bipush        16
+     331: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     334: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     337: aload_1
+     338: ldc           #100                // String https.proxyPort
+     340: aload_0
+     341: bipush        17
+     343: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     346: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     349: aload_1
+     350: ldc           #102                // String ftp.proxyHost
+     352: aload_0
+     353: bipush        11
+     355: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     358: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     361: aload_1
+     362: ldc           #104                // String ftp.proxyPort
+     364: aload_0
+     365: bipush        12
+     367: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     370: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     373: aload_1
+     374: ldc           #106                // String socksProxyHost
+     376: aload_0
+     377: bipush        25
+     379: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     382: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     385: aload_1
+     386: ldc           #108                // String socksProxyPort
+     388: aload_0
+     389: bipush        26
+     391: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     394: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     397: aload_1
+     398: ldc           #110                // String http.nonProxyHosts
+     400: aload_0
+     401: bipush        13
+     403: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     406: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     409: aload_1
+     410: ldc           #112                // String ftp.nonProxyHosts
+     412: aload_0
+     413: bipush        10
+     415: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     418: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     421: aload_1
+     422: ldc           #114                // String socksNonProxyHosts
+     424: aload_0
+     425: bipush        24
+     427: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     430: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     433: aload_1
+     434: ldc           #116                // String sun.arch.abi
+     436: aload_0
+     437: bipush        29
+     439: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     442: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     445: aload_1
+     446: ldc           #118                // String sun.arch.data.model
+     448: aload_0
+     449: bipush        30
+     451: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     454: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     457: aload_1
+     458: ldc           #120                // String sun.os.patch.level
+     460: aload_0
+     461: bipush        35
+     463: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     466: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     469: aload_1
+     470: ldc           #122                // String sun.io.unicode.encoding
+     472: aload_0
+     473: bipush        33
+     475: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     478: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     481: aload_1
+     482: ldc           #124                // String sun.cpu.isalist
+     484: aload_0
+     485: bipush        32
+     487: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     490: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     493: aload_1
+     494: ldc           #126                // String sun.cpu.endian
+     496: aload_0
+     497: bipush        31
+     499: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     502: invokestatic  #43                 // Method putIfAbsent:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;)V
+     505: aload_1
+     506: ldc           #128                // String user.language
+     508: aload_0
+     509: iconst_1
+     510: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     513: aload_0
+     514: bipush        7
+     516: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     519: invokestatic  #130                // Method fillI18nProps:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+     522: aload_1
+     523: ldc           #134                // String user.script
+     525: aload_0
+     526: iconst_2
+     527: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     530: aload_0
+     531: bipush        8
+     533: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     536: invokestatic  #130                // Method fillI18nProps:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+     539: aload_1
+     540: ldc           #136                // String user.country
+     542: aload_0
+     543: iconst_0
+     544: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     547: aload_0
+     548: bipush        6
+     550: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     553: invokestatic  #130                // Method fillI18nProps:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+     556: aload_1
+     557: ldc           #138                // String user.variant
+     559: aload_0
+     560: iconst_3
+     561: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     564: aload_0
+     565: bipush        9
+     567: invokevirtual #39                 // Method jdk/internal/util/SystemProps$Raw.propDefault:(I)Ljava/lang/String;
+     570: invokestatic  #130                // Method fillI18nProps:(Ljava/util/HashMap;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+     573: aload_1
+     574: areturn
+
+  private static void put(java.util.HashMap<java.lang.String, java.lang.String>, java.lang.String, java.lang.String);
+    Code:
+       0: aload_2
+       1: ifnull        11
+       4: aload_0
+       5: aload_1
+       6: aload_2
+       7: invokevirtual #140                // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      10: pop
+      11: return
+
+  private static void putIfAbsent(java.util.HashMap<java.lang.String, java.lang.String>, java.lang.String, java.lang.String);
+    Code:
+       0: aload_2
+       1: ifnull        11
+       4: aload_0
+       5: aload_1
+       6: aload_2
+       7: invokevirtual #142                // Method java/util/HashMap.putIfAbsent:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      10: pop
+      11: return
+
+  private static void fillI18nProps(java.util.HashMap<java.lang.String, java.lang.String>, java.lang.String, java.lang.String, java.lang.String);
+    Code:
+       0: aload_0
+       1: aload_1
+       2: invokevirtual #16                 // Method java/util/HashMap.get:(Ljava/lang/Object;)Ljava/lang/Object;
+       5: checkcast     #22                 // class java/lang/String
+       8: astore        4
+      10: aload         4
+      12: ifnull        16
+      15: return
+      16: aload_2
+      17: ifnull        30
+      20: aload_0
+      21: aload_1
+      22: aload_2
+      23: invokevirtual #140                // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      26: pop
+      27: aload_2
+      28: astore        4
+      30: aload_1
+      31: ldc           #144                // String .display
+      33: invokevirtual #146                // Method java/lang/String.concat:(Ljava/lang/String;)Ljava/lang/String;
+      36: astore        5
+      38: aload_0
+      39: aload         5
+      41: invokevirtual #16                 // Method java/util/HashMap.get:(Ljava/lang/Object;)Ljava/lang/Object;
+      44: checkcast     #22                 // class java/lang/String
+      47: astore        6
+      49: aload         6
+      51: ifnonnull     75
+      54: aload_2
+      55: ifnull        75
+      58: aload_2
+      59: aload         4
+      61: invokevirtual #68                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+      64: ifne          75
+      67: aload_0
+      68: aload         5
+      70: aload_2
+      71: invokevirtual #140                // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      74: pop
+      75: aload_1
+      76: ldc           #150                // String .format
+      78: invokevirtual #146                // Method java/lang/String.concat:(Ljava/lang/String;)Ljava/lang/String;
+      81: astore        7
+      83: aload_0
+      84: aload         7
+      86: invokevirtual #16                 // Method java/util/HashMap.get:(Ljava/lang/Object;)Ljava/lang/Object;
+      89: checkcast     #22                 // class java/lang/String
+      92: astore        8
+      94: aload         8
+      96: ifnonnull     120
+      99: aload_3
+     100: ifnull        120
+     103: aload_3
+     104: aload         4
+     106: invokevirtual #68                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     109: ifne          120
+     112: aload_0
+     113: aload         7
+     115: aload_3
+     116: invokevirtual #140                // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     119: pop
+     120: return
+
+  static {};
+    Code:
+       0: ldc           #25                 // class jdk/internal/util/SystemProps
+       2: invokevirtual #152                // Method java/lang/Class.desiredAssertionStatus:()Z
+       5: ifne          12
+       8: iconst_1
+       9: goto          13
+      12: iconst_0
+      13: putstatic     #24                 // Field $assertionsDisabled:Z
+      16: return
+}
