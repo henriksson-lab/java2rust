@@ -99,3 +99,25 @@ campaign or claim readiness from220 inspected bodies. Full26/allmembers/dependen
 resource/fullRustcrate/parsing/builders/groups/converters/help/error/null/mutable
 state/platform behavior gates remain unchanged. Existing Numbers/RNG/CSV work and
 A663 backlog stay preserved; no new native semantics were admitted by this audit.
+
+Post-baseline conversion control (original Java only):
+/tmp/a929-generic-result-use-aszf0xwk/RESULT.json and javap.stdout.
+Same explicit <List<?>>unchecked() call returns an actual String header. Widening
+to Object succeeds; discarding succeeds; an unused List local assignment and a
+List return each throw ClassCastException after the call effect. javap contains
+checkcast java/util/List only for those narrow uses. JDK19 javac/java/javap use8MB,
+all inputs/tool hashes equal before/after and children reaped. No translator or
+generated production algorithm was edited. This verifies the use-site conversion
+obligation noted above; do not cast every instantiated generic result blindly.
+
+Next chosen implementation batch: general exact lexical/foreign field selection,
+JVM store/return boundary projection and compile-time constant lookup. Use the
+complete actual Option.Builder->private Option(Builder) closure as a meaningful
+execution milestone and regression test, not a substitute delivery scope. This
+batch supplies field/boundary infrastructure needed by subsequent interface and
+parser paths without simultaneously activating functional proxies or Try.
+Detailed reviewed actual examples:
+.tmp/a929-jvm-structural-frontier-audit/FINAL-PLANNING-R1.txt and JSON.
+Body planning performance warrants separate scoped validation/proof profiling;
+do not mix unmeasured guard removal into a semantics batch or rerun full audits
+after each small fix. Existing full delivery requirements remain unchanged.

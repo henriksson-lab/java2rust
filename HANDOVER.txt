@@ -1,3 +1,12 @@
+LATEST COMMITTED AUDIT:8bc2165. Worktreecode matches verifiednormalproducer.
+Nextbatch generalforeign/lexical fieldreceipts+JVMstores/returns/constants; actual
+Option.Builder->privateOption(Builder) isexecutiontest, notnewgoal/scopewaiver.
+Reviewfinal .tmp/a929-jvm-structural-frontier-audit/FINAL-PLANNING-R1.txt+JSON.
+VerifiedoriginalJDKconsumer-cast counterexample
+/tmp/a929-generic-result-use-aszf0xwk/RESULT.json shows sameinstantiatedgenericcall
+wide/discardnocast vsnarrowlocal/returnactualCCE; javapconfirmsuse-sitecast. Preserve
+thisbeforeimplementingresultconversionreceipt. Noactiveprocess/sourceguard.
+
 A929 FULL-MANIFEST AUDIT CHECKPOINT — 2026-11-24; goalACTIVE/UNFULFILLED
 Last committed HEAD28f604c. Current audit infrastructure compiling/verified but
 notyetcommitted. docs/commons-cli-jvm-full-audit-checkpoint.txt contains complete
