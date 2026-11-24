@@ -109,3 +109,180 @@ def verdict(text,wanted):
 def lifecycle_ok(outcome): return outcome.get('started')is True and outcome.get('exit_code')==0 and outcome.get('direct_child_reaped')is True and outcome.get('error')is None and outcome.get('pending_signal')is None and all(r.get('terminal_reaped')is True for r in outcome.get('cleanup',[]))
 def terminal_status(commands,guard_ok,exception=None):
     return 'PASS_BOUNDED_CHECKPOINT'if commands and exception is None and guard_ok and all(lifecycle_ok(c.get('outcome',{}))and c.get('guards_equal')is True and c.get('verdict',{}).get('exact_nonzero_pass',True)for c in commands)else'FAIL_PRESERVED'
+
+# This is an intentionally finite retry policy, not an arbitrary test-file waiver.
+RETRY_TEST='src/jvm_cli_callback_tests.rs'
+RETRY_RECIPES={
+    'scripts/verify-jvm-callback-checkpoint.py',
+    'scripts/checkpoint_support.py',
+    'scripts/test_checkpoint_verifier.py',
+}
+RETRY_OLD_ASSERT='    assert_eq!(method_ids.len(), 33);\n'
+RETRY_NEW_ASSERT='''    assert_eq!(method_ids.len(), expected_methods.len());
+    for (index, id) in method_ids.iter().enumerate() {
+        assert!(!method_ids[..index].contains(id), "duplicate original method declaration");
+    }
+'''
+
+def reviewed_retry_delta(old_source,old_rows,source,rows):
+    """Only the reviewed cardinality assertion fix and three recipe files."""
+    validate_manifest(old_rows);validate_manifest(rows)
+    if set(old_rows)!=set(rows):raise RuntimeError('reuse source census changed')
+    changed={p for p in rows if old_rows[p]!=rows[p]}
+    if RETRY_TEST not in changed or not changed <= RETRY_RECIPES|{RETRY_TEST}:
+        raise RuntimeError('reuse requires the exact reviewed test-only delta')
+    old=(Path(old_source)/RETRY_TEST).read_bytes()
+    new=(Path(source)/RETRY_TEST).read_bytes()
+    before=RETRY_OLD_ASSERT.encode();after=RETRY_NEW_ASSERT.encode()
+    if old.count(before)!=1 or new!=old.replace(before,after,1):
+        raise RuntimeError('reuse test delta exceeds the reviewed assertion correction')
+    return {p:{'before':old_rows[p],'after':rows[p],
+               'kind':'reviewed-test-assertion'if p==RETRY_TEST else'checker-recipe'}
+            for p in sorted(changed)}
+
+class CheckpointReuse:
+    """Reauthenticated old prerequisites; never substitutes for fresh actual CLI.
+
+    Legacy receipts did not digest logs. We reparse their guarded bytes, compare
+    the recorded verdict, and pin the observed bytes for this entire new run.
+    The result remains explicitly attributed to the old source and test host.
+    """
+    def __init__(self,path,source,rows,root,tools,env,specs):
+        self.path=Path(path).resolve();self.work=self.path.parent
+        self.file_rows={str(self.path):sha(self.path)}
+        prior=json.loads(self.path.read_text());self.prior=prior
+        if prior.get('status') not in {'PASS_BOUNDED_CHECKPOINT','FAIL_PRESERVED'}:
+            raise RuntimeError('reuse requires a terminal checkpoint')
+        if prior.get('final_guards_equal')is not True or prior.get('all_started_children_reaped')is not True or prior.get('error') or prior.get('final_guard_error'):
+            raise RuntimeError('prior checkpoint guards/lifecycle/setup failed')
+        if prior.get('scope',{}).get('complete_contract_suite')is not True or prior.get('scope',{}).get('actual_cli_requested')is not True:
+            raise RuntimeError('reuse requires prior complete actual-CLI prerequisites')
+        if {'gate':'runtime','reason':'explicitly skipped','accepted':False} not in prior.get('skipped',[]):
+            raise RuntimeError('finite retry requires prior runtime explicitly skipped')
+        self.old_source=Path(prior['source']['snapshot']).resolve()
+        manifest=self.work/'SOURCE-ROWS.json';self.old_rows=validate_manifest(json.loads(manifest.read_text()))
+        check_frozen_tree(self.old_source,self.old_rows)
+        if prior['source'].get('rows')!=len(self.old_rows) or prior.get('bookends_after',{}).get('source_rows')!=self.old_rows:
+            raise RuntimeError('prior source manifest/bookend mismatch')
+        self.file_rows[str(manifest)]=sha(manifest)
+        self.delta=reviewed_retry_delta(self.old_source,self.old_rows,source,rows)
+        old_tools=prior['guards']['tools']
+        if prior.get('bookends_after',{}).get('tools')!=old_tools:
+            raise RuntimeError('prior tool bookends differ')
+        # Recipe changes are authenticated against their archived old bytes;
+        # every other tool/input must be the same actual current file/hash.
+        recipe_paths={str((Path(root)/p).resolve()):p for p in RETRY_RECIPES}
+        if not set(recipe_paths)<=set(old_tools) or not set(recipe_paths)<=set(tools):
+            raise RuntimeError('missing explicit archived/current recipe role')
+        for path,rel in recipe_paths.items():
+            archived=self.old_source/rel
+            if sha(archived)!=old_tools[path] or self.old_rows.get(rel)!=old_tools[path]:
+                raise RuntimeError('archived prior recipe mismatch: '+rel)
+            self.file_rows[str(archived)]=old_tools[path]
+        old_external={p:h for p,h in old_tools.items()if p not in recipe_paths}
+        current_external={p:h for p,h in tools.items()if p not in recipe_paths}
+        if old_external!=current_external:raise RuntimeError('reuse external tool/input identities differ')
+        check_rows(old_external,'prior external tool/input');self.file_rows.update(old_external)
+        # Only output locations may vary. No silent JDK/profile/stack/feature or
+        # environment changes are covered by the old execution receipts.
+        output_keys={'CARGO_TARGET_DIR','TMPDIR','JAVA2RUST_JVM_CALLBACK_TARGET_DIR','JAVA2RUST_JVM_CLI_CALLBACK_TARGET_DIR'}
+        old_env={k:v for k,v in prior['environment'].items()if k not in output_keys}
+        new_env={k:v for k,v in env.items()if k not in output_keys}
+        if old_env!=new_env:raise RuntimeError('reuse execution environment differs')
+        old_pin=prior.get('bookends_after',{}).get('pin_rows')
+        pin_manifest=self.work/'PIN-ROWS.json'
+        if old_pin is None or json.loads(pin_manifest.read_text())!=old_pin:
+            raise RuntimeError('prior pin manifest/bookend mismatch')
+        self.pin_rows=old_pin;self.file_rows[str(pin_manifest)]=sha(pin_manifest)
+        self.roles=prior['roles'];artifacts=prior['artifacts']
+        if set(artifacts)!=set(prior.get('bookends_after',{}).get('artifacts',{})) or artifacts!=prior['bookends_after']['artifacts']:
+            raise RuntimeError('prior artifact bookends differ')
+        check_rows(artifacts,'prior producer/host');self.file_rows.update(artifacts)
+        if set(self.roles)!={'selected-toolchain','root-libtest','cli-libtest'}:
+            raise RuntimeError('finite retry requires exact root/CLI host roles')
+        for role in ['root-libtest','cli-libtest']:
+            entry=self.roles[role]
+            if artifacts.get(entry['path'])!=entry['sha256']:
+                raise RuntimeError('prior host role/hash mismatch')
+        self.commands={}
+        for command in prior['commands']:
+            label=command.get('label')
+            if not isinstance(label,str)or re.fullmatch('[a-z0-9-]+',label)is None or label in self.commands:
+                raise RuntimeError('invalid/duplicate prior command label')
+            self.commands[label]=command
+            for suffix in ['stdout','stderr']:
+                p=self.work/(label+'.'+suffix);self.file_rows[str(p)]=sha(p)
+            if command.get('guards_equal')is not True:
+                raise RuntimeError('prior command guard failure: '+label)
+            if label!='actual-cli-callbacks' and not lifecycle_ok(command.get('outcome',{})):
+                raise RuntimeError('prior prerequisite command lifecycle failed: '+label)
+        self.specs={s[0]:s for s in specs};self.validated={}
+        if len(self.specs)!=len(specs):raise RuntimeError('duplicate reuse group specification')
+        allowed={'select-cargo','select-rustc','select-rustdoc','root-build','root-list','root-ignored-list','cli-list','cli-ignored-list','actual-cli-callbacks'}|set(self.specs)
+        if not set(self.commands)<=allowed or not allowed-{'select-cargo','select-rustc','select-rustdoc'}<=set(self.commands):
+            raise RuntimeError('prior command/group coverage differs')
+        self.catalogues={}
+        for label,role in [('root','root-libtest'),('cli','cli-libtest')]:
+            host=self.roles[role]['path']
+            for suffix,args in [('list',['--list']),('ignored-list',['--list','--ignored'])]:
+                c=self.commands[label+'-'+suffix]
+                if c['command']!=[host,*args]:raise RuntimeError('prior catalogue host/arguments differ')
+            names=catalogue((self.work/(label+'-list.stdout')).read_text())
+            ignored=set(catalogue((self.work/(label+'-ignored-list.stdout')).read_text()))
+            if not names or len(set(names))!=len(names)or not ignored<=set(names):raise RuntimeError('invalid prior catalogue')
+            self.catalogues[role]=(names,ignored)
+        build=self.work/'root-build.stdout'
+        for role,name,kind in [('root-libtest','new_java2rust',['lib']),('cli-libtest','new-java2rust',['bin'])]:
+            record=cargo_role(cargo_records(build),self.old_source/'Cargo.toml',name,kind,True)
+            if record!=self.roles[role]['cargo_artifact']:raise RuntimeError('prior Cargo role epoch differs')
+        for spec in specs:self._validate_group(spec)
+        actual=self.commands['actual-cli-callbacks'];outcome=actual['outcome']
+        if outcome.get('started')is not True or outcome.get('direct_child_reaped')is not True or outcome.get('error')is not None or outcome.get('pending_signal')is not None or not all(c.get('terminal_reaped')is True for c in outcome.get('cleanup',[])):
+            raise RuntimeError('prior actual child did not finish cleanly')
+        wanted=select_tests(*self.catalogues['root-libtest'],'jvm_cli_callback_tests::',True,1)
+        expected=[self.roles['root-libtest']['path'],'--exact',*wanted,'--test-threads=1','--format','pretty','--color','never','--ignored']
+        if actual['command']!=expected or actual.get('cwd')!=str(self.old_source)or actual.get('environment')!=prior['environment']:
+            raise RuntimeError('prior actual host/recipe differs')
+        actual_verdict=verdict((self.work/'actual-cli-callbacks.stdout').read_text(),wanted)
+        if json.loads(json.dumps(actual_verdict))!=actual.get('verdict',{}):raise RuntimeError('prior actual verdict/log mismatch')
+        if outcome.get('exit_code')not in (0,101):raise RuntimeError('unexpected prior actual exit')
+        if prior['status']=='PASS_BOUNDED_CHECKPOINT' and not actual_verdict['exact_nonzero_pass']:
+            raise RuntimeError('prior passing status disagrees with actual log')
+        self.guard()
+
+    def _validate_group(self,spec):
+        label,role,prefix,count,minimum=spec
+        if label not in self.commands:raise RuntimeError('missing prior prerequisite: '+label)
+        wanted=select_tests(*self.catalogues[role],prefix,False,count,minimum)
+        c=self.commands[label];host=self.roles[role]['path']
+        expected=[host,'--exact',*wanted,'--test-threads=1','--format','pretty','--color','never']
+        if c['command']!=expected or c.get('cwd')!=str(self.old_source)or c.get('environment')!=self.prior['environment']:
+            raise RuntimeError('prior cohort command/host/environment differs: '+label)
+        computed=verdict((self.work/(label+'.stdout')).read_text(),wanted)
+        if not computed['exact_nonzero_pass']or json.loads(json.dumps(computed))!=c.get('verdict',{}):
+            raise RuntimeError('prior cohort verdict/log differs: '+label)
+        self.validated[label]={'label':label,'source_snapshot':str(self.old_source),
+            'source_manifest_sha256':self.file_rows[str(self.work/'SOURCE-ROWS.json')],
+            'host_role':role,'host':host,'host_sha256':self.roles[role]['sha256'],
+            'stdout_sha256':self.file_rows[str(self.work/(label+'.stdout'))],
+            'stderr_sha256':self.file_rows[str(self.work/(label+'.stderr'))],
+            'wanted':wanted,'verdict':computed,'prior_command':c}
+
+    def cohort(self,label,names,ignored):
+        self.guard()
+        spec=self.specs[label];_,role,prefix,count,minimum=spec
+        if (names,set(ignored))!=self.catalogues[role]:raise RuntimeError('fresh/prior test catalogues differ')
+        if select_tests(names,ignored,prefix,False,count,minimum)!=self.validated[label]['wanted']:
+            raise RuntimeError('fresh/prior prerequisite cohort differs')
+        return self.validated[label]
+
+    def guard(self):
+        check_frozen_tree(self.old_source,self.old_rows)
+        check_rows(self.file_rows,'reused evidence')
+
+    def receipt(self):
+        return {'policy':'reviewed-method-count-assertion-retry-v1',
+                'prior_result':str(self.path),'prior_result_sha256':self.file_rows[str(self.path)],
+                'source_delta':self.delta,'prior_source_snapshot':str(self.old_source),
+                'attribution':'old prerequisite hosts/source; current actual CLI always executed fresh',
+                'guarded_prior_files':dict(self.file_rows)}

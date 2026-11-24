@@ -177,6 +177,40 @@ public class CallbackOracle {
   b.type(null);Option reset=b.build();built("reset-type",reset);
   System.out.println("builder-types|"+(initial.getType()==String.class)+":"+(typed.getType()==Integer.class)+":"+(reset.getType()==String.class));
  }
+ static Option stateOption(String name,int count,char separator){return Option.builder(name).numberOfArgs(count).valueSeparator(separator).build();}
+ static void state(String tag,Option option,java.util.List<String> alias){
+  java.util.List<String> values=option.getValuesList();StringBuilder tokens=new StringBuilder();
+  for(int i=0;i<values.size();i++){if(i>0)tokens.append(',');tokens.append(hex(values.get(i)));}
+  System.out.println("values-"+tag+"|"+option.getArgs()+"|"+option.hasValueSeparator()+"|"+values.size()+"|"+tokens+"|"+(values==alias));
+ }
+ static void process(String tag,Option option,String input){
+  try{option.processValue(input);System.out.println("process-"+tag+"|ok");}
+  catch(Throwable error){System.out.println("process-"+tag+"|err|"+hex(error.getClass().getName())+"|"+(error instanceof IllegalArgumentException?hex(error.getMessage()):"-"));}
+ }
+ static void stateful(){
+  Option finite=stateOption("finite",2,'=');java.util.List<String> finiteList=finite.getValuesList();
+  process("finite",finite,"a=b=c");state("finite",finite,finiteList);
+  process("full",finite,"extra");state("full-unchanged",finite,finiteList);
+  finite.clearValues();state("finite-cleared",finite,finiteList);
+  String whole=new String("whole\ud800");process("finite-refill",finite,whole);state("finite-refill",finite,finiteList);
+  System.out.println("value-identity|finite|"+(finite.getValuesList().get(0)==whole));
+  Option single=stateOption("single",1,'=');java.util.List<String> singleList=single.getValuesList();String unsplit=new String("one=two");
+  process("single",single,unsplit);state("single",single,singleList);
+  System.out.println("value-identity|single|"+(single.getValuesList().get(0)==unsplit));
+  Option unlimited=stateOption("unlimited",Option.UNLIMITED_VALUES,'=');java.util.List<String> unlimitedList=unlimited.getValuesList();
+  process("unlimited",unlimited,"=a==\ud800=");state("unlimited",unlimited,unlimitedList);
+  unlimited.clearValues();state("unlimited-cleared",unlimited,unlimitedList);
+  String tail=new String("tail");process("unlimited-refill",unlimited,tail);state("unlimited-refill",unlimited,unlimitedList);
+  System.out.println("value-identity|unlimited|"+(unlimited.getValuesList().get(0)==tail));
+  Option none=stateOption("none",Option.UNINITIALIZED,'\0');java.util.List<String> noneList=none.getValuesList();
+  process("noargs",none,"blocked");state("noargs-unchanged",none,noneList);
+  Option plain=stateOption("plain",2,'\0');java.util.List<String> plainList=plain.getValuesList();String raw=new String("a=b\udfff");
+  process("plain",plain,raw);state("plain",plain,plainList);
+  process("plain-null",plain,null);state("plain-null",plain,plainList);
+  System.out.println("value-identity|plain|"+(plain.getValuesList().get(0)==raw)+":"+(plain.getValuesList().get(1)==null)+":"+(plainList!=finiteList));
+  Option nullSeparator=stateOption("nullseparator",2,'=');java.util.List<String> nullList=nullSeparator.getValuesList();
+  process("separator-null",nullSeparator,null);state("separator-null-unchanged",nullSeparator,nullList);
+ }
  public static void main(String[] args)throws Exception{
   String[] inputs={null,"","?","@","-","a","7","a-b","a.b","\ud800","a\u0301","\u0301"};
   for(int i=0;i<inputs.length;i++)for(int mode=0;mode<3;mode++)emit("base"+i,mode,inputs[i],i%2==0);
@@ -187,6 +221,7 @@ public class CallbackOracle {
   opts[0]='?';longs[0]='-';emit("restored0",0,"!",false);emit("restored1",2,"a-",true);
   Option separator=new Option("sep",DESC);separator.setValueSeparator('=');System.out.println("separator|"+ch(separator.getValueSeparator()));separator.setValueSeparator('\udfff');System.out.println("separator|"+ch(separator.getValueSeparator()));
   builders();
+  stateful();
  }
 }
 "#;
@@ -277,6 +312,50 @@ fn builders<'a>(vm:&'a Jvm,class:&JavaClass<'a>,m:&Methods<'a>,desc:&JavaRef<'a>
  let initial_type=m.type_.invoke_virtual(Some(&initial),&[])?.into_reference()?;let typed_type=m.type_.invoke_virtual(Some(&typed),&[])?.into_reference()?;let reset_type=m.type_.invoke_virtual(Some(&reset),&[])?.into_reference()?;
  println!("builder-types|{}:{}:{}",vm.same(initial_type.as_ref(),Some(m.string_class.as_reference()))?,vm.same(typed_type.as_ref(),Some(integer.as_reference()))?,vm.same(reset_type.as_ref(),Some(m.string_class.as_reference()))?);Ok(())
 }
+fn values<'a>(vm:&'a Jvm,class:&JavaClass<'a>,option:&JavaRef<'a>)->java2rust_jvm::Result<'a,JavaRef<'a>>{Ok(getter_ref(vm,class,option,"getValuesList","()Ljava/util/List;")?.expect("actual values list"))}
+fn observed_value<'a>(vm:&'a Jvm,list:&JavaRef<'a>,index:i32)->java2rust_jvm::Result<'a,Option<JavaRef<'a>>>{let array_list=vm.load_class(&u("java.util.ArrayList"),false)?;method(vm,&array_list,"get","(I)Ljava/lang/Object;")?.invoke_virtual(Some(list),&[A::Int(index)])?.into_reference()}
+fn state<'a>(vm:&'a Jvm,class:&JavaClass<'a>,tag:&str,option:&JavaRef<'a>,alias:&JavaRef<'a>)->java2rust_jvm::Result<'a,()>{
+ let list=values(vm,class,option)?;let array_list=vm.load_class(&u("java.util.ArrayList"),false)?;
+ let size=method(vm,&array_list,"size","()I")?.invoke_virtual(Some(&list),&[])?.into_int()?;let mut tokens=Vec::new();
+ for index in 0..size{tokens.push(encoded(vm,observed_value(vm,&list,index)?.as_ref())?);}
+ let args=method(vm,class,"getArgs","()I")?.invoke_virtual(Some(option),&[])?.into_int()?;
+ let separator=method(vm,class,"hasValueSeparator","()Z")?.invoke_virtual(Some(option),&[])?.into_boolean()?;
+ println!("values-{tag}|{args}|{separator}|{size}|{}|{}",tokens.join(","),vm.same(Some(&list),Some(alias))?);Ok(())
+}
+fn process<'a>(vm:&'a Jvm,class:&JavaClass<'a>,tag:&str,option:&JavaRef<'a>,input:Option<&JavaRef<'a>>)->java2rust_jvm::Result<'a,()>{
+ match method(vm,class,"processValue","(Ljava/lang/String;)V")?.invoke_virtual(Some(option),&[A::Reference(input)]){
+  Ok(value)=>{value.into_void()?;println!("process-{tag}|ok");},
+  Err(Error::Java(error))=>{let name=vm.class_name(&vm.class_of(&error)?)?;let message=if name==u("java.lang.IllegalArgumentException"){encoded(vm,vm.throwable_message(&error)?.as_ref())?}else{"-".into()};println!("process-{tag}|err|{}|{message}",hex(&name));},
+  Err(host)=>return Err(host),
+ }Ok(())
+}
+fn state_option<'a>(vm:&'a Jvm,class:&JavaClass<'a>,name:&str,count:i32,separator:u16)->java2rust_jvm::Result<'a,JavaRef<'a>>{
+ let name=vm.new_string(&u(name))?;let b=method(vm,class,"builder","(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;")?.invoke_static(&[A::Reference(Some(&name))])?.into_reference()?.expect("Builder");let builder_class=vm.class_of(&b)?;
+ method(vm,&builder_class,"numberOfArgs","(I)Lorg/apache/commons/cli/Option$Builder;")?.invoke_virtual(Some(&b),&[A::Int(count)])?.into_reference()?;
+ method(vm,&builder_class,"valueSeparator","(C)Lorg/apache/commons/cli/Option$Builder;")?.invoke_virtual(Some(&b),&[A::Char(separator)])?.into_reference()?;
+ Ok(method(vm,&builder_class,"build","()Lorg/apache/commons/cli/Option;")?.invoke_virtual(Some(&b),&[])?.into_reference()?.expect("Option"))
+}
+fn clear<'a>(vm:&'a Jvm,class:&JavaClass<'a>,option:&JavaRef<'a>)->java2rust_jvm::Result<'a,()>{method(vm,class,"clearValues","()V")?.invoke_virtual(Some(option),&[])?.into_void()}
+fn stateful<'a>(vm:&'a Jvm,class:&JavaClass<'a>)->java2rust_jvm::Result<'a,()>{
+ let finite=state_option(vm,class,"finite",2,61)?;let finite_list=values(vm,class,&finite)?;
+ process(vm,class,"finite",&finite,Some(&vm.new_string(&u("a=b=c"))?))?;state(vm,class,"finite",&finite,&finite_list)?;
+ process(vm,class,"full",&finite,Some(&vm.new_string(&u("extra"))?))?;state(vm,class,"full-unchanged",&finite,&finite_list)?;
+ clear(vm,class,&finite)?;state(vm,class,"finite-cleared",&finite,&finite_list)?;
+ let whole=vm.new_string(&[119,104,111,108,101,0xd800])?;process(vm,class,"finite-refill",&finite,Some(&whole))?;state(vm,class,"finite-refill",&finite,&finite_list)?;
+ println!("value-identity|finite|{}",vm.same(observed_value(vm,&finite_list,0)?.as_ref(),Some(&whole))?);
+ let single=state_option(vm,class,"single",1,61)?;let single_list=values(vm,class,&single)?;let unsplit=vm.new_string(&u("one=two"))?;
+ process(vm,class,"single",&single,Some(&unsplit))?;state(vm,class,"single",&single,&single_list)?;println!("value-identity|single|{}",vm.same(observed_value(vm,&single_list,0)?.as_ref(),Some(&unsplit))?);
+ let unlimited=state_option(vm,class,"unlimited",-2,61)?;let unlimited_list=values(vm,class,&unlimited)?;
+ process(vm,class,"unlimited",&unlimited,Some(&vm.new_string(&[61,97,61,61,0xd800,61])?))?;state(vm,class,"unlimited",&unlimited,&unlimited_list)?;
+ clear(vm,class,&unlimited)?;state(vm,class,"unlimited-cleared",&unlimited,&unlimited_list)?;
+ let tail=vm.new_string(&u("tail"))?;process(vm,class,"unlimited-refill",&unlimited,Some(&tail))?;state(vm,class,"unlimited-refill",&unlimited,&unlimited_list)?;
+ println!("value-identity|unlimited|{}",vm.same(observed_value(vm,&unlimited_list,0)?.as_ref(),Some(&tail))?);
+ let none=state_option(vm,class,"none",-1,0)?;let none_list=values(vm,class,&none)?;process(vm,class,"noargs",&none,Some(&vm.new_string(&u("blocked"))?))?;state(vm,class,"noargs-unchanged",&none,&none_list)?;
+ let plain=state_option(vm,class,"plain",2,0)?;let plain_list=values(vm,class,&plain)?;let raw=vm.new_string(&[97,61,98,0xdfff])?;
+ process(vm,class,"plain",&plain,Some(&raw))?;state(vm,class,"plain",&plain,&plain_list)?;process(vm,class,"plain-null",&plain,None)?;state(vm,class,"plain-null",&plain,&plain_list)?;
+ println!("value-identity|plain|{}:{}:{}",vm.same(observed_value(vm,&plain_list,0)?.as_ref(),Some(&raw))?,observed_value(vm,&plain_list,1)?.is_none(),!vm.same(Some(&plain_list),Some(&finite_list))?);
+ let null_separator=state_option(vm,class,"nullseparator",2,61)?;let null_list=values(vm,class,&null_separator)?;process(vm,class,"separator-null",&null_separator,None)?;state(vm,class,"separator-null-unchanged",&null_separator,&null_list)?;Ok(())
+}
 pub fn run(){let mut vm=Jvm::start("",true).unwrap();{let absent=vm.load_class(&u("org.apache.commons.cli.Option"),false);assert!(matches!(absent,Err(Error::Java(_))));}
  with_selected_jvm_callbacks(&vm,|context|{
   let option=context._definitions.classes.get("org.apache.commons.cli.Option").expect("exact SOURCE definition");let class=option.class();
@@ -295,6 +374,7 @@ pub fn run(){let mut vm=Jvm::start("",true).unwrap();{let absent=vm.load_class(&
   vm.char_array_set(Some(&a),0,63)?;vm.char_array_set(Some(&b),0,45)?;emit(&vm,&ctors,&m,&desc,&long,"restored0",0,Some(vec![33]),false)?;emit(&vm,&ctors,&m,&desc,&long,"restored1",2,Some(vec![97,45]),true)?;
   let sep=ctors[1].begin_birth()?.finish(&[A::Reference(Some(&vm.new_string(&u("sep"))?)),A::Reference(Some(&desc))])?;let setter=method(&vm,class,"setValueSeparator","(C)V")?;for value in [61u16,0xdfff]{setter.invoke_virtual(Some(&sep),&[A::Char(value)])?.into_void()?;println!("separator|{:04x}",m.sep.invoke_virtual(Some(&sep),&[])?.into_char()?);}
   builders(&vm,class,&m,&desc,&long)?;
+  stateful(&vm,class)?;
   Ok(())
  }).unwrap();vm.close().unwrap();}
 }
@@ -410,8 +490,21 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
             .unwrap()
             .lines()
             .count(),
-        56
+        82
     );
+    let prior_rows = baseline
+        .stdout
+        .split_inclusive(|byte| *byte == b'\n')
+        .take(56)
+        .flatten()
+        .copied()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        digest(&prior_rows),
+        "ce50e3d67329038a0cfd87cde87ec5b315f726e401dcc95177f3fc76901874a5",
+        "prior56 rows must remain byteexact prefix"
+    );
+
     let original = Arc::new(
         VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
             jdk_home: jdk.clone(),
@@ -478,6 +571,11 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         ("getType", "()Ljava/lang/Object;"),
         ("getValueSeparator", "()C"),
         ("setValueSeparator", "(C)V"),
+        ("acceptsArg", "()Z"),
+        ("add", "(Ljava/lang/String;)V"),
+        ("clearValues", "()V"),
+        ("hasValueSeparator", "()Z"),
+        ("processValue", "(Ljava/lang/String;)V"),
         ("hasArg", "()Z"),
         ("hasArgs", "()Z"),
         ("hasLongOpt", "()Z"),
@@ -618,7 +716,19 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
                             .collect::<Vec<_>>();
                         assert_eq!(compiled.len(), 1);
                         assert_eq!(compiled[0].flags() & 0x051f, flags(&method.modifiers));
-                        if validator || (builder && id.original_name() == "toType") {
+                        // Stateful Option coverage includes the original private
+                        // and package-private helpers, with their access intact.
+                        let stateful_access = match (binary.as_str(), id.original_name(), desc.as_str()) {
+                            ("org.apache.commons.cli.Option", "acceptsArg", "()Z")
+                            | ("org.apache.commons.cli.Option", "clearValues", "()V")
+                            | ("org.apache.commons.cli.Option", "processValue", "(Ljava/lang/String;)V") => Some(0),
+                            ("org.apache.commons.cli.Option", "add", "(Ljava/lang/String;)V") => Some(0x0002),
+                            ("org.apache.commons.cli.Option", "hasValueSeparator", "()Z") => Some(0x0001),
+                            _ => None,
+                        };
+                        if let Some(access) = stateful_access {
+                            assert_eq!(flags(&method.modifiers) & 0x000f, access);
+                        } else if validator || (builder && id.original_name() == "toType") {
                             assert!(method.modifiers.contains(&Modifier::Static));
                         } else {
                             assert!(method.modifiers.contains(&Modifier::Public));
@@ -747,7 +857,10 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         observed_ctors,
         ctor_descriptors.into_iter().map(str::to_owned).collect()
     );
-    assert_eq!(method_ids.len(), 33);
+    assert_eq!(method_ids.len(), expected_methods.len());
+    for (index, id) in method_ids.iter().enumerate() {
+        assert!(!method_ids[..index].contains(id), "duplicate original method declaration");
+    }
     assert_eq!(field_ids.len(), 9);
     assert_eq!(public_ctors.len(), 3);
     assert_eq!(private_ctors.len(), 2);
@@ -766,7 +879,7 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         .collect::<Vec<_>>();
     assert_eq!(
         ids.len(),
-        51,
+        56,
         "complete selected Builder/private-constructor milestone"
     );
     assert_eq!(
@@ -807,35 +920,55 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         6,
         "all five private Option(Builder) actions and the Builder(String) body must be selected"
     );
-    assert!(
-        plan.callbacks()
-            .iter()
-            .any(|s| s.kind() == CallbackKind::ConstructorFinalRhs && ids.contains(&s.id()))
-    );
-    assert!(
-        plan.callbacks()
-            .iter()
-            .any(|s| s.kind() == CallbackKind::ConstructorStatements && ids.contains(&s.id()))
-    );
+    assert!(plan
+        .callbacks()
+        .iter()
+        .any(|s| s.kind() == CallbackKind::ConstructorFinalRhs && ids.contains(&s.id())));
+    assert!(plan
+        .callbacks()
+        .iter()
+        .any(|s| s.kind() == CallbackKind::ConstructorStatements && ids.contains(&s.id())));
 
-    assert!(
-        plan.callbacks()
-            .iter()
-            .filter(|s| s.declaration().is_some_and(|id| private_ctors.contains(id)))
-            .all(|s| ids.contains(&s.id()))
-    );
-    assert!(
-        plan.callbacks()
-            .iter()
-            .filter(|s| s.declaration().is_some_and(|id| public_ctors.contains(id)))
-            .all(|s| s.kind() != CallbackKind::ConstructorArgument)
-    );
+    assert!(plan
+        .callbacks()
+        .iter()
+        .filter(|s| s.declaration().is_some_and(|id| private_ctors.contains(id)))
+        .all(|s| ids.contains(&s.id())));
+    assert!(plan
+        .callbacks()
+        .iter()
+        .filter(|s| s.declaration().is_some_and(|id| public_ctors.contains(id)))
+        .all(|s| s.kind() != CallbackKind::ConstructorArgument));
     assert_eq!(
         plan.callbacks().len(),
         420,
         "complete untouched CLI callback manifest"
     );
+    let prior_callbacks = [
+        214, 215, 216, 217, 218, 219, 220, 224, 228, 229, 230, 231, 233, 234, 235, 237, 238, 240,
+        241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 258, 259, 261, 262, 265, 266, 267,
+        268, 273, 274, 275, 277, 279, 281, 284, 296, 332, 333, 334, 335, 336, 337,
+    ];
+    assert!(
+        prior_callbacks.iter().all(|id| ids.contains(id)),
+        "prior51 callback coverage must remain selected"
+    );
+    let expected_callbacks = prior_callbacks
+        .into_iter()
+        .chain([252, 253, 255, 282, 285])
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        ids.iter().copied().collect::<BTreeSet<_>>(),
+        expected_callbacks,
+        "only five exact stateful Option method bodies may join prior coverage"
+    );
+
     let unbound=plan.callbacks().iter().filter(|s|!ids.contains(&s.id())).map(|s|serde_json::json!({"id":s.id(),"kind":format!("{:?}",s.kind()),"owner":s.owner().original_name(),"source":s.source(),"range":s.original_range()})).collect::<Vec<_>>();
+    assert_eq!(
+        unbound.len(),
+        364,
+        "exact five additional SOURCE methods; no hidden unbound changes"
+    );
     std::fs::write(work.join("SELECTION.json"),serde_json::to_vec_pretty(&serde_json::json!({"selected":ids,"declarations":selection_rows,"unbound":unbound,"private_builder_constructors":"exact original Option(Builder) and Builder(String) actions selected"})).unwrap()).unwrap();
     let component = jvm_component::compile_selected_callbacks(
         &jvm_component::Request {
@@ -910,5 +1043,5 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         .map(|p| (p.clone(), hash(p)))
         .collect::<BTreeMap<_, _>>();
     assert_eq!(tools_before, tools_after);
-    std::fs::write(work.join("RESULT.json"),serde_json::to_vec_pretty(&serde_json::json!({"status":"PASS_SELECTED_ACTUAL_CLI_COMPONENT_PARITY_NOT_WHOLE_SOURCE_AUTHORITY","pin_before":before,"pin_after":after,"tools_before":tools_before,"tools_after":tools_after,"selected":ids,"unbound":unbound,"definition_classes":expected.classes().len(),"original_rows":56,"external_target":target,"stdout_sha256":digest(&actual.stdout)})).unwrap()).unwrap();
+    std::fs::write(work.join("RESULT.json"),serde_json::to_vec_pretty(&serde_json::json!({"status":"PASS_SELECTED_ACTUAL_CLI_COMPONENT_PARITY_NOT_WHOLE_SOURCE_AUTHORITY","pin_before":before,"pin_after":after,"tools_before":tools_before,"tools_after":tools_after,"selected":ids,"unbound":unbound,"definition_classes":expected.classes().len(),"original_rows":82,"external_target":target,"stdout_sha256":digest(&actual.stdout)})).unwrap()).unwrap();
 }

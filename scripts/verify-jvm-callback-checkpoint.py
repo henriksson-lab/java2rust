@@ -26,6 +26,8 @@ CORE += [('native-reference-joins','reference_aggregate_join::tests::'),('native
 CORE_MINIMUM.update({'native-reference-joins':7,'native-null-conditional-shape':1})
 CORE[1:1]=[('primitive-conditional-types','primitive_conditional_type::tests::'),('primitive-conditional-resolver','resolve::primitive_conditional_argument_contracts::'),('parameterized-arguments','original_java_authority::executable_adaptation::parameterized_argument_contracts::')]
 CORE_MINIMUM.update({'primitive-conditional-types':4,'primitive-conditional-resolver':1,'parameterized-arguments':1})
+CORE[1:1]=[('public-interface','jvm_operation_plan::tests::owned_public_interface_calls_plan_and_lower_without_admitting_generic_result_casts_or_source_interfaces'),('public-interface-receipt','jvm_operation_plan::tests::public_interface_receipt_cannot_be_reused_for_another_target_or_dispatch_mode')]
+CORE_MINIMUM.update({'public-interface':1,'public-interface-receipt':1})
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'
 PIN_SHA='9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1'
 
@@ -45,6 +47,7 @@ def arguments(argv=None):
     p.add_argument('--source-manifest',type=Path)
     p.add_argument('--commons-cli-source',type=Path,help='Required for --actual-cli; exact untouched1.9.0 checkout')
     p.add_argument('--actual-cli',action='store_true')
+    p.add_argument('--reuse-checkpoint',type=Path,help='Finite reviewed method-count retry: reuse authenticated old core/basic evidence, always run current actual CLI')
     p.add_argument('--skip-runtime',action='store_true')
     p.add_argument('--contract-cohort',action='append',choices=[label for label,_ in CORE],help='Run selected contracts plus mandatory owned-parser preparation and executable parity; omitted contracts are recorded as unverified')
     p.add_argument('--expected-runtime-docs',type=int,default=7)
@@ -56,6 +59,7 @@ def arguments(argv=None):
     if bool(a.source_snapshot)!=bool(a.source_manifest):p.error('snapshot and manifest must be supplied together')
     if a.actual_cli and not a.commons_cli_source:p.error('--actual-cli requires --commons-cli-source')
     if a.actual_cli and a.contract_cohort:p.error('--actual-cli requires the complete contract suite')
+    if a.reuse_checkpoint and (not a.actual_cli or not a.skip_runtime or a.contract_cohort):p.error('--reuse-checkpoint requires --actual-cli --skip-runtime and the complete prior contract suite')
     if a.min_free_gib<0:p.error('free-space floor cannot be negative')
     if a.expected_runtime_docs<1 or a.command_timeout<1 or a.cli_timeout<1:p.error('counts/timeouts must be positive')
     return a
@@ -70,7 +74,7 @@ def main(argv=None):
     work.mkdir(parents=True,exist_ok=False)
     result={'status':'RUNNING','scope':{'kind':'selected JVM callback checkpoint','whole_cli_accepted':False,'whole_source_authority':False,'actual_cli_requested':a.actual_cli},'commands':[],'skipped':[],'artifacts':{},'roles':{},'environment':{},'guards':{}}
     save=lambda:support.atomic_json(work/'RESULT.json',result)
-    commands=result['commands'];artifacts=result['artifacts'];exception=None;guard_ok=False;guard=None
+    commands=result['commands'];artifacts=result['artifacts'];exception=None;guard_ok=False;guard=None;reuse=None;group_passed={}
     def halt(sig,frame):raise KeyboardInterrupt('checkpoint signal '+str(sig))
     previous={sig:signal.signal(sig,halt) for sig in (signal.SIGINT,signal.SIGTERM)}
     try:
@@ -114,6 +118,7 @@ def main(argv=None):
             support.check_rows(tool_rows,'tool/input');support.check_rows(artifacts,'producer/host')
             if pin_rows is not None:
                 if support.relative_rows(pin,pin_rows)!=pin_rows or support.git(pin,'rev-parse','HEAD').decode().strip()!=PIN_COMMIT or support.git(pin,'status','--porcelain'):raise RuntimeError('CLI pin drift')
+            if reuse is not None:reuse.guard()
         def run(label,command,timeout=None,must_pass=True):
             guard();free=shutil.disk_usage(work).free
             free_volumes={str(p):shutil.disk_usage(p).free for p in [work,build,runtime]}
@@ -129,9 +134,14 @@ def main(argv=None):
             run(label+'-list',[host,'--list']);run(label+'-ignored-list',[host,'--list','--ignored'])
             return support.catalogue((work/(label+'-list.stdout')).read_text()),set(support.catalogue((work/(label+'-ignored-list.stdout')).read_text()))
         def cohort(label,host,all_names,ignored,prefix,ignored_mode=False,count=None,timeout=None,minimum=None):
+            if reuse is not None and label in reuse.specs:
+                guard();entry=reuse.cohort(label,all_names,ignored)
+                result['reused_groups'].append(entry);group_passed[label]=True
+                save();print('REUSED '+label+' FROM '+entry['host'],flush=True);guard();return True
             wanted=support.select_tests(all_names,ignored,prefix,ignored_mode,count,minimum);args=[host,'--exact',*wanted,'--test-threads=1','--format','pretty','--color','never']
             if ignored_mode:args+=['--ignored']
-            entry=run(label,args,timeout,must_pass=False);entry['verdict']=support.verdict((work/(label+'.stdout')).read_text(),wanted);save();return support.lifecycle_ok(entry['outcome'])and entry['verdict']['exact_nonzero_pass']
+            if label=='actual-cli-callbacks':args+=['--show-output']
+            entry=run(label,args,timeout,must_pass=False);entry['verdict']=support.verdict((work/(label+'.stdout')).read_text(),wanted);group_passed[label]=support.lifecycle_ok(entry['outcome'])and entry['verdict']['exact_nonzero_pass'];save();return group_passed[label]
         # Resolve rustup proxies in the exact source cwd before executing Cargo.
         # Query commands themselves are lifecycle-owned and input-guarded.
         selected={}
@@ -146,6 +156,16 @@ def main(argv=None):
         cargo=selected['cargo'];rustc=selected['rustc'];rustdoc=selected['rustdoc']
         env.update(CARGO=cargo,RUSTC=rustc,RUSTDOC=rustdoc,PATH=str(Path(cargo).parent)+':'+env['PATH'])
         result['environment']=dict(env);result['roles']['selected-toolchain']=selected;save();guard()
+        if a.reuse_checkpoint:
+            specs=[('audit-cli-contracts','cli-libtest','jvm_audit_cli_contracts::',4,None),
+                   *[(label,'root-libtest',prefix,None,CORE_MINIMUM[label])for label,prefix in CORE],
+                   ('callback-parity','root-libtest','jvm_component_callback_tests::',1,None)]
+            reuse=support.CheckpointReuse(a.reuse_checkpoint,source,rows,root,tool_rows,env,specs)
+            if reuse.pin_rows!=pin_rows:raise RuntimeError('reuse/current CLI pin rows differ')
+            result['reuse']=reuse.receipt();result['reused_groups']=[]
+            result['scope'].update(verification_mode='fresh_actual_with_attributed_prior_prerequisites',
+                current_host_complete_contract_suite=False,runtime_verified_in_this_checkpoint=False)
+            save();guard()
         run('root-build',[cargo,'test','--offline','--locked','--lib','--bin','new-java2rust','--no-run','--message-format=json'])
         record=support.cargo_role(support.cargo_records(work/'root-build.stdout'),source/'Cargo.toml','new_java2rust',['lib'],True)
         host=support.copy_artifact(record['executable'],work/'producer/root-libtest',artifacts);result['roles']['root-libtest']={'path':host,'sha256':artifacts[host],'cargo_artifact':record};save()
@@ -162,12 +182,11 @@ def main(argv=None):
                 result['skipped'].append({'gate':label,'reason':'focused contract selection','accepted':False});save()
                 continue
             passed=cohort(label,host,names,ignored,prefix,minimum=CORE_MINIMUM[label])
-            if label in {'owned-parser-preparation','primitive-conditional-types','primitive-conditional-resolver','parameterized-arguments','conditional-recipes'} and not passed:
+            if label in {'owned-parser-preparation','public-interface','public-interface-receipt','primitive-conditional-types','primitive-conditional-resolver','parameterized-arguments','conditional-recipes'} and not passed:
                 result['skipped'].append({'gate':'remaining-contracts-and-runtime','reason':label+' prerequisite failed','accepted':False});save()
                 raise RuntimeError(label+' failed; repair shared pipeline before expensive component gates')
         basic=cohort('callback-parity',host,names,ignored,'jvm_component_callback_tests::',count=1)
-        composition=next((c for c in commands if c['label']=='primitive-composition'),None)
-        composition_ok=composition is not None and support.lifecycle_ok(composition['outcome'])and composition.get('verdict',{}).get('exact_nonzero_pass',False)
+        composition_ok=group_passed.get('primitive-composition',False)
         if a.actual_cli:
             if basic and composition_ok:cohort('actual-cli-callbacks',host,names,ignored,'jvm_cli_callback_tests::',True,1,a.cli_timeout)
             else:result['skipped'].append({'gate':'actual-cli-callbacks','reason':'basic executable/composition prerequisite failed','accepted':False});save()
@@ -175,9 +194,9 @@ def main(argv=None):
         if not a.skip_runtime:
             env['CARGO_TARGET_DIR']=str(runtime)
             manifest=source/'runtime/java-jvm/Cargo.toml';cmd=[cargo,'test','--offline','--locked','--manifest-path',str(manifest),'--no-run','--message-format=json']
-            for name in ['authenticated_callbacks','callbacks','fields','platform']:cmd+=['--test',name]
+            for name in ['authenticated_callbacks','callbacks','fields','platform','interfaces']:cmd+=['--test',name]
             run('runtime-build',cmd);records=support.cargo_records(work/'runtime-build.stdout')
-            for name in ['authenticated_callbacks','callbacks','fields','platform']:
+            for name in ['authenticated_callbacks','callbacks','fields','platform','interfaces']:
                 record=support.cargo_role(records,manifest,name,['test'],True);executable=support.copy_artifact(record['executable'],work/'producer'/name,artifacts);result['roles'][name]={'path':executable,'sha256':artifacts[executable],'cargo_artifact':record};save();all_names,ignored_names=host_catalogue(name,executable);cohort('runtime-'+name,executable,all_names,ignored_names,'')
             entry=run('runtime-docs',[cargo,'test','--offline','--locked','--manifest-path',str(manifest),'--doc'],must_pass=False)
             text=(work/'runtime-docs.stdout').read_text();observed=support.observed_tests(text);entry['verdict']=support.verdict(text,[n for n,s in observed]);entry['verdict']['exact_nonzero_pass']&=len(observed)==a.expected_runtime_docs;save()
