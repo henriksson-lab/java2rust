@@ -226,160 +226,268 @@ pub(crate) struct SelectedCallbacks {
     pub(crate) unbound_callbacks: Vec<u32>,
 }
 
+pub use crate::jvm_callback_audit::{JvmAuditReport, JvmAuditRequest, audit};
+
+/// Shared callback preparation is borrowed only for one closure invocation.
+/// It is neither a self-referential owner nor a new SOURCE execution receipt.
+pub(crate) struct PreparedCallbackFrame<'a> {
+    pub(crate) context: &'a crate::BatchTranslationContext,
+    pub(crate) world: &'a crate::execution_world::WorldPlan,
+    pub(crate) census: &'a crate::jvm_operation_plan::MetadataCensus,
+    pub(crate) provenance: &'a crate::jvm_operation_plan::CurrentBodyProvenance,
+    pub(crate) original: &'a Arc<VerifiedOriginalEnvironment>,
+    pub(crate) expected: &'a Arc<crate::jvm_source_scaffold::ExpectedDefinitionClosure>,
+    pub(crate) prepare_timings_ms: std::collections::BTreeMap<String, u128>,
+    profile: &'a mut CallbackProfile,
+}
+impl PreparedCallbackFrame<'_> {
+    pub(crate) fn mark(&mut self, phase: &str) {
+        self.profile.mark(phase);
+    }
+}
+struct CallbackProfile {
+    started: std::time::Instant,
+    previous: std::time::Instant,
+    timings_ms: std::collections::BTreeMap<String, u128>,
+}
+impl CallbackProfile {
+    fn new() -> Self {
+        let now = std::time::Instant::now();
+        Self {
+            started: now,
+            previous: now,
+            timings_ms: Default::default(),
+        }
+    }
+    fn mark(&mut self, phase: &str) {
+        let now = std::time::Instant::now();
+        let elapsed_ms = now.duration_since(self.previous).as_millis();
+        self.timings_ms.insert(phase.into(), elapsed_ms);
+        if std::env::var_os("JAVA2RUST_JVM_COMPONENT_PROFILE").is_some() {
+            eprintln!(
+                "JVM_COMPONENT {phase} elapsed_ms={} total_ms={}",
+                elapsed_ms,
+                now.duration_since(self.started).as_millis()
+            );
+        }
+        self.previous = now;
+    }
+}
+
+/// Prepare exactly one same-environment callback world. Both input bookends
+/// run after the closure or any ordinary preparation failure, preserving the
+/// original failure together with any later drift. Panics remain internal
+/// failures for the outer owner; they are never converted into body frontiers.
+pub(crate) fn with_prepared_callbacks<T>(
+    request: &Request,
+    original: &Arc<VerifiedOriginalEnvironment>,
+    expected: &Arc<crate::jvm_source_scaffold::ExpectedDefinitionClosure>,
+    run: impl FnOnce(PreparedCallbackFrame<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    use crate::jvm_operation_plan::{CurrentBodyProvenance, MetadataCensus};
+    let mut profile = CallbackProfile::new();
+    let outcome = (|| {
+        expected.plan().validate_unchanged()?;
+        original.validate_unchanged()?;
+        if !expected.plan().matches_environment(original) {
+            return Err(
+                "callback metadata and bodies require the same owned original analysis execution"
+                    .into(),
+            );
+        }
+        let requested_order = request
+            .source_files
+            .iter()
+            .map(|path| path.canonicalize().map_err(|error| error.to_string()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let requested = requested_order
+            .iter()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
+        let units = expected.plan().original_units();
+        let expected_paths = units
+            .iter()
+            .map(|unit| unit.path().to_owned())
+            .collect::<std::collections::BTreeSet<_>>();
+        if requested.len() != request.source_files.len()
+            || expected_paths.len() != units.len()
+            || requested != expected_paths
+        {
+            return Err("selected callback source census differs from metadata closure".into());
+        }
+        // These decoded strings belong to the SAME immutable source/codec
+        // plan already guarded by expected. Re-reading as UTF8 would change
+        // the input for a genuine non-UTF8 loaded original source universe.
+        let by_path = units
+            .iter()
+            .map(|unit| (unit.path(), unit.source()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let texts = requested_order
+            .iter()
+            .map(|path| {
+                by_path
+                    .get(path.as_path())
+                    .map(|text| (*text).to_owned())
+                    .ok_or_else(|| "requested source absent from metadata closure".to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        profile.mark("inputs");
+        let (built, world) = prepare_context(
+            request,
+            original,
+            &texts,
+            crate::execution_world::ExecutionWorld::Jvm,
+        )?;
+        profile.mark("prepare_context");
+        let context = &built.context;
+        let census = MetadataCensus::from_expected_closure(expected)
+            .map_err(|error| format!("{}: {}", error.code(), error.detail()))?;
+        profile.mark("metadata_census");
+        let provenance = CurrentBodyProvenance::for_prepared_program(
+            &context.support_program,
+            original,
+            &world,
+            &census,
+            context
+                .callable_context
+                .prepared_original_types()
+                .ok_or("selected JVM callback needs sealed original preparation")?,
+            &context.external_facts,
+        )
+        .map_err(|error| format!("{}: {}", error.code(), error.detail()))?;
+        profile.mark("provenance_replay");
+        let prepare_timings_ms = profile.timings_ms.clone();
+        run(PreparedCallbackFrame {
+            context,
+            world: &world,
+            census: &census,
+            provenance: &provenance,
+            original,
+            expected,
+            prepare_timings_ms,
+            profile: &mut profile,
+        })
+    })();
+    // Evaluate BOTH independently even if preparation or run returned Err.
+    let expected_bookend = expected.plan().validate_unchanged();
+    let original_bookend = original.validate_unchanged();
+    profile.mark("final_bookends");
+    let errors = [
+        expected_bookend
+            .err()
+            .map(|error| format!("callback metadata postbookend: {error}")),
+        original_bookend
+            .err()
+            .map(|error| format!("original analysis postbookend: {error}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
+    if errors.is_empty() {
+        outcome
+    } else {
+        Err(match outcome {
+            Ok(_) => errors.join("\n"),
+            Err(error) => format!("{error}\n{}", errors.join("\n")),
+        })
+    }
+}
+
 pub(crate) fn compile_selected_callbacks(
     request: &Request,
     original: Arc<VerifiedOriginalEnvironment>,
     expected: Arc<crate::jvm_source_scaffold::ExpectedDefinitionClosure>,
     callback_ids: &[u32],
 ) -> Result<SelectedCallbacks, String> {
-    use crate::jvm_operation_plan::{
-        BodyInput, BodyPlan, BoundBodyPlan, CurrentBodyProvenance, MetadataCensus, MetadataPlan,
-    };
-    let started = std::time::Instant::now();
-    let mut previous = started;
-    let mut mark = |phase: &str| {
-        let now = std::time::Instant::now();
-        if std::env::var_os("JAVA2RUST_JVM_COMPONENT_PROFILE").is_some() {
-            eprintln!(
-                "JVM_COMPONENT {phase} elapsed_ms={} total_ms={}",
-                now.duration_since(previous).as_millis(),
-                now.duration_since(started).as_millis()
-            );
-        }
-        previous = now;
-    };
-    expected.plan().validate_unchanged()?;
-    original.validate_unchanged()?;
-    if !expected.plan().matches_environment(&original) {
-        return Err(
-            "callback metadata and bodies require the same owned original analysis execution"
-                .into(),
-        );
-    }
-    let requested = request
-        .source_files
-        .iter()
-        .map(|p| p.canonicalize().map_err(|e| e.to_string()))
-        .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
-    let expected_paths = expected
-        .plan()
-        .original_units()
-        .iter()
-        .map(|u| u.path().to_owned())
-        .collect::<std::collections::BTreeSet<_>>();
-    if requested.len() != request.source_files.len() || requested != expected_paths {
-        return Err("selected callback source census differs from metadata closure".into());
-    }
-    let texts = request
-        .source_files
-        .iter()
-        .map(std::fs::read_to_string)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    mark("inputs");
-    let (built, world) = prepare_context(
-        request,
-        &original,
-        &texts,
-        crate::execution_world::ExecutionWorld::Jvm,
-    )?;
-    mark("prepare_context");
-    let context = &built.context;
-    let census = MetadataCensus::from_expected_closure(&expected)
-        .map_err(|e| format!("{}: {}", e.code(), e.detail()))?;
-    mark("metadata_census");
-    let provenance = CurrentBodyProvenance::for_prepared_program(
-        &context.support_program,
-        &original,
-        &world,
-        &census,
-        context
-            .callable_context
-            .prepared_original_types()
-            .ok_or("selected JVM callback needs sealed original preparation")?,
-        &context.external_facts,
-    )
-    .map_err(|e| format!("{}: {}", e.code(), e.detail()))?;
-    mark("provenance_replay");
-    let selected =
-        crate::jvm_callback_selection::select(&context.support_program, &expected, callback_ids)?;
-    mark("callback_selection");
-    let bodies = selected
-        .iter()
-        .map(|selected| {
-            BodyPlan::build(BodyInput {
-                unit: selected.unit,
-                environment: &original,
-                program: &context.support_program,
-                owner: selected.owner,
-                fragment: selected.fragment,
-                context: &selected.context,
-                world: &world,
-                census: &census,
-                provenance: Some(&provenance),
-            })
-            .map_err(|e| format!("{}: {}", e.code(), e.detail()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    mark("body_plans");
-    let metadata = MetadataPlan::for_bodies(&census, &bodies.iter().collect::<Vec<_>>())
-        .map_err(|e| format!("{}: {}", e.code(), e.detail()))?;
-    let bound = bodies
-        .iter()
-        .map(|body| {
-            BoundBodyPlan::bind(body, &metadata)
-                .map_err(|e| format!("{}: {}", e.code(), e.detail()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    mark("metadata_bind");
-    let lowered = crate::lower::lower_jvm_operation_component(
-        &context.support_program,
-        crate::diagnostics::DiagnosticBag::new(),
-        &context.semantic.facts,
-        &context.semantic.usage,
-        &context.representations,
-        &context.signatures,
-        &context.semantic.control_flow_plans,
-        &context.callable_context,
-        &bound,
-    );
-    mark("shared_body_lowering");
-    if lowered.diagnostics().has_errors() {
-        return Err(format!(
-            "selected callback lowering: {:?}",
-            lowered.diagnostics()
-        ));
-    }
-    let definitions =
-        crate::jvm_definition_plan::DefinitionPlan::from_expected(Arc::clone(&expected))?;
-    let mut rust = crate::jvm_binding_emit::emit(&definitions, &metadata)
-        .map_err(|e| format!("{}: {}", e.code(), e.detail()))?;
-    rust.push_str(&crate::emit::emit_file(lowered.file()));
-    mark("definition_binding_emission");
-    rust.push_str(
-        &crate::jvm_callback_emit::emit(
-            &metadata,
-            &selected
-                .iter()
-                .zip(&bodies)
-                .map(|(selected, body)| (selected.site.id(), body))
-                .collect::<Vec<_>>(),
-            &expected,
-        )
-        .map_err(|e| format!("{}: {}", e.code(), e.detail()))?,
-    );
-    expected.plan().validate_unchanged()?;
-    original.validate_unchanged()?;
-    mark("caller_permits_and_dispatch_emission");
-    Ok(SelectedCallbacks {
-        rust,
-        assets: definitions.assets().clone(),
-        unbound_callbacks: expected
-            .plan()
-            .callbacks()
+    use crate::jvm_operation_plan::{BodyInput, BodyPlan, BoundBodyPlan, MetadataPlan};
+    with_prepared_callbacks(request, &original, &expected, |mut frame| {
+        let context = frame.context;
+        let world = frame.world;
+        let census = frame.census;
+        let provenance = frame.provenance;
+        let original = frame.original;
+        let expected = frame.expected;
+        let selected = crate::jvm_callback_selection::select(
+            &context.support_program,
+            expected,
+            callback_ids,
+        )?;
+        frame.mark("callback_selection");
+        let bodies = selected
             .iter()
-            .filter(|site| !callback_ids.contains(&site.id()))
-            .map(|site| site.id())
-            .collect(),
+            .map(|selected| {
+                BodyPlan::build(BodyInput {
+                    unit: selected.unit,
+                    environment: original,
+                    program: &context.support_program,
+                    owner: selected.owner,
+                    fragment: selected.fragment,
+                    context: &selected.context,
+                    world,
+                    census,
+                    provenance: Some(provenance),
+                })
+                .map_err(|e| format!("{}: {}", e.code(), e.detail()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        frame.mark("body_plans");
+        let metadata = MetadataPlan::for_bodies(census, &bodies.iter().collect::<Vec<_>>())
+            .map_err(|e| format!("{}: {}", e.code(), e.detail()))?;
+        let bound = bodies
+            .iter()
+            .map(|body| {
+                BoundBodyPlan::bind(body, &metadata)
+                    .map_err(|e| format!("{}: {}", e.code(), e.detail()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        frame.mark("metadata_bind");
+        let lowered = crate::lower::lower_jvm_operation_component(
+            &context.support_program,
+            crate::diagnostics::DiagnosticBag::new(),
+            &context.semantic.facts,
+            &context.semantic.usage,
+            &context.representations,
+            &context.signatures,
+            &context.semantic.control_flow_plans,
+            &context.callable_context,
+            &bound,
+        );
+        frame.mark("shared_body_lowering");
+        if lowered.diagnostics().has_errors() {
+            return Err(format!(
+                "selected callback lowering: {:?}",
+                lowered.diagnostics()
+            ));
+        }
+        let definitions =
+            crate::jvm_definition_plan::DefinitionPlan::from_expected(Arc::clone(expected))?;
+        let mut rust = crate::jvm_binding_emit::emit(&definitions, &metadata)
+            .map_err(|e| format!("{}: {}", e.code(), e.detail()))?;
+        rust.push_str(&crate::emit::emit_file(lowered.file()));
+        frame.mark("definition_binding_emission");
+        rust.push_str(
+            &crate::jvm_callback_emit::emit(
+                &metadata,
+                &selected
+                    .iter()
+                    .zip(&bodies)
+                    .map(|(selected, body)| (selected.site.id(), body))
+                    .collect::<Vec<_>>(),
+                expected,
+            )
+            .map_err(|e| format!("{}: {}", e.code(), e.detail()))?,
+        );
+        frame.mark("caller_permits_and_dispatch_emission");
+        Ok(SelectedCallbacks {
+            rust,
+            assets: definitions.assets().clone(),
+            unbound_callbacks: expected
+                .plan()
+                .callbacks()
+                .iter()
+                .filter(|site| !callback_ids.contains(&site.id()))
+                .map(|site| site.id())
+                .collect(),
+        })
     })
 }

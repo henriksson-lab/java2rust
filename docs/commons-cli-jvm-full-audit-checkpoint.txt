@@ -1,0 +1,101 @@
+Full Commons CLI JVM callback audit — 2026-11-24
+
+The delivery goal remains active and unfulfilled. This is a full-manifest
+lowering inspection baseline, not generated Rust compilation or behavioral
+acceptance. It replaces selected-component inference with actual all-body evidence.
+
+Normal entry:
+new-java2rust jvm-audit --primary <production-Java-root> --jdk-home <JDK19> \
+  --workspace <fresh-directory> --report <report.json>
+Existing source codec and encoding-manifest options are honored. Public library
+entry is jvm_component::audit(JvmAuditRequest). It owns one original javac analysis,
+one header compilation, one shared preparation and one independent canonical body
+proof replay. Exact selection caches original parse/CST per unit. Every manifest
+row retains separate caller, selection, planning, metadata, binding and lowering
+results, with explicit blocked stages. Ordinary errors do not erase later rows.
+Typed inspection detects compile_error nodes and opaque body leaves without
+scanning shared runtime text or claiming Rust typechecking.
+
+Repeatable pinned driver:
+python3 scripts/audit-commons-cli-jvm.py --root <repository> \
+  --workspace <fresh-evidence-directory> --cargo-home <offline-cache> \
+  --jdk-home <JDK19> --commons-cli-source <untouched-1.9.0-pin>
+It builds/authenticates one normal CLI/regular-rlib pair from the same Cargo epoch,
+copies both into immutable evidence paths and guards them before/after emission.
+The CLI audit exits1 when its completed report contains frontiers; the driver
+labels this a completed diagnostic, never CLI acceptance. Failed/global/partial
+reports remain failures. Source/tool/pin/producer bookends and child cleanup are
+required. Python contracts enforce role identity, complete census and report
+status/diagnostic/caller consistency.
+
+Authoritative full baseline:
+.tmp/a929-full-cli-r1/RESULT.json
+.tmp/a929-full-cli-r1/full-audit.json
+Status COMPLETE_PINNED_DIAGNOSTIC_NOT_ACCEPTANCE / complete_with_frontiers.
+All final guards equal; all owned children reaped; no global audit errors.
+CLI SHA256 538bf4a484fc448b10f545f8a06ebc9b8058acad2db4a33ddaf63d0e0f62be42
+regular rlib SHA256 64915ebae061730409609caef551454406bd478e9750346d4943b16c8fbc6b68
+Exact untouched pin698b238276c0e22e97e4aec703a0b00201d29666,116file bookends.
+All26 production sources independently javac-analyzed,32compiled definitions,
+420original callbacks and423physical caller tuples. Every caller row validates.
+Actual metadata dependencies0/runtime resources0; overview.html is separately
+recorded as a production documentation input. Driver records direct pinned POM
+scopes and actual classpath, not an invented Maven parent resolution graph.
+
+Stages (counts are callbacks, not a completion percentage):
+selection411ok /9frontier;
+planning258ok /153frontier /9blocked;
+metadata398ok /22blocked;
+binding258ok /162blocked;
+lowering220without detected frontier /38frontier /162blocked.
+The220 have not been compiled together or behaviorally verified. The38 lowerer
+frontier rows contain33 compile_error and10 opaque-expression occurrences;
+these counts overlap across rows. Ten opaque leaves are the current throw helper's
+raw UTF-16 Throwable name argument, an inspection limitation even on previously
+behavior-tested code. Preserve that verdict until emission uses structured IR;
+do not whitelist raw text or misclassify it as ten Java algorithm failures.
+
+Planning/selection diagnostic occurrences (not disjoint body counts):
+168interface calls,67foreign/inherited field selections,32expression frontiers,
+28class-literal TYPE boundaries,23argument conversions,15generic result casts,
+13Try/completion frontiers,13cast TYPE boundaries,9constructor argument fragments,
+2array type boundaries and1array component boundary.
+Masked downstream failures remain possible; structural Try rejection does not
+inspect its nested body, and interface rejection can mask a later generic cast.
+
+Measured elapsed times: original javac17.433s, header javac17.702s, shared
+preparation431.351s, proof replay37.065s, body planning780.492s, metadata/binding3.475s,
+lowering24.747s, total1330.028s. Body planning and semantic preparation dominate;
+actual code emission is a small part. Repeated retained-JDK validation and whole
+program equality are measured-path optimization candidates, but no entry/exit
+source or tool guard may be removed to obtain speed or acceptance.
+
+Focused frozen verification:
+.tmp/a929-focused-r1/RESULT.json PASS_BOUNDED_CHECKPOINT;120 exact Rust tests,
+including new caller/audit/typed-IR/CLI tests,10-row Java/Rust callback parity,
+4runtime hosts and7runtime documentation tests. All guards equal/children reaped.
+This run deliberately did not repeat the45-row actual CLI selected probe; its
+latest pass is separately attributed to committed R9/28f604c. Python verifier14
+contracts and final audit-driver9contracts pass. Initial cheap check errors are
+preserved in /tmp/a929-audit-preflight.stderr; corrected lib/bins/tests check passes.
+
+Next architectural batches, requiring whole-path plans before admission:
+- Noninitializing actual interface dispatch, exact foreign/inherited field and
+  executable TYPE receipts, and consumer-correct reference result conversion.
+  CommandLine.getArgs joins List.toArray, Util.EMPTY_STRING_ARRAY initialization
+  and an array result boundary; AmbiguousOptionException.createMessage also needs
+  Iterator.next's String consumer and a Char constant. One local interface fix
+  cannot establish those algorithms. Instantiated generic return descriptors alone
+  do not prove an observable checkcast: original consumer/use obligations matter.
+- Dynamic this/super argument callbacks need a real pre-this argument frame and
+  original evaluation order, separate from constructor body callbacks.
+- Functional JVM values need actual SAM/capture/definition/escape/lifetime contracts.
+  Converter initialization creates all eight functional fields, so fixing only
+  DEFAULT's identity lambda does not close that runtime initialization dependency.
+- Try/catch/finally needs actual Throwable headers and a coherent shared completion
+  carrier; local string rewrites cannot preserve it.
+These are substantial framework contracts. Do not restart a per-diagnostic patch
+campaign or claim readiness from220 inspected bodies. Full26/allmembers/dependency/
+resource/fullRustcrate/parsing/builders/groups/converters/help/error/null/mutable
+state/platform behavior gates remain unchanged. Existing Numbers/RNG/CSV work and
+A663 backlog stay preserved; no new native semantics were admitted by this audit.

@@ -810,6 +810,7 @@ pub(crate) fn lower_program_with_semantic_plans_support_context_and_callable_con
                 callable_context,
                 None,
                 None,
+                None,
             )
         })
     })
@@ -831,7 +832,7 @@ pub(crate) fn lower_jvm_existing_receiver_component(
         crate::representation_lowering::with_type_decl_lookup_session(|| {
             lower_program_with_semantic_plans_support_context_and_callable_context_in_lookup_session(
                 program, diagnostics, facts, usage, representations, signatures, control_flow_plans,
-                program, program, &Program::default(), true, callable_context, Some(selection), None,
+                program, program, &Program::default(), true, callable_context, Some(selection), None, None,
             )
         })
     })
@@ -850,10 +851,63 @@ pub(crate) fn lower_jvm_operation_component(
         crate::representation_lowering::with_type_decl_lookup_session(|| {
             lower_program_with_semantic_plans_support_context_and_callable_context_in_lookup_session(
                 program, diagnostics, facts, usage, representations, signatures, control_flow_plans,
-                program, program, &Program::default(), true, callable_context, None, Some(bodies),
+                program, program, &Program::default(), true, callable_context, None, Some(bodies), None,
             )
         })
     })
+}
+
+pub(crate) use jvm_component_emission::{
+    JvmBodyAuditResult, JvmBodyIrEvidence, JvmBodyIrIssue, JvmBodyLoweringError,
+};
+
+/// One shared lowering frame, with independent original-body results. Functions
+/// in this report use per-row metadata indices and are not an executable file.
+pub(crate) struct JvmOperationAudit {
+    pub(crate) global: LoweredProgram,
+    pub(crate) bodies: Vec<JvmBodyAuditResult>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn audit_jvm_operation_bodies(
+    program: &Program,
+    diagnostics: DiagnosticBag,
+    facts: &FactSet,
+    usage: &UsageFacts,
+    representations: &RepresentationPlan,
+    signatures: &SignaturePlan,
+    control_flow_plans: &[MethodControlFlowPlan],
+    callable_context: &LoweringCallableContext,
+    bodies: &[(u32, crate::jvm_operation_plan::BoundBodyPlan<'_, '_>)],
+) -> JvmOperationAudit {
+    let ids = bodies.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+    let plans = bodies.iter().map(|(_, plan)| *plan).collect::<Vec<_>>();
+    let mut results = Vec::new();
+    let global = crate::effective_facts::with_type_fact_lookup_session(facts, || {
+        crate::representation_lowering::with_type_decl_lookup_session(|| {
+            lower_program_with_semantic_plans_support_context_and_callable_context_in_lookup_session(
+                program,
+                diagnostics,
+                facts,
+                usage,
+                representations,
+                signatures,
+                control_flow_plans,
+                program,
+                program,
+                &Program::default(),
+                true,
+                callable_context,
+                None,
+                Some(&plans),
+                Some((&ids, &mut results)),
+            )
+        })
+    });
+    JvmOperationAudit {
+        global,
+        bodies: results,
+    }
 }
 
 fn emit_jvm_field_body_component(selection: &JvmBodySelection, ctx: LowerCtx) -> Result<RustFile, String> {
@@ -951,6 +1005,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     callable_context: &LoweringCallableContext,
     jvm_component: Option<&JvmBodySelection>,
     jvm_operations: Option<&[crate::jvm_operation_plan::BoundBodyPlan<'_, '_>]>,
+    jvm_audit: Option<(&[u32], &mut Vec<JvmBodyAuditResult>)>,
 ) -> LoweredProgram {
 
     let jvm_representations = representations.world_plan().is_jvm();
@@ -1133,6 +1188,13 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     let source_throwable_ancestry = source_throwable::AncestryFrame::capture(ctx);
     let ctx = LowerCtx { source_throwable_ancestry: Some(&source_throwable_ancestry), ..ctx };
     if let Some(bodies) = jvm_operations {
+        if let Some((ids, results)) = jvm_audit {
+            match jvm_component_emission::audit(bodies, ids, ctx) {
+                Ok(rows) => *results = rows,
+                Err(reason) => diagnostics.error(reason.code, reason.detail),
+            }
+            return LoweredProgram::new(RustFile::default(), diagnostics);
+        }
         return match jvm_component_emission::emit(bodies, ctx) {
             Ok(file) => LoweredProgram::new(file, diagnostics),
             Err(reason) => { diagnostics.error("jvm_operation_body_component", reason); LoweredProgram::new(RustFile::default(), diagnostics) }

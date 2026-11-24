@@ -1,3 +1,39 @@
+A929 FULL-MANIFEST AUDIT CHECKPOINT — 2026-11-24; goalACTIVE/UNFULFILLED
+Last committed HEAD28f604c. Current audit infrastructure compiling/verified but
+notyetcommitted. docs/commons-cli-jvm-full-audit-checkpoint.txt contains complete
+scope, commands, provenance, counts, failures andnextarchitecturedecision.
+
+Authoritative normal-pair .tmp/a929-full-cli-r1/RESULT.json terminal
+COMPLETE_PINNED_DIAGNOSTIC_NOT_ACCEPTANCE; reportfull-audit.jsoncomplete_with_frontiers.
+AllguardsEqual/childrenreaped; noactivefullauditguard/job. CLI538bf4a484fc448b10f545f8a06ebc9b8058acad2db4a33ddaf63d0e0f62be42,
+regular64915ebae061730409609caef551454406bd478e9750346d4943b16c8fbc6b68.
+26originals/116pinrows/32defs/420manifestrows/423physicalcallers allproved;
+metadata deps0/runtime resources0; overview.html recorded separately.
+Selection411ok9frontier;planning258ok153frontier9blocked;metadata398ok22blocked;
+binding258ok162blocked;lowering220inspectionclean38frontier162blocked. Noaggregate
+Rustcompile/parity claim. Total1330s, bodyplanning780s >prep431s >proof37s >lower25s.
+RawJDK/sourcevalidation andwholeProgram comparisons arecandidatebottlenecks,
+notpermission toweakenbookends. Completed auditdoesNOTfulfilldeliverygoal.
+
+New APIs public jvm_component::{audit,JvmAuditRequest,JvmAuditReport}, normalCLI
+jvm-audit; maintainedpinneddriver scripts/audit-commons-cli-jvm.py. Selectorcache,
+callerCensus andsingleLowerCtx perbodyreporting integrated. SameEnv/preparedbodyproof
+andstrictselectedemission preserved.14verifierPython+9driverPythoncontractsPASS;
+frozen .tmp/a929-focused-r1/RESULT.json PASS120exactRusttests inclbasic10roworacle,
+newmixedfailure/mixedcodec audit, callerCode, typedIR andCLI contracts; runtime4
+hosts+docs7. Actual45rowCLIprobeNOTrepeated; preserveR9passasR9evidenceonly.
+Normalfullaudit used SAMEproductionRust source; laterdriver-only validators tightened
+2gaps afterfocusedguardended, independentlyPython9checked thenfullauditverified.
+
+Beforefurtherfeatureedits: committhiscoherentverifiedauditbatch. Thenreconcileagent
+finalplans (call/field/type/result core vsconstructorprethis vsfunctional/SAM vsTry).
+DoNOTfixisolatederrorswithoutwholepathbatch. 10opaqueThrow-helperRaw findings need
+structuredRustIR producerfix, notwhitelist; diagnostics remainpreserved currentbaseline.
+Audited220functionsareNOTRustcompiled/executed. Fullgoalall26/allmembers staysactive.
+Agentplans .tmp/a929-audit-call-review and.tmp/a929-jvm-structural-frontier-audit;
+verifylatestagentstatus/notes ratherthanoldpartialcounts. Allwritersclosed, agents
+currentlyread-onlyreviewfinalreport. No push/pause/goalcompletion.
+
 A928 FROZEN R9 VERIFIED CHECKPOINT — 2026-11-24; goal ACTIVE/UNFULFILLED
 Latest authoritative evidence .tmp/a928-checkpoint-r9/RESULT.json:
 PASS_BOUNDED_CHECKPOINT; final guards equal, no skipped gates, all ownedchildren

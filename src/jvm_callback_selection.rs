@@ -10,7 +10,10 @@ use crate::{
         OriginalDeclarationId, OriginalExecutableContext, OriginalSyntaxIndex,
     },
 };
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 #[derive(Debug)]
 pub(crate) struct SelectedCallback<'p, 'c> {
     pub(crate) site: &'c CallbackSite,
@@ -256,12 +259,10 @@ fn check_field(raw: &FieldDecl, current: &FieldDecl) -> Result<(), Frontier> {
 fn select_site<'p, 'c>(
     program: &'p Program,
     unit: &'c SourceUnit,
+    parsed: &crate::parser::ParsedProgram,
+    tree: &tree_sitter::Tree,
     site: &'c CallbackSite,
 ) -> Result<SelectedCallback<'p, 'c>, Frontier> {
-    let parsed = crate::parser::parse_java_source(unit.source());
-    if parsed.diagnostics.has_errors() {
-        return Err(fail("original callback unit does not parse"));
-    }
     let index = &parsed.original_syntax;
     let raw = one_owner(&parsed.program.types, site.owner())?;
     let current = one_owner(&program.types, site.owner())?;
@@ -279,7 +280,6 @@ fn select_site<'p, 'c>(
             "unexpected constructor-edge descriptor on ordinary callback",
         ));
     }
-    let tree = syntax(unit.source())?;
     let root = tree.root_node();
     let range = site.original_range();
     let mut context_out = None;
@@ -623,33 +623,128 @@ fn select_site<'p, 'c>(
         fragment,
     })
 }
+/// A selector row always retains its actual manifest identity, including when
+/// no executable fragment can be selected. Selection alone is not body authority.
+pub(crate) struct CallbackSelection<'p, 'c> {
+    pub(crate) site: &'c CallbackSite,
+    pub(crate) result: Result<SelectedCallback<'p, 'c>, Frontier>,
+}
+struct CachedOriginal<'c> {
+    unit: &'c SourceUnit,
+    syntax: Result<(crate::parser::ParsedProgram, tree_sitter::Tree), Frontier>,
+}
+/// Checked once per immutable expected-definition/current-program selection
+/// transaction. No references into the owned parser cache escape: contexts are
+/// cloned values, fragments borrow program and site/unit references borrow closure.
+/// A selected result STILL requires CurrentBodyProvenance/BodyPlan and final input
+/// bookends before executable use; cached syntax is never a disk freshness grant.
+pub(crate) struct SelectorSession<'p, 'c> {
+    program: &'p Program,
+    closure: &'c ExpectedDefinitionClosure,
+    originals: Vec<CachedOriginal<'c>>,
+    ids: BTreeMap<u32, usize>,
+    unit_indices: Vec<usize>,
+}
+fn manifest_index(
+    sites: &[CallbackSite],
+    units: &[SourceUnit],
+) -> Result<(BTreeMap<u32, usize>, Vec<usize>), Frontier> {
+    let mut paths = BTreeMap::new();
+    for (index, unit) in units.iter().enumerate() {
+        if paths.insert(unit.path(), index).is_some() {
+            return Err(fail("duplicate callback original source unit"));
+        }
+    }
+    let mut ids = BTreeMap::new();
+    let mut unit_indices = Vec::with_capacity(sites.len());
+    for (index, site) in sites.iter().enumerate() {
+        if ids.insert(site.id(), index).is_some() {
+            return Err(fail("duplicate callback manifest ID"));
+        }
+        unit_indices.push(
+            *paths
+                .get(site.source())
+                .ok_or_else(|| fail("callback original source unit absent"))?,
+        );
+    }
+    Ok((ids, unit_indices))
+}
+impl<'p, 'c> SelectorSession<'p, 'c> {
+    pub(crate) fn new(
+        program: &'p Program,
+        closure: &'c ExpectedDefinitionClosure,
+    ) -> Result<Self, Frontier> {
+        closure.plan().validate_unchanged().map_err(fail)?;
+        let (ids, unit_indices) =
+            manifest_index(closure.plan().callbacks(), closure.plan().original_units())?;
+        let originals = closure
+            .plan()
+            .original_units()
+            .iter()
+            .map(|unit| {
+                let parsed = crate::parser::parse_java_source(unit.source());
+                let syntax = if parsed.diagnostics.has_errors() {
+                    Err(fail("original callback unit does not parse"))
+                } else {
+                    syntax(unit.source()).map(|tree| (parsed, tree))
+                };
+                CachedOriginal { unit, syntax }
+            })
+            .collect();
+        Ok(Self {
+            program,
+            closure,
+            originals,
+            ids,
+            unit_indices,
+        })
+    }
+    fn select_at(&self, index: usize) -> Result<SelectedCallback<'p, 'c>, Frontier> {
+        let site = &self.closure.plan().callbacks()[index];
+        let cached = &self.originals[self.unit_indices[index]];
+        let (parsed, tree) = cached.syntax.as_ref().map_err(Clone::clone)?;
+        select_site(self.program, cached.unit, parsed, tree, site)
+    }
+    /// Original manifest order is preserved; one failed row cannot hide later
+    /// rows. Store this complete vector before borrowing its owned contexts for
+    /// BodyPlans; do not push more selections while such borrows are live.
+    pub(crate) fn select_each(&self) -> Vec<CallbackSelection<'p, 'c>> {
+        self.closure
+            .plan()
+            .callbacks()
+            .iter()
+            .enumerate()
+            .map(|(index, site)| CallbackSelection {
+                site,
+                result: self.select_at(index),
+            })
+            .collect()
+    }
+    fn select_requested(
+        &self,
+        callback_ids: &[u32],
+    ) -> Result<Vec<SelectedCallback<'p, 'c>>, Frontier> {
+        let mut requested = BTreeSet::new();
+        let mut out = Vec::with_capacity(callback_ids.len());
+        for id in callback_ids {
+            if !requested.insert(*id) {
+                return Err(fail("duplicate requested callback ID"));
+            }
+            let index = *self
+                .ids
+                .get(id)
+                .ok_or_else(|| fail("requested callback ID"))?;
+            out.push(self.select_at(index)?);
+        }
+        Ok(out)
+    }
+}
 fn select_checked<'p, 'c>(
     program: &'p Program,
     closure: &'c ExpectedDefinitionClosure,
     callback_ids: &[u32],
 ) -> Result<Vec<SelectedCallback<'p, 'c>>, Frontier> {
-    closure.plan().validate_unchanged().map_err(fail)?;
-    let mut requested = BTreeSet::new();
-    let mut out = Vec::new();
-    for &id in callback_ids {
-        if !requested.insert(id) {
-            return Err(fail("duplicate requested callback ID"));
-        }
-        let site = unique(
-            closure.plan().callbacks().iter().filter(|s| s.id() == id),
-            "requested callback ID",
-        )?;
-        let unit = unique(
-            closure
-                .plan()
-                .original_units()
-                .iter()
-                .filter(|u| u.path() == site.source()),
-            "callback original source unit",
-        )?;
-        out.push(select_site(program, unit, site)?);
-    }
-    Ok(out)
+    SelectorSession::new(program, closure)?.select_requested(callback_ids)
 }
 pub(crate) fn select<'p, 'c>(
     program: &'p Program,

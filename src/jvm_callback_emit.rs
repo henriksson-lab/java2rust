@@ -3,7 +3,7 @@ use crate::{
     java_ir::{JavaType, PrimitiveType},
     jvm_operation_plan::{self, BodyFragment, BodyPlan, Frontier, MetadataPlan},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn emit(
     metadata: &MetadataPlan,
@@ -131,59 +131,479 @@ pub(crate) fn emit(
     Ok(out)
 }
 
+/// Metadata-only caller tuples, bound later to the SAME expected Class bytes.
+pub(crate) type CallerTuple = crate::jvm_class_metadata::CallbackCallSite;
+
+struct CallerRow<'e> {
+    site: &'e crate::jvm_source_scaffold::CallbackSite,
+    observed: Vec<CallerTuple>,
+    error: Option<Frontier>,
+    owner_error: Option<Frontier>,
+}
+/// One complete expected-definition/manifest join. No body readiness is needed
+/// to inspect callers; successful tuples alone grant no SOURCE execution.
+pub(crate) struct CallerSiteCensus<'e> {
+    rows: BTreeMap<u32, CallerRow<'e>>,
+}
+#[derive(Debug)]
+struct ManifestCallerRule {
+    binary: String,
+    method: String,
+    one_constructor: bool,
+}
+fn original_owners<'a>(
+    types: &'a [crate::java_ir::TypeDecl],
+    id: &crate::original_java_authority::OriginalDeclarationId,
+    out: &mut Vec<&'a crate::java_ir::TypeDecl>,
+) {
+    for owner in types {
+        if owner
+            .source_names
+            .as_ref()
+            .and_then(|n| n.original_declaration.as_ref())
+            == Some(id)
+        {
+            out.push(owner);
+        }
+        for member in &owner.members {
+            if let crate::java_ir::Member::Type(child) = member {
+                original_owners(std::slice::from_ref(child), id, out);
+            }
+        }
+    }
+}
+fn manifest_rule(
+    site: &crate::jvm_source_scaffold::CallbackSite,
+    unit: &crate::jvm_source_scaffold::SourceUnit,
+    parsed: &crate::parser::ParsedProgram,
+) -> Result<ManifestCallerRule, Frontier> {
+    use crate::{
+        java_ir::{Member, Modifier},
+        jvm_source_scaffold::CallbackKind,
+        original_java_authority::OriginalExecutableContext,
+    };
+    let fail = |detail| Frontier::new("jvm_callback_manifest", detail);
+    if site.source() != unit.path() || site.owner().original_source_arc().as_ref() != unit.source()
+    {
+        return Err(fail("callback owner/unit source mismatch"));
+    }
+    let mut owners = Vec::new();
+    original_owners(&parsed.program.types, site.owner(), &mut owners);
+    let [owner] = owners.as_slice() else {
+        return Err(Frontier::new(
+            "jvm_callback_owner",
+            "original callback owner absent or ambiguous",
+        ));
+    };
+    let binary = owner
+        .source_names
+        .as_ref()
+        .ok_or_else(|| fail("original callback has no source names"))?
+        .binary
+        .clone();
+    let mut one_constructor = false;
+    let method = match site.kind() {
+        CallbackKind::MethodBody => {
+            let id = site
+                .declaration()
+                .filter(|id| id.is_direct_method_of(site.owner()))
+                .ok_or_else(|| fail("method callback has no direct original declaration"))?;
+            let mut members = owner.members.iter().filter_map(|m| match m {
+                Member::Method(method)
+                    if method.original_type_context.as_ref().and_then(|index| {
+                        index.named_declaration_at(method.span, "method_declaration")
+                    }) == Some(id) =>
+                {
+                    Some(method)
+                }
+                _ => None,
+            });
+            let method = members
+                .next()
+                .ok_or_else(|| fail("method callback declaration absent"))?;
+            if members.next().is_some() {
+                return Err(fail("method callback declaration ambiguous"));
+            }
+            method.name.clone()
+        }
+        CallbackKind::FieldInitializerRhs => {
+            let id = site
+                .declaration()
+                .filter(|id| id.is_direct_field_of(site.owner()))
+                .ok_or_else(|| fail("field callback has no direct original declaration"))?;
+            let mut fields = owner.members.iter().filter_map(|m| match m {
+                Member::Field(field)
+                    if field
+                        .original_type_use
+                        .as_ref()
+                        .map(|origin| origin.declaration())
+                        == Some(id) =>
+                {
+                    Some(field)
+                }
+                _ => None,
+            });
+            let field = fields
+                .next()
+                .ok_or_else(|| fail("field callback declaration absent"))?;
+            if fields.next().is_some() {
+                return Err(fail("field callback declaration ambiguous"));
+            }
+            if field.modifiers.contains(&Modifier::Static) {
+                "<clinit>"
+            } else {
+                "<init>"
+            }
+            .into()
+        }
+        CallbackKind::ConstructorStatements
+        | CallbackKind::ConstructorFinalRhs
+        | CallbackKind::ConstructorArgument
+            if site.declaration().is_some() =>
+        {
+            let id = site
+                .declaration()
+                .filter(|id| id.is_direct_constructor_of(site.owner()))
+                .ok_or_else(|| fail("constructor callback has no direct original declaration"))?;
+            let mut constructors = owner.members.iter().filter_map(|m| match m {
+                Member::Constructor(ctor)
+                    if ctor.original_type_context.as_ref().and_then(|index| {
+                        index.named_declaration_at(ctor.span, "constructor_declaration")
+                    }) == Some(id) =>
+                {
+                    Some(ctor)
+                }
+                _ => None,
+            });
+            if constructors.next().is_none() || constructors.next().is_some() {
+                return Err(fail("constructor callback declaration absent or ambiguous"));
+            }
+            one_constructor = true;
+            "<init>".into()
+        }
+        CallbackKind::InitializerStatements | CallbackKind::ConstructorFinalRhs => {
+            if site.declaration().is_some() {
+                return Err(fail("initializer callback has named declaration"));
+            }
+            let range = site.original_range();
+            let mut contexts = parsed
+                .original_syntax
+                .executable_contexts()
+                .iter()
+                .filter_map(|context| match context {
+                    OriginalExecutableContext::InitializerBlock {
+                        owner,
+                        span,
+                        is_static,
+                        ..
+                    } if owner == site.owner()
+                        && span.start() <= range.start
+                        && range.end <= span.end() =>
+                    {
+                        Some(*is_static)
+                    }
+                    _ => None,
+                });
+            let is_static = contexts
+                .next()
+                .ok_or_else(|| fail("initializer callback lexical context absent"))?;
+            if contexts.next().is_some()
+                || is_static && site.kind() == CallbackKind::ConstructorFinalRhs
+            {
+                return Err(fail("initializer callback lexical context/kind ambiguous"));
+            }
+            if is_static { "<clinit>" } else { "<init>" }.into()
+        }
+        _ => return Err(fail("callback kind/declaration combination unsupported")),
+    };
+    Ok(ManifestCallerRule {
+        binary,
+        method,
+        one_constructor,
+    })
+}
+fn validate_manifest_calls(
+    rule: &ManifestCallerRule,
+    calls: &[CallerTuple],
+) -> Result<(), Frontier> {
+    if calls.is_empty() {
+        return Err(Frontier::new(
+            "jvm_callback_coverage",
+            "original callback has no authenticated compiled callsite",
+        ));
+    }
+    let mut constructors = BTreeSet::new();
+    for call in calls {
+        if call.caller_binary() != rule.binary {
+            return Err(Frontier::new(
+                "jvm_callback_owner",
+                "compiled call belongs to another original owner",
+            ));
+        }
+        if call.method_name() != rule.method {
+            return Err(Frontier::new(
+                "jvm_callback_method",
+                format!(
+                    "compiled wrapper {}{} differs from original callback kind/declaration",
+                    call.method_name(),
+                    call.method_descriptor()
+                ),
+            ));
+        }
+        if rule.one_constructor {
+            constructors.insert((call.method_name(), call.method_descriptor()));
+        }
+    }
+    if rule.one_constructor && constructors.len() != 1 {
+        return Err(Frontier::new(
+            "jvm_callback_constructor_abi",
+            "one original constructor body ID appears in multiple physical caller methods",
+        ));
+    }
+    Ok(())
+}
+impl<'e> CallerSiteCensus<'e> {
+    pub(crate) fn build(
+        expected: &'e crate::jvm_source_scaffold::ExpectedDefinitionClosure,
+    ) -> Result<Self, Frontier> {
+        expected.plan().validate_unchanged()?;
+        let mut parsed = BTreeMap::new();
+        for unit in expected.plan().original_units() {
+            let raw = crate::parser::parse_java_source(unit.source());
+            if raw.diagnostics.has_errors() {
+                return Err(Frontier::new(
+                    "jvm_callback_manifest",
+                    "original owner parse failed",
+                ));
+            }
+            if parsed.insert(unit.path(), (unit, raw)).is_some() {
+                return Err(Frontier::new(
+                    "jvm_callback_manifest",
+                    "duplicate original source unit",
+                ));
+            }
+        }
+        let mut sites = BTreeMap::new();
+        let mut calls: BTreeMap<u32, BTreeSet<CallerTuple>> = BTreeMap::new();
+        for site in expected.plan().callbacks() {
+            if sites.insert(site.id(), site).is_some() {
+                return Err(Frontier::new(
+                    "jvm_callback_manifest",
+                    "duplicate original callback ID",
+                ));
+            }
+            calls.insert(site.id(), BTreeSet::new());
+        }
+        // Parse Code once per actual expected class. Malformed shared bytecode,
+        // mismatched definition identity or an unknown ID is a global failure.
+        for (binary, bytes) in expected.classes() {
+            let class = crate::jvm_class_metadata::parse(bytes)?;
+            if class.binary_name() != binary {
+                return Err(Frontier::new(
+                    "jvm_callback_definition",
+                    "compiled caller binary mismatch",
+                ));
+            }
+            for call in class.callback_call_sites(
+                expected.plan().bridge_binary_name(),
+                expected.plan().bridge_method_descriptor(),
+            )? {
+                let id = u32::try_from(call.callback_id()).map_err(|_| {
+                    Frontier::new("jvm_callback_manifest", "negative compiled callback ID")
+                })?;
+                calls
+                    .get_mut(&id)
+                    .ok_or_else(|| {
+                        Frontier::new(
+                            "jvm_callback_manifest",
+                            "compiled call has no original callback",
+                        )
+                    })?
+                    .insert(call);
+            }
+        }
+        let rows = sites
+            .into_iter()
+            .map(|(id, site)| {
+                let observed = calls
+                    .remove(&id)
+                    .expect("initialized complete manifest")
+                    .into_iter()
+                    .collect::<Vec<_>>();
+                let rule = parsed
+                    .get(site.source())
+                    .ok_or_else(|| {
+                        Frontier::new("jvm_callback_manifest", "callback source unit absent")
+                    })
+                    .and_then(|(unit, parsed)| manifest_rule(site, unit, parsed));
+                let mut owners = Vec::new();
+                for (_, original) in parsed.values() {
+                    original_owners(&original.program.types, site.owner(), &mut owners);
+                }
+                let owner_error = match owners.as_slice() {
+                    [owner]
+                        if owner.source_names.as_ref().is_some_and(|names| {
+                            observed
+                                .iter()
+                                .all(|call| call.caller_binary() == names.binary)
+                        }) =>
+                    {
+                        None
+                    }
+                    [_] => Some(Frontier::new(
+                        "jvm_callback_owner",
+                        "compiled call belongs to another original owner",
+                    )),
+                    _ => Some(Frontier::new(
+                        "jvm_callback_owner",
+                        "original callback owner absent or ambiguous",
+                    )),
+                };
+                let error = owner_error.clone().or_else(|| {
+                    rule.and_then(|rule| validate_manifest_calls(&rule, &observed))
+                        .err()
+                });
+                (
+                    id,
+                    CallerRow {
+                        site,
+                        observed,
+                        error,
+                        owner_error,
+                    },
+                )
+            })
+            .collect();
+        expected.plan().validate_unchanged()?;
+        Ok(Self { rows })
+    }
+    fn row(
+        &self,
+        site: &crate::jvm_source_scaffold::CallbackSite,
+    ) -> Result<&CallerRow<'e>, Frontier> {
+        let row = self
+            .rows
+            .get(&site.id())
+            .ok_or_else(|| Frontier::new("jvm_callback_manifest", "callback absent from census"))?;
+        if !std::ptr::eq(row.site, site) {
+            return Err(Frontier::new(
+                "jvm_callback_manifest",
+                "callback belongs to another manifest instance",
+            ));
+        }
+        Ok(row)
+    }
+    pub(crate) fn for_site(
+        &self,
+        site: &crate::jvm_source_scaffold::CallbackSite,
+    ) -> Result<&[CallerTuple], Frontier> {
+        let row = self.row(site)?;
+        if let Some(error) = &row.error {
+            return Err(error.clone());
+        }
+        Ok(&row.observed)
+    }
+    /// Diagnostic-only observations on a failed row, never admitted permits.
+    pub(crate) fn observed_for_site(
+        &self,
+        site: &crate::jvm_source_scaffold::CallbackSite,
+    ) -> Result<&[CallerTuple], Frontier> {
+        Ok(&self.row(site)?.observed)
+    }
+}
+
+fn validate_selected_body(
+    manifest: &crate::jvm_source_scaffold::CallbackSite,
+    body: &BodyPlan<'_>,
+    calls: &[CallerTuple],
+) -> Result<(), Frontier> {
+    use crate::jvm_source_scaffold::CallbackKind;
+    let id = manifest.id();
+    let mut constructor_callers = BTreeSet::new();
+    for call in calls {
+        let same_declaration = matches!(body.context(),
+                    crate::original_java_authority::OriginalExecutableContext::NamedCallable(original)
+                    if manifest.declaration()==Some(original));
+        let constructor_body = matches!(
+            body.fragment(),
+            BodyFragment::ConstructorStatements { .. } | BodyFragment::ConstructorFinalRhs { .. }
+        );
+        let valid_method = match (manifest.kind(), body.fragment()) {
+            (CallbackKind::MethodBody, BodyFragment::Method(_)) => {
+                same_declaration
+                    && manifest
+                        .declaration()
+                        .is_some_and(|decl| decl.original_name() == call.method_name())
+            }
+            (CallbackKind::ConstructorStatements, BodyFragment::ConstructorStatements { .. })
+            | (CallbackKind::ConstructorFinalRhs, BodyFragment::ConstructorFinalRhs { .. }) => {
+                // The target this/super declaration descriptor is NOT
+                // the caller's physical (possibly hidden-argument) ABI.
+                // The trusted wrapper's unique ID ties its actual Code
+                // descriptor to this exact original body declaration.
+                same_declaration && call.method_name() == "<init>"
+            }
+            (CallbackKind::FieldInitializerRhs, BodyFragment::FieldRhs { field, .. }) => {
+                call.method_name()
+                    == if field.modifiers.contains(&crate::java_ir::Modifier::Static) {
+                        "<clinit>"
+                    } else {
+                        "<init>"
+                    }
+            }
+            (CallbackKind::InitializerStatements, BodyFragment::StaticBlock { .. }) => {
+                call.method_name() == "<clinit>"
+            }
+            (CallbackKind::InitializerStatements, BodyFragment::InitializerStatements { .. }) => {
+                call.method_name() == "<init>"
+            }
+            (CallbackKind::ConstructorFinalRhs, BodyFragment::InitializerFinalRhs { .. }) => {
+                call.method_name() == "<init>"
+            }
+            _ => false,
+        };
+        if !valid_method {
+            return Err(Frontier::new(
+                "jvm_callback_method",
+                format!(
+                    "callback {id} compiled wrapper {}{} differs from selected original fragment",
+                    call.method_name(),
+                    call.method_descriptor()
+                ),
+            ));
+        }
+
+        if constructor_body {
+            constructor_callers.insert((call.method_name(), call.method_descriptor()));
+        }
+    }
+    if constructor_callers.len() > 1 {
+        return Err(Frontier::new(
+            "jvm_callback_constructor_abi",
+            "one original constructor body ID appears in multiple physical caller methods",
+        ));
+    }
+    Ok(())
+}
 fn caller_sites(
     expected: &crate::jvm_source_scaffold::ExpectedDefinitionClosure,
     callbacks: &[(u32, &BodyPlan<'_>)],
-) -> Result<Vec<crate::jvm_class_metadata::CallbackCallSite>, Frontier> {
-    use crate::{
-        java_ir::{Member, TypeDecl},
-        jvm_source_scaffold::CallbackKind,
-    };
-    expected.plan().validate_unchanged()?;
-    let parsed = expected
-        .plan()
-        .original_units()
-        .iter()
-        .map(|unit| crate::parser::parse_java_source(unit.source()))
-        .collect::<Vec<_>>();
-    let mut owners = Vec::new();
-    fn collect<'a>(
-        types: &'a [TypeDecl],
-        owners: &mut Vec<(
-            &'a crate::original_java_authority::OriginalDeclarationId,
-            &'a str,
-        )>,
-    ) {
-        for owner in types {
-            if let Some(names) = &owner.source_names
-                && let Some(origin) = &names.original_declaration
-            {
-                owners.push((origin, &names.binary));
-            }
-            for member in &owner.members {
-                if let Member::Type(child) = member {
-                    collect(std::slice::from_ref(child), owners);
-                }
+) -> Result<Vec<CallerTuple>, Frontier> {
+    let census = CallerSiteCensus::build(expected)?;
+    // Strict emission historically checked original owner association even for
+    // unselected compiled calls. Retain that gate; per-ID diagnostic inspection
+    // can still report each independent failure through for_site.
+    for row in census.rows.values() {
+        if !row.observed.is_empty() {
+            if let Some(error) = &row.owner_error {
+                return Err(error.clone());
             }
         }
     }
-    for unit in &parsed {
-        if unit.diagnostics.has_errors() {
-            return Err(Frontier::new(
-                "jvm_callback_manifest",
-                "original owner parse failed",
-            ));
-        }
-        collect(&unit.program.types, &mut owners);
-    }
-    let mut selected = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut result = BTreeSet::new();
     for (id, body) in callbacks {
-        let mut manifests = expected
-            .plan()
-            .callbacks()
-            .iter()
-            .filter(|site| site.id() == *id);
-        let manifest = manifests.next().ok_or_else(|| {
+        let row = census.rows.get(id).ok_or_else(|| {
             Frontier::new(
                 "jvm_callback_manifest",
                 "selected callback absent from original scaffold",
@@ -193,143 +613,19 @@ fn caller_sites(
             .owner()
             .source_names
             .as_ref()
-            .and_then(|n| n.original_declaration.as_ref());
-        if manifests.next().is_some() || origin != Some(manifest.owner()) || !selected.insert(*id) {
+            .and_then(|names| names.original_declaration.as_ref());
+        if origin != Some(row.site.owner()) || !seen.insert(*id) {
             return Err(Frontier::new(
                 "jvm_callback_manifest",
                 "callback body/owner/manifest mismatch",
             ));
         }
+        let calls = census.for_site(row.site)?;
+        validate_selected_body(row.site, body, calls)?;
+        result.extend(calls.iter().cloned());
     }
-    let mut result = BTreeSet::new();
-    let mut covered = BTreeSet::new();
-    let mut constructor_callers =
-        std::collections::BTreeMap::<u32, BTreeSet<(String, String)>>::new();
-    for (binary, bytes) in expected.classes() {
-        let class = crate::jvm_class_metadata::parse(bytes)?;
-        if class.binary_name() != binary {
-            return Err(Frontier::new(
-                "jvm_callback_definition",
-                "compiled caller binary mismatch",
-            ));
-        }
-        for call in class.callback_call_sites(
-            expected.plan().bridge_binary_name(),
-            expected.plan().bridge_method_descriptor(),
-        )? {
-            let id = u32::try_from(call.callback_id()).map_err(|_| {
-                Frontier::new("jvm_callback_manifest", "negative compiled callback ID")
-            })?;
-            let manifest = expected
-                .plan()
-                .callbacks()
-                .iter()
-                .find(|site| site.id() == id)
-                .ok_or_else(|| {
-                    Frontier::new(
-                        "jvm_callback_manifest",
-                        "compiled call has no original callback",
-                    )
-                })?;
-            let mut matching = owners
-                .iter()
-                .filter(|(origin, _)| *origin == manifest.owner());
-            let (_, owner_binary) = matching.next().ok_or_else(|| {
-                Frontier::new("jvm_callback_owner", "original callback owner absent")
-            })?;
-            if matching.next().is_some() || *owner_binary != call.caller_binary() {
-                return Err(Frontier::new(
-                    "jvm_callback_owner",
-                    "compiled call belongs to another original owner",
-                ));
-            }
-            if let Some((_, body)) = callbacks.iter().find(|(selected, _)| *selected == id) {
-                let same_declaration = matches!(body.context(),
-                    crate::original_java_authority::OriginalExecutableContext::NamedCallable(original)
-                    if manifest.declaration()==Some(original));
-                let constructor_body = matches!(
-                    body.fragment(),
-                    BodyFragment::ConstructorStatements { .. }
-                        | BodyFragment::ConstructorFinalRhs { .. }
-                );
-                let valid_method = match (manifest.kind(), body.fragment()) {
-                    (CallbackKind::MethodBody, BodyFragment::Method(_)) => {
-                        same_declaration
-                            && manifest
-                                .declaration()
-                                .is_some_and(|decl| decl.original_name() == call.method_name())
-                    }
-                    (
-                        CallbackKind::ConstructorStatements,
-                        BodyFragment::ConstructorStatements { .. },
-                    )
-                    | (
-                        CallbackKind::ConstructorFinalRhs,
-                        BodyFragment::ConstructorFinalRhs { .. },
-                    ) => {
-                        // The target this/super declaration descriptor is NOT
-                        // the caller's physical (possibly hidden-argument) ABI.
-                        // The trusted wrapper's unique ID ties its actual Code
-                        // descriptor to this exact original body declaration.
-                        same_declaration && call.method_name() == "<init>"
-                    }
-                    (CallbackKind::FieldInitializerRhs, BodyFragment::FieldRhs { field, .. }) => {
-                        call.method_name()
-                            == if field.modifiers.contains(&crate::java_ir::Modifier::Static) {
-                                "<clinit>"
-                            } else {
-                                "<init>"
-                            }
-                    }
-                    (CallbackKind::InitializerStatements, BodyFragment::StaticBlock { .. }) => {
-                        call.method_name() == "<clinit>"
-                    }
-                    (
-                        CallbackKind::InitializerStatements,
-                        BodyFragment::InitializerStatements { .. },
-                    ) => call.method_name() == "<init>",
-                    (
-                        CallbackKind::ConstructorFinalRhs,
-                        BodyFragment::InitializerFinalRhs { .. },
-                    ) => call.method_name() == "<init>",
-                    _ => false,
-                };
-                if !valid_method {
-                    return Err(Frontier::new(
-                        "jvm_callback_method",
-                        format!(
-                            "callback {id} compiled wrapper {}{} differs from selected original fragment",
-                            call.method_name(),
-                            call.method_descriptor()
-                        ),
-                    ));
-                }
-                if constructor_body {
-                    constructor_callers.entry(id).or_default().insert((
-                        call.method_name().to_owned(),
-                        call.method_descriptor().to_owned(),
-                    ));
-                }
-                covered.insert(id);
-                result.insert(call);
-            }
-        }
-    }
-    if constructor_callers
-        .values()
-        .any(|callers| callers.len() != 1)
-    {
-        return Err(Frontier::new(
-            "jvm_callback_constructor_abi",
-            "one original constructor body ID appears in multiple physical caller methods",
-        ));
-    }
-    if covered != selected {
-        return Err(Frontier::new(
-            "jvm_callback_coverage",
-            "selected callback has no authenticated compiled callsite",
-        ));
-    }
-    expected.plan().validate_unchanged()?;
     Ok(result.into_iter().collect())
 }
+#[cfg(test)]
+#[path = "jvm_callback_emit_tests.rs"]
+mod tests;

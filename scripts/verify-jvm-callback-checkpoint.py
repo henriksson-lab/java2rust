@@ -8,7 +8,8 @@ import checkpoint_support as support
 from checkpoint_process import run_child
 
 CORE=[('constructor-actions','jvm_constructor_actions::tests::'),('origin','call_origin_contract_tests::'),('selection','original_java_authority::executable_selection::tests::'),('type','original_java_authority::executable_types::tests::'),('adaptation','original_java_authority::executable_adaptation::tests::'),('metadata','jvm_class_metadata::tests::'),('operation','jvm_operation_plan::tests::'),('assignment','jvm_assignment_boundary::tests::'),('reference','conversion_plan::jvm_reference_slot_conversion_contracts::'),('primitive-composition','lower::jvm_world_ops::tests::'),('lower','lower::jvm_world_contracts::'),('liveness','liveness::tests::'),('world','execution_world::tests::'),('callback-selection','jvm_callback_selection::tests::')]
-CORE_MINIMUM=dict(zip([label for label,prefix in CORE],[16,4,2,2,2,10,12,4,6,2,11,19,6,2]))
+CORE += [('callback-callers','jvm_callback_emit::tests::'),('callback-audit','jvm_callback_audit_tests::'),('audit-ir','lower::jvm_component_emission::audit_contracts::')]
+CORE_MINIMUM=dict(zip([label for label,prefix in CORE],[16,4,2,2,2,10,12,4,6,2,11,19,6,2,1,2,3]))
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'
 PIN_SHA='9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1'
 
@@ -124,10 +125,14 @@ def main(argv=None):
         cargo=selected['cargo'];rustc=selected['rustc'];rustdoc=selected['rustdoc']
         env.update(CARGO=cargo,RUSTC=rustc,RUSTDOC=rustdoc,PATH=str(Path(cargo).parent)+':'+env['PATH'])
         result['environment']=dict(env);result['roles']['selected-toolchain']=selected;save();guard()
-        run('root-build',[cargo,'test','--offline','--locked','--lib','--no-run','--message-format=json'])
+        run('root-build',[cargo,'test','--offline','--locked','--lib','--bin','new-java2rust','--no-run','--message-format=json'])
         record=support.cargo_role(support.cargo_records(work/'root-build.stdout'),source/'Cargo.toml','new_java2rust',['lib'],True)
         host=support.copy_artifact(record['executable'],work/'producer/root-libtest',artifacts);result['roles']['root-libtest']={'path':host,'sha256':artifacts[host],'cargo_artifact':record};save()
         names,ignored=host_catalogue('root',host)
+        cli_record=support.cargo_role(support.cargo_records(work/'root-build.stdout'),source/'Cargo.toml','new-java2rust',['bin'],True)
+        cli_host=support.copy_artifact(cli_record['executable'],work/'producer/cli-libtest',artifacts);result['roles']['cli-libtest']={'path':cli_host,'sha256':artifacts[cli_host],'cargo_artifact':cli_record};save()
+        cli_names,cli_ignored=host_catalogue('cli',cli_host)
+        cohort('audit-cli-contracts',cli_host,cli_names,cli_ignored,'jvm_audit_cli_contracts::',count=4)
         for label,prefix in CORE:cohort(label,host,names,ignored,prefix,minimum=CORE_MINIMUM[label])
         basic=cohort('callback-parity',host,names,ignored,'jvm_component_callback_tests::',count=1)
         composition=next(c for c in commands if c['label']=='primitive-composition')

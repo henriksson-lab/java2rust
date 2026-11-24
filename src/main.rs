@@ -24,11 +24,20 @@ fn main() -> ExitCode {
         eprintln!(
             "       new-java2rust representation-cost <rust-file|src-directory|-> [--baseline path] [--weights file] [--sites]"
         );
+        eprintln!("       new-java2rust jvm-audit --primary dir --jdk-home JDK19 --workspace fresh-directory --report report.json");
         eprintln!("Java source options: --source-encoding <UTF-8|ISO-8859-1> (default UTF-8), or --source-encodings-manifest <file> (complete discovery codec map)");
         return ExitCode::from(2);
     };
 
     let source_encoding = match &source_policy { CliSourceInputPolicy::Uniform(value) => *value, CliSourceInputPolicy::Manifest(_) => SourceEncoding::default() };
+
+    if let Args::JvmAudit { primary_path, jdk_home, workspace, report_path } = args {
+        return match run_jvm_audit(&primary_path, jdk_home, workspace, &report_path, &source_policy) {
+            Ok(false) => ExitCode::SUCCESS,
+            Ok(true) => ExitCode::from(1),
+            Err(error) => { eprintln!("jvm-audit: {error}"); ExitCode::from(1) }
+        };
+    }
 
     if let Args::RepresentationCost {
         path,
@@ -263,6 +272,12 @@ fn main() -> ExitCode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Args {
+    JvmAudit {
+        primary_path: String,
+        jdk_home: PathBuf,
+        workspace: PathBuf,
+        report_path: PathBuf,
+    },
     RepresentationCost {
         path: String,
         baseline: Option<String>,
@@ -448,6 +463,48 @@ fn load_translation_source_inputs_with_discovery(
     Ok(TranslationSourceInputs { plan, primary, context, summaries, compiled_paths })
 }
 
+fn load_jvm_audit_inputs(primary: &str, policy: &CliSourceInputPolicy) -> Result<TranslationSourceInputs, String> {
+    if !Path::new(primary).is_dir() { return Err(format!("primary is not a directory: {primary}")); }
+    let paths = selected_primary_paths(primary, &[])?;
+    if paths.is_empty() { return Err(format!("no Java sources under primary: {primary}")); }
+    load_translation_source_inputs(&paths, &[], &[], &[], policy)
+}
+
+fn write_jvm_audit_report(path: &Path, report: &impl serde::Serialize) -> Result<(), String> {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| format!("report directory {}: {e}", parent.display()))?;
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| format!("report clock: {e}"))?.as_nanos();
+    let temporary = parent.join(format!(".jvm-audit-report-{}-{nonce}.tmp", std::process::id()));
+    let result = (|| -> Result<(), String> {
+        let mut bytes = serde_json::to_vec_pretty(report).map_err(|e| format!("serialize audit report: {e}"))?;
+        bytes.push(b'\n');
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temporary)
+            .map_err(|e| format!("report temporary {}: {e}", temporary.display()))?;
+        file.write_all(&bytes).and_then(|()| file.sync_all())
+            .map_err(|e| format!("write report {}: {e}", temporary.display()))?;
+        fs::rename(&temporary, path).map_err(|e| format!("publish report {}: {e}", path.display()))
+    })();
+    if result.is_err() { let _ = fs::remove_file(&temporary); }
+    result
+}
+
+fn run_jvm_audit(
+    primary: &str, jdk_home: PathBuf, workspace: PathBuf, report_path: &Path,
+    policy: &CliSourceInputPolicy,
+) -> Result<bool, String> {
+    let inputs = load_jvm_audit_inputs(primary, policy)?;
+    let request = new_java2rust::jvm_component::JvmAuditRequest {
+        source_inputs: inputs.plan,
+        source_files: inputs.compiled_paths,
+        jdk_home,
+        workspace,
+    };
+    let report = new_java2rust::jvm_component::audit(&request);
+    write_jvm_audit_report(report_path, &report)?;
+    Ok(report.has_frontiers())
+}
+
 fn cached_emission_paths(primary_root: &str, selected: &[String], primary: &[new_java2rust::BatchSource]) -> Result<Vec<String>,String> {
     let mut paths = Vec::new();
     for selected in selected {
@@ -475,6 +532,24 @@ fn parse_args_inner(
     let mut context_dir_packages = Vec::new();
     let mut context_dirs_are_emitted = false;
     let mut args = args.peekable();
+    if args.peek().is_some_and(|arg| arg == "jvm-audit") {
+        args.next();
+        let (mut primary, mut jdk, mut workspace, mut report) = (None, None, None, None);
+        while let Some(flag) = args.next() {
+            let value = args.next()?;
+            if value.starts_with('-') { return None; }
+            match flag.as_str() {
+                "--primary" if primary.is_none() => primary = Some(value),
+                "--jdk-home" if jdk.is_none() => jdk = Some(PathBuf::from(value)),
+                "--workspace" if workspace.is_none() => workspace = Some(PathBuf::from(value)),
+                "--report" if report.is_none() => report = Some(PathBuf::from(value)),
+                "--source-encoding" if source_encoding.is_none() => *source_encoding = Some(SourceEncoding::from_name(&value)?),
+                "--source-encodings-manifest" if source_manifest.is_none() => *source_manifest = Some(PathBuf::from(value)),
+                _ => return None,
+            }
+        }
+        return Some(Args::JvmAudit { primary_path: primary?, jdk_home: jdk?, workspace: workspace?, report_path: report? });
+    }
     if args.peek().is_some_and(|arg| arg == "emit-runtime-assets") {
         args.next();
         let bundle = new_java2rust::runtime_assets::RuntimeBundle::from_name(&args.next()?)?;
@@ -3938,3 +4013,74 @@ mod per_source_cli_input_contracts {
 #[cfg(test)]
 #[path = "cli_typed_facade_ingestion_tests.rs"]
 mod cli_typed_facade_ingestion_contracts;
+
+#[cfg(test)]
+mod jvm_audit_cli_contracts {
+    use super::*;
+    struct Files(PathBuf);
+    impl Files {
+        fn new() -> Self {
+            let path = env::temp_dir().join(format!("java2rust-jvm-audit-cli-{}-{}", std::process::id(),
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            fs::create_dir_all(&path).unwrap(); Self(path)
+        }
+    }
+    impl Drop for Files { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+    fn command(extra: &[&str]) -> Vec<String> {
+        ["jvm-audit", "--primary", "sources", "--jdk-home", "jdk", "--workspace", "work", "--report", "report.json"]
+            .into_iter().chain(extra.iter().copied()).map(str::to_owned).collect()
+    }
+    #[test]
+    fn audit_requires_explicit_paths_and_preserves_source_codec_policy() {
+        let (args, policy) = parse_args_with_source_inputs(command(&[]).into_iter()).unwrap();
+        assert_eq!(args, Args::JvmAudit { primary_path: "sources".into(), jdk_home: "jdk".into(), workspace: "work".into(), report_path: "report.json".into() });
+        assert_eq!(policy, CliSourceInputPolicy::Uniform(SourceEncoding::Utf8));
+        let (_, policy) = parse_args_with_source_inputs(command(&["--source-encoding", "ISO-8859-1"]).into_iter()).unwrap();
+        assert_eq!(policy, CliSourceInputPolicy::Uniform(SourceEncoding::Iso8859_1));
+        let (_, policy) = parse_args_with_source_inputs(command(&["--source-encodings-manifest", "codecs.json"]).into_iter()).unwrap();
+        assert_eq!(policy, CliSourceInputPolicy::Manifest("codecs.json".into()));
+        for missing in ["--primary", "--jdk-home", "--workspace", "--report"] {
+            let mut args = command(&[]); let at = args.iter().position(|v| v == missing).unwrap(); args.drain(at..at+2);
+            assert!(parse_args_with_source_inputs(args.into_iter()).is_none());
+        }
+    }
+    #[test]
+    fn audit_rejects_subsets_unknown_duplicate_and_conflicting_codec_options() {
+        for options in [
+            vec!["--primary-file", "One.java"], vec!["--owner", "One"], vec!["--primary", "other"],
+            vec!["--jdk-home", "other"], vec!["--workspace", "other"], vec!["--report", "other"],
+            vec!["--source-encoding", "UTF-8", "--source-encodings-manifest", "codecs.json"],
+            vec!["--source-encodings-manifest", "a", "--source-encodings-manifest", "b"],
+            vec!["--source-encoding", "UTF-8", "--source-encoding", "UTF-8"], vec!["--report"],
+        ] { assert!(parse_args_with_source_inputs(command(&options).into_iter()).is_none(), "{options:?}"); }
+        assert!(parse_args_with_source_inputs(["jvm-audit", "--primary", "--report"].into_iter().map(str::to_owned)).is_none());
+    }
+    #[test]
+    fn audit_discovery_loads_complete_sorted_mixed_codec_census() {
+        let files = Files::new(); fs::create_dir_all(files.0.join("nested")).unwrap();
+        let a = files.0.join("Alpha.java"); let z = files.0.join("nested/Zulu.java");
+        fs::write(&a, "class Alpha {} // 😀").unwrap(); fs::write(&z, b"class Zulu {} // caf\xe9").unwrap();
+        let manifest = files.0.join("codecs.json");
+        fs::write(&manifest, serde_json::to_vec(&serde_json::json!(["java2rust-source-encodings",2,[
+            [a.to_str().unwrap(), "UTF-8", null], [z.to_str().unwrap(), "ISO-8859-1", null]
+        ]])).unwrap()).unwrap();
+        let inputs = load_jvm_audit_inputs(files.0.to_str().unwrap(), &CliSourceInputPolicy::Manifest(manifest.clone())).unwrap();
+        assert_eq!(inputs.compiled_paths, vec![a.canonicalize().unwrap(), z.canonicalize().unwrap()]);
+        assert_eq!(inputs.plan.units().len(), 2); assert_eq!(inputs.primary.len(), 2);
+        assert!(inputs.primary[1].source().contains("café"));
+        assert!(load_jvm_audit_inputs(files.0.to_str().unwrap(), &CliSourceInputPolicy::Uniform(SourceEncoding::Utf8)).is_err());
+        let extra = files.0.join("Extra.java"); fs::write(extra, "class Extra {}").unwrap();
+        assert!(load_jvm_audit_inputs(files.0.to_str().unwrap(), &CliSourceInputPolicy::Manifest(manifest)).is_err(), "manifest cannot trim the directory census");
+    }
+    #[test]
+    fn audit_report_publication_replaces_complete_json_atomically() {
+        let files = Files::new(); let path = files.0.join("reports/audit.json");
+        write_jvm_audit_report(&path, &serde_json::json!({"frontiers":["unsupported"]})).unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(report["frontiers"][0], "unsupported");
+        write_jvm_audit_report(&path, &serde_json::json!({"frontiers":[]})).unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(report["frontiers"].as_array().unwrap().is_empty());
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+}

@@ -25,7 +25,7 @@ class SelectionProbe {
  static int read(){return 3;}
 }
 class Base {Base(String text){}}
-class Dynamic extends Base {Dynamic(String text){super(text.trim());}}
+class Dynamic extends Base {Dynamic(String text){super(text.trim());} int after(){return 1;}}
 "#;
 #[test]
 fn exact_callback_selection_preserves_identity_actions_abi_and_unbound_remainder() {
@@ -71,6 +71,68 @@ fn exact_callback_selection_preserves_identity_actions_abi_and_unbound_remainder
         .map(CallbackSite::id)
         .collect::<Vec<_>>();
     let selected = select(&parsed.program, &closure, &ids).unwrap();
+    // Results own their context values and borrow only actual program/closure
+    // data: the original parse/CST cache can be dropped before consumers build
+    // their stable Vec of BodyPlans.
+    let rows = {
+        let session = SelectorSession::new(&parsed.program, &closure).unwrap();
+        assert_eq!(session.originals.len(), plan.original_units().len());
+        assert!(session.originals.iter().all(|cached| cached.syntax.is_ok()));
+        let rows = session.select_each();
+        // Repeated selection uses the same cache; no alternate parser/body
+        // receipt is created, and the result order remains the manifest order.
+        assert_eq!(
+            session
+                .select_each()
+                .iter()
+                .map(|row| row.site.id())
+                .collect::<Vec<_>>(),
+            rows.iter().map(|row| row.site.id()).collect::<Vec<_>>()
+        );
+        rows
+    };
+    assert_eq!(
+        rows.iter().map(|row| row.site.id()).collect::<Vec<_>>(),
+        plan.callbacks()
+            .iter()
+            .map(CallbackSite::id)
+            .collect::<Vec<_>>()
+    );
+    let failed = rows
+        .iter()
+        .position(|row| row.site.kind() == CallbackKind::ConstructorArgument)
+        .unwrap();
+    assert_eq!(
+        rows[failed].result.as_ref().unwrap_err().code(),
+        "jvm_constructor_argument_fragment"
+    );
+    assert!(rows[failed + 1..].iter().any(|row| {
+        row.result.as_ref().is_ok_and(|selected|
+        matches!(selected.fragment,BodyFragment::Method(method)if method.name=="after"))
+    }));
+    for row in &rows {
+        if let Ok(actual) = &row.result {
+            let strict = selected
+                .iter()
+                .find(|selected| selected.site.id() == row.site.id())
+                .unwrap();
+            assert!(std::ptr::eq(actual.owner, strict.owner));
+            assert_eq!(actual.context, strict.context);
+            assert_eq!(actual.site.original_range(), strict.site.original_range());
+        }
+    }
+    let mut duplicate_sites = plan.callbacks().to_vec();
+    duplicate_sites.push(duplicate_sites[0].clone());
+    assert!(
+        manifest_index(&duplicate_sites, plan.original_units())
+            .unwrap_err()
+            .detail()
+            .contains("duplicate")
+    );
+    let mut duplicate_units = plan.original_units().to_vec();
+    duplicate_units.push(duplicate_units[0].clone());
+    assert!(manifest_index(plan.callbacks(), &duplicate_units).is_err());
+    assert!(manifest_index(plan.callbacks(), &[]).is_err());
     assert_eq!(selected.len(), ids.len());
     assert!(
         selected
@@ -157,6 +219,23 @@ fn exact_callback_selection_preserves_identity_actions_abi_and_unbound_remainder
             .unwrap_err()
             .contains("ABI")
     );
+    let changed_rows = SelectorSession::new(&changed, &closure)
+        .unwrap()
+        .select_each();
+    assert_eq!(changed_rows.len(), plan.callbacks().len());
+    assert!(
+        changed_rows
+            .iter()
+            .find(|row| row.site.id() == method.site.id())
+            .unwrap()
+            .result
+            .is_err()
+    );
+    assert!(changed_rows.iter().any(|row| {
+        row.result
+            .as_ref()
+            .is_ok_and(|selected| matches!(selected.fragment, BodyFragment::FieldRhs { .. }))
+    }));
     let static_id = selected
         .iter()
         .find(|s| matches!(s.fragment, BodyFragment::StaticBlock { .. }))
