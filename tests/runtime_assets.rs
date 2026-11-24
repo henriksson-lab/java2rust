@@ -20,6 +20,9 @@ fn date_bundle_contains_complete_observations_and_its_reproduction_tools() {
     expected.extend([
         "scripts/export-java-date-data.py".to_owned(),
         "scripts/export-java-date-data.java".to_owned(),
+        "scripts/export-java-legacy-zone-data.py".to_owned(),
+        "scripts/export-java-legacy-zone-data.java".to_owned(),
+        "scripts/java_date_asset_inventory.py".to_owned(),
     ]);
     let mut actual = BTreeSet::new();
     for asset in bundle.files() {
@@ -50,6 +53,11 @@ fn date_observations_export_as_a_standalone_generated_dependency() {
     assert_eq!(profile.symbol(SymbolKind::ShortMonths,0).unwrap(), [74,97,110]);
     assert!(profile.zone_rows().any(|row| row.field(ZoneField::Id)==[85,84,67]));
     assert!(data.exact_locale("unexported-configuration").is_none());
+    use java_date_runtime::legacy_zone::{LegacyZoneData, OffsetMode, ZoneOffsets};
+    let zones=LegacyZoneData::bundled();
+    let new_york=zones.exact_zone("America/New_York").unwrap();
+    assert_eq!(new_york.offsets(0,OffsetMode::Utc),ZoneOffsets{raw:-18_000_000,dst:0});
+    assert!(zones.exact_zone("unexported-configuration").is_none());
 }
 "#,
         }],

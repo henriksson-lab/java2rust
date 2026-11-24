@@ -1,3 +1,32 @@
+LATEST 2026-11-24: GOAL ACTIVE; immutable legacy timezone backend verified.
+Read docs/commons-cli-legacy-zone-checkpoint.txt. New java-date legacy_zone
+module computes UTC/standard/wall offsets from exact pinned JDK19 profiles,
+including signed transitions, before-table base and SimpleTimeZone tails.
+630profiles/266aliases/43621transitions; JZL1 binary405459 bytes SHA
+12115e7d36c0f8e54cb3adcd6fdabdf38567c56da11061f1dadf222541c74998.
+The locale dataset stays369b0b...25a6c. All816 independent immutable boundary
+queries +29 original offset/name cases PASS;3 mutable cases explicitlydiagnostic.
+Standalonepackage9 testsPASS; independentsemanticreview closed. A878 frozen3650
+producer/export buildPASS68.309s and assetintegration9 PASS; actualnewAPI0 roles:
+CLIec70531fc0f6b83ec4abc06f45712abb25bfae8373f59cdd6a159a6989b6313a;
+regularab90e1bc6d43bcc07f179aec302fcfb8391a404524eca65cad1da330b3624793.
+Both exporter datasets repo/relocatedcheck/regeneration PASS, all25 exported
+files byteequal withordinaryPython3.10/no-bytecode-env; stack8388608,
+source/tool/data/producer guards and childreaping PASS. Inventory sharedhelper
+is repository-only; two exporters supportstandalone. No activewriters/guards.
+Evidence .tmp/a877-legacy-zone-backend/{package-verification-r1/RESULT.json,
+portable-replay-r2/RESULT.json,INDEPENDENT-REVIEW.json}; producer/integration
+.tmp/a878-legacy-zone-package/{SOURCE-MANIFEST.json,ROLES.json,asset-contracts-r1/RESULT.json}.
+
+IMPORTANT: still NO Date owner/SDF parser/default-state or Java timezone API
+admission. No fullCLI rerun for this purebackend/packaging batch. Lastfreshfull
+measurement remains A876/ec0ab77 below:5compileerrors and1reachedSDFplaceholder.
+NextDateintegration plan .tmp/a878-legacy-zone-package/NEXT-DATE-INTEGRATION-PLAN.txt
+(ifpresent); useactual FORMAT/defaulttimezone snapshots+livefallback andexisting
+LocaleDefaults kernel, selectedcalendar/numeric/vocabulary policies, thennative
+Date owner/result transport throughSOURCE Converter. Do not replaceproduction
+Java, hidevalidinputs asparseerrors, or confuse data/rule engine withdelivery.
+
 LATEST 2026-11-24: GOAL ACTIVE; native parse-error/namespace batch verified.
 Read docs/commons-cli-native-parse-error-checkpoint.txt and date-data checkpoint.
 Data/calendar foundation committed3e99bcf. The next coherent commit contains

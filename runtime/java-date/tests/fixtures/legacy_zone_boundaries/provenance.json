@@ -1,0 +1,41 @@
+{
+  "all_children_reaped": true,
+  "bookends_equal": true,
+  "classification": "Original JDK19 legacy ZoneInfo immutable boundary corpus plus explicitly diagnostic mutation",
+  "columns": [
+    "kind(query)",
+    "label",
+    "exact_zone_id",
+    "mode(0UTC,1Standard,2Wall)",
+    "millis(signedi64)",
+    "raw(signedi32)",
+    "dst(signedi32)",
+    "total(signedi32)"
+  ],
+  "derivation": "expected.tsv preserves exactly original.stdout lines beginning query\\t, in original order; no Rust outputs used",
+  "diagnostic_label": "mutated-rawdiff-diagnostic",
+  "diagnostic_rows": 3,
+  "expected_tsv_sha256": "514d6007d24a1ed84e6fde23a706be77e70090d9c60760a23bbb1c1961605045",
+  "fixture_source_byte_identical_to_guarded_original": true,
+  "immutable_acceptance_rows": 816,
+  "jdk_before_sha256": {
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a877-legacy-zone-backend/original-boundaries-r1/LegacyZoneBoundaries.java": "73564b2e5fe9ac07a194e7620c58b667c1726ca67357c160b7769cc06bd11019",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a877-legacy-zone-backend/original-boundaries-r1/run.py": "b52ae670325b3631fcb77f2b4dd2563eec3d8079ea4ba8fc5796c635829ee15c",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/tzdb.dat": "bb4f4d771d79ed49bd7f09e2be97c934625b672d393ad178b09cae82e996e999",
+    "/usr/lib/jvm/java-19-openjdk-amd64/release": "4c138c83c3daa010eb47a16f525a5d556256d6074b30ffaf6ef4e9c2e36255c8"
+  },
+  "original_status": "ORIGINAL_PASS",
+  "original_stdout_sha256": "34b747778bc3e6f059387d8ca11cda8bc5ac8d743f6d1f25b4147e5b9b4ced60",
+  "scope_exclusions": [
+    "Date/SimpleDateFormat parsing/defaults/compiler admission",
+    "mutable TimeZone.setRawOffset API admission",
+    "custom SimpleTimeZone/TimeZone classes",
+    "DOM/LE_DOM rules absent from pinned actual tail inventory",
+    "unbounded timestamp/extreme overflow compatibility"
+  ],
+  "source_sha256": "73564b2e5fe9ac07a194e7620c58b667c1726ca67357c160b7769cc06bd11019",
+  "total_offset_rows": 819
+}

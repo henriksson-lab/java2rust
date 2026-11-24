@@ -1,0 +1,51 @@
+Immutable legacy timezone backend checkpoint, 2026-11-24
+
+The java-date runtime now decodes pinned JDK19 ZoneInfo observations and computes
+UTC, standard-time and wall-time offsets. It preserves legacy before-table raw
+offsets, signed packed transition boundaries, recurring SimpleTimeZone tail rules
+and the wall-fold correction. Northern/southern seasons, UTC/standard/wall rule
+time modes and half-hour daylight saving are covered. Unknown IDs do not become
+GMT. The exact ID and alias inventories remain distinct (EST is a fixed profile,
+not an invented New York alias).
+
+The JZL1 asset is 405459 bytes:630 exact profiles,266 aliases,43621 transitions,
+58 profiles without transitions. SHA256:
+ 12115e7d36c0f8e54cb3adcd6fdabdf38567c56da11061f1dadf222541c74998.
+It matches the independently observed inventory byte-for-byte. The exporter
+pins JDK tools/modules/tzdb and explicit oldmapping=false; it reconstructs every
+decoded field and checks all three ordered transition domains. No JDK
+implementation source is copied. Existing locale data remains byte-identical
+SHA369b0b856a2f080b27de0eae48bae5b71b7d808f978e32757770e03c90425a6c.
+
+Independent reproducible fixtures under runtime/java-date/tests/fixtures cover
+816 immutable boundary queries. Three setRawOffset cases remain explicitly
+diagnostic and are counted/skipped, not passed as supported mutation. The five
+legacy tests also cover all12 original offsets in three modes,17 named-zone DST
+override compositions, exact/unknown aliases and malformed decoder input. Four
+existing locale-data tests still pass. Original expectations came from JDK19,
+not the Rust implementation. DOM/DOW_LE_DOM rule forms are not independently
+proved by the pinned-tail observations; no arbitrary rule API is admitted.
+
+Shared inventory generation exports25 actual source/data/generator/fixture files.
+Both exporters reproduce/check their own data in a fresh relocated bundle;
+standalone replay needs no translator src directory. The inventory helper is
+repository-only. Locale export protects its shared helper hash and avoids local
+bytecode-cache writes; system Python3.10 replay is verified.
+
+Exact evidence:
+ .tmp/a877-legacy-zone-backend/package-verification-r1/RESULT.json: standalone
+ package9 tests PASS, actual compiler/host/input guards and reaping, stack8388608.
+ engine-r3 and INDEPENDENT-REVIEW.json record the independent boundary proof.
+ portable-replay-r2/RESULT.json: repository checks, relocated checks and deleted
+ data/manifest/notices regeneration PASS for both exports; all25 files byte equal,
+ no translator directory/cache artifacts, guarded tools/sources and child reaping.
+ .tmp/a878-legacy-zone-package: frozen3650-file producer/export integration build
+ PASS68.309s; actual API0 CLI/regular roles in ROLES.json. Asset tests are recorded
+ in asset-contracts-r1/RESULT.json. No guessed target/debug producer is used.
+
+This backend does not implement SimpleDateFormat, Date ownership, locale resource
+fallback, mutable/custom TimeZone implementations or Java runtime defaults. No
+compiler Date/SDF permission is added. Last full CLI measurement remains A876:
+five compile errors and one reachable date-formatter placeholder. The next
+coherent Date step must join real default-state/profile selection, fixed-pattern
+parsing and original Date transport through the SOURCE Converter callback.

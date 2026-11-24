@@ -3,6 +3,10 @@
 //! This is a data decoder, not a SimpleDateFormat implementation. Locale lookup
 //! accepts only exported exact keys: it supplies no language fallback, locale
 //! extension interpretation, runtime default selection or timezone rule engine.
+//! The separate `legacy_zone` module supplies pinned immutable offset rules;
+//! it does not select defaults or admit Java timezone implementations.
+pub mod legacy_zone;
+
 use std::sync::OnceLock;
 
 const MAGIC: &[u8; 8] = b"JDATE001";
