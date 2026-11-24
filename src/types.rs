@@ -1973,7 +1973,7 @@ mod raw_rust_type_tests {
                 infer_expr_type(&field_expr("value"), &env),
                 JavaType::Primitive(primitive)
             );
-            let abs = Expr::Call {
+            let abs = Expr::Call { origin: Default::default(),
                 type_args: Vec::new(),
                 receiver: Some(Box::new(Expr::Var("Math".into()))),
                 name: "abs".into(),

@@ -3304,7 +3304,7 @@ fn collect_call_graph_edges_from_stmt(
             // identity remains the authoritative site in usage/liveness.
             for resource in resources.iter().rev() {
                 if let Stmt::VarDecl { name, .. } = resource {
-                    let close = Expr::Call {
+                    let close = Expr::Call { origin: Default::default(),
                         type_args: Vec::new(), receiver: Some(Box::new(Expr::Var(name.clone()))),
                         name: "close".to_string(), args: Vec::new(), resolved: None,
                     };
@@ -6014,7 +6014,7 @@ fn analyze_stmt(
             );
             for resource in resources.iter().rev() {
                 if let Stmt::VarDecl { name, .. } = resource {
-                    let close = Expr::Call {
+                    let close = Expr::Call { origin: Default::default(),
                         type_args: Vec::new(), receiver: Some(Box::new(Expr::Var(name.clone()))),
                         name: "close".to_string(), args: Vec::new(), resolved: None,
                     };
@@ -12066,7 +12066,7 @@ fn record_stream_collection_element_transfers(
             method,
             receiver,
         } => {
-            let call = Expr::Call {
+            let call = Expr::Call { origin: Default::default(),
                 receiver: Some(Box::new(
                     receiver
                         .cloned()
@@ -19048,7 +19048,7 @@ class TernaryPatternUsageScope {
                                         ty: JavaType::String,
                                         binding: Some("s".to_string()),
                                     })],
-                                    value: Expr::Call {
+                                    value: Expr::Call { origin: Default::default(),
                                         type_args: Vec::new(),
                                         receiver: Some(Box::new(Expr::Var("s".to_string()))),
                                         name: "trim".to_string(),
@@ -19066,7 +19066,7 @@ class TernaryPatternUsageScope {
                         }),
                         binding: None,
                     },
-                    Stmt::Expr(Expr::Call {
+                    Stmt::Expr(Expr::Call { origin: Default::default(),
                         type_args: Vec::new(),
                         receiver: Some(Box::new(Expr::Var("s".to_string()))),
                         name: "toString".to_string(),

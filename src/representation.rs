@@ -38,6 +38,8 @@ pub(crate) fn take_simple_name_catalog_scan_count() -> usize {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RepresentationPlan {
+    world_plan: crate::execution_world::WorldPlan,
+    world_native_representations: HashMap<String,ObjectRepresentation>,
     source_class_views: BTreeMap<String, crate::source_class_views::ClassViewLayout>,
     /// Exact canonical/binary source aliases name the emitted declaration.
     /// Ambiguous aliases never justify a representation or storage choice.
@@ -2386,6 +2388,21 @@ fn external_final_facade_should_keep_concrete_dispatch(
 }
 
 impl RepresentationPlan {
+    /// Physical projection only. The world must have been selected on raw units.
+    pub fn with_world_plan(mut self, world: crate::execution_world::WorldPlan) -> Self {
+        if world.is_jvm(){
+            for (name,entry) in &mut self.types {
+                self.world_native_representations.entry(name.clone()).or_insert_with(||entry.representation.clone());
+                entry.representation=ObjectRepresentation::JvmReference;
+            }
+        }else{
+            for (name,representation) in self.world_native_representations.drain(){if let Some(entry)=self.types.get_mut(&name){entry.representation=representation;}}
+        }
+        self.world_plan=world;self
+    }
+    pub fn world_plan(&self) -> &crate::execution_world::WorldPlan { &self.world_plan }
+    pub fn project_world_slot(&self,shape:&crate::slot_shape::RustSlotShape)->crate::slot_shape::RustSlotShape {self.world_plan.project_slot(shape)}
+
     pub(crate) fn install_hierarchy_products(
         &mut self,
         program: &Program,
@@ -2741,6 +2758,7 @@ impl RepresentationPlan {
     pub(crate) fn current_source_slot_view(&self, shape: &crate::slot_shape::RustSlotShape, facts: &FactSet)
         -> Option<crate::slot_shape::RustSlotShape>
     {
+        if self.world_plan.is_jvm(){return None;}
         let java = self.current_source_java_type(&shape.java_ty, facts);
         let nominal = shape.nominal_java_ty.as_ref().and_then(|ty| self.current_source_java_type(ty, facts));
         if java.is_none() && nominal.is_none() { return None; }
@@ -3053,6 +3071,8 @@ impl RepresentationPlan {
     }
 
     pub fn representation_for(&self, java_ty: &JavaType) -> ObjectRepresentation {
+        if self.world_plan.is_jvm() && crate::execution_world::is_java_reference(java_ty) { return ObjectRepresentation::JvmReference; }
+
         if let Some(carrier) = self.existential_interface_carrier_for(java_ty) {
             return ObjectRepresentation::ClosedEnum {
                 enum_name: carrier.enum_name.clone(),
@@ -3115,12 +3135,14 @@ impl RepresentationPlan {
         &self,
         type_name: &str,
     ) -> crate::storage_strategy::StoragePlacement {
+        if self.world_plan.is_jvm(){return Default::default();}
         let declared_name = self.source_type_aliases.get(type_name)
             .and_then(Option::as_deref).unwrap_or(type_name);
         self.storage.placement(declared_name)
     }
 
     pub fn representation_lookup_policy(&self, java_ty: &JavaType) -> RepresentationLookupPolicy {
+        if self.world_plan.is_jvm() && crate::execution_world::is_java_reference(java_ty) { return RepresentationLookupPolicy::new(java_ty.clone(),RepresentationLookupFallback::PlannedType,ObjectRepresentation::JvmReference); }
         let planned_representation = match java_ty {
             JavaType::Named { name, .. } => self.type_representation(name).map(|entry| {
                 // Hierarchy discovery can create an erased placeholder
@@ -3154,6 +3176,7 @@ impl RepresentationPlan {
     }
 
     pub(crate) fn source_interface_reference_sync(&self, name: &str) -> Option<bool> {
+        if self.world_plan.is_jvm(){return None;}
         self.shared_source_interfaces
             .get(name)
             .copied()
@@ -3171,6 +3194,7 @@ impl RepresentationPlan {
     }
 
     pub(crate) fn source_class_view_layout(&self, java_ty: &JavaType) -> Option<&crate::source_class_views::ClassViewLayout> {
+        if self.world_plan.is_jvm(){return None;}
         let (name,args)=crate::source_class_views::unbounded_owner(java_ty)?;
         let owner=self.current_parsed_source_owner(name)?;
         let layout=self.source_class_views.get(owner)?;
@@ -3186,6 +3210,8 @@ impl RepresentationPlan {
     }
     pub(crate) fn source_class_view_layouts(&self)->impl Iterator<Item=&crate::source_class_views::ClassViewLayout>{self.source_class_views.values()}
     pub fn dispatch_for(&self, java_ty: &JavaType) -> DispatchShape {
+        if self.world_plan.is_jvm() && crate::execution_world::is_java_reference(java_ty) { return DispatchShape::JvmReference; }
+
         if let Some(layout)=self.source_class_view_layout(java_ty){return DispatchShape::SourceClassView{owner:layout.owner.clone(),view_name:layout.view_name.clone()};}
 
         let dispatch =
@@ -3477,6 +3503,7 @@ pub fn representation_dispatch_policy(
     representation: ObjectRepresentation,
 ) -> RepresentationDispatchPolicy {
     let projected_dispatch = match &representation {
+        ObjectRepresentation::JvmReference => DispatchShape::JvmReference,
         ObjectRepresentation::ConcreteStruct => DispatchShape::Concrete,
         ObjectRepresentation::DynTrait { trait_name } => DispatchShape::DynTrait {
             trait_name: trait_name.clone(),
@@ -7365,7 +7392,7 @@ class PlainFieldMap {
                 params: Vec::new(),
                 modifiers: Vec::new(),
                 body: Some(Block {
-                    statements: vec![Stmt::Expr(Expr::Call {
+                    statements: vec![Stmt::Expr(Expr::Call { origin: Default::default(),
                         type_args: Vec::new(),
                         receiver: Some(Box::new(Expr::This)),
                         name: "touch".to_string(),

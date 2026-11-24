@@ -1,0 +1,8 @@
+{
+  "kind": "candidate self-contained extraction; promotion requires ordinary review",
+  "source_rows": {
+    ".tmp/a561-source-identity-diagnostic-build/replay-r4/child_lifecycle.py": "236c5d5942ed6f0dfb6ee01f2b645b9a59ced0e9cb36d853bdeec746f86abe5a",
+    ".tmp/a561-source-identity-diagnostic-build/replay-r4/process_cleanup.py": "80db38e75ecacb06381497a44f4a097c68b7db78ea45851e8bc5279a8fa1814f"
+  },
+  "change": "combine existing two helpers; remove scratch import; no lifecycle-policy rewrite"
+}

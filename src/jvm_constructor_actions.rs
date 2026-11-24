@@ -11,7 +11,7 @@ use crate::{
     java_ir::{ConstructorDecl, Expr, FieldDecl, Member, Modifier, Stmt, TypeDecl},
     original_java_authority::OriginalDeclarationId,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Phase {
@@ -154,35 +154,226 @@ fn expression_roots(stmt: &Stmt) -> Vec<&Expr> {
     }
 }
 
-fn check_syntax(statements: &[Stmt]) -> Result<(), Error> {
-    let mut unsupported = false;
-    crate::semantic_analysis::walk_stmts(statements, &mut |stmt| {
-        unsupported |= matches!(stmt, Stmt::Unsupported(_) | Stmt::LocalType(_));
-        for root in expression_roots(stmt) {
-            crate::semantic_analysis::walk_expr_outside_lambdas(root, &mut |expr| {
-                // An expression-level write can hide a final store inside an
-                // ordinary statement or another final RHS. Until represented
-                // as explicit ordered actions, reject every such write.
-                unsupported |= matches!(expr, Expr::Raw(_) | Expr::Unsupported { .. })
-                    || matches!(expr, Expr::Binary { op, .. } if op.is_assignment())
-                    || matches!(
-                        expr,
-                        Expr::Unary {
-                            op: crate::java_ir::UnaryOp::PreInc
-                                | crate::java_ir::UnaryOp::PreDec
-                                | crate::java_ir::UnaryOp::PostInc
-                                | crate::java_ir::UnaryOp::PostDec,
-                            ..
-                        }
-                    );
-            });
+fn update_target_is_mutable(
+    owner: &TypeDecl,
+    target: &Expr,
+    bindings: &BTreeMap<String, bool>,
+) -> Result<bool, Error> {
+    match target {
+        Expr::Var(name) => {
+            if let Some(mutable) = bindings.get(name) {
+                Ok(*mutable)
+            } else {
+                Ok(own_field(owner, name)?
+                    .is_some_and(|field| !field.modifiers.contains(&Modifier::Final)))
+            }
+        }
+        Expr::FieldAccess(receiver, name) if matches!(receiver.as_ref(), Expr::This) => {
+            Ok(own_field(owner, name)?
+                .is_some_and(|field| !field.modifiers.contains(&Modifier::Final)))
+        }
+        // Updating array contents does not assign the (possibly final) array
+        // reference. The executed child walk separately rejects hidden writes.
+        Expr::ArrayAccess(..) => Ok(true),
+        _ => Ok(false),
+    }
+}
+fn check_expression_syntax(
+    owner: &TypeDecl,
+    root: &Expr,
+    bindings: &BTreeMap<String, bool>,
+    parameters: &BTreeSet<String>,
+) -> Result<bool, Error> {
+    let mut error = None;
+    let mut parameter_written = false;
+    crate::semantic_analysis::walk_expr_outside_lambdas(root, &mut |expr| {
+        if error.is_some() {
+            return;
+        }
+        if matches!(expr, Expr::Raw(_) | Expr::Unsupported { .. })
+            || matches!(expr,Expr::Binary{op,..}if op.is_assignment())
+        {
+            error = Some(Error::UnsupportedSyntax);
+            return;
+        }
+        if let Expr::Unary {
+            op:
+                crate::java_ir::UnaryOp::PreInc
+                | crate::java_ir::UnaryOp::PreDec
+                | crate::java_ir::UnaryOp::PostInc
+                | crate::java_ir::UnaryOp::PostDec,
+            expr: target,
+        } = expr
+        {
+            match update_target_is_mutable(owner, target, bindings) {
+                Ok(true) => {}
+                Ok(false) => {
+                    error = Some(Error::UnsupportedSyntax);
+                    return;
+                }
+                Err(reason) => {
+                    error = Some(reason);
+                    return;
+                }
+            }
+            parameter_written |=
+                matches!(target.as_ref(),Expr::Var(name)if parameters.contains(name));
         }
     });
-    if unsupported {
-        Err(Error::UnsupportedSyntax)
+    if let Some(error) = error {
+        Err(error)
     } else {
-        Ok(())
+        Ok(parameter_written)
     }
+}
+fn check_scoped_syntax(
+    owner: &TypeDecl,
+    statements: &[Stmt],
+    bindings: &mut BTreeMap<String, bool>,
+    parameters: &BTreeSet<String>,
+) -> Result<bool, Error> {
+    let mut parameter_written = false;
+    for statement in statements {
+        if matches!(statement, Stmt::Unsupported(_) | Stmt::LocalType(_)) {
+            return Err(Error::UnsupportedSyntax);
+        }
+        // A for-loop's condition/update are scoped after its initializer.
+        if !matches!(statement, Stmt::For { .. }) {
+            for root in expression_roots(statement) {
+                parameter_written |= check_expression_syntax(owner, root, bindings, parameters)?;
+            }
+        }
+        parameter_written |=
+            matches!(statement,Stmt::Assign{target:Expr::Var(name),..}if parameters.contains(name));
+        match statement {
+            Stmt::VarDecl {
+                name,
+                source_name,
+                is_final,
+                ..
+            } => {
+                bindings.insert(name.clone(), !*is_final);
+                bindings.insert(source_name.clone(), !*is_final);
+            }
+            Stmt::Block(block) | Stmt::LabeledBlock { body: block, .. } => {
+                parameter_written |= check_scoped_syntax(
+                    owner,
+                    &block.statements,
+                    &mut bindings.clone(),
+                    parameters,
+                )?
+            }
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                parameter_written |= check_scoped_syntax(
+                    owner,
+                    &then_block.statements,
+                    &mut bindings.clone(),
+                    parameters,
+                )?;
+                if let Some(block) = else_block {
+                    parameter_written |= check_scoped_syntax(
+                        owner,
+                        &block.statements,
+                        &mut bindings.clone(),
+                        parameters,
+                    )?;
+                }
+            }
+            Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => {
+                parameter_written |=
+                    check_scoped_syntax(owner, &body.statements, &mut bindings.clone(), parameters)?
+            }
+            Stmt::For {
+                init,
+                condition,
+                update,
+                body,
+                ..
+            } => {
+                let mut scope = bindings.clone();
+                parameter_written |= check_scoped_syntax(owner, init, &mut scope, parameters)?;
+                // for-condition/update use the initializer's lexical bindings.
+                for expr in condition.iter().chain(update.iter()) {
+                    parameter_written |= check_expression_syntax(owner, expr, &scope, parameters)?;
+                }
+                parameter_written |=
+                    check_scoped_syntax(owner, &body.statements, &mut scope, parameters)?;
+            }
+            Stmt::EnhancedFor {
+                var_name,
+                source_var_name,
+                body,
+                ..
+            } => {
+                let mut scope = bindings.clone();
+                scope.insert(var_name.clone(), true);
+                scope.insert(source_var_name.clone(), true);
+                parameter_written |=
+                    check_scoped_syntax(owner, &body.statements, &mut scope, parameters)?;
+            }
+            Stmt::Switch { cases, .. } => {
+                let mut scope = bindings.clone();
+                for case in cases {
+                    for label in &case.labels {
+                        if let crate::java_ir::SwitchLabel::Expr(expr) = label {
+                            parameter_written |=
+                                check_expression_syntax(owner, expr, &scope, parameters)?;
+                        }
+                    }
+                    parameter_written |=
+                        check_scoped_syntax(owner, &case.statements, &mut scope, parameters)?;
+                }
+            }
+            Stmt::Try {
+                resources,
+                body,
+                catches,
+                finally_block,
+            } => {
+                let mut scope = bindings.clone();
+                parameter_written |= check_scoped_syntax(owner, resources, &mut scope, parameters)?;
+                parameter_written |=
+                    check_scoped_syntax(owner, &body.statements, &mut scope, parameters)?;
+                for catch in catches {
+                    let mut caught = bindings.clone();
+                    caught.insert(catch.name.clone(), true);
+                    caught.insert(catch.source_name.clone(), true);
+                    parameter_written |= check_scoped_syntax(
+                        owner,
+                        &catch.body.statements,
+                        &mut caught,
+                        parameters,
+                    )?;
+                }
+                if let Some(block) = finally_block {
+                    parameter_written |= check_scoped_syntax(
+                        owner,
+                        &block.statements,
+                        &mut bindings.clone(),
+                        parameters,
+                    )?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(parameter_written)
+}
+fn check_syntax(
+    owner: &TypeDecl,
+    statements: &[Stmt],
+    initial_bindings: &BTreeSet<String>,
+) -> Result<bool, Error> {
+    let mut bindings = initial_bindings
+        .iter()
+        .cloned()
+        .map(|name| (name, true))
+        .collect();
+    check_scoped_syntax(owner, statements, &mut bindings, initial_bindings)
 }
 
 fn split<'a>(
@@ -192,14 +383,8 @@ fn split<'a>(
     mut bindings: BTreeSet<String>,
     actions: &mut Vec<Action<'a>>,
 ) -> Result<(), Error> {
-    check_syntax(statements)?;
-    let initial_bindings = bindings.clone();
+    let parameter_written = check_syntax(owner, statements, &bindings)?;
     let action_start = actions.len();
-    let mut parameter_written = false;
-    crate::semantic_analysis::walk_stmts(statements, &mut |statement| {
-        parameter_written |= matches!(statement, Stmt::Assign { target: Expr::Var(name), .. }
-            if initial_bindings.contains(name));
-    });
     let mut start = 0;
     let mut local_declared = false;
     for (index, statement) in statements.iter().enumerate() {
@@ -337,7 +522,7 @@ pub(crate) fn plan<'a>(
                 if !std::ptr::eq(selected, field) {
                     return Err(Error::AmbiguousField(field.name.clone()));
                 }
-                check_syntax(&[Stmt::Expr(value.clone())])?;
+                check_expression_syntax(owner, value, &BTreeMap::new(), &BTreeSet::new())?;
                 actions.push(Action::FieldInitializer { field, value });
             }
             InstanceInitializationSite::Block { initializer, .. } => {

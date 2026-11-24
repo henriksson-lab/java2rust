@@ -23700,7 +23700,7 @@ pub(crate) fn external_api_facade_support_items_with_semantic_plans(
             ObjectRepresentation::JavaEnum { enum_name, .. }
             | ObjectRepresentation::ClosedEnum { enum_name, .. } => Some(enum_name),
             ObjectRepresentation::SourceHierarchyCarrier { carrier_name, .. } => Some(carrier_name),
-            ObjectRepresentation::ConcreteStruct | ObjectRepresentation::ErasedObject => None,
+            ObjectRepresentation::JvmReference | ObjectRepresentation::ConcreteStruct | ObjectRepresentation::ErasedObject => None,
         })
         .cloned()
         .collect::<BTreeSet<_>>();
@@ -36949,6 +36949,7 @@ fn representation_dispatch_return_type(
     representations: &RepresentationPlan,
 ) -> Option<String> {
     match representations.dispatch_for(java_type) {
+        DispatchShape::JvmReference => Some("Option<java2rust_jvm::JavaRef<'world>>".into()),
         DispatchShape::SourceClassView { view_name, .. } => Some(view_name),
         DispatchShape::ClosedEnum { enum_name } => Some(enum_name),
         DispatchShape::ErasedObject => Some("Box<dyn std::any::Any>".to_string()),
@@ -50634,7 +50635,7 @@ mod qualified_new_support_detection_tests {
     #[test]
     fn call_arity_scan_sees_qualified_new_receiver() {
         let expr = qualified_new_expr(
-            Expr::Call {
+            Expr::Call { origin: Default::default(),
                 type_args: Vec::new(),
                 receiver: Some(Box::new(Expr::Var("owner".to_string()))),
                 name: "format".to_string(),
@@ -50704,7 +50705,7 @@ mod qualified_new_support_detection_tests {
     #[test]
     fn string_format_detection_sees_qualified_new_receiver() {
         let expr = qualified_new_expr(
-            Expr::Call {
+            Expr::Call { origin: Default::default(),
                 type_args: Vec::new(),
                 receiver: Some(Box::new(Expr::Var("String".to_string()))),
                 name: "format".to_string(),

@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Frozen selected-callback checkpoint; never whole Commons CLI acceptance."""
+import sys
+sys.dont_write_bytecode=True
+import argparse,json,os,shutil,signal,traceback
+from pathlib import Path
+import checkpoint_support as support
+from checkpoint_process import run_child
+
+CORE=[('constructor-actions','jvm_constructor_actions::tests::'),('origin','call_origin_contract_tests::'),('selection','original_java_authority::executable_selection::tests::'),('type','original_java_authority::executable_types::tests::'),('adaptation','original_java_authority::executable_adaptation::tests::'),('metadata','jvm_class_metadata::tests::'),('operation','jvm_operation_plan::tests::'),('assignment','jvm_assignment_boundary::tests::'),('reference','conversion_plan::jvm_reference_slot_conversion_contracts::'),('primitive-composition','lower::jvm_world_ops::tests::'),('lower','lower::jvm_world_contracts::'),('liveness','liveness::tests::'),('world','execution_world::tests::'),('callback-selection','jvm_callback_selection::tests::')]
+CORE_MINIMUM=dict(zip([label for label,prefix in CORE],[16,4,2,2,2,10,12,4,6,2,11,19,6,2]))
+PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'
+PIN_SHA='9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1'
+
+def tool(name):
+    value=shutil.which(name)
+    if not value: raise RuntimeError('missing tool: '+name)
+    return str(Path(value).absolute()) # Preserve argv[0] for rustup proxy symlinks.
+def arguments(argv=None):
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--root',type=Path,required=True)
+    p.add_argument('--workspace',type=Path,required=True,help='Fresh evidence directory; artifacts never overwritten')
+    p.add_argument('--jdk-home',type=Path,required=True)
+    p.add_argument('--cargo-home',type=Path,default=Path(os.environ.get('CARGO_HOME',Path.home()/'.cargo')))
+    p.add_argument('--build-target',type=Path)
+    p.add_argument('--runtime-target',type=Path)
+    p.add_argument('--source-snapshot',type=Path,help='Reuse immutable source with --source-manifest; no live-Main equality claim')
+    p.add_argument('--source-manifest',type=Path)
+    p.add_argument('--commons-cli-source',type=Path,help='Required for --actual-cli; exact untouched1.9.0 checkout')
+    p.add_argument('--actual-cli',action='store_true')
+    p.add_argument('--skip-runtime',action='store_true')
+    p.add_argument('--expected-runtime-docs',type=int,default=7)
+    p.add_argument('--command-timeout',type=int,default=900)
+    p.add_argument('--cli-timeout',type=int,default=1200)
+    p.add_argument('--min-free-gib',type=float,default=2.0)
+    p.add_argument('--extra-input',type=Path,action='append',default=[],help='Additional compilation input file outside git census')
+    a=p.parse_args(argv)
+    if bool(a.source_snapshot)!=bool(a.source_manifest):p.error('snapshot and manifest must be supplied together')
+    if a.actual_cli and not a.commons_cli_source:p.error('--actual-cli requires --commons-cli-source')
+    if a.min_free_gib<0:p.error('free-space floor cannot be negative')
+    if a.expected_runtime_docs<1 or a.command_timeout<1 or a.cli_timeout<1:p.error('counts/timeouts must be positive')
+    return a
+
+def main(argv=None):
+    a=arguments(argv);root=a.root.resolve();work=a.workspace.resolve()
+    if work==root or work.is_relative_to(root/'src') or work.is_relative_to(root/'runtime')or work.is_relative_to(root/'tests')or work.is_relative_to(root/'scripts'):raise SystemExit('evidence workspace cannot overlap source inputs')
+    if a.commons_cli_source and work.is_relative_to(a.commons_cli_source.resolve()):raise SystemExit('workspace cannot overlap corpus pin')
+    work.mkdir(parents=True,exist_ok=False)
+    result={'status':'RUNNING','scope':{'kind':'selected JVM callback checkpoint','whole_cli_accepted':False,'whole_source_authority':False,'actual_cli_requested':a.actual_cli},'commands':[],'skipped':[],'artifacts':{},'roles':{},'environment':{},'guards':{}}
+    save=lambda:support.atomic_json(work/'RESULT.json',result)
+    commands=result['commands'];artifacts=result['artifacts'];exception=None;guard_ok=False;guard=None
+    def halt(sig,frame):raise KeyboardInterrupt('checkpoint signal '+str(sig))
+    previous={sig:signal.signal(sig,halt) for sig in (signal.SIGINT,signal.SIGTERM)}
+    try:
+        cargo=tool('cargo');rustc=tool('rustc');rustdoc=tool('rustdoc');git=tool('git');cc=tool(os.environ.get('CC','cc'));ar=tool(os.environ.get('AR','ar'))
+        support.GIT=git
+        jdk=a.jdk_home.resolve();home=a.cargo_home.resolve()
+        if 'JAVA_VERSION="19'not in(jdk/'release').read_text():raise RuntimeError('checkpoint requires JDK19')
+        build=(a.build_target or work/'build-target').resolve();runtime=(a.runtime_target or work/'runtime-target').resolve()
+        if build==runtime:raise RuntimeError('root/runtime targets must be separate')
+        protected=[root/p for p in ['src','runtime','tests','scripts','.git']]
+        if a.source_snapshot:protected.append(a.source_snapshot.resolve())
+        if a.commons_cli_source:protected.append(a.commons_cli_source.resolve())
+        for target in [build,runtime,work]:
+            if any(target==p or target.is_relative_to(p) or p.is_relative_to(target) for p in protected):raise RuntimeError('output overlaps protected source/pin')
+        if build.is_relative_to(runtime) or runtime.is_relative_to(build):raise RuntimeError('build targets overlap')
+        if build.exists() or runtime.exists():raise RuntimeError('build/runtime targets must be fresh and exclusively owned')
+        for folder in [build,runtime,work/'tmp',work/'producer']:folder.mkdir(parents=True,exist_ok=False)
+        relevant={k:v for k,v in os.environ.items()if k in ['HOME','USER','LOGNAME','SYSTEMROOT','LD_LIBRARY_PATH','RUSTUP_HOME']}
+        relevant.update(PATH=str(Path(cargo).parent)+':'+str(jdk/'bin')+':/usr/local/bin:/usr/bin:/bin',CARGO=cargo,RUSTC=rustc,RUSTDOC=rustdoc,CC=cc,AR=ar,CARGO_HOME=str(home),CARGO_TARGET_DIR=str(build),CARGO_NET_OFFLINE='true',CARGO_INCREMENTAL='0',CARGO_PROFILE_DEV_OPT_LEVEL='0',CARGO_PROFILE_DEV_DEBUG='0',CARGO_PROFILE_DEV_INCREMENTAL='false',CARGO_PROFILE_TEST_OPT_LEVEL='0',CARGO_PROFILE_TEST_DEBUG='0',CARGO_PROFILE_TEST_INCREMENTAL='false',RUST_MIN_STACK='8388608',TMPDIR=str(work/'tmp'),JAVA_HOME=str(jdk),JAVA2RUST_JVM_JDK=str(jdk),JAVA2RUST_JVM_CALLBACK_TARGET_DIR=str(work/'component-target'),JAVA2RUST_JVM_CLI_CALLBACK_TARGET_DIR=str(work/'cli-component-target'),JAVA2RUST_JVM_COMPONENT_PROFILE='1',PYTHONDONTWRITEBYTECODE='1',RUSTUP_AUTO_INSTALL='0',LANG='C.UTF-8',LC_ALL='C.UTF-8',TZ='UTC')
+        env=relevant;result['environment']=dict(relevant)
+        if a.commons_cli_source:env['JAVA2RUST_COMMONS_CLI_SOURCE']=str(a.commons_cli_source.resolve());result['environment']=dict(env)
+        helper_dir=Path(__file__).resolve().parent
+        tool_inputs=[cargo,rustc,rustdoc,git,cc,ar,jdk/'bin/java',jdk/'bin/javac',jdk/'lib/modules',jdk/'lib/server/libjvm.so',jdk/'release',jdk/'include/jni.h',jdk/'include/linux/jni_md.h',*helper_dir.glob('*.py'),*a.extra_input]
+        tool_rows=support.file_rows(tool_inputs);result['guards']['tools']=tool_rows
+        if a.source_snapshot:
+            source=a.source_snapshot.resolve();manifest=a.source_manifest.resolve();rows=support.validate_manifest(json.loads(manifest.read_text()));tool_rows[str(manifest)]=support.sha(manifest);guard_live=False
+        else:
+            source=work/'source';rows=support.freeze(root,source);guard_live=True
+        support.check_frozen_tree(source,rows)
+        support.atomic_json(work/'SOURCE-ROWS.json',rows);result['source']={'snapshot':str(source),'rows':len(rows),'guard_live_main':guard_live};save()
+        pin_rows=None;pin=None
+        if a.commons_cli_source:
+            pin=a.commons_cli_source.resolve()
+            if support.git(pin,'rev-parse','HEAD').decode().strip()!=PIN_COMMIT or support.git(pin,'status','--porcelain'):raise RuntimeError('CLI pin commit/status mismatch')
+            paths=[os.fsdecode(p)for p in support.git(pin,'ls-files','-z').split(b'\0')if p];pin_rows=support.relative_rows(pin,paths)
+            if len(pin_rows)!=116 or support.sha_bytes(json.dumps(pin_rows,sort_keys=True,separators=(',',':')).encode())!=PIN_SHA:raise RuntimeError('CLI pin116 content mismatch')
+            support.atomic_json(work/'PIN-ROWS.json',pin_rows)
+        def guard():
+            support.check_frozen_tree(source,rows)
+            if guard_live and(support.source_paths(root)!=sorted(rows)or support.relative_rows(root,rows)!=rows):raise RuntimeError('live source drift')
+            support.check_rows(tool_rows,'tool/input');support.check_rows(artifacts,'producer/host')
+            if pin_rows is not None:
+                if support.relative_rows(pin,pin_rows)!=pin_rows or support.git(pin,'rev-parse','HEAD').decode().strip()!=PIN_COMMIT or support.git(pin,'status','--porcelain'):raise RuntimeError('CLI pin drift')
+        def run(label,command,timeout=None,must_pass=True):
+            guard();free=shutil.disk_usage(work).free
+            free_volumes={str(p):shutil.disk_usage(p).free for p in [work,build,runtime]}
+            if any(v<a.min_free_gib*2**30 for v in free_volumes.values()):raise RuntimeError('insufficient target/workspace volume free space before '+label)
+            entry={'label':label,'command':list(map(str,command)),'cwd':str(source),'environment':dict(env),'workspace_free_before':free,'volume_free_before':free_volumes};commands.append(entry);save();print('START '+label,flush=True)
+            entry['outcome']=run_child(entry['command'],source,env,work/(label+'.stdout'),work/(label+'.stderr'),timeout or a.command_timeout)
+            try:guard();entry['guards_equal']=True
+            except BaseException as e:entry['guards_equal']=False;entry['guard_error']=repr(e);save();raise
+            save();print('END '+label+' '+str(entry['outcome']['exit_code']),flush=True)
+            if must_pass and not support.lifecycle_ok(entry['outcome']):raise RuntimeError('command lifecycle failed: '+label)
+            return entry
+        def host_catalogue(label,host):
+            run(label+'-list',[host,'--list']);run(label+'-ignored-list',[host,'--list','--ignored'])
+            return support.catalogue((work/(label+'-list.stdout')).read_text()),set(support.catalogue((work/(label+'-ignored-list.stdout')).read_text()))
+        def cohort(label,host,all_names,ignored,prefix,ignored_mode=False,count=None,timeout=None,minimum=None):
+            wanted=support.select_tests(all_names,ignored,prefix,ignored_mode,count,minimum);args=[host,'--exact',*wanted,'--test-threads=1','--format','pretty','--color','never']
+            if ignored_mode:args+=['--ignored']
+            entry=run(label,args,timeout,must_pass=False);entry['verdict']=support.verdict((work/(label+'.stdout')).read_text(),wanted);save();return support.lifecycle_ok(entry['outcome'])and entry['verdict']['exact_nonzero_pass']
+        # Resolve rustup proxies in the exact source cwd before executing Cargo.
+        # Query commands themselves are lifecycle-owned and input-guarded.
+        selected={}
+        for name,proxy in [('cargo',cargo),('rustc',rustc),('rustdoc',rustdoc)]:
+            query=support.rust_tool_resolution(name,proxy)
+            if query:
+                tool_rows.update(support.file_rows([query[0]]))
+                run('select-'+name,query)
+                actual=support.selected_rust_tool(proxy,(work/('select-'+name+'.stdout')).read_text())
+            else:actual=str(Path(proxy).resolve())
+            tool_rows.update(support.file_rows([actual]));selected[name]=actual
+        cargo=selected['cargo'];rustc=selected['rustc'];rustdoc=selected['rustdoc']
+        env.update(CARGO=cargo,RUSTC=rustc,RUSTDOC=rustdoc,PATH=str(Path(cargo).parent)+':'+env['PATH'])
+        result['environment']=dict(env);result['roles']['selected-toolchain']=selected;save();guard()
+        run('root-build',[cargo,'test','--offline','--locked','--lib','--no-run','--message-format=json'])
+        record=support.cargo_role(support.cargo_records(work/'root-build.stdout'),source/'Cargo.toml','new_java2rust',['lib'],True)
+        host=support.copy_artifact(record['executable'],work/'producer/root-libtest',artifacts);result['roles']['root-libtest']={'path':host,'sha256':artifacts[host],'cargo_artifact':record};save()
+        names,ignored=host_catalogue('root',host)
+        for label,prefix in CORE:cohort(label,host,names,ignored,prefix,minimum=CORE_MINIMUM[label])
+        basic=cohort('callback-parity',host,names,ignored,'jvm_component_callback_tests::',count=1)
+        composition=next(c for c in commands if c['label']=='primitive-composition')
+        composition_ok=support.lifecycle_ok(composition['outcome'])and composition.get('verdict',{}).get('exact_nonzero_pass',False)
+        if a.actual_cli:
+            if basic and composition_ok:cohort('actual-cli-callbacks',host,names,ignored,'jvm_cli_callback_tests::',True,1,a.cli_timeout)
+            else:result['skipped'].append({'gate':'actual-cli-callbacks','reason':'basic executable/composition prerequisite failed','accepted':False});save()
+        else:result['skipped'].append({'gate':'actual-cli-callbacks','reason':'not requested','accepted':False});save()
+        if not a.skip_runtime:
+            env['CARGO_TARGET_DIR']=str(runtime)
+            manifest=source/'runtime/java-jvm/Cargo.toml';cmd=[cargo,'test','--offline','--locked','--manifest-path',str(manifest),'--no-run','--message-format=json']
+            for name in ['authenticated_callbacks','callbacks','fields','platform']:cmd+=['--test',name]
+            run('runtime-build',cmd);records=support.cargo_records(work/'runtime-build.stdout')
+            for name in ['authenticated_callbacks','callbacks','fields','platform']:
+                record=support.cargo_role(records,manifest,name,['test'],True);executable=support.copy_artifact(record['executable'],work/'producer'/name,artifacts);result['roles'][name]={'path':executable,'sha256':artifacts[executable],'cargo_artifact':record};save();all_names,ignored_names=host_catalogue(name,executable);cohort('runtime-'+name,executable,all_names,ignored_names,'')
+            entry=run('runtime-docs',[cargo,'test','--offline','--locked','--manifest-path',str(manifest),'--doc'],must_pass=False)
+            text=(work/'runtime-docs.stdout').read_text();observed=support.observed_tests(text);entry['verdict']=support.verdict(text,[n for n,s in observed]);entry['verdict']['exact_nonzero_pass']&=len(observed)==a.expected_runtime_docs;save()
+        else:result['skipped'].append({'gate':'runtime','reason':'explicitly skipped','accepted':False});save()
+        guard();guard_ok=True
+    except BaseException as e:
+        exception=repr(e);result['error']=exception;result['traceback']=traceback.format_exc()
+    finally:
+        if guard is not None:
+            try:
+                guard();guard_ok=True
+                result['bookends_after']={'tools':support.file_rows(tool_rows),'artifacts':support.file_rows(artifacts),'source_rows':support.frozen_tree_rows(source),'pin_rows':support.relative_rows(pin,pin_rows) if pin_rows is not None else None}
+            except BaseException as e:guard_ok=False;result['final_guard_error']=repr(e)
+        result['final_guards_equal']=guard_ok;result['status']=support.terminal_status(commands,guard_ok,exception)
+        if any(s['gate']=='actual-cli-callbacks'and s['reason']!='not requested'for s in result['skipped']):result['status']='FAIL_PRESERVED'
+        result['all_started_children_reaped']=all(c.get('outcome',{}).get('direct_child_reaped')is True for c in commands if c.get('outcome',{}).get('started'))
+        try:save()
+        finally:
+            for sig,handler in previous.items():signal.signal(sig,handler)
+    print(json.dumps({'status':result['status'],'workspace':str(work),'scope':result['scope']}),flush=True)
+    return 0 if result['status']=='PASS_BOUNDED_CHECKPOINT'else 1
+if __name__=='__main__':raise SystemExit(main())

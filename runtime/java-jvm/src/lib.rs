@@ -33,6 +33,9 @@ use std::{
 };
 
 type Raw = *mut c_void;
+mod platform;
+mod platform_ffi;
+pub use platform::{BirthToken, Constructor, JavaArgument, JavaValue, Method, ValueKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostError {
@@ -184,6 +187,98 @@ impl Jvm {
             ffi::j2rjvm_callbacks_begin(
                 vm,
                 bridge.class.0.raw(),
+                callback_invoke::<H>,
+                (&context as *const CallbackContext<'_, '_, H>)
+                    .cast_mut()
+                    .cast(),
+                error,
+            )
+        })?;
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run(CallbackSession {
+                _invariant: PhantomData,
+                _thread: PhantomData,
+            })
+        }));
+        // C closes admission before unregistering, drains every handler and
+        // clears the borrowed pointer even if JNI unregistration itself fails.
+        let cleanup = self.action(
+            "unregister and drain scoped callbacks",
+            |vm, error| unsafe { ffi::j2rjvm_callbacks_end(vm, error) },
+        );
+        match outcome {
+            Ok(value) => {
+                cleanup?;
+                Ok(value)
+            }
+            Err(payload) => {
+                drop(cleanup);
+                std::panic::resume_unwind(payload)
+            }
+        }
+    }
+
+    /// Mechanical opt-in callsite authentication. Permits must come from the
+    /// compiler's expected wrapper-bytecode census; this API does not establish
+    /// SOURCE algorithm/caller authority by itself. Retains actual Class identity,
+    /// exact method/descriptor/BCI, including multiple sites for one operation.
+    /// Reflection/MethodHandle/direct bridge entry fails before handler dispatch.
+    pub fn with_authenticated_callbacks<'vm, H, R>(
+        &'vm self,
+        bridge: &DefinedClass<'vm>,
+        permits: &[CallbackPermit<'vm>],
+        handler: &H,
+        run: impl for<'session> FnOnce(CallbackSession<'session>) -> R,
+    ) -> Result<'vm, R>
+    where
+        H: CallbackHandler,
+    {
+        if permits.is_empty()
+            || permits.len() > i32::MAX as usize
+            || !std::ptr::eq(bridge.class.0.owner.vm, self)
+            || permits
+                .iter()
+                .any(|permit| !std::ptr::eq(permit.owner.class.0.owner.vm, self))
+        {
+            return Err(Error::Host(HostError {
+                operation: "authenticated callback permits",
+                code: -111,
+            }));
+        }
+        // The caller cannot substitute an ambient Java tuple producer. Define
+        // exactly the build-pinned runtime helper, then retain it in C until
+        // the existing callback admission/handler lease has drained.
+        let loader = self.new_definition_loader()?;
+        let helper = self.define_class(
+            &loader,
+            include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/caller-helper/java2rust/jvm/runtime/CallerFrames.class"
+            )),
+        )?;
+        let native_permits = permits
+            .iter()
+            .map(|permit| ffi::CallbackPermit {
+                operation: permit.operation,
+                owner: permit.owner.class.0.raw(),
+                method: permit.method.as_ptr(),
+                method_count: permit.method.len() as i32,
+                descriptor: permit.descriptor.as_ptr(),
+                descriptor_count: permit.descriptor.len() as i32,
+                bci: permit.bci,
+            })
+            .collect::<Vec<_>>();
+        // This attachment/controller is private: forgetting any token exposed
+        // to run cannot bypass it. Native leases additionally cover OS TLS exit.
+        let _attachment = self.attach_thread()?;
+        let context = CallbackContext { vm: self, handler };
+        self.action("register scoped callbacks", |vm, error| unsafe {
+            ffi::j2rjvm_callbacks_begin_authenticated(
+                vm,
+                bridge.class.0.raw(),
+                helper.class.0.raw(),
+                native_permits.as_ptr(),
+                native_permits.len() as i32,
                 callback_invoke::<H>,
                 (&context as *const CallbackContext<'_, '_, H>)
                     .cast_mut()
@@ -544,6 +639,48 @@ impl Drop for ThreadScope<'_> {
 /// Per-call actual JVM globals. Null array and null elements remain distinct.
 /// These references cannot outlive the admitted callback frame; copy reference
 /// identity with Clone, never copy/mirror Java payload state.
+/// One exact wrapper callsite, not a SOURCE execution or access receipt.
+/// Class identity is obtainable here only from an actual submitted definition.
+#[derive(Debug, Clone)]
+pub struct CallbackPermit<'vm> {
+    operation: i32,
+    owner: DefinedClass<'vm>,
+    method: Vec<u16>,
+    descriptor: Vec<u16>,
+    bci: i32,
+}
+impl<'vm> CallbackPermit<'vm> {
+    pub fn new(
+        operation: i32,
+        owner: &DefinedClass<'vm>,
+        method: &[u16],
+        descriptor: &[u16],
+        bci: i32,
+    ) -> Result<'vm, Self> {
+        if operation < 0
+            || bci < 0
+            || method.is_empty()
+            || method.len() > i32::MAX as usize
+            || descriptor.len() > i32::MAX as usize
+            || descriptor.first() != Some(&40)
+            || !descriptor.contains(&41)
+            || descriptor.last() == Some(&41)
+        {
+            return Err(Error::Host(HostError {
+                operation: "callback callsite permit",
+                code: -111,
+            }));
+        }
+        Ok(Self {
+            operation,
+            owner: owner.clone(),
+            method: method.into(),
+            descriptor: descriptor.into(),
+            bci,
+        })
+    }
+}
+
 pub struct CallbackFrame<'call> {
     pub vm: &'call Jvm,
     pub operation: i32,
@@ -870,11 +1007,31 @@ mod ffi {
             }
         }
     }
+    #[repr(C)]
+    pub struct CallbackPermit {
+        pub operation: i32,
+        pub owner: Raw,
+        pub method: *const u16,
+        pub method_count: i32,
+        pub descriptor: *const u16,
+        pub descriptor_count: i32,
+        pub bci: i32,
+    }
     pub type CallbackFn = unsafe extern "C" fn(Raw, i32, Raw, *mut Raw, i32, i32) -> CallbackOutput;
     unsafe extern "C" {
         pub fn j2rjvm_callbacks_begin(
             vm: *mut Vm,
             bridge: Raw,
+            invoke: CallbackFn,
+            context: Raw,
+            error: *mut Raw,
+        ) -> i32;
+        pub fn j2rjvm_callbacks_begin_authenticated(
+            vm: *mut Vm,
+            bridge: Raw,
+            helper: Raw,
+            permits: *const CallbackPermit,
+            count: i32,
             invoke: CallbackFn,
             context: Raw,
             error: *mut Raw,

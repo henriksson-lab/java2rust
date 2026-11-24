@@ -178,6 +178,7 @@ pub enum SlotRustTypePolicy {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlotValueRustTypePolicy {
+    JvmReference,
     SourceClassView { view_name: String },
     ClosedEnum {
         enum_name: String,
@@ -359,6 +360,8 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     effective_facts: EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    if matches!(shape.dispatch,DispatchShape::JvmReference) || (representations.world_plan().is_jvm() && crate::execution_world::is_java_reference(&shape.java_ty)) { return crate::execution_world::jvm_reference_rust_type(); }
+
     if crate::source_class_views::array_contains_view(&shape.java_ty,representations)
         && (shape.native_allocation.sync()||shape.nested_native_allocations.iter().any(|(_,placement)|placement.sync())) {
         return RustType::Raw("compile_error!(\"synchronized array of local SOURCE class views requires an element transport proof\")".into());
@@ -765,6 +768,8 @@ pub fn rust_type_for_slot_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
+    if matches!(shape.dispatch,DispatchShape::JvmReference) { return crate::execution_world::jvm_reference_rust_type(); }
+
     if let Some(rendered) = crate::native_properties_storage::slot_rust_type(shape, facts.base_facts(), &RepresentationPlan::default()) { return rendered; }
     if let Some(projected) = crate::native_jdk_string::projected_slot(shape, facts) {
         return rust_type_for_slot_with_effective_facts(&projected, facts);
@@ -1592,6 +1597,7 @@ pub fn slot_rust_type_policy_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> SlotRustTypePolicy {
+    if matches!(shape.dispatch,DispatchShape::JvmReference){return SlotRustTypePolicy::OwnedOrCopy {ty:crate::execution_world::jvm_reference_rust_type()};}
     if optional_element_type(&shape.java_ty).is_none()
         && facts.native_date_reference_carrier(&shape.java_ty) {
         let ty = RustType::Named("JavaUtilDate".into());
@@ -1685,6 +1691,7 @@ pub fn slot_value_rust_type_policy_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> SlotValueRustTypePolicy {
+    if matches!(shape.dispatch,DispatchShape::JvmReference){return SlotValueRustTypePolicy::JvmReference;}
     let content = slot_content_capability_policy_with_effective_facts(&shape.java_ty, facts);
     match (&shape.view, &shape.dispatch, &shape.java_ty) {
         (ViewShape::DynTraitView, DispatchShape::DynTrait { trait_name }, _) => {
@@ -1760,6 +1767,7 @@ pub(crate) fn render_slot_rust_type_policy(policy: &SlotRustTypePolicy) -> RustT
 
 fn slot_dispatch_rust_type_policy(shape: &RustSlotShape) -> SlotValueRustTypePolicy {
     match &shape.dispatch {
+        DispatchShape::JvmReference => SlotValueRustTypePolicy::JvmReference,
         DispatchShape::SourceClassView { view_name, .. } => SlotValueRustTypePolicy::SourceClassView { view_name:view_name.clone() },
         DispatchShape::ClosedEnum { enum_name } => SlotValueRustTypePolicy::ClosedEnum {
             enum_name: parameterized_closed_enum_type_name(enum_name, &shape.java_ty),
@@ -1793,6 +1801,7 @@ pub(crate) fn render_slot_value_rust_type_policy_with_effective_facts(
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
     match policy {
+        SlotValueRustTypePolicy::JvmReference => crate::execution_world::jvm_reference_rust_type(),
         SlotValueRustTypePolicy::SourceClassView { view_name } => RustType::Named(view_name.clone()),
         SlotValueRustTypePolicy::ClosedEnum { enum_name } => RustType::Named(enum_name.clone()),
         SlotValueRustTypePolicy::BoxedDynTrait {
@@ -2220,6 +2229,7 @@ pub fn slot_default_policy_with_effective_facts(
         };
     }
     match &shape.dispatch {
+        DispatchShape::JvmReference => return SlotDefaultPolicy::Value {policy:SlotDefaultValuePolicy::DefaultTrait},
         DispatchShape::SourceClassView { view_name, .. } => return SlotDefaultPolicy::NoDefaultForBoxedDynTrait { trait_name:view_name.clone() },
         DispatchShape::ClosedEnum { enum_name } => {
             return SlotDefaultPolicy::NoDefaultForClosedEnum {
@@ -2513,6 +2523,7 @@ fn rust_type_for_java_type_with_effective_facts_and_representations(
     effective_facts: EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    if representations.world_plan().is_jvm() && crate::execution_world::is_java_reference(ty) {return crate::execution_world::jvm_reference_rust_type();}
     let source_view = representations.current_source_java_type(ty, effective_facts.base_facts());
     let ty = source_view.as_ref().unwrap_or(ty);
     if let Some(payload) = crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, &effective_facts) {
@@ -3985,6 +3996,7 @@ pub(crate) fn rust_type_for_java_generic_arg_with_representations(
     facts: &EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    if representations.world_plan().is_jvm() && crate::execution_world::is_java_reference(ty) {return crate::execution_world::jvm_reference_rust_type();}
     let ty = crate::types::generic_read_type_ref(ty);
     if crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, facts).is_some() {
         return rust_type_for_java_type_with_effective_facts_and_representations(ty, *facts, representations);
@@ -4218,6 +4230,7 @@ fn rust_type_for_representation_dispatch(
     representations: &RepresentationPlan,
 ) -> Option<RustType> {
     match representations.dispatch_for(ty) {
+        DispatchShape::JvmReference => Some(crate::execution_world::jvm_reference_rust_type()),
         DispatchShape::SourceClassView { view_name, .. } => Some(RustType::Named(view_name)),
         DispatchShape::ClosedEnum { enum_name } => Some(RustType::Named(
             parameterized_closed_enum_type_name_with_effective_representations(
@@ -4461,6 +4474,7 @@ pub(crate) fn rust_type_for_source_generic_argument(
     facts: &EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    if representations.world_plan().is_jvm() && crate::execution_world::is_java_reference(java_ty) {return crate::execution_world::jvm_reference_rust_type();}
     if let Some(proof) = representations.source_producer_declaration_for_name(owner, facts.base_facts()) {
         let contract = proof.roles();
         if index == contract.result_parameter { return RustType::Named("JavaErasedValue".into()); }

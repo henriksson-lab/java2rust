@@ -179,6 +179,7 @@ pub struct ResolverBenchmarkReport {
     pub object_dyn_trait_representations: usize,
     pub object_closed_enum_representations: usize,
     pub object_erased_object_representations: usize,
+    pub object_jvm_reference_representations: usize,
     pub object_representation_diagnostics: usize,
     pub top_object_representation_diagnostics: Vec<DiagnosticSummary>,
     pub top_external_api_guess_methods: Vec<ExternalApiGuessSummary>,
@@ -3987,6 +3988,7 @@ fn collect_object_representation_counts_for_program(
     }
     for representation in representations.type_representations() {
         match representation.representation() {
+            crate::representation::ObjectRepresentation::JvmReference => {report.object_jvm_reference_representations+=1;}
             crate::representation::ObjectRepresentation::ConcreteStruct => {
                 report.object_concrete_struct_representations += 1;
             }

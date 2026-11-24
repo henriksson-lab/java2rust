@@ -173,6 +173,7 @@ fn type_emission_for_with_facts_and_exceptions(
         return RepresentationTypeEmission::LowerAsConcreteStruct;
     };
     match representation.representation() {
+        ObjectRepresentation::JvmReference => RepresentationTypeEmission::RawRustItem("compile_error!(\"JVM owner payload emission requires the JVM operation backend\");".into()),
         ObjectRepresentation::ConcreteStruct => RepresentationTypeEmission::LowerAsConcreteStruct,
         ObjectRepresentation::DynTrait { trait_name } => {
             RepresentationTypeEmission::RawRustItem(trait_item_for_type(

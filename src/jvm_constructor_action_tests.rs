@@ -290,3 +290,107 @@ fn actual_option_constructor_actions_keep_both_final_stores_and_delegation() {
     }
     assert_eq!((terminals, delegates), (2, 2));
 }
+
+#[test]
+fn parameter_unary_update_stays_in_one_original_constructor_action() {
+    let program = bound("class P {int value;P(int value){value++;this.value=value;}}");
+    let owner = &program.types[0];
+    let ctor = ctors(owner)[0];
+    let planned = plan(owner, ctor).unwrap();
+    let [
+        Action::Statements {
+            phase: Phase::Body,
+            statements,
+        },
+    ] = planned.actions()
+    else {
+        panic!("one complete parameter frame: {:?}", planned.actions())
+    };
+    assert_eq!(statements.len(), 2);
+    assert!(std::ptr::eq(
+        statements.as_ptr(),
+        ctor.body.as_ref().unwrap().statements.as_ptr()
+    ));
+}
+#[test]
+fn unary_modified_constructor_parameter_cannot_cross_any_final_store_cut() {
+    for source in [
+        "class P {final int key;P(int value){value++;key=value;}}",
+        "class P {final int key;P(int value){key=value++;}}",
+        "class P {final int key;P(int value){key=value;value++;}}",
+        "class P {final int key;P(int value){if(value>0){++value;}key=value;}}",
+    ] {
+        let program = bound(source);
+        let owner = &program.types[0];
+        assert_eq!(
+            plan(owner, ctors(owner)[0]).unwrap_err(),
+            Error::ParameterAcrossFinalStore,
+            "{source}"
+        );
+    }
+}
+#[test]
+fn own_mutable_field_updates_surround_initializer_final_store_without_moving_nodes() {
+    let program =
+        bound("class P {int value;final int initFinal;{value++;initFinal=3;value++;}P(){}}");
+    let owner = &program.types[0];
+    let initializer = owner
+        .members
+        .iter()
+        .find_map(|member| {
+            if let Member::InstanceInitializer(block) = member {
+                Some(block)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let actions = initializer_actions(owner, initializer).unwrap();
+    assert!(
+        matches!(&actions[..],[Action::Statements{phase:Phase::Initializers,..},Action::FinalStore{phase:Phase::Initializers,field,..},Action::Statements{phase:Phase::Initializers,..}]if field.original_type_use.as_ref().unwrap().declaration().original_name()=="initFinal")
+    );
+    let planned = plan(owner, ctors(owner)[0]).unwrap();
+    assert_eq!(planned.actions().len(), 3);
+    let Action::Statements { statements, .. } = &actions[0] else {
+        panic!()
+    };
+    assert!(std::ptr::eq(
+        statements.as_ptr(),
+        initializer.frame.body.as_ref().unwrap().statements.as_ptr()
+    ));
+}
+#[test]
+fn final_unknown_and_hidden_nested_update_locations_remain_unsupported() {
+    for source in [
+        "class P {final int key=1;P(){key++;}}",
+        "class P {final int key=1;P(){++this.key;}}",
+        "class P {final int key;final int other=1;P(){key=other++;}}",
+        "class P {final int key=1;int copy=key++;P(){}}",
+        "class P {final int[] data={1};final int key=0;P(){data[key++]++;}}",
+        "class P {int value;P(P other){other.value++;}}",
+        "class P {P(){unknown++;}}",
+        "class P {P(){final int local=1;local++;}}",
+        "class P {final int value=0;P(){{int value=1;this.value++;}}}",
+    ] {
+        let program = bound(source);
+        let owner = &program.types[0];
+        assert_eq!(
+            plan(owner, ctors(owner)[0]).unwrap_err(),
+            Error::UnsupportedSyntax,
+            "{source}"
+        );
+    }
+}
+#[test]
+fn scoped_mutable_locals_and_array_contents_do_not_rebind_final_fields() {
+    for source in [
+        "class P {final int value=0;P(){{int value=1;value++;}}}",
+        "class P {final int[] data={1};P(){data[0]++;}}",
+        "class P {P(){for(int i=0;i<1;i++) {int local=0;local++;}}}",
+        "class P {int value;int copy=value++;P(int value){}}",
+    ] {
+        let program = bound(source);
+        let owner = &program.types[0];
+        assert!(plan(owner, ctors(owner)[0]).is_ok(), "{source}");
+    }
+}

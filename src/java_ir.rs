@@ -585,6 +585,9 @@ pub enum Expr {
         cases: Vec<SwitchExprCase>,
     },
     Call {
+        /// Parser-owned original site attribution. Synthesized calls retain
+        /// the default unowned origin; this grants no invocation permission.
+        origin: crate::original_java_authority::CallExprOrigin,
         receiver: Option<Box<Expr>>,
         name: String,
         /// Explicit Java method type witnesses, kept separate from value args.

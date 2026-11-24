@@ -4781,7 +4781,7 @@ mod tests {
         supplier.require_native_allocation_at(&[0], result_domain);
         let mut env = ShapeEnv::new();
         env.insert_local_shape("supplier", supplier);
-        let expr = Expr::Call {
+        let expr = Expr::Call { origin: Default::default(),
             receiver: Some(Box::new(Expr::Var("Stream".into()))), name: "generate".into(),
             type_args: vec![parse("java.util.Optional<Value>")], args: vec![Expr::Var("supplier".into())],
             resolved: Some(ResolvedCall {
@@ -4799,7 +4799,7 @@ mod tests {
         assert_eq!(shape.nominal_java_type(), &parse("java.util.stream.Stream<java.util.Optional<Value>>"));
         assert!(!shape.native_allocation.sync(), "captured owner does not own produced value domain");
         assert_eq!(shape.nested_native_allocations.iter().find(|(path, _)| path.as_slice() == [0]).map(|(_, value)| *value), Some(result_domain));
-        let limited = Expr::Call {
+        let limited = Expr::Call { origin: Default::default(),
             receiver: Some(Box::new(expr)), name: "limit".into(), type_args: Vec::new(),
             args: vec![Expr::Literal(crate::java_ir::Literal::Long(2))], resolved: None,
         };
@@ -4810,7 +4810,7 @@ mod tests {
             native_stream_generate_supplier_result_shape(&Expr::Var("supplier".into()), &env, ctx).unwrap());
         list.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, false);
         env.insert_local_shape("values", list);
-        let get = Expr::Call {
+        let get = Expr::Call { origin: Default::default(),
             receiver: Some(Box::new(Expr::Var("values".into()))), name: "get".into(),
             type_args: Vec::new(), args: vec![Expr::Literal(crate::java_ir::Literal::Int(0))], resolved: None,
         };
@@ -4907,7 +4907,7 @@ mod tests {
                 assert_eq!(actual.optional_element_type().is_some(), nullable_facade);
                 assert_eq!(actual.nominal_java_type(), &parse("ToIntBiFunction<Child, Integer>"));
                 assert_eq!(actual.ownership, crate::slot_shape::OwnershipShape::Owned);
-                let invoke = Expr::Call {
+                let invoke = Expr::Call { origin: Default::default(),
                     receiver: Some(Box::new(get)), name: "applyAsInt".into(),
                     args: vec![Expr::Var("child".into()), Expr::Literal(crate::java_ir::Literal::Null)],
                     type_args: vec![], resolved: None,
@@ -5672,7 +5672,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
                 },
                 name: "self".to_string(),
                 source_name: "self".to_string(),
-                initializer: Some(Expr::Call {
+                initializer: Some(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: Some(Box::new(Expr::Var("map".to_string()))),
                     name: name.to_string(),
@@ -5975,7 +5975,7 @@ mod inline_cursor_physical_shape_contracts {
    let factory=crate::parser::parse_expr(&format!("values.{factory}()"));let cursor=infer_expr_shape_with_context(&factory,&env,ctx);
    assert_eq!(cursor.erased_reference_storage.at(&[0]),crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader);
    env.insert_local_shape("cursor",cursor);
-   let inline=Expr::Call{receiver:Some(Box::new(factory)),name:operation.into(),type_args:vec![],args:vec![],resolved:None};
+   let inline=Expr::Call{ origin: Default::default(),receiver:Some(Box::new(factory)),name:operation.into(),type_args:vec![],args:vec![],resolved:None};
    let bound=crate::parser::parse_expr(&format!("cursor.{operation}()"));
    let inline=native_stored_call_result_shape(&inline,&env,ctx).unwrap();let bound=native_stored_call_result_shape(&bound,&env,ctx).unwrap();
    assert_eq!(inline,bound);assert!(crate::erased_reference_storage::canonical_header_slot(&inline,&facts));

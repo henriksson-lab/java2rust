@@ -183,7 +183,7 @@ impl SourceThrows<'_> {
                 args,
                 type_args,
                 resolved,
-            } => {
+             .. } => {
                 if let Some(value) = receiver {
                     self.expr(value, env, caught)?;
                 }

@@ -73,7 +73,7 @@ pub(crate) fn plan_enhanced_for_iterator(
         crate::types::generic_read_type(&args[0])
     };
     Some(EnhancedForIteratorPlan {
-        call: Expr::Call {
+        call: Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(iterable.clone())),
             name: "iterator".to_string(),
@@ -6215,11 +6215,11 @@ mod list_remove_selection_contracts {
         let list = JavaType::Named { name: "java.util.List".into(), args: vec![named("Item")] };
         let receiver = Expr::Var("values".into());
         let mut env = TypeEnv::new(); env.insert_local("values", list.clone());
-        let index = Expr::Call { receiver: Some(Box::new(receiver.clone())), name: "indexOf".into(), type_args: vec![], args: vec![Expr::Literal(Literal::Null)], resolved: None };
+        let index = Expr::Call { origin: Default::default(), receiver: Some(Box::new(receiver.clone())), name: "indexOf".into(), type_args: vec![], args: vec![Expr::Literal(Literal::Null)], resolved: None };
         assert_eq!(infer_expr_type(&index, &env), JavaType::Primitive(PrimitiveType::Int));
         let arguments = [index];
         assert!(matches!(plan_native_collection_receiver_call_for_type(&receiver,"remove",Some(&arguments),&list,&env), Some(CallTargetPlan::NativeCollectionMethod { method: NativeCollectionMethod::ListRemoveIndex, .. })));
-        let boxed = Expr::Call { receiver: None, name: "identity".into(), type_args: vec![], args: vec![Expr::Literal(Literal::Int(1))], resolved: Some(ResolvedCall { invocation: None, declaring_type: "P".into(), rust_name: "identity".into(), kind: CallKind::Static, type_args: vec![], return_type: named("java.lang.Integer"), arg_target_types: vec![], arg_coercions: vec![] }) };
+        let boxed = Expr::Call { origin: Default::default(), receiver: None, name: "identity".into(), type_args: vec![], args: vec![Expr::Literal(Literal::Int(1))], resolved: Some(ResolvedCall { invocation: None, declaring_type: "P".into(), rust_name: "identity".into(), kind: CallKind::Static, type_args: vec![], return_type: named("java.lang.Integer"), arg_target_types: vec![], arg_coercions: vec![] }) };
         let arguments = [boxed];
         assert!(matches!(plan_native_collection_receiver_call_for_type(&receiver,"remove",Some(&arguments),&list,&env), Some(CallTargetPlan::NativeCollectionMethod { method: NativeCollectionMethod::ListRemoveObject, .. })));
         let arguments = [Expr::Var("unknown".into())];
@@ -11894,7 +11894,7 @@ mod tests {
 
     #[test]
     fn native_system_print_statement_refuses_source_resolved_owner() {
-        let call = Expr::Call {
+        let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::FieldAccess(
                 Box::new(Expr::Var("System".to_string())),
@@ -11913,7 +11913,7 @@ mod tests {
 
     #[test]
     fn native_system_print_statement_keeps_jdk_print_stream_owner() {
-        let call = Expr::Call {
+        let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::FieldAccess(
                 Box::new(Expr::Var("System".to_string())),
@@ -11946,7 +11946,7 @@ mod tests {
 
     #[test]
     fn unresolved_system_print_statement_uses_the_declared_stream_contract() {
-        let call = Expr::Call {
+        let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::FieldAccess(
                 Box::new(Expr::Var("System".to_string())),

@@ -1,3 +1,7 @@
+#[path = "lower_jvm_component.rs"]
+mod jvm_component_emission;
+#[path = "lower_jvm_world_ops.rs"]
+mod jvm_world_ops;
 #[path = "lower_native_date.rs"]
 mod native_date;
 #[path = "lower_native_stream.rs"]
@@ -380,6 +384,7 @@ struct InitializerLowerTypeScope<'a> {
 #[derive(Debug, Clone, Copy)]
 struct LowerCtx<'a> {
     jvm_receiver_body: Option<&'a crate::jvm_existing_receiver::BodyPlan<'a>>,
+    jvm_world_body: Option<&'a crate::jvm_operation_plan::BoundBodyPlan<'a, 'a>>,
     control_completion: Option<&'a crate::control_completion_plan::ControlCompletionPlan<'a>>,
     constructor_virtual_view: Option<&'a str>,
     completion_boundary: Option<&'a Block>,
@@ -675,6 +680,12 @@ pub(crate) struct LoweringCallableContext {
     facade_invariant_inputs: ExternalFacadeInvariantInputs,
 }
 
+impl LoweringCallableContext {
+    pub(crate) fn prepared_original_types(&self) -> Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay> {
+        self.prepared_original_types.as_ref()
+    }
+}
+
 pub(crate) fn plan_lowering_callable_context(
     support_local_type_program: &Program,
     source_summary_type_program: &Program,
@@ -798,6 +809,7 @@ pub(crate) fn lower_program_with_semantic_plans_support_context_and_callable_con
                 context_sources_are_emitted,
                 callable_context,
                 None,
+                None,
             )
         })
     })
@@ -819,7 +831,26 @@ pub(crate) fn lower_jvm_existing_receiver_component(
         crate::representation_lowering::with_type_decl_lookup_session(|| {
             lower_program_with_semantic_plans_support_context_and_callable_context_in_lookup_session(
                 program, diagnostics, facts, usage, representations, signatures, control_flow_plans,
-                program, program, &Program::default(), true, callable_context, Some(selection),
+                program, program, &Program::default(), true, callable_context, Some(selection), None,
+            )
+        })
+    })
+}
+
+/// Emit only the supplied proved JVM body fragments; no whole-class execution
+/// authority or callback registration is implied by this component.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower_jvm_operation_component(
+    program: &Program, diagnostics: DiagnosticBag, facts: &FactSet, usage: &UsageFacts,
+    representations: &RepresentationPlan, signatures: &SignaturePlan,
+    control_flow_plans: &[MethodControlFlowPlan], callable_context: &LoweringCallableContext,
+    bodies: &[crate::jvm_operation_plan::BoundBodyPlan<'_, '_>],
+) -> LoweredProgram {
+    crate::effective_facts::with_type_fact_lookup_session(facts, || {
+        crate::representation_lowering::with_type_decl_lookup_session(|| {
+            lower_program_with_semantic_plans_support_context_and_callable_context_in_lookup_session(
+                program, diagnostics, facts, usage, representations, signatures, control_flow_plans,
+                program, program, &Program::default(), true, callable_context, None, Some(bodies),
             )
         })
     })
@@ -919,7 +950,16 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     context_sources_are_emitted: bool,
     callable_context: &LoweringCallableContext,
     jvm_component: Option<&JvmBodySelection>,
+    jvm_operations: Option<&[crate::jvm_operation_plan::BoundBodyPlan<'_, '_>]>,
 ) -> LoweredProgram {
+
+    let jvm_representations = representations.world_plan().is_jvm();
+    let jvm_signatures = signatures.execution_world() == crate::execution_world::ExecutionWorld::Jvm;
+    if (jvm_representations || jvm_signatures || jvm_operations.is_some())
+        && !(jvm_representations && jvm_signatures && jvm_operations.is_some() && jvm_component.is_none()) {
+        diagnostics.error("jvm_world_operations_unavailable", "JVM emission requires matching world plans and an explicitly bound callback body component");
+        return LoweredProgram::new(RustFile::default(),diagnostics);
+    }
     fn report_inherited_selection_issues(types:&[TypeDecl],support:&Program,diagnostics:&mut DiagnosticBag) {
         for ty in types {
             for issue in crate::inherited_members::checked_inherited_instance_method_selection(ty,support).issues {
@@ -1045,6 +1085,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         signatures,
         current_type: None,
         jvm_receiver_body: None,
+        jvm_world_body: None,
         self_is_anonymous_adapter: false,
         anonymous_adapter_fields: None,
         anonymous_outer_captures: &[],
@@ -1091,6 +1132,12 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     };
     let source_throwable_ancestry = source_throwable::AncestryFrame::capture(ctx);
     let ctx = LowerCtx { source_throwable_ancestry: Some(&source_throwable_ancestry), ..ctx };
+    if let Some(bodies) = jvm_operations {
+        return match jvm_component_emission::emit(bodies, ctx) {
+            Ok(file) => LoweredProgram::new(file, diagnostics),
+            Err(reason) => { diagnostics.error("jvm_operation_body_component", reason); LoweredProgram::new(RustFile::default(), diagnostics) }
+        };
+    }
     if let Some(selection) = jvm_component {
         return match emit_jvm_field_body_component(selection, ctx) {
             Ok(file) => LoweredProgram::new(file, diagnostics),
@@ -15686,6 +15733,7 @@ fn materialize_reused_source_super_constructor_bindings(
         .map(|(_, expr)| expr.clone())
         .collect::<Vec<_>>();
     let mut synthetic_statements = vec![Stmt::Expr(Expr::Call {
+        origin: Default::default(),
         type_args: Vec::new(),
         receiver: None,
         name: "__java_materialize_super_args".to_string(),
@@ -16922,12 +16970,13 @@ fn substitute_source_constructor_param_expr_vars_by_name_compat(
                 .collect(),
         },
         Expr::Call {
+            origin,
             receiver,
             name,
             args,
             resolved,
             ..
-        } => Expr::Call {
+        } => Expr::Call { origin: origin.clone(),
             type_args: Vec::new(),
             receiver: receiver.as_ref().map(|receiver| {
                 Box::new(
@@ -20697,9 +20746,15 @@ fn liveness_covering_block<'a>(
     ctx: LowerCtx<'a>,
     owned: &'a mut Option<crate::liveness::LivenessAnalysis>,
 ) -> &'a crate::liveness::LivenessAnalysis {
-    if block
-        .statements
-        .iter()
+    liveness_covering_statements(&block.statements, ctx, owned)
+}
+
+fn liveness_covering_statements<'a>(
+    statements: &[Stmt],
+    ctx: LowerCtx<'a>,
+    owned: &'a mut Option<crate::liveness::LivenessAnalysis>,
+) -> &'a crate::liveness::LivenessAnalysis {
+    if statements.iter()
         .all(|stmt| ctx.liveness.live_out_for(stmt).is_some())
     {
         return ctx.liveness;
@@ -20709,8 +20764,8 @@ fn liveness_covering_block<'a>(
         .and_then(|stmt| ctx.liveness.live_out_for(stmt))
         .map(|names| names.into_iter().collect::<Vec<_>>())
         .unwrap_or_default();
-    *owned = Some(crate::liveness::LivenessAnalysis::for_loop_body(
-        block,
+    *owned = Some(crate::liveness::LivenessAnalysis::for_loop_statements(
+        statements,
         &[],
         &enclosing_live,
     ));
@@ -20749,11 +20804,28 @@ fn lower_block_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Vec<RustStmt> {
+    lower_statements_with_refinements(
+        &block.statements, Some(block), env, wrap_returns_in_ok, ctx, refinements,
+    )
+}
+
+/// Lower the original borrowed nodes, including constructor action slices.
+/// Only a real matching source block may select native <clinit> field steps.
+fn lower_statements_with_refinements(
+    statements: &[Stmt],
+    source_block: Option<&Block>,
+    env: &mut ShapeEnv,
+    wrap_returns_in_ok: bool,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Vec<RustStmt> {
+    let source_block=source_block.filter(|block|block.statements.len()==statements.len()
+        && std::ptr::eq(block.statements.as_ptr(),statements.as_ptr()));
     let profile_lowering = std::env::var_os("NEW_JAVA2RUST_PROFILE_LOWERING").is_some();
     let try_capture_preinitialized_names =
-        try_capture_preinitialized_names_for_block(&block.statements);
+        try_capture_preinitialized_names_for_block(statements);
     let mut owned_liveness = None;
-    let block_liveness = liveness_covering_block(block, ctx, &mut owned_liveness);
+    let block_liveness = liveness_covering_statements(statements, ctx, &mut owned_liveness);
     let block_ctx = LowerCtx {
         try_capture_preinitialized_names: Some(&try_capture_preinitialized_names),
         result_propagation_mode: result_propagation_mode_for_block(wrap_returns_in_ok),
@@ -20767,8 +20839,8 @@ fn lower_block_with_refinements(
         map_entry_locals: refinements.map_entry_locals.clone(),
         mutable_map_entry_locals: refinements.mutable_map_entry_locals.clone(),
     };
-    seed_block_binding_access_names(&block.statements, env);
-    for (stmt_index, stmt) in block.statements.iter().enumerate() {
+    seed_block_binding_access_names(statements, env);
+    for (stmt_index, stmt) in statements.iter().enumerate() {
         // The solved liveness result is authoritative and covers loop back
         // edges, `break`/`continue`, switch fallthrough and exception edges, so
         // no per-loop-shape patching is needed. Consumers ask
@@ -20779,7 +20851,7 @@ fn lower_block_with_refinements(
             ..block_ctx
         };
         let mut profile_phase_start = std::time::Instant::now();
-        if let Some(step)=lower_class_initializer_field_step(block,stmt_index,stmt_ctx){
+        if let Some(step)=source_block.and_then(|block|lower_class_initializer_field_step(block,stmt_index,stmt_ctx)){
             body.push(step);
         }else{
             lower_stmt(stmt,env,wrap_returns_in_ok,stmt_ctx,&block_refinements,&mut body);
@@ -21409,7 +21481,8 @@ fn lower_stmt(
         return;
     }
     if let Stmt::Assign{target,value}=stmt
-        && (jvm_primitive_field(target,env,ctx).is_some()
+        && (ctx.representations.world_plan().is_jvm()
+            || jvm_primitive_field(target,env,ctx).is_some()
             || matches!(target,Expr::FieldAccess(..))
             || captured_enum_payload_field(target,env,ctx).is_some())
         && let Some((assigned,_))=lower_captured_assignment_value(target,value,AssignmentEvaluationMode::Plain,false,env,ctx,refinements)
@@ -22584,7 +22657,7 @@ fn lower_stmt(
         )),
         Stmt::Throw(expr) => out.push(throw_stmt_with_result_policy(
             lower_throw_expr_with_refinements(expr, env, ctx, refinements),
-            wrap_returns_in_ok,
+            wrap_returns_in_ok || ctx.representations.world_plan().is_jvm(),
         )),
         Stmt::Break(label) => out.push(break_stmt(label.clone())),
         Stmt::Continue(label) => out.push(continue_stmt(label.clone())),
@@ -24216,6 +24289,61 @@ fn loop_assignment_condition_body_env(
     body_env
 }
 
+// JVM operation lowering discharges each child operation's Error at its own
+// Try node. Primitive composition consumes those completed values; semantic
+// callable fallibility must not manufacture a second Native Result carrier.
+fn jvm_completed_primitive_value(value: RustExpr, primitive: PrimitiveType) -> RustExpr {
+    RustExpr::shaped_as(
+        RustExprShape::ResultPropagated,
+        Some(value_shape(JavaType::Primitive(primitive))),
+        value,
+    )
+}
+
+fn lower_jvm_completed_logical_values(
+    op: BinaryOp,
+    left: RustExpr,
+    right: RustExpr,
+    left_ty: &JavaType,
+    right_ty: &JavaType,
+) -> Result<RustExpr, &'static str> {
+    if !matches!(op, BinaryOp::And | BinaryOp::Or)
+        || *left_ty != JavaType::Primitive(PrimitiveType::Boolean)
+        || *right_ty != JavaType::Primitive(PrimitiveType::Boolean)
+    {
+        return Err("JVM logical composition requires completed primitive boolean operands");
+    }
+    // Rust's lazy operator retains the RHS operation's own Try inside the
+    // short-circuit boundary, and evaluates the original left operand once.
+    Ok(jvm_completed_primitive_value(
+        binary_expr(op, left, right),
+        PrimitiveType::Boolean,
+    ))
+}
+
+fn lower_jvm_completed_numeric_values(
+    op: BinaryOp,
+    left: RustExpr,
+    right: RustExpr,
+    left_ty: &JavaType,
+    right_ty: &JavaType,
+) -> Result<RustExpr, &'static str> {
+    // Recompute from actual primitive Java types. Native wrapper unboxing is
+    // not an implicit conversion capability in the JVM reference world.
+    let plan = plan_numeric_binary_promotion(op, left_ty, right_ty)
+        .ok_or("JVM numeric composition requires completed primitive numeric operands")?;
+    if matches!(op, BinaryOp::Div | BinaryOp::Rem)
+        && matches!(plan.promoted(), PrimitiveType::Int | PrimitiveType::Long)
+    {
+        return Err("JVM integer division/remainder requires the JVM ArithmeticException carrier");
+    }
+    let result = plan.result_primitive(op);
+    Ok(jvm_completed_primitive_value(
+        lower_numeric_binary_expr(op, left, right, plan),
+        result,
+    ))
+}
+
 fn lower_numeric_binary_expr_with_fallible_operands(
     op: BinaryOp,
     left: &Expr,
@@ -24225,6 +24353,29 @@ fn lower_numeric_binary_expr_with_fallible_operands(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if ctx.representations.world_plan().is_jvm() {
+        let left_value = lower_expr_with_refinements(left, env, ctx, refinements);
+        let right_value = lower_expr_with_refinements(right, env, ctx, refinements);
+        // Selected JVM operations publish their descriptor-derived shape.
+        // Prefer that actual carrier over Native facade method inference;
+        // delegated lexical/literal primitive expressions retain shared typing.
+        let left_ty = left_value
+            .recorded_slot_shape()
+            .map(|shape| shape.java_ty.clone())
+            .unwrap_or_else(|| {
+                infer_expr_shape_with_context(left, env, ctx.expr_shape_context()).java_ty
+            });
+        let right_ty = right_value
+            .recorded_slot_shape()
+            .map(|shape| shape.java_ty.clone())
+            .unwrap_or_else(|| {
+                infer_expr_shape_with_context(right, env, ctx.expr_shape_context()).java_ty
+            });
+        return Some(
+            lower_jvm_completed_numeric_values(op, left_value, right_value, &left_ty, &right_ty)
+                .unwrap_or_else(crate::unsupported::compile_error_expr),
+        );
+    }
     let left_needs_result = slot_expr_needs_result_propagation(left, env, ctx);
     let right_needs_result = slot_expr_needs_result_propagation(right, env, ctx);
     if !left_needs_result && !right_needs_result {
@@ -24308,6 +24459,29 @@ fn lower_logical_binary_expr_with_fallible_operands(
 ) -> Option<RustExpr> {
     if !matches!(op, BinaryOp::And | BinaryOp::Or) {
         return None;
+    }
+    if ctx.representations.world_plan().is_jvm() {
+        let left_value = lower_expr_with_refinements(left, env, ctx, refinements);
+        let right_value = lower_expr_with_refinements(right, env, ctx, refinements);
+        // Selected JVM operations publish their descriptor-derived shape.
+        // Prefer that actual carrier over Native facade method inference;
+        // delegated lexical/literal primitive expressions retain shared typing.
+        let left_ty = left_value
+            .recorded_slot_shape()
+            .map(|shape| shape.java_ty.clone())
+            .unwrap_or_else(|| {
+                infer_expr_shape_with_context(left, env, ctx.expr_shape_context()).java_ty
+            });
+        let right_ty = right_value
+            .recorded_slot_shape()
+            .map(|shape| shape.java_ty.clone())
+            .unwrap_or_else(|| {
+                infer_expr_shape_with_context(right, env, ctx.expr_shape_context()).java_ty
+            });
+        return Some(
+            lower_jvm_completed_logical_values(op, left_value, right_value, &left_ty, &right_ty)
+                .unwrap_or_else(crate::unsupported::compile_error_expr),
+        );
     }
     let left_needs_result = slot_expr_needs_result_propagation(left, env, ctx);
     let right_needs_result = slot_expr_needs_result_propagation(right, env, ctx);
@@ -29698,6 +29872,18 @@ fn lower_return_stmt_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustStmt {
+    if ctx.representations.world_plan().is_jvm() {
+        let Some(plan) = ctx.jvm_world_body else {
+            return RustStmt::Expr(crate::unsupported::compile_error_expr("JVM return requires an exact bound body"));
+        };
+        let shape = plan.body().return_shape(ctx.representations);
+        let value = match (expr, shape) {
+            (None, None) => None,
+            (Some(expr), Some(shape)) => Some(lower_expr_for_slot_with_refinements(expr, env, Slot::Return(shape), ctx, refinements)),
+            _ => return RustStmt::Expr(crate::unsupported::compile_error_expr("JVM return does not match the selected callback result")),
+        };
+        return return_stmt(value, true);
+    }
     // Java constructors have an implicit value result in the generated Rust
     // ABI.  A source `return;` completes construction with the current object;
     // it is not the unit return used by a void method.  Ordered constructor
@@ -30946,6 +31132,30 @@ fn lower_throw_expr_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if ctx.representations.world_plan().is_jvm() {
+        let Some(plan) = ctx.jvm_world_body else {
+            return crate::unsupported::compile_error_expr("JVM throw requires an exact bound body");
+        };
+        let value = lower_expr_with_refinements(expr, env, ctx, refinements);
+        let name = env.fresh_local_name("__jvm_throwable");
+        let vm = field_projection(RustExpr::Var(plan.body().context_name().into()), "vm");
+        let throwable_name = "java.lang.Throwable".encode_utf16().collect::<Vec<_>>();
+        let class = RustExpr::Try(Box::new(receiver_method_call_projection_exact(vm.clone(), "load_class", vec![
+            RustExpr::Raw(format!("&{throwable_name:?}")), RustExpr::Literal("false".into()),
+        ])));
+        let header = RustExpr::Var(name.clone());
+        let check = RustExpr::Try(Box::new(receiver_method_call_projection_exact(vm, "check_receiver", vec![
+            RustExpr::Unary { op: "&".into(), expr: Box::new(class) },
+            receiver_method_call_projection_exact(header.clone(), "as_ref", vec![]),
+        ])));
+        let error = function_call_projection(RustExpr::path(["java2rust_jvm", "Error", "Java"]), vec![
+            receiver_method_call_projection_exact(header, "expect", vec![RustExpr::Literal("\"successful JVM receiver check excludes null\"".into())]),
+        ]);
+        return RustExpr::shaped(RustExprShape::ResultPropagated, RustExpr::Block {
+            stmts: vec![ordered_assignment_let_stmt(&name, value), RustStmt::Expr(check)],
+            tail: Some(Box::new(error)),
+        });
+    }
     if let Expr::New { ty, resolved, .. } = expr {
         if source_exception_embedded_base(ty, ctx).is_some() {
             return source_exception_into_runtime(lower_expr_with_refinements(
@@ -32265,7 +32475,7 @@ fn lower_try_resource_acquisitions(
                 close_env.insert_local_shape(owner, owned);
                 owner
             } else { binding };
-            let close = Expr::Call {
+            let close = Expr::Call { origin: Default::default(),
                 type_args: Vec::new(), receiver: Some(Box::new(Expr::Var(close_binding.to_string()))),
                 name: "close".to_string(), args: Vec::new(), resolved: None,
             };
@@ -32291,7 +32501,7 @@ fn lower_try_resource_acquisitions(
                 ],
             }
         } else {
-            let close = Expr::Call {
+            let close = Expr::Call { origin: Default::default(),
                 type_args: Vec::new(), receiver: Some(Box::new(receiver)),
                 name: "close".to_string(), args: Vec::new(), resolved: None,
             };
@@ -34729,6 +34939,7 @@ fn receiverless_call_reads_self(
 /// syntax.
 fn receiverless_instance_call_with_explicit_this(expr: &Expr, ctx: LowerCtx) -> Option<Expr> {
     let Expr::Call {
+        origin,
         receiver: None,
         name,
         args,
@@ -34749,7 +34960,7 @@ fn receiverless_instance_call_with_explicit_this(expr: &Expr, ctx: LowerCtx) -> 
         // an inner method has a compatible overload-name prefix.
         return None;
     }
-    receiverless_call_reads_self(None, name, args.len(), ctx).then(|| Expr::Call {
+    receiverless_call_reads_self(None, name, args.len(), ctx).then(|| Expr::Call { origin: origin.clone(),
         type_args: Vec::new(),
         receiver: Some(Box::new(Expr::This)),
         name: name.clone(),
@@ -35625,7 +35836,7 @@ fn lower_ordered_arrays_set_all_stmt(
             ));
         };
         let index = callback_env.fresh_local_name("__java_set_all_index");
-        let body = LambdaBody::Expr(Box::new(Expr::Call {
+        let body = LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
             type_args: vec![],
             receiver: Some(Box::new(Expr::Var(callable_name))),
             name: descriptor.method().to_string(),
@@ -36077,7 +36288,7 @@ fn native_collections_sort_comparator_compare_needs_result_unwrap(
             return true;
         }
     }
-    let compare = Expr::Call {
+    let compare = Expr::Call { origin: Default::default(),
         type_args: Vec::new(),
         receiver: Some(Box::new(comparator.clone())),
         name: "compare".to_string(),
@@ -36451,6 +36662,7 @@ fn lower_platform_iterable_for_each_expr(
     }
     let body = Block {
         statements: vec![Stmt::Expr(Expr::Call {
+            origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::Var(action_name))),
             name: "accept".into(),
@@ -36899,6 +37111,83 @@ fn apply_enhanced_array_null_diagnostic(expr: RustExpr, ctx: LowerCtx) -> RustEx
     }
 }
 
+/// Capture only the array header. Each iteration pulls the current element;
+/// length checks null before even an empty loop, and Rust for preserves ordinary
+/// continue/break and selected Java labels without a hand-written increment.
+fn jvm_array_enhanced_for_statement(
+    vm: RustExpr,
+    allocation: RustExpr,
+    array: &str,
+    position: &str,
+    length: &str,
+    char_element: bool,
+    widen_char: bool,
+    access_name: String,
+    mutable: bool,
+    body: Vec<RustStmt>,
+    label: Option<&str>,
+) -> RustStmt {
+    let getter = if char_element {
+        "char_array_get"
+    } else {
+        "object_array_get"
+    };
+    let mut next = RustExpr::Try(Box::new(receiver_method_call_projection_exact(
+        vm.clone(),
+        getter,
+        vec![
+            receiver_method_call_projection_exact(RustExpr::Var(array.into()), "as_ref", vec![]),
+            RustExpr::Var(position.into()),
+        ],
+    )));
+    if char_element {
+        next = function_call_projection(RustExpr::path(["JavaCodeUnit"]), vec![next]);
+        if widen_char {
+            next = crate::conversion_lowering::apply_primitive_numeric_cast(
+                next,
+                PrimitiveType::Char,
+                PrimitiveType::Int,
+            );
+        }
+    }
+    let mut loop_body = vec![RustStmt::Let {
+        mutable,
+        name: access_name,
+        ty: None,
+        value: Some(next),
+    }];
+    loop_body.extend(body);
+    render_block_stmt(&[
+        ordered_assignment_let_stmt(array, allocation),
+        ordered_assignment_let_stmt(
+            length,
+            RustExpr::Try(Box::new(receiver_method_call_projection_exact(
+                vm,
+                "array_length",
+                vec![receiver_method_call_projection_exact(
+                    RustExpr::Var(array.into()),
+                    "as_ref",
+                    vec![],
+                )],
+            ))),
+        ),
+        render_enhanced_for_iterator(
+            position,
+            &RustExpr::Range {
+                start: Box::new(RustExpr::Literal("0i32".into())),
+                end: Box::new(RustExpr::Var(length.into())),
+                inclusive: false,
+            },
+            &loop_body,
+            label,
+        ),
+    ])
+}
+
+fn jvm_unsupported_unary_update(expr: &Expr, env: &ShapeEnv) -> bool {
+    matches!(expr,Expr::Unary{op:UnaryOp::PreInc|UnaryOp::PostInc|UnaryOp::PreDec|UnaryOp::PostDec,expr:target}
+        if !matches!(target.as_ref(),Expr::Var(name)if captured_assignment_name_has_lexical_binding(name,env)))
+}
 fn lower_enhanced_for_stmt(
     var_type: &JavaType,
     var_name: &str,
@@ -36918,6 +37207,28 @@ fn lower_enhanced_for_stmt(
         .map(str::to_string)
         .unwrap_or_else(|| var_name.to_string());
     let var_is_assigned = enhanced_for_var_is_assigned(var_name, binding, body, ctx);
+    if ctx.representations.world_plan().is_jvm() {
+        let Some(plan)=ctx.jvm_world_body else{return crate::unsupported::compile_error_stmt("JVM enhanced-for requires a bound exact-source operation plan");};
+        let actual=infer_expr_shape_with_context(iterable,env,ctx.expr_shape_context());
+        let JavaType::Array(element)=crate::types::without_nullable(&actual.java_ty) else{return crate::unsupported::compile_error_stmt("JVM non-array enhanced-for needs a selected iterator invocation contract");};
+        let char_element=**element==JavaType::Primitive(PrimitiveType::Char);
+        let reference_element=crate::execution_world::is_java_reference(element);
+        if !(char_element&&matches!(var_type,JavaType::Primitive(PrimitiveType::Char|PrimitiveType::Int))
+            ||reference_element&&crate::execution_world::is_java_reference(var_type)){
+            return crate::unsupported::compile_error_stmt("JVM enhanced-for element lane/conversion is not proved");
+        }
+        let array_name=loop_env.fresh_local_name("__jvm_for_array");
+        let position_name=loop_env.fresh_local_name("__jvm_for_position");
+        let length_name=loop_env.fresh_local_name("__jvm_for_length");
+        let binding_shape=ctx.representations.project_world_slot(&RustSlotShape::conservative(var_type.clone()));
+        insert_enhanced_for_binding_shape(ctx,&mut loop_env,var_name,source_var_name,&access_name,binding,binding_shape);
+        let mutable=var_is_assigned||binding.and_then(|binding|ctx.signatures.local_plan_by_binding(ctx.current_local_shapes,binding)).is_some_and(|plan|plan.binding_mutable());
+        let allocation=lower_expr_with_refinements(iterable,env,ctx,refinements);
+        let vm=field_projection(RustExpr::Var(plan.body().context_name().into()),"vm");
+        let statements=lower_block_with_refinements(body,&mut loop_env,wrap_returns_in_ok,ctx,refinements);
+        return jvm_array_enhanced_for_statement(vm,allocation,&array_name,&position_name,&length_name,
+            char_element,*var_type==JavaType::Primitive(PrimitiveType::Int),access_name,mutable,statements,label);
+    }
     let array_shape = physical_call_value_shape(iterable, env, ctx);
     let array_ty = array_shape
         .optional_element_type()
@@ -39803,6 +40114,18 @@ fn lower_expr_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
  ) -> RustExpr {
+    if ctx.representations.world_plan().is_jvm() {
+        if jvm_unsupported_unary_update(expr,env){return crate::unsupported::compile_error_expr("JVM field/array unary update requires a checked captured-place update contract");}
+
+        match ctx.jvm_world_body {
+            Some(plan) => match jvm_world_ops::lower(plan, expr, env, ctx, refinements) {
+                jvm_world_ops::Dispatch::Handled(value, _) => return value,
+                jvm_world_ops::Dispatch::DelegatePrimitive => {},
+                jvm_world_ops::Dispatch::Unsupported(reason) => return crate::unsupported::compile_error_expr(&format!("{}: {}", reason.code(), reason.detail())),
+            },
+            None => return crate::unsupported::compile_error_expr("JVM expression requires a bound exact-source operation plan"),
+        }
+    }
     if let Some((value, _)) = lower_jvm_primitive_field(expr, env, ctx) { return value; }
     if matches!(expr, Expr::New { .. })
         && let Some(ensure) = source_new_initialization_call(expr, env, ctx) {
@@ -39842,7 +40165,7 @@ fn lower_associated_facade_value_receiver_call(
         type_args,
         args,
         resolved,
-    } = expr
+     .. } = expr
     else {
         return None;
     };
@@ -39861,7 +40184,7 @@ fn lower_associated_facade_value_receiver_call(
             )
             && abi.receiver == crate::facts::ReceiverAbi::AssociatedFunction
         {
-            let rebound = Expr::Call {
+            let rebound = Expr::Call { origin: Default::default(),
                 receiver: Some(Box::new(Expr::Var(crate::stdlib::canonical_external_receiver_type_key(abi.key.owner_type())))),
                 name: name.clone(), type_args: type_args.clone(), args: args.clone(), resolved: resolved.clone(),
             };
@@ -39904,7 +40227,7 @@ fn lower_associated_facade_value_receiver_call(
     if receiver.as_ref() == &declared_owner {
         return None;
     }
-    let rebound = Expr::Call {
+    let rebound = Expr::Call { origin: Default::default(),
         receiver: Some(Box::new(declared_owner)),
         name: name.clone(),
         type_args: type_args.clone(),
@@ -39969,13 +40292,13 @@ fn lower_expr_with_refinements_impl(
         return crate::unsupported::compile_error_expr("selected SOURCE static field is missing its exact solved storage slot");
     }
 
-    if let (Some(view), Expr::Call { receiver, name, type_args, args, resolved: Some(selected) }) =
+    if let (Some(view), Expr::Call { receiver, name, type_args, args, resolved: Some(selected)  , .. }) =
         (ctx.constructor_virtual_view, expr)
         && receiver.as_deref().is_none_or(is_this_receiver_expr)
         && let Some((_, method)) = resolved_source_instance_method_for_outer_companion(selected, args.len(), ctx)
         && !method.modifiers.iter().any(|m| matches!(m, Modifier::Static | Modifier::Private | Modifier::Final))
     {
-        let call = Expr::Call { receiver: Some(Box::new(Expr::Var(view.into()))),
+        let call = Expr::Call { origin: Default::default(), receiver: Some(Box::new(Expr::Var(view.into()))),
             name: name.clone(), type_args: type_args.clone(), args: args.clone(), resolved: Some(selected.clone()) };
         return lower_expr_with_refinements(&call, env, ctx, refinements);
     }
@@ -47256,6 +47579,9 @@ fn captured_assignment_name_has_lexical_binding(name:&str,env:&ShapeEnv)->bool {
 /// surface, then admit a bare static only through its real lexical declaration
 /// or the existing original anonymous lexical-static operation receipt.
 fn captured_plain_assignment_value_route(target:&Expr,env:&ShapeEnv,ctx:LowerCtx)->bool {
+    if ctx.representations.world_plan().is_jvm() {
+        return !matches!(target, Expr::Var(name) if captured_assignment_name_has_lexical_binding(name, env));
+    }
     if jvm_primitive_field(target, env, ctx).is_some_and(|field| field.constant().is_none()) { return true; }
     if matches!(target,Expr::FieldAccess(..))
         || captured_enum_payload_field(target,env,ctx).is_some() {return true;}
@@ -47364,28 +47690,148 @@ fn captured_compound_old_operand(
     }else{Expr::Var(old)}
 }
 
+/// This initial JVM scalar tier reuses Java promotion/wrapping/shift/narrowing.
+/// Integer division needs a JVM ArithmeticException producer, not the native
+/// JavaException helper. Its missing contract is an explicit frontier.
+fn jvm_compound_primitive_plan(
+    operation: crate::java_ir::CompoundAssignmentOp,
+    left: PrimitiveType,
+    right: PrimitiveType,
+    target: PrimitiveType,
+) -> Result<Option<crate::operator_lowering::NumericBinaryPromotionPlan>, &'static str> {
+    let op = operation.underlying_binary_op();
+    if left == PrimitiveType::Boolean
+        && right == PrimitiveType::Boolean
+        && target == PrimitiveType::Boolean
+        && matches!(op, BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor)
+    {
+        return Ok(None);
+    }
+    if ![left, right, target]
+        .into_iter()
+        .all(|kind| matches!(kind, PrimitiveType::Int | PrimitiveType::Char))
+    {
+        return Err("JVM compound numeric value lane or unboxing is unsupported");
+    }
+    if matches!(op, BinaryOp::Div | BinaryOp::Rem) {
+        return Err(
+            "JVM compound integer division/remainder needs the JVM ArithmeticException carrier",
+        );
+    }
+    plan_numeric_binary_promotion(op, &JavaType::Primitive(left), &JavaType::Primitive(right))
+        .map(Some)
+        .ok_or("JVM compound primitive promotion is unavailable")
+}
+fn lower_jvm_compound_primitive_values(
+    operation: crate::java_ir::CompoundAssignmentOp,
+    left: RustExpr,
+    right: RustExpr,
+    left_kind: PrimitiveType,
+    right_kind: PrimitiveType,
+    target: PrimitiveType,
+) -> Result<RustExpr, &'static str> {
+    let op = operation.underlying_binary_op();
+    match jvm_compound_primitive_plan(operation, left_kind, right_kind, target)? {
+        None => Ok(binary_expr(op, left, right)),
+        Some(plan) => {
+            let promoted = plan.promoted();
+            let value = lower_numeric_binary_expr(op, left, right, plan);
+            Ok(crate::conversion_lowering::apply_primitive_numeric_cast(
+                value, promoted, target,
+            ))
+        }
+    }
+}
+
 fn lower_compound_computation_for_storage(
-    operation:crate::java_ir::CompoundAssignmentOp,old:&Expr,rhs:&Expr,
-    stored:&RustSlotShape,env:&ShapeEnv,ctx:LowerCtx,refinements:&ExprRefinements,
-)->RustExpr {
-    let slot=Slot::Assignment(stored.clone());
-    let computation=Expr::Binary{op:operation.underlying_binary_op(),left:Box::new(old.clone()),right:Box::new(rhs.clone())};
-    if let Some((value,produced))=lower_native_string_concat_with_actual(&computation,env,ctx,refinements){
-        return apply_expr_to_slot_via_plan(value,produced,&slot,ctx.facts);
+    operation: crate::java_ir::CompoundAssignmentOp,
+    old: &Expr,
+    rhs: &Expr,
+    stored: &RustSlotShape,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> RustExpr {
+    let slot = Slot::Assignment(stored.clone());
+    if ctx.representations.world_plan().is_jvm() {
+        // The old value is a captured scalar local, while RHS remains the
+        // ORIGINAL borrowed expression so member/site receipts still join.
+        // Combining lowered Rust values needs no synthetic Java expression.
+        let Expr::Var(old_name) = old else {
+            return crate::unsupported::compile_error_expr(
+                "JVM compound old value must be a captured primitive local",
+            );
+        };
+        let Some(JavaType::Primitive(left)) = env.local_type(old_name) else {
+            return crate::unsupported::compile_error_expr(
+                "JVM compound assignment requires a proved primitive old value",
+            );
+        };
+        let JavaType::Primitive(target) = &stored.java_ty else {
+            return crate::unsupported::compile_error_expr(
+                "JVM reference compound conversion is not proved",
+            );
+        };
+        let rhs_shape = infer_expr_shape_with_context(rhs, env, ctx.expr_shape_context());
+        let JavaType::Primitive(right) = rhs_shape.java_ty else {
+            return crate::unsupported::compile_error_expr(
+                "JVM compound RHS boxing/unboxing is not proved",
+            );
+        };
+        // Validate before lowering either operand, and never delegate a rejected
+        // JVM operation into the native exception/reference protocols.
+        if let Err(reason) = jvm_compound_primitive_plan(operation, *left, right, *target) {
+            return crate::unsupported::compile_error_expr(reason);
+        }
+        let left_primitive = *left;
+        let left_value = lower_expr_with_refinements(old, env, ctx, refinements);
+        let right_value = lower_expr_with_refinements(rhs, env, ctx, refinements);
+        return match lower_jvm_compound_primitive_values(
+            operation,
+            left_value,
+            right_value,
+            left_primitive,
+            right,
+            *target,
+        ) {
+            Ok(value) => {
+                RustExpr::shaped_as(RustExprShape::ResultPropagated, Some(stored.clone()), value)
+            }
+            Err(reason) => crate::unsupported::compile_error_expr(reason),
+        };
     }
-    let produced=physical_call_value_shape(&computation,env,ctx);
-    let lowered=lower_expr_with_refinements(&computation,env,ctx,refinements);
-    let lowered=apply_result_propagation_policy_from_ctx(lowered,&computation,env,ctx);
-    let target_primitive=match &stored.java_ty {
-        JavaType::Primitive(primitive)=>Some(*primitive),
-        ty=>crate::effective_facts::EffectiveFacts::new(ctx.facts).native_boxed_number_primitive(ty)
-            .or_else(||captured_assignment_boolean_value_copy(stored,ctx).then_some(PrimitiveType::Boolean)),
+    let computation = Expr::Binary {
+        op: operation.underlying_binary_op(),
+        left: Box::new(old.clone()),
+        right: Box::new(rhs.clone()),
     };
-    if let (JavaType::Primitive(from),Some(to))=(&produced.java_ty,target_primitive) {
-        let narrowed=crate::conversion_lowering::apply_primitive_numeric_cast(lowered,*from,to);
-        return apply_expr_to_slot_via_plan(narrowed,value_shape(JavaType::Primitive(to)),&slot,ctx.facts);
+    if let Some((value, produced)) =
+        lower_native_string_concat_with_actual(&computation, env, ctx, refinements)
+    {
+        return apply_expr_to_slot_via_plan(value, produced, &slot, ctx.facts);
     }
-    apply_expr_to_slot_via_plan(lowered,produced,&slot,ctx.facts)
+    let produced = physical_call_value_shape(&computation, env, ctx);
+    let lowered = lower_expr_with_refinements(&computation, env, ctx, refinements);
+    let lowered = apply_result_propagation_policy_from_ctx(lowered, &computation, env, ctx);
+    let target_primitive = match &stored.java_ty {
+        JavaType::Primitive(primitive) => Some(*primitive),
+        ty => crate::effective_facts::EffectiveFacts::new(ctx.facts)
+            .native_boxed_number_primitive(ty)
+            .or_else(|| {
+                captured_assignment_boolean_value_copy(stored, ctx)
+                    .then_some(PrimitiveType::Boolean)
+            }),
+    };
+    if let (JavaType::Primitive(from), Some(to)) = (&produced.java_ty, target_primitive) {
+        let narrowed = crate::conversion_lowering::apply_primitive_numeric_cast(lowered, *from, to);
+        return apply_expr_to_slot_via_plan(
+            narrowed,
+            value_shape(JavaType::Primitive(to)),
+            &slot,
+            ctx.facts,
+        );
+    }
+    apply_expr_to_slot_via_plan(lowered, produced, &slot, ctx.facts)
 }
 
 /// The compound node is consumed here: only the original RHS reaches ordinary
@@ -47765,6 +48211,42 @@ fn lower_captured_assignment_value(
     target:&Expr,rhs:&Expr,mode:AssignmentEvaluationMode,returns_value:bool,
     env:&ShapeEnv,ctx:LowerCtx,refinements:&ExprRefinements,
 )->Option<(RustExpr,RustSlotShape)>{
+    if ctx.representations.world_plan().is_jvm() {
+        let Some(plan)=ctx.jvm_world_body else{
+            return Some((crate::unsupported::compile_error_expr("JVM assignment requires a bound exact-source operation plan"),RustSlotShape::conservative(JavaType::Unknown("unproved JVM assignment target".into()))));
+        };
+        match jvm_world_ops::capture_target(plan, target, env, ctx, refinements) {
+            Ok(Some(place)) => {
+                let shape = place.shape().clone();
+                let mut statements = place.prelude().to_vec();
+                let mut scoped = env.clone();
+                let value = match mode {
+                    AssignmentEvaluationMode::Plain => lower_expr_for_slot_with_refinements(rhs, &scoped, Slot::Assignment(shape.clone()), ctx, refinements),
+                    AssignmentEvaluationMode::Compound(operation) => {
+                        let old = scoped.fresh_local_name("__jvm_compound_old");
+                        statements.push(ordered_assignment_let_stmt(&old, place.read()));
+                        scoped.insert_local_shape(old.clone(), shape.clone());
+                        let old = captured_compound_old_operand(old, &shape, &mut scoped, &mut statements, ctx, refinements);
+                        lower_compound_computation_for_storage(operation, &old, rhs, &shape, &scoped, ctx, refinements)
+                    }
+                };
+                let name = scoped.fresh_local_name("__jvm_assigned_value");
+                statements.push(ordered_assignment_let_stmt(&name, value));
+                let result = RustExpr::Var(name);
+                // Java assignment expressions retain the same reference header.
+                let stored = if returns_value {
+                    receiver_method_call_projection_exact(result.clone(), "clone", vec![])
+                } else { result.clone() };
+                match place.write(stored) {
+                    Ok(store) => statements.push(RustStmt::Expr(store)),
+                    Err(reason) => return Some((crate::unsupported::compile_error_expr(&format!("{}: {}", reason.code(), reason.detail())), shape)),
+                }
+                return Some((RustExpr::Block { stmts: statements, tail: returns_value.then(|| Box::new(result)) }, shape));
+            }
+            Ok(None) => {}, // A lexical local uses the shared statement implementation.
+            Err(reason) => return Some((crate::unsupported::compile_error_expr(&format!("{}: {}", reason.code(), reason.detail())), RustSlotShape::conservative(JavaType::Unknown("unproved JVM assignment target".into())))),
+        }
+    }
     if matches!(target,Expr::ArrayAccess(..)) {
         return lower_captured_array_assignment_value(target,rhs,mode,returns_value,env,ctx,refinements);
     }
@@ -51952,7 +52434,7 @@ fn lower_arrays_as_list_single_object_array_call(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    let expr = Expr::Call {
+    let expr = Expr::Call { origin: Default::default(),
         type_args: Vec::new(),
         receiver: receiver.cloned().map(Box::new),
         name: name.into(),
@@ -64900,7 +65382,7 @@ fn lower_mapped_object_string(
             result
         });
     }
-    let call = Expr::Call {
+    let call = Expr::Call { origin: Default::default(),
         receiver: Some(Box::new(arg.clone())),
         name: "toString".into(),
         type_args: vec![],
@@ -67661,7 +68143,7 @@ fn lower_functional_callback_with_contract_impl(
             ctx.facts,
         );
         let lambda = Expr::Lambda { origin: Default::default(),
-            body: LambdaBody::Expr(Box::new(Expr::Call {
+            body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
                 type_args: Vec::new(),
                 receiver: Some(Box::new(receiver)),
                 name: method.clone(),
@@ -67734,7 +68216,7 @@ fn lower_functional_callback_with_contract_impl(
             inputs[0].dispatch,
             DispatchShape::DynTrait { .. } | DispatchShape::BoxedDynTrait { .. }
         );
-        let call = Expr::Call {
+        let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::Var(params[0].name.clone()))),
             name: method.clone(),
@@ -67855,7 +68337,7 @@ fn lower_functional_callback_with_contract_impl(
                 })
                 .collect::<Vec<_>>();
             let lambda = Expr::Lambda { origin: Default::default(),
-                body: LambdaBody::Expr(Box::new(Expr::Call {
+                body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: Some(Box::new(crate::parser::parse_expr(target))),
                     name: method.clone(),
@@ -68036,7 +68518,7 @@ fn lower_bound_functional_method_reference(
         ctx.facts,
     );
     let lambda = Expr::Lambda { origin: Default::default(),
-        body: LambdaBody::Expr(Box::new(Expr::Call {
+        body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::Var(receiver.to_string()))),
             name: method.clone(),
@@ -68179,7 +68661,7 @@ fn lower_native_functional_value_as_callback(
         })
         .collect::<Vec<_>>();
     let lambda = Expr::Lambda { origin: Default::default(),
-        body: LambdaBody::Expr(Box::new(Expr::Call {
+        body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::Var(receiver.to_string()))),
             name: sam.method().to_string(),
@@ -88444,7 +88926,7 @@ fn anonymous_source_class_local_statement_body(
                             );
                             staged_args.push(Expr::Var(temp));
                         }
-                        let staged_call = Expr::Call {
+                        let staged_call = Expr::Call { origin: Default::default(),
                             type_args: Vec::new(),
                             receiver: Some(receiver.clone()),
                             name: name.clone(),
@@ -92206,12 +92688,13 @@ fn bind_anonymous_counter_field_reads(expr: &Expr, field: &str) -> Option<Expr> 
                 .collect::<Option<Vec<_>>>()?,
         }),
         Expr::Call {
+            origin,
             receiver,
             name,
             args,
             resolved,
             ..
-        } => Some(Expr::Call {
+        } => Some(Expr::Call { origin: origin.clone(),
             type_args: Vec::new(),
             receiver: match receiver {
                 Some(expr) => Some(Box::new(bind_anonymous_counter_field_reads(expr, field)?)),
@@ -93195,6 +93678,40 @@ fn lower_expr_for_slot_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if ctx.representations.world_plan().is_jvm() {
+        if jvm_unsupported_unary_update(expr,env){return crate::unsupported::compile_error_expr("JVM field/array unary update requires a checked captured-place update contract");}
+
+        match ctx.jvm_world_body {
+            Some(plan) => match jvm_world_ops::lower(plan, expr, env, ctx, refinements) {
+                jvm_world_ops::Dispatch::Handled(value, actual) => {
+                    // Only the exact original null expression can inherit a
+                    // reference target; Unknown is not general coercion proof.
+                    if matches!(expr, Expr::Literal(Literal::Null))
+                        && matches!(plan.body().operation(expr), crate::jvm_operation_plan::Route::Planned(crate::jvm_operation_plan::Operation::Null))
+                        && let Slot::Assignment(target) | Slot::Return(target) | Slot::Argument(target) = &slot
+                        && target.dispatch == DispatchShape::JvmReference
+                    {
+                        return RustExpr::shaped_as(RustExprShape::ResultPropagated, Some(target.clone()), value);
+                    }
+                    if let Slot::Assignment(target) | Slot::Return(target) | Slot::Argument(target) = &slot
+                        && actual.dispatch == DispatchShape::JvmReference && target.dispatch == DispatchShape::JvmReference
+                        && let Ok(certificate) = plan.body().certified_current_body()
+                        && let Ok(boundaries) = crate::jvm_assignment_boundary::AssignmentBoundaries::for_body(certificate)
+                        && let Some(assignment) = boundaries.assignment(expr, &target.java_ty)
+                    {
+                        return match assignment.transport(expr, &actual, target, value) {
+                            Ok(value) => value,
+                            Err(reason) => crate::unsupported::compile_error_expr(&format!("{}: {}",reason.code(),reason.detail())),
+                        };
+                    }
+                    return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+                },
+                jvm_world_ops::Dispatch::DelegatePrimitive => {},
+                jvm_world_ops::Dispatch::Unsupported(reason) => return crate::unsupported::compile_error_expr(&format!("{}: {}", reason.code(), reason.detail())),
+            },
+            None => return crate::unsupported::compile_error_expr("JVM expression requires a bound exact-source operation plan"),
+        }
+    }
     if let Some((value, actual)) = lower_jvm_primitive_field(expr, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
@@ -93831,7 +94348,7 @@ fn lower_native_generic_composition_for_slot(
             }
         })
         .collect::<Vec<_>>();
-    let invoke = |receiver: &str, args: Vec<Expr>| Expr::Call {
+    let invoke = |receiver: &str, args: Vec<Expr>| Expr::Call { origin: Default::default(),
         type_args: vec![],
         receiver: Some(Box::new(Expr::Var(receiver.into()))),
         name: "apply".into(),
@@ -104526,7 +105043,7 @@ fn lower_source_iterable_erasure_for_slot(
         source_env.type_env(),
         ctx.facts,
     )?;
-    let call = Expr::Call {
+    let call = Expr::Call { origin: Default::default(),
         receiver: Some(Box::new(Expr::Var(root.clone()))),
         name: "iterator".into(),
         type_args: vec![],
@@ -105267,7 +105784,7 @@ fn lower_native_functional_object_for_slot(
         })
         .collect::<Vec<_>>();
     let lambda = Expr::Lambda { origin: Default::default(),
-        body: LambdaBody::Expr(Box::new(Expr::Call {
+        body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::Var(receiver_name.to_string()))),
             name: sam.method().to_string(),
@@ -105506,7 +106023,7 @@ fn native_source_composition_overrides(
             source_name: argument.into(),
             ty: Some(value.java_ty.clone()),
         }];
-        let body = LambdaBody::Expr(Box::new(Expr::Call {
+        let body = LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
             receiver: Some(Box::new(Expr::Var(captured.into()))),
             name: name.into(),
             type_args: vec![],
@@ -105627,7 +106144,7 @@ fn source_list_projection_for_native_iterable(
                 }
             })
             .collect::<Vec<_>>();
-        let call = Expr::Call {
+        let call = Expr::Call { origin: Default::default(),
             receiver: Some(Box::new(Expr::Var(captured.into()))),
             name: method.into(),
             type_args: vec![],
@@ -118258,6 +118775,7 @@ fn receiver_type_name_from_shape(
     let shape_ctx = ctx.expr_shape_context();
     let receiver_shape = infer_expr_shape_with_context(expr, env, shape_ctx);
     match &receiver_shape.dispatch {
+        DispatchShape::JvmReference => return None,
         DispatchShape::SourceClassView { owner, .. } => return Some(SourceContextOwnerKey::new(owner)),
         DispatchShape::DynTrait { trait_name }
         | DispatchShape::BoxedDynTrait { trait_name }
@@ -133840,7 +134358,7 @@ mod tests {
             // no caller-provided TYPE receipt or target shape grants these.
             for expression in ["new SourceNamespaceProbe.Worker()", "(SourceNamespaceProbe.Worker)obj", "workers[0]", "flag?obj:obj", "factory()"] {
                 let receiver=crate::parser::parse_expr(expression);
-                let actual=Expr::Call{receiver:Some(Box::new(receiver)),name:"work".into(),type_args:vec![],args:vec![],resolved:None};
+                let actual=Expr::Call{ origin: Default::default(),receiver:Some(Box::new(receiver)),name:"work".into(),type_args:vec![],args:vec![],resolved:None};
                 assert!(source_call_has_declared_implementation(&actual,&values,ctx),"actual Named VALUE source receiver preserved: {expression}");
             }
 
@@ -134092,7 +134610,7 @@ mod tests {
                 "borrowed ABI must retain its existing loan path");
             assert!(lower_current_source_reference_field_read_for_slot(&Expr::Var("source".into()),&env,&Slot::Argument(target.clone()),ctx,&ExprRefinements::default()).is_none(),
                 "this field boundary does not replace local liveness policy");
-            assert!(lower_current_source_reference_field_read_for_slot(&Expr::Call{receiver:Some(Box::new(Expr::Var("holder".into()))),name:"sourceGet".into(),args:Vec::new(),type_args:Vec::new(),resolved:None},
+            assert!(lower_current_source_reference_field_read_for_slot(&Expr::Call{ origin: Default::default(),receiver:Some(Box::new(Expr::Var("holder".into()))),name:"sourceGet".into(),args:Vec::new(),type_args:Vec::new(),resolved:None},
                 &env,&Slot::Argument(target.clone()),ctx,&ExprRefinements::default()).is_none(),"completed owning getters are not field places");
 
             let dead=crate::parser::parse_java_source("class Dead {void run(){Object source=null;Object holder=null;holder=source;}}");
@@ -135799,7 +136317,7 @@ class ResultCompletion {
                 )),
                 right: Box::new(Expr::Literal(Literal::Int(1))),
             },
-            Expr::Call {
+            Expr::Call { origin: Default::default(),
                 type_args: vec![],
                 receiver: None,
                 name: "mutate".into(),
@@ -135884,7 +136402,7 @@ class ResultCompletion {
             arg_target_types: vec![],
             arg_coercions: vec![],
         };
-        let call = Expr::Call {
+        let call = Expr::Call { origin: Default::default(),
             receiver: Some(Box::new(Expr::Var("child".into()))),
             name: "get".into(),
             args: vec![],
@@ -139384,7 +139902,7 @@ class CallbackHolder {
             Some(false)
         );
         let repeated = Block {
-            statements: vec![Stmt::Expr(Expr::Call {
+            statements: vec![Stmt::Expr(Expr::Call { origin: Default::default(),
                 type_args: vec![],
                 receiver: None,
                 name: "consume".into(),
@@ -140099,6 +140617,7 @@ class CallbackHolder {
             signatures,
             current_type: None,
             jvm_receiver_body: None,
+        jvm_world_body: None,
             self_is_anonymous_adapter: false,
             anonymous_adapter_fields: None,
             anonymous_outer_captures: &[],
@@ -142269,7 +142788,7 @@ interface Joined extends Relay<String>, Named {}
             current_type: Some("Item"),
             ..lower_test_ctx()
         };
-        let call = Expr::Call {
+        let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::This)),
             name: "value".to_string(),
@@ -142404,7 +142923,7 @@ class Path {
             Expr::Var("lookup".to_string()),
             Expr::FieldAccess(Box::new(Expr::This), "lookup".to_string()),
         ] {
-            let call = Expr::Call {
+            let call = Expr::Call { origin: Default::default(),
                 type_args: Vec::new(),
                 receiver: Some(Box::new(receiver)),
                 name: "find".to_string(),
@@ -142436,7 +142955,7 @@ class Path {
             "sample".to_string(),
             RustSlotShape::for_storage(JavaType::String),
         );
-        let call = Expr::Call {
+        let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::FieldAccess(
                 Box::new(Expr::This),
@@ -143290,7 +143809,7 @@ class Path {
                 args: Vec::new(),
             },
         );
-        let expr = Expr::Call {
+        let expr = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::Var("item".to_string()))),
             name: "toString".to_string(),
@@ -143411,7 +143930,7 @@ class Path {
             source_summary_type_program: summary,
             ..lower_test_ctx()
         };
-        let call = Expr::Call {
+        let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: None,
             name: "name".to_string(),
@@ -143475,7 +143994,7 @@ class Path {
             resolved_program,
         );
         let resolved_signatures = Box::leak(Box::new(resolved_signatures));
-        let resolved_call = Expr::Call {
+        let resolved_call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: None,
             name: "name".to_string(),
@@ -143573,7 +144092,7 @@ class Path {
                 args: Vec::new(),
             },
         );
-        let call = Expr::Call {
+        let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::Var("item".to_string()))),
             name: "get".to_string(),
@@ -144239,7 +144758,7 @@ class Source {
         let mut env = ShapeEnv::default();
         env.insert_static_type_alias("Util", "dep.Util");
 
-        let expr = Expr::Call {
+        let expr = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::Var("Util".to_string()))),
             name: "pick".to_string(),
@@ -145917,7 +146436,7 @@ class ResourceInitializerLiveness {
     fn map_entry_set_value_scan_sees_delegated_constructor_args() {
         let stmt = Stmt::ConstructorInvocation {
             kind: crate::java_ir::ConstructorInvocationKind::This,
-            args: vec![Expr::Call {
+            args: vec![Expr::Call { origin: Default::default(),
                 type_args: Vec::new(),
                 receiver: Some(Box::new(Expr::Var("entry".to_string()))),
                 name: "setValue".to_string(),
@@ -145933,7 +146452,7 @@ class ResourceInitializerLiveness {
     #[test]
     fn native_sort_callback_scan_sees_qualified_new_receiver() {
         let expr = qualified_new_expr(
-            Expr::Call {
+            Expr::Call { origin: Default::default(),
                 type_args: Vec::new(),
                 receiver: Some(Box::new(Expr::Var("Collections".to_string()))),
                 name: "sort".to_string(),
@@ -152691,6 +153210,7 @@ class NumericBox {
             signatures,
             current_type: None,
             jvm_receiver_body: None,
+        jvm_world_body: None,
             self_is_anonymous_adapter: false,
             anonymous_adapter_fields: None,
             anonymous_outer_captures: &[],
@@ -155442,7 +155962,7 @@ class NullableBulkSet {
                 signatures: Box::leak(Box::new(signatures)), source_symbols: Box::leak(Box::new(symbols)),
                 source_emission: Box::leak(Box::new(std::sync::Arc::new(emission))), ..super::lower_test_ctx() }
         }
-        fn source() -> Expr { Expr::Call { receiver: Some(Box::new(Expr::Var("actual_map".into()))), name: "values".into(), args: vec![], type_args: vec![], resolved: None } }
+        fn source() -> Expr { Expr::Call { origin: Default::default(), receiver: Some(Box::new(Expr::Var("actual_map".into()))), name: "values".into(), args: vec![], type_args: vec![], resolved: None } }
         fn env(parent: RustSlotShape, ctx: LowerCtx) -> ShapeEnv {
             let mut env = ShapeEnv::new(); seed_imported_static_type_aliases(&mut env, ctx.program);
             env.insert_local_shape("actual_map", parent); env
@@ -157663,3 +158183,7 @@ mod prepared_static_producer_contracts;
 #[cfg(test)]
 #[path = "lower_completed_initialization_value_tests.rs"]
 mod completed_initialization_value_contracts;
+
+#[cfg(test)]
+#[path="lower_jvm_world_contract_tests.rs"]
+mod jvm_world_contracts;

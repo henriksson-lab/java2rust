@@ -1,0 +1,102 @@
+Latest verified successor: frozen R9, 2026-11-24
+
+.tmp/a928-checkpoint-r9/RESULT.json is PASS_BOUNDED_CHECKPOINT. The maintained
+verifier completed its first end-to-end run with111 exact Rust test passes,
+including7runtime documentation tests, the10-row basic oracle and45-row actual
+CLI oracle. Final source/tool/pin/producer guards equal, no skipped gates and all
+ownedchildren reaped. libtest SHA256:
+3553fb5eb762f23499b93daf82f26f634cb58db1bc02b0beceb5b75376023606
+
+Adding the real Option.EMPTY_ARRAY initializer to the selected dependency closure
+clears the R8 initialization failure described below. No production algorithm was
+replaced. Current actual scope:26 production originals independently javac-compiled,
+32metadata definitions,26 selectedcallbacks and394 explicitlyunbound. All45oracle
+rows match; output SHA256 efce0abff4b9ad19e67d2c171dde287b6c5d86953744386e36cf72780cd6bb77.
+The116pinnedfile and tool bookends match. The full CLI delivery gate remains open;
+this selected-component milestone is not whole-source compilation or parity.
+
+The following R8 account is preserved historical failure evidence. The maintained
+verifier's first run is now verified, superseding the pending note below.
+
+JVM callback execution checkpoint — 2026-11-24
+
+The CLI delivery goal remains unfulfilled. This batch adds general selected-body
+execution on actual JVM storage, not full production translation acceptance.
+
+Original-source authority records exact call origins and javac adaptation receipts.
+JVM representation projects references to actual global object headers. Canonical
+prepared-body replay rejects modified or foreign bodies. Shared statement/expression
+lowering executes selected algorithms in Rust with typed JVM field, method,
+constructor and array operations. Constructor birth precedes argument evaluation;
+arguments are converted in Java order. Per-call temporary reservations prevent
+mixed and same-lane argument shadowing. Primitive composition consumes completed
+values while preserving short circuiting and actual Java exceptions.
+
+Compiled class metadata supplies exact Class/method/full-descriptor/BCI caller
+permits. Runtime callbacks authenticate the immediate original wrapper caller;
+direct, reflective, wrong-loader and wrong-site calls cannot borrow a deeper
+legitimate frame. Handler leases drain before authenticated metadata is released.
+Unselected callbacks remain explicitly unbound and fail rather than run Java
+production algorithms or replacement facades.
+
+Fresh frozen R8 evidence:
+.tmp/a928-callback-integration/verification-r8/RESULT.json
+libtest SHA256 aeeee5db039f7a901001afc2040b76f4aa2e97860a923559776f29d3b2ba4beb
+
+Focused planner/lowerer/origin/metadata checks pass; the original Java/generated
+Rust executable fixture matches ten exact output rows, including mutable aliases,
+UTF-16, lazy booleans, heterogeneous arguments, varargs and exception propagation.
+All four standalone runtime hosts and seven runtime documentation tests pass.
+RUST_MIN_STACK=8388608; local JDK19. All command lifecycles reaped their direct
+children, and source/producer hashes stayed unchanged. The runner's terminal
+status is FAIL_PRESERVED because the real CLI behavioral probe fails.
+
+Actual Commons CLI probe: all26 original Java sources compile independently;
+selected Rust callback algorithms and the complete32-definition metadata closure
+emit and the generated Rust component compiles. Runtime parity fails immediately
+at Option.<clinit>: unselected callback238 initializes static final Option[]
+EMPTY_ARRAY={}. The authenticated runtime rejects it with IllegalAccessError;
+subsequent attempts observe the JVM's failed-class initialization state. No45-row
+parity pass is claimed. Thin-caller diagnostic retained exact generated algorithm
+bytes and printed the real Throwable stack. Existing exact component-type array
+initializer support is being exercised by adding that missing dependency to the
+selection, with six field initializer callbacks instead of five; not yet verified.
+Artifact: /tmp/jvm-real-cli-callback-1484-1795540101757032504
+
+Measured actual CLI preparation350.3s, proof replay30.4s, planning20.7s, lowering2.4s.
+Semantic preparation remains the main measured cost. A future full callback audit
+must reuse one context/replay and report every original callback independently,
+including lowering compile_error nodes and complete physical caller sets. Selected
+component passes cannot stand in for this whole-source admission baseline.
+
+Native preservation is separately attributed to frozen S6, with six unit checks
+and six meaningful Numbers/RNG/CSV behavioral cases passing:
+.tmp/a928-native-preservation-evidence/CONSOLIDATED.json.
+S6-to-R8 production changes affect JVM operation helpers and explicit JVM-only
+logical/numeric branches. Independent review confirmed Native helper tails remain
+byte-identical. This is scoped preservation evidence, not a fresh whole-corpus
+pass or an identical producer claim.
+
+Remaining acceptance includes all original callbacks/declarations, full generated
+Rust compilation, actual dependency/resource closure and meaningful full parsing,
+option/group/builder/converter/help/error/null/mutable-state parity. Functional
+adapters, exceptions and other currently explicit frontiers remain open. The
+historical A920 Native whole-crate result is not a current JVM backend pass.
+
+Repeatable bounded checkpoint runner:
+python3 scripts/verify-jvm-callback-checkpoint.py --root <repository> \
+  --workspace <fresh-evidence-directory> --cargo-home <offline-cache> \
+  --jdk-home <JDK19> --commons-cli-source <untouched-CLI-pin> --actual-cli
+
+Build/runtime targets default beneath the fresh evidence workspace. Explicit
+--build-target/--runtime-target paths must also be fresh. The runner freezes all
+source inputs, pins actual tools, copies Cargo-identified executable hosts,
+validates exact nonempty test receipts and records process cleanup plus input and
+producer bookends. It does not claim a normal CLI/regular-rlib role pair, nor
+whole CLI acceptance. Python helper contracts run with:
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts \
+  -p test_checkpoint_verifier.py -v
+
+Fourteen helper contracts pass; first end-to-end run of this maintained verifier
+is pending. Historical R8 was run by its separately retained scratch verifier;
+do not relabel that evidence as execution of the new script.

@@ -248,6 +248,7 @@ public final class OwnedBindingAnalysis {
             emitInitializerType("ARRAY_ELEMENT",node.getType());return super.visitNewArray(node,value);
         }
         @Override public Void visitMemberSelect(MemberSelectTree node,Void value) {
+            if(node.getIdentifier().contentEquals("class"))emitExecutableClassLiteral(node);
             emitInitializerType(node.getIdentifier().contentEquals("class")?"CLASS_LITERAL":"QUALIFIER",node.getExpression());
             return super.visitMemberSelect(node,value);
         }
@@ -266,6 +267,7 @@ public final class OwnedBindingAnalysis {
             String name=select instanceof IdentifierTree?((IdentifierTree)select).getName().toString():
                 select instanceof MemberSelectTree?((MemberSelectTree)select).getIdentifier().toString():"";
             if(name.equals("this")||name.equals("super"))emitConstructorEdge(node,name.equals("this")?"THIS":"SUPER");
+            else emitExecutableEdge(node,false);
             return super.visitMethodInvocation(node,value);
         }
         String executableDescriptor(ExecutableElement constructor) {
@@ -277,7 +279,7 @@ public final class OwnedBindingAnalysis {
         String jvmTypeDescriptor(TypeMirror mirror) {
             TypeMirror type=types.erasure(mirror);
             switch(type.getKind()) {
-                case BOOLEAN:return "Z"; case BYTE:return "B"; case CHAR:return "C";
+                case VOID:return "V"; case NULL:return "NULL"; case BOOLEAN:return "Z"; case BYTE:return "B"; case CHAR:return "C";
                 case SHORT:return "S"; case INT:return "I"; case LONG:return "J";
                 case FLOAT:return "F"; case DOUBLE:return "D";
                 case ARRAY:return "["+jvmTypeDescriptor(((ArrayType)type).getComponentType());
@@ -356,6 +358,215 @@ public final class OwnedBindingAnalysis {
                 executableDescriptor(target),modifiers(target),modifiers(targetOwner),uri,ta,tb,slice,toa,tob,typeSlice,
                 elements.getPackageOf(callerOwner).getQualifiedName().toString(),elements.getModuleOf(callerOwner).getQualifiedName().toString(),
                 nestHost(callerOwner),nestHost(targetOwner),targetOwner.getNestingKind().name(),"DECLARED_ERASURE");
+        }
+        String descriptorOf(ExecutableType type) {
+            StringBuilder out=new StringBuilder("(");
+            for(TypeMirror p:type.getParameterTypes())out.append(jvmTypeDescriptor(p));
+            return out.append(")").append(jvmTypeDescriptor(type.getReturnType())).toString();
+        }
+        static final class ExecutableContext {
+            final String kind,name;final TypeElement owner;final long start,end,ownerStart,ownerEnd;
+            ExecutableContext(String kind,String name,TypeElement owner,long start,long end,long ownerStart,long ownerEnd){this.kind=kind;this.name=name;this.owner=owner;this.start=start;this.end=end;this.ownerStart=ownerStart;this.ownerEnd=ownerEnd;}
+        }
+        ExecutableContext executableContext(Tree node) {
+            TreePath at=getCurrentPath().getParentPath(),contextPath=null,ownerPath=null;
+            Tree contextTree=null;String contextKind="",contextName="";
+            while(at!=null) {
+                Tree t=at.getLeaf();
+                if(t instanceof MethodTree) {
+                    contextPath=at;contextTree=t;contextKind=((MethodTree)t).getReturnType()==null?"CONSTRUCTOR":"METHOD";break;
+                }
+                if(t instanceof VariableTree && trees.getElement(at) instanceof VariableElement
+                    && trees.getElement(at).getKind()==ElementKind.FIELD) {
+                    VariableTree field=(VariableTree)t;
+                    if(field.getInitializer()==null)return null;
+                    contextPath=at;contextTree=field.getInitializer();contextKind="FIELD_INITIALIZER";contextName=field.getName().toString();break;
+                }
+                if(t instanceof BlockTree && at.getParentPath()!=null && at.getParentPath().getLeaf() instanceof ClassTree) {
+                    contextPath=at;contextTree=t;contextKind=((BlockTree)t).isStatic()?"STATIC_INITIALIZER":"INSTANCE_INITIALIZER";break;
+                }
+                if(t instanceof ClassTree)return null;
+                at=at.getParentPath();
+            }
+            if(contextPath==null)return null;
+            at=contextPath.getParentPath();while(at!=null && !(at.getLeaf() instanceof ClassTree))at=at.getParentPath();
+            if(at==null)return null;ownerPath=at;
+            Element enclosing=trees.getElement(ownerPath);if(!(enclosing instanceof TypeElement))return null;
+            TypeElement callerOwner=(TypeElement)enclosing;
+            long ca=positions.getStartPosition(unit,contextTree),cb=positions.getEndPosition(unit,contextTree);
+            long oa=positions.getStartPosition(unit,ownerPath.getLeaf()),ob=positions.getEndPosition(unit,ownerPath.getLeaf());
+            long sa=positions.getStartPosition(unit,node),sb=positions.getEndPosition(unit,node);
+            if(ca<0||cb<=ca||cb>source.length()||oa<0||ob<=oa||ob>source.length()||sa<ca||sb<=sa||sb>cb)return null;
+            return new ExecutableContext(contextKind,contextName,callerOwner,ca,cb,oa,ob);
+        }
+        void emitExecutableClassLiteral(MemberSelectTree literal) {
+            ExecutableContext c=executableContext(literal);if(c==null)return;
+            Tree written=literal.getExpression();TreePath p=TreePath.getPath(unit,written);if(p==null)return;
+            long a=positions.getStartPosition(unit,literal),b=positions.getEndPosition(unit,literal);
+            long wa=positions.getStartPosition(unit,written),wb=positions.getEndPosition(unit,written);
+            if(a<c.start||b<=a||b>c.end||wa<a||wb<=wa||wb>b)return;
+            TypeMirror type=trees.getTypeMirror(p);Element selected=trees.getElement(p);
+            record("EXECUTABLE_TYPE_V1",unit.getSourceFile().toUri().toString(),c.kind,Long.toString(c.start),Long.toString(c.end),source.substring((int)c.start,(int)c.end),c.name,
+                Long.toString(c.ownerStart),Long.toString(c.ownerEnd),source.substring((int)c.ownerStart,(int)c.ownerEnd),elements.getBinaryName(c.owner).toString(),"CLASS_LITERAL",
+                Long.toString(a),Long.toString(b),source.substring((int)a,(int)b),Long.toString(wa),Long.toString(wb),source.substring((int)wa,(int)wb),
+                describeTypeSelection(type),selected==null?"":owner(selected),selected==null?"":selected.getKind().toString(),"WRITTEN",jvmTypeDescriptor(type));
+        }
+        // Shared lexical context. Fields and initializer blocks are not fake
+        // methods; generated default constructors remain without a source ID.
+        void emitExecutableEdge(Tree node,boolean construction) {
+            Element selected=trees.getElement(getCurrentPath());
+            if(!(selected instanceof ExecutableElement))return;
+            ExecutableElement target=(ExecutableElement)selected;
+            if(target.getKind()!=(construction?ElementKind.CONSTRUCTOR:ElementKind.METHOD)
+                ||!(target.getEnclosingElement() instanceof TypeElement))return;
+            ExecutableContext c=executableContext(node);if(c==null)return;
+            String contextKind=c.kind,contextName=c.name;TypeElement callerOwner=c.owner,targetOwner=(TypeElement)target.getEnclosingElement();
+            long ca=c.start,cb=c.end,oa=c.ownerStart,ob=c.ownerEnd;
+            long sa=positions.getStartPosition(unit,node),sb=positions.getEndPosition(unit,node);
+            String origin="CLASS",uri="",ta="",tb="",slice="",toa="",tob="",typeSlice="";
+            TreePath tp=trees.getPath(targetOwner),dp=trees.getPath(target);
+            if(tp!=null)try {
+                CompilationUnitTree u=tp.getCompilationUnit();String text=u.getSourceFile().getCharContent(true).toString();
+                long a=positions.getStartPosition(u,tp.getLeaf()),b=positions.getEndPosition(u,tp.getLeaf());
+                if(a<0||b<=a||b>text.length())return;
+                uri=u.getSourceFile().toUri().toString();toa=Long.toString(a);tob=Long.toString(b);typeSlice=text.substring((int)a,(int)b);
+                origin="SOURCE_UNPOSITIONED";
+                if(construction && targetOwner.getKind()==ElementKind.CLASS && targetOwner.getNestingKind()!=NestingKind.ANONYMOUS) {
+                    boolean explicit=false;
+                    for(Tree member:((ClassTree)tp.getLeaf()).getMembers())if(member instanceof MethodTree && ((MethodTree)member).getReturnType()==null) {
+                        long x=positions.getStartPosition(u,member),y=positions.getEndPosition(u,member);explicit|=x>=0&&y>x;
+                    }
+                    if(!explicit)origin="SOURCE_IMPLICIT_DEFAULT";
+                }
+                if(dp!=null) {a=positions.getStartPosition(u,dp.getLeaf());b=positions.getEndPosition(u,dp.getLeaf());
+                    if(a>=0&&b>a&&b<=text.length()){origin="SOURCE_DECLARED";ta=Long.toString(a);tb=Long.toString(b);slice=text.substring((int)a,(int)b);}}
+            }catch(IOException e){throw new java.io.UncheckedIOException(e);}
+            Tree receiver=null;String receiverRole="NONE",mode="CONSTRUCTOR",instantiation="DECLARED_ONLY";
+            ExecutableType instantiated=(ExecutableType)target.asType();
+            List<? extends ExpressionTree> args;
+            if(construction) {NewClassTree n=(NewClassTree)node;receiver=n.getEnclosingExpression();args=n.getArguments();}
+            else {
+                MethodInvocationTree n=(MethodInvocationTree)node;args=n.getArguments();Tree select=n.getMethodSelect();
+                if(select instanceof MemberSelectTree)receiver=((MemberSelectTree)select).getExpression();
+                TypeMirror selectedType=trees.getTypeMirror(new TreePath(getCurrentPath(),select));
+                if(selectedType instanceof ExecutableType){instantiated=(ExecutableType)selectedType;instantiation="SELECT_EXECUTABLE";}
+                mode=target.getModifiers().contains(Modifier.STATIC)?"STATIC":targetOwner.getKind().isInterface()?"INTERFACE":"VIRTUAL";
+            }
+            String ra="",rb="",rs="";
+            if(receiver!=null) {
+                TreePath rp=new TreePath(getCurrentPath(),receiver);
+                Element re=trees.getElement(rp);
+                boolean isSuper=receiver instanceof IdentifierTree && ((IdentifierTree)receiver).getName().contentEquals("super")
+                    ||receiver instanceof MemberSelectTree && ((MemberSelectTree)receiver).getIdentifier().contentEquals("super");
+                receiverRole=isSuper?"SUPER":re instanceof TypeElement?"TYPE":"EXPR";
+                if(isSuper&&!construction&&!target.getModifiers().contains(Modifier.STATIC))mode="SPECIAL";
+                long a=positions.getStartPosition(unit,receiver),b=positions.getEndPosition(unit,receiver);
+                if(a<sa||b<=a||b>sb)return;ra=Long.toString(a);rb=Long.toString(b);rs=source.substring((int)a,(int)b);
+            }
+            if(!construction&&target.getModifiers().contains(Modifier.PRIVATE)&&!target.getModifiers().contains(Modifier.STATIC))mode="SPECIAL";
+            List<String> argumentTypes=new ArrayList<>();
+            for(ExpressionTree arg:args)argumentTypes.add(jvmTypeDescriptor(trees.getTypeMirror(new TreePath(getCurrentPath(),arg))));
+            record("EXECUTABLE_EDGE_V1",unit.getSourceFile().toUri().toString(),contextKind,
+                Long.toString(ca),Long.toString(cb),source.substring((int)ca,(int)cb),contextName,
+                Long.toString(oa),Long.toString(ob),source.substring((int)oa,(int)ob),elements.getBinaryName(callerOwner).toString(),
+                construction?"NEW":"METHOD",Long.toString(sa),Long.toString(sb),source.substring((int)sa,(int)sb),construction?"<init>":target.getSimpleName().toString(),
+                elements.getBinaryName(targetOwner).toString(),elements.getModuleOf(targetOwner).getQualifiedName().toString(),origin,
+                descriptorOf((ExecutableType)types.erasure(target.asType())),modifiers(target),modifiers(targetOwner),uri,ta,tb,slice,toa,tob,typeSlice,
+                elements.getPackageOf(callerOwner).getQualifiedName().toString(),elements.getModuleOf(callerOwner).getQualifiedName().toString(),nestHost(callerOwner),nestHost(targetOwner),targetOwner.getNestingKind().name(),
+                mode,receiverRole,ra,rb,rs,descriptorOf(instantiated),jvmTypeDescriptor(trees.getTypeMirror(getCurrentPath())),String.join("\n",argumentTypes),Boolean.toString(target.isVarArgs()),"ATTRIBUTED_TYPES_ONLY","DECLARED_ERASURE",instantiation);
+            emitExecutableAdaptation(c,node,construction,target,instantiated,instantiation,args);
+        }
+        boolean primitiveWiden(TypeKind from,TypeKind to) {
+            if(from==to)return true;
+            switch(from) {
+                case BYTE:return to==TypeKind.SHORT||to==TypeKind.INT||to==TypeKind.LONG||to==TypeKind.FLOAT||to==TypeKind.DOUBLE;
+                case SHORT:case CHAR:return to==TypeKind.INT||to==TypeKind.LONG||to==TypeKind.FLOAT||to==TypeKind.DOUBLE;
+                case INT:return to==TypeKind.LONG||to==TypeKind.FLOAT||to==TypeKind.DOUBLE;
+                case LONG:return to==TypeKind.FLOAT||to==TypeKind.DOUBLE;
+                case FLOAT:return to==TypeKind.DOUBLE;default:return false;
+            }
+        }
+        ExecutableElement exactConversionMethod(TypeElement boxed,String name,String descriptor,boolean isStatic) {
+            if(!elements.getModuleOf(boxed).getQualifiedName().contentEquals("java.base")||trees.getPath(boxed)!=null)return null;
+            ExecutableElement found=null;
+            for(Element e:boxed.getEnclosedElements())if(e instanceof ExecutableElement&&e.getKind()==ElementKind.METHOD
+                &&e.getSimpleName().contentEquals(name)&&e.getModifiers().contains(Modifier.PUBLIC)
+                &&e.getModifiers().contains(Modifier.STATIC)==isStatic
+                &&descriptorOf((ExecutableType)types.erasure(e.asType())).equals(descriptor)) {
+                if(found!=null)return null;found=(ExecutableElement)e;
+            }
+            return found;
+        }
+        boolean containsTypeVariable(TypeMirror type) {
+            if(type.getKind()==TypeKind.TYPEVAR)return true;
+            if(type.getKind()==TypeKind.ARRAY)return containsTypeVariable(((ArrayType)type).getComponentType());
+            if(type.getKind()==TypeKind.DECLARED)return ((DeclaredType)type).getTypeArguments().stream().anyMatch(this::containsTypeVariable);
+            if(type.getKind()==TypeKind.WILDCARD){WildcardType w=(WildcardType)type;return w.getExtendsBound()!=null&&containsTypeVariable(w.getExtendsBound())||w.getSuperBound()!=null&&containsTypeVariable(w.getSuperBound());}
+            return false;
+        }
+        String argumentConversion(int index,TypeMirror actual,TypeMirror formal) {
+            if(!types.isAssignable(actual,formal))return null;
+            // Parameterized nonidentity conversions need a distinct unchecked/
+            // capture proof; the first finite family does not claim one.
+            if(!types.isSameType(actual,formal)&&formal.getKind()==TypeKind.DECLARED&&!((DeclaredType)formal).getTypeArguments().isEmpty())return null;
+            String source=jvmTypeDescriptor(actual),target=jvmTypeDescriptor(formal),kind="",bo="",bm="",bn="",bd="",boxedDescriptor="";
+            if(types.isSameType(actual,formal))kind="IDENTITY";
+            else if(actual.getKind()==TypeKind.NULL&&!formal.getKind().isPrimitive())kind="NULL_REFERENCE";
+            else if(actual.getKind().isPrimitive()&&formal.getKind().isPrimitive()) {
+                if(!primitiveWiden(actual.getKind(),formal.getKind()))return null;kind="PRIMITIVE_WIDEN";
+            } else if(!actual.getKind().isPrimitive()&&!formal.getKind().isPrimitive()) {
+                if(!types.isSubtype(actual,formal))return null;kind="REFERENCE_WIDEN";
+            } else if(actual.getKind().isPrimitive()) {
+                TypeElement boxed=types.boxedClass((PrimitiveType)actual);TypeMirror boxedType=boxed.asType();
+                if(!types.isAssignable(boxedType,formal))return null;
+                boxedDescriptor=jvmTypeDescriptor(boxedType);bn="valueOf";bd="("+source+")"+boxedDescriptor;
+                if(exactConversionMethod(boxed,bn,bd,true)==null)return null;
+                kind="BOX";bo=elements.getBinaryName(boxed).toString();bm=elements.getModuleOf(boxed).getQualifiedName().toString();
+            } else {
+                PrimitiveType unboxed;
+                try {unboxed=types.unboxedType(actual);}catch(IllegalArgumentException unsupported){return null;}
+                TypeElement boxed=types.boxedClass(unboxed);
+                if(!types.isSameType(types.erasure(actual),types.erasure(boxed.asType()))||!primitiveWiden(unboxed.getKind(),formal.getKind()))return null;
+                switch(unboxed.getKind()) {
+                    case BOOLEAN:bn="booleanValue";break;case BYTE:bn="byteValue";break;case CHAR:bn="charValue";break;
+                    case SHORT:bn="shortValue";break;case INT:bn="intValue";break;case LONG:bn="longValue";break;
+                    case FLOAT:bn="floatValue";break;case DOUBLE:bn="doubleValue";break;default:return null;
+                }
+                boxedDescriptor=jvmTypeDescriptor(boxed.asType());bd="()"+jvmTypeDescriptor(unboxed);
+                if(exactConversionMethod(boxed,bn,bd,false)==null)return null;
+                kind=unboxed.getKind()==formal.getKind()?"UNBOX":"UNBOX_WIDEN";
+                bo=elements.getBinaryName(boxed).toString();bm=elements.getModuleOf(boxed).getQualifiedName().toString();
+            }
+            return String.join("\t",Integer.toString(index),kind,source,target,bo,bm,bn,bd,boxedDescriptor);
+        }
+        void emitExecutableAdaptation(ExecutableContext c,Tree node,boolean construction,ExecutableElement selected,
+                ExecutableType instantiated,String instantiation,List<? extends ExpressionTree> args) {
+            List<? extends TypeMirror> formals=instantiated.getParameterTypes();List<TypeMirror> actuals=new ArrayList<>();
+            for(ExpressionTree a:args)actuals.add(trees.getTypeMirror(new TreePath(getCurrentPath(),a)));
+            String mode="FIXED",array="",component="",frontier="";int fixed=formals.size();TypeMirror tail=null;
+            if(construction&&(!selected.getTypeParameters().isEmpty()||formals.stream().anyMatch(this::containsTypeVariable)))frontier="constructor instantiation unavailable";
+            if(selected.isVarArgs()) {
+                if(formals.isEmpty()||formals.get(formals.size()-1).getKind()!=TypeKind.ARRAY)frontier="attributed varargs formal is not array";
+                else if(actuals.size()!=formals.size()||!types.isAssignable(actuals.get(actuals.size()-1),formals.get(formals.size()-1))) {
+                    mode="EXPANDED";fixed=formals.size()-1;tail=((ArrayType)formals.get(fixed)).getComponentType();
+                    array=jvmTypeDescriptor(formals.get(fixed));component=jvmTypeDescriptor(tail);
+                }
+            }
+            if(mode.equals("FIXED")&&actuals.size()!=formals.size()||mode.equals("EXPANDED")&&actuals.size()<fixed)frontier="attributed argument arity unsupported";
+            List<String> conversions=new ArrayList<>();
+            if(frontier.isEmpty())for(int i=0;i<actuals.size();i++) {
+                TypeMirror formal=i<fixed?formals.get(i):tail;
+                String conversion=argumentConversion(i,actuals.get(i),formal);
+                if(conversion==null){frontier="unsupported invocation conversion at argument "+i;break;}
+                conversions.add(conversion);
+            }
+            long a=positions.getStartPosition(unit,node),b=positions.getEndPosition(unit,node);
+            TypeElement owner=(TypeElement)selected.getEnclosingElement();
+            record("EXECUTABLE_ADAPTATION_V1",unit.getSourceFile().toUri().toString(),c.kind,Long.toString(c.start),Long.toString(c.end),source.substring((int)c.start,(int)c.end),c.name,
+                Long.toString(c.ownerStart),Long.toString(c.ownerEnd),source.substring((int)c.ownerStart,(int)c.ownerEnd),elements.getBinaryName(c.owner).toString(),construction?"NEW":"METHOD",
+                Long.toString(a),Long.toString(b),source.substring((int)a,(int)b),construction?"<init>":selected.getSimpleName().toString(),elements.getBinaryName(owner).toString(),elements.getModuleOf(owner).getQualifiedName().toString(),
+                descriptorOf((ExecutableType)types.erasure(selected.asType())),descriptorOf(instantiated),jvmTypeDescriptor(trees.getTypeMirror(getCurrentPath())),
+                frontier.isEmpty()?mode:"UNSUPPORTED",Integer.toString(fixed),array,component,Integer.toString(actuals.size()),"JLS_ATTRIBUTED_APPLICABILITY_V1",frontier,String.join("\n",conversions));
         }
         String initializerOwner(VariableElement declaration) {
             TreePath path=trees.getPath(declaration);
@@ -650,6 +861,7 @@ public final class OwnedBindingAnalysis {
                 target.getQualifiedName().toString(),elements.getBinaryName(target).toString(),outcome,methodOwner,methodUri,methodStart,methodEnd,descriptor);
         }
         @Override public Void visitNewClass(NewClassTree node, Void value) {
+            emitExecutableEdge(node,true);
             emitConstructorEdge(node,"NEW");
             emitInitializerType("NEW_WRITTEN",node.getIdentifier());
             for(Tree argument:node.getTypeArguments())emitInitializerType("NEW_TYPE_ARGUMENT",argument);

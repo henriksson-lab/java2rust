@@ -1,3 +1,225 @@
+A928 FROZEN R9 VERIFIED CHECKPOINT — 2026-11-24; goal ACTIVE/UNFULFILLED
+Latest authoritative evidence .tmp/a928-checkpoint-r9/RESULT.json:
+PASS_BOUNDED_CHECKPOINT; final guards equal, no skipped gates, all ownedchildren
+reaped. Maintained scripts/verify-jvm-callback-checkpoint.py completed end-to-end.
+Frozen libtest3553fb5eb762f23499b93daf82f26f634cb58db1bc02b0beceb5b75376023606.
+111 Rust tests PASS (including7runtime docs); exact percohort receipts retained. Basic oracle10rows and realCLI45rows
+PASS. Actual probe uses all26 original production Java files for independentjavac,
+32compiledheaders, 26selectedcallbacks,394explicitlyunbound. All116pin/tool before/
+after hashes equal. Selected publicOption constructors/Validator/getters/separator,
+mutablefinalchar[] aliases, null/error/UTF16 paths only; NOTwholeCLI acceptance.
+The previous R8 failure is preserved below; selecting real Option.EMPTY_ARRAY
+initializer removes that classinitialization failure without productioncodechanges.
+
+Build/test recipe: JDK19; RUST_MIN_STACK=8388608; standalone javac/java8MB;
+offline opt0/debug0 incrementalfalse, fresh targets under .tmp/a928-checkpoint-r9.
+Maintained Python verifier14contracts alsoPASS; exactsourcecensus, realtoolchain,
+Cargo artifactroles, immutablehostcopies, cohortminimums/exactnames, lifecycle and
+finalbookends verified. Receipt is libtest/runtime roles, NOTnormalCLI/regularrlibpair.
+Nativepreservation remains separatelyattributed frozenS6 with JVM-onlyR9delta;
+see docs/commons-cli-jvm-callback-execution-checkpoint.txt for scope/evidence.
+No active R9 guard/job remains. No push/pause/goalcompletion.
+
+NEXT fullsource admissionaudit (do not drift into isolatedfeaturefixes):
+.tmp/a929-jvm-full-callback-audit-implementation/PLAN.txt.
+Reviewed scratch candidates NOTintegrated/tested:
+- .tmp/a929-selector-candidate (2sourcefiles, BASE.json, API.txt): originalparse/CST
+  cache and orderedallmanifestresults while retaining strictselect semantics.
+- .tmp/a929-lower-audit-candidate (lower.rs+lower_jvm_component.rs, BASE.json):
+  singlecommonLowerCtx per audit, emit_one withperbodyresults, typedIRfrontiers.
+Bothsyntaxonly; independentcrossreviewsfoundnoconcretedefect. CheckBASEhashes
+beforepromotion; commit currentverifiedbatch beforeintegratingnext. Stillneedroot
+publicaudit DTO/orchestrator+normalCLI, metadata/caller census reuse, mixedfailure
+regressionfixture, then freshall420audit withauthenticatednormalCLI/regularrlibpair.
+Do notclaimloweringdiagnosticsasRustcompile/parity. Functionaladapters, try/Throwable,
+constructorargumentfragments andotherfrontiers remainopen. Full26/allmembers/closure/
+fullRustcrate+behavior acceptance isunchanged. Saveandstage coherentcheckpointnow.
+
+A928 FROZEN R8 CHECKPOINT — 2026-11-24; goal ACTIVE/UNFULFILLED
+HEAD remains b8e70ba; integrated A926–A928 work is UNCOMMITTED.
+Authoritative receipt .tmp/a928-callback-integration/verification-r8/RESULT.json:
+terminal FAIL_PRESERVED, every direct child reaped, all source/producer guards equal.
+Frozen libtest SHA aeeee5db039f7a901001afc2040b76f4aa2e97860a923559776f29d3b2ba4beb.
+Root cargo check --offline --lib --tests PASS /tmp/a928-composition-preflight.stderr.
+Frozen focused contracts PASS, including 11 lower, 12 operation, 10 metadata,
+2 primitive-composition, 16 constructor-action, 19 liveness checks. Basic callback
+original-Java/generated-Rust parity PASS10 exact output rows. Runtime authenticated
+callbacks/callbacks/fields/platform hosts each PASS; runtime docs PASS7. Actual
+Rust libtests RUST_MIN_STACK=8388608, JDK19; standalone javac/java use8MB.
+Native preservation PASS on separately authenticated frozen S6 only; evidence
+.tmp/a928-native-preservation-evidence/CONSOLIDATED.json. S6->R8 production deltas
+are JVM-only operations and explicit is_jvm logical/numeric branches; Native tails
+byte-identical by independent review. Do not claim same producer or whole corpus.
+
+Real all26 original javac and selected CLI component generation/Rust compile now
+PASS. Actual45case parity still FAIL: first Option.<clinit> invokes unselected
+callback238 for static final Option[] EMPTY_ARRAY={}; real IllegalAccessError then
+poisons class with NoClassDefFoundError. Source remains untouched. Artifact:
+/tmp/jvm-real-cli-callback-1484-1795540101757032504. Thin-caller-only diagnosis
+/tmp/a928-r8-caller-diagnostic retained exact component.rs SHA and printed actual
+Throwable stack. No generated algorithm edits. Existing general ArrayInitializer
+planner/emitter/runtime already supports exact SOURCE Option component+length0;
+next test selection now includes EMPTY_ARRAY (field count6, previously5), UNVERIFIED.
+R8 real preparation350.3s, proof30.4s, planning20.7s, lowering2.4s: preparation is
+measured dominant cost. Whole420 callback audit and wholeCLI acceptance NOT done.
+
+Current repairs: owned callsite origin and genuine executable adaptation receipts;
+JVM header-world slots; actual JNI method/constructor/array/field operations;
+canonical prepared-body provenance; selected shared-lowerer callback compilation;
+compiled Code exact caller Class/method/descriptor/BCI permits. General argument
+staging now reserves names percall (mixed and same-lane varargs no shadowing).
+JVM completed primitive composition avoids Native JavaException wrappers while
+preserving lazy booleans. Unsupported forms stay explicit frontiers.
+
+Next: inspect/promote reusable verifier candidate .tmp/a928-verifier-promotion-candidate
+(Python10contracts only so far), run fresh checkpoint with actualEMPTY_ARRAY selection;
+then document and commit coherent compiling verified batch. No active R8 guard/job.
+Agents must confirm status; candidate/source writers closed unless newer task says
+otherwise. Full audit actionable plan .tmp/a929-jvm-full-callback-audit-implementation/PLAN.txt:
+one prepared context/proof, every original callback row, independent staged failures,
+typed compile_error inspection and all compiled caller tuples. No readiness claims
+from count-only/source-selected tests. Functional/try/constructorargument frontiers
+remain; preserve all26/allmembers goal. No push, no goal completion/pause.
+
+A927 LATEST CONTINUATION CHECKPOINT — 2026-11-24
+Goal remains ACTIVE/UNFULFILLED; no new commit. Last verified HEAD b8e70ba.
+Diagnostic cargo check --offline --lib /tmp/a927-main-check-r3.{stdout,stderr}
+PASS61s; NOT frozen-source, agents edited during build. Process21755 terminal0.
+Earlier diagnostic testhost run38checks PASS, process36586 terminal0; details below.
+No root build/test process remains live. Latest enhanced-for/provenance/adaptation
+changes require a fresh coordinated source-guarded build/test after writers close.
+
+Working source now includes root early JVM return (bound result shape, callback
+Result ABI even constructor bare returns) and throw (actual Java Throwable header,
+load_class false +check_receiver; null gives actual JVM NPE, then Error::Java).
+Helpful null-throw message parity NOT proved. Native handlers unchanged. Child
+JVM operations now mark completed ResultPropagated values, avoiding second ?.
+Lower agent added shared primitive-value compound computation (actual RHS once,
+no synthetic AST clones), explicit missing-plan refusal, 7 new focused lower tests,
+JVM char/reference-array enhanced-for (capture once; null-check/len before loop;
+live element reads per iteration; labels use shared loop), and explicit refusal
+of nonlocal JVM unary updates. These newest tests have NOT been run.
+
+Agents as of note (check actual status before following up):
+- date_native_review WRITING operation planner/tests provenance gate. Reuse sealed
+  prepared original TYPE replay and independently resolved baseline; exact whole
+  enclosing fragment compare catches pre-plan body mutation; raw-only strict
+  fallback if no prepared catalog. Root integration registration already done.
+- date_vertical_fixture WRITING OwnedBindingAnalysis.java plus NEW unregistered
+  executable_adaptation module/tests. Separate additive28column observation;
+  preserves existing45columnMETHOD/NEW records. Genuine publicTypes applicability
+  witness; exact fixed/expandedvarargs and staged boxing/unboxing recipes, explicit
+  unsupported. Original plan .tmp/a927-option-validator-adaptation/PLAN.txt.
+  Root registration seam pending closure; String.format still blocked today.
+- date_lower_review latest implementation writer CLOSED, now read-only review of
+  root return/throw. Owns no active edits. Use followup_task to restart if needed.
+
+Next: finish/integrate provenance and adaptation receipts, fresh guarded compile+
+focused tests (including7lowernewtests), then expose selected proved JVM callback
+body emission through common LowerCtx factory. Whole-world entry STILL explicitly
+refuses because admitted callback closure compiler/registration is not wired.
+Build actual Option initializers/constructors+Validator Rust callbacks and run
+independent Java parity before claiming execution progress. No full CLI pass yet.
+
+A927 MAIN INTEGRATION UPDATE (2026-11-24; still UNCOMMITTED / goal ACTIVE)
+Registered class metadata, definition plan and operation planner modules. Added
+LowerCtx bound-JVM-body slot and total world expression hooks before native
+paths. Added captured JVM assignment stores preserving plain/compound order;
+JVM entry still refuses whole-world emission until callback closure admission.
+Shared borrowed statement-slice liveness/lowering now preserves original node
+pointers, with native block initializer handling retained only for exact blocks.
+
+Diagnostic root cfg-test build /tmp/a927-main-tests-build-r2.{stdout,stderr}
+PASS (126s). It was NOT a frozen source build: root/agents edited during build.
+Authenticated diagnostic host c3579f332030cf29bafacfd9033536392b3dffbe6c555c2478f2544375a5eb7e
+passed 38 focused tests: origins4, executable selection2, class-literal types2,
+class metadata6, operation plan5, liveness19. RUST_MIN_STACK=8388608, local JDK19,
+all direct children reaped, host hash unchanged; see
+.tmp/a927-main-integration-diagnostic/RESULT.json. Field-context failures are
+now repaired in this host. These passes are NOT full CLI execution evidence.
+
+Subsequent working edits NOT covered by that host: total JVM assignment routing,
+completed-result operation marker, provenance-gate and compound fixes in flight.
+Independent review found pre-plan body mutation could evade current snapshot;
+date_native_review owns operation planner/tests to repair. date_lower_review owns
+compound lowering fix/regressions: synthetic cloned binary/RHS violates exact node
+proof; use actual RHS once and combine lowered primitive values. Need guarded
+fresh build + tests when writers close. Varargs/boxing String.format remains an
+explicit blocker for real OptionValidator, not conversion proof from attribution.
+
+A926/A927 EXECUTION ACTIVATION IN PROGRESS — UNCOMMITTED / NOT VERIFIED
+HEAD b8e70ba remains last verified commit; goal ACTIVE/UNFULFILLED.
+Main now contains reviewed isolatedA926 runtime8files, physicalworld15files,
+additive executableauthority (agentfixture), and root CallExprOrigin migration.
+No backend activation: JVMworld lower entry still explicit operations-unavailable
+frontier. Do not stage/commit currentbatch as completed Sourceexecution.
+
+Runtime integration .tmp/a926-jvm-platform-api/MAIN-INTEGRATED.json records exact
+14file baseline equality and8copied generalruntime sources/tests. Independent
+review passed; isolated latest verification-r3 platform1+callbacks1+fields1+docs7
+PASS8MB/-XcheckJNI/source/tool/native/hostguards and reaping. Methods use exact
+full descriptors, interfaceinstance calls explicitlyrefused (ID lookup initializes
+interface); actualarrays/staticfields/livealiases. OpaqueBirthToken AllocObject
+BEFOREargs, consumesrealctor, exposesrefonlysuccess; directnew_object alone isn't
+Javaoperandorder. NoSource/calleraccess/execution authority granted.
+
+World integrated from .tmp/a926-jvm-world-workspace/.verification/manifest+patch,
+exact15mainbaselines matched beforecopy. Native default unchanged; upfrontWorldPlan
+rawcensus suppressesnativeOptionalnormalization, allrefsprojectOptionalJavaRef,
+param/field/local/return/signature+rendering uniform, Native fallback rejected.
+Isolated22PASS; mainfresh6worldtestsPASS. Actualoperationbackend stillmissing.
+
+Root CallExprOrigin: Expr::Call neworigin; parser factory parsed(raw-restoredspan),
+authority attachesimmutableOriginalCallSiteId. Syntheticconstructors Default,
+fullpatterns rest; three genuinecallrebuilders preserveorigin.clone. AST-aware
+migrationtool/report .tmp/a926-call-origin-migration, compileridentified18macro
+constructors separately markedSynthetic. No massformatterrun. PublicJavaIRAPI
+changed; broadNativepreservation pendingaftercoherentoperationintegration.
+
+CheapMain cargo check --lib PASS; cfgtestbuild-r2 PASS. Actualtesthost
+/tmp/new-java2rust-a926-main-target/debug/deps/new_java2rust-889ccd7068b40642
+SHA89921e22c4df8d90db699397279d0036251cea0aa6e28e03eb1218154cee95cc.
+Newroot4origin tests3PASS/1FAIL; executableauthority2FAIL, SAME fieldcontext
+capture defect: named_declarations excludesvariable_declarator. Agentfixture
+FIXEDviaexactoriginalTYPErowVARIABLE:<rawname>/span/owner. Failures retained
+/tmp/a926-{call-origin,executable}-tests.*. This host is now HISTORICAL pre-fix,
+notproofcurrentauthoritypasses. No rootCargo process active at this note.
+
+Activeproductionwriters/ownership; coordinatebeforebuild:
+date_vertical_fixture authority.rs/OwnedBindingAnalysis.java +new executable_sites,
+executable_selection/tests. Extending sharedfieldcontext toactuallegalinterface
+constant bodies (Converter), plus EXECUTABLE_TYPE_V1 exactCLASS_LITERAL observation
+foractualOption.type=String.class. ExistingInitializerTYPE excludesfieldRHS;
+no sole-row/classname inference allowed. Shared45columnEXECUTABLE_EDGE_V1 METHOD/
+NEW channel isattributiononly, records declaredvsinstantiated andreceiverrole,
+ATTRIBUTED_TYPES_ONLY !=boxing/varargsconversionproof. FinalJava11rowsdiagnostic
+beforeextensions PASS .tmp/a927-executable-authority/diagnostic-r2.
+
+date_lower_review owns NEWUNREGISTERED jvm_class_metadata.rs/tests,
+jvm_operation_plan.rs andlower_jvm_world_ops.rs only. Actualfield/call/new/array/
+identity/literal ops, BodyPlan exactfragment/context+MetadataCensus, sortedrequested
+MetadataPlan, BoundBodyPlan; totalRoute Planned/DelegatePrimitive/Unsupported,
+never nativefallback. Root willwirelib/lower/LowerCtx+throw/stmt consumers. No root
+buildwhilewriteropen unlessmoduleunregisteredunchangedexistinggraph. Metadata
+reader super/interfaces/NestHost enables ordereddefinition; reviewerconstantkind/
+emptyinternalname issues beingfixed byowner. Source.format boxing/varargs genuine
+closurefrontier, needslegitconversionhandoff orverifiedthinJVMcalladapter.
+
+Root owns newUNREGISTERED jvm_definition_plan.rs: ordersactualexpectedclassbytes
+by superclass/interface/NestHost, emitsloader+assets forALLdefinitionsbeforemember
+binding, actualbinaryname check. Metadataonly; notcompiled/tested yet. Root also
+ownsMain java_ir/parser/lower/lib integration and futurebodycompletionconsumer
+wiring. Agentnative readonlyauthorityreview .tmp/a926-executable-authority-review
+records exacthashes; oldfieldbug markedhistorical/alreadyfixed, noextraadmission.
+
+Next: finishauthority/metadata/op writer scopes, compilecurrentcoherentRoot, rerun
+failed3+newtype/channel/world/Nativecontract regressions. ThenwireactualOption3
+publicctors +initializers +Validator4methods+referencegetters onSAMEJVMheaders,
+includingarrays/statics/Character/String/format/IAE/ArrayList/errors andrealbirth.
+No new foundation-only completionclaim. A925metadata32classes andcallbacks are
+not translatedOptionctor/wholeCLI acceptance. Full26/Rust/parity/finalrunner
+remain required; nativefullhistoricalA920FAIL4, A663unpromoted.
+
 LATEST A925 CONSTRUCTOR SCAFFOLD/CALLBACK CHECKPOINT — 2026-11-24
 Goal ACTIVE/UNFULFILLED. Read docs/commons-cli-jvm-constructor-scaffold-checkpoint.txt.
 Final .tmp/a925-constructor-integration-r2/CONSOLIDATED-RESULT.json PASS54 unique,

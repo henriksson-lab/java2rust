@@ -2824,6 +2824,7 @@ pub fn dispatch_coercion_policy_with_facts(
     target: &RustSlotShape,
     facts: &FactSet,
 ) -> DispatchCoercionPolicy {
+    if let Some(plan)=jvm_reference_shape_coercion_plan(actual,target,facts){return plan.dispatch().clone();}
     let effective = EffectiveFacts::new(facts);
     let actual_local_header=crate::erased_reference_storage::canonical_header_slot(actual,facts) && !actual.native_allocation.sync();
     let target_local_header=crate::erased_reference_storage::canonical_header_slot(target,facts) && !target.native_allocation.sync();
@@ -4287,11 +4288,155 @@ impl NativeAllocationCoercionPolicy {
     }
 }
 
+/// JVM slot adaptation changes no Java object or null shell. Semantic identity
+/// or an existing upward-assignability receipt is still required: a uniform
+/// physical JavaRef is not permission to reinterpret unrelated Java types.
+fn jvm_reference_assignment_is_proved(
+    actual: &JavaType,
+    target: &JavaType,
+    facts: &FactSet,
+) -> bool {
+    fn logical(ty: &JavaType) -> JavaType {
+        match ty {
+            JavaType::Nullable(inner) => logical(inner),
+            JavaType::String => JavaType::Named {
+                name: "java.lang.String".into(),
+                args: vec![],
+            },
+            JavaType::Array(element) => JavaType::Array(Box::new(logical(element))),
+            JavaType::Named { name, args } => JavaType::Named {
+                name: name.clone(),
+                args: args.iter().map(logical).collect(),
+            },
+            _ => ty.clone(),
+        }
+    }
+    let actual = logical(actual);
+    let target = logical(target);
+    if !matches!(actual, JavaType::Named { .. } | JavaType::Array(_))
+        || !matches!(target, JavaType::Named { .. } | JavaType::Array(_))
+    {
+        return false;
+    }
+    if actual == target {
+        return true;
+    }
+    if let (JavaType::Array(actual), JavaType::Array(target)) = (&actual, &target) {
+        return jvm_reference_assignment_is_proved(actual, target, facts);
+    }
+    let effective = EffectiveFacts::new(facts);
+    // Array covariance is reference-only above; primitive arrays retain exact
+    // element identity. Their Object/Cloneable/Serializable ancestry is a Java
+    // language rule, independently of any native array facade representation.
+    if matches!(actual, JavaType::Array(_))
+        && matches!(&target,JavaType::Named{name,args}if args.is_empty()&&matches!(name.as_str(),"java.lang.Object"|"java.lang.Cloneable"|"java.io.Serializable")&&effective.allows_platform_hierarchy_fallback(name))
+    {
+        return true;
+    }
+    if facts.source_interface_upcast_facts.iter().any(|receipt| {
+        logical(&receipt.source_type) == actual && logical(&receipt.target_type) == target
+    }) {
+        return true;
+    }
+    let (
+        JavaType::Named {
+            name: actual_name, ..
+        },
+        JavaType::Named {
+            name: target_name,
+            args: target_args,
+        },
+    ) = (&actual, &target)
+    else {
+        return false;
+    };
+    // Name-only hierarchy edges cannot prove invariant generic arguments.
+    // Instantiated source ancestry above owns those cases.
+    if !target_args.is_empty() || actual_name == target_name {
+        return false;
+    }
+    let exact_source = facts.type_capability_overrides.iter().any(|row| {
+        row.type_name == *actual_name
+            && row.provenance == crate::facts::FactProvenance::ParsedSource
+    });
+    if target_name == "java.lang.Object"
+        && effective.allows_platform_hierarchy_fallback(target_name)
+        && exact_source
+    {
+        return true;
+    }
+    if exact_source
+        && facts
+            .reachable_hierarchy_edges_for_type(&actual)
+            .iter()
+            .any(|edge| edge.super_name == *target_name)
+    {
+        return true;
+    }
+    // Do not reuse the broad platform leaf/suffix classifier as an original
+    // assignment proof. The genuine String symbol has finite exact parents;
+    // other platform upcasts require their owned semantic receipt upstream.
+    actual_name == "java.lang.String"
+        && matches!(
+            target_name.as_str(),
+            "java.lang.Object" | "java.lang.CharSequence" | "java.io.Serializable"
+        )
+        && effective.allows_platform_hierarchy_fallback(actual_name)
+        && effective.allows_platform_hierarchy_fallback(target_name)
+}
+fn canonical_jvm_reference_slot(shape: &RustSlotShape) -> bool {
+    shape.dispatch == DispatchShape::JvmReference
+        && crate::execution_world::is_java_reference(&shape.java_ty)
+        && crate::execution_world::is_java_reference(shape.nominal_java_type())
+        && shape.ownership == OwnershipShape::Owned
+        && shape.borrow_target == crate::slot_shape::BorrowTarget::Carrier
+        && shape.view == ViewShape::Native
+        && shape.native_allocation == Default::default()
+        && shape.nested_native_allocations.is_empty()
+        && shape.nested_collection_views.is_empty()
+        && shape.erased_reference_storage == Default::default()
+}
+fn jvm_reference_shape_coercion_plan(
+    actual: &RustSlotShape,
+    target: &RustSlotShape,
+    facts: &FactSet,
+) -> Option<ShapeCoercionPlan> {
+    if actual.dispatch != DispatchShape::JvmReference
+        && target.dispatch != DispatchShape::JvmReference
+    {
+        return None;
+    }
+    let proved = canonical_jvm_reference_slot(actual)
+        && canonical_jvm_reference_slot(target)
+        && jvm_reference_assignment_is_proved(
+            actual.nominal_java_type(),
+            target.nominal_java_type(),
+            facts,
+        );
+    let dispatch = if proved {
+        DispatchCoercionPolicy::NoDispatchChange
+    } else {
+        unsupported_dispatch_coercion_policy(actual, target)
+    };
+    let mut plan = ShapeCoercionPlan::new(
+        actual.clone(),
+        target.clone(),
+        dispatch,
+        ViewCoercionPolicy::NoViewChange,
+        OptionalShapeCoercionPolicy::NoChange,
+        OwnershipCoercionPolicy::NoOwnershipChange,
+        None,
+    );
+    // JVM arrays are objects, never native Vec/Any payload codecs.
+    plan.erased_array_adapter = ErasedArrayAdapter::IdentityOnly;
+    Some(plan)
+}
 pub fn shape_coercion_plan_with_facts(
     actual: &RustSlotShape,
     target: &RustSlotShape,
     facts: &FactSet,
 ) -> ShapeCoercionPlan {
+    if let Some(plan)=jvm_reference_shape_coercion_plan(actual,target,facts){return plan;}
     let effective = EffectiveFacts::new(facts);
     let native_string_alias = (crate::native_jdk_string::qualified_slot_type(actual)
         || crate::native_jdk_string::qualified_slot_type(target))
@@ -5064,6 +5209,7 @@ pub fn instanceof_target_policy(target: &RustSlotShape, facts: &FactSet) -> Inst
         };
     }
     match &target.dispatch {
+        DispatchShape::JvmReference => InstanceOfTargetPolicy::MissingRuntimeTarget {java_ty:target.java_ty.clone()},
         DispatchShape::SourceClassView { .. } => InstanceOfTargetPolicy::MissingRuntimeTarget { java_ty:target.java_ty.clone() },
         DispatchShape::Concrete => match runtime_type_target_policy(&target.java_ty) {
             RuntimeTypeTargetPolicy::Nominal { target_type } => {
@@ -8413,3 +8559,7 @@ mod native_numeric_erasure_coercion_contracts;
 #[cfg(test)]
 #[path = "character_instanceof_tests.rs"]
 mod character_instanceof_contracts;
+
+#[cfg(test)]
+#[path="jvm_reference_slot_conversion_tests.rs"]
+mod jvm_reference_slot_conversion_contracts;

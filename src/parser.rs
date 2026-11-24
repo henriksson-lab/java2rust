@@ -2457,6 +2457,7 @@ fn parse_expr_node(node: tree_sitter::Node, source: &str) -> Expr {
                 Box::new(receiver)
             });
             Expr::Call {
+                origin: crate::original_java_authority::CallExprOrigin::parsed(span(node)),
                 type_args: named_children(node)
                     .into_iter()
                     .find(|child| child.kind() == "type_arguments")

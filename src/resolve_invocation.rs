@@ -1699,7 +1699,7 @@ mod native_math_poly_contracts {
         assert!(native_static_poly_proof("Math", "floor", None, &[double()], &double(), "Host", &symbols, &env, &facts).unwrap().is_none());
         let incompatible = program_symbols("class Host { static class Math { static boolean floor(double x){return true;} } }");
         assert!(validate_poly(&reference("Math", "floor"), &crate::parser::parse_hierarchy_type("DoubleUnaryOperator"), "Host", &incompatible, &env, &facts).is_err());
-        let effectful = Expr::Call {type_args:vec![],receiver:None,name:"create".into(),args:vec![],resolved:None};
+        let effectful = Expr::Call { origin: Default::default(),type_args:vec![],receiver:None,name:"create".into(),args:vec![],resolved:None};
         assert!(native_static_poly_proof("java.lang.Math", "floor", Some(&effectful), &[double()], &double(), "Host", &incompatible, &env, &facts).unwrap().is_none());
     }
 }

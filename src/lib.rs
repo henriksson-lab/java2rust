@@ -1,8 +1,22 @@
+pub mod execution_world;
+mod jvm_class_metadata;
+mod jvm_definition_plan;
+mod jvm_binding_emit;
+mod jvm_callback_emit;
+mod jvm_callback_selection;
+mod jvm_assignment_boundary;
+mod jvm_operation_plan;
 mod native_url_constructor;
 mod jvm_existing_receiver;
 mod jvm_constructor_actions;
 mod jvm_source_scaffold;
+#[cfg(test)]
+mod call_origin_contract_tests;
 pub mod jvm_component;
+#[cfg(test)]
+mod jvm_component_callback_tests;
+#[cfg(test)]
+mod jvm_cli_callback_tests;
 mod native_character_original_provider;
 mod native_file_input_stream_original_provider;
 mod native_print_writer_original_provider;

@@ -18,7 +18,7 @@ fn selected(owner: &str, symbols: &SourceSymbols, facts: &FactSet) -> Option<Res
     )
 }
 fn call_expr(call: ResolvedCall) -> Expr {
-    Expr::Call {
+    Expr::Call { origin: Default::default(),
         receiver: Some(Box::new(Expr::Super)),
         name: "clone".into(),
         args: vec![],

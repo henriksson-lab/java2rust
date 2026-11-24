@@ -60,6 +60,7 @@ pub type SolvedSlotShape = RustSlotShape;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SignaturePlan {
+    execution_world: crate::execution_world::ExecutionWorld,
     array_root_queries: Arc<crate::source_array_query::Catalog>,
     method_generic_bounds: HashMap<(MethodKey, usize), RustSlotShape>,
     method_generic_projections: Vec<method_generic_projection::MethodGenericProjection>,
@@ -875,6 +876,7 @@ impl SignatureConstraintConflict {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignatureConstraintProvenance {
+    JvmReferenceRequirement,
     VerifiedRawCollectionSchema,
     CanonicalErasedHeaderRequirement,
     ApiOwnershipFallback,
@@ -14149,6 +14151,11 @@ fn build_signature_plan_from_constraints(
                     .collect()
             },
         );
+
+    if representations.world_plan().is_jvm() {
+        plan.project_world_slots(representations);
+        return plan;
+    }
     project_source_interface_references_into_signatures(&mut plan, representations);
     finalize_source_method_parameter_abis(program, support_program, representations, &mut plan);
     verify_source_generic_allocations_finalized(&mut plan);
@@ -15006,6 +15013,35 @@ fn native_contract_inventory(
 }
 
 impl SignaturePlan {
+    /// Physical ABI finalization only; no JVM operation/member authority.
+    pub(crate) fn project_world_slots(&mut self, representations:&RepresentationPlan) {
+        if !representations.world_plan().is_jvm() { return; }
+        self.execution_world=representations.world_plan().world();
+        let project=|shape:&mut RustSlotShape| { *shape=representations.project_world_slot(shape); };
+        let method=|method:&mut MethodSignaturePlan| {
+            for param in &mut method.params { project(&mut param.shape); }
+            for local in &mut method.locals { project(&mut local.shape); }
+            if let Some(result)=&mut method.return_shape { project(result); }
+        };
+        for value in self.methods.values_mut() { method(value); }
+        for methods in self.methods_by_java_key.by_owner.values_mut() { for value in methods.values_mut(){ method(value); } }
+        for ctor in self.constructors.values_mut() {
+            for param in &mut ctor.params { project(&mut param.shape); }
+            for local in &mut ctor.locals { project(&mut local.shape); }
+        }
+        for field in self.fields.values_mut() { project(field); }
+        for locals in self.field_initializer_locals.values_mut() { for local in locals { project(&mut local.shape); } }
+        for result in self.interface_return_shapes.values_mut().flatten(){ project(result); }
+        for bound in self.method_generic_bounds.values_mut(){ project(bound); }
+        for finalization in &mut self.source_param_abi_finalizations { project(&mut finalization.physical_shape); }
+        // Native storage/cost contracts cannot prove JVM operation readiness.
+        self.native_contracts=Default::default();
+        self.native_contract_report=None;
+        self.transport_optimization=Default::default();
+        self.source_generic_allocations=Default::default();
+    }
+    pub fn execution_world(&self)->crate::execution_world::ExecutionWorld { self.execution_world }
+
     pub(crate) fn source_param_abi_finalizations(&self) -> &[SourceParamAbiFinalization] {
         &self.source_param_abi_finalizations
     }
@@ -19923,6 +19959,7 @@ pub fn signature_constraint_provenance(
     constraint: &SignatureConstraint,
 ) -> SignatureConstraintProvenance {
     match constraint {
+        SignatureConstraint::RequiredDispatch(DispatchShape::JvmReference)=>SignatureConstraintProvenance::JvmReferenceRequirement,
         SignatureConstraint::RequiredRawCollectionSchema{..}=>SignatureConstraintProvenance::VerifiedRawCollectionSchema,
         SignatureConstraint::RequiredCanonicalErasedHeaderAt(_)=>SignatureConstraintProvenance::CanonicalErasedHeaderRequirement,
         SignatureConstraint::ApiOwnedFallback => {
@@ -20009,6 +20046,7 @@ pub fn signature_constraint_provenance_label(
     provenance: SignatureConstraintProvenance,
 ) -> &'static str {
     match provenance {
+        SignatureConstraintProvenance::JvmReferenceRequirement=>"JVM physical reference family (not execution)",
         SignatureConstraintProvenance::VerifiedRawCollectionSchema=>"verified native raw collection schema",
         SignatureConstraintProvenance::CanonicalErasedHeaderRequirement=>"canonical erased-reference header ABI",
         SignatureConstraintProvenance::ApiOwnershipFallback => {
@@ -30487,7 +30525,7 @@ class TrackingStream extends InputStream {
     }
 
     fn helper_call_expr() -> Expr {
-        Expr::Call {
+        Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: None,
             name: "helper".to_string(),
@@ -33290,7 +33328,7 @@ class GuardFlow {
             ],
             modifiers: Vec::new(),
             body: Some(Block {
-                statements: vec![Stmt::Return(Some(Expr::Call {
+                statements: vec![Stmt::Return(Some(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: Some(Box::new(Expr::Var("type".to_string()))),
                     name: "get".to_string(),
@@ -33603,7 +33641,7 @@ class GuardFlow {
             params: vec![param.clone()],
             modifiers: Vec::new(),
             body: Some(Block {
-                statements: vec![Stmt::Expr(Expr::Call {
+                statements: vec![Stmt::Expr(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: Some(Box::new(Expr::Var("BufferFacade".to_string()))),
                     name: "fill".to_string(),
@@ -33661,7 +33699,7 @@ class GuardFlow {
                     initializer: None,
                     binding: Some(BindingId::new(BindingKind::Local, "self", 0)),
                 },
-                Stmt::Expr(Expr::Call {
+                Stmt::Expr(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: Some(Box::new(Expr::Var("self".to_string()))),
                     name: "touch".to_string(),
@@ -33693,7 +33731,7 @@ class GuardFlow {
                 source_var_name: "self".to_string(),
                 iterable: Expr::Var("buffers".to_string()),
                 body: Block {
-                    statements: vec![Stmt::Expr(Expr::Call {
+                    statements: vec![Stmt::Expr(Expr::Call { origin: Default::default(),
                         type_args: Vec::new(),
                         receiver: Some(Box::new(Expr::Var("self".to_string()))),
                         name: "touch".to_string(),
@@ -33730,7 +33768,7 @@ class GuardFlow {
                     name: "Inner".to_string(),
                     args: Vec::new(),
                 },
-                qualifier: Some(Box::new(Expr::Call {
+                qualifier: Some(Box::new(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: Some(Box::new(Expr::Var("self".to_string()))),
                     name: "touch".to_string(),
@@ -33766,7 +33804,7 @@ class GuardFlow {
                         PrimitiveType::Byte,
                     )))),
                 }],
-                body: LambdaBody::Expr(Box::new(Expr::Call {
+                body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: Some(Box::new(Expr::Var("input".to_string()))),
                     name: "read".to_string(),
@@ -33797,7 +33835,7 @@ class GuardFlow {
                     name: "Inner".to_string(),
                     args: Vec::new(),
                 },
-                qualifier: Some(Box::new(Expr::Call {
+                qualifier: Some(Box::new(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: Some(Box::new(Expr::Var("input".to_string()))),
                     name: "read".to_string(),
@@ -33828,7 +33866,7 @@ class GuardFlow {
         collect_input_stream_read_buffer_argument_names_from_expr(
             &Expr::ArrayAccess(
                 Box::new(Expr::Var("items".to_string())),
-                Box::new(Expr::Call {
+                Box::new(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: Some(Box::new(Expr::Var("input".to_string()))),
                     name: "read".to_string(),
@@ -33861,7 +33899,7 @@ class GuardFlow {
                     source_name: "type".to_string(),
                     ty: Some(JavaType::String),
                 }],
-                body: LambdaBody::Expr(Box::new(Expr::Call {
+                body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: Some(Box::new(Expr::Var("type".to_string()))),
                     name: "clear".to_string(),
@@ -34294,7 +34332,7 @@ class GuardFlow {
                     source_name: "view".to_string(),
                     ty: Some(JavaType::Unknown("Set".to_string())),
                 }],
-                body: LambdaBody::Expr(Box::new(Expr::Call {
+                body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: Some(Box::new(Expr::Var("view".to_string()))),
                     name: "clear".to_string(),
@@ -34335,7 +34373,7 @@ class GuardFlow {
                         throws: Vec::new(),
                         modifiers: Vec::new(),
                         body: Some(Block {
-                            statements: vec![Stmt::Expr(Expr::Call {
+                            statements: vec![Stmt::Expr(Expr::Call { origin: Default::default(),
                                 type_args: Vec::new(),
                                 receiver: Some(Box::new(Expr::Var("view".to_string()))),
                                 name: "clear".to_string(),
@@ -34384,7 +34422,7 @@ class GuardFlow {
                     )),
                     right: Box::new(Expr::Literal(Literal::Int(1))),
                 },
-                Expr::Call {
+                Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: Some(Box::new(Expr::Var("input".to_string()))),
                     name: "read".to_string(),
@@ -34395,7 +34433,7 @@ class GuardFlow {
                     ],
                     resolved: None,
                 },
-                Expr::Call {
+                Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: Some(Box::new(Expr::Var("view".to_string()))),
                     name: "clear".to_string(),
@@ -34534,7 +34572,7 @@ class GuardFlow {
             params: Vec::new(),
             modifiers: Vec::new(),
             body: Some(Block {
-                statements: vec![Stmt::Return(Some(Expr::Call {
+                statements: vec![Stmt::Return(Some(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: None,
                     name: "consume".to_string(),

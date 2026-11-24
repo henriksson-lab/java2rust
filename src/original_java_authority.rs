@@ -4,6 +4,14 @@
 mod callable_types;
 mod functional_sites;
 mod constructor_selection;
+mod executable_sites;
+mod executable_selection;
+mod executable_types;
+mod executable_adaptation;
+pub(crate) use executable_adaptation::{VerifiedInvocationAdaptation,InvocationArity,ArgumentConversionKind,ArgumentConversion,ConversionBridge};
+pub(crate) use executable_types::VerifiedExecutableTypeSelection;
+pub use executable_sites::{CallExprOrigin,OriginalCallSiteId,OriginalExecutableContext,OriginalExecutableTypeSiteId};
+pub(crate) use executable_selection::{VerifiedExecutableSelection,InvocationMode,ReceiverRole};
 pub(crate) use constructor_selection::{ConstructorEdgeKind, ConstructorTargetOrigin, VerifiedConstructorSelection};
 pub use functional_sites::{FunctionalExprOrigin,FunctionalSiteKind,OriginalFunctionalSiteId};
 use std::collections::BTreeMap;
@@ -202,6 +210,10 @@ pub struct OriginalSyntaxIndex {
     named_declarations: Vec<OriginalDeclarationId>,
     anonymous_classes: Vec<OriginalAnonymousClassId>,
     functional_sites: Vec<OriginalFunctionalSiteId>,
+    call_sites: Vec<OriginalCallSiteId>,
+    executable_new_sites:Vec<(OriginalExecutableContext,crate::diagnostics::Span)>,
+    executable_type_sites:Vec<OriginalExecutableTypeSiteId>,
+    executable_contexts: Vec<OriginalExecutableContext>,
     initializers: Vec<OriginalInitializerId>,
     formals: Vec<OriginalFormalTypeUse>,
     hierarchy_uses: Vec<OriginalHierarchyTypeUse>,
@@ -434,6 +446,7 @@ impl OriginalSyntaxIndex {
             named_declarations: Vec::new(),
             anonymous_classes: Vec::new(),
             functional_sites: Vec::new(),
+            call_sites:Vec::new(),executable_contexts:Vec::new(),executable_new_sites:Vec::new(),executable_type_sites:Vec::new(),
             initializers: Vec::new(),
             formals: Vec::new(),
             hierarchy_uses: Vec::new(),
@@ -441,6 +454,7 @@ impl OriginalSyntaxIndex {
         walk(root, &result.unit, &mut Vec::new(), &mut result.uses, &mut result.named_declarations, &mut result.anonymous_classes, &mut result.formals, &mut result.hierarchy_uses);
         result.functional_sites = functional_sites::capture(root, &result.unit);
         result.initializers = initializer_types::capture_initializers(root, &result);
+        (result.executable_contexts,result.call_sites,result.executable_new_sites,result.executable_type_sites)=executable_sites::capture(root,&result);
         result
     }
 }
@@ -455,7 +469,7 @@ mod attach_syntax {
                 Expr::ArrayInitializer(values)=>for v in values{expr(v,index);},
                 Expr::Ternary{condition,then_expr,else_expr}=>{expr(condition,index);expr(then_expr,index);expr(else_expr,index);},
                 Expr::Switch{selector,cases}=>{expr(selector,index);for case in cases{for label in &mut case.labels{if let SwitchLabel::Expr(v)=label{expr(v,index);}}expr(&mut case.value,index);}},
-                Expr::Call{receiver,args,..}=>{if let Some(v)=receiver{expr(v,index);}for v in args{expr(v,index);}},
+                Expr::Call{origin,receiver,args,..}=>{origin.attach(index);if let Some(v)=receiver{expr(v,index);}for v in args{expr(v,index);}},
                 Expr::New{origin,ty,qualifier,args,body,..}=>{
                     origin.anonymous=if body.is_some(){origin.source_span.and_then(|span|index.anonymous_classes.iter().find(|id|id.construction_start==span.start()&&id.construction_end==span.end()).cloned())}else{None};
                     if let Some(v)=qualifier.as_mut(){expr(v,index);}for v in args.iter_mut(){expr(v,index);}
@@ -562,6 +576,9 @@ enum OwnedEncodingPolicy {
 #[derive(Clone, PartialEq, Eq)]
 pub struct VerifiedOriginalEnvironment {
     constructor_edges: Vec<constructor_selection::OwnedConstructorEdge>,
+    executable_edges: Vec<executable_selection::OwnedExecutableEdge>,
+    executable_type_rows:Vec<executable_types::OwnedExecutableType>,
+    invocation_adaptations:Vec<executable_adaptation::OwnedInvocationAdaptation>,
     execution: OwnedAnalysisExecution,
     encoding: OwnedEncodingPolicy,
     source_plan: Option<LoadedSourcePlan>,
@@ -1159,11 +1176,23 @@ impl VerifiedOriginalEnvironment {
         let mut initializer_binders = Vec::new();
         let mut callable_scopes = Vec::new();let mut callable_types = Vec::new();let mut callable_binders = Vec::new();
         let mut constructor_edges = Vec::new();
+        let mut executable_edges = Vec::new();
+        let mut executable_type_rows=Vec::new();
+        let mut invocation_adaptations=Vec::new();
         let mut constructor_units = BTreeMap::new();
         for line in observations.lines() {
             let mut columns = line.split('\t');
             let kind = columns.next().unwrap_or("");
             let fields = columns.map(decode64).collect::<Result<Vec<_>, _>>()?;
+            if kind == "EXECUTABLE_ADAPTATION_V1" {
+                invocation_adaptations.push(executable_adaptation::parse_observation(&fields,&sources,&mut constructor_units)?);
+            }
+            if kind == "EXECUTABLE_TYPE_V1" {
+                executable_type_rows.push(executable_types::parse_observation(&fields,&sources,&mut constructor_units)?);
+            }
+            if kind == "EXECUTABLE_EDGE_V1" {
+                executable_edges.push(executable_selection::parse_observation(&fields,&sources,&mut constructor_units)?);
+            }
             if kind == "CONSTRUCTOR_EDGE_V1" {
                 constructor_edges.push(constructor_selection::parse_observation(&fields, &sources, &mut constructor_units)?);
             }
@@ -1283,7 +1312,7 @@ impl VerifiedOriginalEnvironment {
             }
         }
         Ok(Self {
-            constructor_edges,
+            constructor_edges,executable_edges,executable_type_rows,invocation_adaptations,
             // Only completed, validated actual execution mints this witness.
             execution: OwnedAnalysisExecution(Arc::new(())),
             encoding: if plan.is_some() { OwnedEncodingPolicy::PerSourceV2 } else { OwnedEncodingPolicy::UniformV1(request.encoding) },
@@ -3946,7 +3975,7 @@ mod source_type_observation_index_contracts {
     fn environment(path: &Path, types: Vec<OwnedBinding>, formals: Vec<OwnedFormalBinding>) -> VerifiedOriginalEnvironment {
         // Query-only test data. No owned execution/context is minted or used.
         VerifiedOriginalEnvironment {
-            constructor_edges: Vec::new(),
+            constructor_edges: Vec::new(),executable_edges:Vec::new(),executable_type_rows:Vec::new(),invocation_adaptations:Vec::new(),
             execution: OwnedAnalysisExecution(Arc::new(())), encoding: OwnedEncodingPolicy::UniformV1(OriginalEncoding::Utf8),
             source_plan: None, observations: String::new(), input_bytes: BTreeMap::new(),
             sources: BTreeMap::from([(path.to_path_buf(), SOURCE.into())]), source_request_count: 1,

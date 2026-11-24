@@ -1,0 +1,720 @@
+//! Opt-in real Commons CLI milestone: selected production callback bodies only.
+//! Recipe: JAVA2RUST_COMMONS_CLI_SOURCE=<untouched 1.9.0 checkout> JAVA_HOME=<JDK19>
+//! RUST_MIN_STACK=8388608 cargo test --lib actual_commons_cli_public_option_constructors_and_validator_callbacks_match_original_jdk -- --ignored --exact
+//! Add the module-qualified test name when invoking a standalone libtest host.
+use crate::{
+    java_ir::{Member, Modifier},
+    jvm_component,
+    jvm_source_scaffold::{self as scaffold, CallbackKind, JavacRequest, SourceUnit},
+    original_java_authority::{
+        OriginalDeclarationId, OriginalEncoding, OriginalJavaTypeSelection as TypeGraph,
+        OriginalTypeSelectionInput, OriginalTypeUnitRole, OwnedOriginalAnalysisRequest,
+        VerifiedOriginalEnvironment,
+    },
+    source_input::SourceEncoding,
+};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+const COMMIT: &str = "698b238276c0e22e97e4aec703a0b00201d29666";
+const PIN_ROWS_SHA: &str = "9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1";
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+fn hash(path: &Path) -> String {
+    digest(&std::fs::read(path).unwrap())
+}
+fn run(work: &Path, label: &str, command: &mut Command) -> Output {
+    let output = command.output().unwrap();
+    std::fs::write(work.join(format!("{label}.stdout")), &output.stdout).unwrap();
+    std::fs::write(work.join(format!("{label}.stderr")), &output.stderr).unwrap();
+    std::fs::write(
+        work.join(format!("{label}.command")),
+        format!("{command:?}\n"),
+    )
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{label}: {command:?}\n{}\n{}\nartifacts: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+        work.display()
+    );
+    output
+}
+fn clean_java(command: &mut Command) -> &mut Command {
+    for name in [
+        "JAVA_TOOL_OPTIONS",
+        "_JAVA_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "JDK_JAVAC_OPTIONS",
+        "CLASSPATH",
+    ] {
+        command.env_remove(name);
+    }
+    command
+}
+fn pin_rows(pin: &Path, work: &Path, epoch: &str) -> BTreeMap<String, String> {
+    let head = run(
+        work,
+        &format!("{epoch}-git-head"),
+        Command::new("git")
+            .arg("-C")
+            .arg(pin)
+            .args(["rev-parse", "HEAD"]),
+    );
+    assert_eq!(String::from_utf8(head.stdout).unwrap().trim(), COMMIT);
+    let status = run(
+        work,
+        &format!("{epoch}-git-status"),
+        Command::new("git")
+            .arg("-C")
+            .arg(pin)
+            .args(["status", "--porcelain"]),
+    );
+    assert!(
+        status.stdout.is_empty(),
+        "corpus checkout must remain untouched"
+    );
+    let files = run(
+        work,
+        &format!("{epoch}-git-files"),
+        Command::new("git")
+            .arg("-C")
+            .arg(pin)
+            .args(["ls-files", "-z"]),
+    );
+    let rows = files
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|name| {
+            let name = std::str::from_utf8(name).unwrap().to_string();
+            let value = hash(&pin.join(&name));
+            (name, value)
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(rows.len(), 116);
+    assert_eq!(digest(&serde_json::to_vec(&rows).unwrap()), PIN_ROWS_SHA);
+    rows
+}
+fn descriptor(graph: &TypeGraph) -> String {
+    match graph {
+        TypeGraph::Declared { binary_name, .. } => format!("L{};", binary_name.replace('.', "/")),
+        TypeGraph::Array(element) => format!("[{}", descriptor(element)),
+        TypeGraph::Primitive(name) => match name.as_str() {
+            "boolean" => "Z",
+            "byte" => "B",
+            "short" => "S",
+            "char" => "C",
+            "int" => "I",
+            "long" => "J",
+            "float" => "F",
+            "double" => "D",
+            _ => panic!("unproved primitive"),
+        }
+        .into(),
+        TypeGraph::Void => "V".into(),
+        _ => panic!("selected CLI declaration requires missing exact erasure receipt"),
+    }
+}
+fn flags(modifiers: &[Modifier]) -> u16 {
+    let mut result = 0;
+    for (modifier, bit) in [
+        (Modifier::Public, 1),
+        (Modifier::Private, 2),
+        (Modifier::Protected, 4),
+        (Modifier::Static, 8),
+        (Modifier::Final, 16),
+        (Modifier::Native, 256),
+        (Modifier::Abstract, 1024),
+    ] {
+        if modifiers.contains(&modifier) {
+            result |= bit;
+        }
+    }
+    result
+}
+fn compilation_error(work: &Path, stage: &str, error: String) -> ! {
+    std::fs::write(work.join(format!("{stage}-ERROR.txt")), &error).unwrap();
+    panic!("{stage}: {error}\nartifacts: {}", work.display())
+}
+const ORACLE: &str = r#"package org.apache.commons.cli;
+public class CallbackOracle {
+ static String hex(String s){if(s==null)return "-";String digits="0123456789abcdef";StringBuilder b=new StringBuilder();for(int i=0;i<s.length();i++){int c=s.charAt(i);for(int shift=12;shift>=0;shift-=4)b.append(digits.charAt((c>>shift)&15));}return b.toString();}
+ static String ch(char c){return hex(String.valueOf(c));}
+ static final String DESC="desc\ud800",LONG="long\udfff";
+ static void emit(String tag,int mode,String input,boolean arg){
+  String prefix="case|"+tag+"|"+mode+"|"+hex(input)+"|";
+  try{
+   Option o=mode==0?new Option(input,arg,DESC):mode==1?new Option(input,DESC):new Option(input,LONG,arg,DESC);
+   Class<?> type=(Class<?>)o.getType();
+   System.out.println(prefix+"ok|"+hex(o.getOpt())+"|"+hex(o.getLongOpt())+"|"+hex(o.getDescription())+"|"+o.getArgs()+"|"+hex(o.getArgName())+"|"+hex(type.getName())+"|"+ch(o.getValueSeparator())+"|"+o.hasArg()+":"+o.hasArgs()+":"+o.hasLongOpt()+":"+o.hasOptionalArg()+":"+o.isRequired()+"|"+(o.getOpt()==input)+":"+(o.getLongOpt()==(mode==2?LONG:null))+":"+(o.getDescription()==DESC)+":"+(type==String.class));
+  }catch(Throwable e){System.out.println(prefix+"err|"+hex(e.getClass().getName())+"|"+hex(e.getMessage()));}
+ }
+ public static void main(String[] args)throws Exception{
+  String[] inputs={null,"","?","@","-","a","7","a-b","a.b","\ud800","a\u0301","\u0301"};
+  for(int i=0;i<inputs.length;i++)for(int mode=0;mode<3;mode++)emit("base"+i,mode,inputs[i],i%2==0);
+  char[] opts=OptionValidator.ADDITIONAL_OPTION_CHARS,longs=OptionValidator.ADDITIONAL_LONG_CHARS;
+  System.out.println("arrays|"+(opts==OptionValidator.ADDITIONAL_OPTION_CHARS)+":"+(longs==OptionValidator.ADDITIONAL_LONG_CHARS));
+  opts[0]='!';longs[0]='.';
+  emit("mutated0",0,"!",false);emit("mutated1",1,"?",false);emit("mutated2",2,"a.",true);emit("mutated3",0,"a-",false);
+  opts[0]='?';longs[0]='-';emit("restored0",0,"!",false);emit("restored1",2,"a-",true);
+  Option separator=new Option("sep",DESC);separator.setValueSeparator('=');System.out.println("separator|"+ch(separator.getValueSeparator()));separator.setValueSeparator('\udfff');System.out.println("separator|"+ch(separator.getValueSeparator()));
+ }
+}
+"#;
+const CALLER: &str = r#"
+include!("component.rs");
+mod probe_local {
+use super::with_selected_jvm_callbacks;
+use java2rust_jvm::{JavaArgument as A,JavaRef,JavaClass,Method,Constructor,Jvm,Error};
+fn u(s:&str)->Vec<u16>{s.encode_utf16().collect()}
+fn hex(units:&[u16])->String{use std::fmt::Write;let mut out=String::new();for unit in units{write!(out,"{unit:04x}").unwrap();}out}
+fn encoded<'a>(vm:&'a Jvm,value:Option<&JavaRef<'a>>)->java2rust_jvm::Result<'a,String>{match value{Some(value)=>Ok(hex(&vm.string_units(value)?)),None=>Ok("-".into())}}
+struct Methods<'a>{strings:Vec<Method<'a>>,args:Method<'a>,sep:Method<'a>,bools:Vec<Method<'a>>,type_:Method<'a>,class_name:Method<'a>,string_class:JavaClass<'a>}
+fn method<'a>(vm:&'a Jvm,class:&JavaClass<'a>,name:&str,desc:&str)->java2rust_jvm::Result<'a,Method<'a>>{vm.declared_method(class,&u(name),&u(desc))}
+fn emit<'a>(vm:&'a Jvm,ctors:&[Constructor<'a>],m:&Methods<'a>,desc:&JavaRef<'a>,long:&JavaRef<'a>,tag:&str,mode:usize,input:Option<Vec<u16>>,arg:bool)->java2rust_jvm::Result<'a,()>{
+ let prefix=format!("case|{tag}|{mode}|{}|",input.as_ref().map_or_else(||"-".into(),|v|hex(v)));
+ let input=input.as_ref().map(|units|vm.new_string(units)).transpose()?;
+ let arguments=match mode{0=>vec![A::Reference(input.as_ref()),A::Boolean(arg),A::Reference(Some(desc))],1=>vec![A::Reference(input.as_ref()),A::Reference(Some(desc))],2=>vec![A::Reference(input.as_ref()),A::Reference(Some(long)),A::Boolean(arg),A::Reference(Some(desc))],_=>panic!("mode")};
+ let result=ctors[mode].begin_birth().and_then(|birth|birth.finish(&arguments));
+ match result{
+  Ok(object)=>{
+   let mut refs=Vec::new();for getter in &m.strings{refs.push(getter.invoke_virtual(Some(&object),&[])?.into_reference()?);}
+   let type_=m.type_.invoke_virtual(Some(&object),&[])?.into_reference()?.expect("actual Class field");
+   let type_name=m.class_name.invoke_virtual(Some(&type_),&[])?.into_reference()?.expect("Class name");
+   let count=m.args.invoke_virtual(Some(&object),&[])?.into_int()?;let separator=m.sep.invoke_virtual(Some(&object),&[])?.into_char()?;
+   let mut bools=Vec::new();for getter in &m.bools{bools.push(getter.invoke_virtual(Some(&object),&[])?.into_boolean()?);}
+   println!("{}ok|{}|{}|{}|{}|{}|{}|{:04x}|{}:{}:{}:{}:{}|{}:{}:{}:{}",prefix,encoded(vm,refs[0].as_ref())?,encoded(vm,refs[1].as_ref())?,encoded(vm,refs[2].as_ref())?,count,encoded(vm,refs[3].as_ref())?,encoded(vm,Some(&type_name))?,separator,bools[0],bools[1],bools[2],bools[3],bools[4],vm.same(refs[0].as_ref(),input.as_ref())?,vm.same(refs[1].as_ref(),if mode==2{Some(long)}else{None})?,vm.same(refs[2].as_ref(),Some(desc))?,vm.same(Some(&type_),Some(m.string_class.as_reference()))?);
+  },
+  Err(Error::Java(error))=>{let class=vm.class_name(&vm.class_of(&error)?)?;let message=vm.throwable_message(&error)?;println!("{}err|{}|{}",prefix,hex(&class),encoded(vm,message.as_ref())?);},
+  Err(host)=>return Err(host),
+ }Ok(())
+}
+pub fn run(){let mut vm=Jvm::start("",true).unwrap();{let absent=vm.load_class(&u("org.apache.commons.cli.Option"),false);assert!(matches!(absent,Err(Error::Java(_))));}
+ with_selected_jvm_callbacks(&vm,|context|{
+  let option=context._definitions.classes.get("org.apache.commons.cli.Option").expect("exact SOURCE definition");let class=option.class();
+  let mut ctors=Vec::new();for d in ["(Ljava/lang/String;ZLjava/lang/String;)V","(Ljava/lang/String;Ljava/lang/String;)V","(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V"]{ctors.push(vm.declared_constructor(class,&u(d))?);}
+  let mut strings=Vec::new();for name in ["getOpt","getLongOpt","getDescription","getArgName"]{strings.push(method(&vm,class,name,"()Ljava/lang/String;")?);}
+  let mut bools=Vec::new();for name in ["hasArg","hasArgs","hasLongOpt","hasOptionalArg","isRequired"]{bools.push(method(&vm,class,name,"()Z")?);}
+  let class_class=vm.load_class(&u("java.lang.Class"),false)?;
+  let m=Methods{strings,args:method(&vm,class,"getArgs","()I")?,sep:method(&vm,class,"getValueSeparator","()C")?,bools,type_:method(&vm,class,"getType","()Ljava/lang/Object;")?,class_name:method(&vm,&class_class,"getName","()Ljava/lang/String;")?,string_class:vm.load_class(&u("java.lang.String"),false)?};
+  let desc=vm.new_string(&[100,101,115,99,0xd800])?;let long=vm.new_string(&[108,111,110,103,0xdfff])?;
+  let inputs=vec![None,Some(vec![]),Some(vec![63]),Some(vec![64]),Some(vec![45]),Some(vec![97]),Some(vec![55]),Some(vec![97,45,98]),Some(vec![97,46,98]),Some(vec![0xd800]),Some(vec![97,0x0301]),Some(vec![0x0301])];
+  for (i,input) in inputs.iter().enumerate(){for mode in 0..3{emit(&vm,&ctors,&m,&desc,&long,&format!("base{i}"),mode,input.clone(),i%2==0)?;}}
+  let validator=context._definitions.classes.get("org.apache.commons.cli.OptionValidator").expect("exact validator");let options=vm.declared_field(validator.class(),&u("ADDITIONAL_OPTION_CHARS"),&u("[C"))?;let longs=vm.declared_field(validator.class(),&u("ADDITIONAL_LONG_CHARS"),&u("[C"))?;assert!(options.is_static()&&options.is_final()&&longs.is_static()&&longs.is_final());
+  let a=options.get_static()?.into_reference()?.expect("array");let b=longs.get_static()?.into_reference()?.expect("array");let a2=options.get_static()?.into_reference()?.unwrap();let b2=longs.get_static()?.into_reference()?.unwrap();println!("arrays|{}:{}",vm.same(Some(&a),Some(&a2))?,vm.same(Some(&b),Some(&b2))?);
+  vm.char_array_set(Some(&a),0,33)?;vm.char_array_set(Some(&b),0,46)?;
+  for (tag,mode,input,arg) in [("mutated0",0,vec![33],false),("mutated1",1,vec![63],false),("mutated2",2,vec![97,46],true),("mutated3",0,vec![97,45],false)]{emit(&vm,&ctors,&m,&desc,&long,tag,mode,Some(input),arg)?;}
+  vm.char_array_set(Some(&a),0,63)?;vm.char_array_set(Some(&b),0,45)?;emit(&vm,&ctors,&m,&desc,&long,"restored0",0,Some(vec![33]),false)?;emit(&vm,&ctors,&m,&desc,&long,"restored1",2,Some(vec![97,45]),true)?;
+  let sep=ctors[1].begin_birth()?.finish(&[A::Reference(Some(&vm.new_string(&u("sep"))?)),A::Reference(Some(&desc))])?;let setter=method(&vm,class,"setValueSeparator","(C)V")?;for value in [61u16,0xdfff]{setter.invoke_virtual(Some(&sep),&[A::Char(value)])?.into_void()?;println!("separator|{:04x}",m.sep.invoke_virtual(Some(&sep),&[])?.into_char()?);}
+  Ok(())
+ }).unwrap();vm.close().unwrap();}
+}
+fn main(){probe_local::run()}
+"#;
+#[test]
+#[ignore = "explicit untouched Commons CLI1.9.0 checkout +JDK19; real production selected-callback parity"]
+fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_original_jdk() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let pin = PathBuf::from(
+        std::env::var_os("JAVA2RUST_COMMONS_CLI_SOURCE")
+            .expect("set explicit untouched Commons CLI1.9.0 checkout"),
+    )
+    .canonicalize()
+    .unwrap();
+    let jdk = std::env::var_os("JAVA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"))
+        .canonicalize()
+        .unwrap();
+    assert!(
+        std::fs::read_to_string(jdk.join("release"))
+            .unwrap()
+            .contains("JAVA_VERSION=\"19"),
+        "pinned JDK19 required"
+    );
+    let work = std::env::temp_dir().join(format!(
+        "jvm-real-cli-callback-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&work).unwrap();
+    eprintln!("actual CLI selected callback artifacts: {}", work.display());
+    let before = pin_rows(&pin, &work, "before");
+    std::fs::write(
+        work.join("PIN-BEFORE.json"),
+        serde_json::to_vec_pretty(&before).unwrap(),
+    )
+    .unwrap();
+    let sources = before
+        .keys()
+        .filter(|p| p.starts_with("src/main/java/") && p.ends_with(".java"))
+        .map(|p| pin.join(p))
+        .collect::<Vec<_>>();
+    assert_eq!(sources.len(), 26);
+    let runtime = root.join("runtime/java-jvm");
+    let mut protected = vec![
+        jdk.join("bin/java"),
+        jdk.join("bin/javac"),
+        jdk.join("lib/modules"),
+        jdk.join("release"),
+        jdk.join("lib/server/libjvm.so"),
+    ];
+    for p in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "build.rs",
+        "native/bridge.c",
+        "native/bridge.h",
+        "src/lib.rs",
+        "src/platform.rs",
+        "src/platform_ffi.rs",
+    ] {
+        protected.push(runtime.join(p));
+    }
+    let tools_before = protected
+        .iter()
+        .map(|p| (p.clone(), hash(p)))
+        .collect::<BTreeMap<_, _>>();
+    std::fs::write(
+        work.join("TOOLS-BEFORE.json"),
+        serde_json::to_vec_pretty(&tools_before).unwrap(),
+    )
+    .unwrap();
+    let oracle = work.join("oracle-source/org/apache/commons/cli/CallbackOracle.java");
+    std::fs::create_dir_all(oracle.parent().unwrap()).unwrap();
+    std::fs::write(&oracle, ORACLE).unwrap();
+    let original_classes = work.join("original-classes");
+    std::fs::create_dir(&original_classes).unwrap();
+    run(
+        &work,
+        "original-javac",
+        clean_java(&mut Command::new(jdk.join("bin/javac")))
+            .args([
+                "-J-Xss8m",
+                "-proc:none",
+                "-encoding",
+                "UTF-8",
+                "-classpath",
+                "",
+                "-sourcepath",
+                "",
+                "-d",
+            ])
+            .arg(&original_classes)
+            .args(&sources)
+            .arg(&oracle),
+    );
+    let baseline = run(
+        &work,
+        "original-java",
+        clean_java(&mut Command::new(jdk.join("bin/java")))
+            .arg("-Xss8m")
+            .arg("-cp")
+            .arg(&original_classes)
+            .arg("org.apache.commons.cli.CallbackOracle"),
+    );
+    assert_eq!(
+        String::from_utf8(baseline.stdout.clone())
+            .unwrap()
+            .lines()
+            .count(),
+        45
+    );
+    let original = Arc::new(
+        VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: jdk.clone(),
+            source_files: sources.clone(),
+            encoding: OriginalEncoding::Utf8,
+            workspace: work.join("owned"),
+        })
+        .unwrap_or_else(|e| compilation_error(&work, "owned-analysis", e)),
+    );
+    let units = sources
+        .iter()
+        .map(|p| SourceUnit::read(p, SourceEncoding::Utf8).unwrap())
+        .collect::<Vec<_>>();
+    let plan = scaffold::plan(Arc::clone(&original), &units)
+        .unwrap_or_else(|e| compilation_error(&work, "headers-plan", e));
+    let expected = Arc::new(
+        scaffold::compile_headers(
+            &plan,
+            &JavacRequest {
+                jdk_home: jdk.clone(),
+                workspace: work.join("headers"),
+                classpath: vec![],
+            },
+        )
+        .unwrap_or_else(|e| compilation_error(&work, "headers-javac", e)),
+    );
+    assert_eq!(expected.classes().len(), 32);
+    let parsed = units
+        .iter()
+        .map(|u| crate::parser::parse_java_source(u.source()))
+        .collect::<Vec<_>>();
+    let context = original
+        .type_selection_context(
+            &sources
+                .iter()
+                .zip(&parsed)
+                .map(|(p, u)| (p.clone(), OriginalTypeUnitRole::Primary, u))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    let inputs = sources
+        .iter()
+        .zip(&units)
+        .zip(&parsed)
+        .map(|((p, u), parsed)| OriginalTypeSelectionInput {
+            path: Some(p.as_path()),
+            role: OriginalTypeUnitRole::Primary,
+            source: u.source(),
+            program: &parsed.program,
+        })
+        .collect::<Vec<_>>();
+    let census = context.validate_raw_units(&inputs).unwrap();
+    let mut method_ids = Vec::<OriginalDeclarationId>::new();
+    let mut field_ids = Vec::<OriginalDeclarationId>::new();
+    let mut public_ctors = Vec::<OriginalDeclarationId>::new();
+    let mut private_ctors = Vec::<OriginalDeclarationId>::new();
+    let mut selection_rows = Vec::new();
+    let getters = [
+        ("getOpt", "()Ljava/lang/String;"),
+        ("getLongOpt", "()Ljava/lang/String;"),
+        ("getDescription", "()Ljava/lang/String;"),
+        ("getArgs", "()I"),
+        ("getArgName", "()Ljava/lang/String;"),
+        ("getType", "()Ljava/lang/Object;"),
+        ("getValueSeparator", "()C"),
+        ("setValueSeparator", "(C)V"),
+        ("hasArg", "()Z"),
+        ("hasArgs", "()Z"),
+        ("hasLongOpt", "()Z"),
+        ("hasOptionalArg", "()Z"),
+        ("isRequired", "()Z"),
+    ];
+    let ctor_descriptors = [
+        "(Ljava/lang/String;ZLjava/lang/String;)V",
+        "(Ljava/lang/String;Ljava/lang/String;)V",
+        "(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V",
+    ]
+    .into_iter()
+    .collect::<BTreeSet<_>>();
+    let mut observed_ctors = BTreeSet::new();
+    for (unit_index, parsed) in parsed.iter().enumerate() {
+        for owner in &parsed.program.types {
+            let binary = &owner.source_names.as_ref().unwrap().binary;
+            if binary != "org.apache.commons.cli.Option"
+                && binary != "org.apache.commons.cli.OptionValidator"
+            {
+                continue;
+            }
+            let validator = binary.ends_with(".OptionValidator");
+            let header =
+                crate::jvm_class_metadata::parse(expected.class_bytes(binary).unwrap()).unwrap();
+            let type_unit = census.unit(unit_index).unwrap();
+            let original_owner = owner
+                .source_names
+                .as_ref()
+                .unwrap()
+                .original_declaration
+                .as_ref()
+                .unwrap();
+            for member in &owner.members {
+                match member {
+                    Member::Method(method)
+                        if (validator
+                            && ["isValidChar", "isValidOpt", "search", "validate"]
+                                .contains(&method.name.as_str()))
+                            || (!validator
+                                && getters.iter().any(|(name, _)| *name == method.name)) =>
+                    {
+                        let id = method
+                            .original_type_context
+                            .as_ref()
+                            .unwrap()
+                            .named_declaration_at(method.span, "method_declaration")
+                            .unwrap();
+                        assert!(id.is_direct_method_of(original_owner));
+                        let mut desc = "(".to_string();
+                        for i in 0..method.params.len() {
+                            desc.push_str(&descriptor(
+                                type_unit.method_parameter(method, i).unwrap().selected(),
+                            ));
+                        }
+                        desc.push(')');
+                        desc.push_str(&descriptor(
+                            type_unit.method_return(method).unwrap().selected(),
+                        ));
+                        let compiled = header
+                            .methods()
+                            .iter()
+                            .filter(|m| m.name() == id.original_name() && m.descriptor() == desc)
+                            .collect::<Vec<_>>();
+                        assert_eq!(compiled.len(), 1);
+                        assert_eq!(compiled[0].flags() & 0x051f, flags(&method.modifiers));
+                        if validator {
+                            assert!(method.modifiers.contains(&Modifier::Static));
+                        } else {
+                            assert!(method.modifiers.contains(&Modifier::Public));
+                            assert_eq!(
+                                getters
+                                    .iter()
+                                    .find(|(name, _)| *name == method.name)
+                                    .unwrap()
+                                    .1,
+                                desc
+                            );
+                        }
+                        method_ids.push(id.clone());
+                        selection_rows.push(format!(
+                            "method {binary}.{} {desc} flags={:x}",
+                            id.original_name(),
+                            compiled[0].flags()
+                        ));
+                    }
+                    Member::Constructor(ctor) if !validator => {
+                        let id = ctor
+                            .original_type_context
+                            .as_ref()
+                            .unwrap()
+                            .named_declaration_at(ctor.span, "constructor_declaration")
+                            .unwrap();
+                        assert!(id.is_direct_constructor_of(original_owner));
+                        let mut desc = "(".to_string();
+                        for i in 0..ctor.params.len() {
+                            desc.push_str(&descriptor(
+                                type_unit.constructor_parameter(ctor, i).unwrap().selected(),
+                            ));
+                        }
+                        desc.push_str(")V");
+                        let compiled = header
+                            .methods()
+                            .iter()
+                            .filter(|m| m.name() == "<init>" && m.descriptor() == desc)
+                            .collect::<Vec<_>>();
+                        assert_eq!(compiled.len(), 1);
+                        assert_eq!(compiled[0].flags() & 0x051f, flags(&ctor.modifiers));
+                        if ctor.modifiers.contains(&Modifier::Public) {
+                            assert!(ctor_descriptors.contains(desc.as_str()));
+                            observed_ctors.insert(desc.clone());
+                            public_ctors.push(id.clone());
+                        } else {
+                            assert!(ctor.modifiers.contains(&Modifier::Private));
+                            assert_eq!(desc, "(Lorg/apache/commons/cli/Option$Builder;)V");
+                            private_ctors.push(id.clone());
+                        }
+                        selection_rows.push(format!(
+                            "constructor {binary} {desc} flags={:x}",
+                            compiled[0].flags()
+                        ));
+                    }
+                    Member::Field(field)
+                        if field.initializer.is_some()
+                            && ((validator
+                                && ["ADDITIONAL_OPTION_CHARS", "ADDITIONAL_LONG_CHARS"]
+                                    .contains(
+                                        &field
+                                            .original_type_use
+                                            .as_ref()
+                                            .unwrap()
+                                            .declaration()
+                                            .original_name(),
+                                    ))
+                                || (!validator
+                                    && (!field.modifiers.contains(&Modifier::Static)
+                                        || field
+                                            .original_type_use
+                                            .as_ref()
+                                            .unwrap()
+                                            .declaration()
+                                            .original_name()
+                                            == "EMPTY_ARRAY"))) =>
+                    {
+                        let id = field.original_type_use.as_ref().unwrap().declaration();
+                        assert!(id.is_direct_field_of(original_owner));
+                        let desc = descriptor(type_unit.field(field).unwrap().selected());
+                        let compiled = header
+                            .fields()
+                            .iter()
+                            .filter(|f| f.name() == id.original_name() && f.descriptor() == desc)
+                            .collect::<Vec<_>>();
+                        assert_eq!(compiled.len(), 1);
+                        if validator {
+                            assert_eq!(desc, "[C");
+                            assert!(compiled[0].is_static() && compiled[0].is_final());
+                        }
+                        field_ids.push(id.clone());
+                        selection_rows
+                            .push(format!("field {binary}.{} {desc}", id.original_name()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert_eq!(
+        observed_ctors,
+        ctor_descriptors.into_iter().map(str::to_owned).collect()
+    );
+    assert_eq!(method_ids.len(), 17);
+    assert_eq!(field_ids.len(), 6);
+    assert_eq!(public_ctors.len(), 3);
+    assert_eq!(private_ctors.len(), 1);
+    let ids = plan
+        .callbacks()
+        .iter()
+        .filter(|site| match (site.kind(), site.declaration()) {
+            (CallbackKind::MethodBody, Some(id)) => method_ids.contains(id),
+            (CallbackKind::FieldInitializerRhs, Some(id)) => field_ids.contains(id),
+            (CallbackKind::ConstructorStatements | CallbackKind::ConstructorFinalRhs, Some(id)) => {
+                public_ctors.contains(id)
+            }
+            _ => false,
+        })
+        .map(|site| site.id())
+        .collect::<Vec<_>>();
+    assert!(!ids.is_empty());
+    for id in &method_ids {
+        assert_eq!(
+            plan.callbacks()
+                .iter()
+                .filter(|s| s.kind() == CallbackKind::MethodBody
+                    && s.declaration() == Some(id)
+                    && ids.contains(&s.id()))
+                .count(),
+            1,
+            "selected original method body omitted"
+        );
+    }
+    for id in &field_ids {
+        assert_eq!(
+            plan.callbacks()
+                .iter()
+                .filter(|s| s.kind() == CallbackKind::FieldInitializerRhs
+                    && s.declaration() == Some(id)
+                    && ids.contains(&s.id()))
+                .count(),
+            1,
+            "selected original field RHS omitted"
+        );
+    }
+    let private_sites = plan
+        .callbacks()
+        .iter()
+        .filter(|s| s.declaration().is_some_and(|id| private_ctors.contains(id)))
+        .collect::<Vec<_>>();
+    assert!(
+        !private_sites.is_empty(),
+        "private Builder constructor must remain represented and unbound"
+    );
+    assert!(
+        plan.callbacks()
+            .iter()
+            .any(|s| s.kind() == CallbackKind::ConstructorFinalRhs && ids.contains(&s.id()))
+    );
+    assert!(
+        plan.callbacks()
+            .iter()
+            .any(|s| s.kind() == CallbackKind::ConstructorStatements && ids.contains(&s.id()))
+    );
+
+    assert!(
+        plan.callbacks()
+            .iter()
+            .filter(|s| s.declaration().is_some_and(|id| private_ctors.contains(id)))
+            .all(|s| !ids.contains(&s.id()))
+    );
+    assert!(
+        plan.callbacks()
+            .iter()
+            .filter(|s| s.declaration().is_some_and(|id| public_ctors.contains(id)))
+            .all(|s| s.kind() != CallbackKind::ConstructorArgument)
+    );
+    let unbound=plan.callbacks().iter().filter(|s|!ids.contains(&s.id())).map(|s|serde_json::json!({"id":s.id(),"kind":format!("{:?}",s.kind()),"owner":s.owner().original_name(),"source":s.source(),"range":s.original_range()})).collect::<Vec<_>>();
+    std::fs::write(work.join("SELECTION.json"),serde_json::to_vec_pretty(&serde_json::json!({"selected":ids,"declarations":selection_rows,"unbound":unbound,"private_builder_constructor":"explicitly unbound"})).unwrap()).unwrap();
+    let component = jvm_component::compile_selected_callbacks(
+        &jvm_component::Request {
+            source_files: sources.clone(),
+            jdk_home: jdk.clone(),
+            workspace: work.join("compiler"),
+            canonical_owner: "org.apache.commons.cli.Option".into(),
+            methods: vec![],
+        },
+        Arc::clone(&original),
+        Arc::clone(&expected),
+        &ids,
+    )
+    .unwrap_or_else(|e| compilation_error(&work, "selected-production", e));
+    assert_eq!(component.unbound_callbacks.len(), unbound.len());
+    let project = work.join("generated");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("Cargo.toml"),format!("[package]\nname=\"actual-cli-selected-callback-probe\"\nversion=\"0.0.0\"\nedition=\"2024\"\n[dependencies]\njava2rust-jvm={{path={:?}}}\n",runtime)).unwrap();
+    std::fs::write(project.join("src/component.rs"), component.rust).unwrap();
+    std::fs::write(project.join("src/main.rs"), CALLER).unwrap();
+    for (path, bytes) in component.assets {
+        assert!(
+            !path.is_absolute()
+                && !path
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+        );
+        let p = project.join("src").join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, bytes.as_ref()).unwrap();
+    }
+    let target = std::env::var_os("JAVA2RUST_JVM_CLI_CALLBACK_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("new-java2rust-jvm-cli-callback-target"));
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    std::fs::write(work.join("ENVIRONMENT.json"),serde_json::to_vec_pretty(&serde_json::json!({"RUST_MIN_STACK":"8388608","CARGO_TARGET_DIR":target,"CARGO_PROFILE_DEV_INCREMENTAL":"false","JAVA2RUST_JVM_JDK":jdk,"generated_classpath":"","check_jni":true})).unwrap()).unwrap();
+    let actual = run(
+        &work,
+        "generated-cargo",
+        clean_java(&mut Command::new(cargo))
+            .args(["run", "--offline", "--quiet", "--manifest-path"])
+            .arg(project.join("Cargo.toml"))
+            .current_dir(&project)
+            .env("JAVA2RUST_JVM_JDK", &jdk)
+            .env("CARGO_TARGET_DIR", &target)
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("CARGO_PROFILE_DEV_OPT_LEVEL", "0")
+            .env("CARGO_PROFILE_DEV_DEBUG", "0")
+            .env("CARGO_PROFILE_DEV_INCREMENTAL", "false")
+            .env("CARGO_INCREMENTAL", "0")
+            .env("RUST_MIN_STACK", "8388608")
+            .env("LD_LIBRARY_PATH", jdk.join("lib/server")),
+    );
+    assert_eq!(
+        actual.stdout,
+        baseline.stdout,
+        "exact original JDK/generated production selected callback parity; artifacts: {}",
+        work.display()
+    );
+    let stderr = String::from_utf8_lossy(&actual.stderr);
+    assert!(
+        !stderr.contains("WARNING in native method")
+            && !stderr.contains("FATAL ERROR in native method"),
+        "{stderr}"
+    );
+    original.validate_unchanged().unwrap();
+    expected.plan().validate_unchanged().unwrap();
+    let after = pin_rows(&pin, &work, "after");
+    assert_eq!(after, before);
+    let tools_after = protected
+        .iter()
+        .map(|p| (p.clone(), hash(p)))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(tools_before, tools_after);
+    std::fs::write(work.join("RESULT.json"),serde_json::to_vec_pretty(&serde_json::json!({"status":"PASS_SELECTED_ACTUAL_CLI_COMPONENT_PARITY_NOT_WHOLE_SOURCE_AUTHORITY","pin_before":before,"pin_after":after,"tools_before":tools_before,"tools_after":tools_after,"selected":ids,"unbound":unbound,"definition_classes":expected.classes().len(),"original_rows":45,"external_target":target,"stdout_sha256":digest(&actual.stdout)})).unwrap()).unwrap();
+}

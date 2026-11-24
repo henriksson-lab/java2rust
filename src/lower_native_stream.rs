@@ -253,7 +253,7 @@ pub(super) fn lower_equals_for_op(op: BinaryOp, receiver: Option<&Expr>, name: &
     args: &[Expr], resolved: Option<&ResolvedCall>, env: &ShapeEnv, ctx: LowerCtx) -> Option<RustExpr>
 {
     if !matches!(op, BinaryOp::Eq | BinaryOp::Ne) || name != "equals" || args.len()!=1 { return None; }
-    let call=Expr::Call { receiver: Some(Box::new(receiver?.clone())), name:name.into(),
+    let call=Expr::Call { origin: Default::default(), receiver: Some(Box::new(receiver?.clone())), name:name.into(),
         args:args.to_vec(), resolved:resolved.cloned(), type_args:vec![] };
     let (value, _)=lower_equals(&call,env,ctx)?;
     Some(if op==BinaryOp::Ne { logical_not_projection(value) } else { value })

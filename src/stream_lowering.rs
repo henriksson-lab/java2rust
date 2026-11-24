@@ -3821,7 +3821,7 @@ fn emit_stream_method_reference_body_expr(
         } else {
             Expr::Var(lambda.param_name().to_string())
         };
-        let call = Expr::Call {
+        let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(receiver)),
             name: method.to_string(),
@@ -3894,7 +3894,7 @@ fn emit_stream_method_reference_body_expr(
                     arg_coercions: Vec::new(),
                 },
             );
-        let call = Expr::Call {
+        let call = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(bound.source_expr())),
             name: method.to_string(),

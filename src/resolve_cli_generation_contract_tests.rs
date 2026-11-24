@@ -127,7 +127,7 @@ fn direct_result_destination_is_an_upper_bound_not_an_argument_equality(){
 fn inferred_external(receiver:JavaType,method:&str,args:Vec<Expr>,facts:&FactSet)->JavaType {
     let parsed=crate::parser::parse_java_source("class P{}");let source=source_symbols_from_program(&parsed.program);
     let mut env=TypeEnv::new();env.insert_local("receiver",receiver);
-    let expr=Expr::Call{receiver:Some(Box::new(Expr::Var("receiver".into()))),name:method.into(),type_args:vec![],args,resolved:None};
+    let expr=Expr::Call{ origin: Default::default(),receiver:Some(Box::new(Expr::Var("receiver".into()))),name:method.into(),type_args:vec![],args,resolved:None};
     infer_resolver_expr_type_with_facts(&expr,"P",&source.symbols,&env,&ResolverExternalFacts::new(facts))
 }
 #[test]

@@ -289,6 +289,7 @@ pub(crate) fn native_collection_stored_child_shape(
     facts: &FactSet,
     representations: &RepresentationPlan,
 ) -> Option<RustSlotShape> {
+    if representations.world_plan().is_jvm(){return None;}
     let ty = native_protocol_child_java_type(&parent.java_ty, index, &EffectiveFacts::new(facts))
         .or_else(|| RustSlotShape::native_child_type_at_path(&parent.java_ty, &[index]))?;
     let mut shape = native_collection_storage_value_shape(
@@ -1366,6 +1367,8 @@ pub fn value_shape_for_java_type(
     representations: &RepresentationPlan,
     java_ty: JavaType,
 ) -> RustSlotShape {
+    if representations.world_plan().is_jvm() && crate::execution_world::is_java_reference(&java_ty) { return representations.project_world_slot(&RustSlotShape::for_storage(java_ty.clone())); }
+
     let mut shape = RustSlotShape::conservative(java_ty.clone());
     let dispatch = if java_type_is_erased_object_boundary(&java_ty) {
         DispatchShape::ErasedObject
@@ -1704,6 +1707,11 @@ pub fn apply_required_dispatch(shape: &mut RustSlotShape, dispatch: DispatchShap
 }
 
 fn apply_dispatch_projection(shape: &mut RustSlotShape, dispatch: DispatchShape) {
+    if matches!(dispatch,DispatchShape::JvmReference) {
+        shape.dispatch=dispatch;shape.ownership=OwnershipShape::Owned;shape.borrow_target=crate::slot_shape::BorrowTarget::Carrier;shape.view=ViewShape::Native;
+        shape.native_allocation=Default::default();shape.nested_native_allocations.clear();shape.nested_collection_views.clear();shape.erased_reference_storage=Default::default();return;
+    }
+
     // An existential view is a use-site slot, not a property of every
     // concrete instantiation of this class propagated by flow constraints.
     if matches!(dispatch,DispatchShape::SourceClassView{..})
@@ -1720,6 +1728,7 @@ fn apply_dispatch_projection(shape: &mut RustSlotShape, dispatch: DispatchShape)
 
 pub(crate) fn dispatch_projection_policy(dispatch: DispatchShape) -> DispatchProjectionPolicy {
     match dispatch {
+        DispatchShape::JvmReference => DispatchProjectionPolicy::new(dispatch,Some(OwnershipShape::Owned),Some(ViewShape::Native)),
         DispatchShape::DynTrait { .. } => DispatchProjectionPolicy::new(
             dispatch,
             Some(OwnershipShape::SharedBorrow),
@@ -1748,6 +1757,8 @@ pub fn storage_shape_for_java_type(
     representations: &RepresentationPlan,
     java_ty: JavaType,
 ) -> RustSlotShape {
+    if representations.world_plan().is_jvm() && crate::execution_world::is_java_reference(&java_ty) { return representations.project_world_slot(&RustSlotShape::for_storage(java_ty.clone())); }
+
     let mut shape = RustSlotShape::for_storage(java_ty.clone());
     let dispatch = if java_type_is_erased_object_boundary(&java_ty) {
         DispatchShape::ErasedObject
@@ -1766,6 +1777,8 @@ pub fn param_shape_for_java_type(
     java_ty: JavaType,
     is_varargs: bool,
 ) -> RustSlotShape {
+    if representations.world_plan().is_jvm() && crate::execution_world::is_java_reference(&java_ty) { return representations.project_world_slot(&RustSlotShape::for_storage(java_ty.clone())); }
+
     let mut shape = value_shape_for_java_type(representations, java_ty);
     if is_varargs || matches!(shape.java_ty, JavaType::Array(_)) {
         shape.ownership = OwnershipShape::SharedBorrow;
@@ -1778,6 +1791,8 @@ pub fn return_shape_for_java_type(
     representations: &RepresentationPlan,
     java_ty: &JavaType,
 ) -> Option<RustSlotShape> {
+    if representations.world_plan().is_jvm() && crate::execution_world::is_java_reference(java_ty) { return (!matches!(java_ty,JavaType::Void)).then(||representations.project_world_slot(&RustSlotShape::conservative(java_ty.clone()))); }
+
     if matches!(java_ty, JavaType::Void) {
         None
     } else {
@@ -1799,6 +1814,8 @@ pub(crate) fn dispatch_for_java_type_or_optional_element(
     representations: &RepresentationPlan,
     java_ty: &JavaType,
 ) -> DispatchShape {
+    if representations.world_plan().is_jvm() && crate::execution_world::is_java_reference(java_ty) { return DispatchShape::JvmReference; }
+
     if let Some(element_ty) = optional_element_type(java_ty) {
         if java_type_is_erased_object_boundary(&element_ty) {
             DispatchShape::ErasedObject

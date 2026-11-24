@@ -1,0 +1,2671 @@
+//! Exact-source JVM operation planning. All plans are partial until the root
+//! compiler validates and registers the complete selected callback closure.
+use crate::{
+    execution_world::WorldPlan,
+    java_ir::*,
+    jvm_class_metadata::{self as classfile, ClassHeader, ConstantValue, ValueType},
+    jvm_source_scaffold::ExpectedDefinitionClosure,
+    original_java_authority::{
+        ArgumentConversionKind, InvocationArity, InvocationMode, OriginalDeclarationId,
+        OriginalExecutableContext, ReceiverRole, VerifiedExecutableSelection,
+        VerifiedOriginalEnvironment,
+    },
+};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Frontier {
+    code: &'static str,
+    detail: String,
+}
+impl Frontier {
+    pub(crate) fn new(code: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            detail: detail.into(),
+        }
+    }
+    pub(crate) fn code(&self) -> &'static str {
+        self.code
+    }
+    pub(crate) fn detail(&self) -> &str {
+        &self.detail
+    }
+}
+impl From<String> for Frontier {
+    fn from(detail: String) -> Self {
+        Self::new("jvm_operation_proof", detail)
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClassKey {
+    descriptor: String,
+    module: String,
+    source_owner: Option<OriginalDeclarationId>,
+}
+impl ClassKey {
+    pub(crate) fn descriptor(&self) -> &str {
+        &self.descriptor
+    }
+    pub(crate) fn module(&self) -> &str {
+        &self.module
+    }
+    pub(crate) fn source_owner(&self) -> Option<&OriginalDeclarationId> {
+        self.source_owner.as_ref()
+    }
+    pub(crate) fn binary_name(&self) -> Option<String> {
+        self.descriptor
+            .strip_prefix('L')
+            .and_then(|s| s.strip_suffix(';'))
+            .map(|s| s.replace('/', "."))
+    }
+    pub(crate) fn sort_key(&self) -> String {
+        format!(
+            "{}|{}|{}",
+            if self.source_owner.is_some() {
+                "SOURCE"
+            } else {
+                "CLASS"
+            },
+            self.module,
+            self.descriptor
+        )
+    }
+    fn platform(binary: &str, module: &str) -> Self {
+        Self {
+            descriptor: format!("L{};", binary.replace('.', "/")),
+            module: module.into(),
+            source_owner: None,
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FieldKey {
+    owner: ClassKey,
+    name: String,
+    descriptor: String,
+    is_static: bool,
+    is_final: bool,
+    original: OriginalDeclarationId,
+    constant: Option<ConstantValue>,
+}
+impl FieldKey {
+    pub(crate) fn owner(&self) -> &ClassKey {
+        &self.owner
+    }
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+    pub(crate) fn descriptor(&self) -> &str {
+        &self.descriptor
+    }
+    pub(crate) fn original(&self) -> &OriginalDeclarationId {
+        &self.original
+    }
+    pub(crate) fn is_static(&self) -> bool {
+        self.is_static
+    }
+    pub(crate) fn is_final(&self) -> bool {
+        self.is_final
+    }
+    pub(crate) fn constant(&self) -> Option<&ConstantValue> {
+        self.constant.as_ref()
+    }
+    pub(crate) fn value_type(&self) -> Result<ValueType, Frontier> {
+        classfile::field_descriptor(&self.descriptor).map_err(Into::into)
+    }
+    pub(crate) fn sort_key(&self) -> String {
+        format!(
+            "{}|{}|{}",
+            self.owner.sort_key(),
+            self.name,
+            self.descriptor
+        )
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MemberKey {
+    owner: ClassKey,
+    name: String,
+    descriptor: String,
+    mode: InvocationMode,
+    source_declaration: Option<OriginalDeclarationId>,
+}
+impl MemberKey {
+    pub(crate) fn owner(&self) -> &ClassKey {
+        &self.owner
+    }
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+    pub(crate) fn descriptor(&self) -> &str {
+        &self.descriptor
+    }
+    pub(crate) fn mode(&self) -> InvocationMode {
+        self.mode
+    }
+    pub(crate) fn source_declaration(&self) -> Option<&OriginalDeclarationId> {
+        self.source_declaration.as_ref()
+    }
+    pub(crate) fn sort_key(&self) -> String {
+        format!(
+            "{}|{}|{}|{:?}",
+            self.owner.sort_key(),
+            self.name,
+            self.descriptor,
+            self.mode
+        )
+    }
+}
+#[derive(Debug, Clone)]
+struct SourceClass {
+    original_owner: TypeDecl,
+    key: ClassKey,
+    header: ClassHeader,
+    fields: Vec<(FieldDecl, FieldKey)>,
+}
+#[derive(Debug, Clone)]
+pub(crate) struct MetadataCensus {
+    classes: Vec<SourceClass>,
+    original_units: Vec<crate::jvm_source_scaffold::SourceUnit>,
+}
+impl MetadataCensus {
+    pub(crate) fn from_expected_closure(
+        closure: &ExpectedDefinitionClosure,
+    ) -> Result<Self, Frontier> {
+        closure.plan().validate_unchanged()?;
+        let mut classes = vec![];
+        fn visit(
+            types: &[TypeDecl],
+            closure: &ExpectedDefinitionClosure,
+            classes: &mut Vec<SourceClass>,
+        ) -> Result<(), Frontier> {
+            for owner in types {
+                let names = owner.source_names.as_ref().ok_or_else(|| {
+                    Frontier::new("jvm_owner_origin", "missing original source names")
+                })?;
+                let original = names
+                    .original_declaration
+                    .as_ref()
+                    .filter(|id| id.matches_type_declaration(owner))
+                    .ok_or_else(|| {
+                        Frontier::new("jvm_owner_origin", "missing exact original owner")
+                    })?;
+                let bytes = closure.class_bytes(&names.binary).ok_or_else(|| {
+                    Frontier::new(
+                        "jvm_definition_census",
+                        "expected Source class bytes absent",
+                    )
+                })?;
+                let header = classfile::parse(bytes)?;
+                if header.binary_name() != names.binary {
+                    return Err(Frontier::new(
+                        "jvm_definition_census",
+                        "class binary name disagrees with exact original owner",
+                    ));
+                }
+                let key = ClassKey {
+                    descriptor: format!("L{};", names.binary.replace('.', "/")),
+                    module: String::new(),
+                    source_owner: Some(original.clone()),
+                };
+                let mut fields = vec![];
+                for member in &owner.members {
+                    if let Member::Field(field) = member {
+                        let id = field
+                            .original_type_use
+                            .as_ref()
+                            .map(|u| u.declaration())
+                            .filter(|id| {
+                                id.is_direct_field_of(original)
+                                    && id.matches_declaration_span(field.span)
+                            })
+                            .ok_or_else(|| {
+                                Frontier::new("jvm_field_origin", "missing exact original field")
+                            })?;
+                        let actual = header.field(id.original_name())?;
+                        if actual.is_static() != field.modifiers.contains(&Modifier::Static)
+                            || actual.is_final() != field.modifiers.contains(&Modifier::Final)
+                        {
+                            return Err(Frontier::new(
+                                "jvm_field_flags",
+                                "source/header static-final disagreement",
+                            ));
+                        }
+                        fields.push((
+                            field.clone(),
+                            FieldKey {
+                                owner: key.clone(),
+                                name: id.original_name().into(),
+                                descriptor: actual.descriptor().into(),
+                                is_static: actual.is_static(),
+                                is_final: actual.is_final(),
+                                original: id.clone(),
+                                constant: actual.constant().cloned(),
+                            },
+                        ));
+                    }
+                }
+                if classes
+                    .iter()
+                    .any(|class| class.key.descriptor == key.descriptor)
+                {
+                    return Err(Frontier::new(
+                        "jvm_definition_census",
+                        "duplicate source binary descriptor",
+                    ));
+                }
+                classes.push(SourceClass {
+                    original_owner: owner.clone(),
+                    key,
+                    header,
+                    fields,
+                });
+                for member in &owner.members {
+                    if let Member::Type(child) = member {
+                        visit(std::slice::from_ref(child), closure, classes)?;
+                    }
+                }
+            }
+            Ok(())
+        }
+        for unit in closure.plan().original_units() {
+            let parsed = crate::parser::parse_java_source(unit.source());
+            if parsed.diagnostics.has_errors() {
+                return Err(Frontier::new(
+                    "jvm_original_parse",
+                    "expected unit no longer parses",
+                ));
+            }
+            visit(&parsed.program.types, closure, &mut classes)?;
+        }
+        classes.sort_by_key(|class| class.key.sort_key());
+        Ok(Self {
+            classes,
+            original_units: closure.plan().original_units().to_vec(),
+        })
+    }
+    pub(crate) fn source_classes(&self) -> impl Iterator<Item = (&ClassKey, &ClassHeader)> {
+        self.classes.iter().map(|class| (&class.key, &class.header))
+    }
+    fn source(&self, owner: &OriginalDeclarationId) -> Option<&SourceClass> {
+        let mut rows = self
+            .classes
+            .iter()
+            .filter(|class| class.key.source_owner.as_ref() == Some(owner));
+        let row = rows.next()?;
+        rows.next().is_none().then_some(row)
+    }
+    pub(crate) fn field(&self, owner: &TypeDecl, field: &FieldDecl) -> Result<FieldKey, Frontier> {
+        let origin = owner_id(owner)?;
+        let class = self.source(origin).ok_or_else(|| {
+            Frontier::new(
+                "jvm_definition_census",
+                "owner absent from expected definitions",
+            )
+        })?;
+        let id = field
+            .original_type_use
+            .as_ref()
+            .map(|u| u.declaration())
+            .filter(|id| id.is_direct_field_of(origin) && id.matches_declaration_span(field.span))
+            .ok_or_else(|| {
+                Frontier::new("jvm_field_origin", "current field has wrong lexical origin")
+            })?;
+        let mut rows = class.fields.iter().filter(|(_, key)| &key.original == id);
+        let (raw, key) = rows.next().ok_or_else(|| {
+            Frontier::new(
+                "jvm_field_origin",
+                "original field absent from expected census",
+            )
+        })?;
+        if rows.next().is_some() || raw.name != field.name {
+            return Err(Frontier::new(
+                "jvm_field_origin",
+                "ambiguous/current field name disagreement",
+            ));
+        }
+        if crate::parser::expression_identifier_name(id.original_name()) != field.name
+            || key.is_static != field.modifiers.contains(&Modifier::Static)
+            || key.is_final != field.modifiers.contains(&Modifier::Final)
+        {
+            return Err(Frontier::new(
+                "jvm_field_origin",
+                "current field flags/name changed",
+            ));
+        }
+        if !compatible_java(&key.value_type()?, &field.ty) {
+            return Err(Frontier::new(
+                "jvm_field_type",
+                "current field lost its original reference/primitive family",
+            ));
+        }
+        Ok(key.clone())
+    }
+    fn selected_class(
+        &self,
+        selected: VerifiedExecutableSelection<'_>,
+    ) -> Result<ClassKey, Frontier> {
+        if let Some(original) = selected.target_source_owner() {
+            if !selected.target_module().is_empty() {
+                return Err(Frontier::new(
+                    "jvm_source_module",
+                    "named-module SOURCE definition is not supplied by this isolated loader closure",
+                ));
+            }
+            let class = self.source(original).ok_or_else(|| {
+                Frontier::new(
+                    "jvm_source_target",
+                    "selected source owner has no expected class",
+                )
+            })?;
+            if class.key.binary_name().as_deref() != Some(selected.target_binary_owner()) {
+                return Err(Frontier::new(
+                    "jvm_source_target",
+                    "original selected binary/source owner mismatch",
+                ));
+            }
+            Ok(class.key.clone())
+        } else if selected.target_origin() == "CLASS" {
+            Ok(ClassKey::platform(
+                selected.target_binary_owner(),
+                selected.target_module(),
+            ))
+        } else {
+            Err(Frontier::new(
+                "jvm_source_target",
+                "unpositioned source owner is not executable",
+            ))
+        }
+    }
+    fn validate_callable_family(
+        &self,
+        owner: &TypeDecl,
+        fragment: BodyFragment<'_>,
+    ) -> Result<(), Frontier> {
+        let class = self
+            .source(owner_id(owner)?)
+            .ok_or_else(|| Frontier::new("jvm_callable_type", "original owner absent"))?;
+        let params = |raw: &[Param], current: &[Param]| {
+            raw.len() == current.len()
+                && raw.iter().zip(current).all(|(raw, current)| {
+                    raw.name == current.name
+                        && raw.is_varargs == current.is_varargs
+                        && same_java_family(&raw.ty, &current.ty)
+                })
+        };
+        match fragment {
+            BodyFragment::Method(current) => {
+                let mut originals =
+                    class
+                        .original_owner
+                        .members
+                        .iter()
+                        .filter_map(|member| match member {
+                            Member::Method(method) if method.span == current.span => Some(method),
+                            _ => None,
+                        });
+                let raw = originals.next().ok_or_else(|| {
+                    Frontier::new(
+                        "jvm_callable_type",
+                        "method absent from exact original owner",
+                    )
+                })?;
+                if originals.next().is_some()
+                    || raw.name != current.name
+                    || !params(&raw.params, &current.params)
+                    || !same_java_family(&raw.return_type, &current.return_type)
+                    || raw.modifiers.contains(&Modifier::Static)
+                        != current.modifiers.contains(&Modifier::Static)
+                {
+                    return Err(Frontier::new(
+                        "jvm_callable_type",
+                        "current callable changed original primitive/reference family",
+                    ));
+                }
+            }
+            BodyFragment::ConstructorStatements {
+                constructor: current,
+                ..
+            }
+            | BodyFragment::ConstructorFinalRhs {
+                constructor: current,
+                ..
+            } => {
+                let mut originals =
+                    class
+                        .original_owner
+                        .members
+                        .iter()
+                        .filter_map(|member| match member {
+                            Member::Constructor(ctor) if ctor.span == current.span => Some(ctor),
+                            _ => None,
+                        });
+                let raw = originals.next().ok_or_else(|| {
+                    Frontier::new(
+                        "jvm_callable_type",
+                        "constructor absent from exact original owner",
+                    )
+                })?;
+                if originals.next().is_some() || !params(&raw.params, &current.params) {
+                    return Err(Frontier::new(
+                        "jvm_callable_type",
+                        "current constructor changed original primitive/reference family",
+                    ));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn component_class(&self, descriptor: &str) -> Result<ClassKey, Frontier> {
+        let mut rows = self
+            .classes
+            .iter()
+            .filter(|class| class.key.descriptor == descriptor);
+        if let Some(class) = rows.next() {
+            if rows.next().is_some() {
+                return Err(Frontier::new(
+                    "jvm_array_component",
+                    "ambiguous source component",
+                ));
+            }
+            return Ok(class.key.clone());
+        }
+        Err(Frontier::new(
+            "jvm_array_component",
+            "reference array component needs an exact original TYPE/selected member Class receipt",
+        ))
+    }
+}
+fn owner_id(owner: &TypeDecl) -> Result<&OriginalDeclarationId, Frontier> {
+    owner
+        .source_names
+        .as_ref()
+        .and_then(|names| names.original_declaration.as_ref())
+        .filter(|id| id.matches_type_declaration(owner))
+        .ok_or_else(|| Frontier::new("jvm_owner_origin", "missing exact original named owner"))
+}
+fn same_java_family(raw: &JavaType, current: &JavaType) -> bool {
+    match raw {
+        JavaType::Void => matches!(current, JavaType::Void),
+        JavaType::Primitive(primitive) => *current == JavaType::Primitive(*primitive),
+        _ => crate::execution_world::is_java_reference(current),
+    }
+}
+fn compatible_java(value: &ValueType, java: &JavaType) -> bool {
+    match value {
+        ValueType::Void => *java == JavaType::Void,
+        ValueType::Primitive(primitive) => *java == JavaType::Primitive(*primitive),
+        ValueType::Reference(_) => !matches!(
+            crate::types::without_nullable(java),
+            JavaType::Void | JavaType::Primitive(_)
+        ),
+    }
+}
+
+/// Immutable body provenance, built ONCE at the actual prepared-program cut.
+/// TYPE snapshots alone are not execution grants: independently replay the
+/// existing raw->prepared recipe first, then exact existing resolver/capture
+/// output. Consumers cannot mint this from an arbitrary current body snapshot.
+#[derive(Debug)]
+pub(crate) struct CurrentBodyProvenance {
+    expected: Program,
+    environment: VerifiedOriginalEnvironment,
+    world: WorldPlan,
+    source_frames: Vec<(PathBuf, String)>,
+}
+fn source_frames(census: &MetadataCensus) -> Vec<(PathBuf, String)> {
+    census
+        .original_units
+        .iter()
+        .map(|unit| (unit.path().to_owned(), unit.raw_sha256()))
+        .collect()
+}
+fn replay_primary_preparation(
+    census: &MetadataCensus,
+    environment: &VerifiedOriginalEnvironment,
+    world: &WorldPlan,
+) -> Result<crate::original_string_type_binding::PreparedOriginalTypeReplay, Frontier> {
+    use crate::original_java_authority::OriginalTypeUnitRole as Role;
+    use crate::original_string_type_binding::{OriginalTypeContextBinding, PreparedNamespaceMerge};
+    if !world.is_jvm() || census.original_units.is_empty() {
+        return Err(Frontier::new(
+            "jvm_body_preparation",
+            "prepared body needs the complete upfront primary SOURCE census",
+        ));
+    }
+    environment.validate_unchanged()?;
+    let hashes = census
+        .original_units
+        .iter()
+        .map(|unit| format!("{:x}", Sha256::digest(unit.source().as_bytes())))
+        .collect::<Vec<_>>();
+    if hashes != world.raw_source_sha256() {
+        return Err(Frontier::new(
+            "jvm_body_preparation",
+            "prepared body SOURCE order/content differs from upfront JVM world",
+        ));
+    }
+    let mut parsed = census
+        .original_units
+        .iter()
+        .map(|unit| crate::parser::parse_java_source(unit.source()))
+        .collect::<Vec<_>>();
+    if parsed.iter().any(|unit| unit.diagnostics.has_errors()) {
+        return Err(Frontier::new(
+            "jvm_body_preparation",
+            "original body census no longer parses",
+        ));
+    }
+    let owned = std::sync::Arc::new(environment.clone());
+    let context = owned.type_selection_context(
+        &census
+            .original_units
+            .iter()
+            .zip(&parsed)
+            .map(|(source, unit)| (source.path().to_owned(), Role::Primary, unit))
+            .collect::<Vec<_>>(),
+    )?;
+    let identities = census
+        .original_units
+        .iter()
+        .map(|unit| (Some(unit.path()), Role::Primary))
+        .collect::<Vec<_>>();
+    let receipt = {
+        let mut units = parsed
+            .iter_mut()
+            .zip(&census.original_units)
+            .map(|(unit, source)| (&mut unit.program, source.source()))
+            .collect::<Vec<_>>();
+        let receipt=crate::original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(
+            &mut units,Some(OriginalTypeContextBinding{context:&context,units:&identities}))
+            .map_err(|pending|Frontier::new("jvm_body_preparation",pending.join("\n")))?;
+        if !receipt.matches_current_bound_units(
+            &units
+                .iter()
+                .map(|(program, source)| (&**program, *source))
+                .collect::<Vec<_>>(),
+        ) {
+            return Err(Frontier::new(
+                "jvm_body_preparation",
+                "raw body changed before controlled preparation",
+            ));
+        }
+        receipt
+    };
+    let scopes = crate::scoped_type_parameters::original_scopes_for_programs(
+        &parsed.iter().map(|unit| &unit.program).collect::<Vec<_>>(),
+    );
+    let mut names = BTreeSet::new();
+    scopes
+        .as_ref()
+        .map_err(|reason| Frontier::new("jvm_body_preparation", reason.clone()))?
+        .reserve_identifiers(&mut names);
+    for (unit, source) in parsed.iter_mut().zip(&census.original_units) {
+        let pending = crate::prepare_program_after_parse_with_scopes(
+            &mut unit.program,
+            source.source(),
+            &scopes,
+            &mut names,
+        );
+        if !pending.is_empty() {
+            return Err(Frontier::new("jvm_body_preparation", pending.join("\n")));
+        }
+    }
+    {
+        let mut units = parsed
+            .iter_mut()
+            .map(|unit| &mut unit.program)
+            .collect::<Vec<_>>();
+        crate::qualify_duplicate_program_type_names(&mut units);
+        let binders = crate::scoped_type_parameters::BinderCatalog::collect_many(&mut units);
+        for unit in &mut units {
+            let pending = binders.normalize(unit);
+            if !pending.is_empty() {
+                return Err(Frontier::new("jvm_body_preparation", pending.join("\n")));
+            }
+        }
+        world.normalize_units(&mut units);
+    }
+    let mut namespace = Program::default();
+    for unit in &parsed {
+        crate::merge_program_context(&mut namespace, unit.program.clone());
+    }
+    receipt
+        .seal_prepared(
+            &namespace,
+            &parsed.iter().map(|unit| &unit.program).collect::<Vec<_>>(),
+            PreparedNamespaceMerge::Empty,
+        )
+        .map_err(Into::into)
+}
+fn replay_resolved_body(
+    prepared: &crate::original_string_type_binding::PreparedOriginalTypeReplay,
+    facts: &crate::facts::FactSet,
+) -> Result<Program, Frontier> {
+    let symbols = crate::resolve::source_symbols_from_prepared_original_types(
+        prepared.namespace(),
+        std::sync::Arc::clone(prepared),
+    )?;
+    let resolved = crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
+        prepared.namespace(),
+        crate::diagnostics::DiagnosticBag::new(),
+        &symbols,
+        facts,
+    );
+    if resolved.diagnostics.has_errors() {
+        return Err(Frontier::new(
+            "jvm_body_preparation",
+            format!(
+                "canonical prepared resolution failed: {:?}",
+                resolved.diagnostics
+            ),
+        ));
+    }
+    Ok(crate::program_with_synthetic_local_capture_types(
+        resolved.program,
+        &resolved.facts,
+    ))
+}
+impl CurrentBodyProvenance {
+    pub(crate) fn for_prepared_program(
+        program: &Program,
+        environment: &VerifiedOriginalEnvironment,
+        world: &WorldPlan,
+        census: &MetadataCensus,
+        prepared: &crate::original_string_type_binding::PreparedOriginalTypeReplay,
+        facts: &crate::facts::FactSet,
+    ) -> Result<Self, Frontier> {
+        let replay = replay_primary_preparation(census, environment, world)?;
+        if replay.namespace() != prepared.namespace() || replay.units() != prepared.units() {
+            return Err(Frontier::new(
+                "jvm_body_preparation",
+                "published TYPE catalog differs from independently controlled original preparation",
+            ));
+        }
+        let expected = replay_resolved_body(prepared, facts)?;
+        if &expected != program {
+            return Err(Frontier::new(
+                "jvm_body_provenance",
+                "current algorithm differs from canonical original prepared/resolved program",
+            ));
+        }
+        environment.validate_unchanged()?;
+        Ok(Self {
+            expected,
+            environment: environment.clone(),
+            world: world.clone(),
+            source_frames: source_frames(census),
+        })
+    }
+    fn validate(&self, input: &BodyInput<'_>) -> Result<(), Frontier> {
+        if &self.environment != input.environment
+            || &self.world != input.world
+            || self.source_frames != source_frames(input.census)
+            || &self.expected != input.program
+        {
+            return Err(Frontier::new(
+                "jvm_body_provenance",
+                "body certificate belongs to another universe/world or changed current program",
+            ));
+        }
+        Ok(())
+    }
+}
+fn validate_body_provenance(input: &BodyInput<'_>) -> Result<(), Frontier> {
+    if let Some(provenance) = input.provenance {
+        return provenance.validate(input);
+    }
+    // Without the canonical prepared certificate this tier admits exact raw
+    // parser bodies only, including their already-normalized Java names.
+    let original = input
+        .census
+        .source(owner_id(input.owner)?)
+        .ok_or_else(|| Frontier::new("jvm_body_provenance", "original raw owner absent"))?;
+    if input.owner != &original.original_owner {
+        return Err(Frontier::new(
+            "jvm_body_provenance",
+            "changed/prepared body needs a canonical prepared-program certificate",
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum BodyFragment<'a> {
+    Method(&'a MethodDecl),
+    ConstructorStatements {
+        constructor: &'a ConstructorDecl,
+        action_index: usize,
+        statements: &'a [Stmt],
+    },
+    ConstructorFinalRhs {
+        constructor: &'a ConstructorDecl,
+        action_index: usize,
+        field: &'a FieldDecl,
+        value: &'a Expr,
+    },
+    FieldRhs {
+        field: &'a FieldDecl,
+        value: &'a Expr,
+    },
+    InitializerStatements {
+        initializer: &'a InstanceInitializerDecl,
+        action_index: usize,
+        statements: &'a [Stmt],
+    },
+    InitializerFinalRhs {
+        initializer: &'a InstanceInitializerDecl,
+        action_index: usize,
+        field: &'a FieldDecl,
+        value: &'a Expr,
+    },
+    StaticBlock {
+        block: &'a StaticInitBlock,
+        ordinal: usize,
+    },
+}
+pub(crate) struct BodyInput<'a> {
+    pub(crate) unit: &'a Path,
+    pub(crate) environment: &'a VerifiedOriginalEnvironment,
+    pub(crate) program: &'a Program,
+    pub(crate) owner: &'a TypeDecl,
+    pub(crate) fragment: BodyFragment<'a>,
+    pub(crate) context: &'a OriginalExecutableContext,
+    pub(crate) world: &'a WorldPlan,
+    pub(crate) census: &'a MetadataCensus,
+    /// Built once from the actual published preparation, never per body.
+    /// None is the explicit exact-raw-only tier.
+    pub(crate) provenance: Option<&'a CurrentBodyProvenance>,
+}
+#[derive(Debug, Clone)]
+pub(crate) struct CallPlan {
+    member: MemberKey,
+    receiver_role: ReceiverRole,
+    parameters: Vec<ValueType>,
+    result: ValueType,
+    conversions: Vec<CallArgumentConversion>,
+    expanded: Option<ExpandedArguments>,
+}
+#[derive(Debug, Clone)]
+pub(crate) struct CallArgumentConversion {
+    kind: ArgumentConversionKind,
+    source: Option<ValueType>,
+    target: ValueType,
+    bridge: Option<MemberKey>,
+}
+impl CallArgumentConversion {
+    pub(crate) fn kind(&self) -> ArgumentConversionKind {
+        self.kind
+    }
+    pub(crate) fn source(&self) -> Option<&ValueType> {
+        self.source.as_ref()
+    }
+    pub(crate) fn target(&self) -> &ValueType {
+        &self.target
+    }
+    pub(crate) fn bridge(&self) -> Option<&MemberKey> {
+        self.bridge.as_ref()
+    }
+}
+#[derive(Debug, Clone)]
+pub(crate) struct ExpandedArguments {
+    fixed: usize,
+    element: ValueType,
+    component: Option<ClassKey>,
+}
+impl ExpandedArguments {
+    pub(crate) fn fixed(&self) -> usize {
+        self.fixed
+    }
+    pub(crate) fn element(&self) -> &ValueType {
+        &self.element
+    }
+    pub(crate) fn component(&self) -> Option<&ClassKey> {
+        self.component.as_ref()
+    }
+}
+/// Evaluation schedule borrows the actual AST operands; no copied expression
+/// grammar is admitted here. Conversion/store completion precedes the next step.
+#[derive(Debug)]
+pub(crate) enum InvocationArgumentStep<'a> {
+    Allocate {
+        length: usize,
+        recipe: &'a ExpandedArguments,
+    },
+    Operand {
+        expression: &'a Expr,
+        conversion: &'a CallArgumentConversion,
+        tail: Option<usize>,
+    },
+}
+impl CallPlan {
+    pub(crate) fn member(&self) -> &MemberKey {
+        &self.member
+    }
+    pub(crate) fn receiver_role(&self) -> ReceiverRole {
+        self.receiver_role
+    }
+    pub(crate) fn parameters(&self) -> &[ValueType] {
+        &self.parameters
+    }
+    pub(crate) fn result(&self) -> &ValueType {
+        &self.result
+    }
+    pub(crate) fn conversions(&self) -> &[CallArgumentConversion] {
+        &self.conversions
+    }
+    pub(crate) fn expanded(&self) -> Option<&ExpandedArguments> {
+        self.expanded.as_ref()
+    }
+    pub(crate) fn argument_steps<'a>(
+        &'a self,
+        args: &'a [Expr],
+    ) -> Result<Vec<InvocationArgumentStep<'a>>, Frontier> {
+        if args.len() != self.conversions.len() {
+            return Err(Frontier::new(
+                "jvm_argument_shape",
+                "current operands differ from selected conversion recipe",
+            ));
+        }
+        let fixed = self
+            .expanded
+            .as_ref()
+            .map_or(args.len(), |expanded| expanded.fixed);
+        let mut steps = Vec::new();
+        for (index, (expression, conversion)) in args.iter().zip(&self.conversions).enumerate() {
+            if index == fixed {
+                if let Some(recipe) = &self.expanded {
+                    steps.push(InvocationArgumentStep::Allocate {
+                        length: args.len() - fixed,
+                        recipe,
+                    });
+                }
+            }
+            steps.push(InvocationArgumentStep::Operand {
+                expression,
+                conversion,
+                tail: self
+                    .expanded
+                    .as_ref()
+                    .filter(|_| index >= fixed)
+                    .map(|_| index - fixed),
+            });
+        }
+        if fixed == args.len() {
+            if let Some(recipe) = &self.expanded {
+                steps.push(InvocationArgumentStep::Allocate { length: 0, recipe });
+            }
+        }
+        Ok(steps)
+    }
+}
+#[derive(Debug, Clone)]
+pub(crate) enum Operation {
+    Name,
+    This,
+    Null,
+    StringLiteral(Vec<u16>),
+    Field(FieldKey),
+    ClassLiteral(ClassKey),
+    Call(CallPlan),
+    New(CallPlan),
+    ArrayRead,
+    ArrayLength,
+    ArrayInitializer {
+        element: ValueType,
+        component: Option<ClassKey>,
+    },
+    ReferenceIdentity,
+    PrimitiveCast,
+    Conditional,
+}
+#[derive(Debug, Clone)]
+pub(crate) enum Route {
+    Planned(Operation),
+    DelegatePrimitive,
+    Unsupported(Frontier),
+}
+#[derive(Debug)]
+struct ExpressionPlan<'a> {
+    expression: &'a Expr,
+    snapshot: Expr,
+    route: Route,
+}
+#[derive(Debug, Clone, Copy)]
+enum AlgorithmProvenance<'a> {
+    Raw(&'a TypeDecl),
+    Prepared(&'a CurrentBodyProvenance),
+}
+#[derive(Debug)]
+pub(crate) struct BodyPlan<'a> {
+    unit: PathBuf,
+    owner: &'a TypeDecl,
+    owner_snapshot: TypeDecl,
+    program: &'a Program,
+    provenance: AlgorithmProvenance<'a>,
+    fragment: BodyFragment<'a>,
+    context: OriginalExecutableContext,
+    result: JavaType,
+    expressions: Vec<ExpressionPlan<'a>>,
+    fields: Vec<(String, String, FieldKey)>,
+    receiver_name: String,
+    context_name: String,
+    frontiers: Vec<Frontier>,
+}
+impl<'a> BodyPlan<'a> {
+    pub(crate) fn build(input: BodyInput<'a>) -> Result<Self, Frontier> {
+        if !input.world.is_jvm() {
+            return Err(Frontier::new(
+                "jvm_world",
+                "operation plan requires upfront JVM world",
+            ));
+        }
+        input.environment.validate_unchanged()?;
+        let source_hash = format!(
+            "{:x}",
+            Sha256::digest(input.context.original_source().as_bytes())
+        );
+        if !input.world.raw_source_sha256().contains(&source_hash) {
+            return Err(Frontier::new(
+                "jvm_world_source",
+                "context was not in upfront raw JVM-world census",
+            ));
+        }
+        let original = owner_id(input.owner)?;
+        if input.census.source(original).is_none() {
+            return Err(Frontier::new(
+                "jvm_owner_origin",
+                "current source owner has no expected byte census",
+            ));
+        }
+        let parsed = crate::parser::parse_java_source(input.context.original_source());
+        if parsed.diagnostics.has_errors() {
+            return Err(Frontier::new(
+                "jvm_original_parse",
+                "executable context original source does not parse",
+            ));
+        }
+        input
+            .environment
+            .bind_index(input.unit, &parsed.original_syntax)?;
+        if !parsed
+            .original_syntax
+            .executable_contexts()
+            .contains(input.context)
+        {
+            return Err(Frontier::new(
+                "jvm_context_origin",
+                "context absent from exact original syntax",
+            ));
+        }
+        validate_body_provenance(&input)?;
+        let provenance = match input.provenance {
+            Some(proof) => AlgorithmProvenance::Prepared(proof),
+            None => AlgorithmProvenance::Raw(
+                &input
+                    .census
+                    .source(original)
+                    .ok_or_else(|| Frontier::new("jvm_body_provenance", "raw source owner absent"))?
+                    .original_owner,
+            ),
+        };
+        let (result, roots) = validate_fragment(input.owner, input.fragment, input.context)?;
+        input
+            .census
+            .validate_callable_family(input.owner, input.fragment)?;
+
+        if !current_owner_in_program(input.program, input.owner) {
+            return Err(Frontier::new(
+                "jvm_owner_scope",
+                "current owner not exact program declaration",
+            ));
+        }
+        let mut expressions = vec![];
+        for root in roots {
+            collect_expression(root, &mut expressions);
+        }
+        let mut seen = BTreeSet::new();
+        expressions.retain(|expr| seen.insert(*expr as *const Expr as usize));
+        let mut fields = vec![];
+        for member in &input.owner.members {
+            if let Member::Field(field) = member {
+                let key = input.census.field(input.owner, field)?;
+                fields.push((field.name.clone(), key.name.clone(), key));
+            }
+        }
+        let mut identifiers = BTreeSet::new();
+        // Reserve declaration names too, including unused locals/parameters.
+        // A callback context/receiver must not be shadowed by original Java.
+        for member in &input.owner.members {
+            match member {
+                Member::Method(method) => {
+                    for param in &method.params {
+                        identifiers.insert(param.name.clone());
+                    }
+                }
+                Member::Constructor(ctor) => {
+                    for param in &ctor.params {
+                        identifiers.insert(param.name.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        fn local_names(statements: &[Stmt], out: &mut BTreeSet<String>) {
+            for statement in statements {
+                match statement {
+                    Stmt::VarDecl { name, .. } => {
+                        out.insert(name.clone());
+                    }
+                    Stmt::Block(block) | Stmt::LabeledBlock { body: block, .. } => {
+                        local_names(&block.statements, out)
+                    }
+                    Stmt::If {
+                        then_block,
+                        else_block,
+                        ..
+                    } => {
+                        local_names(&then_block.statements, out);
+                        if let Some(block) = else_block {
+                            local_names(&block.statements, out);
+                        }
+                    }
+                    Stmt::While { body, .. }
+                    | Stmt::DoWhile { body, .. }
+                    | Stmt::EnhancedFor { body, .. } => local_names(&body.statements, out),
+                    Stmt::For { init, body, .. } => {
+                        local_names(init, out);
+                        local_names(&body.statements, out);
+                    }
+                    Stmt::Try {
+                        resources,
+                        body,
+                        catches,
+                        finally_block,
+                    } => {
+                        local_names(resources, out);
+                        local_names(&body.statements, out);
+                        for catch in catches {
+                            local_names(&catch.body.statements, out);
+                        }
+                        if let Some(block) = finally_block {
+                            local_names(&block.statements, out);
+                        }
+                    }
+                    Stmt::Switch { cases, .. } => {
+                        for case in cases {
+                            local_names(&case.statements, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for member in &input.owner.members {
+            match member {
+                Member::Method(method) => {
+                    if let Some(block) = &method.body {
+                        local_names(&block.statements, &mut identifiers);
+                    }
+                }
+                Member::Constructor(ctor) => {
+                    if let Some(block) = &ctor.body {
+                        local_names(&block.statements, &mut identifiers);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for expr in &expressions {
+            if let Expr::Var(name) = expr {
+                identifiers.insert(name.clone());
+            }
+        }
+        let fresh = |base: &str| {
+            let mut name = base.to_string();
+            while identifiers.contains(&name) {
+                name.push('_');
+            }
+            name
+        };
+        let receiver_name = fresh("__jvm_receiver");
+        let context_name = fresh("__jvm_context");
+        let mut planned = vec![];
+        let mut frontiers = vec![];
+        for expression in expressions {
+            let route = plan_expression(&input, expression, &fields);
+            if let Route::Unsupported(reason) = &route {
+                frontiers.push(reason.clone());
+            }
+            planned.push(ExpressionPlan {
+                expression,
+                snapshot: expression.clone(),
+                route,
+            });
+        }
+        input.environment.validate_unchanged()?;
+        Ok(Self {
+            unit: input.unit.to_path_buf(),
+            owner: input.owner,
+            owner_snapshot: input.owner.clone(),
+            program: input.program,
+            provenance,
+            fragment: input.fragment,
+            context: input.context.clone(),
+            result,
+            expressions: planned,
+            fields,
+            receiver_name,
+            context_name,
+            frontiers,
+        })
+    }
+    pub(crate) fn owner(&self) -> &'a TypeDecl {
+        self.owner
+    }
+    pub(crate) fn unit(&self) -> &Path {
+        &self.unit
+    }
+    pub(crate) fn fragment(&self) -> BodyFragment<'a> {
+        self.fragment
+    }
+    pub(crate) fn context(&self) -> &OriginalExecutableContext {
+        &self.context
+    }
+    pub(crate) fn result_type(&self) -> &JavaType {
+        &self.result
+    }
+    pub(crate) fn receiver_name(&self) -> &str {
+        &self.receiver_name
+    }
+    pub(crate) fn context_name(&self) -> &str {
+        &self.context_name
+    }
+    pub(crate) fn frontiers(&self) -> &[Frontier] {
+        &self.frontiers
+    }
+    pub(crate) fn return_shape(
+        &self,
+        reps: &crate::representation::RepresentationPlan,
+    ) -> Option<crate::slot_shape::RustSlotShape> {
+        crate::shape_projection::return_shape_for_java_type(reps, &self.result)
+    }
+    pub(crate) fn matches_current(&self) -> bool {
+        (match self.provenance {
+            AlgorithmProvenance::Raw(original) => self.owner == original,
+            AlgorithmProvenance::Prepared(proof) => self.program == &proof.expected,
+        }) && self.owner == &self.owner_snapshot
+            && self
+                .expressions
+                .iter()
+                .all(|entry| entry.expression == &entry.snapshot)
+    }
+    pub(crate) fn certified_current_body(&self) -> Result<CertifiedCurrentBody<'_, 'a>, Frontier> {
+        if !self.matches_current() {
+            return Err(Frontier::new(
+                "jvm_body_provenance",
+                "current algorithm no longer matches its certified source recipe",
+            ));
+        }
+        if let Some(frontier) = self.frontiers.first() {
+            return Err(frontier.clone());
+        }
+        Ok(CertifiedCurrentBody { body: self })
+    }
+    pub(crate) fn operation(&self, expr: &Expr) -> Route {
+        if !self.matches_current() {
+            return Route::Unsupported(Frontier::new(
+                "jvm_stale_body",
+                "typed current fragment changed",
+            ));
+        }
+        self.expressions
+            .iter()
+            .find(|entry| std::ptr::eq(entry.expression, expr))
+            .map(|entry| entry.route.clone())
+            .unwrap_or_else(|| {
+                Route::Unsupported(Frontier::new(
+                    "jvm_foreign_expression",
+                    "expression is outside exact current fragment",
+                ))
+            })
+    }
+    pub(crate) fn own_field(&self, name: &str) -> Result<Option<&FieldKey>, Frontier> {
+        let mut rows = self
+            .fields
+            .iter()
+            .filter(|(current, original, _)| current == name || original == name);
+        let Some((_, _, field)) = rows.next() else {
+            return Ok(None);
+        };
+        if rows.next().is_some() {
+            return Err(Frontier::new(
+                "jvm_ambiguous_field",
+                "multiple original fields match current spelling",
+            ));
+        }
+        Ok(Some(field))
+    }
+}
+
+/// Opaque borrowed provenance for assignment-boundary consumers. This token
+/// certifies the unchanged algorithm only; it grants no member/conversion ABI.
+/// Its owned environment was minted only after original javac completed without
+/// ERROR diagnostics, including the original implicit assignment boundaries.
+#[derive(Clone, Copy)]
+pub(crate) struct CertifiedCurrentBody<'plan, 'body> {
+    body: &'plan BodyPlan<'body>,
+}
+impl<'plan, 'body> CertifiedCurrentBody<'plan, 'body> {
+    pub(crate) fn fragment(&self) -> BodyFragment<'body> {
+        self.body.fragment
+    }
+    pub(crate) fn owner(&self) -> &'body TypeDecl {
+        self.body.owner
+    }
+    pub(crate) fn program(&self) -> &'body Program {
+        self.body.program
+    }
+    pub(crate) fn result_type(&self) -> &JavaType {
+        &self.body.result
+    }
+    pub(crate) fn matches_current(&self) -> bool {
+        self.body.matches_current() && self.body.frontiers.is_empty()
+    }
+    pub(crate) fn direct_field_rhs(&self, expression: &Expr) -> Option<&'body FieldDecl> {
+        if !self.matches_current() {
+            return None;
+        }
+        match self.body.fragment {
+            BodyFragment::FieldRhs { field, value }
+            | BodyFragment::ConstructorFinalRhs { field, value, .. }
+            | BodyFragment::InitializerFinalRhs { field, value, .. }
+                if std::ptr::eq(value, expression) =>
+            {
+                Some(field)
+            }
+            _ => None,
+        }
+    }
+    pub(crate) fn return_target(&self, expression: &Expr) -> Option<&'body JavaType> {
+        if !self.matches_current() {
+            return None;
+        }
+        let BodyFragment::Method(method) = self.body.fragment else {
+            return None;
+        };
+        fn contains(statements: &[Stmt], expression: &Expr) -> bool {
+            statements.iter().any(|statement| match statement {
+                Stmt::Return(Some(value)) => std::ptr::eq(value, expression),
+                Stmt::Block(block)
+                | Stmt::LabeledBlock { body: block, .. }
+                | Stmt::While { body: block, .. }
+                | Stmt::DoWhile { body: block, .. }
+                | Stmt::EnhancedFor { body: block, .. } => contains(&block.statements, expression),
+                Stmt::If {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
+                    contains(&then_block.statements, expression)
+                        || else_block
+                            .as_ref()
+                            .is_some_and(|block| contains(&block.statements, expression))
+                }
+                Stmt::For { init, body, .. } => {
+                    contains(init, expression) || contains(&body.statements, expression)
+                }
+                Stmt::Switch { cases, .. } => cases
+                    .iter()
+                    .any(|case| contains(&case.statements, expression)),
+                _ => false,
+            })
+        }
+        contains(&method.body.as_ref()?.statements, expression).then_some(&method.return_type)
+    }
+}
+
+fn current_owner_in_program(program: &Program, owner: &TypeDecl) -> bool {
+    fn visit(types: &[TypeDecl], owner: &TypeDecl) -> bool {
+        types.iter().any(|ty|std::ptr::eq(ty,owner)||ty.members.iter().any(|member|matches!(member,Member::Type(child)if visit(std::slice::from_ref(child),owner))))
+    }
+    visit(&program.types, owner)
+}
+fn statement_roots<'a>(statements: &'a [Stmt], out: &mut Vec<&'a Expr>) {
+    for statement in statements {
+        match statement {
+            Stmt::VarDecl { initializer, .. } | Stmt::Return(initializer) => {
+                out.extend(initializer.iter())
+            }
+            Stmt::Assign { target, value } => {
+                out.push(target);
+                out.push(value);
+            }
+            Stmt::Expr(value) | Stmt::Throw(value) => out.push(value),
+            Stmt::Block(body) | Stmt::LabeledBlock { body, .. } => {
+                statement_roots(&body.statements, out)
+            }
+            Stmt::If {
+                condition,
+                then_block,
+                else_block,
+            } => {
+                out.push(condition);
+                statement_roots(&then_block.statements, out);
+                if let Some(block) = else_block {
+                    statement_roots(&block.statements, out);
+                }
+            }
+            Stmt::While {
+                condition, body, ..
+            }
+            | Stmt::DoWhile {
+                condition, body, ..
+            } => {
+                out.push(condition);
+                statement_roots(&body.statements, out);
+            }
+            Stmt::For {
+                init,
+                condition,
+                update,
+                body,
+                ..
+            } => {
+                statement_roots(init, out);
+                out.extend(condition.iter());
+                out.extend(update);
+                statement_roots(&body.statements, out);
+            }
+            Stmt::EnhancedFor { iterable, body, .. } => {
+                out.push(iterable);
+                statement_roots(&body.statements, out);
+            }
+            Stmt::Switch { selector, cases } => {
+                out.push(selector);
+                for case in cases {
+                    for label in &case.labels {
+                        if let SwitchLabel::Expr(expr) = label {
+                            out.push(expr);
+                        }
+                    }
+                    statement_roots(&case.statements, out);
+                }
+            }
+            Stmt::Try {
+                resources,
+                body,
+                catches,
+                finally_block,
+            } => {
+                statement_roots(resources, out);
+                statement_roots(&body.statements, out);
+                for catch in catches {
+                    statement_roots(&catch.body.statements, out);
+                }
+                if let Some(block) = finally_block {
+                    statement_roots(&block.statements, out);
+                }
+            }
+            Stmt::ConstructorInvocation { args, .. } => out.extend(args),
+            _ => {}
+        }
+    }
+}
+fn collect_expression<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
+    out.push(expr);
+    match expr {
+        Expr::FieldAccess(receiver, _)
+        | Expr::Unary { expr: receiver, .. }
+        | Expr::Cast { expr: receiver, .. }
+        | Expr::InstanceOf { expr: receiver, .. } => collect_expression(receiver, out),
+        Expr::ArrayAccess(array, index)
+        | Expr::Binary {
+            left: array,
+            right: index,
+            ..
+        } => {
+            collect_expression(array, out);
+            collect_expression(index, out);
+        }
+        Expr::Ternary {
+            condition,
+            then_expr,
+            else_expr,
+        } => {
+            collect_expression(condition, out);
+            collect_expression(then_expr, out);
+            collect_expression(else_expr, out);
+        }
+        Expr::Call { receiver, args, .. }
+        | Expr::New {
+            qualifier: receiver,
+            args,
+            ..
+        } => {
+            if let Some(receiver) = receiver {
+                collect_expression(receiver, out);
+            }
+            for arg in args {
+                collect_expression(arg, out);
+            }
+        }
+        Expr::ArrayCreation {
+            dimensions,
+            initializer,
+            ..
+        } => {
+            for value in dimensions {
+                collect_expression(value, out);
+            }
+            if let Some(values) = initializer {
+                for value in values {
+                    collect_expression(value, out);
+                }
+            }
+        }
+        Expr::ArrayInitializer(values) => {
+            for value in values {
+                collect_expression(value, out);
+            }
+        }
+        Expr::Switch { selector, cases } => {
+            collect_expression(selector, out);
+            for case in cases {
+                collect_expression(&case.value, out);
+            }
+        }
+        Expr::MethodReference {
+            receiver: Some(receiver),
+            ..
+        } => collect_expression(receiver, out),
+        _ => {}
+    }
+}
+fn validate_statement_world(statements: &[Stmt]) -> Result<(), Frontier> {
+    for statement in statements {
+        match statement {
+            Stmt::Try { .. } => {
+                return Err(Frontier::new(
+                    "jvm_try_completion",
+                    "try/catch/finally completion still uses native Throwable carriers",
+                ));
+            }
+            Stmt::Block(block)
+            | Stmt::LabeledBlock { body: block, .. }
+            | Stmt::While { body: block, .. }
+            | Stmt::DoWhile { body: block, .. }
+            | Stmt::EnhancedFor { body: block, .. } => validate_statement_world(&block.statements)?,
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                validate_statement_world(&then_block.statements)?;
+                if let Some(block) = else_block {
+                    validate_statement_world(&block.statements)?;
+                }
+            }
+            Stmt::For { init, body, .. } => {
+                validate_statement_world(init)?;
+                validate_statement_world(&body.statements)?;
+            }
+            Stmt::Switch { cases, .. } => {
+                for case in cases {
+                    validate_statement_world(&case.statements)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+fn validate_fragment<'a>(
+    owner: &'a TypeDecl,
+    fragment: BodyFragment<'a>,
+    context: &OriginalExecutableContext,
+) -> Result<(JavaType, Vec<&'a Expr>), Frontier> {
+    match fragment {
+        BodyFragment::Method(method) => {
+            if let Some(body) = &method.body {
+                validate_statement_world(&body.statements)?;
+            }
+        }
+        BodyFragment::ConstructorStatements { statements, .. }
+        | BodyFragment::InitializerStatements { statements, .. } => {
+            validate_statement_world(statements)?
+        }
+        BodyFragment::StaticBlock { block, .. } => {
+            validate_statement_world(&block.block.statements)?
+        }
+        _ => {}
+    }
+    let origin = owner_id(owner)?;
+    let mut roots = vec![];
+    let require_callable = |id: &OriginalDeclarationId| {
+        if context == &OriginalExecutableContext::NamedCallable(id.clone()) {
+            Ok(())
+        } else {
+            Err(Frontier::new(
+                "jvm_context_origin",
+                "named callable differs from exact executable context",
+            ))
+        }
+    };
+    let result = match fragment {
+        BodyFragment::Method(method) => {
+            if !owner
+                .members
+                .iter()
+                .any(|member| matches!(member,Member::Method(m)if std::ptr::eq(m,method)))
+            {
+                return Err(Frontier::new(
+                    "jvm_fragment_origin",
+                    "method is not actual owner member",
+                ));
+            }
+            let original = method
+                .original_type_context
+                .as_ref()
+                .and_then(|index| index.named_declaration_at(method.span, "method_declaration"))
+                .filter(|id| id.is_direct_method_of(origin))
+                .ok_or_else(|| {
+                    Frontier::new(
+                        "jvm_fragment_origin",
+                        "method has another original declaring owner",
+                    )
+                })?;
+            require_callable(original)?;
+            let body = method.body.as_ref().ok_or_else(|| {
+                Frontier::new(
+                    "jvm_fragment_body",
+                    "abstract/native method has no Rust algorithm body",
+                )
+            })?;
+            statement_roots(&body.statements, &mut roots);
+            method.return_type.clone()
+        }
+        BodyFragment::ConstructorStatements {
+            constructor,
+            action_index,
+            statements,
+        } => {
+            let planned = crate::jvm_constructor_actions::plan(owner, constructor)
+                .map_err(|e| Frontier::new("jvm_constructor_fragment", format!("{e:?}")))?;
+            require_callable(planned.original())?;
+            if !matches!(planned.actions().get(action_index),Some(crate::jvm_constructor_actions::Action::Statements{phase:crate::jvm_constructor_actions::Phase::Body,statements:actual})if actual.len()==statements.len()&&std::ptr::eq(actual.as_ptr(),statements.as_ptr()))
+            {
+                return Err(Frontier::new(
+                    "jvm_constructor_fragment",
+                    "statements differ from exact constructor action",
+                ));
+            }
+            statement_roots(statements, &mut roots);
+            JavaType::Void
+        }
+        BodyFragment::ConstructorFinalRhs {
+            constructor,
+            action_index,
+            field,
+            value,
+        } => {
+            let planned = crate::jvm_constructor_actions::plan(owner, constructor)
+                .map_err(|e| Frontier::new("jvm_constructor_fragment", format!("{e:?}")))?;
+            require_callable(planned.original())?;
+            if !matches!(planned.actions().get(action_index),Some(crate::jvm_constructor_actions::Action::FinalStore{phase:crate::jvm_constructor_actions::Phase::Body,field:actual,value:rhs})if std::ptr::eq(*actual,field)&&std::ptr::eq(*rhs,value))
+            {
+                return Err(Frontier::new(
+                    "jvm_constructor_fragment",
+                    "RHS differs from immediate declaring final action",
+                ));
+            }
+            roots.push(value);
+            field.ty.clone()
+        }
+        BodyFragment::FieldRhs { field, value } => {
+            if !owner
+                .members
+                .iter()
+                .any(|member| matches!(member,Member::Field(f)if std::ptr::eq(f,field)))
+                || !field
+                    .initializer
+                    .as_ref()
+                    .is_some_and(|expr| std::ptr::eq(expr, value))
+            {
+                return Err(Frontier::new(
+                    "jvm_fragment_origin",
+                    "RHS is not actual current field initializer",
+                ));
+            }
+            let id = field
+                .original_type_use
+                .as_ref()
+                .map(|u| u.declaration())
+                .filter(|id| id.is_direct_field_of(origin))
+                .ok_or_else(|| {
+                    Frontier::new(
+                        "jvm_field_origin",
+                        "field initializer has wrong original owner",
+                    )
+                })?;
+            if !matches!(context,OriginalExecutableContext::FieldInitializer{field:actual,..}if actual==id)
+            {
+                return Err(Frontier::new(
+                    "jvm_context_origin",
+                    "field initializer context differs",
+                ));
+            }
+            roots.push(value);
+            field.ty.clone()
+        }
+        BodyFragment::InitializerStatements {
+            initializer,
+            action_index,
+            statements,
+        } => {
+            let actions =
+                crate::jvm_constructor_actions::initializer_actions(owner, initializer)
+                    .map_err(|e| Frontier::new("jvm_initializer_fragment", format!("{e:?}")))?;
+            if !matches!(context,OriginalExecutableContext::InitializerBlock{owner:actual,span,is_static:false,..}if actual==origin&&*span==initializer.span())
+            {
+                return Err(Frontier::new(
+                    "jvm_context_origin",
+                    "instance block context differs",
+                ));
+            }
+            if !matches!(actions.get(action_index),Some(crate::jvm_constructor_actions::Action::Statements{statements:actual,..})if actual.len()==statements.len()&&std::ptr::eq(actual.as_ptr(),statements.as_ptr()))
+            {
+                return Err(Frontier::new(
+                    "jvm_initializer_fragment",
+                    "instance statements differ",
+                ));
+            }
+            statement_roots(statements, &mut roots);
+            JavaType::Void
+        }
+        BodyFragment::InitializerFinalRhs {
+            initializer,
+            action_index,
+            field,
+            value,
+        } => {
+            let actions =
+                crate::jvm_constructor_actions::initializer_actions(owner, initializer)
+                    .map_err(|e| Frontier::new("jvm_initializer_fragment", format!("{e:?}")))?;
+            if !matches!(context,OriginalExecutableContext::InitializerBlock{owner:actual,span,is_static:false,..}if actual==origin&&*span==initializer.span())
+            {
+                return Err(Frontier::new(
+                    "jvm_context_origin",
+                    "instance final context differs",
+                ));
+            }
+            if !matches!(actions.get(action_index),Some(crate::jvm_constructor_actions::Action::FinalStore{field:actual,value:rhs,..})if std::ptr::eq(*actual,field)&&std::ptr::eq(*rhs,value))
+            {
+                return Err(Frontier::new(
+                    "jvm_initializer_fragment",
+                    "instance final RHS differs",
+                ));
+            }
+            roots.push(value);
+            field.ty.clone()
+        }
+        BodyFragment::StaticBlock { block, ordinal } => {
+            if !owner
+                .static_init_blocks
+                .get(ordinal)
+                .is_some_and(|actual| std::ptr::eq(actual, block))
+            {
+                return Err(Frontier::new(
+                    "jvm_static_fragment",
+                    "static block is not actual owner slot",
+                ));
+            }
+            if !matches!(context,OriginalExecutableContext::InitializerBlock{owner:actual,is_static:true,..}if actual==origin)
+            {
+                return Err(Frontier::new(
+                    "jvm_context_origin",
+                    "static block context differs",
+                ));
+            }
+            let parsed = crate::parser::parse_java_source(context.original_source());
+            let mut contexts=parsed.original_syntax.executable_contexts().iter().filter(|ctx|matches!(ctx,OriginalExecutableContext::InitializerBlock{owner:actual,is_static:true,..}if actual==origin)).collect::<Vec<_>>();
+            contexts.sort_by_key(|context| context.source_span().start());
+            if contexts.get(ordinal).copied() != Some(context) {
+                return Err(Frontier::new(
+                    "jvm_context_origin",
+                    "static block original ordinal differs",
+                ));
+            }
+            statement_roots(&block.block.statements, &mut roots);
+            JavaType::Void
+        }
+    };
+    Ok((result, roots))
+}
+fn own_field<'a>(
+    fields: &'a [(String, String, FieldKey)],
+    name: &str,
+) -> Result<Option<&'a FieldKey>, Frontier> {
+    let mut rows = fields
+        .iter()
+        .filter(|(current, original, _)| current == name || original == name);
+    let row = rows.next();
+    if rows.next().is_some() {
+        return Err(Frontier::new(
+            "jvm_ambiguous_field",
+            "multiple original fields match",
+        ));
+    }
+    Ok(row.map(|(_, _, key)| key))
+}
+/// Component identities cannot be inferred from the selected method's module.
+/// These two bootstrap language identities are fixed; SOURCE identities come
+/// only from the actual expected-definition census, never from a binary name.
+fn vararg_component(census: &MetadataCensus, descriptor: &str) -> Result<ClassKey, Frontier> {
+    let mut sources = census
+        .classes
+        .iter()
+        .filter(|source| source.key.descriptor == descriptor);
+    if let Some(source) = sources.next() {
+        if sources.next().is_some() || source.key.source_owner.is_none() {
+            return Err(Frontier::new(
+                "jvm_vararg_component",
+                "ambiguous SOURCE component identity",
+            ));
+        }
+        return Ok(source.key.clone());
+    }
+    match descriptor {
+        "Ljava/lang/Object;" => Ok(ClassKey::platform("java.lang.Object", "java.base")),
+        "Ljava/lang/String;" => Ok(ClassKey::platform("java.lang.String", "java.base")),
+        _ => Err(Frontier::new(
+            "jvm_vararg_component",
+            "reference component needs actual original Class/module identity beyond a descriptor",
+        )),
+    }
+}
+fn plan_invocation_adaptation(
+    census: &MetadataCensus,
+    declared: &classfile::MethodDescriptor,
+    receipt: crate::original_java_authority::VerifiedInvocationAdaptation<'_>,
+    count: usize,
+) -> Result<(Vec<CallArgumentConversion>, Option<ExpandedArguments>), Frontier> {
+    if let Some(reason) = receipt.frontier() {
+        return Err(Frontier::new("jvm_argument_conversion", reason));
+    }
+    let expanded = match receipt.arity() {
+        InvocationArity::Fixed if declared.parameters().len() == count => None,
+        InvocationArity::Expanded
+            if receipt.fixed_argument_count() <= count
+                && declared.parameters().len() == receipt.fixed_argument_count() + 1 =>
+        {
+            let element =
+                classfile::field_descriptor(receipt.vararg_component_descriptor().ok_or_else(
+                    || Frontier::new("jvm_varargs", "missing component descriptor"),
+                )?)?;
+            let array = receipt
+                .vararg_array_descriptor()
+                .ok_or_else(|| Frontier::new("jvm_varargs", "missing array descriptor"))?;
+            if declared
+                .parameters()
+                .last()
+                .map(ValueType::descriptor)
+                .as_deref()
+                != Some(array)
+                || array != format!("[{}", element.descriptor())
+            {
+                return Err(Frontier::new(
+                    "jvm_varargs",
+                    "declared array/component differs from verified expansion",
+                ));
+            }
+            let component = if element.is_reference() {
+                Some(vararg_component(census, &element.descriptor())?)
+            } else if element == ValueType::Primitive(PrimitiveType::Char) {
+                None
+            } else {
+                return Err(Frontier::new(
+                    "jvm_vararg_array_lane",
+                    "runtime array mechanics currently support char and reference components",
+                ));
+            };
+            Some(ExpandedArguments {
+                fixed: receipt.fixed_argument_count(),
+                element,
+                component,
+            })
+        }
+        _ => {
+            return Err(Frontier::new(
+                "jvm_varargs",
+                "unsupported invocation arity/shape",
+            ));
+        }
+    };
+    if receipt.conversions().len() != count {
+        return Err(Frontier::new(
+            "jvm_argument_conversion",
+            "missing operand conversion recipes",
+        ));
+    }
+    let conversions = receipt
+        .conversions()
+        .iter()
+        .enumerate()
+        .map(|(index, conversion)| {
+            let source = if conversion.source_descriptor() == "NULL" {
+                None
+            } else {
+                Some(classfile::field_descriptor(conversion.source_descriptor())?)
+            };
+            let target = classfile::field_descriptor(conversion.target_descriptor())?;
+            let expected = if let Some(expansion) = &expanded {
+                if index >= expansion.fixed {
+                    &expansion.element
+                } else {
+                    &declared.parameters()[index]
+                }
+            } else {
+                &declared.parameters()[index]
+            };
+            // Generic formal reference widening changes only the nominal descriptor;
+            // all references still retain the same actual JVM header.
+            if !target.supported()
+                || source.as_ref().is_some_and(|source| !source.supported())
+                || !(*expected == target || expected.is_reference() && target.is_reference())
+            {
+                return Err(Frontier::new(
+                    "jvm_argument_conversion",
+                    "unsupported conversion lane or declared formal mismatch",
+                ));
+            }
+            let bridge = conversion
+                .bridge()
+                .map(|bridge| {
+                    let descriptor = classfile::method_descriptor(bridge.descriptor())?;
+                    if !descriptor.parameters().iter().all(ValueType::supported)
+                        || !descriptor.result().supported()
+                    {
+                        return Err(Frontier::new(
+                            "jvm_argument_conversion",
+                            "boxing bridge needs unsupported JNI lane",
+                        ));
+                    }
+                    Ok(MemberKey {
+                        owner: ClassKey::platform(bridge.binary_owner(), bridge.module()),
+                        name: bridge.name().into(),
+                        descriptor: bridge.descriptor().into(),
+                        mode: if bridge.is_static() {
+                            InvocationMode::Static
+                        } else {
+                            InvocationMode::Virtual
+                        },
+                        source_declaration: None,
+                    })
+                })
+                .transpose()?;
+            if conversion.kind() == ArgumentConversionKind::PrimitiveWiden
+                && !(source.as_ref() == Some(&ValueType::Primitive(PrimitiveType::Char))
+                    && target == ValueType::Primitive(PrimitiveType::Int))
+            {
+                return Err(Frontier::new(
+                    "jvm_argument_conversion",
+                    "primitive widening currently supports char to int only",
+                ));
+            }
+            if conversion.kind() == ArgumentConversionKind::UnboxWiden {
+                let result = classfile::method_descriptor(
+                    bridge
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Frontier::new("jvm_argument_conversion", "missing unbox bridge")
+                        })?
+                        .descriptor(),
+                )?;
+                if result.result() != &ValueType::Primitive(PrimitiveType::Char)
+                    || target != ValueType::Primitive(PrimitiveType::Int)
+                {
+                    return Err(Frontier::new(
+                        "jvm_argument_conversion",
+                        "unbox widening currently supports Character to int only",
+                    ));
+                }
+            }
+            Ok(CallArgumentConversion {
+                kind: conversion.kind(),
+                source,
+                target,
+                bridge,
+            })
+        })
+        .collect::<Result<Vec<_>, Frontier>>()?;
+    Ok((conversions, expanded))
+}
+fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<CallPlan, Frontier> {
+    let (selected, args, current, adaptation) = if let Expr::Call {
+        origin,
+        name,
+        args,
+        resolved,
+        ..
+    } = expr
+    {
+        let site = origin.original_site().ok_or_else(|| {
+            Frontier::new(
+                "jvm_call_origin",
+                "synthetic/current call has no exact original site",
+            )
+        })?;
+        if site.original_name() != name {
+            return Err(Frontier::new(
+                "jvm_call_origin",
+                "current method name differs from original site",
+            ));
+        }
+        let selected = input
+            .environment
+            .method_selection(input.unit, input.context, site)?
+            .ok_or_else(|| {
+                Frontier::new(
+                    "jvm_method_selection",
+                    "no original selected method at this context/site",
+                )
+            })?;
+        if resolved
+            .as_ref()
+            .is_some_and(|call| !call.invocation_is_consistent())
+        {
+            return Err(Frontier::new(
+                "jvm_call_current",
+                "current selected invocation is inconsistent",
+            ));
+        }
+        (
+            selected,
+            args.as_slice(),
+            resolved.as_ref().map(|call| &call.return_type),
+            input
+                .environment
+                .method_invocation_adaptation(input.unit, input.context, site)?,
+        )
+    } else if let Expr::New {
+        origin,
+        args,
+        body: None,
+        qualifier: None,
+        resolved,
+        ..
+    } = expr
+    {
+        let site = origin
+            .source_span()
+            .ok_or_else(|| Frontier::new("jvm_new_origin", "new has no original site"))?;
+        let selected = input
+            .environment
+            .constructor_new_selection_in_context(input.unit, input.context, site)?
+            .ok_or_else(|| {
+                Frontier::new(
+                    "jvm_constructor_selection",
+                    "no original selected constructor at this context/site",
+                )
+            })?;
+        if resolved
+            .as_ref()
+            .is_some_and(|call| !call.invocation_is_consistent())
+        {
+            return Err(Frontier::new(
+                "jvm_new_current",
+                "current selected constructor is inconsistent",
+            ));
+        }
+        (
+            selected,
+            args.as_slice(),
+            None,
+            input
+                .environment
+                .constructor_invocation_adaptation(input.unit, input.context, site)?,
+        )
+    } else {
+        return Err(Frontier::new(
+            "jvm_call_origin",
+            "unsupported current call/new form",
+        ));
+    };
+    if selected.context() != input.context
+        || selected.caller_binary_owner()
+            != input
+                .owner
+                .source_names
+                .as_ref()
+                .ok_or_else(|| Frontier::new("jvm_owner_origin", "missing source names"))?
+                .binary
+    {
+        return Err(Frontier::new(
+            "jvm_call_context",
+            "original caller owner differs from fragment",
+        ));
+    }
+    if is_new != (selected.invocation_mode() == InvocationMode::Constructor) {
+        return Err(Frontier::new(
+            "jvm_call_mode",
+            "new/method original invocation mode mismatch",
+        ));
+    }
+    if selected.invocation_mode() == InvocationMode::Interface {
+        return Err(Frontier::new(
+            "jvm_interface_call",
+            "ordinary interface calls require a noninitializing JVM callsite adapter",
+        ));
+    }
+    let descriptor = classfile::method_descriptor(selected.declared_erasure_descriptor())?;
+    let instantiated = classfile::method_descriptor(selected.instantiated_descriptor())?;
+    if descriptor.result() != instantiated.result() {
+        return Err(Frontier::new(
+            "jvm_invocation_result_cast",
+            "generic invocation result needs a separate original checked-result proof",
+        ));
+    }
+    let adaptation = adaptation.ok_or_else(|| {
+        Frontier::new(
+            "jvm_argument_conversion",
+            "selected invocation has no genuine original applicability/conversion receipt",
+        )
+    })?;
+    let (conversions, expanded) =
+        plan_invocation_adaptation(input.census, &descriptor, adaptation, args.len())?;
+    if !descriptor.parameters().iter().all(ValueType::supported) || !descriptor.result().supported()
+    {
+        return Err(Frontier::new(
+            "jvm_value_lane",
+            "selected member needs an unsupported primitive JNI value lane",
+        ));
+    }
+    if let Some(current) = current {
+        let actual =
+            classfile::field_descriptor(selected.invocation_result_descriptor()).or_else(|_| {
+                if selected.invocation_result_descriptor() == "V" {
+                    Ok::<ValueType, String>(ValueType::Void)
+                } else {
+                    Err("invalid result descriptor".into())
+                }
+            })?;
+        if !compatible_java(&actual, current) {
+            return Err(Frontier::new(
+                "jvm_call_current",
+                "current result lost original primitive/reference family",
+            ));
+        }
+    }
+    let owner = input.census.selected_class(selected)?;
+    let member = MemberKey {
+        owner,
+        name: if is_new {
+            "<init>".into()
+        } else {
+            selected.name().into()
+        },
+        descriptor: selected.declared_erasure_descriptor().into(),
+        mode: selected.invocation_mode(),
+        source_declaration: selected.target_source_declaration().cloned(),
+    };
+    Ok(CallPlan {
+        member,
+        receiver_role: selected.receiver_role(),
+        conversions,
+        expanded,
+        parameters: descriptor.parameters().to_vec(),
+        result: if is_new {
+            ValueType::Reference(format!(
+                "L{};",
+                selected.target_binary_owner().replace('.', "/")
+            ))
+        } else {
+            descriptor.result().clone()
+        },
+    })
+}
+/// A deliberately closed subset of JLS constant strings. The general folder
+/// also evaluates conditional dead branches, which is insufficient evidence for
+/// Java constant-expression interning. Admit syntax first, then reuse its UTF16
+/// arithmetic; no names, fields, casts, numbers or effectful branches enter.
+fn closed_literal_string_add(expr: &Expr) -> Option<Vec<u16>> {
+    fn closed(expr: &Expr) -> bool {
+        match expr {
+            Expr::Literal(Literal::String(_) | Literal::StringUtf16(_)) => true,
+            Expr::Binary {
+                op: BinaryOp::Add,
+                left,
+                right,
+            } => closed(left) && closed(right),
+            _ => false,
+        }
+    }
+    if !matches!(
+        expr,
+        Expr::Binary {
+            op: BinaryOp::Add,
+            ..
+        }
+    ) || !closed(expr)
+    {
+        return None;
+    }
+    match crate::source_constant_values::fold_constant_expr(
+        expr,
+        &crate::source_constant_values::ConstantScope::new(),
+    ) {
+        Some(crate::source_constant_values::ConstantValue::String(units)) => Some(units),
+        _ => None,
+    }
+}
+fn plan_expression(
+    input: &BodyInput<'_>,
+    expr: &Expr,
+    fields: &[(String, String, FieldKey)],
+) -> Route {
+    let planned: Result<Option<Operation>, Frontier> = (|| {
+        Ok(match expr {
+            Expr::Literal(Literal::Null) => Some(Operation::Null),
+            Expr::Literal(Literal::String(value)) => {
+                Some(Operation::StringLiteral(value.encode_utf16().collect()))
+            }
+            Expr::Literal(Literal::StringUtf16(value)) => {
+                Some(Operation::StringLiteral(value.clone()))
+            }
+            Expr::Literal(_) => None,
+            Expr::Binary {
+                op: BinaryOp::Add, ..
+            } => closed_literal_string_add(expr).map(Operation::StringLiteral),
+            Expr::Var(_) => Some(Operation::Name),
+            Expr::This => Some(Operation::This),
+            Expr::FieldAccess(receiver, name) if matches!(receiver.as_ref(), Expr::This) => {
+                Some(Operation::Field(
+                    own_field(fields, name)?
+                        .ok_or_else(|| {
+                            Frontier::new("jvm_field_selection", "no exact own declaring field")
+                        })?
+                        .clone(),
+                ))
+            }
+            Expr::FieldAccess(_, name) if name == "length" => Some(Operation::ArrayLength),
+            Expr::FieldAccess(..) => {
+                return Err(Frontier::new(
+                    "jvm_field_selection",
+                    "foreign/inherited receiver requires its original typed declaring-field selection",
+                ));
+            }
+            Expr::Call { .. } => Some(Operation::Call(selected_call(input, expr, false)?)),
+            Expr::New { .. } => Some(Operation::New(selected_call(input, expr, true)?)),
+            Expr::ArrayAccess(..) => Some(Operation::ArrayRead),
+            Expr::ArrayInitializer(_) => {
+                let BodyFragment::FieldRhs { field, value } = input.fragment else {
+                    return Err(Frontier::new(
+                        "jvm_array_type",
+                        "array initializer needs exact field descriptor or selected argument conversion",
+                    ));
+                };
+                if !std::ptr::eq(value, expr) {
+                    return Err(Frontier::new(
+                        "jvm_array_type",
+                        "nested array initializer component is unproved",
+                    ));
+                }
+                let key = input.census.field(input.owner, field)?;
+                let component = key.descriptor.strip_prefix('[').ok_or_else(|| {
+                    Frontier::new("jvm_array_type", "field initializer is not array")
+                })?;
+                let element = classfile::field_descriptor(component)?;
+                let class = if element.is_reference() {
+                    Some(input.census.component_class(component)?)
+                } else {
+                    None
+                };
+                if !matches!(
+                    element,
+                    ValueType::Primitive(PrimitiveType::Char) | ValueType::Reference(_)
+                ) {
+                    return Err(Frontier::new(
+                        "jvm_array_lane",
+                        "only actual char/reference arrays are implemented",
+                    ));
+                }
+                Some(Operation::ArrayInitializer {
+                    element,
+                    component: class,
+                })
+            }
+            Expr::ClassLiteral(_) => {
+                let BodyFragment::FieldRhs { field, value } = input.fragment else {
+                    return Err(Frontier::new(
+                        "jvm_class_literal_type",
+                        "class literal requires exact direct original field RHS",
+                    ));
+                };
+                if !std::ptr::eq(value, expr) {
+                    return Err(Frontier::new(
+                        "jvm_class_literal_type",
+                        "class literal is outside direct field RHS",
+                    ));
+                }
+                let selected = input
+                    .environment
+                    .field_rhs_class_literal_selection(input.unit, input.context, field)?
+                    .ok_or_else(|| {
+                        Frontier::new(
+                            "jvm_class_literal_type",
+                            "missing exact original executable TYPE receipt",
+                        )
+                    })?;
+                let class = match selected.selected() {
+                    crate::original_java_authority::OriginalJavaTypeSelection::Declared {
+                        binary_name,
+                        module,
+                        origin: crate::original_java_authority::OriginalSelectedTypeOrigin::Class,
+                        ..
+                    } => ClassKey::platform(binary_name, module),
+                    crate::original_java_authority::OriginalJavaTypeSelection::Declared {
+                        binary_name,
+                        origin: crate::original_java_authority::OriginalSelectedTypeOrigin::Source,
+                        ..
+                    } => {
+                        let mut rows = input.census.classes.iter().filter(|class| {
+                            class.key.binary_name().as_deref() == Some(binary_name.as_str())
+                        });
+                        let row = rows.next().ok_or_else(|| {
+                            Frontier::new(
+                                "jvm_class_literal_type",
+                                "selected Source class is not defined in expected closure",
+                            )
+                        })?;
+                        if rows.next().is_some() {
+                            return Err(Frontier::new(
+                                "jvm_class_literal_type",
+                                "ambiguous Source class definition",
+                            ));
+                        }
+                        row.key.clone()
+                    }
+                    _ => {
+                        return Err(Frontier::new(
+                            "jvm_class_literal_type",
+                            "primitive/array class binding remains explicit frontier",
+                        ));
+                    }
+                };
+                if class.descriptor() != selected.erasure_descriptor() {
+                    return Err(Frontier::new(
+                        "jvm_class_literal_type",
+                        "selected graph/descriptor disagreement",
+                    ));
+                }
+                Some(Operation::ClassLiteral(class))
+            }
+            Expr::ArrayCreation { .. } => {
+                return Err(Frontier::new(
+                    "jvm_array_type",
+                    "explicit array creation needs original component TYPE-site receipt",
+                ));
+            }
+            Expr::Binary {
+                op: BinaryOp::Eq | BinaryOp::Ne,
+                ..
+            } => Some(Operation::ReferenceIdentity),
+            Expr::Binary { .. } | Expr::Unary { .. } => None,
+            Expr::Cast {
+                ty: JavaType::Primitive(_),
+                ..
+            } => Some(Operation::PrimitiveCast),
+            Expr::Cast { .. } | Expr::InstanceOf { .. } => {
+                return Err(Frontier::new(
+                    "jvm_cast_type",
+                    "reference cast/instanceof requires exact original target Class receipt",
+                ));
+            }
+            Expr::Ternary { .. } => Some(Operation::Conditional),
+            Expr::Super => {
+                return Err(Frontier::new(
+                    "jvm_super_value",
+                    "super is only an authenticated special-call receiver",
+                ));
+            }
+            _ => {
+                return Err(Frontier::new(
+                    "jvm_expression_frontier",
+                    "unsupported JVM expression cannot use native lowering",
+                ));
+            }
+        })
+    })();
+    match planned {
+        Ok(Some(operation)) => Route::Planned(operation),
+        Ok(None) => Route::DelegatePrimitive,
+        Err(reason) => Route::Unsupported(reason),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Codec {
+    BoxInt,
+    UnboxInt,
+    BoxBoolean,
+    UnboxBoolean,
+    BoxChar,
+    UnboxChar,
+    StringIntern,
+}
+pub(crate) fn codec_member(codec: Codec) -> MemberKey {
+    let (owner, name, descriptor, mode) = match codec {
+        Codec::BoxInt => (
+            "java.lang.Integer",
+            "valueOf",
+            "(I)Ljava/lang/Integer;",
+            InvocationMode::Static,
+        ),
+        Codec::UnboxInt => (
+            "java.lang.Integer",
+            "intValue",
+            "()I",
+            InvocationMode::Virtual,
+        ),
+        Codec::BoxBoolean => (
+            "java.lang.Boolean",
+            "valueOf",
+            "(Z)Ljava/lang/Boolean;",
+            InvocationMode::Static,
+        ),
+        Codec::UnboxBoolean => (
+            "java.lang.Boolean",
+            "booleanValue",
+            "()Z",
+            InvocationMode::Virtual,
+        ),
+        Codec::BoxChar => (
+            "java.lang.Character",
+            "valueOf",
+            "(C)Ljava/lang/Character;",
+            InvocationMode::Static,
+        ),
+        Codec::UnboxChar => (
+            "java.lang.Character",
+            "charValue",
+            "()C",
+            InvocationMode::Virtual,
+        ),
+        Codec::StringIntern => (
+            "java.lang.String",
+            "intern",
+            "()Ljava/lang/String;",
+            InvocationMode::Virtual,
+        ),
+    };
+    MemberKey {
+        owner: ClassKey::platform(owner, "java.base"),
+        name: name.into(),
+        descriptor: descriptor.into(),
+        mode,
+        source_declaration: None,
+    }
+}
+pub(crate) fn abi_codec(ty: &JavaType, boxing: bool) -> Result<Option<Codec>, Frontier> {
+    match ty {
+        JavaType::Void => Ok(None),
+        JavaType::Primitive(PrimitiveType::Int) => Ok(Some(if boxing {
+            Codec::BoxInt
+        } else {
+            Codec::UnboxInt
+        })),
+        JavaType::Primitive(PrimitiveType::Boolean) => Ok(Some(if boxing {
+            Codec::BoxBoolean
+        } else {
+            Codec::UnboxBoolean
+        })),
+        JavaType::Primitive(PrimitiveType::Char) => Ok(Some(if boxing {
+            Codec::BoxChar
+        } else {
+            Codec::UnboxChar
+        })),
+        JavaType::Primitive(_) => Err(Frontier::new(
+            "jvm_callback_codec",
+            "unsupported callback primitive ABI",
+        )),
+        _ => Ok(None),
+    }
+}
+impl BodyPlan<'_> {
+    pub(crate) fn parameters(&self) -> &[Param] {
+        match self.fragment {
+            BodyFragment::Method(method) => &method.params,
+            BodyFragment::ConstructorStatements { constructor, .. }
+            | BodyFragment::ConstructorFinalRhs { constructor, .. } => &constructor.params,
+            _ => &[],
+        }
+    }
+}
+#[derive(Debug)]
+pub(crate) struct MetadataPlan {
+    classes: Vec<ClassKey>,
+    fields: Vec<FieldKey>,
+    methods: Vec<MemberKey>,
+    constructors: Vec<MemberKey>,
+}
+impl MetadataPlan {
+    pub(crate) fn for_bodies(
+        census: &MetadataCensus,
+        bodies: &[&BodyPlan<'_>],
+    ) -> Result<Self, Frontier> {
+        let mut classes = BTreeMap::new();
+        let mut fields = BTreeMap::new();
+        let mut methods = BTreeMap::new();
+        let mut constructors = BTreeMap::new();
+        let mut member = |key: MemberKey| {
+            classes.insert(key.owner.sort_key(), key.owner.clone());
+            if key.mode == InvocationMode::Constructor {
+                constructors.insert(key.sort_key(), key);
+            } else {
+                methods.insert(key.sort_key(), key);
+            }
+        };
+        for body in bodies {
+            if !body.matches_current() {
+                return Err(Frontier::new(
+                    "jvm_stale_body",
+                    "body changed before metadata binding",
+                ));
+            }
+            let original = owner_id(body.owner)?;
+            let source = census.source(original).ok_or_else(|| {
+                Frontier::new("jvm_owner_origin", "body owner absent from census")
+            })?;
+            // The actual declaring Class also supplies callback entry checking.
+            // Insert after the member closure is no longer borrowed below.
+            for param in body.parameters() {
+                if let Some(codec) = abi_codec(&param.ty, false)? {
+                    member(codec_member(codec));
+                }
+            }
+            if let Some(codec) = abi_codec(body.result_type(), true)? {
+                member(codec_member(codec));
+            }
+            for entry in &body.expressions {
+                match &entry.route {
+                    Route::Planned(Operation::Call(call) | Operation::New(call)) => {
+                        member(call.member.clone());
+                        for conversion in &call.conversions {
+                            if let Some(bridge) = &conversion.bridge {
+                                member(bridge.clone());
+                            }
+                        }
+                    }
+                    Route::Planned(Operation::StringLiteral(_)) => {
+                        member(codec_member(Codec::StringIntern))
+                    }
+                    Route::Planned(Operation::Field(field)) => {
+                        if field.constant.is_none() {
+                            fields.insert(field.sort_key(), field.clone());
+                        } else if matches!(field.constant, Some(ConstantValue::String(_))) {
+                            member(codec_member(Codec::StringIntern));
+                        }
+                    }
+                    Route::Planned(Operation::Name) => {
+                        if let Expr::Var(name) = entry.expression {
+                            if let Some(field) = body.own_field(name)? {
+                                if field.constant.is_none() {
+                                    fields.insert(field.sort_key(), field.clone());
+                                } else if matches!(field.constant, Some(ConstantValue::String(_))) {
+                                    member(codec_member(Codec::StringIntern));
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let _ = source;
+        }
+        drop(member);
+        for body in bodies {
+            let source = census
+                .source(owner_id(body.owner)?)
+                .ok_or_else(|| Frontier::new("jvm_owner_origin", "body owner absent"))?;
+            classes.insert(source.key.sort_key(), source.key.clone());
+            for entry in &body.expressions {
+                if let Route::Planned(Operation::Call(call) | Operation::New(call)) = &entry.route {
+                    if let Some(component) = call
+                        .expanded
+                        .as_ref()
+                        .and_then(|expanded| expanded.component.as_ref())
+                    {
+                        classes.insert(component.sort_key(), component.clone());
+                    }
+                }
+                if let Route::Planned(Operation::ClassLiteral(class)) = &entry.route {
+                    classes.insert(class.sort_key(), class.clone());
+                }
+                if let Route::Planned(Operation::ArrayInitializer {
+                    component: Some(class),
+                    ..
+                }) = &entry.route
+                {
+                    classes.insert(class.sort_key(), class.clone());
+                }
+            }
+        }
+        for field in fields.values() {
+            if !field.value_type()?.supported() {
+                return Err(Frontier::new(
+                    "jvm_field_lane",
+                    "requested field has unsupported primitive JNI lane",
+                ));
+            }
+            classes.insert(field.owner.sort_key(), field.owner.clone());
+        }
+        Ok(Self {
+            classes: classes.into_values().collect(),
+            fields: fields.into_values().collect(),
+            methods: methods.into_values().collect(),
+            constructors: constructors.into_values().collect(),
+        })
+    }
+    pub(crate) fn classes(&self) -> &[ClassKey] {
+        &self.classes
+    }
+    pub(crate) fn fields(&self) -> &[FieldKey] {
+        &self.fields
+    }
+    pub(crate) fn methods(&self) -> &[MemberKey] {
+        &self.methods
+    }
+    pub(crate) fn constructors(&self) -> &[MemberKey] {
+        &self.constructors
+    }
+    pub(crate) fn class_index(&self, key: &ClassKey) -> Result<usize, Frontier> {
+        self.classes
+            .iter()
+            .position(|current| current == key)
+            .ok_or_else(|| Frontier::new("jvm_metadata_binding", "exact Class key not requested"))
+    }
+    pub(crate) fn field_index(&self, key: &FieldKey) -> Result<usize, Frontier> {
+        self.fields
+            .iter()
+            .position(|current| current == key)
+            .ok_or_else(|| Frontier::new("jvm_metadata_binding", "exact field key not requested"))
+    }
+    pub(crate) fn method_index(&self, key: &MemberKey) -> Result<usize, Frontier> {
+        self.methods
+            .iter()
+            .position(|current| current == key)
+            .ok_or_else(|| Frontier::new("jvm_metadata_binding", "exact method key not requested"))
+    }
+    pub(crate) fn constructor_index(&self, key: &MemberKey) -> Result<usize, Frontier> {
+        self.constructors
+            .iter()
+            .position(|current| current == key)
+            .ok_or_else(|| {
+                Frontier::new(
+                    "jvm_metadata_binding",
+                    "exact constructor key not requested",
+                )
+            })
+    }
+}
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BoundBodyPlan<'a, 'body> {
+    body: &'a BodyPlan<'body>,
+    metadata: &'a MetadataPlan,
+}
+impl<'a, 'body> BoundBodyPlan<'a, 'body> {
+    pub(crate) fn bind(
+        body: &'a BodyPlan<'body>,
+        metadata: &'a MetadataPlan,
+    ) -> Result<Self, Frontier> {
+        if !body.matches_current() {
+            return Err(Frontier::new(
+                "jvm_stale_body",
+                "body changed before emission",
+            ));
+        }
+        if let Some(frontier) = body.frontiers.first() {
+            return Err(frontier.clone());
+        }
+        for entry in &body.expressions {
+            if let Route::Planned(Operation::Call(call) | Operation::New(call)) = &entry.route {
+                for conversion in call.conversions() {
+                    if let Some(bridge) = conversion.bridge() {
+                        metadata.method_index(bridge)?;
+                    }
+                }
+                if let Some(component) = call.expanded().and_then(ExpandedArguments::component) {
+                    metadata.class_index(component)?;
+                }
+            }
+            match &entry.route {
+                Route::Planned(Operation::Call(call)) => {
+                    metadata.method_index(call.member())?;
+                }
+                Route::Planned(Operation::New(call)) => {
+                    metadata.constructor_index(call.member())?;
+                }
+                Route::Planned(Operation::Field(field)) if field.constant.is_none() => {
+                    metadata.field_index(field)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(Self { body, metadata })
+    }
+    pub(crate) fn body(&self) -> &'a BodyPlan<'body> {
+        self.body
+    }
+    pub(crate) fn metadata(&self) -> &'a MetadataPlan {
+        self.metadata
+    }
+}
+#[cfg(test)]
+#[path = "jvm_operation_plan_tests.rs"]
+mod tests;

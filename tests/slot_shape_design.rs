@@ -10200,7 +10200,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             args: Vec::new(),
         }
     );
-    let capacity_arg = Expr::Call {
+    let capacity_arg = Expr::Call { origin: Default::default(),
         type_args: Vec::new(),
         receiver: Some(Box::new(Expr::Var("names".to_string()))),
         name: "size".to_string(),
@@ -14369,7 +14369,7 @@ class UsesUnimportedExternalStaticFactory {
                         name,
                         args,
                         resolved,
-                    }),
+                     .. }),
                 ..
             } if type_args.is_empty() => Some((
                 receiver.as_deref(),
@@ -15003,7 +15003,7 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
     ));
     assert!(matches!(
         plan_call_statement(
-            &Expr::Call { type_args: Vec::new(),
+            &Expr::Call { origin: Default::default(), type_args: Vec::new(),
                 receiver: None,
                 name: "setValue".to_string(),
                 args: vec![Expr::Literal(Literal::Int(7))],
@@ -15018,7 +15018,7 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
         }) if field_name == "value"
     ));
     let for_each_receiver = Expr::Var("names".to_string());
-    let for_each_body = Expr::Call {
+    let for_each_body = Expr::Call { origin: Default::default(),
         type_args: Vec::new(),
         receiver: None,
         name: "emit".to_string(),
@@ -15027,7 +15027,7 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
     };
     assert!(matches!(
         plan_call_statement(
-            &Expr::Call { type_args: Vec::new(),
+            &Expr::Call { origin: Default::default(), type_args: Vec::new(),
                 receiver: Some(Box::new(for_each_receiver)),
                 name: "forEach".to_string(),
                 args: vec![Expr::Lambda { origin: Default::default(),
@@ -15050,7 +15050,7 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
         }) if param_names == vec!["name"]
     ));
     let two_param_for_each_body = LambdaBody::Block(Block {
-        statements: vec![Stmt::Expr(Expr::Call {
+        statements: vec![Stmt::Expr(Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::Var("dest".to_string()))),
             name: "put".to_string(),
@@ -15060,7 +15060,7 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
     });
     assert!(matches!(
         plan_call_statement(
-            &Expr::Call { type_args: Vec::new(),
+            &Expr::Call { origin: Default::default(), type_args: Vec::new(),
                 receiver: Some(Box::new(Expr::Var("source".to_string()))),
                 name: "forEach".to_string(),
                 args: vec![Expr::Lambda { origin: Default::default(),
@@ -15093,7 +15093,7 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
     ));
     assert!(matches!(
         plan_call_statement(
-            &Expr::Call { type_args: Vec::new(),
+            &Expr::Call { origin: Default::default(), type_args: Vec::new(),
                 receiver: Some(Box::new(Expr::Var("Arrays".to_string()))),
                 name: "sort".to_string(),
                 args: vec![Expr::Var("values".to_string())],
@@ -15110,7 +15110,7 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
     ));
     assert!(matches!(
         plan_call_statement(
-            &Expr::Call { type_args: Vec::new(),
+            &Expr::Call { origin: Default::default(), type_args: Vec::new(),
                 receiver: Some(Box::new(Expr::Var("Arrays".to_string()))),
                 name: "sort".to_string(),
                 args: vec![
@@ -15131,7 +15131,7 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
     ));
     assert!(matches!(
         plan_call_statement(
-            &Expr::Call { type_args: Vec::new(),
+            &Expr::Call { origin: Default::default(), type_args: Vec::new(),
                 receiver: Some(Box::new(Expr::Var("Collections".to_string()))),
                 name: "sort".to_string(),
                 args: vec![Expr::Var("values".to_string())],
@@ -15147,7 +15147,7 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
     ));
     assert!(matches!(
         plan_call_statement(
-            &Expr::Call { type_args: Vec::new(),
+            &Expr::Call { origin: Default::default(), type_args: Vec::new(),
                 receiver: Some(Box::new(Expr::Var("Collections".to_string()))),
                 name: "sort".to_string(),
                 args: vec![
@@ -18522,7 +18522,7 @@ class Dog implements Animal {}
 
 #[test]
 fn conversion_plan_uses_target_slot_shape_for_unresolved_unknown_calls() {
-    let unresolved_call = Expr::Call {
+    let unresolved_call = Expr::Call { origin: Default::default(),
         type_args: Vec::new(),
         receiver: None,
         name: "defaultNames".to_string(),

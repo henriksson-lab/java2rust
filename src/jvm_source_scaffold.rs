@@ -174,6 +174,9 @@ impl ForwardingHeaderPlan {
     pub(crate) fn original_units(&self) -> &[SourceUnit] {
         &self.originals
     }
+    pub(crate) fn matches_environment(&self, environment: &VerifiedOriginalEnvironment) -> bool {
+        self.environment.as_ref() == environment
+    }
     pub(crate) fn validate_unchanged(&self) -> Result<(), String> {
         self.environment.validate_unchanged()?;
         for unit in &self.originals {

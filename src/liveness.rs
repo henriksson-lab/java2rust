@@ -161,12 +161,18 @@ impl LivenessAnalysis {
 
     /// Analyze a callable body. Nothing is live on normal exit.
     pub(crate) fn for_body(body: &Block) -> Self {
+        Self::for_statements(&body.statements)
+    }
+
+    /// Analyze the borrowed statement slice in place. Statement/declaration
+    /// identities remain those in the original body, including nested nodes.
+    pub(crate) fn for_statements(statements: &[Stmt]) -> Self {
         let mut analysis = Self::default();
-        analysis.record_scopes_block(body, &mut ScopeMap::new());
+        analysis.record_scopes_statements(statements, &mut ScopeMap::new());
         let exit = HashSet::new();
-        analysis.block_live_in(body, &exit, None);
+        analysis.statements_live_in(statements, &exit, None);
         analysis.pass = Pass::Writes;
-        analysis.block_live_in(body, &exit, None);
+        analysis.statements_live_in(statements, &exit, None);
         analysis.pass = Pass::Reads;
         analysis
     }
@@ -183,21 +189,29 @@ impl LivenessAnalysis {
         rebound: &[String],
         enclosing_live: &[String],
     ) -> Self {
+        Self::for_loop_statements(&block.statements, rebound, enclosing_live)
+    }
+
+    pub(crate) fn for_loop_statements(
+        statements: &[Stmt],
+        rebound: &[String],
+        enclosing_live: &[String],
+    ) -> Self {
         let mut analysis = Self::default();
-        analysis.record_scopes_block(block, &mut ScopeMap::new());
+        analysis.record_scopes_statements(statements, &mut ScopeMap::new());
         let enclosing = enclosing_live
             .iter()
             .map(|name| Binding::new(name, OUTER_DECL))
             .collect::<HashSet<_>>();
         analysis.pass = Pass::Reads;
         analysis.loop_fixpoint(&enclosing, |analysis, carried| {
-            let mut live = analysis.block_live_in(block, carried, Some(carried));
+            let mut live = analysis.statements_live_in(statements, carried, Some(carried));
             live.retain(|binding| !rebound.contains(&binding.name));
             live
         });
         analysis.pass = Pass::Writes;
         analysis.loop_fixpoint(&enclosing, |analysis, carried| {
-            let mut live = analysis.block_live_in(block, carried, Some(carried));
+            let mut live = analysis.statements_live_in(statements, carried, Some(carried));
             live.retain(|binding| !rebound.contains(&binding.name));
             live
         });
@@ -346,8 +360,12 @@ impl LivenessAnalysis {
     /// Record the scope in effect at each statement, so reads can be resolved to
     /// declarations. Runs forward, which is the order scoping is defined in.
     fn record_scopes_block(&mut self, block: &Block, scope: &mut ScopeMap) {
+        self.record_scopes_statements(&block.statements, scope);
+    }
+
+    fn record_scopes_statements(&mut self, statements: &[Stmt], scope: &mut ScopeMap) {
         let outer = scope.clone();
-        for stmt in &block.statements {
+        for stmt in statements {
             self.record_scopes_stmt(stmt, scope);
         }
         *scope = outer;
@@ -490,8 +508,17 @@ impl LivenessAnalysis {
         live_out: &HashSet<Binding>,
         loop_live: Option<&HashSet<Binding>>,
     ) -> HashSet<Binding> {
+        self.statements_live_in(&block.statements, live_out, loop_live)
+    }
+
+    fn statements_live_in(
+        &mut self,
+        statements: &[Stmt],
+        live_out: &HashSet<Binding>,
+        loop_live: Option<&HashSet<Binding>>,
+    ) -> HashSet<Binding> {
         let mut live = live_out.clone();
-        for stmt in block.statements.iter().rev() {
+        for stmt in statements.iter().rev() {
             live = self.stmt_live_in(stmt, &live, loop_live);
         }
         live
@@ -848,6 +875,44 @@ mod tests {
 
     fn int(value: i32) -> Expr {
         Expr::Literal(crate::java_ir::Literal::Int(value))
+    }
+
+    #[test]
+    fn statement_slice_analysis_keeps_original_statement_and_declaration_identity() {
+        let block = Block {
+            statements: vec![
+                Stmt::Expr(var("outside")),
+                decl("value", int(1)),
+                Stmt::Assign {
+                    target: var("value"),
+                    value: Expr::Binary {
+                        op: BinaryOp::Add,
+                        left: Box::new(var("value")),
+                        right: Box::new(int(2)),
+                    },
+                },
+                Stmt::Return(Some(var("value"))),
+            ],
+        };
+        let slice = &block.statements[1..];
+        let analysis = LivenessAnalysis::for_statements(slice);
+        assert_eq!(
+            analysis.binding_is_live_after(&slice[0], "value"),
+            Some(true)
+        );
+        assert_eq!(
+            analysis.binding_is_mutated_after(&slice[0], "value"),
+            Some(true)
+        );
+        let returned = analysis.live_out_bindings_for(&slice[1]).unwrap();
+        assert!(returned.contains(&Binding::new("value", stmt_id(&slice[0]))));
+        assert!(analysis.live_out_for(&block.statements[0]).is_none());
+        assert!(analysis.live_out_for(&slice[0].clone()).is_none());
+        let entire = LivenessAnalysis::for_body(&block);
+        assert_eq!(
+            analysis.live_out_for(&slice[1]),
+            entire.live_out_for(&slice[1])
+        );
     }
 
     #[test]

@@ -39,6 +39,38 @@ fn main() {
     );
     println!("cargo:rustc-env=JAVA2RUST_JVM_BUILD_JDK={}", jdk.display());
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let helper = PathBuf::from("native/java/java2rust/jvm/runtime/CallerFrames.java");
+    println!("cargo:rerun-if-changed={}", helper.display());
+    for tool in ["bin/java", "bin/javac", "lib/modules", "release"] {
+        println!("cargo:rerun-if-changed={}", jdk.join(tool).display());
+    }
+    let helper_out = out.join("caller-helper");
+    std::fs::create_dir_all(&helper_out).expect("helper output");
+    let mut javac = Command::new(jdk.join("bin/javac"));
+    for variable in [
+        "JAVA_TOOL_OPTIONS",
+        "_JAVA_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "JDK_JAVAC_OPTIONS",
+        "CLASSPATH",
+    ] {
+        javac.env_remove(variable);
+    }
+    run(javac
+        .args([
+            "-J-Xss8m",
+            "-g:none",
+            "-proc:none",
+            "-encoding",
+            "UTF-8",
+            "-classpath",
+            "",
+            "-sourcepath",
+            "",
+            "-d",
+        ])
+        .arg(&helper_out)
+        .arg(&helper));
     run(
         Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()))
             .args([

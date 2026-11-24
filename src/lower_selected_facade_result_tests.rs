@@ -14,7 +14,7 @@ fn selected(result:ResultAbi,nullable:bool)->(LowerCtx<'static>,ShapeEnv,Expr){
     let java=crate::parser::parse_hierarchy_type("java.lang.Character");
     let java=if nullable{crate::types::nullable_java_type(java)}else{java};
     let mut env=ShapeEnv::new();env.insert_param_shape_with_java_type("ch",RustSlotShape::for_storage(java.clone()),java);
-    let call=Expr::Call{receiver:Some(Box::new(Expr::Var("ch".into()))),name:"charValue".into(),type_args:vec![],args:vec![],resolved:None};
+    let call=Expr::Call{ origin: Default::default(),receiver:Some(Box::new(Expr::Var("ch".into()))),name:"charValue".into(),type_args:vec![],args:vec![],resolved:None};
     let base=tests::lower_test_ctx_with_facts(facts);
     (LowerCtx{result_propagation_mode:ResultPropagationMode::Propagate,..base},env,call)
 }

@@ -7935,7 +7935,7 @@ mod tests {
             }],
             modifiers: Vec::new(),
             body: Some(Block {
-                statements: vec![Stmt::Expr(Expr::Call {
+                statements: vec![Stmt::Expr(Expr::Call { origin: Default::default(),
                     type_args: Vec::new(),
                     receiver: Some(Box::new(Expr::Var("Collections".to_string()))),
                     name: "sort".to_string(),

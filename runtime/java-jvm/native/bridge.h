@@ -44,6 +44,14 @@ typedef struct {
 } j2rjvm_callback_output;
 typedef j2rjvm_callback_output (*j2rjvm_callback_fn)(void *,int32_t,void *,void **,int32_t,int32_t);
 int32_t j2rjvm_callbacks_begin(j2rjvm_vm *vm,void *bridge_class,j2rjvm_callback_fn invoke,void *context,void **error);
+typedef struct {
+ int32_t operation;
+ void *owner;
+ const uint16_t *method; int32_t method_count;
+ const uint16_t *descriptor; int32_t descriptor_count;
+ int32_t bci;
+} j2rjvm_callback_permit;
+int32_t j2rjvm_callbacks_begin_authenticated(j2rjvm_vm *vm,void *bridge_class,void *helper_class,const j2rjvm_callback_permit *permits,int32_t count,j2rjvm_callback_fn invoke,void *context,void **error);
 int32_t j2rjvm_callbacks_end(j2rjvm_vm *vm,void **error);
 
 int32_t j2rjvm_create(const char *classpath,int32_t check_jni,j2rjvm_vm **result);
@@ -88,4 +96,28 @@ int32_t j2rjvm_field_get_char(j2rjvm_vm *vm,const j2rjvm_field_info *field,void 
 int32_t j2rjvm_field_set_char(j2rjvm_vm *vm,const j2rjvm_field_info *field,void *receiver,uint16_t value,void **error);
 int32_t j2rjvm_field_get_reference(j2rjvm_vm *vm,const j2rjvm_field_info *field,void *receiver,void **result,void **error);
 int32_t j2rjvm_field_set_reference(j2rjvm_vm *vm,const j2rjvm_field_info *field,void *receiver,void *value,void **error);
+
+/* Finite checked platform mechanics. Metadata contains owning actual Class
+ * globals; no IDs are acquired until an actual selected operation. */
+typedef struct j2rjvm_member j2rjvm_member;
+typedef union { int32_t i; uint8_t z; uint16_t c; void *reference; } j2rjvm_payload;
+typedef struct { int32_t kind; j2rjvm_payload payload; } j2rjvm_value;
+typedef struct { int32_t result_kind,arity,is_static,is_interface,is_abstract,is_private; } j2rjvm_member_shape;
+enum { J2RJVM_VALUE_VOID=0, J2RJVM_VIRTUAL=0, J2RJVM_NONVIRTUAL=1, J2RJVM_STATIC=2 };
+int32_t j2rjvm_member_lookup(j2rjvm_vm *,void *,void *,void *,int32_t,j2rjvm_member **,j2rjvm_member_shape *,void **);
+int32_t j2rjvm_member_drop(j2rjvm_vm *,j2rjvm_member *);
+int32_t j2rjvm_member_call(j2rjvm_vm *,const j2rjvm_member *,int32_t,void *,const j2rjvm_value *,int32_t,j2rjvm_value *,void **);
+int32_t j2rjvm_member_new(j2rjvm_vm *,const j2rjvm_member *,const j2rjvm_value *,int32_t,void **,void **);
+int32_t j2rjvm_birth_begin(j2rjvm_vm *,const j2rjvm_member *,void **,void **);
+int32_t j2rjvm_birth_finish(j2rjvm_vm *,const j2rjvm_member *,void *,const j2rjvm_value *,int32_t,void **);
+int32_t j2rjvm_static_get(j2rjvm_vm *,const j2rjvm_field_info *,int32_t,j2rjvm_value *,void **);
+int32_t j2rjvm_static_set(j2rjvm_vm *,const j2rjvm_field_info *,const j2rjvm_value *,void **);
+int32_t j2rjvm_array_length(j2rjvm_vm *,void *,int32_t *,void **);
+int32_t j2rjvm_char_array_new(j2rjvm_vm *,int32_t,void **,void **);
+int32_t j2rjvm_char_array_get(j2rjvm_vm *,void *,int32_t,uint16_t *,void **);
+int32_t j2rjvm_char_array_set(j2rjvm_vm *,void *,int32_t,uint16_t,void **);
+int32_t j2rjvm_object_array_new(j2rjvm_vm *,void *,int32_t,void *,void **,void **);
+int32_t j2rjvm_object_array_get(j2rjvm_vm *,void *,int32_t,void **,void **);
+int32_t j2rjvm_object_array_set(j2rjvm_vm *,void *,int32_t,void *,void **);
+
 #endif

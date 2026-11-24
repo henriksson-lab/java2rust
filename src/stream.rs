@@ -1629,7 +1629,7 @@ mod collector_tests {
 
     #[test]
     fn reference_array_callback_contract_is_nullable_even_when_execution_is_deferred() {
-        let call = |receiver: Expr, name: &str, args: Vec<Expr>| Expr::Call {
+        let call = |receiver: Expr, name: &str, args: Vec<Expr>| Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(receiver)),
             name: name.to_string(),

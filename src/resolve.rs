@@ -6974,7 +6974,7 @@ fn resolve_expr_calls_with_target(
             args,
             resolved,
             type_args,
-        } => {
+         .. } => {
             if let Some(receiver) = receiver {
                 resolve_expr_calls(
                     receiver,
@@ -7920,12 +7920,12 @@ fn resolve_lambda_with_expected_type(
         return;
     }
     target_uninferred_source_method_call(expr, expected_ty, current_type, symbols, env, external_facts);
-    if let Expr::Call { receiver: Some(receiver), name, args, type_args, resolved } = expr
+    if let Expr::Call { receiver: Some(receiver), name, args, type_args, resolved  , .. } = expr
         && let Some(call) = native_optional_empty_call(
             receiver, name, args, type_args, Some(expected_ty), current_type, symbols, env,
         )
     { *resolved = Some(call); return; }
-    if let Expr::Call { receiver: Some(receiver), name, args, type_args, resolved } = expr
+    if let Expr::Call { receiver: Some(receiver), name, args, type_args, resolved  , .. } = expr
         && let Some(call) = native_stream_generate_call(
             receiver, name, args, type_args, Some(expected_ty), current_type, symbols, env, external_facts,
         )
@@ -8416,7 +8416,7 @@ fn infer_resolver_expr_type_with_facts(
             args,
             resolved: None,
             type_args,
-        } => {
+         .. } => {
             let receiver_type = receiver.as_deref().map(|receiver| {
                 infer_resolver_expr_type_with_facts(
                     receiver,
@@ -9921,7 +9921,7 @@ pub(crate) fn native_method_reference_lambda_with_receiver(
     };
     Some(Expr::Lambda { origin: Default::default(),
         params,
-        body: LambdaBody::Expr(Box::new(Expr::Call {
+        body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(receiver)),
             name: method.to_string(),
@@ -14679,7 +14679,7 @@ mod tests {
         for depth in [6, 19, 40] {
             let mut expr = Expr::Var("builder".into());
             for _ in 0..depth {
-                expr = Expr::Call {
+                expr = Expr::Call { origin: Default::default(),
                     receiver: Some(Box::new(expr)),
                     name: "append".into(),
                     type_args: vec![],

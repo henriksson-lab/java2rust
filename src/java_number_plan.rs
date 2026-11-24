@@ -308,7 +308,7 @@ pub(crate) fn materialized_number_default_method(owner: &TypeDecl, primitive: Pr
         type_params: vec![], type_param_bounds: vec![], return_type: JavaType::Primitive(primitive),
         throws: vec![], params: vec![], modifiers: vec![Modifier::Public, Modifier::MaterializedNumberDefault(origin)],
         body: Some(Block { statements: vec![Stmt::Return(Some(Expr::Cast { ty: JavaType::Primitive(primitive),
-            expr: Box::new(Expr::Call { receiver: Some(Box::new(Expr::This)), name: "intValue".into(), type_args: vec![],args: vec![],resolved: None }) }))] }),
+            expr: Box::new(Expr::Call { origin: Default::default(), receiver: Some(Box::new(Expr::This)), name: "intValue".into(), type_args: vec![],args: vec![],resolved: None }) }))] }),
         span: owner.span,
     })
 }
@@ -324,7 +324,7 @@ pub(crate) fn materialized_number_default_call<'a>(owner: &TypeDecl, method: &'a
     if !origin.matches_owner(owner, operation.primitive) { return None; }
     let [Stmt::Return(Some(Expr::Cast { ty: JavaType::Primitive(primitive), expr }))] = method.body.as_ref()?.statements.as_slice() else { return None; };
     if *primitive != operation.primitive { return None; }
-    let Expr::Call { receiver: Some(receiver), name, type_args, args, resolved: Some(call) } = expr.as_ref() else { return None; };
+    let Expr::Call { receiver: Some(receiver), name, type_args, args, resolved: Some(call)  , .. } = expr.as_ref() else { return None; };
     if receiver.as_ref() != &Expr::This || name != "intValue" || !type_args.is_empty() || !args.is_empty()
         || call.kind != CallKind::Instance || call.return_type != JavaType::Primitive(PrimitiveType::Int)
         || !call.type_args.is_empty() || !call.arg_target_types.is_empty() || !call.arg_coercions.is_empty()

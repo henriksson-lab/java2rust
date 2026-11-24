@@ -45,7 +45,7 @@ pub(super) fn method_reference_lambda(arg: &Expr, inputs: &[JavaType], env: &Sha
     let name = "__java_paths_reference_first".to_string();
     Some(Expr::Lambda { origin: Default::default(), params: vec![crate::java_ir::LambdaParam {
         binding: None, source_name: name.clone(), name: name.clone(), ty: Some(inputs[0].clone()),
-    }], body: LambdaBody::Expr(Box::new(Expr::Call {
+    }], body: LambdaBody::Expr(Box::new(Expr::Call { origin: Default::default(),
         receiver: Some(Box::new(crate::parser::parse_expr(target))), name: "get".into(),
         type_args: vec![], args: vec![Expr::Var(name)], resolved: None,
     })) })

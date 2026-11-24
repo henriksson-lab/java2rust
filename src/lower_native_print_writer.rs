@@ -144,7 +144,7 @@ pub(super) fn lower_call(expr:&Expr,env:&ShapeEnv,ctx:LowerCtx)->Option<(RustExp
                 return Some((crate::unsupported::compile_error_expr("unsupported native PrintWriter.println(Object): no checked native text owner"),shape));
             }
             // Reuse the existing positive native text call plan, not Display.
-            let synthetic=Expr::Call{receiver:Some(Box::new(Expr::Var(argument_name.clone()))),name:"toString".into(),type_args:vec![],args:vec![],resolved:None};
+            let synthetic=Expr::Call{ origin: Default::default(),receiver:Some(Box::new(Expr::Var(argument_name.clone()))),name:"toString".into(),type_args:vec![],args:vec![],resolved:None};
             let (value,owned)=retain(arg,&actual,env,ctx,&native)?;
             staged.insert_local_shape(argument_name.clone(),owned.clone());
             lower_native_text_to_string(&synthetic,&staged,ctx)?;

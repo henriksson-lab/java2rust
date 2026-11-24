@@ -1,0 +1,261 @@
+//! CLASS_LITERAL observations in exact original executable contexts.
+//! No expression rewrite, class initialization or execution capability is minted.
+use super::*;
+use crate::{
+    diagnostics::Span,
+    java_ir::{Expr, FieldDecl, Member, TypeDecl},
+};
+use executable_selection::{descriptor, path, span};
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OwnedExecutableType {
+    source: PathBuf,
+    context: Option<OriginalExecutableContext>,
+    site: Option<OriginalExecutableTypeSiteId>,
+    anchor: Span,
+    written: Span,
+    selected: OriginalJavaTypeSelection,
+    descriptor: String,
+    declaration: String,
+    binder_kind: String,
+}
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct VerifiedExecutableTypeSelection<'a> {
+    row: &'a OwnedExecutableType,
+}
+impl VerifiedExecutableTypeSelection<'_> {
+    pub(crate) fn original_site(&self) -> &OriginalExecutableTypeSiteId {
+        self.row.site.as_ref().unwrap()
+    }
+    pub(crate) fn selected(&self) -> &OriginalJavaTypeSelection {
+        &self.row.selected
+    }
+    pub(crate) fn erasure_descriptor(&self) -> &str {
+        &self.row.descriptor
+    }
+    pub(crate) fn java_declaration(&self) -> &str {
+        &self.row.declaration
+    }
+    pub(crate) fn binder_kind(&self) -> &str {
+        &self.row.binder_kind
+    }
+}
+fn original_owner(
+    unit: &crate::parser::ParsedProgram,
+    s: Span,
+    binary: &str,
+) -> Result<Option<OriginalDeclarationId>, String> {
+    fn visit<'a>(t: &'a TypeDecl, s: Span, out: &mut Vec<&'a TypeDecl>) {
+        if t.span == s {
+            out.push(t);
+        }
+        for m in &t.members {
+            if let Member::Type(t) = m {
+                visit(t, s, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for t in &unit.program.types {
+        visit(t, s, &mut out);
+    }
+    let [owner] = out.as_slice() else {
+        return Ok(None);
+    };
+    if owner.source_names.as_ref().map(|n| n.binary.as_str()) != Some(binary) {
+        return Err("executable TYPE owner binary mismatch".into());
+    }
+    Ok(unit.original_syntax.named_type_declaration_at(s).cloned())
+}
+// All legal class-literal types have a concrete erasure. No TYPEVAR bound is
+// guessed; genuine binary names already include nested-class '$' separators.
+fn graph_descriptor(graph: &OriginalJavaTypeSelection) -> Option<String> {
+    Some(match graph {
+        OriginalJavaTypeSelection::Declared { binary_name, .. } => {
+            format!("L{};", binary_name.replace('.', "/"))
+        }
+        OriginalJavaTypeSelection::Array(element) => format!("[{}", graph_descriptor(element)?),
+        OriginalJavaTypeSelection::Primitive(name) => match name.as_str() {
+            "boolean" => "Z",
+            "byte" => "B",
+            "char" => "C",
+            "short" => "S",
+            "int" => "I",
+            "long" => "J",
+            "float" => "F",
+            "double" => "D",
+            _ => return None,
+        }
+        .into(),
+        OriginalJavaTypeSelection::Void => "V".into(),
+        _ => return None,
+    })
+}
+pub(super) fn parse_observation(
+    f: &[String],
+    sources: &BTreeMap<PathBuf, String>,
+    parsed: &mut BTreeMap<PathBuf, crate::parser::ParsedProgram>,
+) -> Result<OwnedExecutableType, String> {
+    if f.len() != 22 || f[10] != "CLASS_LITERAL" || f[20] != "WRITTEN" {
+        return Err("invalid executable TYPE schema/role/provenance".into());
+    }
+    let source = path(&f[0], sources)?;
+    let text = &sources[&source];
+    let cs = span(text, f, 2)?;
+    let os = span(text, f, 6)?;
+    let anchor = span(text, f, 11)?;
+    let written = span(text, f, 14)?;
+    if os.start() > cs.start()
+        || cs.end() > os.end()
+        || cs.start() > anchor.start()
+        || anchor.end() > cs.end()
+        || anchor.start() > written.start()
+        || written.end() > anchor.end()
+    {
+        return Err("executable TYPE outside original context/anchor".into());
+    }
+    let selected =
+        decode_original_type_selection(&f[17]).ok_or("invalid executable selected TYPE graph")?;
+    if !descriptor(&f[21], false, true)
+        || graph_descriptor(&selected).as_deref() != Some(f[21].as_str())
+    {
+        return Err("executable TYPE graph/descriptor mismatch".into());
+    }
+    parsed
+        .entry(source.clone())
+        .or_insert_with(|| crate::parser::parse_java_source(text));
+    let unit = &parsed[&source];
+    let owner = original_owner(unit, os, &f[9])?;
+    if !matches!(
+        f[1].as_str(),
+        "METHOD"
+            | "CONSTRUCTOR"
+            | "FIELD_INITIALIZER"
+            | "INSTANCE_INITIALIZER"
+            | "STATIC_INITIALIZER"
+    ) {
+        return Err("invalid executable TYPE context kind".into());
+    }
+    let context = unit
+        .original_syntax
+        .executable_context_at(&f[1], cs, &f[5])
+        .cloned()
+        .filter(|c| {
+            owner.as_ref().is_some_and(|owner| match c {
+                OriginalExecutableContext::NamedCallable(id) => {
+                    if f[1] == "CONSTRUCTOR" {
+                        id.is_direct_constructor_of(owner)
+                    } else {
+                        id.is_direct_method_of(owner)
+                    }
+                }
+                OriginalExecutableContext::FieldInitializer { field, .. } => {
+                    field.is_direct_field_of(owner)
+                }
+                OriginalExecutableContext::InitializerBlock { owner: id, .. } => id == owner,
+            })
+        });
+    let mut sites = unit
+        .original_syntax
+        .executable_type_sites
+        .iter()
+        .filter(|s| {
+            Some(s.executable_context()) == context.as_ref()
+                && s.anchor_span() == anchor
+                && s.written_type_span() == written
+        });
+    let site = sites.next().filter(|_| sites.next().is_none()).cloned();
+    // Unsupported local/anonymous owners do not invalidate the complete owned
+    // analysis, but a known context cannot borrow another syntax role/site.
+    if context.is_some() && site.is_none() {
+        return Err("executable TYPE is not exact original class-literal syntax".into());
+    }
+    Ok(OwnedExecutableType {
+        source,
+        context,
+        site,
+        anchor,
+        written,
+        selected,
+        descriptor: f[21].clone(),
+        declaration: f[18].clone(),
+        binder_kind: f[19].clone(),
+    })
+}
+fn original_field<'a>(types: &'a [TypeDecl], id: &OriginalDeclarationId) -> Option<&'a FieldDecl> {
+    fn visit<'a>(ty: &'a TypeDecl, id: &OriginalDeclarationId, out: &mut Vec<&'a FieldDecl>) {
+        for m in &ty.members {
+            match m {
+                Member::Field(f)
+                    if f.original_type_use
+                        .as_ref()
+                        .is_some_and(|u| &u.declaration == id) =>
+                {
+                    out.push(f)
+                }
+                Member::Type(t) => visit(t, id, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for ty in types {
+        visit(ty, id, &mut out);
+    }
+    let [field] = out.as_slice() else {
+        return None;
+    };
+    Some(field)
+}
+impl VerifiedOriginalEnvironment {
+    /// First bounded consumer: exact ORIGINAL field declaration and direct RHS
+    /// class literal. Copied/transformed fields must prove their own producer
+    /// correspondence; a sole matching observation never supplies that proof.
+    pub(crate) fn field_rhs_class_literal_selection(
+        &self,
+        path_: &Path,
+        context: &OriginalExecutableContext,
+        current: &FieldDecl,
+    ) -> Result<Option<VerifiedExecutableTypeSelection<'_>>, String> {
+        self.validate_unchanged()?;
+        let source = path_.canonicalize().map_err(|e| e.to_string())?;
+        let Some(text) = self
+            .sources
+            .get(&source)
+            .filter(|s| s.as_str() == context.original_source())
+        else {
+            return Ok(None);
+        };
+        let OriginalExecutableContext::FieldInitializer { field, span } = context else {
+            return Ok(None);
+        };
+        let parsed = crate::parser::parse_java_source(text);
+        let Some(original) = original_field(&parsed.program.types, field) else {
+            return Ok(None);
+        };
+        if original != current || !matches!(&current.initializer, Some(Expr::ClassLiteral(_))) {
+            return Ok(None);
+        }
+        let mut rows = self.executable_type_rows.iter().filter(|row| {
+            row.source == source
+                && row.context.as_ref() == Some(context)
+                && row.anchor == *span
+                && row.site.is_some()
+        });
+        let Some(row) = rows.next() else {
+            return Ok(None);
+        };
+        if rows.next().is_some() {
+            return Err("ambiguous original field RHS class literal".into());
+        }
+        let Some(Expr::ClassLiteral(ty)) = &current.initializer else {
+            return Ok(None);
+        };
+        if !selected_type_matches_declared_shape(ty, &row.selected) {
+            return Ok(None);
+        }
+        Ok(Some(VerifiedExecutableTypeSelection { row }))
+    }
+}
+#[cfg(test)]
+#[path = "../original_executable_type_tests.rs"]
+mod tests;

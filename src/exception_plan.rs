@@ -6915,7 +6915,7 @@ class CopySource { static byte[] run(byte[] input) { return Arrays.copyOf(input,
 
     #[test]
     fn checked_native_arithmetic_scan_sees_qualified_new_receiver() {
-        let expr = qualified_new_expr(Expr::Call {
+        let expr = qualified_new_expr(Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::Var("Math".to_string()))),
             name: "toIntExact".to_string(),
@@ -7862,7 +7862,7 @@ class Use {
             ThrowExprPlan::ExistingException(&Expr::Var("err".to_string()))
         );
 
-        let cause_expr = Expr::Call {
+        let cause_expr = Expr::Call { origin: Default::default(),
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::Var("ce".to_string()))),
             name: "getCause".to_string(),

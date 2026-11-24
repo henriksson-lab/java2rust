@@ -2178,7 +2178,7 @@ mod tests {
     #[test]
     fn live_native_map_entry_alias_exemption_requires_supported_map_origin() {
         fn call(receiver: Expr, name: &str) -> Expr {
-            Expr::Call {
+            Expr::Call { origin: Default::default(),
                 type_args: Vec::new(),
                 receiver: Some(Box::new(receiver)),
                 name: name.to_string(),

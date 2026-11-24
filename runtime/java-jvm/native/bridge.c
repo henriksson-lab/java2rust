@@ -27,6 +27,8 @@ typedef struct retired_callback_class {
  jobject bridge;
  struct retired_callback_class *next;
 } retired_callback_class;
+typedef struct {int32_t operation,bci;jobject owner;jstring method,descriptor;} retained_callback_permit;
+typedef struct {jobject helper;jmethodID capture;retained_callback_permit *permits;int32_t count;} callback_auth;
 static struct {
  pthread_mutex_t mutex;
  pthread_cond_t changed;
@@ -37,6 +39,7 @@ static struct {
  size_t handlers;
  void *bridge;
  void *context;
+ callback_auth *auth;
  j2rjvm_callback_fn invoke;
  retired_callback_class *registration;
  retired_callback_class *retired;
@@ -780,6 +783,69 @@ static void callback_delete_inputs(JNIEnv *e,jobject receiver,void **slots,jsize
  for(jsize i=0;i<count;++i)if(slots[i])(*e)->DeleteGlobalRef(e,slots[i]);
  free(slots);
 }
+static void callback_auth_free(JNIEnv *e,callback_auth *auth){
+ if(!auth)return;
+ if(auth->helper)(*e)->DeleteGlobalRef(e,auth->helper);
+ for(int32_t i=0;i<auth->count;++i){retained_callback_permit *p=&auth->permits[i];if(p->owner)(*e)->DeleteGlobalRef(e,p->owner);if(p->method)(*e)->DeleteGlobalRef(e,p->method);if(p->descriptor)(*e)->DeleteGlobalRef(e,p->descriptor);}
+ free(auth->permits);free(auth);
+}
+static int32_t callback_auth_build(JNIEnv *e,jobject helper,const j2rjvm_callback_permit *inputs,int32_t count,callback_auth **result,void **error){
+ *result=NULL;if(!helper||!inputs||count<=0||(size_t)count>SIZE_MAX/sizeof(retained_callback_permit))return J2RJVM_HOST_ARGUMENT;
+ callback_auth *auth=calloc(1,sizeof(*auth));if(!auth)return J2RJVM_HOST_RETAIN;
+ auth->permits=calloc((size_t)count,sizeof(*auth->permits));if(!auth->permits){free(auth);return J2RJVM_HOST_RETAIN;}auth->count=count;
+ int32_t status=0;
+ auth->helper=(*e)->NewGlobalRef(e,helper);status=capture(e,error);if(status||!auth->helper){status=status?status:J2RJVM_HOST_RETAIN;goto failed;}
+ /* GetStaticMethodID initializes only the exact runtime-owned helper, whose
+  * definition contains JDK StackWalker metadata and no SOURCE code. */
+ auth->capture=(*e)->GetStaticMethodID(e,helper,"capture","()[Ljava/lang/Object;");status=capture(e,error);if(status||!auth->capture){status=status?status:J2RJVM_HOST_RETAIN;goto failed;}
+ for(int32_t i=0;i<count;++i){
+  const j2rjvm_callback_permit *in=&inputs[i];retained_callback_permit *out=&auth->permits[i];
+  if(in->operation<0||in->bci<0||!in->owner||!in->method||in->method_count<=0||!in->descriptor||in->descriptor_count<=0){status=J2RJVM_HOST_ARGUMENT;goto failed;}
+  out->operation=in->operation;out->bci=in->bci;
+  out->owner=(*e)->NewGlobalRef(e,in->owner);status=capture(e,error);if(status||!out->owner){status=status?status:J2RJVM_HOST_RETAIN;goto failed;}
+  jstring method=(*e)->NewString(e,(const jchar *)in->method,in->method_count);status=capture(e,error);if(status||!method){status=status?status:J2RJVM_HOST_RETAIN;goto failed;}
+  out->method=(*e)->NewGlobalRef(e,method);(*e)->DeleteLocalRef(e,method);status=capture(e,error);if(status||!out->method){status=status?status:J2RJVM_HOST_RETAIN;goto failed;}
+  jstring descriptor=(*e)->NewString(e,(const jchar *)in->descriptor,in->descriptor_count);status=capture(e,error);if(status||!descriptor){status=status?status:J2RJVM_HOST_RETAIN;goto failed;}
+  out->descriptor=(*e)->NewGlobalRef(e,descriptor);(*e)->DeleteLocalRef(e,descriptor);status=capture(e,error);if(status||!out->descriptor){status=status?status:J2RJVM_HOST_RETAIN;goto failed;}
+ }
+ *result=auth;return 0;
+failed:callback_auth_free(e,auth);return status;
+}
+static int callback_auth_matches(JNIEnv *e,const callback_auth *auth,jobject bridge,jint operation){
+ jobject tuple=(*e)->CallStaticObjectMethod(e,auth->helper,auth->capture);
+ if((*e)->ExceptionCheck(e))return 0;
+ jclass array=(*e)->FindClass(e,"[Ljava/lang/Object;");if((*e)->ExceptionCheck(e))return 0;
+ if(!tuple||!(*e)->IsInstanceOf(e,tuple,array)||(*e)->GetArrayLength(e,tuple)!=12)return 0;
+ jclass clazz=(*e)->FindClass(e,"java/lang/Class");if((*e)->ExceptionCheck(e))return 0;
+ jclass string=(*e)->FindClass(e,"java/lang/String");if((*e)->ExceptionCheck(e))return 0;
+ jclass integer=(*e)->FindClass(e,"java/lang/Integer");if((*e)->ExceptionCheck(e))return 0;
+ jmethodID int_value=(*e)->GetMethodID(e,integer,"intValue","()I");if((*e)->ExceptionCheck(e)||!int_value)return 0;
+ jobject parts[12];jint bci[3];
+ for(int i=0;i<12;++i){parts[i]=(*e)->GetObjectArrayElement(e,tuple,i);if((*e)->ExceptionCheck(e))return 0;if(!parts[i]||!(*e)->IsInstanceOf(e,parts[i],i%4==0?clazz:(i%4==3?integer:string)))return 0;}
+ for(int i=0;i<3;++i){bci[i]=(*e)->CallIntMethod(e,parts[i*4+3],int_value);if((*e)->ExceptionCheck(e))return 0;}
+ if(!(*e)->IsSameObject(e,parts[0],auth->helper)||!(*e)->IsSameObject(e,parts[4],bridge)||bci[0]<0||bci[1]!=-1)return 0;
+ jstring capture_name=(*e)->NewStringUTF(e,"capture");if((*e)->ExceptionCheck(e))return 0;
+ jstring capture_desc=(*e)->NewStringUTF(e,"()[Ljava/lang/Object;");if((*e)->ExceptionCheck(e))return 0;
+ jstring invoke_name=(*e)->NewStringUTF(e,"invoke");if((*e)->ExceptionCheck(e))return 0;
+ jstring invoke_desc=(*e)->NewStringUTF(e,"(ILjava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;");if((*e)->ExceptionCheck(e))return 0;
+ void *error=NULL;int same=0;int32_t status;
+ jobject left[4]={parts[1],parts[2],parts[5],parts[6]};jobject right[4]={capture_name,capture_desc,invoke_name,invoke_desc};
+ for(int i=0;i<4;++i){status=strings_equal(e,left[i],right[i],&same,&error);if(status)goto failed;if(!same)return 0;}
+ /* Exactly helper/current-native-bridge were consumed. In particular do not
+  * skip an older native bridge frame to find an approved SOURCE deeper down. */
+ for(int32_t i=0;i<auth->count;++i){const retained_callback_permit *p=&auth->permits[i];if(p->operation!=operation||p->bci!=bci[2]||!(*e)->IsSameObject(e,p->owner,parts[8]))continue;
+  status=strings_equal(e,p->method,parts[9],&same,&error);if(status)goto failed;if(!same)continue;
+  status=strings_equal(e,p->descriptor,parts[10],&same,&error);if(status)goto failed;if(same)return 1;
+ }
+ return 0;
+failed:if(error){(*e)->Throw(e,error);(*e)->DeleteGlobalRef(e,error);}return 0;
+}
+static int32_t callback_auth_drop(j2rjvm_vm *vm,callback_auth *auth){
+ if(!auth)return 0;
+ JNIEnv *e=NULL;jint status=(*vm->java)->GetEnv(vm->java,(void **)&e,JNI_VERSION_1_8);int attached=0;
+ if(status==JNI_EDETACHED){JavaVMAttachArgs args={JNI_VERSION_1_8,NULL,NULL};if((*vm->java)->AttachCurrentThreadAsDaemon(vm->java,(void **)&e,&args)!=JNI_OK)return J2RJVM_HOST_ENV;attached=1;}else if(status!=JNI_OK)return J2RJVM_HOST_ENV;
+ callback_auth_free(e,auth);if(attached&&(*vm->java)->DetachCurrentThread(vm->java)!=JNI_OK)return J2RJVM_HOST_ENV;return 0;
+}
 static jobject JNICALL callback_thunk(JNIEnv *e,jclass bridge,jint operation,jobject receiver,jobjectArray arguments) {
  /* No JNIEnv call or borrowed pointer access precedes this permanent gate. */
  pthread_mutex_lock(&callbacks.mutex);
@@ -788,8 +854,8 @@ static jobject JNICALL callback_thunk(JNIEnv *e,jclass bridge,jint operation,job
  int admitted=callbacks.open;
  void *context=NULL;
  j2rjvm_callback_fn invoke=NULL;
- jobject expected=NULL;
- if(admitted){++callbacks.handlers;context=callbacks.context;invoke=callbacks.invoke;expected=callbacks.bridge;}
+ jobject expected=NULL;callback_auth *auth=NULL;
+ if(admitted){++callbacks.handlers;context=callbacks.context;invoke=callbacks.invoke;expected=callbacks.bridge;auth=callbacks.auth;}
  pthread_mutex_unlock(&callbacks.mutex);
  if(!admitted){
   jclass error=(*e)->FindClass(e,"java/lang/UnsatisfiedLinkError");
@@ -804,6 +870,10 @@ static jobject JNICALL callback_thunk(JNIEnv *e,jclass bridge,jint operation,job
   return NULL;
  }
  if((*e)->PushLocalFrame(e,48)<0){callback_leave(1);return NULL;}
+ if(auth&&!callback_auth_matches(e,auth,bridge,operation)){
+  if(!(*e)->ExceptionCheck(e)){jclass denied=(*e)->FindClass(e,"java/lang/IllegalAccessError");if(!(*e)->ExceptionCheck(e)&&denied)(*e)->ThrowNew(e,denied,"JVM callback did not originate at its permitted wrapper callsite");}
+  (*e)->PopLocalFrame(e,NULL);callback_leave(1);return NULL;
+ }
  jobject global_receiver=NULL;
  void **slots=NULL;
  jsize count=0;
@@ -898,44 +968,44 @@ static int32_t callback_bridge_contract(JNIEnv *e,jobject bridge,void **error) {
  }
  return 0;
 }
-int32_t j2rjvm_callbacks_begin(j2rjvm_vm *vm,void *bridge_class,j2rjvm_callback_fn invoke,void *context,void **error) {
+static int32_t callbacks_begin_impl(j2rjvm_vm *vm,void *bridge_class,void *helper,const j2rjvm_callback_permit *permits,int32_t count,j2rjvm_callback_fn invoke,void *context,void **error) {
  if(!invoke||!context)return J2RJVM_HOST_ARGUMENT;
  START(vm,error);
  TYPE(bridge_class,"java/lang/Class");
  status=callback_bridge_contract(e,bridge_class,error);if(status){END(status);}
- jobject retained=(*e)->NewGlobalRef(e,bridge_class);CHECK();if(!retained){END(J2RJVM_HOST_RETAIN);}
+ callback_auth *auth=NULL;
+ if(helper){TYPE(helper,"java/lang/Class");status=callback_auth_build(e,helper,permits,count,&auth,error);if(status){END(status);}}
+ jobject retained=(*e)->NewGlobalRef(e,bridge_class);status=capture(e,error);
+ if(status||!retained){callback_auth_free(e,auth);END(status?status:J2RJVM_HOST_RETAIN);}
  retired_callback_class *registration=calloc(1,sizeof(*registration));
- if(!registration){(*e)->DeleteGlobalRef(e,retained);END(J2RJVM_HOST_RETAIN);}
+ if(!registration){(*e)->DeleteGlobalRef(e,retained);callback_auth_free(e,auth);END(J2RJVM_HOST_RETAIN);}
  registration->bridge=retained;
  pthread_mutex_lock(&callbacks.mutex);
  if(callbacks.vm!=vm||!callbacks.alive||callbacks.open||callbacks.bridge){
-  pthread_mutex_unlock(&callbacks.mutex);(*e)->DeleteGlobalRef(e,retained);free(registration);END(-103);
+  pthread_mutex_unlock(&callbacks.mutex);(*e)->DeleteGlobalRef(e,retained);free(registration);callback_auth_free(e,auth);END(-103);
  }
  for(retired_callback_class *prior=callbacks.retired;prior;prior=prior->next){
   if((*e)->IsSameObject(e,prior->bridge,bridge_class)){
-   pthread_mutex_unlock(&callbacks.mutex);(*e)->DeleteGlobalRef(e,retained);free(registration);END(-106);
+   pthread_mutex_unlock(&callbacks.mutex);(*e)->DeleteGlobalRef(e,retained);free(registration);callback_auth_free(e,auth);END(-106);
   }
  }
  callbacks.registration=registration;
- callbacks.open=1;callbacks.bridge=retained;callbacks.context=context;callbacks.invoke=invoke;
+ callbacks.open=1;callbacks.bridge=retained;callbacks.context=context;callbacks.invoke=invoke;callbacks.auth=auth;
  pthread_mutex_unlock(&callbacks.mutex);
  JNINativeMethod method={"invoke","(ILjava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;",(void *)callback_thunk};
  jint registered=(*e)->RegisterNatives(e,bridge_class,&method,1);
  status=capture(e,error);
- if(status||registered!=JNI_OK){
-  void *rollback_error=NULL;
-  j2rjvm_callbacks_end(vm,&rollback_error);
-  if(rollback_error)(*e)->DeleteGlobalRef(e,rollback_error);
-  END(status?status:J2RJVM_HOST_ENV);
- }
+ if(status||registered!=JNI_OK){void *rollback_error=NULL;j2rjvm_callbacks_end(vm,&rollback_error);if(rollback_error)(*e)->DeleteGlobalRef(e,rollback_error);END(status?status:J2RJVM_HOST_ENV);}
  status=leave(&s,0,error);
- if(status){
-  void *rollback_error=NULL;
-  j2rjvm_callbacks_end(vm,&rollback_error);
-  if(rollback_error)j2rjvm_global_delete(vm,rollback_error);
- }
+ if(status){void *rollback_error=NULL;j2rjvm_callbacks_end(vm,&rollback_error);if(rollback_error)j2rjvm_global_delete(vm,rollback_error);}
  return status;
 }
+int32_t j2rjvm_callbacks_begin(j2rjvm_vm *vm,void *bridge_class,j2rjvm_callback_fn invoke,void *context,void **error){return callbacks_begin_impl(vm,bridge_class,NULL,NULL,0,invoke,context,error);}
+int32_t j2rjvm_callbacks_begin_authenticated(j2rjvm_vm *vm,void *bridge_class,void *helper,const j2rjvm_callback_permit *permits,int32_t count,j2rjvm_callback_fn invoke,void *context,void **error){
+ if(!helper||!permits||count<=0)return J2RJVM_HOST_ARGUMENT;
+ return callbacks_begin_impl(vm,bridge_class,helper,permits,count,invoke,context,error);
+}
+
 static int32_t callback_unregister(j2rjvm_vm *vm,jobject bridge,void **error) {
  START(vm,error);
  jint status_code=(*e)->UnregisterNatives(e,bridge);
@@ -953,10 +1023,568 @@ int32_t j2rjvm_callbacks_end(j2rjvm_vm *vm,void **error) {
  int32_t status=callback_unregister(vm,bridge,error);
  pthread_mutex_lock(&callbacks.mutex);
  while(callbacks.handlers!=0)pthread_cond_wait(&callbacks.changed,&callbacks.mutex);
+ callback_auth *auth=callbacks.auth;callbacks.auth=NULL;
  callbacks.context=NULL;callbacks.invoke=NULL;callbacks.bridge=NULL;
  callbacks.registration->next=callbacks.retired;
  callbacks.retired=callbacks.registration;
  callbacks.registration=NULL;
  pthread_mutex_unlock(&callbacks.mutex);
+ int32_t auth_status=callback_auth_drop(vm,auth);
+ return status?status:auth_status;
+}
+
+/* Metadata loops release each temporary owner Class local immediately. */
+static int32_t platform_object_call(JNIEnv *e,jobject receiver,const char *owner,const char *name,const char *descriptor,jobject *result,void **error) {
+ *result=NULL;
+ jclass type=(*e)->FindClass(e,owner);
+ int32_t status=capture(e,error);if(status)return status;if(!type)return J2RJVM_HOST_RETAIN;
+ jmethodID method=(*e)->GetMethodID(e,type,name,descriptor);
+ status=capture(e,error);
+ if(!status&&method){*result=(*e)->CallObjectMethod(e,receiver,method);status=capture(e,error);}
+ else if(!status)status=J2RJVM_HOST_RETAIN;
+ (*e)->DeleteLocalRef(e,type);
  return status;
+}
+/* Actual declared-member metadata. Immutable Class handles describe types;
+ * they never contain mirrored Java object values or a mutable JNI ID cache. */
+struct j2rjvm_member {
+ j2rjvm_vm *vm;
+ jobject owner,reflected,name,descriptor,result_type;
+ jobject *parameters;
+ int32_t *kinds;
+ int32_t arity,result_kind,is_static,is_constructor,is_interface,is_abstract,is_private;
+};
+static void member_free(JNIEnv *e,j2rjvm_member *m) {
+ if(!m)return;
+ jobject refs[5]={m->owner,m->reflected,m->name,m->descriptor,m->result_type};
+ for(size_t i=0;i<5;++i)if(refs[i])(*e)->DeleteGlobalRef(e,refs[i]);
+ for(int32_t i=0;i<m->arity;++i)if(m->parameters&&m->parameters[i])(*e)->DeleteGlobalRef(e,m->parameters[i]);
+ free(m->parameters);
+ free(m->kinds);
+ free(m);
+}
+static int32_t class_boolean(JNIEnv *e,jobject owner,const char *name,jboolean *result,void **error) {
+ jclass cc=(*e)->FindClass(e,"java/lang/Class");
+ int32_t status=capture(e,error);
+ if(status)return status;
+ if(!cc)return J2RJVM_HOST_RETAIN;
+ jmethodID id=(*e)->GetMethodID(e,cc,name,"()Z");
+ status=capture(e,error);
+ if(status)return status;
+ if(!id)return J2RJVM_HOST_RETAIN;
+ *result=(*e)->CallBooleanMethod(e,owner,id);
+ return capture(e,error);
+}
+static int32_t type_kind(JNIEnv *e,jobject type,int32_t *kind,void **error) {
+ jobject descriptor=NULL;
+ int32_t status=platform_object_call(e,type,"java/lang/Class","descriptorString","()Ljava/lang/String;",&descriptor,error);
+ if(status)return status;
+ if(!descriptor)return J2RJVM_HOST_RETAIN;
+ jchar head=0;
+ (*e)->GetStringRegion(e,descriptor,0,1,&head);
+ status=capture(e,error);
+ (*e)->DeleteLocalRef(e,descriptor);
+ if(status)return status;
+ *kind=head=='V'?0:head=='I'?1:head=='Z'?2:head=='C'?3:(head=='L'||head=='[')?4:-1;
+ return *kind<0?-107:0;
+}
+static int32_t append_class_descriptor(JNIEnv *e,jobject type,jchar **buffer,size_t *count,void **error) {
+ jobject descriptor=NULL;
+ int32_t status=platform_object_call(e,type,"java/lang/Class","descriptorString","()Ljava/lang/String;",&descriptor,error);
+ if(status)return status;
+ if(!descriptor)return J2RJVM_HOST_RETAIN;
+ jsize n=(*e)->GetStringLength(e,descriptor);
+ status=capture(e,error);
+ if(status)return status;
+ if(*count>INT32_MAX-(size_t)n){(*e)->DeleteLocalRef(e,descriptor);
+ return J2RJVM_HOST_ARGUMENT;
+ }
+ jchar *grown=realloc(*buffer,(*count+(size_t)n)*sizeof(jchar));
+ if(!grown){(*e)->DeleteLocalRef(e,descriptor);
+ return J2RJVM_HOST_RETAIN;
+ }
+ *buffer=grown;
+ (*e)->GetStringRegion(e,descriptor,0,n,grown+*count);
+ status=capture(e,error);
+ (*e)->DeleteLocalRef(e,descriptor);
+ if(status)return status;
+ *count+=(size_t)n;
+ return 0;
+}
+static int32_t reflected_descriptor(JNIEnv *e,jobject reflected,int ctor,jstring *result,void **error) {
+ const char *type=ctor?"java/lang/reflect/Constructor":"java/lang/reflect/Method";
+ jobject parameters=NULL;
+ int32_t status=platform_object_call(e,reflected,type,"getParameterTypes","()[Ljava/lang/Class;",&parameters,error);
+ if(status)return status;
+ if(!parameters)return J2RJVM_HOST_RETAIN;
+ jsize n=(*e)->GetArrayLength(e,parameters);
+ status=capture(e,error);
+ if(status)return status;
+ jchar *buffer=malloc(sizeof(jchar));
+ if(!buffer)return J2RJVM_HOST_RETAIN;
+ buffer[0]='(';
+ size_t count=1;
+ for(jsize i=0;i<n&&!status;++i){
+  jobject parameter=(*e)->GetObjectArrayElement(e,parameters,i);
+ status=capture(e,error);
+  if(!status)status=append_class_descriptor(e,parameter,&buffer,&count,error);
+  if(parameter)(*e)->DeleteLocalRef(e,parameter);
+ }
+ (*e)->DeleteLocalRef(e,parameters);
+ if(status){free(buffer);
+ return status;
+ }
+ jchar *grown=realloc(buffer,(count+2)*sizeof(jchar));
+ if(!grown){free(buffer);
+ return J2RJVM_HOST_RETAIN;
+ }buffer=grown;
+ buffer[count++]=')';
+ if(ctor)buffer[count++]='V';
+ else{
+  jobject returned=NULL;
+ status=platform_object_call(e,reflected,type,"getReturnType","()Ljava/lang/Class;",&returned,error);
+  if(!status)status=append_class_descriptor(e,returned,&buffer,&count,error);
+  if(returned)(*e)->DeleteLocalRef(e,returned);
+ }
+ if(!status){*result=(*e)->NewString(e,buffer,(jsize)count);
+ status=capture(e,error);
+ if(!status&&!*result)status=J2RJVM_HOST_RETAIN;
+ }
+ free(buffer);
+ return status;
+}
+int32_t j2rjvm_member_lookup(j2rjvm_vm *vm,void *owner,void *name,void *descriptor,int32_t ctor,j2rjvm_member **result,j2rjvm_member_shape *shape,void **error) {
+ if(!result||!shape)return J2RJVM_HOST_ARGUMENT;
+ *result=NULL;
+ memset(shape,0,sizeof(*shape));
+ START(vm,error);
+ TYPE(owner,"java/lang/Class");
+ TYPE(name,"java/lang/String");
+ TYPE(descriptor,"java/lang/String");
+ jobject declared=NULL;
+ status=platform_object_call(e,owner,"java/lang/Class",ctor?"getDeclaredConstructors":"getDeclaredMethods",ctor?"()[Ljava/lang/reflect/Constructor;":"()[Ljava/lang/reflect/Method;",&declared,error);
+ if(status){END(status);
+ }if(!declared){END(J2RJVM_HOST_RETAIN);
+ }
+ if(ctor){jstring init=(*e)->NewStringUTF(e,"<init>");
+ CHECK();
+ int same=0;
+ status=strings_equal(e,name,init,&same,error);
+ if(status){END(status);
+ }if(!same){END(-110);
+ }}
+ jsize count=(*e)->GetArrayLength(e,declared);
+ CHECK();
+ jobject selected=NULL;
+ const char *reflection=ctor?"java/lang/reflect/Constructor":"java/lang/reflect/Method";
+ for(jsize i=0;i<count;++i){
+  jobject candidate=(*e)->GetObjectArrayElement(e,declared,i);
+ CHECK();
+  int same=1;
+  if(!ctor){jobject actual_name=NULL;
+ status=platform_object_call(e,candidate,reflection,"getName","()Ljava/lang/String;",&actual_name,error);
+ if(status){END(status);
+ }
+   status=strings_equal(e,name,actual_name,&same,error);
+ if(actual_name)(*e)->DeleteLocalRef(e,actual_name);
+ if(status){END(status);
+ }}
+  if(same){jstring actual=NULL;
+ status=reflected_descriptor(e,candidate,ctor,&actual,error);
+ if(status){END(status);
+ }
+   status=strings_equal(e,descriptor,actual,&same,error);
+ if(actual)(*e)->DeleteLocalRef(e,actual);
+ if(status){END(status);
+ }}
+  if(same){if(selected){END(-110);
+ }selected=(*e)->NewLocalRef(e,candidate);
+ CHECK();
+ if(!selected){END(J2RJVM_HOST_RETAIN);
+ }}
+  (*e)->DeleteLocalRef(e,candidate);
+ }
+ if(!selected){END(-110);
+ }
+ jobject declaring=NULL;
+ status=platform_object_call(e,selected,reflection,"getDeclaringClass","()Ljava/lang/Class;",&declaring,error);
+ if(status){END(status);
+ }
+ if(!declaring||!(*e)->IsSameObject(e,declaring,owner)){END(J2RJVM_HOST_TYPE);
+ }
+ j2rjvm_member *m=calloc(1,sizeof(*m));
+ if(!m){END(J2RJVM_HOST_RETAIN);
+ }m->vm=vm;
+ m->is_constructor=ctor!=0;
+ jint flags=0;
+ status=reflected_modifiers(e,selected,reflection,&flags,error);
+ jboolean is_interface=JNI_FALSE;
+ if(!status)status=class_boolean(e,owner,"isInterface",&is_interface,error);
+ m->is_interface=is_interface!=0;
+ m->is_static=(flags&8)!=0;
+ m->is_private=(flags&2)!=0;
+ m->is_abstract=(flags&0x400)!=0;
+ jobject parameters=NULL;
+ if(!status)status=platform_object_call(e,selected,reflection,"getParameterTypes","()[Ljava/lang/Class;",&parameters,error);
+ if(!status){m->arity=(*e)->GetArrayLength(e,parameters);
+ status=capture(e,error);
+ }
+ if(!status&&m->arity){m->parameters=calloc((size_t)m->arity,sizeof(jobject));
+ m->kinds=calloc((size_t)m->arity,sizeof(int32_t));
+ if(!m->parameters||!m->kinds)status=J2RJVM_HOST_RETAIN;
+ }
+ for(int32_t i=0;i<m->arity&&!status;++i){
+  jobject parameter=(*e)->GetObjectArrayElement(e,parameters,i);
+ status=capture(e,error);
+  if(!status)status=type_kind(e,parameter,&m->kinds[i],error);
+  if(!status&&m->kinds[i]==0)status=-107;
+  if(!status)status=promote(e,parameter,(void **)&m->parameters[i],error);
+  if(parameter)(*e)->DeleteLocalRef(e,parameter);
+ }
+ jobject returned=NULL;
+ if(!status&&!ctor)status=platform_object_call(e,selected,reflection,"getReturnType","()Ljava/lang/Class;",&returned,error);
+ if(!status&&!ctor)status=type_kind(e,returned,&m->result_kind,error);
+ if(!status)status=promote(e,owner,(void **)&m->owner,error);
+ if(!status)status=promote(e,selected,(void **)&m->reflected,error);
+ if(!status)status=promote(e,name,(void **)&m->name,error);
+ if(!status)status=promote(e,descriptor,(void **)&m->descriptor,error);
+ if(!status&&returned)status=promote(e,returned,(void **)&m->result_type,error);
+ if(status){member_free(e,m);
+ END(status);
+ }
+ shape->result_kind=m->result_kind;
+ shape->arity=m->arity;
+ shape->is_static=m->is_static;
+ shape->is_interface=m->is_interface;
+ shape->is_abstract=m->is_abstract;
+ shape->is_private=m->is_private;
+ *result=m;
+ END(0);
+}
+int32_t j2rjvm_member_drop(j2rjvm_vm *vm,j2rjvm_member *m) {
+ if(!m)return 0;
+ if(!vm||m->vm!=vm)return J2RJVM_HOST_ARGUMENT;
+ JNIEnv *e=NULL;
+ jint status=(*vm->java)->GetEnv(vm->java,(void **)&e,JNI_VERSION_1_8);
+ int attached=0;
+ if(status==JNI_EDETACHED){JavaVMAttachArgs args={JNI_VERSION_1_8,NULL,NULL};
+ if((*vm->java)->AttachCurrentThreadAsDaemon(vm->java,(void **)&e,&args)!=JNI_OK)return J2RJVM_HOST_ENV;
+ attached=1;
+ }
+ else if(status!=JNI_OK)return J2RJVM_HOST_ENV;
+ member_free(e,m);
+ if(attached&&(*vm->java)->DetachCurrentThread(vm->java)!=JNI_OK)return J2RJVM_HOST_ENV;
+ return 0;
+}
+static int32_t member_arguments(JNIEnv *e,const j2rjvm_member *m,const j2rjvm_value *args,int32_t count,jvalue **result,void **error) {
+ *result=NULL;
+ if(count!=m->arity||count<0||(!args&&count))return -111;
+ jvalue *values=count?calloc((size_t)count,sizeof(jvalue)):NULL;
+ if(count&&!values)return J2RJVM_HOST_RETAIN;
+ for(int32_t i=0;i<count;++i){
+  if(args[i].kind!=m->kinds[i]){free(values);
+ return -112;
+ }
+  switch(args[i].kind){
+  case 1:values[i].i=args[i].payload.i;
+ break;
+  case 2:if(args[i].payload.z>1){free(values);
+ return -112;
+ }values[i].z=args[i].payload.z;
+ break;
+  case 3:values[i].c=args[i].payload.c;
+ break;
+  case 4:if(args[i].payload.reference&&!(*e)->IsInstanceOf(e,args[i].payload.reference,m->parameters[i])){int32_t status=capture(e,error);
+ free(values);
+ return status?status:J2RJVM_HOST_REFERENCE_TYPE;
+ }values[i].l=args[i].payload.reference;
+ break;
+  default:free(values);
+ return -107;
+  }
+ }
+ *result=values;
+ return 0;
+}
+static int32_t member_id(JNIEnv *e,const j2rjvm_member *m,jmethodID *result,void **error) {
+ const char *name=(*e)->GetStringUTFChars(e,m->name,NULL);
+ int32_t status=capture(e,error);
+ if(status)return status;
+ if(!name)return J2RJVM_HOST_RETAIN;
+ const char *descriptor=(*e)->GetStringUTFChars(e,m->descriptor,NULL);
+ status=capture(e,error);
+ if(status||!descriptor){(*e)->ReleaseStringUTFChars(e,m->name,name);
+ return status?status:J2RJVM_HOST_RETAIN;
+ }
+ *result=m->is_static?(*e)->GetStaticMethodID(e,m->owner,name,descriptor):(*e)->GetMethodID(e,m->owner,name,descriptor);
+ status=capture(e,error);
+ (*e)->ReleaseStringUTFChars(e,m->descriptor,descriptor);
+ (*e)->ReleaseStringUTFChars(e,m->name,name);
+ return status?status:(*result?0:J2RJVM_HOST_RETAIN);
+}
+#define PLATFORM_VALID() do{if(!m||m->vm!=vm){END(J2RJVM_HOST_ARGUMENT);}}while(0)
+int32_t j2rjvm_member_call(j2rjvm_vm *vm,const j2rjvm_member *m,int32_t mode,void *receiver,const j2rjvm_value *args,int32_t count,j2rjvm_value *result,void **error) {
+ if(!result)return J2RJVM_HOST_ARGUMENT;
+ memset(result,0,sizeof(*result));
+ START(vm,error);
+ PLATFORM_VALID();
+ if(m->is_constructor||mode<0||mode>2||m->is_static!=(mode==2)){END(-109);
+ }
+ /* Both ID mechanisms measured extra interface initialization on JDK19.
+  * Ordinary interface execution needs a compiler-owned JVM invokeinterface stub. */
+ if(mode!=2&&m->is_interface){END(-108);
+ }
+ if(mode==1&&m->is_abstract){END(-108);
+ }
+ if(mode==2&&receiver){END(J2RJVM_HOST_ARGUMENT);
+ }
+ if(mode!=2){
+  if(!receiver){END(null_receiver(e,error));
+ }
+  if(!(*e)->IsInstanceOf(e,receiver,m->owner)){END(J2RJVM_HOST_RECEIVER);
+ }
+  if(m->is_private){jclass actual=(*e)->GetObjectClass(e,receiver);
+ CHECK();
+ if(!(*e)->IsSameObject(e,actual,m->owner)){END(-108);
+ }}
+ }
+ jvalue *values=NULL;
+ status=member_arguments(e,m,args,count,&values,error);
+ if(status){END(status);
+ }
+ jmethodID id=NULL;
+ status=member_id(e,m,&id,error);
+ if(status){free(values);
+ END(status);
+ }
+ result->kind=m->result_kind;
+ jobject object=NULL;
+#define CALL_VALUE(kind,field) do{if(mode==2)result->payload.field=(*e)->CallStatic##kind##MethodA(e,m->owner,id,values);else if(mode==1)result->payload.field=(*e)->CallNonvirtual##kind##MethodA(e,receiver,m->owner,id,values);else result->payload.field=(*e)->Call##kind##MethodA(e,receiver,id,values);}while(0)
+ switch(m->result_kind){
+ case 0:if(mode==2)(*e)->CallStaticVoidMethodA(e,m->owner,id,values);
+ else if(mode==1)(*e)->CallNonvirtualVoidMethodA(e,receiver,m->owner,id,values);
+ else (*e)->CallVoidMethodA(e,receiver,id,values);
+ break;
+ case 1:CALL_VALUE(Int,i);
+ break;
+ case 2:CALL_VALUE(Boolean,z);
+ break;
+ case 3:CALL_VALUE(Char,c);
+ break;
+ case 4:if(mode==2)object=(*e)->CallStaticObjectMethodA(e,m->owner,id,values);
+ else if(mode==1)object=(*e)->CallNonvirtualObjectMethodA(e,receiver,m->owner,id,values);
+ else object=(*e)->CallObjectMethodA(e,receiver,id,values);
+ break;
+ default:free(values);
+ END(-107);
+ }
+#undef CALL_VALUE
+ free(values);
+ status=capture(e,error);
+ if(status){END(status);
+ }
+ if(m->result_kind==4){if(object&&!(*e)->IsInstanceOf(e,object,m->result_type)){END(J2RJVM_HOST_REFERENCE_TYPE);
+ }status=promote(e,object,&result->payload.reference,error);
+ }
+ END(status);
+}
+int32_t j2rjvm_member_new(j2rjvm_vm *vm,const j2rjvm_member *m,const j2rjvm_value *args,int32_t count,void **result,void **error) {
+ if(!result)return J2RJVM_HOST_ARGUMENT;
+ *result=NULL;
+ START(vm,error);
+ PLATFORM_VALID();
+ if(!m->is_constructor){END(-109);
+ }
+ jvalue *values=NULL;
+ status=member_arguments(e,m,args,count,&values,error);
+ if(status){END(status);
+ }
+ jmethodID id=NULL;
+ status=member_id(e,m,&id,error);
+ if(status){free(values);
+ END(status);
+ }
+ jobject value=(*e)->NewObjectA(e,m->owner,id,values);
+ free(values);
+ END(promote(e,value,result,error));
+}
+int32_t j2rjvm_birth_begin(j2rjvm_vm *vm,const j2rjvm_member *m,void **result,void **error) {
+ if(!result)return J2RJVM_HOST_ARGUMENT;
+ *result=NULL;
+ START(vm,error);
+ PLATFORM_VALID();
+ if(!m->is_constructor){END(-109);
+ }
+ jobject value=(*e)->AllocObject(e,m->owner);
+ END(promote(e,value,result,error));
+}
+int32_t j2rjvm_birth_finish(j2rjvm_vm *vm,const j2rjvm_member *m,void *receiver,const j2rjvm_value *args,int32_t count,void **error) {
+ START(vm,error);
+ PLATFORM_VALID();
+ if(!m->is_constructor||!receiver){END(-109);
+ }
+ jclass actual=(*e)->GetObjectClass(e,receiver);
+ CHECK();
+ if(!(*e)->IsSameObject(e,actual,m->owner)){END(J2RJVM_HOST_RECEIVER);
+ }
+ jvalue *values=NULL;
+ status=member_arguments(e,m,args,count,&values,error);
+ if(status){END(status);
+ }
+ jmethodID id=NULL;
+ status=member_id(e,m,&id,error);
+ if(status){free(values);
+ END(status);
+ }
+ (*e)->CallNonvirtualVoidMethodA(e,receiver,m->owner,id,values);
+ free(values);
+ END(0);
+}
+static int32_t static_field_check(const j2rjvm_field_info *field,int32_t kind,int writing) {
+ if(!field||!field->declaring_class||!field->field_type||!field->reflected_field)return J2RJVM_HOST_ARGUMENT;
+ if(!field->is_static)return -109;
+ if(writing&&field->is_final)return J2RJVM_HOST_FINAL;
+ return field->kind==kind?0:J2RJVM_HOST_FIELD_KIND;
+}
+int32_t j2rjvm_static_get(j2rjvm_vm *vm,const j2rjvm_field_info *field,int32_t kind,j2rjvm_value *result,void **error) {
+ if(!result)return J2RJVM_HOST_ARGUMENT;
+ memset(result,0,sizeof(*result));
+ START(vm,error);
+ status=static_field_check(field,kind,0);
+ if(status){END(status);
+ }jfieldID id=NULL;
+ status=field_id(e,field,&id,error);
+ if(status){END(status);
+ }result->kind=kind;
+ switch(kind){case 1:result->payload.i=(*e)->GetStaticIntField(e,field->declaring_class,id);
+ break;
+ case 2:result->payload.z=(*e)->GetStaticBooleanField(e,field->declaring_class,id);
+ break;
+ case 3:result->payload.c=(*e)->GetStaticCharField(e,field->declaring_class,id);
+ break;
+ case 4:{jobject value=(*e)->GetStaticObjectField(e,field->declaring_class,id);
+ END(promote(e,value,&result->payload.reference,error));
+ }default:END(-107);
+ }
+ END(0);
+}
+int32_t j2rjvm_static_set(j2rjvm_vm *vm,const j2rjvm_field_info *field,const j2rjvm_value *value,void **error) {
+ if(!value)return J2RJVM_HOST_ARGUMENT;
+ START(vm,error);
+ status=static_field_check(field,value->kind,1);
+ if(status){END(status);
+ }
+ if(value->kind==2&&value->payload.z>1){END(J2RJVM_HOST_ARGUMENT);
+ }
+ if(value->kind==4&&value->payload.reference&&!(*e)->IsInstanceOf(e,value->payload.reference,field->field_type)){END(J2RJVM_HOST_REFERENCE_TYPE);
+ }
+ jfieldID id=NULL;
+ status=field_id(e,field,&id,error);
+ if(status){END(status);
+ }
+ switch(value->kind){case 1:(*e)->SetStaticIntField(e,field->declaring_class,id,value->payload.i);
+ break;
+ case 2:(*e)->SetStaticBooleanField(e,field->declaring_class,id,value->payload.z);
+ break;
+ case 3:(*e)->SetStaticCharField(e,field->declaring_class,id,value->payload.c);
+ break;
+ case 4:(*e)->SetStaticObjectField(e,field->declaring_class,id,value->payload.reference);
+ break;
+ default:END(-107);
+ }
+ END(0);
+}
+static int32_t platform_java_error(JNIEnv *e,const char *binary,const char *message,void **error) {
+ jclass type=(*e)->FindClass(e,binary);
+ int32_t status=capture(e,error);if(status)return status;
+ if(!type)return J2RJVM_HOST_RETAIN;
+ jint thrown=(*e)->ThrowNew(e,type,message);status=capture(e,error);
+ return status?status:(thrown==JNI_OK?J2RJVM_HOST_RETAIN:J2RJVM_HOST_ENV);
+}
+static int32_t array_size_check(JNIEnv *e,int32_t count,void **error) {
+ if(count>=0)return 0;
+ char message[32];snprintf(message,sizeof(message),"%d",count);
+ return platform_java_error(e,"java/lang/NegativeArraySizeException",message,error);
+}
+static int32_t array_index_check(JNIEnv *e,jarray array,int32_t index,void **error) {
+ jsize count=(*e)->GetArrayLength(e,array);int32_t status=capture(e,error);if(status)return status;
+ if(index>=0&&index<count)return 0;
+ char message[96];snprintf(message,sizeof(message),"Index %d out of bounds for length %d",index,(int)count);
+ return platform_java_error(e,"java/lang/ArrayIndexOutOfBoundsException",message,error);
+}
+int32_t j2rjvm_array_length(j2rjvm_vm *vm,void *array,int32_t *result,void **error) {
+ if(!result)return J2RJVM_HOST_ARGUMENT;
+ *result=0;
+ START(vm,error);
+ if(!array){END(null_receiver(e,error));
+ }
+ jclass actual=(*e)->GetObjectClass(e,array);
+ CHECK();
+ jboolean valid=JNI_FALSE;
+ status=class_boolean(e,actual,"isArray",&valid,error);
+ if(status){END(status);
+ }if(!valid){END(J2RJVM_HOST_TYPE);
+ }*result=(*e)->GetArrayLength(e,array);
+ END(0);
+}
+int32_t j2rjvm_char_array_new(j2rjvm_vm *vm,int32_t count,void **result,void **error) {
+ if(!result)return J2RJVM_HOST_ARGUMENT;
+ *result=NULL;
+ START(vm,error);
+ status=array_size_check(e,count,error);if(status){END(status);}
+ jobject array=(*e)->NewCharArray(e,count);
+ END(promote(e,array,result,error));
+}
+int32_t j2rjvm_char_array_get(j2rjvm_vm *vm,void *array,int32_t index,uint16_t *result,void **error) {
+ if(!result)return J2RJVM_HOST_ARGUMENT;
+ *result=0;
+ START(vm,error);
+ if(!array){END(null_receiver(e,error));
+ }TYPE(array,"[C");
+ status=array_index_check(e,array,index,error);if(status){END(status);}
+ (*e)->GetCharArrayRegion(e,array,index,1,(jchar *)result);
+ END(0);
+}
+int32_t j2rjvm_char_array_set(j2rjvm_vm *vm,void *array,int32_t index,uint16_t value,void **error) {
+ START(vm,error);
+ if(!array){END(null_receiver(e,error));
+ }TYPE(array,"[C");
+ status=array_index_check(e,array,index,error);if(status){END(status);}
+ jchar unit=value;
+ (*e)->SetCharArrayRegion(e,array,index,1,&unit);
+ END(0);
+}
+int32_t j2rjvm_object_array_new(j2rjvm_vm *vm,void *component,int32_t count,void *initial,void **result,void **error) {
+ if(!result)return J2RJVM_HOST_ARGUMENT;
+ *result=NULL;
+ START(vm,error);
+ TYPE(component,"java/lang/Class");
+ jboolean primitive=JNI_FALSE;
+ status=class_boolean(e,component,"isPrimitive",&primitive,error);
+ if(status){END(status);
+ }if(primitive){END(J2RJVM_HOST_TYPE);
+ }
+ if(initial&&!(*e)->IsInstanceOf(e,initial,component)){END(J2RJVM_HOST_REFERENCE_TYPE);
+ }
+ status=array_size_check(e,count,error);if(status){END(status);}
+ jobject array=(*e)->NewObjectArray(e,count,component,initial);
+ END(promote(e,array,result,error));
+}
+int32_t j2rjvm_object_array_get(j2rjvm_vm *vm,void *array,int32_t index,void **result,void **error) {
+ if(!result)return J2RJVM_HOST_ARGUMENT;
+ *result=NULL;
+ START(vm,error);
+ if(!array){END(null_receiver(e,error));
+ }TYPE(array,"[Ljava/lang/Object;");
+ status=array_index_check(e,array,index,error);if(status){END(status);}
+ jobject value=(*e)->GetObjectArrayElement(e,array,index);
+ END(promote(e,value,result,error));
+}
+int32_t j2rjvm_object_array_set(j2rjvm_vm *vm,void *array,int32_t index,void *value,void **error) {
+ START(vm,error);
+ if(!array){END(null_receiver(e,error));
+ }TYPE(array,"[Ljava/lang/Object;");
+ status=array_index_check(e,array,index,error);if(status){END(status);}
+ (*e)->SetObjectArrayElement(e,array,index,value);
+ END(0);
 }

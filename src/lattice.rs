@@ -64,6 +64,7 @@ pub(crate) fn view_lattice_rank(requirement: &ViewShape) -> u8 {
 
 pub(crate) fn dispatch_shape_lattice_rank(requirement: &DispatchShape) -> u8 {
     match requirement {
+        DispatchShape::JvmReference => u8::MAX, // physical world projection is final, not a native dispatch refinement
         DispatchShape::SourceClassView { .. } => 60,
         DispatchShape::Concrete => 50,
         DispatchShape::ErasedObject => 40,

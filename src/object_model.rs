@@ -412,6 +412,8 @@ pub enum ClosedEnumProof {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ObjectRepresentation {
+    /// Actual JVM reference storage; no constructor/dispatch execution grant.
+    JvmReference,
     ConcreteStruct,
     DynTrait {
         trait_name: String,
@@ -2302,6 +2304,7 @@ fn closed_enum_inference_policy_with_effective_facts_and_requirements(
         _ => None,
     };
     let representation = variants.and_then(|variants| match current_representation {
+        ObjectRepresentation::JvmReference => None,
         ObjectRepresentation::DynTrait { .. } | ObjectRepresentation::ErasedObject => {
             Some(ObjectRepresentation::ClosedEnum {
                 enum_name: runtime_case_split_type_name(type_name),
