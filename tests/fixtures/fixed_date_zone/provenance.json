@@ -1,0 +1,17 @@
+{
+  "cases": 28,
+  "classification": "Original fullparse observations; Rust acceptance context-only, scanner intentionally excluded",
+  "exact_zone_ids": 600,
+  "expected_sha256": "7980764b991de2ce3654c176793178c0df58ea8c24d2bd267a5962a90c3823df",
+  "jdk_inputs_sha256": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/tzdb.dat": "bb4f4d771d79ed49bd7f09e2be97c934625b672d393ad178b09cae82e996e999",
+    "/usr/lib/jvm/java-19-openjdk-amd64/release": "4c138c83c3daa010eb47a16f525a5d556256d6074b30ffaf6ef4e9c2e36255c8"
+  },
+  "original_bookends_equal": true,
+  "original_children_reaped": true,
+  "previous_named_compositions": 17,
+  "source_sha256": "78110d08ad47db685f7c564ba7c75171bfc1804019e60e12460ffcbe4e99aade"
+}

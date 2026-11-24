@@ -51,6 +51,7 @@ pub enum RuntimeSupport {
     NativePath,
     NativePrintWriterCore,
     NativeDateEnvironment,
+    NativeDate,
 }
 
 impl RuntimeSupport {
@@ -67,6 +68,7 @@ impl RuntimeSupport {
             "native-path" => Some(Self::NativePath),
             "native-print-writer-core" => Some(Self::NativePrintWriterCore),
             "native-date-environment" => Some(Self::NativeDateEnvironment),
+            "native-date" => Some(Self::NativeDate),
             _ => None,
         }
     }
@@ -84,6 +86,7 @@ impl RuntimeSupport {
             Self::NativePath => stdlib::java_nio_path_runtime_support_item(),
             Self::NativePrintWriterCore => rust_ir::RustItem::Raw(format!(
                 "mod java_print_writer_core {{\n{}\n}}", include_str!("java_print_writer_core.rs"))),
+            Self::NativeDate => stdlib::java_date_runtime_support_item(),
             Self::NativeDateEnvironment => rust_ir::RustItem::Raw(format!(
                 "// java2rust-runtime-bundle: java-text-case\n// java2rust-runtime-bundle: java-date\nmod java_date_environment {{\n{}\n}}",
                 include_str!("java_date_environment.rs"))),

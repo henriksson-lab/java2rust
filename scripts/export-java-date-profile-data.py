@@ -39,7 +39,7 @@ def validate(payload):
         nonlocal at
         value = payload[at:at + size]
         if len(value) != size:
-            raise ValueError("truncated FPF1")
+            raise ValueError("truncated FPF2")
         at += size
         return value
 
@@ -58,9 +58,9 @@ def validate(payload):
     def label(units):
         return b"".join(struct.pack(">H", unit) for unit in units).decode("utf-16-be")
 
-    if take(4) != b"FPF1" or integer() != 1034:
-        raise ValueError("unexpected FPF1 inventory")
-    rebuilt = bytearray(b"FPF1" + struct.pack(">i", 1034))
+    if take(4) != b"FPF2" or integer() != 1034:
+        raise ValueError("unexpected FPF2 inventory")
+    rebuilt = bytearray(b"FPF2" + struct.pack(">i", 1034))
     profiles = []
     for _ in range(1034):
         start = at
@@ -69,6 +69,8 @@ def validate(payload):
         if (integer_only, grouping) != (1, 0):
             raise ValueError("unexpected actual SDF number flags")
         affixes = [text() for _ in range(4)]
+        numeric_symbols = [text() for _ in range(3)]
+        minus_sign = struct.unpack(">H", take(2))[0]
         count = integer()
         if not -1 <= count <= 10000:
             raise ValueError("invalid YEAR LONG map size")
@@ -76,7 +78,8 @@ def validate(payload):
         if names is not None and [tuple(name) for name, _ in names] != sorted(set(tuple(name) for name, _ in names)):
             raise ValueError("YEAR map not strictly sorted")
         encoded = b"".join(encoded_text(value) for value in identifiers) + bytes([integer_only, grouping])
-        encoded += b"".join(encoded_text(value) for value in affixes) + struct.pack(">i", count)
+        encoded += b"".join(encoded_text(value) for value in affixes + numeric_symbols)
+        encoded += struct.pack(">Hi", minus_sign, count)
         for name, value in names or []:
             encoded += encoded_text(name) + struct.pack(">i", value)
         if encoded != payload[start:at]:
@@ -87,7 +90,9 @@ def validate(payload):
             calendar_class=calendar_class, number_class=number_class,
             parse_integer_only=bool(integer_only), grouping_used=bool(grouping),
             positive_prefix=affixes[0], positive_suffix=affixes[1], negative_prefix=affixes[2],
-            negative_suffix=affixes[3], year_long_names=names,
+            negative_suffix=affixes[3], exponent_separator=numeric_symbols[0],
+            nan=numeric_symbols[1], infinity=numeric_symbols[2], minus_sign=minus_sign,
+            year_long_names=names,
             encoded_sha256=hashlib.sha256(encoded).hexdigest()))
     keys = [(row["tag"], row["java_locale_key"]) for row in profiles]
     if keys != sorted(set(keys)) or len(set(row["java_locale_key"] for row in profiles)) != 1034:
@@ -109,7 +114,7 @@ def validate(payload):
         eras.append(dict(index=index, name=name, abbreviation=abbreviation,
             since_millis=since, local_time=bool(local_time), since_date=date))
     if at != len(payload) or bytes(rebuilt) != payload:
-        raise ValueError("complete decoded-field FPF1 roundtrip mismatch")
+        raise ValueError("complete decoded-field FPF2 roundtrip mismatch")
     if any(a["since_millis"] >= b["since_millis"] for a, b in zip(eras, eras[1:])):
         raise ValueError("era inputs not increasing")
     return profiles, eras
@@ -178,19 +183,20 @@ def main():
             run([str(jdk / "bin/javac"), "-J-Xss8m", "-encoding", "UTF-8", "-d", str(work), str(java_source)], 60)
             profile = ["-Xss8m", "-Xmx256m", "-Djava.locale.providers=CLDR,COMPAT",
                 "-Duser.language=en", "-Duser.country=US", "-Duser.timezone=UTC",
-                "--add-opens=java.base/sun.util.calendar=ALL-UNNAMED"]
+                "--add-opens=java.base/sun.util.calendar=ALL-UNNAMED",
+                "--add-opens=java.base/java.text=ALL-UNNAMED"]
             metadata, _ = run([str(jdk / "bin/java"), *profile, "-cp", str(work),
                 "ExportJavaDateProfileData", str(work / "format-profile-data.bin")], 60)
             payload = (work / "format-profile-data.bin").read_bytes()
             profiles, eras = validate(payload)
-            manifest = dict(schema="FPF1", classification="fixed-pattern SDF metadata only; no parser/default/compiler admission",
+            manifest = dict(schema="FPF2", classification="fixed-pattern SDF metadata only; no parser/default/compiler admission",
                 jdk_version=version.strip(), inputs_sha256=before, provider_profile=profile,
                 environment={key: env[key] for key in ("LANG", "LC_ALL", "TZ", "RUST_MIN_STACK")},
                 bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest(), original_metadata=metadata.strip().splitlines(),
                 counts=dict(locales=len(profiles), japanese_eras=len(eras), year_maps=sum(p["year_long_names"] is not None for p in profiles)),
                 string_encoding="lossless UTF16, BE i32 code-unit length; signed BE i32 numeric values",
                 japanese_era_policy="selection inputs only; no class-initialization clock or currently selected era exported; supplemental era property absent",
-                validation="all exact locale keys and all decoded fields re-encoded byte-for-byte", profiles=profiles, japanese_eras=eras)
+                validation="all exact locale keys and all decoded fields re-encoded byte-for-byte; every original integer negative prefix equals DecimalFormatSymbols.getMinusSignText", profiles=profiles, japanese_eras=eras)
             outputs = {"format-profile-data.bin": payload,
                 "format-profile-manifest.json": (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()}
             guard()

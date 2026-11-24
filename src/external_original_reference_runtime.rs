@@ -44,6 +44,10 @@ pub(crate) fn inventory(facts: &FactSet) -> Vec<Recipe<'_>> {
             owners.insert(recipe.owner().into(), recipe);
         }
     }
+    let date = JavaType::Named { name: "java.util.Date".into(), args: vec![] };
+    if let Some(recipe) = external_original_reference_provider::selected(&date, &env, facts) {
+        if recipe.is_default_native_date() { owners.insert(recipe.owner().into(), recipe); }
+    }
     let mut physical = BTreeMap::<String, BTreeSet<String>>::new();
     let path = JavaType::Named { name: "java.nio.file.Path".into(), args: vec![] };
     if let Some(recipe) = external_original_reference_provider::selected(&path, &env, facts) {
@@ -72,7 +76,7 @@ pub(crate) fn inventory_for_emission(facts: &FactSet, platform_facades: bool) ->
         .into_iter()
         .filter(|recipe| platform_facades || !(recipe.is_default_native_file()
             || recipe.is_default_native_file_input_stream() || recipe.is_default_native_unix_path()
-            || recipe.is_default_native_print_writer()))
+            || recipe.is_default_native_print_writer() || recipe.is_default_native_date()))
         .collect()
 }
 

@@ -1,0 +1,43 @@
+{
+  "status": "ORIGINAL_JDK_ONLY",
+  "environment": {
+    "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+    "TZ": "UTC",
+    "LC_ALL": "C.UTF-8"
+  },
+  "before": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954"
+  },
+  "after": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954"
+  },
+  "guard_equal": true,
+  "children": [
+    {
+      "name": "compile",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac",
+        "-d",
+        ".tmp/a857-path-owning-text-and-error-identity/date-original-r1",
+        ".tmp/a857-path-owning-text-and-error-identity/date-original-r1/DateEntryOracle.java"
+      ],
+      "exit": 0,
+      "elapsed": 0.7272907729493454,
+      "reaped": true
+    },
+    {
+      "name": "run",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-cp",
+        ".tmp/a857-path-owning-text-and-error-identity/date-original-r1",
+        "DateEntryOracle"
+      ],
+      "exit": 0,
+      "elapsed": 0.3531907550059259,
+      "reaped": true
+    }
+  ]
+}

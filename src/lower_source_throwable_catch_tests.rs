@@ -18,7 +18,7 @@ fn catch(types: &[&str], name: &str) -> CatchClause {
 }
 
 #[test]
-fn native_and_no_original_type_catch_entries_preserve_legacy_completion_binding() {
+fn native_catches_preserve_java_type_and_unproved_catches_keep_legacy_completion_binding() {
     let ctx = super::super::generic_return_carrier_contracts::prepared(
         "class SourceFault extends Exception {} class P { static int run(){return 0;} }",
     );
@@ -43,10 +43,12 @@ fn native_and_no_original_type_catch_entries_preserve_legacy_completion_binding(
         );
         assert_eq!(
             entry.body_env.local_type(&clause.source_name),
-            Some(&JavaType::Named {
+            Some(&if clause.types == [crate::parser::parse_hierarchy_type("Exception")] {
+                crate::parser::parse_hierarchy_type("Exception")
+            } else { JavaType::Named {
                 name: "JavaException".into(),
                 args: vec![]
-            })
+            } })
         );
         let body = vec![RustStmt::Return(None)];
         assert_eq!(
@@ -55,6 +57,52 @@ fn native_and_no_original_type_catch_entries_preserve_legacy_completion_binding(
             "native body IR/output unchanged"
         );
     }
+}
+
+#[test]
+fn native_catch_identity_retains_header_against_nullable_field_and_null() {
+    let ctx = super::super::generic_return_carrier_contracts::prepared(
+        "class P { static Throwable original; static boolean run(){ try { throw new Exception(); } catch(Exception expected) { return expected != original; } } }",
+    );
+    let owner = ctx.program.types.iter().find(|owner| owner.name == "P").unwrap();
+    let method = ctx.current_method_decl.unwrap();
+    let signature = ctx.signatures.required_method_signature(owner, method);
+    let env = shape_env_for_method(owner, method, signature, ctx.signatures);
+    let Stmt::Try { catches, .. } = &method.body.as_ref().unwrap().statements[0] else { panic!("actual try"); };
+    let clause = &catches[0];
+    let entry = prepare(clause, &env, ctx);
+    let actual = entry.body_env.local_shape(&clause.source_name).unwrap();
+    assert_eq!(actual.java_ty, clause.types[0]);
+    assert!(actual.optional_element_type().is_none(), "matched exception is nonnull");
+    assert_eq!(rust_type_for_slot_with_facts_and_representations(actual, ctx.facts, ctx.representations), RustType::Named("JavaException".into()));
+    let Stmt::Return(Some(Expr::Binary { left, right, .. })) = &clause.body.statements[0] else { panic!("actual comparison"); };
+    assert!(physical_call_value_shape(right, &entry.body_env, ctx).optional_element_type().is_some(), "static field retains its nullable shell");
+    for peer in [right.as_ref().clone(), Expr::Literal(Literal::Null)] {
+        let comparison = super::super::reference_identity::lower(BinaryOp::Ne, left, &peer, &entry.body_env, ctx, &ExprRefinements::default()).expect("native catch reference identity");
+        let output = emit::emit_expr(&comparison);
+        assert!(output.contains("java_reference_equals") && output.contains("JavaException as std::clone::Clone"), "{output}");
+    }
+}
+
+#[test]
+fn native_catch_transport_rejects_source_shadow_and_replacement_backend() {
+    let source = "class Exception extends java.lang.Exception {} class P {static boolean run(){try{throw new Exception();}catch(Exception caught){return caught != null;}}}";
+    let ctx = super::super::generic_return_carrier_contracts::prepared(source);
+    let Stmt::Try { catches, .. } = &ctx.current_method_decl.unwrap().body.as_ref().unwrap().statements[0] else { panic!("actual SOURCE catch"); };
+    let entry = prepare(&catches[0], &ShapeEnv::new(), ctx);
+    assert_eq!(entry.body_env.local_type(&catches[0].source_name), Some(&crate::parser::parse_hierarchy_type("JavaException")), "SOURCE declaration cannot acquire native identity from its base");
+
+    let mut facts = FactSet::default();
+    facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+        type_name: "java.lang.Exception".into(), rust_type_name: "foreign::Exception".into(), reference_identity_method: None,
+        provenance: crate::facts::FactProvenance::UserOverride,
+    });
+    let ctx = super::super::generic_return_carrier_contracts::prepared_with_facts(
+        "class P {static boolean run(){try{throw new java.lang.Exception();}catch(java.lang.Exception caught){return caught != null;}}}", &facts,
+    );
+    let Stmt::Try { catches, .. } = &ctx.current_method_decl.unwrap().body.as_ref().unwrap().statements[0] else { panic!("actual mapped catch"); };
+    let entry = prepare(&catches[0], &ShapeEnv::new(), ctx);
+    assert_eq!(entry.body_env.local_type(&catches[0].source_name), Some(&crate::parser::parse_hierarchy_type("JavaException")), "replacement ABI owns its reference protocol");
 }
 
 #[test]

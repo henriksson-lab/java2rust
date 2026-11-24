@@ -70,12 +70,64 @@ impl JavaDatePropertySource for JavaDateBootProfile {
 pub struct JavaDateEnvironment {
     locales: LocaleDefaults,
     source: std::sync::Arc<dyn JavaDatePropertySource>,
-    timezone: std::sync::Mutex<JavaDateZoneState>,
+    timezone: JavaDateTimezoneDefaults,
 }
 
 struct JavaDateZoneState {
     selection: Option<JavaDateZoneSelection>,
     generation: u64,
+}
+
+struct JavaDateTimezoneOwner {
+    source: std::sync::Arc<dyn JavaDatePropertySource>,
+    state: std::sync::Mutex<JavaDateZoneState>,
+}
+
+/// Shared timezone defaults, independent of Locale initialization. Creating or
+/// reading this owner never requests a generic or FORMAT locale. Clones retain
+/// the same source, cached selection and reset generation.
+#[derive(Clone)]
+pub struct JavaDateTimezoneDefaults {
+    owner: std::sync::Arc<JavaDateTimezoneOwner>,
+}
+
+impl JavaDateTimezoneDefaults {
+    pub fn new(source: std::sync::Arc<dyn JavaDatePropertySource>) -> Self {
+        Self { owner: std::sync::Arc::new(JavaDateTimezoneOwner {
+            source, state: std::sync::Mutex::new(JavaDateZoneState { selection: None, generation: 0 }),
+        }) }
+    }
+    pub fn current_default_timezone(&self)
+        -> Result<JavaDateZoneSelection, JavaDateConfigurationError>
+    {
+        loop {
+            let generation = {
+                let state = self.owner.state.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(zone) = &state.selection { return Ok(zone.clone()); }
+                state.generation
+            };
+            let candidate = self.owner.source.timezone_candidate();
+            let mut state = self.owner.state.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(zone) = &state.selection { return Ok(zone.clone()); }
+            // Reset invalidates successful and failed in-flight property reads.
+            // The guard is dropped by continue before the next source call.
+            if generation != state.generation { continue; }
+            let candidate = candidate?;
+            state.selection = Some(candidate.clone());
+            return Ok(candidate);
+        }
+    }
+    /// Internal selection operation, not Java TimeZone.setDefault admission.
+    pub fn set_timezone_selection(&self, zone: JavaDateZoneSelection) {
+        let mut state = self.owner.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.generation = state.generation.wrapping_add(1);
+        state.selection = Some(zone);
+    }
+    pub fn clear_timezone_selection(&self) {
+        let mut state = self.owner.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.generation = state.generation.wrapping_add(1);
+        state.selection = None;
+    }
 }
 
 #[derive(Clone)]
@@ -86,8 +138,13 @@ pub struct JavaDateFormatDefaultsSnapshot {
 
 impl JavaDateEnvironment {
     pub fn new(generic: Locale, source: std::sync::Arc<dyn JavaDatePropertySource>) -> Self {
-        Self { locales: LocaleDefaults::new(generic), source,
-            timezone: std::sync::Mutex::new(JavaDateZoneState { selection: None, generation: 0 }) }
+        let timezone = JavaDateTimezoneDefaults::new(source.clone());
+        Self::new_with_timezone(generic, source, timezone)
+    }
+    pub fn new_with_timezone(generic: Locale, source: std::sync::Arc<dyn JavaDatePropertySource>,
+        timezone: JavaDateTimezoneDefaults) -> Self
+    {
+        Self { locales: LocaleDefaults::new(generic), source, timezone }
     }
     pub fn from_boot_profile(profile: JavaDateBootProfile) -> Self {
         Self::new(profile.generic_locale.clone(), std::sync::Arc::new(profile))
@@ -110,23 +167,9 @@ impl JavaDateEnvironment {
     pub fn current_default_timezone(&self)
         -> Result<JavaDateZoneSelection, JavaDateConfigurationError>
     {
-        loop {
-            let generation = {
-                let state = self.timezone.lock().unwrap_or_else(|p| p.into_inner());
-                if let Some(zone) = &state.selection { return Ok(zone.clone()); }
-                state.generation
-            };
-            let candidate = self.source.timezone_candidate();
-            let mut state = self.timezone.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(zone) = &state.selection { return Ok(zone.clone()); }
-            // A reset invalidates an in-flight property read, including an
-            // obsolete configuration failure. Retry outside the state lock.
-            if generation != state.generation { continue; }
-            let candidate = candidate?;
-            state.selection = Some(candidate.clone());
-            return Ok(candidate);
-        }
+        self.timezone.current_default_timezone()
     }
+    pub fn timezone_defaults(&self) -> JavaDateTimezoneDefaults { self.timezone.clone() }
     pub fn capture_format_defaults(&self)
         -> Result<JavaDateFormatDefaultsSnapshot, JavaDateConfigurationError>
     {
@@ -146,13 +189,9 @@ impl JavaDateEnvironment {
     /// Internal configuration operation. This is not Java TimeZone.setDefault,
     /// whose cloning/null-reset/permission behavior needs its own adapter.
     pub fn set_timezone_selection(&self, zone: JavaDateZoneSelection) {
-        let mut state = self.timezone.lock().unwrap_or_else(|p| p.into_inner());
-        state.generation = state.generation.wrapping_add(1);
-        state.selection = Some(zone);
+        self.timezone.set_timezone_selection(zone);
     }
     pub fn clear_timezone_selection(&self) {
-        let mut state = self.timezone.lock().unwrap_or_else(|p| p.into_inner());
-        state.generation = state.generation.wrapping_add(1);
-        state.selection = None;
+        self.timezone.clear_timezone_selection();
     }
 }

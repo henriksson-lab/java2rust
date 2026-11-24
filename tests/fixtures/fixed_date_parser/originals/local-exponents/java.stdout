@@ -1,0 +1,5 @@
+ar_EG	0661,0627,0633,002d,0663	java.lang.Long:1	1	-1
+ar_EG	0661,0627,0633,061c,002d,0663	java.lang.Double:0	6	-1
+ar_EG	0661,0627,0633,002b,0663	java.lang.Long:1	1	-1
+ar_EG	061c,002d,221e	java.lang.Double:-2147483648	3	-1
+ar_EG	004e,0061,004e	FAIL	0	0

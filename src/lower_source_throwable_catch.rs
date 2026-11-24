@@ -49,6 +49,28 @@ pub(super) fn prepare(catch: &CatchClause, env: &ShapeEnv, ctx: LowerCtx) -> Ent
         return native;
     };
     let target = crate::types::without_nullable(target).clone();
+    // The matched completion already owns a nonnull native envelope. Keep its
+    // Java declaration separate from that physical Rust header: using the
+    // internal spelling `JavaException` as a Java type loses reference identity
+    // and cannot establish any native-JDK permission.
+    if let JavaType::Named { name, args } = &target
+        && args.is_empty()
+        && !java_type_is_in_scope_type_parameter(&target, ctx)
+        && !env.type_env().is_type_parameter_name(name)
+        && !env.type_env().local_type_prefix_blocks(name.split('.').next().unwrap_or(name))
+        && !crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), ctx.facts)
+        && crate::effective_facts::EffectiveFacts::new(ctx.facts).native_throwable_reference_carrier(&target)
+    {
+        let shape = crate::shape_projection::storage_shape_for_java_type(ctx.representations, target.clone());
+        if rust_type_for_slot_with_facts_and_representations(&shape, ctx.facts, ctx.representations)
+            == RustType::Named("JavaException".into())
+        {
+            native.body_env.insert_catch_param_shape_with_access_name_java_type_and_binding(
+                catch.source_name.clone(), catch.name.clone(), shape, target, catch.binding.clone(),
+            );
+            return native;
+        }
+    }
     let Some(shape) = source_throwable::recovery_shape(&target, ctx) else {
         if source_throwable::authenticated(&target, ctx) {
             native.prefix.push(RustStmt::Expr(crate::unsupported::compile_error_expr(

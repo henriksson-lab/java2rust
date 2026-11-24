@@ -21,6 +21,64 @@ pub struct JavaHybridCalendarFields {
     pub millisecond: i32,
 }
 
+/// Explicit system selection for consumers such as Date text. Its selection
+/// boundary is a caller policy, distinct from Calendar's local cutover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JavaCalendarSystem { Julian, Gregorian }
+
+/// Recover normalized local fields without narrowing the epoch-plus-offset
+/// intermediate. Astronomical year zero denotes 1 BC, as in the forward API.
+pub fn java_calendar_fields_from_epoch_millis(
+    epoch_millis: i64,
+    zone_offset_millis: i32,
+    system: JavaCalendarSystem,
+) -> JavaHybridCalendarFields {
+    let local = i128::from(epoch_millis) + i128::from(zone_offset_millis);
+    let day = local.div_euclid(MILLIS_PER_DAY) + UNIX_EPOCH_JDN;
+    let time = local.rem_euclid(MILLIS_PER_DAY);
+    let (century, remainder) = match system {
+        JavaCalendarSystem::Gregorian => {
+            let shifted = day + 32_044;
+            let century = (4 * shifted + 3).div_euclid(146_097);
+            (century, shifted - (146_097 * century).div_euclid(4))
+        }
+        JavaCalendarSystem::Julian => (0, day + 32_082),
+    };
+    let years = (4 * remainder + 3).div_euclid(1_461);
+    let remainder = remainder - (1_461 * years).div_euclid(4);
+    let shifted_month = (5 * remainder + 2).div_euclid(153);
+    let january_or_february = shifted_month.div_euclid(10);
+    JavaHybridCalendarFields {
+        year: (100 * century + years - 4_800 + january_or_february) as i32,
+        month: (shifted_month + 3 - 12 * january_or_february) as i32,
+        day: (remainder - (153 * shifted_month + 2).div_euclid(5) + 1) as i32,
+        hour: (time / 3_600_000) as i32,
+        minute: ((time / 60_000) % 60) as i32,
+        second: ((time / 1_000) % 60) as i32,
+        millisecond: (time % 1_000) as i32,
+    }
+}
+
+/// Default Calendar inverse: choose the system using the normalized local day.
+pub fn java_hybrid_calendar_fields_from_epoch_millis(
+    epoch_millis: i64,
+    zone_offset_millis: i32,
+) -> JavaHybridCalendarFields {
+    let day = (i128::from(epoch_millis) + i128::from(zone_offset_millis))
+        .div_euclid(MILLIS_PER_DAY) + UNIX_EPOCH_JDN;
+    let system = if day >= JAVA_HYBRID_GREGORIAN_CUTOVER_JDN {
+        JavaCalendarSystem::Gregorian
+    } else { JavaCalendarSystem::Julian };
+    java_calendar_fields_from_epoch_millis(epoch_millis, zone_offset_millis, system)
+}
+
+/// Local weekday, with Sunday=0 through Saturday=6, independent of calendar.
+pub fn java_calendar_weekday_from_epoch_millis(epoch_millis: i64, zone_offset_millis: i32) -> u8 {
+    let day = (i128::from(epoch_millis) + i128::from(zone_offset_millis))
+        .div_euclid(MILLIS_PER_DAY);
+    (day + 4).rem_euclid(7) as u8
+}
+
 /// Convert default-cutover local fields to Java epoch milliseconds. Positive
 /// offsets mean east of UTC. Final narrowing explicitly keeps the low 64 bits,
 /// as a defined numeric narrowing policy. Compatibility of extreme i32 fields
@@ -30,6 +88,24 @@ pub struct JavaHybridCalendarFields {
 pub fn java_hybrid_calendar_epoch_millis(
     fields: JavaHybridCalendarFields,
     zone_offset_millis: i32,
+) -> i64 {
+    calendar_epoch_millis(fields, zone_offset_millis, None)
+}
+
+/// Proleptic conversion with an explicitly selected calendar system. Japanese
+/// calendar policy uses Gregorian arithmetic even before the hybrid cutover.
+pub fn java_calendar_epoch_millis(
+    fields: JavaHybridCalendarFields,
+    zone_offset_millis: i32,
+    system: JavaCalendarSystem,
+) -> i64 {
+    calendar_epoch_millis(fields, zone_offset_millis, Some(system))
+}
+
+fn calendar_epoch_millis(
+    fields: JavaHybridCalendarFields,
+    zone_offset_millis: i32,
+    system: Option<JavaCalendarSystem>,
 ) -> i64 {
     let month_zero = i128::from(fields.month) - 1;
     let year = i128::from(fields.year) + month_zero.div_euclid(12);
@@ -53,7 +129,8 @@ pub fn java_hybrid_calendar_epoch_millis(
     let julian = base - 32_083 + day_carry;
     // Calendar selection uses the normalized LOCAL day. Subtracting the zone
     // first would select the wrong calendar near the historical boundary.
-    let day = if gregorian >= JAVA_HYBRID_GREGORIAN_CUTOVER_JDN {
+    let day = if system == Some(JavaCalendarSystem::Gregorian)
+        || (system.is_none() && gregorian >= JAVA_HYBRID_GREGORIAN_CUTOVER_JDN) {
         gregorian
     } else {
         julian

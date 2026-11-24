@@ -191,6 +191,11 @@ fn support_with_hierarchy_queries(
         );
     }
     let mut parents = BTreeMap::<String, BTreeSet<String>>::new();
+    // Direct superclass is declaration metadata, never the first element of
+    // a sorted/transitive ancestor set exported by an external provider.
+    let mut direct_superclasses = BTreeMap::from([
+        ("java.util.Date".to_string(), "java.lang.Object".to_string()),
+    ]);
     // A distinct runtime class cannot extend a proved final target, even
     // when the actual class's ancestry has not been registered. This is not
     // permission to mark an incomplete native ancestry table complete.
@@ -238,6 +243,7 @@ fn support_with_hierarchy_queries(
         "java.math.BigInteger", "java.math.BigDecimal", "java.io.File",
         "java.io.InputStream", "java.io.FileInputStream",
         "java.io.Writer", "java.io.PrintWriter",
+        "java.util.Date",
         "sun.nio.fs.UnixPath",
     ] { interface_kinds.insert(name.to_string(), false); }
     // This existing finite catalogue names actual native exception CLASSES
@@ -299,6 +305,7 @@ fn support_with_hierarchy_queries(
         "java.lang.Double",
         "java.lang.Character",
         "java.lang.Void",
+        "java.util.Date",
     ] {
         enum_kinds.insert(name.to_string(), false);
     }
@@ -314,6 +321,40 @@ fn support_with_hierarchy_queries(
             program.package.as_deref(),
         ));
         let binary = crate::java_naming::source_binary_class_name(ty, program.package.as_deref());
+        if ty.kind != TypeKind::Interface {
+            let superclass = match ty.kind {
+                TypeKind::Enum => Some("java.lang.Enum".to_string()),
+                TypeKind::Record => Some("java.lang.Record".to_string()),
+                _ => match ty.extends.as_deref() {
+                    None => Some("java.lang.Object".to_string()),
+                    Some(name) => {
+                        let name = crate::types::raw_generic_type_head(name).unwrap_or(name);
+                        if name.contains('.') {
+                            Some(canonical(name))
+                        } else {
+                            // Resolved headers can retain an unqualified
+                            // spelling. Imports belong to this source unit;
+                            // a global leaf alias cannot choose a peer from
+                            // another package (or an ambiguous merged unit).
+                            let imports = program.imports.iter().filter(|import|
+                                !import.is_static && !import.is_wildcard
+                                && import.path.rsplit('.').next() == Some(name))
+                                .map(|import| canonical(&import.path)).collect::<BTreeSet<_>>();
+                            match imports.len() {
+                                1 => imports.into_iter().next(),
+                                0 => program.package.as_deref()
+                                    .and_then(|package| aliases.get(&format!("{package}.{name}")))
+                                    .or_else(|| aliases.get(name)).cloned(),
+                                _ => None,
+                            }
+                        }
+                    }
+                },
+            };
+            if let Some(superclass) = superclass {
+                direct_superclasses.insert(binary.clone(), superclass);
+            }
+        }
         enum_kinds.insert(binary.clone(), ty.kind == TypeKind::Enum);
         // Annotation declarations are represented as Interface by the parser.
         // An anonymous/enum-constant implementation is always a real class.
@@ -325,6 +366,7 @@ fn support_with_hierarchy_queries(
                 if matches!(&field.initializer, Some(Expr::New { body: Some(_), .. })) {
                     anonymous += 1;
                     let subclass = format!("{binary}${anonymous}");
+                    direct_superclasses.insert(subclass.clone(), binary.clone());
                     enum_kinds.insert(subclass.clone(), false);
                     interface_kinds.insert(subclass.clone(), false);
                     parents
@@ -386,6 +428,9 @@ fn support_with_hierarchy_queries(
         .collect::<Vec<_>>()
         .join("\n");
     let runtime = include_str!("runtime_class_support.inc.rs");
+    let superclass_arms = direct_superclasses.into_iter().map(|(name, parent)|
+        format!("        {name:?} => Some(Some({parent:?})),")
+    ).collect::<Vec<_>>().join("\n");
     let enum_arms = enum_kinds
         .into_iter()
         .map(|(name, is_enum)| format!("        {name:?} => Some({is_enum}),"))
@@ -399,7 +444,7 @@ fn support_with_hierarchy_queries(
         .map(|name| format!("        {name:?} => true,"))
         .collect::<Vec<_>>()
         .join("\n");
-    let support = runtime
+    let mut support = runtime
         .replace("/* CLOSED_NATIVE_STRING_ANCESTORS */", &CLOSED_NATIVE_STRING_ANCESTORS.iter().map(|parent|format!("{parent:?}")).collect::<Vec<_>>().join(","))
         .replace("/* CLASS_ALIASES */", &alias_arms)
         .replace("/* CLASS_PARENTS */", &parent_arms)
@@ -407,6 +452,20 @@ fn support_with_hierarchy_queries(
         .replace("/* CLASS_FINAL */", &final_arms)
         .replace("/* CLASS_ENUM_KIND */", &enum_arms)
         .replace("/* CLASS_INTERFACE_KIND */", &interface_arms);
+    support.push_str(&format!(r#"
+// Outer None is unavailable metadata; inner None is a genuine Java null.
+fn java_runtime_class_direct_superclass(name: &str) -> Option<Option<&'static str>> {{
+    let name = java_runtime_class_canonical_name(name);
+    if name == "java.lang.Object" || java_runtime_class_primitive_code(&name).is_some()
+        || java_runtime_class_interface_kind(&name) == Some(true) {{ return Some(None); }}
+    if java_runtime_class_component(&name).is_some()
+        || java_synthetic_runtime_class_metadata(&name).is_some() {{ return Some(Some("java.lang.Object")); }}
+    match name.as_str() {{
+{superclass_arms}
+        _ => None,
+    }}
+}}
+"#));
     record("render_metadata");
     support
 }
@@ -419,6 +478,40 @@ mod local_hierarchy_index_metadata_tests {
     fn parse(source: &str) -> Program {
         let parsed = crate::parser::parse_java_source(source);
         crate::resolve::resolve_program(&parsed.program, parsed.diagnostics).program
+    }
+
+    #[test]
+    fn superclass_metadata_is_direct_and_distinguishes_unknown_from_null() {
+        let program = parse("package p; interface Marker {} class Base {} class Child extends Base implements Marker {} enum Choice { ONE } record Pair(int x) {}");
+        let runtime = support(&[&program], &FactSet::default());
+        for (owner, parent) in [
+            ("java.util.Date", "java.lang.Object"),
+            ("p.Base", "java.lang.Object"),
+            ("p.Child", "p.Base"),
+            ("p.Choice", "java.lang.Enum"),
+            ("p.Pair", "java.lang.Record"),
+        ] {
+            assert!(runtime.contains(&format!("{owner:?} => Some(Some({parent:?})),")), "{owner}");
+        }
+        assert!(!runtime.contains("\"p.Child\" => Some(Some(\"p.Marker\"))"));
+        assert!(!runtime.contains("\"foreign.Date\" => Some(Some("));
+        assert!(runtime.contains("java_runtime_class_interface_kind(&name) == Some(true) { return Some(None); }"));
+        assert!(runtime.contains("_ => None,"));
+        assert!(runtime.contains("\"java.util.Date\" => Some(false),"));
+    }
+
+    #[test]
+    fn superclass_source_units_resolve_same_leaf_parents_without_false_tokens() {
+        let left = parse("package left; class Base {} class Child extends Base {}");
+        let right = parse("package right; class Base {} class Child extends Base {}");
+        let imported = parse("package third; import left.Base; class Child extends Base {}");
+        let unknown = parse("package fourth; class Child extends MissingParent {}");
+        let runtime = support(&[&left, &right, &imported, &unknown], &FactSet::default());
+        for (owner, parent) in [("left.Child", "left.Base"), ("right.Child", "right.Base"), ("third.Child", "left.Base")] {
+            assert!(runtime.contains(&format!("{owner:?} => Some(Some({parent:?})),")), "{owner}");
+        }
+        assert!(!runtime.contains("\"fourth.Child\" => Some(Some("));
+        assert!(!runtime.contains("Some(Some(\"Base\"))"));
     }
 
     fn compare(programs: &[&Program]) -> (String, FactSet) {

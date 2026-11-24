@@ -18,6 +18,8 @@ class ExportJavaDateProfileData {
         if (System.getProperty("jdk.calendar.japanese.supplemental.era") != null) {
             throw new IllegalStateException("supplemental Japanese era is outside pinned profile");
         }
+        Method minusText = DecimalFormatSymbols.class.getDeclaredMethod("getMinusSignText");
+        minusText.setAccessible(true);
         Locale[] locales = DateFormatSymbols.getAvailableLocales();
         Arrays.sort(locales, Comparator.comparing(Locale::toLanguageTag).thenComparing(Locale::toString));
         if (locales.length != 1034) throw new IllegalStateException("unexpected locale inventory");
@@ -27,7 +29,7 @@ class ExportJavaDateProfileData {
         Object system = systemClass.getMethod("forName", String.class).invoke(null, "japanese");
         Object[] eras = (Object[]) systemClass.getMethod("getEras").invoke(system);
         try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(Path.of(args[0]))))) {
-            out.writeInt(0x46504631); // FPF1; UTF16 lengths are code units, all integers BE.
+            out.writeInt(0x46504632); // FPF2; UTF16 lengths are code units, all integers BE.
             out.writeInt(locales.length);
             for (Locale locale : locales) {
                 SimpleDateFormat formatter = new SimpleDateFormat("EEE MMM dd HH:mm:ss zzz yyyy", locale);
@@ -46,6 +48,14 @@ class ExportJavaDateProfileData {
                 text(out, decimal.getPositiveSuffix());
                 text(out, decimal.getNegativePrefix());
                 text(out, decimal.getNegativeSuffix());
+                DecimalFormatSymbols symbols = decimal.getDecimalFormatSymbols();
+                if (!decimal.getNegativePrefix().equals(minusText.invoke(symbols))) {
+                    throw new IllegalStateException("integer minus text differs from prefix " + locale);
+                }
+                text(out, symbols.getExponentSeparator());
+                text(out, symbols.getNaN());
+                text(out, symbols.getInfinity());
+                out.writeChar(symbols.getMinusSign());
                 Map<String, Integer> names = calendar.getDisplayNames(Calendar.YEAR, Calendar.LONG, locale);
                 if (names == null) out.writeInt(-1);
                 else {

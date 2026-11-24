@@ -25,11 +25,16 @@ fn original_arabic_affix_and_japanese_year_map_are_distinct_metadata() {
     let data = FormatProfileData::bundled();
     let arabic = data.by_java_key(&units("ar_EG")).unwrap();
     assert_eq!(arabic.negative_prefix, [0x061c, 0x002d]);
+    assert_eq!(arabic.exponent_separator, units("اس"));
+    assert_eq!(arabic.minus_sign, 0x002d);
     assert!(arabic.negative_suffix.is_empty());
     assert!(arabic.positive_prefix.is_empty());
     assert!(arabic.positive_suffix.is_empty());
     let english = data.by_java_key(&units("en_US")).unwrap();
     assert_eq!(english.negative_prefix, [0x002d]);
+    assert_eq!(english.exponent_separator, units("E"));
+    assert_eq!(english.nan, units("NaN"));
+    assert_eq!(english.infinity, [0x221e]);
     assert_eq!(english.calendar_kind, units("gregory"));
     assert!(english.year_long_names.is_none());
     let japanese = data.by_java_key(&units("ja_JP_JP_#u-ca-japanese")).unwrap();
@@ -63,7 +68,7 @@ fn text(bytes: &mut Vec<u8>, value: &[u16]) {
     for unit in value { bytes.extend(unit.to_be_bytes()); }
 }
 fn fixture(rows: &[(&str, &str)], names: Option<&[(Vec<u16>, i32)]>, flag: u8) -> Vec<u8> {
-    let mut bytes = b"FPF1".to_vec();
+    let mut bytes = b"FPF2".to_vec();
     integer(&mut bytes, rows.len() as i32);
     for (tag, key) in rows {
         for value in [tag, key, "gregory", "Calendar", "Number"] { text(&mut bytes, &units(value)); }
@@ -71,6 +76,8 @@ fn fixture(rows: &[(&str, &str)], names: Option<&[(Vec<u16>, i32)]>, flag: u8) -
         // Malformed UTF16 is valid Java metadata, not an invalid scalar String.
         text(&mut bytes, &[0xd800, 0x0061, 0xdc00]);
         for _ in 0..3 { text(&mut bytes, &[]); }
+        for value in ["E", "NaN", "∞"] { text(&mut bytes, &units(value)); }
+        bytes.extend(0x002d_u16.to_be_bytes());
         integer(&mut bytes, names.map_or(-1, |names| names.len() as i32));
         for (name, year) in names.unwrap_or(&[]) { text(&mut bytes, name); integer(&mut bytes, *year); }
     }

@@ -10,17 +10,20 @@ Local verified fixes are checkpoints, not delivery or evidence of a percentage
 complete. The next major milestone is whole-production Rust compilation;
 behavioral acceptance remains required after that milestone.
 
-Latest authenticated A868 full run has5 production/shared Rust errors,
-0 oracle, invalid1/noopcalls1. Native PrintWriter removes two reachable no-op
-calls relative to A857; all26 production plus unchanged oracle emit/parse and
-original javac passes, closure26/resources0. See
- docs/commons-cli-print-writer-frontend-checkpoint.txt.
-Native23 original/generated behavior and focused60 pass. Targeted Numbers/text2,
-RNG2 and CSV character/nullable2 pass; CSV equality3 failures reproduce on the
-retained A857 producer and remain unverified/pre-existing candidate work.
-No whole-CLI compilation/parity or broad preservation sweep is claimed. SOURCE
-writer adapters, Date, URL and reflection remain required architectural work.
-Prior Path/FIS checkpoints below are historical accepted component evidence.
+Latest authenticated FULL run is A887, before the isolated clone follow-up:
+all26 production + unchanged oracle emit/parse, independentjavac_exit0,
+closure26/deps0/resources0; RustFAIL4 (Class/reflection2 + URL2), oracle0,
+invalid1/reachednoop0, unsupported/stubs0. Date's previous error and reached
+SDF no-op are removed. This is not whole-CLI compilation/parity acceptance.
+Selected Date/SDF/canonical owner checkpoint and current A889 clone/argument
+verification: docs/commons-cli-native-date-checkpoint.txt. Expanded Date
+original/generated behavior, environment/assets and preservation6 pass; the
+broader argument/provider group87PASS/1 pre-existing assertion is explicitly
+recorded, not hidden. Most recent FULL evidence remains A887, not A889.
+Reflection deployment-world question is pending with the user; existing goal
+does not authorize silently restricting original class availability. See
+ docs/commons-cli-reflection-runtime-plan.txt. URL, reflection, exposed SOURCE
+Writer adapters and remaining date-default/platform joins remain required.
 
 The A755 ingress campaign is
 historical and its accepted successor contracts are closed. Maintain actual

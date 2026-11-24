@@ -1,0 +1,47 @@
+{
+  "status": "PASS",
+  "before": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap": "bd0840b3992fed79fc1a103bcdc1d7361f789eb6e9de66f6a6ef7b1a6a064da7"
+  },
+  "after": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap": "bd0840b3992fed79fc1a103bcdc1d7361f789eb6e9de66f6a6ef7b1a6a064da7"
+  },
+  "guards_equal": true,
+  "environment": {
+    "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+    "LC_ALL": "C.UTF-8",
+    "TZ": "UTC"
+  },
+  "commands": [
+    {
+      "label": "javap",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap",
+        "-p",
+        "-c",
+        "java.text.DecimalFormat"
+      ],
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 6,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.3658911729580723,
+        "error": null,
+        "pending_signal": null
+      }
+    }
+  ]
+}

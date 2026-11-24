@@ -148,11 +148,28 @@ pub(super) fn raw_ancestor_member(value:&Member,environment:&Arc<VerifiedOrigina
 
 fn implemented_platform_module_matches(graph:&OriginalJavaTypeSelection)->bool{
     let OriginalJavaTypeSelection::Declared{binary_name,module,origin:OriginalSelectedTypeOrigin::Class,..}=graph else{return true;};
-    !matches!(binary_name.as_str(),"java.lang.String"|"java.util.HashSet"|"java.util.Optional"|"java.util.OptionalInt"|"java.util.OptionalLong"|"java.util.OptionalDouble")||module=="java.base"
+    !matches!(binary_name.as_str(),"java.lang.String"|"java.util.HashSet"|"java.util.Date"|"java.util.Optional"|"java.util.OptionalInt"|"java.util.OptionalLong"|"java.util.OptionalDouble")||module=="java.base"
 }
 pub(in crate::original_java_authority) fn qualifier_owner(graph:&OriginalJavaTypeSelection,names:&BTreeMap<String,Option<String>>)->Option<String>{
     let OriginalJavaTypeSelection::Declared{binary_name,origin,arguments,enclosing,..}=graph else{return None;};
     if !arguments.is_empty()||!implemented_platform_module_matches(graph)
         ||enclosing.as_deref().is_some_and(|owner|matches!(owner,OriginalJavaTypeSelection::Declared{arguments,..}if !arguments.is_empty())){return None;}
     match origin{OriginalSelectedTypeOrigin::Source=>names.get(binary_name)?.clone(),OriginalSelectedTypeOrigin::Class=>Some(binary_name.replace('$',"."))}
+}
+
+#[cfg(test)]
+mod date_platform_module_contracts {
+    use super::*;
+    #[test]
+    fn original_date_class_graph_requires_its_actual_java_base_module() {
+        let declared = |name: &str, module: &str| OriginalJavaTypeSelection::Declared {
+            binary_name: name.into(), module: module.into(), origin: OriginalSelectedTypeOrigin::Class,
+            enclosing: None, arguments: vec![],
+        };
+        assert!(implemented_platform_module_matches(&declared("java.util.Date", "java.base")));
+        assert!(!implemented_platform_module_matches(&declared("java.util.Date", "java.sql")));
+        assert!(!implemented_platform_module_matches(&declared("java.util.Date", "foreign.module")));
+        // This name check grants no native Date backend to the distinct SQL owner.
+        assert!(implemented_platform_module_matches(&declared("java.sql.Date", "java.sql")));
+    }
 }

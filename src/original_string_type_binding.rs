@@ -97,7 +97,7 @@ pub(crate) fn bind_raw_units_implementation(
         pending.extend(crate::original_java_authority::bind_original_initializers_in_unit(current,selected_unit.as_ref(),&source_names));
         for (current, declared) in current.types.iter_mut().zip(&original.types) {
             bind_declaration(current, declared, original, &hierarchy, &mut pending, selected_unit.as_ref(), &source_names);
-            for canonical in ["java.util.HashSet", "java.util.Properties"] {
+            for canonical in ["java.util.HashSet", "java.util.Properties", "java.util.Date"] {
                 bind_platform_nominal_declaration(current, declared, &hierarchy, selected_unit.as_ref(), &source_names, &mut pending, canonical);
             }
         }
@@ -2208,12 +2208,25 @@ mod owned_type_declaration_contracts {
             (other.clone(), OriginalTypeUnitRole::Context, &parsed_peer),
         ]).unwrap();
         let (mut residual_program, mut peer_program) = (residual_parsed.program.clone(), parsed_peer.program.clone());
-        let pending = bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut residual_program, residual), (&mut peer_program, peer)], Some(OriginalTypeContextBinding { context: &residual_context, units: &identities })).unwrap_err();
+        bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut residual_program, residual), (&mut peer_program, peer)], Some(OriginalTypeContextBinding { context: &residual_context, units: &identities })).expect("independent exact local and callable CAST receipts close their own TYPE sites");
+        let retained = method(&residual_program,"work");
+        assert_eq!(retained.return_type, nominal("java.lang.String".into()));
+        assert_eq!(retained.params[0].ty, nominal("java.lang.String".into()));
+        assert!(matches!(&retained.body.as_ref().unwrap().statements[0], Stmt::VarDecl { ty, .. } if *ty == nominal("java.lang.String".into())));
+        assert!(matches!(&retained.body.as_ref().unwrap().statements[1], Stmt::Return(Some(Expr::Cast { ty, .. })) if *ty == nominal("java.lang.String".into())));
+
+        // This fixture's only callable-body TYPE expression is the CAST.
+        // Remove that independent capability while retaining declaration and
+        // local receipts: neither may authorize the unresolved residual cast.
+        let incomplete_context = residual_context.without_callable_body_type_selections();
+        let (mut residual_program, mut peer_program) = (residual_parsed.program.clone(), parsed_peer.program.clone());
+        let pending = bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut residual_program, residual), (&mut peer_program, peer)], Some(OriginalTypeContextBinding { context: &incomplete_context, units: &identities })).unwrap_err();
         assert!(pending.iter().any(|text|text.contains("residual")) && !pending.iter().any(|text|text.contains("declaration")), "{pending:?}");
         let retained = method(&residual_program,"work");
         assert_eq!(retained.return_type, nominal("java.lang.String".into()));
         assert_eq!(retained.params[0].ty, nominal("java.lang.String".into()));
         assert!(matches!(&retained.body.as_ref().unwrap().statements[0], Stmt::VarDecl { ty: JavaType::Unknown(name), .. } if name=="__PendingOriginalStringType"));
+        assert!(matches!(&retained.body.as_ref().unwrap().statements[1], Stmt::Return(Some(Expr::Cast { ty: JavaType::Unknown(name), .. })) if name=="__PendingOriginalStringType"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
@@ -3132,3 +3145,7 @@ mod owned_source_header_namespace_contracts {
         assert!(f.bind(Some(&context)).is_err(), "stale source file invalidates complete original authority");
     }
 }
+
+#[cfg(test)]
+#[path = "original_date_type_binding_tests.rs"]
+mod original_date_type_binding_contracts;

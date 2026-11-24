@@ -1,0 +1,98 @@
+{
+  "status": "PASS",
+  "before": {
+    "/data/henriksson/github/claude/new_java2rust/tests/fixtures/java_util_date_core/DateZoneNameOracle.java": "bf12ba3ba71229080eb93d9f22cd24deeb3a6698cd7311e592e16436d38b03be",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap": "bd0840b3992fed79fc1a103bcdc1d7361f789eb6e9de66f6a6ef7b1a6a064da7",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/tzdb.dat": "bb4f4d771d79ed49bd7f09e2be97c934625b672d393ad178b09cae82e996e999",
+    "/usr/lib/jvm/java-19-openjdk-amd64/release": "4c138c83c3daa010eb47a16f525a5d556256d6074b30ffaf6ef4e9c2e36255c8"
+  },
+  "after": {
+    "/data/henriksson/github/claude/new_java2rust/tests/fixtures/java_util_date_core/DateZoneNameOracle.java": "bf12ba3ba71229080eb93d9f22cd24deeb3a6698cd7311e592e16436d38b03be",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap": "bd0840b3992fed79fc1a103bcdc1d7361f789eb6e9de66f6a6ef7b1a6a064da7",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/tzdb.dat": "bb4f4d771d79ed49bd7f09e2be97c934625b672d393ad178b09cae82e996e999",
+    "/usr/lib/jvm/java-19-openjdk-amd64/release": "4c138c83c3daa010eb47a16f525a5d556256d6074b30ffaf6ef4e9c2e36255c8"
+  },
+  "bookends_equal": true,
+  "commands": [
+    {
+      "label": "compile",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac",
+        "-J-Xss8m",
+        "-encoding",
+        "UTF-8",
+        "-d",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a880-date-owner/zone-names-original",
+        "/data/henriksson/github/claude/new_java2rust/tests/fixtures/java_util_date_core/DateZoneNameOracle.java"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "exit_code": 0,
+      "direct_child_reaped": true,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "label": "run",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Xss8m",
+        "-Dsun.timezone.ids.oldmapping=false",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.language=en",
+        "-Duser.country=US",
+        "-Duser.timezone=UTC",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a880-date-owner/zone-names-original",
+        "DateZoneNameOracle"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "exit_code": 0,
+      "direct_child_reaped": true,
+      "stdout_sha256": "be516de2fd8154ce811e6b5d14a4ce82932f0807c4ede019ec4434ec380e64cd",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "label": "bytecode",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap",
+        "-p",
+        "-c",
+        "java.util.TimeZone",
+        "sun.util.calendar.ZoneInfoFile"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "exit_code": 0,
+      "direct_child_reaped": true,
+      "stdout_sha256": "e9595c125427945b669bb60b22500829d9ab38d88fd103cf43454800117882e1",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "all_children_reaped": true
+}

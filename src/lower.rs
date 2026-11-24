@@ -1,3 +1,5 @@
+#[path = "lower_native_date.rs"]
+mod native_date;
 #[path = "lower_native_stream.rs"]
 mod native_stream;
 #[path = "lower_native_path.rs"]
@@ -30289,6 +30291,13 @@ fn lower_external_call_return_for_erased_slot(
     if let Some(value) = lower_native_numeric_canonical_boundary(expr, env, slot, ctx, refinements) {
         return Some(value);
     }
+    // Finite original owners also supply an authenticated physical result.
+    // Complete the whole native producer before a nominal facade call can
+    // split it into an unproved receiver and an erased return (notably the
+    // fixed formatter expression inside a SOURCE block-lambda return).
+    if let Some(value) = external_original_reference::lower_boundary(expr, env, slot, ctx, refinements) {
+        return Some(value);
+    }
     if let Some(lowered) =
         lower_java_object_to_string_call_expr_for_slot(call, env, slot, ctx, refinements)
     {
@@ -39861,6 +39870,7 @@ fn lower_expr_with_refinements_impl(
     }
 
     if let Some((value,_))=lower_known_source_stream_factory(expr,env,ctx,refinements){return value;}
+    if let Some((value, _)) = native_date::lower_parse(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_path::lower_factory(expr, env, ctx) { return value; }
     if let Some((value, _)) = lower_native_string_regex(expr, env, ctx) { return value; }
     if let Some(value) = lower_materialized_stream_list_get(expr, env, ctx, refinements) {
@@ -39907,6 +39917,7 @@ fn lower_expr_with_refinements_impl(
     if let Some((value, _)) = class_reference::lower_is_instance(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_print_writer::lower_call(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_stream::lower_getter(expr, env, ctx) { return value; }
+    if let Some((value, _)) = native_date::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_path::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_character::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_file::lower_getter(expr, env, ctx) { return value; }
@@ -42099,6 +42110,7 @@ fn lower_new_expr_variant_with_staged_qualifier(
                 );
             }
             if let Some(value) = native_character::lower_constructor(expr, env, ctx) { return value; }
+            if let Some(value) = native_date::lower_constructor(expr, env, ctx) { return value; }
             if let Some(value) = native_file::lower_constructor(expr, env, ctx) { return value; }
             if let Some(value) = native_print_writer::lower_constructor(expr, env, ctx) { return value; }
             if resolved.as_ref().is_none_or(|constructor| {
@@ -42481,6 +42493,7 @@ fn lower_cast_expr_variant_with_refinements(
         if let Some((value, _)) = source_object_clone::cast(ty, source, env, ctx) { return value; }
         if let Some((value, _)) = class_reference::lower_cast(ty, source, env, ctx, refinements) { return value; }
     }
+    if let Some((value, _)) = native_throwable_cast::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = source_throwable_cast::lower(expr, env, ctx, refinements) {
         return value;
     }
@@ -68789,7 +68802,9 @@ fn unprojected_physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: Lower
     if let Some((_, shape)) = native_text_index_plan(expr, env, ctx) { return shape; }
     if let Some(shape) = class_reference::is_instance_shape(expr, env, ctx) { return shape; }
     if let Some(shape) = native_stream::getter_shape(expr, env, ctx) { return shape; }
+    if let Some(shape) = native_date::parse_shape(expr, env, ctx) { return shape; }
     if let Some(shape) = native_path::factory_shape(expr, env, ctx) { return shape; }
+    if let Some(shape) = native_date::getter_shape(expr, env, ctx) { return shape; }
     if let Some(shape) = native_path::getter_shape(expr, env, ctx) { return shape; }
     if let Some(shape) = native_stream::cast_shape(expr, env, ctx) { return shape; }
     if let Some(shape) = native_character::getter_shape(expr, env, ctx) { return shape; }
@@ -78207,6 +78222,9 @@ fn adapt_call_target_receiver(
     ) {
         return adapted;
     }
+    if let Some(adapted) = adapt_nullable_facade_producer_receiver(
+        target, receiver, lowered.clone(), env, ctx,
+    ) { return adapted; }
     // Java reference-array storage is nullable.  Some resolver paths retain
     // only the declared element type, so `adapts_optional_instance_receiver`
     // cannot see the `Option<T>` carrier of an indexed local here.  Recover
@@ -78608,6 +78626,39 @@ fn lower_fallible_owned_facade_receiver(
     apply_lowered_slot_expr_conversion(lowered,&plan)
 }
 
+// Both receiver entry paths must honor the producing facade's nullable ABI.
+fn adapt_nullable_facade_producer_receiver(
+    target: &CallTargetPlan<'_>, receiver: &Expr, lowered: RustExpr,
+    env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<RustExpr> {
+    if !target.adapts_optional_instance_receiver()
+        || !receiver_call_returns_option_wrapped_facade_value(receiver, env, ctx)
+    { return None; }
+    let optional = receiver_method_call_projection_exact(
+        lowered,
+        if target.mutates_receiver() {
+            "as_mut"
+        } else {
+            "as_ref"
+        },
+        Vec::new(),
+    );
+    let checked = unwrap_java_null_receiver_projection(optional);
+    // A Result-returning source method can have an uncaught-panic local
+    // policy while its completion ABI still transports Java failures.
+    // A callback retains that lexical method but has its OWN return ABI;
+    // never borrow the creator's Result permission for a plain callback.
+    let checked = if context_allows_fallible_receiver_projection(ctx)
+        && (!ctx.callback_return_boundary
+            || ctx.result_propagation_mode == ResultPropagationMode::Propagate)
+    {
+        apply_source_null_diagnostic(make_java_null_expect_catchable(checked), ctx)
+    } else {
+        checked
+    };
+    Some(parenthesize_borrowed_method_receiver(checked))
+}
+
 fn receiver_call_returns_option_wrapped_facade_value(
     receiver: &Expr,
     env: &ShapeEnv,
@@ -78709,29 +78760,9 @@ fn adapt_call_target_receiver_with_signature(
     ) {
         return adapted;
     }
-    // The producing facade ABI is the physical Rust contract. A resolved
-    // Java compatibility signature can retain T while the runtime facade
-    // correctly returns Option<T>; every instance-target family must unwrap
-    // that carrier at the next Java dereference.
-    if target.adapts_optional_instance_receiver()
-        && receiver_call_returns_option_wrapped_facade_value(receiver, env, ctx)
-    {
-        let optional = receiver_method_call_projection_exact(
-            lowered,
-            if target.mutates_receiver() {
-                "as_mut"
-            } else {
-                "as_ref"
-            },
-            Vec::new(),
-        );
-        return parenthesize_borrowed_method_receiver(
-            make_java_null_expect_catchable_in_propagating_ctx(
-                unwrap_java_null_receiver_projection(optional),
-                ctx,
-            ),
-        );
-    }
+    if let Some(adapted) = adapt_nullable_facade_producer_receiver(
+        target, receiver, lowered.clone(), env, ctx,
+    ) { return adapted; }
     if let Some(cast_receiver) =
         lower_explicit_external_facade_cast_receiver(target, receiver, env, ctx, refinements)
     {
@@ -78982,6 +79013,11 @@ fn lower_explicit_external_facade_cast_receiver(
 ) -> Option<RustExpr> {
     if !matches!(target, CallTargetPlan::ExternalFacadeReceiver { .. }) {
         return None;
+    }
+    if let Some((value, actual)) = native_throwable_cast::lower(receiver, env, ctx, refinements) {
+        return Some(if actual.optional_element_type().is_some() {
+            unwrap_required_java_value(value, ctx)
+        } else { value });
     }
     let Expr::Cast { ty, expr: inner } = receiver else {
         return None;
@@ -94163,6 +94199,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     if let Some((value, actual)) = source_object_clone::lower(expr, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
+    if let Some((value, actual)) = native_throwable_cast::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some((value, actual)) = source_throwable_cast::lower(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
@@ -97150,7 +97189,7 @@ fn erased_producer_result_projection(
         && let Some(path) = crate::external_original_reference_runtime::native_input_stream_cast_path(ctx.facts)
     { return format!("{path}(&__java_erased)"); }
     if let Some(recipe) = external_original_reference::cast_recipe(ty, env.type_env(), ctx)
-        && (recipe.is_default_native_file_input_stream() || recipe.is_default_native_unix_path()) && recipe.physical_owner() == rust_type
+        && (recipe.is_default_native_file_input_stream() || recipe.is_default_native_unix_path() || recipe.is_default_native_date()) && recipe.physical_owner() == rust_type
         && let Some(path) = crate::external_original_reference_runtime::checked_cast_path(recipe, ctx.facts)
     { return format!("{path}(&__java_erased)"); }
 
@@ -155970,6 +156009,12 @@ mod boxed_boolean_unboxing_source_storage_tests {
 fn lower_canonical_owned_argument_boundary(
     source:&Expr,target:&RustSlotShape,env:&ShapeEnv,ctx:LowerCtx,
 )->Option<RustExpr>{
+    // Native producers can return a complete physical owner under an Object
+    // Java descriptor. Complete that original-provider transport before any
+    // same-logical-type argument shortcut, including legacy Any destinations.
+    if let Some(value) = external_original_reference::lower_boundary(
+        source, env, &argument_slot(target.clone()), ctx, &ExprRefinements::default(),
+    ) { return Some(value); }
     if target.ownership!=OwnershipShape::Owned
         || !crate::erased_reference_storage::canonical_header_slot(target,ctx.facts){return None;}
     if let Some(value)=lower_canonical_erased_reference_for_slot(source,env,&argument_slot(target.clone()),ctx,&ExprRefinements::default()){return Some(value);}
@@ -157324,3 +157369,9 @@ mod native_file_input_stream_constructor_contracts;
 #[cfg(test)]
 #[path = "lower_builder_constructor_return_tests.rs"]
 mod builder_constructor_return_contracts;
+
+#[path = "lower_native_throwable_cast.rs"]
+mod native_throwable_cast;
+#[cfg(test)]
+#[path = "lower_native_throwable_cast_tests.rs"]
+mod native_throwable_cast_contracts;

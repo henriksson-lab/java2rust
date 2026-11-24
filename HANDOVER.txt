@@ -1,3 +1,119 @@
+VERIFIED CHECKPOINT 2026-11-24: selected native fixed-date CLI support.
+Goal ACTIVE and incomplete; no pause/completion requested. Husky unavailable;
+local offline Rust/pinned JDK19 works. This batch follows be4d4ae; git HEAD/log
+identifies its commit. Current consolidated report:
+ docs/commons-cli-native-date-checkpoint.txt.
+
+Current producer A889 .tmp/a889-date-argument-candidate/, frozen3794 files:
+CLI205b9be373183d8022dff82672cc0264058cb6c8c6b89cd3e0c5c85ab1b7d0d3
+regular d818e027f46710c2b43664f29b468c82f057b0a262a650730e22c068745f82d4
+CHECKPOINT-RESULT.json records verified selected Date behavior WITH one
+pre-existing selected assertion failure. Expanded Date original+Rust run0 PASS:
+fixed parser/SOURCE Converter-map/canonical ownership, null/errors, mutable
+aliases, fresh Java clone, Object storage/args/recovery and Object-vs-Date
+overloads. Environment1/assets9 and Numbers/text2 + RNG2 + CSV text2 PASS.
+Argument/provider unit group87PASS/1FAIL; exact old failure also reproduced on
+A888 before latest helper change. It is current_source_reference_copy_contracts::
+map_insert_completion_keeps_one_stored_null_shell_and_fresh_header, private
+::new(8) count assertion. Do not call broader group green. Exact private render
+unclassified; separate production render retains proper fresh Key(8).
+Recovery .tmp/a889-map-constructor-review/; no test change/suppression.
+Source/pair guards and process/group reapingPASS, RUST_MIN_STACK=8388608.
+A888 earlier98focused, Throwable/Class/environment/assets/preservation6PASS;
+its Date clone fixture caught argument E0308, fixed by A889 shaped owned boundary.
+Explicit/constructor routes already used original-provider transport; tests pin
+that behavior without duplicate production dispatch. All writers CLOSED.
+
+MOST RECENT FULL CORPUS is explicitly A887 BEFORE clone follow-up:
+.tmp/a887-date-vertical-candidate/full-cli-r1/RESULT.json.
+All26 production + unchanged A708oracle emit/parse, independentjavac_exit0,
+closure26/deps0/resources0; all116 pin rows and source/oracle/pair guards equal.
+RustFAIL4 = Class135/reflection347/URL400x2; oracle0; invalid1 URL transport,
+reachednoop0, unsupported/stubs0. Historical A876 had5/noop1. No full compile/
+CLI parity pass. Normal opt1/debug0 pair in normal-r1/ROLES.json:
+CLI253dcf9a623aacc15ada5ed6f8939df95c39575fbc2dcfbc2d19819595557a7c
+regular e872da3cbe4e21567b5fe2e3544b112e3e92f6267b1873fb48f3dddaa02baf57.
+Full641.028s: translation407.663s/assembly214.177s/check10.105s. No second full
+run after isolated clone/call-argument fixes; do not infer current full counts.
+Use maintained corpus runner/assembly infrastructure, frozen sources and paired
+CLI/regular artifacts; no hand-fixed generated production bodies or Java pins.
+
+Pending decision: user was asked native explicit compiled-classpath world versus
+arbitrary Java loading through JVM interoperability. NO ANSWER received yet;
+no scope restriction authorized. Concrete reusable milestones/representation cost:
+ docs/commons-cli-reflection-runtime-plan.txt. Await answer before reflection
+campaign; independent Date default/platform work can proceed. Full goal unchanged.
+Known Date gaps: selected System property hooks/shared store, bootstrap generic
+Locale vs lazy FORMAT, public Locale/TimeZone adapters, provider resource fallback
+and Unicode extensions. Entry evidence .tmp/a882-date-system-property-audit/
+BRIDGE-PLAN.txt and a882-date-locale-resolution-audit/WHOLE-PATH-RESOLVER-PLAN.txt.
+Do not turn valid unsupported configuration into ParseException or fake defaults.
+URL and SOURCE Writer virtual-adapter entry plans remain in blocker document.
+
+A884 portable31-asset export/3relocated checks/deleted-data regeneration byteexact
+PASS (.tmp/a884-date-assets/). Asset inputs unchanged; newer asset9 gates alsoPASS.
+Maintained core originals/contracts under tests/fixtures/fixed_date_*,
+java_util_date_core, java_date_boot_policy/java_date_timezone_state. FPF2 binary
+215545bytes SHA040014645d767ce5d1abd0111c245a29d351b49c3134fb1a45eeaf2c07e1b6bd.
+A887 Class host path recipe and first cache-inventory guard errors were preserved;
+same-producer recovery original+Rust0 PASS in a887-class-fixture-recovery/RESULT-r2.
+A888 corrected Class fixture runs directly PASS. Old namespace test mismatch was
+recovered on pre-Date A882 source byte-identical to be4d4ae; only test corrected
+with full-authority positive and missing-CAST-authority negative.
+
+Keep .tmp, pins and generated outputs outside commits; standing authorization
+allows coherent compiling verified stage/commits. Preserve A663 candidate and
+previous work; CSV equality3 failures remain pre-existing unaccepted A857/A663
+candidate scope, not covered by targeted text2 passes. Other Commons are backlog.
+Shared disk was down to~5GB free during A889; avoid unnecessary duplicate targets,
+protect every authenticated producer needed for recovery and retain source/receipts.
+
+HISTORICAL COMPONENT NOTES BELOW; newer evidence above takes precedence.
+
+Main adds actual fixedUTF16 scanner, zone/calendar join, retained mutable Date,
+Linux boot/property core, independently lazy/shared timezone defaults and native
+Date/SDF producer/carrier plumbing. FPF2 adds genuine numeric exponent/NaN/
+infinity/minus metadata; binary215545bytes SHA
+040014645d767ce5d1abd0111c245a29d351b49c3134fb1a45eeaf2c07e1b6bd.
+Original1034 negative-prefix==DecimalFormatSymbols.minusSignText assertionPASS.
+No pinned Java or generated production bodies edited.
+
+Independent cores: scanner139nonnulloriginalrecords+32numeric PASS; owner40text/
+hash cases+5tests PASS; zone28fresh+17historical+600ID closure PASS; formatter102
+originalnonnull cases+retainedzone4row oracle PASS; boot35originalcomparisons+
+6tests PASS; timezone extraction7tests PASS. Source/hash/reaping/8MB recipes in
+.tmp/a880-{fixed-date-parser,date-owner,date-zone,date-format,date-boot}/.
+These are component evidence; native fullpath is not proved by them.
+
+Frozen A882 .tmp/a882-date-vertical-candidate/source 3783rows: translator,CLI,
+regular-rlib,libtest+3integrationhosts compilePASS109.351s; actual15unit tests
+PASS (5admission/7lowering/3calendar), asset9 and managedenvironment1 PASS.
+Actual generated NativeFixedDateConverterProbe FAILS6 Rusterrors: opaqueDate/
+DateGetClassResult stillselected, genuine literalSDF proof declines (explicit
+unsupportedctor), JavaSqlDate danglingimpl andString.downcast cast. Needdiagnose
+actual prepared facts/TYPE scope nativeDate gate before more rebuilding.
+Test has independent originalJDK19run0; do not weaken its aliases/Class/checked
+exception/null/canonicalSOURCE-map requirements. Detailed compile.log under
+A882/focused-r1/tmp/new_java2rust_batch_native_fixed_date_converter_*/out/.
+A882/ROLES.json exactcurrentpair paths+SHA, allguards/reaping/8MB PASS.
+
+A880first compilerfailure was root enum typo (preserved); A881compiles but
+10/14units/77generatederrors. A882 fixes InstanceABI, SOURCE shortDate vsFQN,
+physicalowner stub suppression, typedgetters and fail-closed unknownSDFbirths.
+Packaging now producer-owned native-date component +all3bundle closure; whole
+private modules and reexports retained, inventories depthaware. A881 diagnostic
+replay77 packagingerrors→0 (16 historical semantic errors remain), NOTdelivery.
+4newpackaging+3existingstrip+5fileclosure testsPASS. Scriptswriterclosed.
+
+Known further full-delivery requirements: shared selectedSystempropertyhooks,
+retained bootstrap genericLocale vs lazyFORMAT timing, locale resource/provider
+fallback/extensions, publicLocale/TimeZone adapters. Localeswithu-nu alter some
+zone name rows; do not blindly strip extensions or forceEnglishUTC. Audits active
+under .tmp/a882-date-{system-property-audit,locale-resolution-audit}; records
+must distinguish verified findings from proposed rewrites. Husky is down; local
+JDK19/offlineRust remain usable. Last fullCLI remains historical A8765errors,
+1reachedSDFplaceholder; no new completeCLI compilation/parity pass.
+
 LATEST 2026-11-24: GOAL ACTIVE; date default/profile checkpoint verified locally.
 Read docs/commons-cli-date-default-contract-checkpoint.txt. New INTERNAL
 NativeDateEnvironment coordinates lazy FORMAT/zone defaults, snapshots and

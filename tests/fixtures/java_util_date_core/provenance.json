@@ -1,0 +1,19 @@
+{
+  "classification": "original-JDK19 native Date owner/text contract; not compiler admission or full SDF acceptance",
+  "expected_sha256": "0c87c7a410dfa693ffa895a7567239a56ab5109b945d36bd8a731a5f6dbd53ac",
+  "jdk_inputs_sha256": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap": "bd0840b3992fed79fc1a103bcdc1d7361f789eb6e9de66f6a6ef7b1a6a064da7",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/tzdb.dat": "bb4f4d771d79ed49bd7f09e2be97c934625b672d393ad178b09cae82e996e999",
+    "/usr/lib/jvm/java-19-openjdk-amd64/release": "4c138c83c3daa010eb47a16f525a5d556256d6074b30ffaf6ef4e9c2e36255c8"
+  },
+  "original_bookends_equal": true,
+  "original_children_reaped": true,
+  "owner_cases": 2,
+  "scope": "Retained Date millis, Java clone/value equality/hash, fresh English text using actual injected current-zone offset/name; BCE/local cutover/i64 endpoints; no default policy or SOURCE subclass claim",
+  "source_sha256": "c40403f75026bae0651579bf22e485b92e9fccc318806008bf4afb580e902fbc",
+  "standalone_runtime_recipe": "RUST_MIN_STACK=8388608 rustc-produced owner_contracts host",
+  "text_hash_cases": 40
+}

@@ -3480,6 +3480,45 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             ));
         }
     }
+    for owner in ["Date", "java.util.Date"] {
+        // Java Date.clone has an Object descriptor; its native implementation
+        // creates a fresh physical Date owner. Keep overload typing separate
+        // from that owning runtime result.
+        let mut clone = rust_stdlib_method_abi(owner, "clone", 0,
+            "JavaUtilDate::java_clone", vec![], FacadeSlot::Owned);
+        clone.key = CallableKey::method(owner, "clone", Staticness::Instance, 0);
+        facts.facade_abi_facts.push(clone);
+        facts.external_api_effect_facts.push(jdk_instance_api_fact(owner, "clone", 0,
+            JavaType::Named { name: "java.lang.Object".into(), args: vec![] }));
+        for (method, rust, ty) in [
+            ("getTime", "get_time", JavaType::Primitive(PrimitiveType::Long)),
+            ("toString", "to_string", JavaType::String),
+        ] {
+            let mut abi = rust_stdlib_method_abi(owner, method, 0,
+                &format!("JavaUtilDate::{rust}"), vec![], FacadeSlot::Owned);
+            abi.key = CallableKey::method(owner, method, Staticness::Instance, 0);
+            facts.facade_abi_facts.push(abi);
+            facts.external_api_effect_facts.push(jdk_instance_api_fact(owner, method, 0, ty));
+        }
+        facts.facade_abi_facts.push(rust_stdlib_method_abi(owner, "setTime", 1,
+            "JavaUtilDate::set_time", vec![FacadeSlot::Owned], FacadeSlot::Owned));
+        let mut set_time = jdk_instance_api_fact(owner, "setTime", 1, JavaType::Void);
+        set_time.role = ExternalApiRole::Mutator;
+        set_time.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
+        facts.external_api_effect_facts.push(set_time);
+    }
+    for owner in ["SimpleDateFormat", "java.text.SimpleDateFormat"] {
+        let mut parse = jdk_instance_api_fact(owner, "parse", 1,
+            JavaType::Named { name: "java.util.Date".into(), args: vec![] });
+        parse.role = ExternalApiRole::Mutator;
+        parse.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
+        parse.thrown.push(JavaType::Named { name: "java.text.ParseException".into(), args: vec![] });
+        facts.external_api_effect_facts.push(parse);
+        let mut abi = jdk_result_method_abi(owner, "parse", 1,
+            "JavaSimpleDateFormat::parse_result", vec![FacadeSlot::Optional(Box::new(FacadeSlot::Owned))], FacadeSlot::Owned);
+        abi.key = CallableKey::method_with_params(owner, "parse", Staticness::Instance, vec![TypePattern::exact("String")]);
+        facts.facade_abi_facts.push(abi);
+    }
     for owner in ["File", "java.io.File"] {
         let mut path_abi = jdk_result_method_abi(owner, "toPath", 0, "File::to_path_result", vec![], FacadeSlot::Owned);
         path_abi.key = CallableKey::method(owner, "toPath", Staticness::Instance, 0);
@@ -4931,6 +4970,14 @@ fn add_jdk_charset_facts(facts: &mut FactSet) {
 
 fn add_jdk_native_text_boundary_facts(facts: &mut FactSet) {
     for owner in ["Class", "java.lang.Class", "JavaClass", "JavaLangClass"] {
+        let mut superclass = jdk_instance_api_fact(owner, "getSuperclass", 0,
+            JavaType::Named { name: "java.lang.Class".into(), args: vec![JavaType::Wildcard(None)] });
+        superclass.return_nullability = NullabilityState::MaybeNull;
+        facts.external_api_effect_facts.push(superclass);
+        let mut superclass_abi = jdk_option_method_abi(owner, "getSuperclass", 0,
+            "JavaClass::get_superclass", vec![], FacadeSlot::Owned);
+        superclass_abi.key = CallableKey::method_with_params(owner, "getSuperclass", Staticness::Instance, vec![]);
+        facts.facade_abi_facts.push(superclass_abi);
         for (method, runtime) in [("getName", "get_java_name"), ("getSimpleName", "get_java_simple_name")] {
             facts.external_api_effect_facts.push(jdk_instance_api_fact(owner, method, 0, JavaType::String));
             facts.facade_abi_facts.push(rust_stdlib_method_abi(owner, method, 0, &format!("JavaClass::{runtime}"), vec![], FacadeSlot::Owned));
@@ -9456,6 +9503,12 @@ impl<T> JavaClass<T> {
         self.name.clone()
     }
 
+    pub fn get_superclass(&self) -> Option<JavaClass<()>> {
+        java_runtime_class_direct_superclass(&self.name).unwrap_or_else(||
+            panic!("unsupported Java Class.getSuperclass: direct superclass metadata is not registered for {}", self.name))
+            .map(JavaClass::<()>::literal)
+    }
+
     pub fn is_interface(&self) -> bool {
         java_runtime_class_interface_kind(&self.name).unwrap_or_else(||
             panic!("unsupported Java Class.isInterface: incomplete declaration kind for {}", self.name))
@@ -11395,6 +11448,27 @@ where T0: 'static, B: JavaNativeCollectionBacking<T0> + 'static,
 
 /// One default Unix Path implementation for unit and package runtime emission.
 /// It depends on the selected File string ABI and native exception helpers.
+pub(crate) fn java_date_runtime_support_item() -> crate::rust_ir::RustItem {
+    let mut text = String::from("// java2rust-runtime-bundle: java-text-case\n// java2rust-runtime-bundle: java-date\n");
+    for (name, source) in [
+        ("java_date_environment", include_str!("java_date_environment.rs")),
+        ("java_date_boot", include_str!("java_date_boot.rs")),
+        ("java_hybrid_calendar", include_str!("java_hybrid_calendar.rs")),
+        ("java_fixed_date_context", include_str!("java_fixed_date_context.rs")),
+        ("java_fixed_date_parser", include_str!("java_fixed_date_parser.rs")),
+        ("java_fixed_date_format", include_str!("java_fixed_date_format.rs")),
+        ("java_date_numeric", include_str!("../runtime/java-math/src/numeric_text.rs")),
+    ] {
+        let source = source.split("#[cfg(test)]").next().unwrap();
+        text.push_str(&format!("mod {name} {{\n{source}\n}}\n"));
+    }
+    text.push_str("mod java_util_date_core {\nuse super::java_hybrid_calendar::*;\n");
+    text.push_str(include_str!("java_util_date.rs"));
+    text.push_str("\n}\npub use java_util_date_core::JavaUtilDate;\n");
+    text.push_str(include_str!("java_date_native.rs"));
+    crate::rust_ir::RustItem::Raw(text)
+}
+
 pub(crate) fn java_nio_path_runtime_support_item() -> crate::rust_ir::RustItem {
     crate::rust_ir::RustItem::Raw(format!(
         "mod java_default_unix_path_core {{\n{}\n}}\n{}\n{}",
@@ -17022,6 +17096,11 @@ pub mod logger {
         .replace("__JAVA_CHARSET_NAME_VALUE__", if lossless { "JavaString::intern_literal(self.object.canonical_name)" } else { "self.object.canonical_name.to_string()" })
         .replace("__JAVA_REGEX_EXCEPTION_TEXT__", if lossless { "JavaString" } else { "String" })
         .replace("__JAVA_REGEX_EXCEPTION_VALUE__", if lossless { "JavaString::from_units(units)" } else { "String::from_utf16_lossy(&units)" });
+    if lossless {
+        text.push_str(&crate::emit::emit_file(&crate::rust_ir::RustFile {
+            items: vec![java_date_runtime_support_item()],
+        }));
+    }
     if charset_alias {
         text.push_str("\npub type Charset = JavaNioCharsetCharset;\n");
     }
@@ -20812,6 +20891,16 @@ fn external_erased_object_to_string_downcasts(programs: &[&Program], facts: &Fac
         let Some(external_type) = fact.receiver_type.as_deref() else {
             continue;
         };
+        if crate::external_original_reference_provider::selected(
+            &JavaType::Named { name: external_type.into(), args: vec![] },
+            &TypeEnv::default(),
+            facts,
+        ).is_some_and(|recipe| recipe.is_default_native_date()) {
+            // The retained Date provider owns logical Object text. A second
+            // nominal/Display registry would invent a Date facade and discard
+            // its live timezone-dependent UTF-16 result.
+            continue;
+        }
         if crate::native_class_header::owner(
             &JavaType::Named { name: external_type.into(), args: vec![] },
             &crate::effective_facts::EffectiveFacts::new(facts),
@@ -27875,6 +27964,11 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         imported_static_owner_calls: &BTreeMap<(String, String), BTreeSet<usize>>,
         source_type_params: &BTreeSet<String>,
     ) {
+        let native_date_surface = crate::external_original_reference_provider::selected(
+            &JavaType::Named { name: "java.util.Date".into(), args: Vec::new() },
+            &TypeEnv::default(),
+            facts,
+        ).is_some_and(|recipe| recipe.is_default_native_date());
         for fact in &facts.external_api_effect_facts {
             let rust_base_method = crate::parser::to_snake_case(&fact.method_name);
             let Some(arities) = used_calls.get(&rust_base_method) else {
@@ -27913,6 +28007,20 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             // declared source type reach here.
             if (local_types.contains(&receiver_key) || emitted_local_types.contains(&receiver_key))
                 && !receiver_is_summary_only
+            {
+                continue;
+            }
+            // These exact builtin catalog rows describe the current retained
+            // java.util.Date runtime, which already exports its methods. They
+            // must not create a second opaque surface: the short catalog key
+            // `Date` would otherwise discover the unrelated erased SQL owner
+            // by leaf name and append a dangling `impl JavaSqlDate`.
+            // Source/TYPE authority above is checked first; foreign, SQL and
+            // replacement-provider facts retain their own facade contracts.
+            if native_date_surface
+                && fact.provenance == FactProvenance::BuiltinExternalModel
+                && matches!(receiver_type, "Date" | "java.util.Date")
+                && receiver_key == original_receiver_key
             {
                 continue;
             }
@@ -42209,6 +42317,8 @@ fn is_builtin_external_facade_type(name: &str) -> bool {
             | "PrintStream"
             | "PrintWriter"
             | "JavaIoPrintWriter"
+            | "JavaUtilDate"
+            | "JavaSimpleDateFormat"
             | "logger"
             | "bool"
             | "i8"
@@ -44320,6 +44430,8 @@ pub(crate) fn program_uses_java_platform_facades(program: &Program) -> bool {
         matches!(
             import.path.as_str(),
             "java.nio.file.Path"
+                | "java.util.Date"
+                | "java.text.SimpleDateFormat"
                 | "java.net.URI"
                 | "java.io.File"
                 | "java.net.URL"
@@ -44864,6 +44976,9 @@ pub(crate) fn is_java_platform_value_carrier_type_name(name: &str) -> bool {
 }
 
 pub(crate) fn is_java_platform_facade_type_name(name: &str) -> bool {
+    if matches!(name, "Date" | "java.util.Date" | "SimpleDateFormat" | "java.text.SimpleDateFormat") {
+        return true;
+    }
     if is_known_java_platform_stream_type_name(name) {
         return true;
     }
@@ -52183,3 +52298,11 @@ mod file_runtime_contracts;
 #[cfg(test)]
 #[path = "java_character_to_chars_tests.rs"]
 mod character_to_chars_contracts;
+
+#[cfg(test)]
+#[path = "stdlib_native_date_facade_tests.rs"]
+mod native_date_facade_contracts;
+
+#[cfg(test)]
+#[path = "java_class_superclass_tests.rs"]
+mod class_superclass_contracts;

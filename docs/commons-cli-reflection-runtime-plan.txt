@@ -1,0 +1,79 @@
+Reflection delivery boundary and next milestone (2026-11-24)
+
+This is an architectural plan, not a current compilation/parity result or a
+change to the full CLI delivery goal. The Date candidate is still being verified.
+Historical original evidence: A845/A829 entry gates and A869's sixteen JDK groups.
+Read-only whole-path review: .tmp/a884-reflection-next-milestone/PLAN.txt.
+
+Actual CLI operations are Class.forName(String), public getConstructor with an
+empty Class array, and Constructor.newInstance with an empty Object array.
+TypeHandler wraps Throwable, so loader/initializer/constructor errors and retained
+causes are observable. A static census of 26 production files does not close the
+class-name strings supplied by callers.
+
+Next useful native milestone
+
+Implement real Class -> public zero-argument constructor -> original Object for
+an emitted SOURCE class and the genuine native Date owner. This is a component,
+not acceptance of arbitrary class loading. Use one executable binary-name entry:
+original Class identity, declaration/access metadata, the SAME initializer as
+ordinary source construction/static access, and the SAME solved allocation and
+canonical Object publication as ordinary new. Never allocate with Rust Default
+or infer execution permission from an ancestry/name table.
+
+Existing reusable contracts:
+- native_class_header.rs, lower_class_reference.rs, java_class_reference.rs and
+  external_original_reference_runtime.rs provide original token/owner transport.
+- SourceEmissionPlan and original source_names.binary/declaration identity own
+  emitted-source census, including caller classes and nested '$' binary names.
+- class_initialization.rs materializes the real initializer body.
+- Native Date birth and retained owner can supply a real clock-based constructor
+  once their frontend candidate passes its gate.
+
+Three coherent implementation contracts are needed:
+1. Executable loader entries, distinct from the legacy metadata-only Class
+   spelling heuristic. Known-loadable but unimplemented classes must remain a
+   support boundary; missing registry entries do not prove ClassNotFoundException.
+2. Shared initialization state: uninitialized, initializing(thread), initialized,
+   failed(original failure). Same-thread reentry, waiting peers, superclass order,
+   first ExceptionInInitializerError and subsequent NoClassDefFoundError must
+   agree with ordinary new/static use. Current Once/TLS success-only reset is
+   insufficient. Execute Java bodies outside global/state locks; do not relabel
+   unrelated Rust panics as Java initialization failures.
+3. Fresh public-constructor receipts and actual allocation thunks. Preserve lookup
+   versus invocation access checks, abstract-class instantiation failure, and
+   InvocationTargetException around constructor-body failure with retained cause.
+   Initialization/linkage failures are outside that wrapper. The existing
+   getDeclaredConstructor leaf-name shortcut is a different API and not a model.
+
+Then join the exact selected Class/String/Constructor descriptors and the SOURCE
+SAM path. Preserve null input, empty/null argument vectors, evaluation order,
+checked completion, binary naming and genuine Class identity. Generic/raw source
+classes require a proved executable allocation shape; a known name is not enough.
+
+Acceptance for this component uses existing original groups plus thin callers:
+SOURCE/Date success, literal/loaded Class identity, one initialization, fresh
+constructor and object identities, aliases, null/real absence, no public noarg
+constructor, access/abstract failures, throwing constructor causes and first/
+repeated failed initialization. Preserve ordinary source initialization behavior.
+Do not call this component unrestricted CLI reflection acceptance.
+
+Deployment decision before an unrestricted reflection campaign
+
+A native AOT deployment can define an explicit closed runtime/classpath world.
+Only a declared world makes its executable catalogue authoritative. Removing
+other JDK classes from original availability requires an explicit scope agreement;
+it cannot be inferred from the production source census.
+
+Preserving arbitrary JDK/external loading instead requires JVM interoperability
+or an equivalently capable runtime. This adds executable deployment dependencies,
+loader identities, object handles/lifetimes, exception identity/cause transport and
+callbacks into translated SOURCE state. A sidecar fallback alone is insufficient:
+an external constructor can invoke a SOURCE Counter or mutate System properties,
+which subsequent Rust code must observe in the SAME state. It must also avoid two
+independently mutable Date/String owners posing as one original Java object.
+This is a representation/backend redesign, not a bounded constructor patch.
+
+The existing goal has not chosen a restricted world. Keep unrestricted loading
+OPEN and surface this decision before expanding to a long reflection campaign.
+No evidence supports an honest elapsed-time estimate for that redesign yet.

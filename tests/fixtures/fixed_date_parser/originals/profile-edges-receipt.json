@@ -1,0 +1,146 @@
+{
+  "status": "ORIGINAL_PASS",
+  "classification": "read-only original JDK19 fixed CLI pattern calendar/number lookahead; no Main edits or Rust builds/emissions",
+  "before": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap": "bd0840b3992fed79fc1a103bcdc1d7361f789eb6e9de66f6a6ef7b1a6a064da7",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/tzdb.dat": "bb4f4d771d79ed49bd7f09e2be97c934625b672d393ad178b09cae82e996e999",
+    "/usr/lib/jvm/java-19-openjdk-amd64/release": "4c138c83c3daa010eb47a16f525a5d556256d6074b30ffaf6ef4e9c2e36255c8",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r2/CalendarProfileEdges.java": "2d1c845337c2af081af846fb78fb53a7daad5b6900befcf9775157df6e9e79cc",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r1/CalendarProfiles.java": "f9ea45c4b7e21c2ce9b0e6930aea65294b051ff4c00340647af4aa5ab56691ac",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r1/classes/CalendarProfiles.class": "380d0e725fa30ea49fe5226a18656ab98e8d6c0a05717b6e08b32a3771c92e3b",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r2/run.py": "8827eadbb452c99a3a982e46a901aef913d0425a6f67039c99b42b40cd2162ec"
+  },
+  "environment": {
+    "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+    "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "TZ": "UTC",
+    "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r2/tmp",
+    "RUST_MIN_STACK": "8388608"
+  },
+  "commands": [
+    {
+      "label": "version",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-version"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r2/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 4,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.11478818499017507,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "javac",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac",
+        "-encoding",
+        "UTF-8",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r1/classes",
+        "-d",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r2/classes",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r2/CalendarProfileEdges.java"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r2/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 22,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.6161665340187028,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "original",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.providers=CLDR,COMPAT",
+        "-Duser.language=en",
+        "-Duser.country=US",
+        "-Duser.timezone=UTC",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r2/classes:/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r1/classes",
+        "CalendarProfileEdges"
+      ],
+      "environment": {
+        "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+        "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "TMPDIR": "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r2/tmp",
+        "RUST_MIN_STACK": "8388608"
+      },
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 54,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.3652639060164802,
+        "error": null,
+        "pending_signal": null
+      }
+    }
+  ],
+  "after": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap": "bd0840b3992fed79fc1a103bcdc1d7361f789eb6e9de66f6a6ef7b1a6a064da7",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/tzdb.dat": "bb4f4d771d79ed49bd7f09e2be97c934625b672d393ad178b09cae82e996e999",
+    "/usr/lib/jvm/java-19-openjdk-amd64/release": "4c138c83c3daa010eb47a16f525a5d556256d6074b30ffaf6ef4e9c2e36255c8",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r2/CalendarProfileEdges.java": "2d1c845337c2af081af846fb78fb53a7daad5b6900befcf9775157df6e9e79cc",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r1/CalendarProfiles.java": "f9ea45c4b7e21c2ce9b0e6930aea65294b051ff4c00340647af4aa5ab56691ac",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r1/classes/CalendarProfiles.class": "380d0e725fa30ea49fe5226a18656ab98e8d6c0a05717b6e08b32a3771c92e3b",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a871-date-foundations/calendar-profile-lookahead-r2/run.py": "8827eadbb452c99a3a982e46a901aef913d0425a6f67039c99b42b40cd2162ec"
+  },
+  "bookends_equal": true,
+  "all_children_reaped": true
+}

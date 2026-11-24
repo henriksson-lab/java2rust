@@ -12,6 +12,8 @@ use crate::types::TypeEnv;
 
 #[path = "native_file_original_provider.rs"]
 mod native_file;
+#[path = "native_date_original_provider.rs"]
+mod native_date;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Recipe<'a> {
     External {
@@ -20,6 +22,7 @@ pub(crate) enum Recipe<'a> {
         mapping: &'a ExternalCrateTypeMappingFact,
     },
     DefaultNativeFile(native_file::NativeFileRecipe),
+    DefaultNativeDate(native_date::NativeDateRecipe),
     DefaultNativeCharacter(crate::native_character_original_provider::NativeCharacterRecipe),
     DefaultNativeFileInputStream(crate::native_file_input_stream_original_provider::NativeFileInputStreamRecipe),
     DefaultNativeUnixPath(crate::native_path_original_provider::NativePathRecipe),
@@ -50,6 +53,14 @@ pub(crate) struct Operations<'a> {
 impl<'a> Recipe<'a> {
     pub(crate) fn operations(self) -> Operations<'a> {
         match self {
+            Self::DefaultNativeDate(_) => Operations {
+                rust_target: "", rust_type_name: "JavaUtilDate",
+                original: "java_original_reference", identity: "java_reference_identity",
+                equals: "java_object_equals", hash: "java_object_hash_code",
+                text: "java_object_to_string_utf16", class: "java_original_class_name",
+                parents: "java_original_class_parents", sync_original: Some("java_sync_original_reference"),
+                number: None, text_kind: TextKind::Utf16Value,
+            },
             Self::DefaultNativePrintWriter(_) => Operations {
                 rust_target: "", rust_type_name: "JavaIoPrintWriter",
                 original: "java_original_reference", identity: "java_reference_identity",
@@ -130,6 +141,7 @@ impl<'a> Recipe<'a> {
             _ => None,
         }
     }
+    pub(crate) fn is_default_native_date(self) -> bool { matches!(self, Self::DefaultNativeDate(_)) }
     pub(crate) fn is_default_native_file(self) -> bool {
         matches!(self, Self::DefaultNativeFile(_))
     }
@@ -154,6 +166,7 @@ impl<'a> Recipe<'a> {
         match self {
             Self::External { fact, .. } => &fact.type_name,
             Self::DefaultNativeFile(_) => "java.io.File",
+            Self::DefaultNativeDate(_) => "java.util.Date",
             Self::DefaultNativeCharacter(_) => "java.lang.Character",
             Self::DefaultNativeFileInputStream(_) => "java.io.FileInputStream",
             Self::DefaultNativeUnixPath(_) => "java.nio.file.Path",
@@ -164,6 +177,7 @@ impl<'a> Recipe<'a> {
         match self {
             Self::External { fact, .. } => format!("{}::{}", fact.rust_target, fact.rust_type_name),
             Self::DefaultNativeFile(_) => "File".into(),
+            Self::DefaultNativeDate(_) => "JavaUtilDate".into(),
             Self::DefaultNativeCharacter(_) => "JavaBoxedCharacter".into(),
             Self::DefaultNativeFileInputStream(_) => "FileInputStream".into(),
             Self::DefaultNativeUnixPath(_) => "Path".into(),
@@ -220,6 +234,9 @@ pub(crate) fn selected<'a>(ty: &JavaType, env: &TypeEnv, facts: &'a FactSet) -> 
         args: vec![],
     }) {
         return None;
+    }
+    if let Some(native) = native_date::selected(owner, facts) {
+        return Some(Recipe::DefaultNativeDate(native));
     }
     if let Some(native) = native_file::selected(owner, facts) {
         return Some(Recipe::DefaultNativeFile(native));

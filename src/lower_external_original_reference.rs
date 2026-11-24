@@ -25,7 +25,7 @@ pub(super) fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a
         return None;
     }
     let recipe = external_original_reference_provider::selected(java, env, ctx.facts)?;
-    if recipe.is_default_native_file() || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer()) {
+    if recipe.is_default_native_file() || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer() || recipe.is_default_native_date()) {
         if crate::stdlib::programs_declare_java_platform_facade_support_type(&[
             ctx.program,
             ctx.support_local_type_program,
@@ -90,7 +90,7 @@ pub(super) fn native_character_header(actual: &RustSlotShape, env: &TypeEnv, ctx
 pub(super) fn native_builtin_header(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx) -> bool {
     header(actual, env, ctx).is_some_and(|recipe|
         recipe.is_default_native_file() || recipe.is_default_native_character()
-            || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer()))
+            || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer() || recipe.is_default_native_date()))
 }
 
 fn legacy_destination(target: &RustSlotShape, ctx: LowerCtx) -> bool {
@@ -297,6 +297,10 @@ pub(super) fn constructor_shape(
             || selected.external_crate().is_some() || selected.native_collection().is_some()
             || selected.native_string().is_some() || selected.rust_name() != "new"
         { return None; }
+    } else if recipe.is_default_native_date() {
+        native_date::constructor_kind(expr, env, ctx)?;
+        if selected.external_crate().is_some() || selected.native_collection().is_some()
+            || selected.native_string().is_some() { return None; }
     } else if recipe.is_default_native_print_writer() {
         crate::native_print_writer_original_provider::selected_constructor(
             ty,resolved.as_ref(),args,env.type_env(),ctx.facts)?;

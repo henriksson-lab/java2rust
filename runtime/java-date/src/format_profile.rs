@@ -42,6 +42,10 @@ pub struct FormatProfile {
     pub positive_suffix: Vec<u16>,
     pub negative_prefix: Vec<u16>,
     pub negative_suffix: Vec<u16>,
+    pub exponent_separator: Vec<u16>,
+    pub nan: Vec<u16>,
+    pub infinity: Vec<u16>,
+    pub minus_sign: u16,
     /// `None` preserves the original Calendar.getDisplayNames null result.
     pub year_long_names: Option<Vec<(Vec<u16>, i32)>>,
 }
@@ -87,7 +91,7 @@ impl FormatProfileData {
 
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut reader = Reader { bytes, at: 0 };
-        if reader.take(4)? != b"FPF1" { return Err(DecodeError::Magic); }
+        if reader.take(4)? != b"FPF2" { return Err(DecodeError::Magic); }
         let count = reader.count(42)?;
         let mut profiles: Vec<FormatProfile> = Vec::with_capacity(count);
         let mut keys = BTreeSet::new();
@@ -109,6 +113,10 @@ impl FormatProfileData {
             let positive_suffix = reader.text()?;
             let negative_prefix = reader.text()?;
             let negative_suffix = reader.text()?;
+            let exponent_separator = reader.text()?;
+            let nan = reader.text()?;
+            let infinity = reader.text()?;
+            let minus_sign = u16::from_be_bytes(reader.take(2)?.try_into().unwrap());
             let year_long_names = match reader.i32()? {
                 -1 => None,
                 count if count >= 0 => {
@@ -128,7 +136,7 @@ impl FormatProfileData {
             };
             profiles.push(FormatProfile { language_tag, java_locale_key, calendar_kind, calendar_class,
                 number_class, parse_integer_only, grouping_used, positive_prefix, positive_suffix,
-                negative_prefix, negative_suffix, year_long_names });
+                negative_prefix, negative_suffix, exponent_separator, nan, infinity, minus_sign, year_long_names });
         }
         let count = reader.count(49)?;
         let mut japanese_eras: Vec<JapaneseEraInput> = Vec::with_capacity(count);

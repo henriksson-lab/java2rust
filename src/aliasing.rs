@@ -39,6 +39,7 @@ use crate::usage::{MethodUsageFacts, UsageFacts};
 pub(crate) struct ObservableAlias {
     native_allocation_preserved: bool,
     native_class_selection_current: bool,
+    native_date_selection_current: bool,
     /// Actual binding-keyed physical slots at a direct local copy boundary.
     /// Nominal subtype names alone cannot certify an owning conversion.
     source_transfer_shapes: Option<(crate::slot_shape::RustSlotShape, crate::slot_shape::RustSlotShape)>,
@@ -76,6 +77,7 @@ impl ObservableAlias {
         Self {
             native_allocation_preserved: false,
             native_class_selection_current: false,
+            native_date_selection_current: false,
             source_transfer_shapes: None,
             callable,
             original,
@@ -187,6 +189,7 @@ pub(crate) fn report_observable_aliases(
             || native_throwable_suppression_alias_is_represented(&alias, support_program, facts)
             || native_protocol_reference_alias_is_represented(&alias, program, facts, representations)
             || native_class_reference_alias_is_represented(&alias, facts, representations)
+            || native_date_reference_alias_is_represented(&alias, program, facts, representations)
             || direct_local_alias_mutation_is_represented(&alias, facts)
             || source_map_entry_alias_mutation_is_represented(&alias, program, representations)
             || source_same_type_reference_copy_is_represented(&alias, representations)
@@ -434,6 +437,59 @@ fn native_class_reference_alias_is_represented(
     // The Class erasure producer retains the complete original unit-marker
     // token in either canonical transport, including the legacy Any capsule.
     matches!(rendered.as_str(),"Box<dyn std::any::Any>"|"JavaErasedValue"|"JavaSyncErasedReference")
+}
+
+fn native_date_selected(ty: &JavaType, env: &TypeEnv, facts: &FactSet) -> bool {
+    crate::external_original_reference_provider::selected(ty, env, facts)
+        .is_some_and(|recipe| recipe.is_default_native_date())
+}
+
+fn native_date_object_destination_current(ty: &JavaType, env: &TypeEnv, facts: &FactSet) -> bool {
+    let JavaType::Named { name, .. } = crate::types::without_nullable(ty) else { return false; };
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    effective.native_erased_object_carrier(ty)
+        && !env.is_type_parameter_name(name)
+        && !env.is_type_parameter_name(name.split('.').next().unwrap_or(name))
+        && !env.local_type_prefix_blocks(name.split('.').next().unwrap_or(name))
+        && !crate::call_plan::java_type_owner_is_parsed_source(name, env, facts)
+        && [name.as_str(), "Object", "java.lang.Object"].into_iter().all(|owner|
+            effective.external_rust_crate_mapping_pack_for_type(owner).is_none()
+                && effective.external_crate_rust_type_name_for(owner).is_none())
+}
+
+// This is the same complete owning-header transfer used by the original
+// provider erasure producer. Object virtual calls remain conservatively
+// mutating: the proof certifies a shared owner rather than a readonly name.
+fn native_date_reference_alias_is_represented(
+    alias: &ObservableAlias, program: &Program, facts: &FactSet, representations: &RepresentationPlan,
+) -> bool {
+    if crate::stdlib::programs_declare_java_platform_facade_support_type(&[program]) { return false; }
+    if !alias.native_date_selection_current { return false; }
+    let Some((actual, target)) = &alias.source_transfer_shapes else { return false; };
+    use crate::slot_shape::{BorrowTarget, DispatchShape, OwnershipShape, ViewShape};
+    if actual.ownership != OwnershipShape::Owned || actual.dispatch != DispatchShape::Concrete
+        || actual.view != ViewShape::Native || !actual.nested_native_allocations.is_empty()
+        || !actual.nested_collection_views.is_empty() || actual.erased_reference_storage.has_nested()
+        || target.ownership != OwnershipShape::Owned
+        || !matches!(target.view, ViewShape::Native | ViewShape::ErasedObjectView)
+        || !target.nested_native_allocations.is_empty() || !target.nested_collection_views.is_empty()
+        || target.erased_reference_storage.has_nested()
+        || (actual.optional_element_type().is_some() && target.optional_element_type().is_none())
+    { return false; }
+    let Some(recipe) = crate::external_original_reference_provider::selected(
+        &actual.java_ty, &TypeEnv::default(), facts).filter(|r| r.is_default_native_date()) else { return false; };
+    let mut source = actual.clone();
+    source.java_ty = crate::types::without_nullable(&source.java_ty).clone();
+    source.borrow_target = BorrowTarget::Carrier;
+    let mut destination = target.clone();
+    destination.java_ty = crate::types::without_nullable(&destination.java_ty).clone();
+    let render = |shape| crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(shape, facts, representations));
+    if render(&source) != recipe.physical_owner() { return false; }
+    let target_header = render(&destination);
+    let represented = if crate::erased_reference_storage::canonical_header_slot(target, facts) {
+        target_header == if target.native_allocation.sync() { "JavaSyncErasedReference" } else { "JavaErasedValue" }
+    } else { !target.native_allocation.sync() && target_header == "Box<dyn std::any::Any>" };
+    represented && crate::external_original_reference_runtime::factory_path(recipe, facts, target.native_allocation.sync()).is_some()
 }
 
 fn direct_local_alias_mutation_is_represented(alias: &ObservableAlias, facts: &FactSet) -> bool {
@@ -859,6 +915,12 @@ fn collect_in_body(
                 let actual = native_storage.shapes.get(binding)?;
                 Some(((*actual).clone(), target))
             });
+            alias.native_date_selection_current = point.original_ty.as_ref().is_some_and(|original|
+                    native_date_selected(original, type_env, facts))
+                && alias.source_transfer_shapes.as_ref().is_some_and(|(actual,target)|
+                    native_date_selected(&actual.java_ty, type_env, facts)
+                        && native_date_selected(actual.nominal_java_type(), type_env, facts)
+                        && native_date_object_destination_current(&target.java_ty, type_env, facts));
             alias.native_class_selection_current = point.original_ty.as_ref().is_some_and(|original|
                 crate::native_class_header::selected_in_env(original,type_env,facts).is_some())
                 && alias.source_transfer_shapes.as_ref().is_some_and(|(actual,_)|
@@ -2836,3 +2898,7 @@ mod tests {
 #[cfg(test)]
 #[path = "aliasing_native_character_tests.rs"]
 mod native_character_store_contracts;
+
+#[cfg(test)]
+#[path = "aliasing_native_date_tests.rs"]
+mod native_date_alias_contracts;

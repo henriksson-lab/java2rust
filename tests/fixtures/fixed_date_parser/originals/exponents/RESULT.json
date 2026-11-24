@@ -1,0 +1,72 @@
+{
+  "status": "PASS",
+  "before": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a880-fixed-date-parser/original-exponents-r1/FixedNumberOracle.java": "27e06dde319952f038a7762c50600e5a3b467b187063109acdb32acc2c4bc156"
+  },
+  "after": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a880-fixed-date-parser/original-exponents-r1/FixedNumberOracle.java": "27e06dde319952f038a7762c50600e5a3b467b187063109acdb32acc2c4bc156"
+  },
+  "guards_equal": true,
+  "environment": {
+    "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+    "LC_ALL": "C.UTF-8",
+    "TZ": "UTC"
+  },
+  "commands": [
+    {
+      "label": "javac",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac",
+        "-d",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a880-fixed-date-parser/original-exponents-r1",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a880-fixed-date-parser/original-exponents-r1/FixedNumberOracle.java"
+      ],
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 6,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.5664473999640904,
+        "error": null,
+        "pending_signal": null
+      }
+    },
+    {
+      "label": "java",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-Djava.locale.useOldISOCodes=false",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a880-fixed-date-parser/original-exponents-r1",
+        "FixedNumberOracle"
+      ],
+      "outcome": {
+        "exit_code": 0,
+        "started": true,
+        "direct_child_reaped": true,
+        "cleanup": [
+          {
+            "pid": 37,
+            "returncode": 0,
+            "terminal_reaped": true
+          }
+        ],
+        "seconds": 0.16552125196903944,
+        "error": null,
+        "pending_signal": null
+      }
+    }
+  ]
+}

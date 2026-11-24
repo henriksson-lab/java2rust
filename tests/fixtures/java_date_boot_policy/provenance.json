@@ -1,0 +1,50 @@
+{
+  "boot_source_sha256": "0a0de41d9e2e5c06d3c77c45b9ee06110e4a5b199ea70952c0d34183a7add948",
+  "classification": "Internal property/discovery policy; no Java facade or Date/SDF admission",
+  "comparison_fields": [
+    "17 before/after Java property values, null versus empty",
+    "Locale Java key/language/script/country/variant",
+    "generic/FORMAT/DISPLAY reference aliases to each other/US",
+    "selected timezone ID/raw/savings"
+  ],
+  "core_receipt": ".tmp/a889-date-argument-candidate/retained-diagnostics/standalone-receipt.json",
+  "files": {
+    "README.md": {
+      "bytes": 3215,
+      "sha256": "a8c5045a19975d026bbabff887f5e5fe41e2f849846f746f92d3134726fed38d"
+    },
+    "contracts.rs": {
+      "bytes": 7174,
+      "sha256": "aee6916a9b4f3337988dab5ae9367b4f47b14b0188a1b4e530f9e6c22588a7b2"
+    },
+    "original-sydney-fallback.stdout": {
+      "bytes": 2314,
+      "sha256": "862d32b80f662ac52aabddade041daca7264bd7a329f7d8fe007dec9a80e465c"
+    },
+    "original-sydney-receipt.json": {
+      "bytes": 2993,
+      "sha256": "e7d46c55c97922ee4868096e2015da536acbf3016a7040b203963dfe216df5d8"
+    },
+    "probe.rs": {
+      "bytes": 3851,
+      "sha256": "78a4ce7593139013be919fbfa0017253cb08152bd537a5a5be450ffc1aa3507c"
+    }
+  },
+  "focused_tests": 6,
+  "known_gates": [
+    "no resource fallback; exact available profile only",
+    "unknown locale modifiers/aliases and conflicting/copy localtime mapping unsupported",
+    "no Java System/Locale/TimeZone/SDF facade admission",
+    "real JavaString trait implementation and shared System hooks still required"
+  ],
+  "original_boot_fixture": "../java_date_boot",
+  "original_cases_compared": 35,
+  "original_sydney_receipt": "original-sydney-receipt.json",
+  "scope": "Current installed Ubuntu/JDK19 original context; GNU Linux64 private-locale and process-TZ adapter; no global locale/environment mutation",
+  "source_files": {
+    "src/java_date_boot.rs": "0a0de41d9e2e5c06d3c77c45b9ee06110e4a5b199ea70952c0d34183a7add948",
+    "src/java_date_environment.rs": "c64b70c633ff2faecbd9ca5197a7bda3034aae5ba9ba5ccd0e76a0ece3cb617f"
+  },
+  "core_receipt_sha256": "fdaec713b6167315a3d2a4329312116c585e8efa413933eb216f485a1dafe5f5",
+  "core_receipt_retained_in_repository": false
+}

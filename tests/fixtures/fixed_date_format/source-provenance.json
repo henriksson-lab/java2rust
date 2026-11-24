@@ -1,0 +1,6 @@
+{
+  "cases": 103,
+  "source": "tests/fixtures/fixed_date_parser/cases.tsv",
+  "source_sha256": "f430c47a24e35a974169d86a95770a958446fa4e761e550cf790b289e87e48bd",
+  "classification": "Unchanged originalentry22+calendar81 rows, copiedfrom sibling originalreceiptfixture; one nullneedsJavaadapter; Japaneseprofile/era resolutiontestonly"
+}

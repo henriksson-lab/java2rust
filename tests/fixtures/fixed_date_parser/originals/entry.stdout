@@ -1,0 +1,22 @@
+canonical|OK|0
+wrongweekday|OK|0
+trailing|OK|0
+lenient|OK|2772121000
+badmonth|java.text.ParseException|Unparseable date: "Thu Xxx 01 00:00:00 UTC 1970"|4
+missingzone|java.text.ParseException|Unparseable date: "Thu Jan 01 00:00:00 1970"|20
+numericzone|OK|-7200000
+gmtoffset|OK|-7200000
+pst|OK|28800000
+pdtwinter|OK|25200000
+shortyear|OK|-61410009600000
+yearzero|OK|-62167392000000
+julianleap|OK|-14825894400000
+cutover|OK|-12218860800000
+empty|java.text.ParseException|Unparseable date: ""|0
+null|java.lang.NullPointerException|Cannot invoke "String.length()" because "text" is null|-99
+nul|OK|0
+lowercase|OK|0
+leading|java.text.ParseException|Unparseable date: " Thu Jan 01 00:00:00 UTC 1970"|1
+explicitUTCwithNYdefault|OK|0
+englishwithFrenchdefault|java.text.ParseException|Unparseable date: "Thu Jan 01 00:00:00 UTC 1970"|0
+french|OK|0

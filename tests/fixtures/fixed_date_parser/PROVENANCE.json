@@ -1,0 +1,96 @@
+{
+  "lexical.stdout": {
+    "original_path": ".tmp/a871-date-foundations/parser-lexical-lookahead-r1/run.stdout",
+    "sha256": "1c3113e516c6c3788d3eeff5f7485935ef1779c662ab8dbea05aa76463af5367"
+  },
+  "lexical-receipt.json": {
+    "original_path": ".tmp/a871-date-foundations/parser-lexical-lookahead-r1/RECEIPT.json",
+    "sha256": "5386ad79fc2ab4799181d0b3f2cc7210a3a8336ee6fd86560e0f49dad80975f1"
+  },
+  "entry.stdout": {
+    "original_path": ".tmp/a857-path-owning-text-and-error-identity/date-original-r1/run.stdout",
+    "sha256": "73c24d2e24634fa2fb0f7a669c7abbb048b5de8c265d54098029b44dbf0026b5"
+  },
+  "entry-receipt.json": {
+    "original_path": ".tmp/a857-path-owning-text-and-error-identity/date-original-r1/RECEIPT.json",
+    "sha256": "59fd6ef591edfc3cd7755465459332f6e7ea2925bb52ef25526e4bb9c2e8e514"
+  },
+  "numbers.stdout": {
+    "original_path": ".tmp/a880-fixed-date-parser/original-numbers-r1/java.stdout",
+    "sha256": "1fc197d315443602501ae2ad1c6d5fdcc9bb5766ae62d5882e7852a2bdfc8e69"
+  },
+  "numbers-receipt.json": {
+    "original_path": ".tmp/a880-fixed-date-parser/original-numbers-r1/RESULT.json",
+    "sha256": "56c8fc1e501cd5752df1e71294319f410ee4531e70c1b01c42e740400e765cb9"
+  },
+  "profiles.stdout": {
+    "original_path": ".tmp/a871-date-foundations/calendar-profile-lookahead-r1/original.stdout",
+    "sha256": "0c7b3d2e24393842004e22a9aa7df50f44b0b81b65ac20793d999a8d15561247"
+  },
+  "profiles-receipt.json": {
+    "original_path": ".tmp/a871-date-foundations/calendar-profile-lookahead-r1/RESULT.json",
+    "sha256": "ed4d99f1945bd3d64e5706f19281c7255ff642c6810e3f2c226126c076eb124f"
+  },
+  "profile-edges-receipt.json": {
+    "original_path": ".tmp/a871-date-foundations/calendar-profile-lookahead-r2/RESULT.json",
+    "sha256": "ab361a2e2ac167faa9cf0391e3947672d266722646e2f7aa4358d989f985994d"
+  },
+  "DateEntryOracle.java": {
+    "original_path": ".tmp/a857-path-owning-text-and-error-identity/date-original-r1/DateEntryOracle.java",
+    "sha256": "24350d059b40e2be19c1ea872aa385008c3df90cd27c3e3575d9b4fed718af39"
+  },
+  "FixedPatternLexicalOracle.java": {
+    "original_path": ".tmp/a871-date-foundations/parser-lexical-lookahead-r1/FixedPatternLexicalOracle.java",
+    "sha256": "65291741057d9fe943cec0da646542d903b1c9947a9a06f0a31c6cb6713f13b7"
+  },
+  "FixedNumberOracle.java": {
+    "original_path": ".tmp/a880-fixed-date-parser/original-numbers-r1/FixedNumberOracle.java",
+    "sha256": "8ae7274c23d43839358fd1612130fe72f2bb742714f77febfd7d254b2e2da351"
+  },
+  "CalendarProfiles.java": {
+    "original_path": ".tmp/a871-date-foundations/calendar-profile-lookahead-r1/CalendarProfiles.java",
+    "sha256": "f9ea45c4b7e21c2ce9b0e6930aea65294b051ff4c00340647af4aa5ab56691ac"
+  },
+  "CalendarProfileEdges.java": {
+    "original_path": ".tmp/a871-date-foundations/calendar-profile-lookahead-r2/CalendarProfileEdges.java",
+    "sha256": "2d1c845337c2af081af846fb78fb53a7daad5b6900befcf9775157df6e9e79cc"
+  },
+  "exponents/FixedNumberOracle.java": {
+    "original_path": ".tmp/a880-fixed-date-parser/original-exponents-r1/FixedNumberOracle.java",
+    "sha256": "27e06dde319952f038a7762c50600e5a3b467b187063109acdb32acc2c4bc156"
+  },
+  "exponents/RESULT.json": {
+    "original_path": ".tmp/a880-fixed-date-parser/original-exponents-r1/RESULT.json",
+    "sha256": "0bad2c23a8bafadd5ed073c1f55073c590b9c278ee19e219fd3d54a1d7f30c82"
+  },
+  "exponents/java.stdout": {
+    "original_path": ".tmp/a880-fixed-date-parser/original-exponents-r1/java.stdout",
+    "sha256": "8cd79f4ab0c82836fecc4700b6fe386bc378dd43e43e478276043a33819f7b58"
+  },
+  "local-exponents/FixedNumberOracle.java": {
+    "original_path": ".tmp/a880-fixed-date-parser/original-local-exponents-r1/FixedNumberOracle.java",
+    "sha256": "c553c50c48ecff8080eb25d24d126eb7311bf882c98afd9fb88d8a0239fdd811"
+  },
+  "local-exponents/RESULT.json": {
+    "original_path": ".tmp/a880-fixed-date-parser/original-local-exponents-r1/RESULT.json",
+    "sha256": "10e981b17be7ccdc7130f78dc2f24b3dc85ba6b7281f1a0003fa4c887989f95f"
+  },
+  "local-exponents/java.stdout": {
+    "original_path": ".tmp/a880-fixed-date-parser/original-local-exponents-r1/java.stdout",
+    "sha256": "7414728a7521b515053322d5ba8e21f7d21e36ab3e415ab3371ac19ad9755ad0"
+  },
+  "profile-edges.stdout": {
+    "original_path": ".tmp/a871-date-foundations/calendar-profile-lookahead-r2/original.stdout",
+    "sha256": "04a3bfd50498bdfab81ca4dbf000e97ff80f2c82d58385b667cd17ce64e54898"
+  },
+  "decimal-bytecode.stdout": {
+    "original_path": ".tmp/a880-fixed-date-parser/decimal-bytecode-r1/javap.stdout",
+    "sha256": "48742fa71f4482d630b0ad5f65ceec64329a849e83a3e7ed15fc158c440cf114",
+    "retained_in_repository": false,
+    "diagnostic_copy": ".tmp/a889-date-argument-candidate/retained-diagnostics/decimal-bytecode.stdout"
+  },
+  "decimal-bytecode-receipt.json": {
+    "original_path": ".tmp/a880-fixed-date-parser/decimal-bytecode-r1/RESULT.json",
+    "sha256": "047af2be0a063fb686385e680ae342c566fd64cd7c157c4d1cb681452467dc01"
+  }
+}

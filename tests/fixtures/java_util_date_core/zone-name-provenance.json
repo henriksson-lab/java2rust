@@ -1,0 +1,12 @@
+{
+  "aliases": 7,
+  "all_children_reaped": true,
+  "all_pinned_tool_source_bookends_equal": true,
+  "classification": "OriginalJDK19 native fixed-zone display-name/date proof; no customTimeZone admission",
+  "date_examples": 2,
+  "expected_sha256": "be516de2fd8154ce811e6b5d14a4ce82932f0807c4ede019ec4434ec380e64cd",
+  "missing_fixed_profiles": 26,
+  "rows": 42,
+  "second_sign_examples": 7,
+  "source_sha256": "bf12ba3ba71229080eb93d9f22cd24deeb3a6698cd7311e592e16436d38b03be"
+}

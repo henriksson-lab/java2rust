@@ -1,11 +1,22 @@
-LATEST FRESH RESULT: A876, 2026-11-24. Native parse-error/namespace batch verified;
-read docs/commons-cli-native-parse-error-checkpoint.txt. Full27 still RustFAIL5
-(Class135,reflection347,URL400x2,Date453), oracle0; reachedSDFnoop1, invalid1,
-unsupported/stubs0. All26+oracle generate/parse, independentjavacPASS, original
-pin/source/pair guards and reapingPASS. This is a NEW measurement on A876,
-not a historical inference. Focused78, asset9+CLI1, targeted preservation6 and
-Main --lib --tests pass. Date/SDF engine/owner, defaults/legacy-zone rules,
-URL/reflection and SOURCE Writer virtual adapters remain incomplete.
+LATEST WHOLE-CORPUS RESULT: A887, 2026-11-24. See
+ docs/commons-cli-native-date-checkpoint.txt for selected Date delivery evidence.
+All26 production + unchangedA708oracle emit/parse, independentjavac_exit0,
+closure26/deps0/resources0, source/pin/oracle/pair guards and reapingPASS.
+Whole RustFAIL4 (Class135/reflection347/URL400x2), oracle0; invalid1 URL,
+reachednoop0, unsupported/stubs0. Historical A876 had5 errors/reachedSDFnoop1.
+The Date/SDF production error and reached no-op are removed; full Rust compile
+and full CLI parity are NOT proved. A889 later fixes public Date cloning and
+its shaped Object argument transport: expanded Date original+Rust0, environment1,
+assets9 and targeted preservation6PASS; broader provider/argument group87PASS/
+1 pre-existing assertion reproduced on A888. Current component evidence is
+A889/CHECKPOINT-RESULT.json; A887 remains explicitly the earlier full producer.
+Shared System/default Locale/TimeZone/fallback joins, URL/reflection and SOURCE
+Writer virtual adapters remain incomplete. Reflection runtime-world question is
+pending; no class-availability restriction is authorized. Concrete design:
+ docs/commons-cli-reflection-runtime-plan.txt.
+
+HISTORICAL A876:5 errors/noop1; native parse-error/default/profile checkpoints
+are earlier component evidence, not current whole-corpus passes.
 
 HISTORICAL A868 and earlier reports follow.
 

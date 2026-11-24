@@ -1005,19 +1005,68 @@ module_types_path="$out_dir/generated-module-types.tsv"
 type_counts_path="$out_dir/generated-type-counts.tsv"
 unique_types_path="$out_dir/generated-unique-types.tsv"
 source_types_path="$out_dir/generated-source-types.tsv"
-if grep -R -q '^// java2rust-runtime-bundle: java-charset$' "$generated_dir"; then
-  focused_prepare_runtime_assets "$translation_producer_binary" "$translation_producer_sha256" \
-    java-charset "$out_dir/producer-runtime-java-charset" --copy-to "$crate_dir/java-runtime" \
-    > "$out_dir/producer-runtime-java-charset-path.txt" || exit 1
-  if ! grep -q '^java-charset-runtime[[:space:]]*=' "$crate_dir/Cargo.toml"; then
-    printf 'java-charset-runtime = { path = "java-runtime/runtime/java-charset" }\n' >> "$crate_dir/Cargo.toml"
+# Every declared runtime bundle belongs to this frozen producer. Keep capture
+# layouts separate: each exported tree has its own complete inventory.
+for runtime_kind in java-charset java-text-case java-date; do
+  if ! grep -R -q "^// java2rust-runtime-bundle: $runtime_kind$" "$generated_dir"; then
+    continue
   fi
-fi
+  runtime_destination="$crate_dir/java-runtime"
+  if [[ "$runtime_kind" != "java-charset" ]]; then
+    runtime_destination="$crate_dir/java-runtime-$runtime_kind"
+  fi
+  runtime_cache="$out_dir/producer-runtime-$runtime_kind"
+  focused_prepare_runtime_assets "$translation_producer_binary" "$translation_producer_sha256" \
+    "$runtime_kind" "$runtime_cache" --copy-to "$runtime_destination" \
+    > "$out_dir/producer-runtime-$runtime_kind-path.txt" || exit 1
+  python3 - "$runtime_cache/provenance.json" "$runtime_destination" "$crate_dir" <<'PY_RUNTIME_DEPENDENCY' || exit 1
+import json,re,sys
+from pathlib import Path
+record=json.loads(Path(sys.argv[1]).read_text())
+package=record['cargo_package']; relative=Path(record['cargo_path'])
+if not re.fullmatch(r'[A-Za-z0-9_-]+',package) or relative.is_absolute() or '..' in relative.parts:
+    raise SystemExit('invalid producer runtime Cargo descriptor')
+crate=Path(sys.argv[3]); path=(Path(sys.argv[2])/relative).relative_to(crate).as_posix()
+line=f'{package} = {{ path = "{path}" }}'
+manifest=crate/'Cargo.toml'; text=manifest.read_text()
+existing=[row for row in text.splitlines() if re.match(r'^'+re.escape(package)+r'\s*=',row)]
+if existing and existing!=[line]:
+    raise SystemExit('conflicting runtime dependency: '+package)
+if not existing: manifest.write_text(text+line+'\n')
+PY_RUNTIME_DEPENDENCY
+done
 
 shared_support_path="$out_dir/generated-shared-support.rs"
 shared_support_types_path="$out_dir/generated-shared-support-types.tsv"
 shared_support_conflicts_path="$out_dir/generated-shared-support-conflicts.tsv"
 rm -f "$module_types_path" "$type_counts_path" "$unique_types_path" "$source_types_path" "$shared_support_path" "$shared_support_types_path" "$shared_support_conflicts_path"
+
+# Native Date's private modules and reexported retained owner are one producer
+# component. Register the complete group before generic facade discovery, so
+# no opaque unit facade can substitute for its owning Date implementation.
+if grep -R -q '^mod java_fixed_date_parser[[:space:]]*{' "$generated_dir"; then
+  date_component="$out_dir/producer-runtime-native-date.rs"
+  focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" \
+    native-date "$date_component" >> "$shared_support_path" || exit 1
+  python3 - "$date_component" "$repo_root/scripts" >> "$shared_support_types_path" <<'PY_NATIVE_DATE_NAMES' || exit 1
+import sys,importlib.util
+from pathlib import Path
+sys.path.insert(0,sys.argv[2])
+spec=importlib.util.spec_from_file_location('native_date_facade_items',Path(sys.argv[2])/'merge-shared-support-facades.py')
+items=importlib.util.module_from_spec(spec);spec.loader.exec_module(items)
+text=Path(sys.argv[1]).read_text()
+modules=items.top_level_module_names_from_text(text)
+required={'java_date_environment','java_date_boot','java_hybrid_calendar','java_fixed_date_context',
+          'java_fixed_date_parser','java_fixed_date_format','java_date_numeric','java_util_date_core'}
+if not required<=modules or 'pub use java_util_date_core::JavaUtilDate;' not in text:
+    raise SystemExit('producer native Date component is incomplete')
+names=items.declared_type_names_from_text(text)|modules|{'JavaUtilDate'}
+names.update(match.group(1) for match in items.alias_matches_from_text(text))
+names.update(item['name'] for item in items.parse_top_level_functions_from_text(text))
+names.update(item['name'] for item in items.parse_top_level_values_from_text(text))
+for name in sorted(names): print(name)
+PY_NATIVE_DATE_NAMES
+fi
 
 if [[ -f "$out_dir/producer-runtime-java-charset-path.txt" ]]; then
   printf '%s\n' JavaCharsetNameInput JavaStringCharsetInput java_charset_null_argument \
@@ -1034,28 +1083,24 @@ for i in "${!assembly_java_files[@]}"; do
   printf "%s\n" "$stem" >> "$source_types_path"
   rust_path="${assembly_rust_paths[$i]}"
   if [[ -f "$rust_path" ]]; then
-    awk -v outer="$stem" '
-      /^pub[[:space:]]+(struct|enum|trait|type)[[:space:]]+[A-Za-z_][A-Za-z0-9_]*/ {
-        name = $3
-        sub(/[=;{(<:].*/, "", name)
-        if (name == outer) {
-          after_primary = 1
-          next
-        }
-        prefix = outer "_"
-        if (index(name, prefix) == 1) {
-          suffix = substr(name, length(prefix) + 1)
-          if (suffix ~ /^[A-Z]/) print name
-        } else if (after_primary) {
-          # Java permits additional package-private top-level declarations in
-          # the same source file. The translator emits those after the
-          # filename primary declaration; record them as source-owned so
-          # late dependency restoration cannot resurrect a prelude facade
-          # that shadows their real constructors and methods.
-          print name
-        }
-      }
-    ' "$rust_path" >> "$source_types_path"
+    python3 - "$rust_path" "$stem" "$repo_root/scripts" >> "$source_types_path" <<'PY_SOURCE_TYPES' || exit 1
+import sys,importlib.util
+from pathlib import Path
+sys.path.insert(0,sys.argv[3])
+spec=importlib.util.spec_from_file_location('source_type_items',Path(sys.argv[3])/'merge-shared-support-facades.py')
+items=importlib.util.module_from_spec(spec);spec.loader.exec_module(items)
+outer=sys.argv[2]; after_primary=False
+for _index,name in items.exported_type_declarations_from_text(Path(sys.argv[1]).read_text()):
+    if name==outer:
+        after_primary=True
+        continue
+    prefix=outer+'_'
+    if name.startswith(prefix):
+        suffix=name[len(prefix):]
+        if suffix and suffix[0].isupper(): print(name)
+    elif after_primary:
+        print(name)
+PY_SOURCE_TYPES
   fi
 done
 sort -u -o "$source_types_path" "$source_types_path"
@@ -3175,14 +3220,16 @@ python3 "$repo_root/scripts/merge-shared-support-facades.py" \
 
 # Facade merging can promote a helper function without promoting a nominal
 # type.  Modules still need an explicit crate import for such helpers.
-awk '
-  /^pub[[:space:]]+fn[[:space:]]+[A-Za-z_][A-Za-z0-9_]*/ {
-    name = $3
-    sub(/<.*/, "", name)
-    sub(/\(.*/, "", name)
-    print name
-  }
-' "$shared_support_path" >> "$shared_support_types_path"
+python3 - "$shared_support_path" "$repo_root/scripts" >> "$shared_support_types_path" <<'PY_SHARED_FUNCTIONS' || exit 1
+import sys,importlib.util,re
+from pathlib import Path
+sys.path.insert(0,sys.argv[2])
+spec=importlib.util.spec_from_file_location('shared_function_items',Path(sys.argv[2])/'merge-shared-support-facades.py')
+items=importlib.util.module_from_spec(spec);spec.loader.exec_module(items)
+for item in items.parse_top_level_functions_from_text(Path(sys.argv[1]).read_text()):
+    if re.match(r"^\s*pub\s+fn\b",item['text']): print(item['name'])
+PY_SHARED_FUNCTIONS
+
 
 # Blanket comparison impls have one crate-wide identity. Keep the actual
 # selected producer's ABI instead of reconstructing a scalar-only fallback.
@@ -3278,20 +3325,16 @@ fi
 for i in "${!assembly_java_files[@]}"; do
   rust_path="${assembly_rust_paths[$i]}"
   stem="$(basename "${rust_path%.rs}")"
-  awk -v module="generated_$stem" '
-    /^pub[[:space:]]+(struct|enum|type|trait)[[:space:]]+[A-Za-z_][A-Za-z0-9_]*/ {
-      name = $3
-      sub(/[=;{(<:].*/, "", name)
-      if (name != "JavaException" &&
-          name != "Box" &&
-          name != "String" &&
-          name != "Vec" &&
-          name != "Option" &&
-          name != "Result") {
-        print module "\t" name
-      }
-    }
-  ' "$rust_path" >> "$module_types_path"
+  python3 - "$rust_path" "generated_$stem" "$repo_root/scripts" >> "$module_types_path" <<'PY_MODULE_TYPES' || exit 1
+import sys,importlib.util
+from pathlib import Path
+sys.path.insert(0,sys.argv[3])
+spec=importlib.util.spec_from_file_location('module_type_items',Path(sys.argv[3])/'merge-shared-support-facades.py')
+items=importlib.util.module_from_spec(spec);spec.loader.exec_module(items)
+for name in sorted(items.exported_type_names_from_text(Path(sys.argv[1]).read_text())):
+    if name not in {'JavaException','Box','String','Vec','Option','Result'}:
+        print(sys.argv[2]+'\t'+name)
+PY_MODULE_TYPES
 done
 
 if [[ -s "$module_types_path" ]]; then

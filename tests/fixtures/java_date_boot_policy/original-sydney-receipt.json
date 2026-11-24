@@ -1,0 +1,55 @@
+{
+  "status": "PASS",
+  "before": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/tzdb.dat": "bb4f4d771d79ed49bd7f09e2be97c934625b672d393ad178b09cae82e996e999",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/libjava.so": "bfe4183b557b230c0059ddc16bd0a8dafcc0fabef9ef20a9645b7953a73f95aa",
+    "/data/henriksson/github/claude/new_java2rust/tests/fixtures/java_date_boot/LinuxBootDefaults.java": "984ed28bc0b41470cf5ffac330e17295f85bccd7db726176f6649ca1f4c8cd6c",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes/LinuxBootDefaults.class": "e8ad8356158d7c93580a18a55c446c131de60ecb64aded3974220ce7e3cac1fd",
+    "/usr/share/zoneinfo/Australia/Sydney": "42c3857585b16db2f8ffd47ba19faa60f473340de8d4fe9320ea7be861605906"
+  },
+  "after": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/tzdb.dat": "bb4f4d771d79ed49bd7f09e2be97c934625b672d393ad178b09cae82e996e999",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/libjava.so": "bfe4183b557b230c0059ddc16bd0a8dafcc0fabef9ef20a9645b7953a73f95aa",
+    "/data/henriksson/github/claude/new_java2rust/tests/fixtures/java_date_boot/LinuxBootDefaults.java": "984ed28bc0b41470cf5ffac330e17295f85bccd7db726176f6649ca1f4c8cd6c",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes/LinuxBootDefaults.class": "e8ad8356158d7c93580a18a55c446c131de60ecb64aded3974220ce7e3cac1fd",
+    "/usr/share/zoneinfo/Australia/Sydney": "42c3857585b16db2f8ffd47ba19faa60f473340de8d4fe9320ea7be861605906"
+  },
+  "bookends_equal": true,
+  "environment": {
+    "PATH": "/usr/lib/jvm/java-19-openjdk-amd64/bin:/usr/bin:/bin",
+    "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "TZ": "Australia/Sydney",
+    "RUST_MIN_STACK": "8388608"
+  },
+  "command": [
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+    "-Djava.locale.providers=CLDR,COMPAT",
+    "-Duser.timezone=NoSuch/Zone",
+    "-cp",
+    "/data/henriksson/github/claude/new_java2rust/.tmp/a879-date-default-contract/linux-boot-original-r1/classes",
+    "LinuxBootDefaults"
+  ],
+  "clock_before_epoch_seconds": 1795480655.7718344,
+  "clock_after_epoch_seconds": 1795480656.4031265,
+  "outcome": {
+    "exit_code": 0,
+    "started": true,
+    "direct_child_reaped": true,
+    "cleanup": [
+      {
+        "pid": 5,
+        "returncode": 0,
+        "terminal_reaped": true
+      }
+    ],
+    "seconds": 0.21510562999174,
+    "error": null,
+    "pending_signal": null
+  }
+}

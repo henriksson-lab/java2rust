@@ -2130,6 +2130,72 @@ def read_existing_shared_types(path: Path) -> set[str]:
     }
 
 
+def local_reexported_type_declarations_from_text(text: str) -> dict[str, str]:
+    """Resolve simple root reexports of actual inline-module nominal types.
+
+    A pub use is a real owner binding, not an invitation to restore an opaque
+    declaration with the same name. External/unknown imports supply no proof.
+    """
+    from rust_item_utils import rust_structural_brace_lines
+    lines = rust_semicolon_assembly_lines(text)
+    counts = list(rust_structural_brace_lines(lines))
+    modules, exports = {}, []
+    depth = 0
+    for index, (line, (opened, closed)) in enumerate(zip(lines, counts)):
+        if depth == 0:
+            module = re.match(r"^\s*(?:pub(?:\(crate\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", line)
+            if module:
+                end = index + 1; nested = opened - closed
+                while nested > 0 and end < len(lines):
+                    nested += counts[end][0] - counts[end][1]; end += 1
+                modules[module.group(1)] = ''.join(lines[index + 1:end - 1])
+            exported = re.match(r"^\s*pub\s+use\s+([A-Za-z_][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?\s*;", line)
+            if exported: exports.append((*exported.groups(), line.strip()))
+        depth += opened - closed
+    declarations = {}
+    for module, original, alias, declaration in exports:
+        body = modules.get(module)
+        if body is not None and original in exported_type_names_from_text(body):
+            declarations[alias or original] = declaration
+    return declarations
+
+
+def local_reexported_type_names_from_text(text: str) -> set[str]:
+    return set(local_reexported_type_declarations_from_text(text))
+
+
+def exported_type_declarations_from_text(text: str) -> list[tuple[int, str]]:
+    """Public nominal declarations in source order at the module root."""
+    from rust_item_utils import rust_structural_brace_lines
+    declarations = []
+    lines = rust_semicolon_assembly_lines(text)
+    depth = 0
+    for index, (line, (opened, closed)) in enumerate(zip(lines, rust_structural_brace_lines(lines))):
+        if depth == 0:
+            if match := re.match(r"^\s*pub\s+(?:struct|enum|trait|type)\s+([A-Za-z_][A-Za-z0-9_]*)", line):
+                declarations.append((index, match.group(1)))
+        depth += opened - closed
+    return declarations
+
+
+def exported_type_names_from_text(text: str) -> set[str]:
+    """Public nominal declarations at module root, never nested core items."""
+    return {name for _index, name in exported_type_declarations_from_text(text)}
+
+
+def top_level_module_names_from_text(text: str) -> set[str]:
+    from rust_item_utils import rust_structural_brace_lines
+    names = set()
+    lines = rust_semicolon_assembly_lines(text)
+    depth = 0
+    for line, (opened, closed) in zip(lines, rust_structural_brace_lines(lines)):
+        if depth == 0:
+            if match := re.match(r"^\s*(?:pub(?:\(crate\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", line):
+                names.add(match.group(1))
+        depth += opened - closed
+    return names
+
+
 def declared_type_names_from_text(text: str) -> set[str]:
     names = set()
     depth = 0
@@ -2140,7 +2206,7 @@ def declared_type_names_from_text(text: str) -> set[str]:
             if trait_match := TRAIT_DECL_RE.match(line):
                 names.add(trait_match.group(1))
         depth += brace_delta(line)
-    return names
+    return names | local_reexported_type_names_from_text(text)
 
 
 def from_impl_keys_from_text(text: str) -> set[tuple[str, str]]:
@@ -2270,6 +2336,7 @@ def main() -> int:
     existing_shared_declared_type_names = declared_type_names_from_text(
         existing_shared_text
     )
+    existing_shared_reexport_declarations = local_reexported_type_declarations_from_text(existing_shared_text)
     existing_shared_types = (
         read_existing_shared_types(Path(args.shared_types))
         | existing_shared_declared_type_names
@@ -2372,6 +2439,10 @@ def main() -> int:
         for name in existing_shared_types
         if candidates_by_type.get(name) and name not in primary_output_types
     )
+    # The owner declaration can live inside an authoritative private module.
+    # Its public root reexport still owns provider trait/inherent impls that
+    # the raw generated prelude contributes at the root.
+    selected.update(set(existing_shared_reexport_declarations) - primary_output_types)
     keep_last_prelude_names = set()
     protected_source_owned_nested_names = set()
     structural_source_owned_nested_names = set()
@@ -2912,6 +2983,8 @@ def main() -> int:
         ):
             continue
         decls = declarations.get(name, [])
+        if not decls and name in existing_shared_reexport_declarations:
+            decls = [(shared_support_path, existing_shared_reexport_declarations[name])]
         protected_alias_paths = None
         if not decls and name in protected_shared_aliases and name not in existing_shared_declared_type_names:
             # An existing alias owns a real specialized inherent surface too.
