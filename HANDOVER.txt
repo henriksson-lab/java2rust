@@ -1,3 +1,52 @@
+LATEST A925 CONSTRUCTOR SCAFFOLD/CALLBACK CHECKPOINT — 2026-11-24
+Goal ACTIVE/UNFULFILLED. Read docs/commons-cli-jvm-constructor-scaffold-checkpoint.txt.
+Final .tmp/a925-constructor-integration-r2/CONSOLIDATED-RESULT.json PASS54 unique,
+rootbuild108.169s, all3870source/tool/actualproducer/native/pin116 guards equal,
+all20commandgroups exit0/reaped. Actual26originalCLI input analysis and generated
+31namedCLI+Bridge headers (32class/27source) compile; allcallbacks UNBOUND.
+This is metadata/runtime integration, NOT executableOption/fullCLI acceptance.
+Actual pair+hosts inROLES.json; targets /tmp/new-java2rust-a925-integration-r2-target;
+frozen source .tmp/a925-constructor-integration-r2/source. RUST8MB, standalone/
+embeddedJVM8MB/-XcheckJNI, ownedinternalanalyzerdefault stack as established.
+
+General code: owned original constructor edge channel (declared-erasure!=hidden
+physicalABI), ordered constructor/initializer final-store actions, originalheader
+forwarding scaffolds, selected-JDK byte join, scoped JNIcallbacks protecting
+borrowedhandlers through unregistration/drain. Each Bridge actualClass one-shot;
+lateoldclass cannotdispatchnewhandler. Error::Java(nonThrowable) now controlled
+hostfailure beforeJNIThrow; independentreview and subprocessregression pass.
+Counts ordinary42 +ignoredactualOption1/JDKheaders1/CLIheaders1 +toy1 +runtime2
++compilefail6. Main source implementation bytes unchanged after successfulguards;
+evidence docs/HANDOVER updated only after guardclosed.
+
+Earlier recipe and semantic failures PRESERVED. First actualCLIheaderFAIL final
+forRemoval missed due rawfield spelling vsnormalized declaration. General origin
+lookup fixed, minimalregression added; failedgeneratedJava untouched. First
+Unicodeescapedidentifier positive fixture corrected to supportedUnicode+raw
+literalpreservation, separateexplicitfrontendnegative. See finalcheckpointdoc.
+Latest full nativeCLI remains historicalA920 FAIL4; A663 unpromoted.
+
+All A925 production writers/controllers terminal. A926 work ONLY ISOLATED copies:
+date_native_review .tmp/a926-jvm-platform-api/runtime-java-jvm (checkedcalls/arrays/
+statics/opaqueBirth, no productionruntimewrites). date_lower_review
+.tmp/a926-jvm-world-workspace (Native default vscanonicalJvmReference projection,
+upfrontWorldPlan skipsnativeOptionalnormalization, no backendactivation).
+Base hashes recorded by each agent. Root must inspect/review/integrate these
+against this checkpoint before promotion; do not assume safe/current fromHEAD.
+Originalauthority files reserved fromworldprojection for future selectedMETHOD
+channel; root operationbackend coordination remains necessary.
+
+Next WHOLEPATH activation plan .tmp/a925-jvm-world-activation-audit/PLAN.txt:
+shared lower_block/control/primitive +totalJvmoperations (no nativefallback),
+all3 publicOptionctors +realValidator4methods +arrays/static/platform/errors and
+referencegetters using SAME headers. Need originalMETHOD callsiteauthority and
+JvmThrowable completion, not only representation hooks. JDK diagnostic probes
+.tmp/a925-platform-call-audit/{probe-r1,probe-birth-r1}/RESULT.json prove both
+methodID paths initializeinterface; ordinaryinvokeinterface needs thinJVMadapter.
+AllocObject beforeargs +realctor preserves measuredbirth/final/Throwable order;
+opaque !Send/Sync birthtoken must prevent exposure beforefinish. These are not
+compiler/backendacceptance. Full26Scope/wholeRust/parity/finalrunner stillrequired.
+
 LATEST A924 JVM FIELD-BODY COMPONENT — 2026-11-24
 Goal ACTIVE/UNFULFILLED. Read docs/commons-cli-jvm-body-component-checkpoint.txt.
 Actual11Option primitive bodies now execute in Rust on explicitly supplied JVM

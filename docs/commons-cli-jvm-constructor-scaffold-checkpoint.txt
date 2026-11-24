@@ -1,0 +1,109 @@
+A925 constructor scaffolds and scoped callbacks — 2026-11-24
+Goal ACTIVE / UNFULFILLED. The optional JVM execution backend remains disabled.
+This is a verified constructor/metadata/runtime integration checkpoint, not whole
+CLI Rust compilation, executable Option constructors or behavioral acceptance.
+
+Original constructor selection
+Owned JDK analysis now emits structured versioned constructor edges for new,
+explicit this/super and implicit super anchored to genuine original constructors.
+Records retain declaring binary owner, module/origin/nest/modifiers, selected
+SOURCE declaration where genuine, and declared-erasure descriptor. Hidden JVM
+parameters are not fabricated; declared erasure is not a physical constructor ABI.
+Opaque joins require exact original caller/unit/site and unchanged owned inputs.
+Implicit default targets retain their separate provenance. TYPE/BIND observations
+remain available. Exact selected JDK inputs are rechecked for header compilation.
+These observations do not grant allocation, caller access or execution authority.
+
+Constructor action inventory and headers
+Borrowed actions retain terminal-only initializer order, ordinary statement
+segments and immediate final-field RHS/store positions. Original declaring owner,
+field, constructor and initializer identities are checked. Embedded writes,
+nested final stores and locals/modified parameters crossing unsupported segment
+boundaries decline; no deferred final-store replay is generated.
+The general header emitter preserves original declaration text, generics,
+modifiers and nesting; method bodies become forwarding wrappers to an external
+native Bridge. Field initializer callbacks stay at Java declaration positions.
+Constructor scaffolds consume only body actions, preserving Java's initializer
+phase once, and perform declaring final putfield immediately after each RHS.
+Complex delegation state remains an explicit frontier. Scalar ConstantValue
+proof is bounded; unsupported constant expressions decline rather than change
+metadata. Escaped identifiers remain an existing frontend rejection boundary.
+Generated-only javac uses the same owned JDK and explicit guarded classpath.
+ExpectedDefinitionClosure retains exact class bytes and source/tool identities.
+Every callback remains unbound: headers are metadata, not executable SOURCE proof.
+
+Scoped runtime callbacks
+One exact static JNI ABI transports operation ID, actual receiver and object
+slots. A private mandatory outer controller keeps borrowed handlers alive,
+unregisters and drains them even when an inner token is forgotten or outer Rust
+code panics. Per-entry leases precede JNIEnv/context access and protect shutdown.
+Each actual Bridge Class registers once; retired identities remain until VM close
+so late old entries cannot reach a new context. Late calls while alive throw real
+UnsatisfiedLinkError. Host panic/protocol failure aborts rather than returns a
+fabricated successful default. Actual Java Throwable identity is retained.
+Independent review caught safe Error::Java(String) reaching JNI Throw; C now
+validates actual bootstrap Throwable before Throw, with a subprocess regression.
+No borrowed pointer is released while an admitted callback can still use it.
+Runtime fixtures exercise real JVM super/initializer/body/final-store ordering;
+they do not replace original production constructor algorithms.
+
+Final evidence
+.tmp/a925-constructor-integration-r2/CONSOLIDATED-RESULT.json and
+verification-r1/RESULT.json are terminal PASS, explicitly NOT full CLI/backend
+acceptance. Frozen3870 inputs, tools, actual producer/test/native artifacts and
+complete untouched116-file CLI pin guards match; all20 command groups exit0 and
+children are reaped. Build108.169s;54 unique selected checks pass:
+ordinary42 (actions11,constructor selections2,phases9,existing receivers7,
+scaffolds7,TYPE3,hierarchy3), ignored actual Option action inventory1,
+ignored constructor/header JDK fixture1, ignored actual CLI headers1, toy Java/
+Rust parity1, JNI callbacks1, existing JNI fields1, compile-fail docs6.
+All26 original CLI inputs pass owned original javac analysis; generated-only
+headers compile to31 named CLI classes plus external Bridge (32class/27source
+output hashes retained in HEADER-OUTPUT-ROWS.json). All their callbacks remain
+unbound. No original corpus algorithm was retained as Java fallback.
+RUST_MIN_STACK=8388608; original standalone javac/java and embedded JVM use8MB;
+embedded JVM enables -Xcheck:jni. Owned internal analyzer keeps its default JVM
+stack recipe. No broad Numbers/RNG/CSV rerun is claimed for this disabled backend.
+
+Actual frozen pair, not an assumed target/debug producer:
+ /tmp/new-java2rust-a925-integration-r2-target/debug/new-java2rust
+ SHA19b65cff051410ce2c8fec06cd93a1f5d7131447d458468a7be66c3603cb1dc4
+ /tmp/new-java2rust-a925-integration-r2-target/debug/deps/libnew_java2rust-dc8c8112cd124c2b.rlib
+ SHA71db3144a9d2b25a98c0e01e4335fa2e2359c1bcc3217a453eed3180a98b036c
+Frozen source: .tmp/a925-constructor-integration-r2/source. Exact hosts/runtime
+native artifacts and commands are recorded by the final controller and receipts.
+Repeat focused modules through cargo test --lib; the two scaffold corpus/JDK
+gates are ignored explicitly and require JAVA_HOME JDK19 and, for actual CLI,
+JAVA2RUST_COMMONS_CLI_SOURCE=<clean-pinned-checkout>, with maintained8MB host env.
+
+Failures retained and repaired
+Earlier constructor-test launchers collided manifest/count variables or included
+an ignored census in expected counts. Those recipe failures remain distinct;
+same-artifact recovery verified34 checks before this larger frozen batch.
+First scaffold positive fixture used an unsupported escaped identifier; corrected
+positive retains supported Unicode names and exact literal spelling, with separate
+explicit frontend-rejection coverage. The actual first CLI scaffold failed javac
+on uninitialized final forRemoval: raw explicit Java spelling differed from the
+normalized declaration name. General original-declaration lookup was repaired;
+no generated Java was edited. Original failed sources/receipts remain under
+.tmp/a925-constructor-integration/{verification-r1,diagnostic-r1}.
+
+Activation decision / next actual production slice
+Read-only whole-path plan: .tmp/a925-jvm-world-activation-audit/PLAN.txt.
+Reuse existing control/primitive/body lowering with one optional JVM reference
+world and a total operation backend; unsupported JVM operations must never fall
+through to native SOURCE/JDK facades. The next coherent slice is all3 public
+Option constructors, actual initializer callbacks and actual Validator4-method
+closure, reference getters and shared-state/error parity. It needs selected METHOD
+authority, uniform reference slots/signatures, actual arrays/static fields/platform
+calls and JVM Throwable completion. Header metadata alone cannot activate it.
+Independent pinned JDK probes in .tmp/a925-platform-call-audit show that both
+JNI method-ID paths initialize interfaces, unlike ordinary invokeinterface; use
+thin JVM callsite dispatch where needed. AllocObject before argument evaluation
+then real constructor matched original birth order, final fields and Throwable
+identity; use an opaque birth token rather than argument-first NewObjectA.
+Those probes are diagnostic mechanics, not compiler execution acceptance.
+A926 platform APIs and world projection are being developed in isolated copies
+only, pending review/integration. No completed SourceClass execution is claimed.
+Latest full native CLI remains historical A920 FAIL4; all26/full parity gates
+and final repeatable acceptance delivery remain outstanding. A663 stays unpromoted.

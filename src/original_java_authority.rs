@@ -3,6 +3,8 @@
 #[path = "original_java_authority/callable_types.rs"]
 mod callable_types;
 mod functional_sites;
+mod constructor_selection;
+pub(crate) use constructor_selection::{ConstructorEdgeKind, ConstructorTargetOrigin, VerifiedConstructorSelection};
 pub use functional_sites::{FunctionalExprOrigin,FunctionalSiteKind,OriginalFunctionalSiteId};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -52,6 +54,13 @@ impl OriginalDeclarationId {
             && self.lexical_owners[..owner.lexical_owners.len()] == owner.lexical_owners
             && self.lexical_owners.last().is_some_and(|frame|
                 frame == &format!("method_declaration:{}@{}", self.raw_name, self.start))
+    }
+    pub(crate) fn is_direct_constructor_of(&self, owner: &Self) -> bool {
+        self.kind == "constructor_declaration" && self.is_within_type(owner)
+            && self.lexical_owners.len() == owner.lexical_owners.len() + 1
+            && self.lexical_owners[..owner.lexical_owners.len()] == owner.lexical_owners
+            && self.lexical_owners.last().is_some_and(|frame|
+                frame == &format!("constructor_declaration:{}@{}", self.raw_name, self.start))
     }
     /// Fields do not introduce an owner frame in the original syntax index.
     /// In particular, a nested type's field cannot become an outer field by
@@ -552,6 +561,7 @@ enum OwnedEncodingPolicy {
 }
 #[derive(Clone, PartialEq, Eq)]
 pub struct VerifiedOriginalEnvironment {
+    constructor_edges: Vec<constructor_selection::OwnedConstructorEdge>,
     execution: OwnedAnalysisExecution,
     encoding: OwnedEncodingPolicy,
     source_plan: Option<LoadedSourcePlan>,
@@ -1148,10 +1158,15 @@ impl VerifiedOriginalEnvironment {
         let mut initializer_types = Vec::new();
         let mut initializer_binders = Vec::new();
         let mut callable_scopes = Vec::new();let mut callable_types = Vec::new();let mut callable_binders = Vec::new();
+        let mut constructor_edges = Vec::new();
+        let mut constructor_units = BTreeMap::new();
         for line in observations.lines() {
             let mut columns = line.split('\t');
             let kind = columns.next().unwrap_or("");
             let fields = columns.map(decode64).collect::<Result<Vec<_>, _>>()?;
+            if kind == "CONSTRUCTOR_EDGE_V1" {
+                constructor_edges.push(constructor_selection::parse_observation(&fields, &sources, &mut constructor_units)?);
+            }
             if matches!(kind,"CALLABLE_SCOPE"|"CALLABLE_TYPE"|"CALLABLE_BINDER") {
                 callable_types::parse_observation(kind,&fields,&sources,&mut callable_scopes,&mut callable_types,&mut callable_binders)?;
             }
@@ -1268,6 +1283,7 @@ impl VerifiedOriginalEnvironment {
             }
         }
         Ok(Self {
+            constructor_edges,
             // Only completed, validated actual execution mints this witness.
             execution: OwnedAnalysisExecution(Arc::new(())),
             encoding: if plan.is_some() { OwnedEncodingPolicy::PerSourceV2 } else { OwnedEncodingPolicy::UniformV1(request.encoding) },
@@ -1295,6 +1311,23 @@ impl VerifiedOriginalEnvironment {
         for (path, bytes) in &self.input_bytes {
             if std::fs::read(path).map_err(|e| e.to_string())?.as_slice() != bytes.as_ref() {
                 return Err(format!("verified environment stale: {}", path.display()));
+            }
+        }
+        Ok(())
+    }
+    /// Require the exact JDK tool inputs retained by this owned analysis.
+    /// A later generated-header compilation cannot silently select another
+    /// compiler world just because its version string is identical.
+    pub(crate) fn validate_jdk_home(&self, home: &Path) -> Result<(), String> {
+        self.validate_unchanged()?;
+        let home = home.canonicalize().map_err(|error| error.to_string())?;
+        for relative in ["bin/java", "bin/javac", "lib/modules", "release"] {
+            let path = home.join(relative).canonicalize().map_err(|error| error.to_string())?;
+            let expected = self.input_bytes.get(&path)
+                .ok_or_else(|| format!("JDK input was not selected by original analysis: {}", path.display()))?;
+            let actual = std::fs::read(&path).map_err(|error| error.to_string())?;
+            if actual.as_slice() != expected.as_ref() {
+                return Err(format!("selected JDK input changed: {}", path.display()));
             }
         }
         Ok(())
@@ -3913,6 +3946,7 @@ mod source_type_observation_index_contracts {
     fn environment(path: &Path, types: Vec<OwnedBinding>, formals: Vec<OwnedFormalBinding>) -> VerifiedOriginalEnvironment {
         // Query-only test data. No owned execution/context is minted or used.
         VerifiedOriginalEnvironment {
+            constructor_edges: Vec::new(),
             execution: OwnedAnalysisExecution(Arc::new(())), encoding: OwnedEncodingPolicy::UniformV1(OriginalEncoding::Utf8),
             source_plan: None, observations: String::new(), input_bytes: BTreeMap::new(),
             sources: BTreeMap::from([(path.to_path_buf(), SOURCE.into())]), source_request_count: 1,

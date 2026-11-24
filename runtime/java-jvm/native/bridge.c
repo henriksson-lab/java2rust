@@ -4,6 +4,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 
 _Static_assert(sizeof(jint)==sizeof(int32_t),"JNI int ABI");
 _Static_assert(sizeof(jchar)==sizeof(uint16_t),"JNI char ABI");
@@ -20,6 +21,28 @@ typedef struct { JNIEnv *env;
   int frame;
   } scope;
 static atomic_int attempted=0;
+/* This record survives VM destruction. A stale native function pointer must
+ * obtain a lease here before dereferencing JNIEnv, vm or borrowed Rust state. */
+typedef struct retired_callback_class {
+ jobject bridge;
+ struct retired_callback_class *next;
+} retired_callback_class;
+static struct {
+ pthread_mutex_t mutex;
+ pthread_cond_t changed;
+ j2rjvm_vm *vm;
+ int alive;
+ int open;
+ size_t entries;
+ size_t handlers;
+ void *bridge;
+ void *context;
+ j2rjvm_callback_fn invoke;
+ retired_callback_class *registration;
+ retired_callback_class *retired;
+} callbacks={.mutex=PTHREAD_MUTEX_INITIALIZER,.changed=PTHREAD_COND_INITIALIZER};
+static int32_t callbacks_stop_vm(j2rjvm_vm *vm);
+
 
 /* TLS guards may be forgotten by safe Rust. In particular thread::scope can
  * return before pthread TLS destructors run, so owned attachments hold a C
@@ -254,12 +277,32 @@ int32_t j2rjvm_create(const char *classpath,int32_t check_jni,j2rjvm_vm **result
  return status<0?status:J2RJVM_HOST_ENV;
  }
  vm->creator=pthread_self();
+ pthread_mutex_lock(&callbacks.mutex);
+ callbacks.vm=vm;
+ callbacks.alive=1;
+ pthread_mutex_unlock(&callbacks.mutex);
  *result=vm;
  return 0;
 }
 int32_t j2rjvm_destroy(j2rjvm_vm *vm) {
  if(!vm||!vm->java)return J2RJVM_HOST_ARGUMENT;
  if(!pthread_equal(vm->creator,pthread_self()))return J2RJVM_HOST_DESTROY_THREAD;
+ int32_t callback_status=callbacks_stop_vm(vm);
+ if(callback_status)return callback_status;
+ /* Retired identities are immutable metadata, never Java field payload. They
+  * prevent old fetched native entries from being rebound to a new context. */
+ JNIEnv *creator_env=NULL;
+ if((*vm->java)->GetEnv(vm->java,(void **)&creator_env,JNI_VERSION_1_8)!=JNI_OK)return J2RJVM_HOST_ENV;
+ pthread_mutex_lock(&callbacks.mutex);
+ retired_callback_class *retired=callbacks.retired;
+ callbacks.retired=NULL;
+ pthread_mutex_unlock(&callbacks.mutex);
+ while(retired){
+  retired_callback_class *next=retired->next;
+  (*creator_env)->DeleteGlobalRef(creator_env,retired->bridge);
+  free(retired);
+  retired=next;
+ }
  pthread_mutex_lock(&vm->scope_mutex);
  while(vm->owned_scopes!=0){
   if(pthread_cond_wait(&vm->scope_changed,&vm->scope_mutex)!=0){pthread_mutex_unlock(&vm->scope_mutex);return J2RJVM_HOST_ENV;}
@@ -270,6 +313,10 @@ int32_t j2rjvm_destroy(j2rjvm_vm *vm) {
  pthread_cond_destroy(&vm->scope_changed);
  pthread_mutex_destroy(&vm->scope_mutex);
  free(vm);
+ }else{
+ pthread_mutex_lock(&callbacks.mutex);
+ callbacks.alive=1;
+ pthread_mutex_unlock(&callbacks.mutex);
  }return status;
 }
 int32_t j2rjvm_global_clone(j2rjvm_vm *vm,void *object,void **result,void **error) {
@@ -706,4 +753,210 @@ int32_t j2rjvm_field_set_reference(j2rjvm_vm *vm,const j2rjvm_field_info *field,
  FIELD_ID();
  (*e)->SetObjectField(e,receiver,id,value);
  END(0);
+}
+
+static void callback_host_failure(const char *detail) {
+ fprintf(stderr,"java2rust-jvm host callback failure: %s\n",detail);
+ fflush(stderr);
+ abort();
+}
+static void callback_leave(int handler) {
+ pthread_mutex_lock(&callbacks.mutex);
+ if(handler)--callbacks.handlers;
+ --callbacks.entries;
+ pthread_cond_broadcast(&callbacks.changed);
+ pthread_mutex_unlock(&callbacks.mutex);
+}
+static int32_t callbacks_stop_vm(j2rjvm_vm *vm) {
+ pthread_mutex_lock(&callbacks.mutex);
+ if(callbacks.vm!=vm||callbacks.open){pthread_mutex_unlock(&callbacks.mutex);return -103;}
+ callbacks.alive=0;
+ while(callbacks.entries!=0)pthread_cond_wait(&callbacks.changed,&callbacks.mutex);
+ pthread_mutex_unlock(&callbacks.mutex);
+ return 0;
+}
+static void callback_delete_inputs(JNIEnv *e,jobject receiver,void **slots,jsize count) {
+ if(receiver)(*e)->DeleteGlobalRef(e,receiver);
+ for(jsize i=0;i<count;++i)if(slots[i])(*e)->DeleteGlobalRef(e,slots[i]);
+ free(slots);
+}
+static jobject JNICALL callback_thunk(JNIEnv *e,jclass bridge,jint operation,jobject receiver,jobjectArray arguments) {
+ /* No JNIEnv call or borrowed pointer access precedes this permanent gate. */
+ pthread_mutex_lock(&callbacks.mutex);
+ if(!callbacks.alive){pthread_mutex_unlock(&callbacks.mutex);callback_host_failure("entry after JVM shutdown admission closed");}
+ ++callbacks.entries;
+ int admitted=callbacks.open;
+ void *context=NULL;
+ j2rjvm_callback_fn invoke=NULL;
+ jobject expected=NULL;
+ if(admitted){++callbacks.handlers;context=callbacks.context;invoke=callbacks.invoke;expected=callbacks.bridge;}
+ pthread_mutex_unlock(&callbacks.mutex);
+ if(!admitted){
+  jclass error=(*e)->FindClass(e,"java/lang/UnsatisfiedLinkError");
+  if(!(*e)->ExceptionCheck(e)&&error)(*e)->ThrowNew(e,error,"JVM callback session is closed");
+  callback_leave(0);
+  return NULL;
+ }
+ if(!(*e)->IsSameObject(e,bridge,expected)){
+  jclass error=(*e)->FindClass(e,"java/lang/UnsatisfiedLinkError");
+  if(!(*e)->ExceptionCheck(e)&&error)(*e)->ThrowNew(e,error,"JVM callback class session is retired");
+  callback_leave(1);
+  return NULL;
+ }
+ if((*e)->PushLocalFrame(e,48)<0){callback_leave(1);return NULL;}
+ jobject global_receiver=NULL;
+ void **slots=NULL;
+ jsize count=0;
+ jsize retained=0;
+ if(receiver){
+  global_receiver=(*e)->NewGlobalRef(e,receiver);
+  if((*e)->ExceptionCheck(e))goto import_failed;
+  if(!global_receiver)callback_host_failure("receiver global retention without Throwable");
+ }
+ if(arguments){
+  count=(*e)->GetArrayLength(e,arguments);
+  if((*e)->ExceptionCheck(e))goto import_failed;
+  if((size_t)count>SIZE_MAX/sizeof(void *))callback_host_failure("argument count overflow");
+  if(count){slots=calloc((size_t)count,sizeof(void *));if(!slots)callback_host_failure("host argument allocation");}
+  for(jsize i=0;i<count;++i){
+   jobject local=(*e)->GetObjectArrayElement(e,arguments,i);
+   if((*e)->ExceptionCheck(e))goto import_failed;
+   if(local){
+    slots[i]=(*e)->NewGlobalRef(e,local);
+    (*e)->DeleteLocalRef(e,local);
+    if((*e)->ExceptionCheck(e)){retained=i+1;goto import_failed;}
+    if(!slots[i])callback_host_failure("argument global retention without Throwable");
+   }
+   retained=i+1;
+  }
+ }
+ /* Rust adopts ALL input globals before entering the handler. C retains only
+  * the temporary pointer array. The handler output owner stays live until the
+  * JNI local/pending Throwable has been installed. */
+ j2rjvm_callback_output output=invoke(context,operation,global_receiver,slots,count,arguments==NULL);
+ free(slots);
+ jobject result=NULL;
+ if(output.status==0){
+  if(output.object)result=(*e)->NewLocalRef(e,output.object);
+ }else if(output.status==1){
+  if(!output.object)callback_host_failure("missing original Throwable");
+  /* Error::Java carries an untyped safe JavaRef. Validate its actual bootstrap
+   * class before JNI Throw; a String is not a legal jthrowable argument. */
+  jclass throwable=(*e)->FindClass(e,"java/lang/Throwable");
+  if((*e)->ExceptionCheck(e)||!throwable)callback_host_failure("Throwable validation lookup failed");
+  jboolean valid=(*e)->IsInstanceOf(e,output.object,throwable);
+  if((*e)->ExceptionCheck(e)||!valid)callback_host_failure("non-Throwable Java error object");
+  if((*e)->Throw(e,output.object)!=JNI_OK&&!(*e)->ExceptionCheck(e))callback_host_failure("Throw failed without pending Throwable");
+ }else callback_host_failure(output.status==-105?"Rust panic":"Rust host/protocol refusal");
+ if(output.release)output.release(output.release_context);
+ result=(*e)->PopLocalFrame(e,result);
+ callback_leave(1);
+ return result;
+import_failed:
+ callback_delete_inputs(e,global_receiver,slots,retained);
+ (*e)->PopLocalFrame(e,NULL);
+ callback_leave(1);
+ return NULL;
+}
+
+/* Verify the dedicated class has exactly one native method, static
+ * Object invoke(int,Object,Object[]). No FromReflectedMethod/GetMethodID on
+ * that class: registration metadata must not initialize its owner. */
+static int32_t callback_bridge_contract(JNIEnv *e,jobject bridge,void **error) {
+ jobject methods=NULL;
+ int32_t status=object_call(e,bridge,"java/lang/Class","getDeclaredMethods","()[Ljava/lang/reflect/Method;",&methods,error);
+ if(status)return status;
+ if(!methods)return J2RJVM_HOST_RETAIN;
+ jsize count=(*e)->GetArrayLength(e,methods);
+ status=capture(e,error);if(status)return status;
+ jobject selected=NULL;
+ int natives=0;
+ for(jsize i=0;i<count;++i){
+  jobject method=(*e)->GetObjectArrayElement(e,methods,i);
+  status=capture(e,error);if(status)return status;
+  jint flags=0;status=reflected_modifiers(e,method,"java/lang/reflect/Method",&flags,error);if(status)return status;
+  if(flags&0x100){++natives;selected=method;if(!(flags&8))return -104;}
+  else (*e)->DeleteLocalRef(e,method);
+ }
+ if(natives!=1||!selected)return -104;
+ jobject name=NULL;status=object_call(e,selected,"java/lang/reflect/Method","getName","()Ljava/lang/String;",&name,error);if(status)return status;
+ jstring invoke_name=(*e)->NewStringUTF(e,"invoke");status=capture(e,error);if(status)return status;
+ int same=0;status=strings_equal(e,name,invoke_name,&same,error);if(status)return status;if(!same)return -104;
+ jobject returned=NULL;status=object_call(e,selected,"java/lang/reflect/Method","getReturnType","()Ljava/lang/Class;",&returned,error);if(status)return status;
+ jclass object=(*e)->FindClass(e,"java/lang/Object");status=capture(e,error);if(status)return status;
+ if(!object||!(*e)->IsSameObject(e,returned,object))return -104;
+ jobject parameters=NULL;status=object_call(e,selected,"java/lang/reflect/Method","getParameterTypes","()[Ljava/lang/Class;",&parameters,error);if(status)return status;
+ jsize arity=(*e)->GetArrayLength(e,parameters);status=capture(e,error);if(status)return status;if(arity!=3)return -104;
+ jclass integer=(*e)->FindClass(e,"java/lang/Integer");status=capture(e,error);if(status)return status;if(!integer)return J2RJVM_HOST_RETAIN;
+ jfieldID type_id=(*e)->GetStaticFieldID(e,integer,"TYPE","Ljava/lang/Class;");status=capture(e,error);if(status)return status;if(!type_id)return J2RJVM_HOST_RETAIN;
+ jobject int_type=(*e)->GetStaticObjectField(e,integer,type_id);status=capture(e,error);if(status)return status;
+ jclass array=(*e)->FindClass(e,"[Ljava/lang/Object;");status=capture(e,error);if(status)return status;if(!array)return J2RJVM_HOST_RETAIN;
+ jobject expected[3]={int_type,object,array};
+ for(jsize i=0;i<3;++i){
+  jobject parameter=(*e)->GetObjectArrayElement(e,parameters,i);status=capture(e,error);if(status)return status;
+  if(!(*e)->IsSameObject(e,parameter,expected[i]))return -104;
+ }
+ return 0;
+}
+int32_t j2rjvm_callbacks_begin(j2rjvm_vm *vm,void *bridge_class,j2rjvm_callback_fn invoke,void *context,void **error) {
+ if(!invoke||!context)return J2RJVM_HOST_ARGUMENT;
+ START(vm,error);
+ TYPE(bridge_class,"java/lang/Class");
+ status=callback_bridge_contract(e,bridge_class,error);if(status){END(status);}
+ jobject retained=(*e)->NewGlobalRef(e,bridge_class);CHECK();if(!retained){END(J2RJVM_HOST_RETAIN);}
+ retired_callback_class *registration=calloc(1,sizeof(*registration));
+ if(!registration){(*e)->DeleteGlobalRef(e,retained);END(J2RJVM_HOST_RETAIN);}
+ registration->bridge=retained;
+ pthread_mutex_lock(&callbacks.mutex);
+ if(callbacks.vm!=vm||!callbacks.alive||callbacks.open||callbacks.bridge){
+  pthread_mutex_unlock(&callbacks.mutex);(*e)->DeleteGlobalRef(e,retained);free(registration);END(-103);
+ }
+ for(retired_callback_class *prior=callbacks.retired;prior;prior=prior->next){
+  if((*e)->IsSameObject(e,prior->bridge,bridge_class)){
+   pthread_mutex_unlock(&callbacks.mutex);(*e)->DeleteGlobalRef(e,retained);free(registration);END(-106);
+  }
+ }
+ callbacks.registration=registration;
+ callbacks.open=1;callbacks.bridge=retained;callbacks.context=context;callbacks.invoke=invoke;
+ pthread_mutex_unlock(&callbacks.mutex);
+ JNINativeMethod method={"invoke","(ILjava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;",(void *)callback_thunk};
+ jint registered=(*e)->RegisterNatives(e,bridge_class,&method,1);
+ status=capture(e,error);
+ if(status||registered!=JNI_OK){
+  void *rollback_error=NULL;
+  j2rjvm_callbacks_end(vm,&rollback_error);
+  if(rollback_error)(*e)->DeleteGlobalRef(e,rollback_error);
+  END(status?status:J2RJVM_HOST_ENV);
+ }
+ status=leave(&s,0,error);
+ if(status){
+  void *rollback_error=NULL;
+  j2rjvm_callbacks_end(vm,&rollback_error);
+  if(rollback_error)j2rjvm_global_delete(vm,rollback_error);
+ }
+ return status;
+}
+static int32_t callback_unregister(j2rjvm_vm *vm,jobject bridge,void **error) {
+ START(vm,error);
+ jint status_code=(*e)->UnregisterNatives(e,bridge);
+ CHECK();
+ END(status_code==JNI_OK?0:J2RJVM_HOST_ENV);
+}
+int32_t j2rjvm_callbacks_end(j2rjvm_vm *vm,void **error) {
+ if(!error)return J2RJVM_HOST_ARGUMENT;
+ *error=NULL;
+ pthread_mutex_lock(&callbacks.mutex);
+ if(callbacks.vm!=vm||!callbacks.open){pthread_mutex_unlock(&callbacks.mutex);return -103;}
+ callbacks.open=0;
+ jobject bridge=callbacks.bridge;
+ pthread_mutex_unlock(&callbacks.mutex);
+ int32_t status=callback_unregister(vm,bridge,error);
+ pthread_mutex_lock(&callbacks.mutex);
+ while(callbacks.handlers!=0)pthread_cond_wait(&callbacks.changed,&callbacks.mutex);
+ callbacks.context=NULL;callbacks.invoke=NULL;callbacks.bridge=NULL;
+ callbacks.registration->next=callbacks.retired;
+ callbacks.retired=callbacks.registration;
+ callbacks.registration=NULL;
+ pthread_mutex_unlock(&callbacks.mutex);
+ return status;
 }

@@ -146,6 +146,75 @@ impl Jvm {
         })
     }
 
+    /// Register the one exact static Bridge.invoke(int,Object,Object[]) native
+    /// method for this mandatory outer control extent. The dedicated defined
+    /// class must contain exactly that one native declaration. Each actual Class
+    /// may be registered only once; later sessions need a fresh definition/loader.
+    /// Its retired Class global is retained as immutable identity metadata until
+    /// VM close, preventing old fetched entries from reaching a new context.
+    /// This is runtime
+    /// transport, not SOURCE constructor/access/dispatch authority.
+    ///
+    /// Forgetting the inner token cannot skip unregistration and callback drain.
+    /// Handler panics are host failures and terminate the process at the JNI
+    /// boundary; a panic in `run` is cleaned up and resumed on the Rust caller.
+    ///
+    /// ```compile_fail
+    /// fn cannot_escape_session<'vm>(vm: &'vm java2rust_jvm::Jvm,
+    ///     bridge: &java2rust_jvm::DefinedClass<'vm>) -> java2rust_jvm::CallbackSession<'vm> {
+    ///     fn handler<'a>(_: java2rust_jvm::CallbackFrame<'a>)
+    ///         -> java2rust_jvm::Result<'a, Option<java2rust_jvm::JavaRef<'a>>> { Ok(None) }
+    ///     vm.with_callbacks(bridge, &handler, |session| session).unwrap()
+    /// }
+    /// ```
+    pub fn with_callbacks<'vm, H, R>(
+        &'vm self,
+        bridge: &DefinedClass<'vm>,
+        handler: &H,
+        run: impl for<'session> FnOnce(CallbackSession<'session>) -> R,
+    ) -> Result<'vm, R>
+    where
+        H: CallbackHandler,
+    {
+        // This attachment/controller is private: forgetting any token exposed
+        // to run cannot bypass it. Native leases additionally cover OS TLS exit.
+        let _attachment = self.attach_thread()?;
+        let context = CallbackContext { vm: self, handler };
+        self.action("register scoped callbacks", |vm, error| unsafe {
+            ffi::j2rjvm_callbacks_begin(
+                vm,
+                bridge.class.0.raw(),
+                callback_invoke::<H>,
+                (&context as *const CallbackContext<'_, '_, H>)
+                    .cast_mut()
+                    .cast(),
+                error,
+            )
+        })?;
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run(CallbackSession {
+                _invariant: PhantomData,
+                _thread: PhantomData,
+            })
+        }));
+        // C closes admission before unregistering, drains every handler and
+        // clears the borrowed pointer even if JNI unregistration itself fails.
+        let cleanup = self.action(
+            "unregister and drain scoped callbacks",
+            |vm, error| unsafe { ffi::j2rjvm_callbacks_end(vm, error) },
+        );
+        match outcome {
+            Ok(value) => {
+                cleanup?;
+                Ok(value)
+            }
+            Err(payload) => {
+                drop(cleanup);
+                std::panic::resume_unwind(payload)
+            }
+        }
+    }
+
     fn handle(&self) -> Result<'_, *mut ffi::Vm> {
         self.raw.map(NonNull::as_ptr).ok_or(Error::Host(HostError {
             operation: "JVM is closed",
@@ -472,6 +541,120 @@ impl Drop for ThreadScope<'_> {
     }
 }
 
+/// Per-call actual JVM globals. Null array and null elements remain distinct.
+/// These references cannot outlive the admitted callback frame; copy reference
+/// identity with Clone, never copy/mirror Java payload state.
+pub struct CallbackFrame<'call> {
+    pub vm: &'call Jvm,
+    pub operation: i32,
+    pub receiver: Option<JavaRef<'call>>,
+    pub slots: Option<Vec<Option<JavaRef<'call>>>>,
+}
+
+/// A handler may borrow ordinary Rust state from the mandatory outer session.
+/// The generic method prevents callback-frame references escaping their call.
+pub trait CallbackHandler: Sync {
+    fn invoke<'call>(
+        &'call self,
+        frame: CallbackFrame<'call>,
+    ) -> Result<'call, Option<JavaRef<'call>>>;
+}
+impl<F> CallbackHandler for F
+where
+    F: for<'call> Fn(CallbackFrame<'call>) -> Result<'call, Option<JavaRef<'call>>> + Sync,
+{
+    fn invoke<'call>(
+        &'call self,
+        frame: CallbackFrame<'call>,
+    ) -> Result<'call, Option<JavaRef<'call>>> {
+        self(frame)
+    }
+}
+
+/// Marks the mandatory callback control extent. This token owns no cleanup;
+/// the enclosing with_callbacks always unregisters/drains, even if forgotten.
+pub struct CallbackSession<'session> {
+    _invariant: PhantomData<&'session mut &'session ()>,
+    _thread: PhantomData<Rc<()>>,
+}
+struct CallbackContext<'vm, 'handler, H> {
+    vm: &'vm Jvm,
+    handler: &'handler H,
+}
+
+unsafe extern "C" fn callback_release(context: Raw) {
+    // C invokes this exactly once while the native-entry/context lease is held,
+    // after installing a JNI local result or the pending original Throwable.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        drop(Box::from_raw(context.cast::<JavaRef<'_>>()));
+    }));
+    if outcome.is_err() {
+        std::process::abort();
+    }
+}
+fn callback_reference(status: i32, reference: JavaRef<'_>) -> ffi::CallbackOutput {
+    let object = reference.raw();
+    ffi::CallbackOutput {
+        status,
+        object,
+        release_context: Box::into_raw(Box::new(reference)).cast(),
+        release: Some(callback_release),
+    }
+}
+unsafe extern "C" fn callback_invoke<H>(
+    context: Raw,
+    operation: i32,
+    receiver: Raw,
+    slots: *mut Raw,
+    count: i32,
+    null_slots: i32,
+) -> ffi::CallbackOutput
+where
+    H: CallbackHandler,
+{
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: admission increments the permanent C active-handler lease
+        // before reading this pointer. The private outer controller keeps this
+        // stack context and all handler borrows live until that lease drains.
+        let context = unsafe { &*context.cast::<CallbackContext<'_, '_, H>>() };
+        let vm = context.vm;
+        let receiver = vm.adopt(receiver);
+        let arguments = if null_slots != 0 {
+            None
+        } else {
+            // All input globals transfer from C. Adopt every element before
+            // user code; C frees only its temporary pointer array afterward.
+            let raw_slots = if count == 0 {
+                &[][..]
+            } else {
+                unsafe { std::slice::from_raw_parts(slots, count as usize) }
+            };
+            Some(raw_slots.iter().map(|raw| vm.adopt(*raw)).collect())
+        };
+        match context.handler.invoke(CallbackFrame {
+            vm,
+            operation,
+            receiver,
+            slots: arguments,
+        }) {
+            Ok(Some(value)) => callback_reference(0, value),
+            Ok(None) => ffi::CallbackOutput::empty(0),
+            Err(Error::Java(throwable)) => callback_reference(1, throwable),
+            Err(Error::Host(error)) => {
+                eprintln!("java2rust-jvm host callback refusal: {error}");
+                ffi::CallbackOutput::empty(-104)
+            }
+        }
+    }));
+    match outcome {
+        Ok(output) => output,
+        Err(_) => {
+            eprintln!("java2rust-jvm caught Rust panic at JNI callback boundary");
+            ffi::CallbackOutput::empty(-105)
+        }
+    }
+}
+
 struct Global<'vm> {
     vm: &'vm Jvm,
     raw: NonNull<c_void>,
@@ -583,14 +766,14 @@ unsafe impl Sync for Field<'_> {}
 
 macro_rules! primitive_field {
     ($visibility:vis $get:ident, $set:ident, $ty:ty, $native_get:ident, $native_set:ident) => {
-        $visibility fn $get(&self, receiver: Option<&JavaRef<'vm>>) -> Result<'vm, $ty> {
+        $visibility fn $get(&self, receiver: Option<&JavaRef<'_>>) -> Result<'vm, $ty> {
             let mut value: $ty = Default::default();
             self.vm.action(stringify!($native_get), |vm, error| unsafe {
                 ffi::$native_get(vm, &self.info, raw(receiver), &mut value, error)
             })?;
             Ok(value)
         }
-        $visibility fn $set(&self, receiver: Option<&JavaRef<'vm>>, value: $ty) -> Result<'vm, ()> {
+        $visibility fn $set(&self, receiver: Option<&JavaRef<'_>>, value: $ty) -> Result<'vm, ()> {
             self.vm.action(stringify!($native_set), |vm, error| unsafe {
                 ffi::$native_set(vm, &self.info, raw(receiver), value, error)
             })
@@ -629,15 +812,15 @@ impl<'vm> Field<'vm> {
         j2rjvm_field_set_boolean
     );
     primitive_field!(pub get_char, set_char, u16, j2rjvm_field_get_char, j2rjvm_field_set_char);
-    pub fn get_boolean(&self, receiver: Option<&JavaRef<'vm>>) -> Result<'vm, bool> {
+    pub fn get_boolean(&self, receiver: Option<&JavaRef<'_>>) -> Result<'vm, bool> {
         self.get_boolean_raw(receiver).map(|value| value != 0)
     }
-    pub fn set_boolean(&self, receiver: Option<&JavaRef<'vm>>, value: bool) -> Result<'vm, ()> {
+    pub fn set_boolean(&self, receiver: Option<&JavaRef<'_>>, value: bool) -> Result<'vm, ()> {
         self.set_boolean_raw(receiver, u8::from(value))
     }
     pub fn get_reference(
         &self,
-        receiver: Option<&JavaRef<'vm>>,
+        receiver: Option<&JavaRef<'_>>,
     ) -> Result<'vm, Option<JavaRef<'vm>>> {
         self.vm.object("GetObjectField", |vm, out, error| unsafe {
             ffi::j2rjvm_field_get_reference(vm, &self.info, raw(receiver), out, error)
@@ -645,8 +828,8 @@ impl<'vm> Field<'vm> {
     }
     pub fn set_reference(
         &self,
-        receiver: Option<&JavaRef<'vm>>,
-        value: Option<&JavaRef<'vm>>,
+        receiver: Option<&JavaRef<'_>>,
+        value: Option<&JavaRef<'_>>,
     ) -> Result<'vm, ()> {
         self.vm.action("SetObjectField", |vm, error| unsafe {
             ffi::j2rjvm_field_set_reference(vm, &self.info, raw(receiver), raw(value), error)
@@ -670,7 +853,33 @@ mod ffi {
         pub is_static: i32,
         pub is_final: i32,
     }
+    #[repr(C)]
+    pub struct CallbackOutput {
+        pub status: i32,
+        pub object: Raw,
+        pub release_context: Raw,
+        pub release: Option<unsafe extern "C" fn(Raw)>,
+    }
+    impl CallbackOutput {
+        pub fn empty(status: i32) -> Self {
+            Self {
+                status,
+                object: std::ptr::null_mut(),
+                release_context: std::ptr::null_mut(),
+                release: None,
+            }
+        }
+    }
+    pub type CallbackFn = unsafe extern "C" fn(Raw, i32, Raw, *mut Raw, i32, i32) -> CallbackOutput;
     unsafe extern "C" {
+        pub fn j2rjvm_callbacks_begin(
+            vm: *mut Vm,
+            bridge: Raw,
+            invoke: CallbackFn,
+            context: Raw,
+            error: *mut Raw,
+        ) -> i32;
+        pub fn j2rjvm_callbacks_end(vm: *mut Vm, error: *mut Raw) -> i32;
         pub fn j2rjvm_create(classpath: *const c_char, check_jni: i32, result: *mut *mut Vm)
         -> i32;
         pub fn j2rjvm_destroy(vm: *mut Vm) -> i32;

@@ -33,6 +33,19 @@ typedef struct {
  int32_t is_final;
 } j2rjvm_field_info;
 
+/* Exact single static JNI thunk: Object invoke(int,Object,Object[]).
+ * Input globals transfer to invoke; returned object is BORROWED until release.
+ * release must not unwind; it owns/reclaims the returned Rust reference owner. */
+typedef struct {
+ int32_t status;
+ void *object;
+ void *release_context;
+ void (*release)(void *);
+} j2rjvm_callback_output;
+typedef j2rjvm_callback_output (*j2rjvm_callback_fn)(void *,int32_t,void *,void **,int32_t,int32_t);
+int32_t j2rjvm_callbacks_begin(j2rjvm_vm *vm,void *bridge_class,j2rjvm_callback_fn invoke,void *context,void **error);
+int32_t j2rjvm_callbacks_end(j2rjvm_vm *vm,void **error);
+
 int32_t j2rjvm_create(const char *classpath,int32_t check_jni,j2rjvm_vm **result);
 int32_t j2rjvm_destroy(j2rjvm_vm *vm);
 /* A thread-local, nestable attachment scope. A scope borrowed by Rust is never

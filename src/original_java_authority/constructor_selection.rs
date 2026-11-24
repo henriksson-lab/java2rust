@@ -1,0 +1,225 @@
+//! Immutable original-javac constructor selections. These observations prove a
+//! selected declaration/access context, never allocation or a physical JVM ABI.
+use super::*;
+use crate::{diagnostics::Span, java_ir::{Member, TypeDecl}};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConstructorEdgeKind { New, This, Super, ImplicitSuper }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConstructorTargetOrigin { Class, SourceDeclared, SourceImplicitDefault, SourceUnpositioned }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct OwnedConstructorEdge {
+    source: PathBuf,
+    caller: Option<OriginalDeclarationId>,
+    caller_owner: Option<OriginalDeclarationId>,
+    caller_binary: String,
+    kind: ConstructorEdgeKind,
+    site: Option<Span>,
+    target_binary: String,
+    target_module: String,
+    target_origin: ConstructorTargetOrigin,
+    target_declaration: Option<OriginalDeclarationId>,
+    target_owner: Option<OriginalDeclarationId>,
+    descriptor: String,
+    modifiers: Vec<String>,
+    owner_modifiers: Vec<String>,
+    caller_package: String,
+    caller_module: String,
+    caller_nest: String,
+    target_nest: String,
+    target_nesting: String,
+}
+
+/// Borrowed only from an actual completed owned analysis and exact original
+/// caller. Declared erasure omits synthetic outer/enum/capture parameters.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct VerifiedConstructorSelection<'a> { observation: &'a OwnedConstructorEdge }
+impl VerifiedConstructorSelection<'_> {
+    pub(crate) fn kind(&self) -> ConstructorEdgeKind { self.observation.kind }
+    pub(crate) fn caller(&self) -> &OriginalDeclarationId { self.observation.caller.as_ref().unwrap() }
+    pub(crate) fn caller_owner(&self) -> &OriginalDeclarationId { self.observation.caller_owner.as_ref().unwrap() }
+    pub(crate) fn caller_binary_owner(&self) -> &str { &self.observation.caller_binary }
+    pub(crate) fn target_binary_owner(&self) -> &str { &self.observation.target_binary }
+    pub(crate) fn target_module(&self) -> &str { &self.observation.target_module }
+    pub(crate) fn target_origin(&self) -> ConstructorTargetOrigin { self.observation.target_origin }
+    pub(crate) fn target_source_declaration(&self) -> Option<&OriginalDeclarationId> { self.observation.target_declaration.as_ref() }
+    pub(crate) fn target_source_owner(&self) -> Option<&OriginalDeclarationId> { self.observation.target_owner.as_ref() }
+    pub(crate) fn declared_erasure_descriptor(&self) -> &str { &self.observation.descriptor }
+    pub(crate) fn modifiers(&self) -> &[String] { &self.observation.modifiers }
+    pub(crate) fn owner_modifiers(&self) -> &[String] { &self.observation.owner_modifiers }
+    pub(crate) fn caller_package(&self) -> &str { &self.observation.caller_package }
+    pub(crate) fn caller_module(&self) -> &str { &self.observation.caller_module }
+    pub(crate) fn caller_nest_host(&self) -> &str { &self.observation.caller_nest }
+    pub(crate) fn target_nest_host(&self) -> &str { &self.observation.target_nest }
+    pub(crate) fn target_nesting(&self) -> &str { &self.observation.target_nesting }
+    pub(crate) fn original_site(&self) -> Option<Span> { self.observation.site }
+}
+
+fn source_path(uri: &str, sources: &BTreeMap<PathBuf, String>) -> Result<PathBuf, String> {
+    let path = uri.strip_prefix("file://").ok_or("constructor source URI is not file")?;
+    if path.contains('%') { return Err("encoded constructor source URI not admitted".into()); }
+    let path = PathBuf::from(path).canonicalize().map_err(|error| error.to_string())?;
+    sources.contains_key(&path).then_some(path).ok_or("unlisted constructor source".into())
+}
+fn source_span(source: &str, fields: &[String], first: usize) -> Result<Span, String> {
+    let start = fields[first].parse::<usize>().map_err(|_| "bad constructor start")?;
+    let end = fields[first + 1].parse::<usize>().map_err(|_| "bad constructor end")?;
+    let start = utf16_to_original_utf8(source, start).ok_or("constructor start outside original unit")?;
+    let end = utf16_to_original_utf8(source, end).ok_or("constructor end outside original unit")?;
+    if start >= end || source.get(start..end) != Some(fields[first + 2].as_str()) {
+        return Err("constructor original slice mismatch".into());
+    }
+    Ok(Span::new(start, end))
+}
+fn modifiers(value: &str) -> Result<Vec<String>, String> {
+    let result = if value.is_empty() { vec![] } else { value.split(',').map(str::to_string).collect::<Vec<_>>() };
+    if !result.windows(2).all(|pair| pair[0] < pair[1]) || result.iter().any(|modifier| !matches!(modifier.as_str(),
+        "PUBLIC"|"PROTECTED"|"PRIVATE"|"ABSTRACT"|"DEFAULT"|"STATIC"|"SEALED"|"NON_SEALED"|"FINAL"|"TRANSIENT"|"VOLATILE"|"SYNCHRONIZED"|"NATIVE"|"STRICTFP")) {
+        return Err("invalid constructor modifier inventory".into());
+    }
+    if result.iter().filter(|modifier| matches!(modifier.as_str(),"PUBLIC"|"PROTECTED"|"PRIVATE")).count() > 1 {
+        return Err("conflicting constructor access flags".into());
+    }
+    Ok(result)
+}
+fn valid_descriptor(value: &str) -> bool {
+    fn field(bytes: &[u8], at: &mut usize) -> bool {
+        let mut arrays = 0;
+        while bytes.get(*at) == Some(&b'[') {
+            arrays += 1; *at += 1;
+            if arrays > 255 { return false; }
+        }
+        if *at >= bytes.len() { return false; }
+        let code = bytes[*at]; *at += 1;
+        match code {
+            b'B'|b'C'|b'D'|b'F'|b'I'|b'J'|b'S'|b'Z' => true,
+            b'L' => {
+                let start = *at;
+                while *at < bytes.len() && bytes[*at] != b';' {
+                    if matches!(bytes[*at], b'.'|b'['|b'('|b')'|b'<'|b'>'|b':') || bytes[*at].is_ascii_control() || bytes[*at].is_ascii_whitespace() { return false; }
+                    *at += 1;
+                }
+                if *at == start || *at >= bytes.len() || bytes[start] == b'/' || bytes[*at-1] == b'/'
+                    || bytes[start..*at].windows(2).any(|pair|pair==b"//") { return false; }
+                *at += 1; true
+            }
+            _ => false,
+        }
+    }
+    let bytes = value.as_bytes();
+    if bytes.first() != Some(&b'(') { return false; }
+    let mut at = 1;
+    while bytes.get(at).is_some_and(|byte| *byte != b')') { if !field(bytes, &mut at) { return false; } }
+    bytes.get(at..) == Some(b")V".as_slice())
+}
+fn named_owner<'a>(types: &'a [TypeDecl], span: Span) -> Option<(&'a TypeDecl, &'a TypeDecl)> {
+    fn nested<'a>(owner: &'a TypeDecl, top: &'a TypeDecl, span: Span, out: &mut Vec<(&'a TypeDecl, &'a TypeDecl)>) {
+        if owner.span == span { out.push((owner, top)); }
+        for member in &owner.members { if let Member::Type(child) = member { nested(child, top, span, out); } }
+    }
+    let mut found = Vec::new();
+    for top in types { nested(top, top, span, &mut found); }
+    let first = *found.first()?; (found.len() == 1).then_some(first)
+}
+fn owner_identity(parsed: &crate::parser::ParsedProgram, span: Span, binary: &str, nest: &str) -> Result<Option<OriginalDeclarationId>, String> {
+    let Some((owner, top)) = named_owner(&parsed.program.types, span) else { return Ok(None); };
+    if owner.source_names.as_ref().map(|names| names.binary.as_str()) != Some(binary)
+        || top.source_names.as_ref().map(|names| names.binary.as_str()) != Some(nest) {
+        return Err("constructor binary/nest owner disagrees with original declaration".into());
+    }
+    Ok(parsed.original_syntax.named_type_declaration_at(span).cloned())
+}
+
+pub(super) fn parse_observation(fields: &[String], sources: &BTreeMap<PathBuf, String>,
+    parsed: &mut BTreeMap<PathBuf, crate::parser::ParsedProgram>) -> Result<OwnedConstructorEdge, String> {
+    if fields.len() != 32 || fields[31] != "DECLARED_ERASURE" { return Err("invalid constructor edge version/columns".into()); }
+    let source = source_path(&fields[0], sources)?;
+    let text = &sources[&source];
+    let caller_span = source_span(text, fields, 2)?;
+    let owner_span = source_span(text, fields, 6)?;
+    if !(owner_span.start() < caller_span.start() && caller_span.end() < owner_span.end()) { return Err("constructor caller outside lexical owner".into()); }
+    let caller_kind = match fields[1].as_str() { "CONSTRUCTOR" => "constructor_declaration", "METHOD" => "method_declaration", _ => return Err("invalid constructor caller kind".into()) };
+    let kind = match fields[9].as_str() { "NEW"=>ConstructorEdgeKind::New,"THIS"=>ConstructorEdgeKind::This,
+        "SUPER"=>ConstructorEdgeKind::Super,"IMPLICIT_SUPER"=>ConstructorEdgeKind::ImplicitSuper,_=>return Err("invalid constructor edge kind".into()) };
+    if kind != ConstructorEdgeKind::New && caller_kind != "constructor_declaration" { return Err("constructor chain caller is not a constructor".into()); }
+    let site = if kind == ConstructorEdgeKind::ImplicitSuper {
+        if fields[10..13].iter().any(|field| !field.is_empty()) { return Err("implicit super fabricated a source site".into()); } None
+    } else {
+        let site = source_span(text, fields, 10)?;
+        if site.start() < caller_span.start() || site.end() > caller_span.end() { return Err("constructor site outside caller".into()); }
+        Some(site)
+    };
+    if !valid_descriptor(&fields[16]) || fields[13].is_empty() || fields[28].is_empty() || fields[29].is_empty()
+        || !matches!(fields[30].as_str(), "TOP_LEVEL"|"MEMBER"|"LOCAL"|"ANONYMOUS") {
+        return Err("invalid constructor target descriptor/owner".into());
+    }
+    let constructor_modifiers = modifiers(&fields[17])?;
+    let owner_modifiers = modifiers(&fields[18])?;
+    parsed.entry(source.clone()).or_insert_with(|| crate::parser::parse_java_source(text));
+    let unit = &parsed[&source];
+    let caller_owner = owner_identity(unit, owner_span, &fields[5], &fields[28])?;
+    if unit.program.package.as_deref().unwrap_or("") != fields[26] { return Err("constructor caller package mismatch".into()); }
+    let caller = unit.original_syntax.named_declaration_at(caller_span, caller_kind).cloned().filter(|id|
+        caller_owner.as_ref().is_some_and(|owner| if caller_kind == "constructor_declaration" {id.is_direct_constructor_of(owner)} else {id.is_direct_method_of(owner)}));
+    let target_origin = match fields[15].as_str() { "CLASS"=>ConstructorTargetOrigin::Class,
+        "SOURCE_DECLARED"=>ConstructorTargetOrigin::SourceDeclared,"SOURCE_IMPLICIT_DEFAULT"=>ConstructorTargetOrigin::SourceImplicitDefault,
+        "SOURCE_UNPOSITIONED"=>ConstructorTargetOrigin::SourceUnpositioned,_=>return Err("invalid constructor target origin".into()) };
+    let (target_owner, target_declaration) = if target_origin == ConstructorTargetOrigin::Class {
+        if fields[19..26].iter().any(|field| !field.is_empty()) { return Err("CLASS constructor has forged SOURCE declaration".into()); }
+        (None, None)
+    } else {
+        let path = source_path(&fields[19], sources)?; let target_text = &sources[&path];
+        let target_span = source_span(target_text, fields, 23)?;
+        parsed.entry(path.clone()).or_insert_with(|| crate::parser::parse_java_source(target_text));
+        let unit = &parsed[&path];
+        let owner = owner_identity(unit, target_span, &fields[13], &fields[29])?;
+        let declaration = if target_origin == ConstructorTargetOrigin::SourceDeclared {
+            let span = source_span(target_text, fields, 20)?;
+            if !(target_span.start() < span.start() && span.end() < target_span.end()) { return Err("selected constructor outside original owner".into()); }
+            unit.original_syntax.named_declaration_at(span,"constructor_declaration").cloned()
+                .filter(|id| owner.as_ref().is_some_and(|owner| id.is_direct_constructor_of(owner)))
+        } else {
+            if fields[20..23].iter().any(|field| !field.is_empty()) { return Err("unpositioned constructor fabricated a declaration".into()); } None
+        };
+        (owner, declaration)
+    };
+    Ok(OwnedConstructorEdge { source, caller, caller_owner, caller_binary:fields[5].clone(), kind, site,
+        target_binary:fields[13].clone(), target_module:fields[14].clone(),target_origin,target_declaration,target_owner,
+        descriptor:fields[16].clone(),modifiers:constructor_modifiers,owner_modifiers,caller_package:fields[26].clone(),
+        caller_module:fields[27].clone(),caller_nest:fields[28].clone(),target_nest:fields[29].clone(),target_nesting:fields[30].clone() })
+}
+
+impl VerifiedOriginalEnvironment {
+    fn selected_constructor_observation<'a>(&'a self, unit: &Path, caller: &OriginalDeclarationId,
+        kind: ConstructorEdgeKind, site: Option<Span>) -> Result<Option<VerifiedConstructorSelection<'a>>, String> {
+        self.validate_unchanged()?;
+        let unit = unit.canonicalize().map_err(|error| error.to_string())?;
+        if self.sources.get(&unit).is_none_or(|source| source.as_str() != caller.unit.as_ref()) { return Ok(None); }
+        let mut rows = self.constructor_edges.iter().filter(|row| row.source == unit
+            && row.caller.as_ref() == Some(caller) && row.kind == kind && row.site == site);
+        let Some(row) = rows.next() else { return Ok(None); };
+        if rows.next().is_some() { return Err("ambiguous original constructor edge".into()); }
+        if row.caller_owner.is_none() || row.target_origin == ConstructorTargetOrigin::SourceDeclared && row.target_declaration.is_none() { return Ok(None); }
+        Ok(Some(VerifiedConstructorSelection { observation:row }))
+    }
+    pub(crate) fn constructor_chain_selection(&self, unit: &Path, caller: &OriginalDeclarationId,
+        kind: ConstructorEdgeKind) -> Result<Option<VerifiedConstructorSelection<'_>>, String> {
+        if caller.kind != "constructor_declaration" || kind == ConstructorEdgeKind::New { return Ok(None); }
+        // Explicit chain syntax has a real site but is uniquely selected by
+        // original caller + chain kind. Never infer a missing implicit edge.
+        self.validate_unchanged()?;
+        let path = unit.canonicalize().map_err(|error| error.to_string())?;
+        let mut matching = self.constructor_edges.iter().filter(|row| row.source == path && row.caller.as_ref() == Some(caller) && row.kind == kind);
+        let Some(row) = matching.next() else { return Ok(None); };
+        if matching.next().is_some() { return Err("ambiguous original constructor chain".into()); }
+        self.selected_constructor_observation(unit, caller, kind, row.site)
+    }
+    pub(crate) fn constructor_new_selection(&self, unit: &Path, caller: &OriginalDeclarationId,
+        site: Span) -> Result<Option<VerifiedConstructorSelection<'_>>, String> {
+        self.selected_constructor_observation(unit, caller, ConstructorEdgeKind::New, Some(site))
+    }
+}
+
+#[cfg(test)]
+#[path = "../original_constructor_selection_tests.rs"]
+mod tests;
