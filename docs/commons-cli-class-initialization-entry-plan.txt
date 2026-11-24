@@ -1,0 +1,127 @@
+2026-11-24 — shared class initialization entry gate (not acceptance)
+
+Purpose
+CLI reflection must share the same actual SOURCE initializer as ordinary active
+uses. This semantic requirement is independent of the unresolved runtime-world
+choice; a native state engine versus JVM-backed implementation remains a backend
+decision. No new class-loading restriction is authorized by this plan.
+
+Current authenticated producer
+A894 frozen3802, code checkpoint1cae360 (current HEAD5ea6886 adds reports only).
+CLI .tmp/a894-url-symbol-authority/target/debug/new-java2rust
+SHA0485851d1fa0a039a55470d63afb8fb3e197757d102bdef33d85eb5939c4a020
+regular target/debug/deps/libnew_java2rust-dc8c8112cd124c2b.rlib under A894
+SHA8f202d1c2e105825a7990220bfcbd67ac7176c091981292eb024d8af85221c29.
+All entry emissions use explicit paired artifacts, guarded before/after with
+frozen source, fixture, helper/view, tools/JDK module guards; children reaped,
+RUST_MIN_STACK8388608. No production Java or generated body is edited.
+
+Measured failures
+.tmp/a896-class-init-entry/RESULT.json: all5 original Java cases PASS; initial
+Rust host has5 failures, of which3 are runtime and2 are compile boundaries.
+- Field-only class: Java12 (both ordered field effects), Rust0 (never initialized).
+- Recursive default read: Java7 (a0,b7), Rust77 (b initializer runs during a).
+- Failing initializer: Java catches both attempts and returns12; Rust emits
+  formatted uncaught-Java-exception panic outside the Java catches on first use.
+- First allocation/write variants fail compilation on unresolved a_counter and
+  w_counter values in materialized <clinit> qualified assignments. These are NOT
+  runtime ordering observations. Supplying original analysis/type-analysis JDK
+  flags on the SAME host/paired producer reproduces both compile boundaries:
+  authoritative-r1/RESULT.json. No original-authority remedy is assumed.
+
+.tmp/a897-class-init-triggers/RESULT.json isolates the two trigger contracts by
+using static counter.note() calls in the test initializers; original inputs from
+A896 remain preserved. Both originals PASS; both generated programs compile and
+run, then FAIL meaningful assertions:
+- new C(mark()): Java12, Rust21 (callee-only initialization occurs after arguments).
+- putstatic-only use: Java1, Rust0 (setter skips initializer).
+These variants are diagnostic Java fixtures, not modified production inputs.
+
+Verified producer/state gaps
+class_initialization.rs21 materializes only explicit blocks/already synthesized
+bodies/enum work, missing field-only work. Its ordered callable is reusable.
+lower.rs6862 emits Once + TLS;7031 invokes class body with formatted-panic unwrap
+and resets TLS only on success. There is no Java erroneous state. Getter hooks
+6963 exclude setters. Per-field lazy coercion2860/2879 evaluates source body
+under a field mutex instead of prepared Java zero/null values. Static ensures
+lack superclass/default-interface dependencies; construction has partial parent
+prefixing11830. New-expression ensure is inside callee11799, after args. Static
+synchronized monitor is prepended19094 ahead of ensure19058.
+Read-only paths/counterexamples: .tmp/a894-class-initialization-review/PLAN.txt.
+The initializer qualifier compile issue requires separate provenance diagnosis.
+Verified producer: lower capture_local_static_assignment_place47100 selects the
+actual static field, but source_type_name_from_expr(receiver) returns None, so
+its prelude evaluates the TYPE spelling as &a_counter / &w_counter. Missing
+synthetic-method context alone is NOT a proved cause: native_shape_type_scope
+already falls back to genuine declaring-class/import scope. Trace that actual
+selector/prepared-frame failure before editing. Keep VALUE qualifiers evaluated
+once (null c.events assignment has no dereference; nextCounter().events must
+run before RHS). Never omit evaluation just because the selected field is static,
+or copy an unrelated method context to fabricate callable authority. Detailed
+read-only diagnosis: .tmp/a896-class-init-qualifier-review/PLAN.txt.
+
+First/later failure profile
+Fresh pinned JDK19 originals and virtual-summary probe:
+.tmp/class-init-semantic-review-r1/{RESULT.json,VIRTUAL-RESULT.json,PLAN.txt}.
+First non-Error becomes EIIE with null message/original cause. First Error is
+returned unchanged, preserving SOURCE identity/fields. Later/waiting uses get
+fresh NCDFEs sharing a cached diagnostic EIIE; that cached object is distinct
+from the first thrown EIIE and has no nested cause. Each failing dependent class
+has its own cached diagnostic. VM summary reads actual class/raw detailMessage
+without invoking overridden SOURCE getMessage/toString (override count0).
+This is measured JDK19 behavior; do not present its diagnostic policy as a
+universal JLS implementation rule. Cached summary includes initializing thread
+name, which must come from actual Java thread metadata.
+
+Smallest coherent rewrite
+1. Establish exact declaring-class initialization plan, including all nonconstant
+   static field work and required superclass/default-method interfaces in order.
+   Separate prepared zero/null/constant storage from source initializer execution;
+   getters may not evaluate initializers. Audit reference-slot nullability and
+   retained identity for recursive reads, not only primitive zero examples.
+2. One shared state per actual class definition, not Rust generic instantiation:
+   Uninitialized / Initializing(ThreadId) / Initialized / Erroneous(diagnostic).
+   Mutex+Condvar protect transitions only. Run dependencies/body/formatting outside
+   state and field locks. Same-thread recursion sees prepared partial fields;
+   peers wait/recheck. Java failure publishes erroneous state and wakes peers.
+   Host panic is separate: cleanup/wake and resume the original panic; never
+   invent a Java Throwable by parsing a panic string or poison message.
+3. Add true LinkageError/EIIE/NCDFE native binary/parent/unchecked metadata.
+   Use specialized EIIE(Throwable) policy, not generic cause.toString message.
+   Preserve SOURCE Error exports and native/SOURCE shadows; complete relevant
+   getException/cause/identity behavior before advertising those operations.
+4. Reuse existing fallibility graph with a reserved synthetic per-owner ensure
+   callable and ClassInitializationThrow effect. exception_plan734 intrinsic
+   seeding/fixedpoint1215, CallableAnalysis111, constructor_result_graph112 and
+   existing callback contract equality are reusable. Add implicit active-use
+   edges and ensure-to-dependency/body edges; this is new graph content, not
+   the broad Object-operation capability solver rejected by the URL audit.
+5. Keep initialization Error edges separate from ordinary declared-checked call
+   edges: usage4692 can mark the ENTIRE ordinary edge handled when checked throws
+   are caught. Merely setting callee Result would let catch(Exception) hide init
+   Error. Use typed intrinsic catch coverage1442; Error/Throwable can cover it,
+   Exception/RuntimeException cannot. Avoid unconditional Exception shortcuts.
+6. Propagate typed Result through ensure, fields, methods, constructors, helpers,
+   callbacks and caller slots. Preserve actual declaring-owner selection. New
+   ensures before arguments; static call after arguments and before monitor/body;
+   getstatic before load; putstatic after RHS before write. Constant-variable
+   reads, Class literals and array creation do not initialize the component class.
+7. Preserve original field/callback identity while materializing <clinit>. Existing
+   FieldInitializer nodes and cloned field expressions must not duplicate lambda
+   keys or execute deferred bodies at callback creation. C::m/C::new initialize on
+   invocation; bound receiver evaluation still belongs to creation. Reflection
+   forName/newInstance eventually consumes this same ensure and birth contract.
+Detailed Result integration: .tmp/a894-class-initialization-review/FALLIBILITY-REFINEMENT.txt.
+
+Acceptance before promotion
+Resolve all measured entry failures without modifying their production-shaped
+logic; constructor/direct/static/field/SAM paths; primitive and retained-reference
+prepared defaults; superclass/default-interface order and failure; first Error/
+EIIE and later/waiter NCDFE; same-thread cycles/peers; catch(Exception) versus
+Error/Throwable around checked calls; SOURCE Error fields/identity; host panic
+not converted to Java; constant/Class/array non-init; synchronized ordering;
+callback creation/invocation. Reuse maintained hosts/runners, focused contracts
+before broad cycles, established8MB stack. Preserve affected numeric/RNG/CSV
+and ordinary constructor/static contracts. Do not promote a guard-only patch.
+Most recent full CLI remains A894 RustFAIL4; no new full run is justified yet.
+The goal remains active and unfulfilled; this entry audit does not narrow it.

@@ -1,3 +1,12 @@
+FOLLOW-UP ENTRY GATE — 2026-11-24
+Shared ordinary SOURCE initialization is demonstrably incorrect before loader
+integration. See docs/commons-cli-class-initialization-entry-plan.txt for five
+measured runtime failure families, a separate TYPE qualifier compile boundary,
+first/later JDK failure identity policy and exact fallibility integration plan.
+This corrects any impression that replacing Once alone completes initialization.
+The semantic contract is required whichever backend is chosen; the deployment
+choice below remains unresolved and no restriction is adopted.
+
 Reflection delivery boundary and next milestone (2026-11-24)
 
 This is an architectural plan, not a current compilation/parity result or a

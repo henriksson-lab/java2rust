@@ -1,3 +1,23 @@
+CLASS INITIALIZATION ENTRY AUDIT — 2026-11-24 A896/A897
+Read docs/commons-cli-class-initialization-entry-plan.txt before implementing
+reflection/initialization. Authenticated A894 pair, guards/reaping8MB allPASS.
+New bounded originals PASS; generated runtime FAIL5 families: field-only0 vs12,
+recursive defaults77 vs7, initializer error escapes Java catch as Rust panic,
+new ordering21 vs12, static write0 vs1. Last2 runtime results use A897 counter-
+method variants; original A896 variants fail earlier on unresolved TYPE qualifier
+values, reproduced with original analysis enabled. Do not conflate those phases.
+Aggregate .tmp/a896-class-init-entry/ENTRY-RESULT.json. Native first/later failure
+identity/cause + nonvirtual diagnostic policy has separate fresh JDK receipts.
+Plan reuses current fallibility graph with independent Error-domain edges,
+prepared static storage, actual class dependencies, typed shared state and all
+active-use/callback consumers; guard-only replacement is not a coherent fix.
+TYPE-qualifier root proof remains to trace; missing synthetic method context is
+not proved (a declaring-class fallback already exists). Preserve TYPE/VALUE
+qualifier evaluation. All writers/probe controllers terminal. No code repair yet.
+Goal ACTIVE/UNFULFILLED; latest FULL remains A894 RustFAIL4. Runtime-world choice
+still unanswered; no profile restriction adopted. Next is the planned shared
+initialization batch, not another full corpus run or broader capability solver.
+
 LATEST TERMINAL CHECKPOINT — 2026-11-24 A894
 Code commit1cae360; work preserved. Read
  docs/commons-cli-url-namespace-checkpoint.txt
