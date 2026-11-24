@@ -1,3 +1,13 @@
+CURRENT ENTRY — 2026-11-24 A922
+Declared and implicit constructor syntax phases now share the native initializer
+inventory. Source compiles; new9/preservation25 and real pinned-JDK prepared TYPE
+census43PASS. Behavioral4PASS/1byte-identical historical outer-static-readFAIL;
+see commons-cli-constructor-phases-checkpoint.txt. No JVM backend activation or
+wholeCLI acceptance. Actual next straight-line Option constructor scaffold uses
+immediate final writes in real JVM constructors, interleaved with Rust phases;
+requires one JVM receiver/field authority and existing-receiver lowering.
+Latest fullCLI remains A920 RustFAIL4. Goal ACTIVE/UNFULFILLED, scope unchanged.
+
 CURRENT ENTRY — 2026-11-24 A921
 Latest complete full CLI is A920, terminal RustFAIL4 after all26 emission and
 independent original javac pass. A920 removed four additional initialization

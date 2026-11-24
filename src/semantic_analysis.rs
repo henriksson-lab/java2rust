@@ -7628,7 +7628,7 @@ pub(crate) fn walk_block_stmts(block: &Block, visit: &mut impl FnMut(&Stmt)) {
     walk_stmts(&block.statements, visit);
 }
 
-fn walk_stmts(statements: &[Stmt], visit: &mut impl FnMut(&Stmt)) {
+pub(crate) fn walk_stmts(statements: &[Stmt], visit: &mut impl FnMut(&Stmt)) {
     for stmt in statements {
         visit(stmt);
         match stmt {

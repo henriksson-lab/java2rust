@@ -1,3 +1,31 @@
+LATEST A922 CONSTRUCTOR PHASE FOUNDATION — 2026-11-24
+Goal ACTIVE/UNFULFILLED. Read docs/commons-cli-constructor-phases-checkpoint.txt.
+This commit contains compiling general declared/implicit constructor phase views
+and one initializer inventory shared with existing native lowering; JVM backend
+remains inactive. Frozen3837source-r3 build98.885sPASS; new9+preservation25PASS;
+real pinned-JDK sealed TYPE CLI census31declared+12implicit=43,10this,2unresolved
+explicit super edges,14declared implicit-super edges,zero contextdiagnosticsPASS.
+Final behavioral4PASS/1pre-existingFAIL: seven InstanceThrow checked outer-static
+getter errors, generated raw/module/lib byte-identical to authenticated A920.
+All final guards equal and children reaped. Recovery retains failure and exit1.
+Earlier ENOSPC/cache-in-source recipe failures preserved; source censuses restored.
+Latest wholeCLI remains historicalA920 RustFAIL4; no fresh full run or paritypass.
+
+Authoritative .tmp/a922-constructor-phases/{CHECKPOINT-RESULT.json,
+build-r4/RESULT.json,runtime-recovery-r3/RESULT.json,census-replay-r3/RESULT.json,
+original/RESULT.json,FROZEN-PAIR.json}. Producers/caches live /tmp/new-java2rust-
+a922-local-build; preserve frozen-r3 pair, target-r3/deps and source-r3. Actual
+CLI7c11e6a0…/regular35e3c6d7… hashes and original tested paths in FROZEN-PAIR.json.
+Do not assume target/debug. Both A920 pairs retained; obsolete A913optimizedcache
+retired with A913/NORMAL-TARGET-RETIRED-R2.json (source/receipts retained).
+All A922controllers/writers terminal; no Main edits or verification jobs in flight.
+Next actual Option JVM scaffold contract:
+ .tmp/a923-option-constructor-scaffold-plan/PLAN.txt
+Two immediate final stores interleaved with Rust phases; requires JVM owner/field/
+existing-receiver lowering, actual this/super spine and retained callbacks/clone.
+No peer cache, delayed final replay or unsupported URL-owner registration. A663
+unpromoted work untouched. Earlier entries below remain historical.
+
 LATEST A921 LOCAL DIAGNOSTIC — 2026-11-24
 Goal ACTIVE/UNFULFILLED. Read docs/commons-cli-jvm-authority-diagnostic-checkpoint.txt.
 Main translator unchanged from verified6480909/A920; latest wholeCLI still FAIL4.

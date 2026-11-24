@@ -1,0 +1,90 @@
+A922 constructor phase foundation — 2026-11-24
+Goal ACTIVE / UNFULFILLED. Component verification is terminal; this commit is
+the checkpoint. No full CLI or JVM backend acceptance follows.
+
+Compiler change
+constructor_plan now exposes borrowed constructor_phases and
+implicit_constructor_phases: delegation, ordered instance initializers, then
+untouched trailing body on an existing receiver. This-delegating frames defer own
+initializers to their targets. Explicit super calls are retained even for
+Object; unresolved selections remain unresolved. Exact current-owner membership
+uses the declaration reference, not equality with a copied declaration.
+Implicit defaults have declaration=None and no fabricated source body.
+
+One instance_initialization_sites inventory retains original field/block order,
+lexical owner and full field metadata, including final. Existing native lowering
+consumes that same inventory through its old trailing-statement projection.
+semantic_analysis's existing lexical statement-slice walker is shared without
+cloning constructor bodies or descending into nested constructors/lambdas.
+These are syntax/ordering views, not allocation, overload/access, final-field,
+loader or enclosing-instance execution receipts. JVM emission remains inactive.
+
+Evidence locations
+.tmp/a922-constructor-phases/source-r3: frozen3837; build-r4/RESULT.json PASS,
+98.885s offline build of regular library, CLI, unit and two integration hosts.
+ROLES-R3.json identifies the actual /tmp target artifacts; never use target/debug
+by assumption. runtime-recovery-r3/RESULT.json is terminal VERIFIED_WITH_
+REPRODUCED_BASELINE_FAILURE: new9PASS, preservation24PASS, runtime3PASS/1FAIL,
+header1PASS. census-replay-r3/RESULT.json independently passes the remaining
+preservation unit and actual CLI census (287.492s). Thus preservation25PASS and
+behavioral4PASS/1 independently reproduced historical FAIL. The failed result
+and process exit1 remain visible. Final source/tool/pin/producer guards equal;
+all final children reaped. CHECKPOINT-RESULT.json aggregates explicit limits.
+Both final runners use caches outside frozen sources; earlier recipe failures
+remain preserved. No broad Numbers/RNG/CSV cycle was justified by this borrowed
+planning/shared-equivalent-inventory change; focused constructor/enum/header
+preservation covers its affected native contracts.
+
+The actual CLI constructor census is 31 declared +12 implicit defaults =43,
+with10 this-delegation edges. The census uses one real pinned-JDK owned TYPE
+analysis, raw census receipt, shared binder preparation, exact complete input
+seal and the prepared resolver lane. It does not mint constructor execution
+permission: two explicit superclass edges remain unresolved, and14 declared
+constructors have implicit-super edges (in addition to the12 default frames).
+The source pin, all116 rows, tools and actual CLI/regular pair are bookended.
+
+Independent original ConstructorReceiverPhasesProbe passes five cases:
+normal1234567, early return123457, superclass throw123, initializer throw12345,
+null Builder body12345. It verifies receiver escape/defaults, phase-specific null
+state, retained final/Converter aliases, and original Throwable/cause identity.
+Original receipt: original/RESULT.json; javac -J-Xss8m, java -Xss8m. Standalone
+Rust libtests use RUST_MIN_STACK=8388608. Internal owned analyzer retains the
+producer's default JVM stack; it is not claimed to use8MB.
+
+Known failure and recipe recovery
+The existing InstanceThrowProbe has seven checked outer-static-read compilation
+errors. Authenticated A920 produces byte-identical raw module, packaged module
+and generated lib.rs, also byte-identical on the final A922 producer:
+.tmp/a922-instance-throw-a920-baseline/{RESULT.json,
+COMPARISON.json,DIAGNOSIS.txt}. This is a pre-existing failure, not a passing gate.
+Do not repair unrelated native field lookup solely to make this checkpoint green.
+
+Earlier runners omitted CARGO_TARGET_DIR, so focused verification wrote cache
+outputs inside frozen source trees and the total-census guard correctly failed.
+R2/R3-CACHE-RECOVERY.json records terminal controllers, every extra cache output
+and quarantine outside the inputs. Original input bytes/modes and exact3837
+censuses were restored; incomplete ledgers are not claimed as full passes.
+Final recovery persists each outcome before postguards and isolates all caches.
+The first build also failed ENOSPC; unchanged sources rebuilt in /tmp. Superseded
+A913 optimized cache was retired with NORMAL-TARGET-RETIRED-R2.json under A913;
+its source/receipts/hashes remain, executable replay is withdrawn. Both current
+A920 producer pairs remain preserved. A922 targets and byte-identical frozen CLI/regular copies reside in /tmp;
+FROZEN-PAIR.json authenticates both roles and tested paths. Frozen copies:
+ /tmp/new-java2rust-a922-local-build/frozen-r3/new-java2rust
+ /tmp/new-java2rust-a922-local-build/frozen-r3/libnew_java2rust.rlib
+CLI SHA256 7c11e6a05da66438f90d14664cbdac6babee4c736423f2db6e9156299ceb7574
+regular SHA256 35e3c6d7ef3f52fa7d06963af6be9e49b7c95e9ad6132e355a9c23436a0694af
+Preserve frozen copies, original target-r3 dependencies and source-r3 until
+explicitly retired; authenticate actual paths before and after emission.
+
+Next boundary
+.tmp/a923-option-constructor-scaffold-plan/PLAN.txt gives the actual straight-line
+Option tier: JVM-owned receiver/fields, real this/super spine, Rust phases and
+immediate declaring-constructor final stores. Option(Builder) needs two final
+writes interleaved with three mutable phases; no general continuation framework
+is needed for that body. Keep all four Option constructors and actual clone/list/
+Converter callback semantics. A native peer cache or delayed final-store replay
+would duplicate or reorder observable state. Checked execution receipts, JVM
+reference representation, instance field consumers and existing-receiver
+emission remain to implement. This foundation does not remove the historical
+A920 full-CLI reflection/URL compile failures or prove whole-CLI Rust parity.

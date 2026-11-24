@@ -378,29 +378,152 @@ pub enum ConstructorFieldValuePlan<'a> {
     },
 }
 
+/// A declaration-time initialization site, retaining its lexical owner and
+/// field metadata (including `final`). This inventory does not allocate a
+/// receiver, select a constructor, or grant permission to execute its body.
+#[derive(Debug, Clone, Copy)]
+pub enum InstanceInitializationSite<'a> {
+    Field {
+        owner: &'a TypeDecl,
+        field: &'a FieldDecl,
+        value: &'a Expr,
+    },
+    Block {
+        owner: &'a TypeDecl,
+        initializer: &'a crate::java_ir::InstanceInitializerDecl,
+    },
+}
+
+/// Field and block initializers share one textual sequence. Defaults belong
+/// to receiver preparation, not this sequence; static sites belong to clinit.
+pub fn instance_initialization_sites(
+    owner: &TypeDecl,
+) -> impl Iterator<Item = InstanceInitializationSite<'_>> {
+    owner.members.iter().filter_map(move |member| match member {
+        Member::InstanceInitializer(initializer) => {
+            Some(InstanceInitializationSite::Block { owner, initializer })
+        }
+        Member::Field(field) if !is_static_field(field) => {
+            field.initializer.as_ref().map(|value| {
+                InstanceInitializationSite::Field { owner, field, value }
+            })
+        }
+        _ => None,
+    })
+}
+
+/// Structural delegation only. In particular, an unresolved call is retained
+/// as unresolved; this view never substitutes an arity-compatible overload.
+#[derive(Debug, Clone, Copy)]
+pub enum ConstructorChainEntry<'a> {
+    ImplicitSuper,
+    Explicit {
+        kind: ConstructorInvocationKind,
+        args: &'a [Expr],
+        resolved: Option<&'a ResolvedConstructor>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConstructorPhasesError {
+    NotClass,
+    ForeignDeclaration,
+    MissingBody,
+    MisplacedInvocation,
+    DeclaredConstructorsPresent,
+}
+
+/// One constructor frame on an already existing receiver. Delegation must
+/// complete normally before initializers and body run. A `this` frame leaves
+/// initialization to its target; it still retains its own trailing body.
+///
+/// This is a borrowed syntax view, NOT a backend/execution receipt. It supplies
+/// no allocation, overload/access/loader authority, implicit-super resolution,
+/// final-field publication proof, or enclosing-instance ABI. Consumers still
+/// need those contracts before using it to emit executable constructor code.
+#[derive(Debug)]
+pub struct ConstructorPhases<'a> {
+    pub owner: &'a TypeDecl,
+    /// None denotes the language's implicit default constructor. No synthetic
+    /// source body or allocation/access permission is manufactured for it.
+    pub declaration: Option<&'a crate::java_ir::ConstructorDecl>,
+    pub chain: ConstructorChainEntry<'a>,
+    pub initializers: Vec<InstanceInitializationSite<'a>>,
+    pub body: &'a [Stmt],
+}
+
+pub fn constructor_phases<'a>(
+    owner: &'a TypeDecl,
+    declaration: &'a crate::java_ir::ConstructorDecl,
+) -> Result<ConstructorPhases<'a>, ConstructorPhasesError> {
+    if owner.kind != crate::java_ir::TypeKind::Class {
+        return Err(ConstructorPhasesError::NotClass);
+    }
+    if !owner.members.iter().any(|member| {
+        matches!(member, Member::Constructor(candidate) if std::ptr::eq(candidate, declaration))
+    }) {
+        return Err(ConstructorPhasesError::ForeignDeclaration);
+    }
+    let block = declaration.body.as_ref().ok_or(ConstructorPhasesError::MissingBody)?;
+    let (chain, body) = match block.statements.split_first() {
+        Some((Stmt::ConstructorInvocation { kind, args, resolved }, trailing)) => (
+            ConstructorChainEntry::Explicit { kind: *kind, args, resolved: resolved.as_ref() },
+            trailing,
+        ),
+        _ => (ConstructorChainEntry::ImplicitSuper, block.statements.as_slice()),
+    };
+    let mut misplaced = false;
+    crate::semantic_analysis::walk_stmts(body, &mut |stmt| {
+        misplaced |= matches!(stmt, Stmt::ConstructorInvocation { .. });
+    });
+    if misplaced {
+        return Err(ConstructorPhasesError::MisplacedInvocation);
+    }
+    let delegates_to_this = matches!(chain, ConstructorChainEntry::Explicit {
+        kind: ConstructorInvocationKind::This, ..
+    });
+    let initializers = if delegates_to_this { Vec::new() } else {
+        instance_initialization_sites(owner).collect()
+    };
+    Ok(ConstructorPhases { owner, declaration: Some(declaration), chain, initializers, body })
+}
+
+/// The implicit default constructor has a super edge and the same declaration
+/// initializer phase, but no declared body. Its access, hidden parameters and
+/// exact superclass invocation still require an independent execution plan.
+pub fn implicit_constructor_phases(
+    owner: &TypeDecl,
+) -> Result<ConstructorPhases<'_>, ConstructorPhasesError> {
+    if owner.kind != crate::java_ir::TypeKind::Class {
+        return Err(ConstructorPhasesError::NotClass);
+    }
+    if owner.members.iter().any(|member| matches!(member, Member::Constructor(_))) {
+        return Err(ConstructorPhasesError::DeclaredConstructorsPresent);
+    }
+    Ok(ConstructorPhases {
+        owner, declaration: None, chain: ConstructorChainEntry::ImplicitSuper,
+        initializers: instance_initialization_sites(owner).collect(), body: &[],
+    })
+}
+
+#[cfg(test)]
+#[path = "constructor_phase_tests.rs"]
+mod phase_tests;
+
 /// Field initializers are an execution phase, not allocation-time defaults.
 /// Keep them in declaration order and retain the lexical owner so inherited
 /// field hiding and private calls use the same routing as constructor bodies.
 pub(crate) fn instance_field_initializer_statements(
     ty: &TypeDecl,
 ) -> Vec<DelegatedConstructorTrailingStmt<'_>> {
-    ty.members
-        .iter()
-        .filter_map(|member| {
-            if let Member::InstanceInitializer(initializer) = member {
-                return Some(DelegatedConstructorTrailingStmt::InstanceInitializer { owner: ty, initializer });
+    instance_initialization_sites(ty)
+        .map(|site| match site {
+            InstanceInitializationSite::Block { owner, initializer } => {
+                DelegatedConstructorTrailingStmt::InstanceInitializer { owner, initializer }
             }
-            let Member::Field(field) = member else {
-                return None;
-            };
-            if is_static_field(field) {
-                return None;
+            InstanceInitializationSite::Field { owner, field, value } => {
+                instance_field_initializer_statement(owner, &field.name, value)
             }
-            Some(instance_field_initializer_statement(
-                ty,
-                &field.name,
-                field.initializer.as_ref()?,
-            ))
         })
         .collect()
 }
