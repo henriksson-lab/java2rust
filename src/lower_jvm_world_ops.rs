@@ -400,6 +400,7 @@ fn method_call(
     refinements: &ExprRefinements,
     is_new: bool,
 ) -> Result<(RustExpr, RustSlotShape), Frontier> {
+    selected.member().validate_interface_receipt()?;
     let (receiver_expr, args) = match expression {
         Expr::Call { receiver, args, .. } => (receiver.as_deref(), args.as_slice()),
         Expr::New { args, .. } => (None, args.as_slice()),
@@ -542,6 +543,10 @@ fn method_call(
         let member = indexed(plan, "methods", index);
         let (method, arguments) = match selected.member().mode() {
             InvocationMode::Static => ("invoke_static", vec![arguments]),
+            InvocationMode::Interface => {
+                let receiver = reference(receiver_arg.unwrap_or_else(|| receiver(plan)));
+                ("invoke_interface",vec![receiver,arguments])
+            }
             InvocationMode::Virtual | InvocationMode::Special => {
                 let receiver = reference(receiver_arg.unwrap_or_else(|| receiver(plan)));
                 (

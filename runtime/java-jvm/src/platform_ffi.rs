@@ -4,6 +4,10 @@ pub struct Member {
     _private: [u8; 0],
 }
 #[repr(C)]
+pub struct InterfaceCallsite {
+    _private: [u8; 0],
+}
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub union Payload {
     pub i: i32,
@@ -53,6 +57,23 @@ unsafe extern "C" {
         vm: *mut Vm,
         member: *const Member,
         mode: i32,
+        receiver: Raw,
+        args: *const Value,
+        count: i32,
+        out: *mut Value,
+        error: *mut Raw,
+    ) -> i32;
+    pub fn j2rjvm_interface_prepare(
+        vm: *mut Vm,
+        member: *const Member,
+        out: *mut *mut InterfaceCallsite,
+        error: *mut Raw,
+    ) -> i32;
+    pub fn j2rjvm_interface_drop(vm: *mut Vm, callsite: *mut InterfaceCallsite) -> i32;
+    pub fn j2rjvm_interface_call(
+        vm: *mut Vm,
+        member: *const Member,
+        callsite: *const InterfaceCallsite,
         receiver: Raw,
         args: *const Value,
         count: i32,

@@ -7,9 +7,18 @@ public class CallbackBodyProbe extends CallbackFieldDerived {
     private final Object kept;
     private int value = 7;
     private char[] units = {'a', 'b'};
+    private final java.util.List<String> items = new java.util.ArrayList<>();
 
     public CallbackBodyProbe(int value) { this.kept = this; value++; this.value = value; }
     public int get() { return value; }
+    public java.util.List<String> getItems() { return items; }
+    public int countItems() { return items.size(); }
+    public boolean putItem(String value) { return items.add(value); }
+    public boolean emptyItems() { return items.isEmpty(); }
+    public boolean hasItem(Object value) { return items.contains(value); }
+    public void clearItems() { items.clear(); }
+    private static String textArgument(String value) { rhsCalls = rhsCalls + 1; return value; }
+    public static boolean putOn(java.util.List<String> target, String value) { return target.add(textArgument(value)); }
     public void set(int value) { this.value = value; }
     public char first() { return units[0]; }
     public void write(char unit) { units[0] = unit; }

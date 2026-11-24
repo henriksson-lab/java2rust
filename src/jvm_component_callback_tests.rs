@@ -203,6 +203,34 @@ pub fn run(){
   println!("conditional-units={}",conditional_units.join(":"));
   let null_type=method(&vm,class,"nullType","()Ljava/lang/Class;")?;
   println!("conditional-null-argument={}",null_type.invoke_static(&[])?.into_reference()?.is_none());
+  let get_items=method(&vm,class,"getItems","()Ljava/util/List;")?;
+  let item_count=method(&vm,class,"countItems","()I")?;
+  let put_item=method(&vm,class,"putItem","(Ljava/lang/String;)Z")?;
+  let empty_items=method(&vm,class,"emptyItems","()Z")?;
+  let has_item=method(&vm,class,"hasItem","(Ljava/lang/Object;)Z")?;
+  let clear_items=method(&vm,class,"clearItems","()V")?;
+  let items=object(get_items.invoke_virtual(Some(&probe),&[])?)?;
+  let array_list=vm.load_class(&u("java.util.ArrayList"),false)?;
+  let get_item=method(&vm,&array_list,"get","(I)Ljava/lang/Object;")?;
+  let empty_before=empty_items.invoke_virtual(Some(&probe),&[])?.into_boolean()?;
+  let first_added=put_item.invoke_virtual(Some(&probe),&[A::Reference(Some(&text))])?.into_boolean()?;
+  let first_count=item_count.invoke_virtual(Some(&probe),&[])?.into_int()?;
+  let contains_label=has_item.invoke_virtual(Some(&probe),&[A::Reference(Some(&text))])?.into_boolean()?;
+  let missing_null=has_item.invoke_virtual(Some(&probe),&[A::Reference(None)])?.into_boolean()?;
+  let null_added=put_item.invoke_virtual(Some(&probe),&[A::Reference(None)])?.into_boolean()?;
+  let null_count=item_count.invoke_virtual(Some(&probe),&[])?.into_int()?;
+  let contains_null=has_item.invoke_virtual(Some(&probe),&[A::Reference(None)])?.into_boolean()?;
+  let first_identity=vm.same(get_item.invoke_virtual(Some(&items),&[A::Int(0)])?.into_reference()?.as_ref(),Some(&text))?;
+  let list_identity=vm.same(get_items.invoke_virtual(Some(&probe),&[])?.into_reference()?.as_ref(),Some(&items))?;
+  clear_items.invoke_virtual(Some(&probe),&[])?;
+  println!("interface-list={}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",empty_before,first_added,first_count,contains_label,missing_null,null_added,null_count,contains_null,first_identity,list_identity,item_count.invoke_virtual(Some(&probe),&[])?.into_int()?,empty_items.invoke_virtual(Some(&probe),&[])?.into_boolean()?);
+  rhs_calls.set_static(A::Int(0))?;
+  let put_on=method(&vm,class,"putOn","(Ljava/util/List;Ljava/lang/String;)Z")?;
+  let interface_null=npe(&vm,put_on.invoke_static(&[A::Reference(None),A::Reference(Some(&text))]))?;
+  let calls_after_null=rhs_calls.get_static()?.into_int()?;
+  let next_added=put_on.invoke_static(&[A::Reference(Some(&items)),A::Reference(Some(&text))])?.into_boolean()?;
+  println!("interface-order={}:{}:{}:{}:{}:{}",interface_null,calls_after_null,next_added,rhs_calls.get_static()?.into_int()?,item_count.invoke_virtual(Some(&probe),&[])?.into_int()?,vm.same(get_item.invoke_virtual(Some(&items),&[A::Int(0)])?.into_reference()?.as_ref(),Some(&text))?);
+
 
 
   Ok(())
@@ -292,11 +320,11 @@ fn selected_callback_component_runs_original_algorithms_on_actual_jvm_storage() 
     );
     assert_eq!(
         String::from_utf8_lossy(&baseline.stdout),
-        "created=12:97:207\nalias=true:55296:55406\nmutated=-3:64:159\nshift=-3:2147483646:1:-3:2147483646:1:-3:1:1\nlazy=true:false:true:true:true:true:true:false:2\ncomposed=true:true:false:false:false:x:y:42\nparse=java.lang.NumberFormatException:For input string: \"bad\"\nlabel=callback:true:true\nerror=java.lang.IllegalArgumentException:invalid\nfresh=6:97:true\nfields=10:30:20:true\nhidden=42:43:42:43\nreferences=true:true:true:true\nconstants-null=41:0041d8000042:71:2:0\nconstants-live=29:true:41:5:8\nstatic-init=5:56:5:56\nstatic-child=567\nstores=37:74:1:2:true:3:true:3\ncollision=C\nconditional-identity=true:true:true:true:true:true\nconditional-lazy=true:true:true\nconditional-class=true:true:true\nconditional-units=55296:1:65535:1:55296:1:65535:1:55296:65535:65535:55296:55296:-1:65535:-1\nconditional-null-argument=true\n"
+        "created=12:97:207\nalias=true:55296:55406\nmutated=-3:64:159\nshift=-3:2147483646:1:-3:2147483646:1:-3:1:1\nlazy=true:false:true:true:true:true:true:false:2\ncomposed=true:true:false:false:false:x:y:42\nparse=java.lang.NumberFormatException:For input string: \"bad\"\nlabel=callback:true:true\nerror=java.lang.IllegalArgumentException:invalid\nfresh=6:97:true\nfields=10:30:20:true\nhidden=42:43:42:43\nreferences=true:true:true:true\nconstants-null=41:0041d8000042:71:2:0\nconstants-live=29:true:41:5:8\nstatic-init=5:56:5:56\nstatic-child=567\nstores=37:74:1:2:true:3:true:3\ncollision=C\nconditional-identity=true:true:true:true:true:true\nconditional-lazy=true:true:true\nconditional-class=true:true:true\nconditional-units=55296:1:65535:1:55296:1:65535:1:55296:65535:65535:55296:55296:-1:65535:-1\nconditional-null-argument=true\ninterface-list=true:true:1:true:false:true:2:true:true:true:0:true\ninterface-order=true:1:true:2:1:true\n"
     );
     assert_eq!(
         String::from_utf8_lossy(&baseline.stdout).lines().count(),
-        24
+        26
     );
     let original = Arc::new(
         VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {

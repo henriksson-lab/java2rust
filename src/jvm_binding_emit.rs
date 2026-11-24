@@ -50,13 +50,13 @@ pub(crate) fn emit(
         let class = metadata.class_index(method.owner())?;
         let name = method.name().encode_utf16().collect::<Vec<_>>();
         let descriptor = method.descriptor().encode_utf16().collect::<Vec<_>>();
-        if method.mode() == InvocationMode::Interface {
-            return Err(Frontier::new(
-                "jvm_interface_callsite",
-                "interface invocation requires a noninitializing JVM callsite",
-            ));
-        }
-        out.push_str(&format!(" let method = vm.declared_method(&classes[{class}], &{name:?}, &{descriptor:?})?;\n if method.is_static() != {} {{ return Err(java2rust_jvm::Error::Host(java2rust_jvm::HostError {{ operation: \"selected method flags\", code: -110 }})); }}\n methods.push(method);\n", method.mode() == InvocationMode::Static));
+        method.validate_interface_receipt()?;
+        let prepare = if method.mode() == InvocationMode::Interface {
+            " let method = method.prepare_public_interface()?;\n"
+        } else {
+            ""
+        };
+        out.push_str(&format!(" let method = vm.declared_method(&classes[{class}], &{name:?}, &{descriptor:?})?;\n if method.is_static() != {} {{ return Err(java2rust_jvm::Error::Host(java2rust_jvm::HostError {{ operation: \"selected method flags\", code: -110 }})); }}\n{prepare} methods.push(method);\n", method.mode() == InvocationMode::Static));
     }
     out.push_str(" let mut constructors = Vec::new();\n");
     for constructor in metadata.constructors() {

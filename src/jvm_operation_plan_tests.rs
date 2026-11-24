@@ -225,7 +225,10 @@ fn provenance_fixture() -> ProvenanceFixture {
     let census = MetadataCensus {
         classes: vec![SourceClass {
             original_owner: owner.clone(),
-            original_owner_with_value_origins: crate::parser::parse_java_source_for_jvm(source).program.types[0].clone(),
+            original_owner_with_value_origins: crate::parser::parse_java_source_for_jvm(source)
+                .program
+                .types[0]
+                .clone(),
             key: ClassKey {
                 descriptor: "Lproof/Body;".into(),
                 module: String::new(),
@@ -307,12 +310,26 @@ fn prebuild_literal_mutation_cannot_borrow_raw_or_prepared_body() {
     // as the selected callback entry; replay then validates its captured policy.
     let request = crate::jvm_component::Request {
         source_files: vec![fixture.unit.clone()],
-        jdk_home: std::env::var_os("JAVA_HOME").map(PathBuf::from).unwrap_or_else(|| "/usr/lib/jvm/java-19-openjdk-amd64".into()),
+        jdk_home: std::env::var_os("JAVA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "/usr/lib/jvm/java-19-openjdk-amd64".into()),
         workspace: fixture.unit.parent().unwrap().join("canonical-preparation"),
-        canonical_owner: "proof.Body".into(), methods: vec![],
+        canonical_owner: "proof.Body".into(),
+        methods: vec![],
     };
-    let (built, _) = crate::jvm_component::prepare_context(&request, &std::sync::Arc::new(fixture.environment.clone()), &[fixture.census.original_units[0].source().to_owned()], crate::execution_world::ExecutionWorld::Jvm).unwrap();
-    let prepared = built.context.callable_context.prepared_original_types().unwrap().clone();
+    let (built, _) = crate::jvm_component::prepare_context(
+        &request,
+        &std::sync::Arc::new(fixture.environment.clone()),
+        &[fixture.census.original_units[0].source().to_owned()],
+        crate::execution_world::ExecutionWorld::Jvm,
+    )
+    .unwrap();
+    let prepared = built
+        .context
+        .callable_context
+        .prepared_original_types()
+        .unwrap()
+        .clone();
     let facts = built.context.external_facts.clone();
     let current = replay_resolved_body(&prepared, &facts).unwrap();
     let proof = CurrentBodyProvenance::for_prepared_program(
@@ -642,4 +659,135 @@ fn literal_string_add_does_not_intern_runtime_or_dead_branch_expressions() {
         };
         assert!(closed_literal_string_add(value).is_none(), "{expression}");
     }
+}
+
+#[test]
+fn public_interface_receipt_cannot_be_reused_for_another_target_or_dispatch_mode() {
+    let owner = ClassKey::platform("java.util.List", "java.base");
+    let receipt = PublicInterfaceReceipt {
+        owner: owner.clone(),
+        name: "size".into(),
+        descriptor: "()I".into(),
+    };
+    let key = MemberKey {
+        owner,
+        name: "size".into(),
+        descriptor: "()I".into(),
+        mode: InvocationMode::Interface,
+        source_declaration: None,
+        public_interface: Some(receipt),
+    };
+    assert!(key.validate_interface_receipt().is_ok());
+    let mut changed = key.clone();
+    changed.public_interface = None;
+    assert!(changed.validate_interface_receipt().is_err());
+    let mut changed = key.clone();
+    changed.owner.module = "foreign.module".into();
+    assert!(changed.validate_interface_receipt().is_err());
+    let mut changed = key.clone();
+    changed.owner = ClassKey::platform("java.util.Collection", "java.base");
+    assert!(changed.validate_interface_receipt().is_err());
+    let mut changed = key.clone();
+    changed.name = "clear".into();
+    assert!(changed.validate_interface_receipt().is_err());
+    let mut changed = key.clone();
+    changed.descriptor = "()Z".into();
+    assert!(changed.validate_interface_receipt().is_err());
+    let mut changed = key.clone();
+    changed.mode = InvocationMode::Virtual;
+    assert!(changed.validate_interface_receipt().is_err());
+}
+
+#[test]
+fn owned_public_interface_calls_plan_and_lower_without_admitting_generic_result_casts_or_source_interfaces()
+ {
+    use crate::jvm_component::{JvmAuditRequest, audit};
+    use crate::source_input::{LoadedSourcePlan, SourceEncoding};
+    use std::{path::PathBuf, sync::Arc};
+    let work = std::env::temp_dir().join(format!(
+        "jvm-public-interface-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&work).unwrap();
+    let source = work.join("InterfaceProbe.java");
+    std::fs::write(
+        &source,
+        r#"import java.util.List;
+public class InterfaceProbe {
+ public int size(List<String> values){return values.size();}
+ public boolean add(List<String> values,String value){return values.add(value);}
+ public void clear(List<String> values){values.clear();}
+ public String get(List<String> values){return values.get(0);}
+ public interface SourceFace{int read();}
+ private interface HiddenFace{int read();}
+ public int source(SourceFace value){return value.read();}
+ public int hidden(HiddenFace value){return value.read();}
+ public Object nested(java.util.Map.Entry<Object,Object> entry){return entry.getKey();}
+}"#,
+    )
+    .unwrap();
+    let paths = vec![source.canonicalize().unwrap()];
+    let report = audit(&JvmAuditRequest {
+        source_inputs: Arc::new(
+            LoadedSourcePlan::load_uniform(&paths, SourceEncoding::Utf8).unwrap(),
+        ),
+        source_files: paths,
+        jdk_home: std::env::var_os("JAVA2RUST_JVM_JDK")
+            .or_else(|| std::env::var_os("JAVA_HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64")),
+        workspace: work.join("audit"),
+    });
+    std::fs::write(
+        work.join("report.json"),
+        serde_json::to_vec_pretty(&report).unwrap(),
+    )
+    .unwrap();
+    assert!(report.global_diagnostics.is_empty(), "{report:#?}");
+    assert!(report.final_inputs_unchanged);
+    let row = |name: &str| {
+        let needle = format!("raw_name: {name:?}");
+        let found = report
+            .rows
+            .iter()
+            .filter(|row| {
+                row.original_declaration_identity
+                    .as_ref()
+                    .is_some_and(|id| id.contains("method_declaration") && id.contains(&needle))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(found.len(), 1, "{name}: {report:#?}");
+        found[0]
+    };
+    for name in ["size", "add", "clear"] {
+        assert!(
+            row(name).stages.values().all(|stage| stage.status == "ok"),
+            "{name}: {:#?}; {}",
+            row(name),
+            work.display()
+        );
+    }
+    for (name, code) in [
+        ("get", "jvm_invocation_result_cast"),
+        ("source", "jvm_public_interface"),
+        ("hidden", "jvm_public_interface"),
+        ("nested", "jvm_public_interface"),
+    ] {
+        let planning = &row(name).stages["planning"];
+        assert_eq!(planning.status, "frontier", "{name}: {report:#?}");
+        assert!(
+            planning
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == code),
+            "{name}: {report:#?}"
+        );
+    }
+    assert!(!report.whole_cli_accepted);
+    assert_eq!(report.rust_compilation, "not_attempted");
+    std::fs::remove_dir_all(work).unwrap();
 }

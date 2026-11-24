@@ -107,6 +107,14 @@ enum { J2RJVM_VALUE_VOID=0, J2RJVM_VIRTUAL=0, J2RJVM_NONVIRTUAL=1, J2RJVM_STATIC
 int32_t j2rjvm_member_lookup(j2rjvm_vm *,void *,void *,void *,int32_t,j2rjvm_member **,j2rjvm_member_shape *,void **);
 int32_t j2rjvm_member_drop(j2rjvm_vm *,j2rjvm_member *);
 int32_t j2rjvm_member_call(j2rjvm_vm *,const j2rjvm_member *,int32_t,void *,const j2rjvm_value *,int32_t,j2rjvm_value *,void **);
+/* Public interface transport only, not a compiler caller/access certificate.
+ * Preparation uses the exact retained reflection object and publicLookup;
+ * neither preparation nor invocation acquires an interface JNI method ID.
+ * The member must remain alive until the callsite is dropped. */
+typedef struct j2rjvm_interface_callsite j2rjvm_interface_callsite;
+int32_t j2rjvm_interface_prepare(j2rjvm_vm *,const j2rjvm_member *,j2rjvm_interface_callsite **,void **);
+int32_t j2rjvm_interface_drop(j2rjvm_vm *,j2rjvm_interface_callsite *);
+int32_t j2rjvm_interface_call(j2rjvm_vm *,const j2rjvm_member *,const j2rjvm_interface_callsite *,void *,const j2rjvm_value *,int32_t,j2rjvm_value *,void **);
 int32_t j2rjvm_member_new(j2rjvm_vm *,const j2rjvm_member *,const j2rjvm_value *,int32_t,void **,void **);
 int32_t j2rjvm_birth_begin(j2rjvm_vm *,const j2rjvm_member *,void **,void **);
 int32_t j2rjvm_birth_finish(j2rjvm_vm *,const j2rjvm_member *,void *,const j2rjvm_value *,int32_t,void **);

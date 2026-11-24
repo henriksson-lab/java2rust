@@ -85,6 +85,25 @@ public class CallbackBodyOracle {
         System.out.println("conditional-class=" + (CallbackBodyProbe.defaultType(null)==String.class) + ":" + (CallbackBodyProbe.defaultType(Integer.class)==Integer.class) + ":" + (CallbackBodyProbe.defaultType(null)==CallbackBodyProbe.defaultType(null)));
         System.out.println("conditional-units=" + (int)probe.unitChoice(true,'\ud800') + ":" + (int)probe.unitChoice(false,'\ud800') + ":" + (int)probe.unitChoice(true,'\uffff') + ":" + (int)probe.unitChoice(false,'\uffff') + ":" + (int)probe.unitArgument(true,'\ud800') + ":" + (int)probe.unitArgument(false,'\ud800') + ":" + (int)probe.unitArgument(true,'\uffff') + ":" + (int)probe.unitArgument(false,'\uffff') + ":" + (int)probe.unitPair(true,'\ud800','\uffff') + ":" + (int)probe.unitPair(false,'\ud800','\uffff') + ":" + (int)probe.unitPair(true,'\uffff','\ud800') + ":" + (int)probe.unitPair(false,'\uffff','\ud800') + ":" + probe.unitWiden(true,'\ud800') + ":" + probe.unitWiden(false,'\ud800') + ":" + probe.unitWiden(true,'\uffff') + ":" + probe.unitWiden(false,'\uffff'));
         System.out.println("conditional-null-argument=" + (CallbackBodyProbe.nullType()==null));
+        java.util.List<String> items = probe.getItems();
+        boolean emptyBefore = probe.emptyItems();
+        boolean firstAdded = probe.putItem(label);
+        int firstCount = probe.countItems();
+        boolean containsLabel = probe.hasItem(label);
+        boolean missingNull = probe.hasItem(null);
+        boolean nullAdded = probe.putItem(null);
+        int nullCount = probe.countItems();
+        boolean containsNull = probe.hasItem(null);
+        boolean firstIdentity = items.get(0) == label;
+        boolean listIdentity = probe.getItems() == items;
+        probe.clearItems();
+        System.out.println("interface-list=" + emptyBefore + ":" + firstAdded + ":" + firstCount + ":" + containsLabel + ":" + missingNull + ":" + nullAdded + ":" + nullCount + ":" + containsNull + ":" + firstIdentity + ":" + listIdentity + ":" + probe.countItems() + ":" + probe.emptyItems());
+        CallbackBodyProbe.rhsCalls = 0;
+        boolean interfaceNull = false;
+        try { CallbackBodyProbe.putOn(null,label); } catch (NullPointerException expected) { interfaceNull = true; }
+        int callsAfterNull = CallbackBodyProbe.rhsCalls;
+        boolean nextAdded = CallbackBodyProbe.putOn(items,label);
+        System.out.println("interface-order=" + interfaceNull + ":" + callsAfterNull + ":" + nextAdded + ":" + CallbackBodyProbe.rhsCalls + ":" + probe.countItems() + ":" + (items.get(0) == label));
 
 
     }

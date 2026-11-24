@@ -170,6 +170,24 @@ impl Drop for Member<'_> {
 #[derive(Clone)]
 pub struct Method<'vm> {
     member: Arc<Member<'vm>>,
+    interface: Option<Arc<InterfaceCallsite<'vm>>>,
+}
+struct InterfaceCallsite<'vm> {
+    member: Arc<Member<'vm>>,
+    raw: NonNull<ffi::InterfaceCallsite>,
+}
+// SAFETY: immutable global-reference metadata, with per-thread JNI acquisition
+// for invocation and drop. The retained member keeps its borrowed C pointer live.
+unsafe impl Send for InterfaceCallsite<'_> {}
+unsafe impl Sync for InterfaceCallsite<'_> {}
+impl Drop for InterfaceCallsite<'_> {
+    fn drop(&mut self) {
+        if let Some(vm) = self.member.vm.raw {
+            unsafe {
+                ffi::j2rjvm_interface_drop(vm.as_ptr(), self.raw.as_ptr());
+            }
+        }
+    }
 }
 #[derive(Clone)]
 pub struct Constructor<'vm> {
@@ -245,6 +263,7 @@ impl Jvm {
     ) -> Result<'vm, Method<'vm>> {
         Ok(Method {
             member: self.declared_member(owner, name, descriptor, false)?,
+            interface: None,
         })
     }
     pub fn declared_constructor<'vm>(
@@ -321,6 +340,79 @@ impl Jvm {
     }
 }
 impl<'vm> Method<'vm> {
+    /// Prepare the exact public nonstatic interface Method using publicLookup.
+    /// This is JVM transport, not Java source caller or execution authority.
+    /// Public lookup additionally enforces actual module accessibility.
+    /// The original metadata handle is unchanged, and legacy virtual/nonvirtual
+    /// calls continue to refuse interfaces, including on this returned handle.
+    pub fn prepare_public_interface(&self) -> Result<'vm, Method<'vm>> {
+        if self.interface.is_some() {
+            return Ok(self.clone());
+        }
+        let vm = self.member.vm;
+        let mut callsite = ptr::null_mut();
+        let result = vm.action(
+            "prepare public interface callsite",
+            |raw_vm, error| unsafe {
+                ffi::j2rjvm_interface_prepare(
+                    raw_vm,
+                    self.member.raw.as_ptr(),
+                    &mut callsite,
+                    error,
+                )
+            },
+        );
+        if let Err(error) = result {
+            if !callsite.is_null() {
+                if let Some(raw_vm) = vm.raw {
+                    unsafe {
+                        ffi::j2rjvm_interface_drop(raw_vm.as_ptr(), callsite);
+                    }
+                }
+            }
+            return Err(error);
+        }
+        let raw = NonNull::new(callsite).ok_or(Error::Host(HostError {
+            operation: "missing public interface callsite",
+            code: -3,
+        }))?;
+        Ok(Method {
+            member: self.member.clone(),
+            interface: Some(Arc::new(InterfaceCallsite {
+                member: self.member.clone(),
+                raw,
+            })),
+        })
+    }
+    /// Invoke an explicitly prepared fixed-arity interface callsite. Arguments
+    /// must already have been evaluated and converted in Java operand order.
+    pub fn invoke_interface(
+        &self,
+        receiver: Option<&JavaRef<'_>>,
+        args: &[JavaArgument<'_>],
+    ) -> Result<'vm, JavaValue<'vm>> {
+        let callsite = self.interface.as_ref().ok_or(Error::Host(HostError {
+            operation: "unprepared public interface callsite",
+            code: -108,
+        }))?;
+        let values = arguments(args).map_err(Error::Host)?;
+        let vm = self.member.vm;
+        let mut value = ffi::Value::default();
+        let mut error = ptr::null_mut();
+        let status = unsafe {
+            ffi::j2rjvm_interface_call(
+                vm.handle()?,
+                self.member.raw.as_ptr(),
+                callsite.raw.as_ptr(),
+                raw(receiver),
+                values.as_ptr(),
+                values.len() as i32,
+                &mut value,
+                &mut error,
+            )
+        };
+        completion(vm, "checked public interface call", status, value, error)
+    }
     pub fn return_kind(&self) -> ValueKind {
         kind(self.member.shape.result_kind)
     }
@@ -364,7 +456,7 @@ impl<'vm> Method<'vm> {
     }
     /// JNI owner-ID acquisition can initialize its class. Compiler call receipts
     /// must establish appropriate owner readiness. Interface instance calls are
-    /// deliberately refused: use a future exact JVM invokeinterface transport.
+    /// deliberately refused: explicitly prepare and invoke a public interface callsite.
     pub fn invoke_virtual(
         &self,
         receiver: Option<&JavaRef<'_>>,

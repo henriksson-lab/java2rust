@@ -134,6 +134,32 @@ impl FieldKey {
         )
     }
 }
+/// Positive original public-interface eligibility, distinct from the physical
+/// Interface dispatch enum. Only a successful owned selected edge can mint it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PublicInterfaceReceipt {
+    owner: ClassKey,
+    name: String,
+    descriptor: String,
+}
+impl PublicInterfaceReceipt {
+    fn selected(selected: VerifiedExecutableSelection<'_>) -> Result<Option<Self>, Frontier> {
+        if selected.invocation_mode()!=InvocationMode::Interface {return Ok(None);}
+        if selected.target_origin()!="CLASS" || selected.target_source_owner().is_some()
+            || selected.target_module()!="java.base" || selected.target_nesting()!="TOP_LEVEL"
+            || !selected.owner_modifiers().iter().any(|m|m=="PUBLIC")
+            || !selected.modifiers().iter().any(|m|m=="PUBLIC")
+            || selected.modifiers().iter().any(|m|m=="STATIC"||m=="PRIVATE")
+        {
+            return Err(Frontier::new("jvm_public_interface", "interface call requires an originally selected public top-level java.base owner and public instance member"));
+        }
+        Ok(Some(Self {owner:ClassKey::platform(selected.target_binary_owner(),selected.target_module()),name:selected.name().into(),descriptor:selected.declared_erasure_descriptor().into()}))
+    }
+    fn matches(&self, key:&MemberKey) -> bool {
+        key.mode==InvocationMode::Interface && key.source_declaration.is_none()
+            && key.owner==self.owner && key.name==self.name && key.descriptor==self.descriptor
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MemberKey {
     owner: ClassKey,
@@ -141,8 +167,16 @@ pub(crate) struct MemberKey {
     descriptor: String,
     mode: InvocationMode,
     source_declaration: Option<OriginalDeclarationId>,
+    public_interface: Option<PublicInterfaceReceipt>,
 }
 impl MemberKey {
+    pub(crate) fn validate_interface_receipt(&self) -> Result<(),Frontier> {
+        match (&self.public_interface,self.mode) {
+            (Some(receipt),InvocationMode::Interface) if receipt.matches(self)=>Ok(()),
+            (None,mode) if mode!=InvocationMode::Interface=>Ok(()),
+            _=>Err(Frontier::new("jvm_public_interface", "interface receipt does not match exact selected owner/module/member/descriptor and dispatch mode")),
+        }
+    }
     pub(crate) fn owner(&self) -> &ClassKey {
         &self.owner
     }
@@ -2000,6 +2034,7 @@ fn plan_invocation_adaptation(
                             InvocationMode::Virtual
                         },
                         source_declaration: None,
+                        public_interface: None,
                     })
                 })
                 .transpose()?;
@@ -2151,12 +2186,7 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
             "new/method original invocation mode mismatch",
         ));
     }
-    if selected.invocation_mode() == InvocationMode::Interface {
-        return Err(Frontier::new(
-            "jvm_interface_call",
-            "ordinary interface calls require a noninitializing JVM callsite adapter",
-        ));
-    }
+    let public_interface=PublicInterfaceReceipt::selected(selected)?;
     let descriptor = classfile::method_descriptor(selected.declared_erasure_descriptor())?;
     let instantiated = classfile::method_descriptor(selected.instantiated_descriptor())?;
     if descriptor.result() != instantiated.result() {
@@ -2207,7 +2237,9 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
         descriptor: selected.declared_erasure_descriptor().into(),
         mode: selected.invocation_mode(),
         source_declaration: selected.target_source_declaration().cloned(),
+        public_interface,
     };
+    member.validate_interface_receipt()?;
     Ok(CallPlan {
         member,
         receiver_role: selected.receiver_role(),
@@ -2507,6 +2539,7 @@ pub(crate) fn codec_member(codec: Codec) -> MemberKey {
         descriptor: descriptor.into(),
         mode,
         source_declaration: None,
+        public_interface: None,
     }
 }
 pub(crate) fn abi_codec(ty: &JavaType, boxing: bool) -> Result<Option<Codec>, Frontier> {
@@ -2719,6 +2752,7 @@ impl MetadataPlan {
             .ok_or_else(|| Frontier::new("jvm_metadata_binding", "exact field key not requested"))
     }
     pub(crate) fn method_index(&self, key: &MemberKey) -> Result<usize, Frontier> {
+        key.validate_interface_receipt()?;
         self.methods
             .iter()
             .position(|current| current == key)
