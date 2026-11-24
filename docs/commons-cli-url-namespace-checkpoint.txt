@@ -1,0 +1,68 @@
+2026-11-24 — native/SOURCE URL namespace checkpoint
+
+CLI goal remains ACTIVE and UNFULFILLED. This batch repairs constructor/type
+selection and physical symbols, not URL parsing, Java reference identity,
+protocol handlers, DNS, equality/hash or generic URL erasure acceptance.
+
+Problem and resulting behavior
+A SOURCE class URL(String) was caught by early leaf-name URL lowering and sent
+to the native new_result facade. Native ClassLoader support also emitted URL,
+colliding with a legitimate SOURCE primary URL.java and confusing support
+stripping/merge boundaries. A891 originalJava prints3; actual old packaged Rust
+failed duplicate definitions, conflicting traits and support closure.
+
+Native java.net.URL now consistently uses physical JavaNetURL in both emitted
+runtime domains and packaging. SOURCE URL retains its own constructor/fields.
+ClassLoader/CodeSource signatures keep logical java.net.URL separately from the
+physical owner. Constructor selection requires exact current native TYPE,
+String constructor, checked-result and backend ABI evidence; SOURCE/foreign,
+binder, prefix-shadow and replaced backends stay with their own plans.
+Original written constructor type is immutable private parser provenance so
+qualification cannot confuse caller syntax with resolved declaration types.
+Unknown java.net.* does not gain a fabricated singleton package census.
+
+Current A894 verification
+.tmp/a894-url-symbol-authority/; frozen3802 files; manifest row SHA
+3f8a778de03c205aab6dba153aa71b94c71494ebc9c308ca301841bdf8179887.
+Build PASS139.217s. Focused46 PASS; maintained originalJava/generatedRust URL
+fixture PASS64.82s; expanded Date fixture PASS161.24s; environment1/assets9 PASS.
+Source/producer guards equal; all direct children reaped; actual Rust stack
+RUST_MIN_STACK=8388608. Artifact roles/commands/environment in ROLES.json and
+focused-r1/RESULT.json. Fixture has a real SOURCE URL constructor and nullable
+native URL signature; it does not exercise native URL parser behavior.
+CLI SHA 0485851d1fa0a039a55470d63afb8fb3e197757d102bdef33d85eb5939c4a020
+regular rlib SHA 8f202d1c2e105825a7990220bfcbd67ac7176c091981292eb024d8af85221c29
+Explicit paths in ROLES.json, target/debug/new-java2rust and
+ target/debug/deps/libnew_java2rust-dc8c8112cd124c2b.rlib under A894.
+
+A893 predecessor is preserved, not silently greened: buildPASS136.646s,
+focused45PASS/1FAIL, all URL/Date/environment/assets behavioral tests PASS.
+Failed negative setup used parse_hierarchy_type("String"), which constructs
+intrinsic JavaType::String. A894 corrects only that test file: explicit named
+String plus precondition checks retain the intended binder/SOURCE negatives.
+No production code changed between frozen A893 and A894. See A893
+TEST-SETUP-CORRECTION.json and focused-r1/RESULT.json.
+Python packaging15 PASS on unchanged scripts (A893 PYTHON-RESULT.json);
+shell syntax and diff checks PASS. Independent semantic reviews found no new
+verified authority/namespace blocker. Nullable UTF16 native URL transport remains
+unaccepted and unchanged.
+
+Affected preservation PASS6: retained numeric original headers1, numeric text
+callback1, RNG2, CSV Character1 and nullable text1. Receipt preservation-r1/RESULT.json
+records separate authenticated CLI/regular artifacts built from the same frozen
+source in host-target (the focused/full producer target was not mutated), exact
+selected test names, source/producer guards, environment and terminal reaping.
+Fresh fullCLI is still RUNNING on the A894 focused pair. Its final receipt will
+be appended after terminal evidence; do NOT claim a new full pass. Most recent
+terminal full corpus is historical A887 RustFAIL4, not A894 acceptance.
+
+Next architecture entry
+Read docs/commons-cli-url-runtime-entry-plan.txt. Historical A887 converter
+failures require lossless nullable checked constructor input and retained
+concrete-to-erased callback transport/recovery. Registering the old copied
+String wrapper as an original owner would certify wrong Java operations.
+Pinned JDK bytecode confirms handler/DNS/state dependencies and null wrapping
+as MalformedURLException with retained cause. A real owner and whole-path ABI
+batch, or an explicit transport/behavior capability redesign, needs reassessment
+before coding. Reflection deployment preference remains unanswered; no scope
+restriction is authorized. The full original CLI delivery gates remain intact.

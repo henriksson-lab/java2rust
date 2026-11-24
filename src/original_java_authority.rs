@@ -110,6 +110,7 @@ impl OriginalAnonymousClassId {
 #[derive(Clone,Default,PartialEq)]
 pub struct NewExprOrigin {
     source_span: Option<crate::diagnostics::Span>,
+    original_written_type: Option<crate::java_ir::JavaType>,
     anonymous: Option<OriginalAnonymousClassId>,
     original_structure: Option<Arc<ParsedAnonymousConstruction>>,
     lifted: Option<Arc<crate::anonymous_lifting::AnonymousTypeOrigin>>,
@@ -129,7 +130,14 @@ impl std::fmt::Debug for NewExprOrigin {
     }
 }
 impl NewExprOrigin {
-    pub(crate) fn parsed(span:crate::diagnostics::Span)->Self{Self{source_span:Some(span),..Self::default()}}
+    pub(crate) fn parsed(span:crate::diagnostics::Span, ty:crate::java_ir::JavaType)->Self {
+        Self {source_span:Some(span),original_written_type:Some(ty),..Self::default()}
+    }
+    /// Original spelling only: consumers still require current semantic TYPE
+    /// and backend proof. Qualification must not overwrite this syntax record.
+    pub(crate) fn original_written_type(&self)->Option<&crate::java_ir::JavaType> {
+        self.original_written_type.as_ref()
+    }
     pub fn anonymous_class(&self)->Option<&OriginalAnonymousClassId>{self.anonymous.as_ref()}
     pub fn source_span(&self)->Option<crate::diagnostics::Span>{self.source_span}
     /// A separate complete-current-structure check. Site attribution alone

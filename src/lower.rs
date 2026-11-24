@@ -42225,12 +42225,9 @@ fn lower_new_expr_variant_with_staged_qualifier(
                     vec![size],
                 ));
             }
-            if concrete_java_type_name(ty)
-                .map(crate::stdlib::canonical_external_receiver_type_key)
-                .as_deref()
-                == Some("URL")
-                && args.len() == 1
-            {
+            if let Some(native_url) = crate::native_url_constructor::selected(
+                expr, env.type_env(), ctx.facts,
+            ) {
                 let mut rust_args = lower_constructor_args_with_plan(
                     args,
                     env,
@@ -42243,7 +42240,7 @@ fn lower_new_expr_variant_with_staged_qualifier(
                     .pop()
                     .unwrap_or_else(|| RustExpr::Literal("String::new()".to_string()));
                 return apply_result_value_policy_from_ctx(
-                    function_call_projection(RustExpr::path(["URL", "new_result"]), vec![spec]),
+                    function_call_projection(RustExpr::path([native_url.physical_owner(), "new_result"]), vec![spec]),
                     ctx,
                 );
             }

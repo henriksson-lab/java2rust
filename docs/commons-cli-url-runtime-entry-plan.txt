@@ -1,0 +1,143 @@
+2026-11-24 — URL runtime redesign entry plan; NOT an acceptance result
+
+No deployment/profile restriction has been approved by this document. Options
+below require an explicit architecture decision and preserve the full CLI goal.
+The constructor/symbol batch is separate from this proposed runtime work.
+
+URL runtime / erased Converter delivery entry audit — READ ONLY
+
+Provenance
+A887 full generated evidence is HISTORICAL and unchanged. It is not current
+A893/A894 output. No translator emission/build or corpus runner was executed.
+Pinned JDK19 URL/URLStreamHandler static bytecode was read in two bounded javap
+commands, source/tool hashes bookended, 8MB stack, both children reaped:
+BYTECODE-RESULT.json. No fresh original URL algorithm/runtime acceptance claimed.
+
+ACTUAL PRODUCTION PATH / TWO VERIFIED HISTORICAL FAILURES
+Untouched Commons CLI 1.9.0 Converter.java74:
+  Converter<URL,MalformedURLException> URL = URL::new;
+TypeHandler.java145: createURL(String) -> createValue(string,URL.class).
+TypeHandler.java158: generic createValue obtains the current Class-keyed map's
+converter and invokes apply(string); catches Throwable and wraps it in SOURCE
+CLI ParseException. Map registers URL.class -> Converter.URL (line227).
+A887 generated Converter.rs400 (00008_Converter): callback input is
+Option<JavaString>, checked URL constructor receives it as Into<String> and
+fails E0277. Its successful concrete URL then goes to erased generic return and
+emits compile_error!(Concrete -> ErasedObject). These are independent boundaries.
+A887 TypeHandler.rs55 create_u_r_l returns Result<Option<URL>,JavaException> by
+recovering the erased generic result with try_downcast_clone::<URL>(). Its
+create_value_string_class returns Result<Option<JavaErasedValue>,JavaException>.
+
+CURRENT BOUNDARY
+A893/A894 authority/symbol batch separates native JavaNetURL from SOURCE URL
+and admits exact native String constructor authority. It does NOT make current
+JavaNetURL {value:String}, derived Clone/Eq/Hash/Default, a genuine Java owner or
+correct URL implementation. It still has Into<String> constructor, colon-only
+validation, whole-input get_file and Display. Do not register that wrapper as an
+accepted original-reference provider to remove a Rust compile error.
+
+SMALLEST WHOLE-PATH RUNTIME REWRITE
+1. Introduce an actual retained JavaNetURL owner (Arc<State>), with independent
+   Java identity for each successful construction, Rust Clone retaining the Arc,
+   lossless UTF16 parsed URL fields and a selected protocol-handler/profile tag.
+   Default placeholders cannot masquerade as real URLs. File's Option<Arc<State>>
+   state() refusal is a precedent; Date uses an actual owner with no dummy Default.
+2. Checked constructor takes Option<JavaString> (or exact trusted UTF16 header),
+   returns Result<JavaNetURL,JavaException>, with no caller-side null unwrap or
+   scalar replacement decoding. Capture source argument once; execute all Java
+   argument evaluation before runtime validation. Port/name/path/query/fragment,
+   whitespace/scheme normalization, unknown-protocol and malformed handling need
+   measured JDK policy, not Rust URL/URI crate normalization by assumption.
+3. Null is not a bare NPE endpoint: pinned URL(String) delegates URL(null,spec,
+   null); URL bytecode length-dereferences spec at50 inside protected range49..507,
+   catches Exception at515, creates MalformedURLException(ex.getMessage()) and
+   initCause(ex). TypeHandler then wraps THIS exception. Preserve class, lossless
+   message and cause chain. Existing JavaException supports retained causes.
+4. Publish logical URL descriptor separately from physical owning JavaNetURL
+   result. Native constructor lowering and constructor-reference synthesis must
+   share the same checked ABI and actual-result shape. The reference callback
+   keeps Option<String> input and Result payload semantics; no double Ok or
+   caller-side null assertion. Constructors are non-null only on success.
+5. Once actual owner operations are admitted, add a finite default-native URL
+   recipe alongside Date/File in external_original_reference_provider.rs and
+   runtime inventory; never manufacture external-pack/provider facts. Required
+   operations include retaining original, identity, checked runtime class/complete
+   ancestry, UTF16 external form, actual Java equality/hash and sync owner policy.
+   JDK URL is final and implements Serializable (not Comparable/Cloneable), so
+   no SOURCE subclass/base adapter is necessary for this default actual class.
+6. Reuse lower_external_original_reference.rs header()/constructor_shape()/
+   lower_boundary(), canonical and legacy Object factories, generic callback
+   successful-return erasure, and existing native provider checked recovery.
+   Extend finite native inventory only with the new positive current owner/ABI;
+   source URL, q.URL, binders, stale/replaced backends must remain unadmitted.
+   TypeHandler getConverter/createValue and pinned Java bodies stay unchanged.
+7. Audit constructor-reference provenance explicitly: lower.rs67362 builds an
+   Expr::New with Default origin from target/resolved declaration. New's written
+   syntax seam does not by itself authorize that synthesized reference. Preserve
+   the selected method-reference original owner/descriptor; do not mint parsed
+   syntax provenance on a synthetic expression or globally waive prefix guards.
+8. Verify ordinary/argument/return/constructor slot completion and callback
+   return together. Current Date work demonstrates why expression-only selection
+   or simple local assignment coverage is insufficient. Output Object return,
+   nullable generic transport and typed recovery must use the actual producer
+   schema before nominal external-call shortcuts.
+
+WHAT THE DATE/FILE PRECEDENT PROVES / DOES NOT
+Date/File recipes use already implemented retained owners and explicit Java
+identity/text/class/equality/hash operations. Their factory projection clones
+original header, never copies semantic payload; canonical Object storage and
+Any compatibility both preserve dynamic class/alias identity. URL can reuse
+those mechanisms AFTER proving its own operations. NativeUrlStringConstructor
+is only constructor/backend authority; it grants no original-owner operations.
+
+RUNTIME DEPENDENCIES THAT PREVENT STRING Eq/Hash SUBSTITUTION
+Static pinned JDK19 bytecode verifies:
+- URL.equals delegates handler.equals; URL.hashCode delegates handler.hashCode
+  and caches the result in the URL owner.
+- URLStreamHandler.equals compares fragment plus sameFile. sameFile includes
+  effective/default ports and hostsEqual, not original input text equality.
+- handler.hostsEqual resolves both hosts through URL.getHostAddress; actual URL
+  invokes InetAddress.getByName and retains hostAddress. If addresses unavailable,
+  handler falls back to case-insensitive host text.
+- URL handler lookup uses java.protocol.handler.pkgs, custom factory/provider
+  state and handler caches. Constructor algorithm invokes selected parseURL.
+Consequently current Rust String-derived Eq/Hash is NOT accepted semantics.
+The audit did not find a general InetAddress/DNS/URLStreamHandler framework in src/runtime.
+DNS family/address preferences, failure/cache behavior, security and handler
+factory/provider override policy need explicit support boundaries/evidence.
+
+SCOPE / UNCERTAINTIES / NEXT COHERENT BATCH
+Actual CLI's Class-keyed converter map does not use URL values as keys; its
+URL path needs checked construction, erasure, retained recovery, errors and
+observable returned URL operations. It does not itself motivate implementing
+all URL network APIs, custom protocol handlers or Java DNS cache behavior now.
+
+Local-to-cross-function batch: measured default-handler nullable UTF16 parser,
+real retained header, ctor result/argument ABI, callback erasure and recovery,
+class/text observations. This is an owning runtime representation change plus
+producer/signature/consumer integration, not a parser tweak or local boxing fix.
+It fits existing storage machinery once genuine operation contracts exist.
+
+Admission decision: current original-provider ABI requires equality/hash too.
+Do not pretend those are proved by a same-name method or by never exercising them
+in one fixture. Either implement a bounded genuinely measured operation profile
+(and explicitly refuse unsupported operation/state), or deliberately separate
+transport authority from unimplemented behavioral capabilities. The latter is
+a framework/receipt-contract change and must be proposed explicitly, not hidden
+inside URL registration. Full arbitrary hostname DNS/custom handlers is a larger
+runtime/process-state redesign; avoid starting it without concrete downstream
+need. No broad provider weakening is recommended from this audit alone.
+
+Needed before coding parser acceptance: bounded pinned originals for null and
+cause, realistic http/https/file input, default ports, query/fragment/external
+form/getFile, ASCII boundaries and lone-surrogate preservation; known-invalid
+protocol/port/address cases; chosen default handler profile. Do not collect a
+lookup table of example URL results instead of implementing the parser.
+
+Acceptance fixture: untouched generic Converter<URL,MalformedURLException>
+static method-reference -> Class-keyed wildcard map -> SOURCE TypeHandler-style
+wrap -> typed URL recovery; success metadata/text, alias identity, two fresh
+births, malformed/null causes and once evaluation, SOURCE/native namespace peers,
+replacement negatives, direct/ordinary-return/argument slots, generic null/wrong
+converter replacements. Use existing affected preservation; full CLI rerun only
+after this coherent runtime batch passes. Historical A887 is not current parity.

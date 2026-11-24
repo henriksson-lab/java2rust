@@ -3613,6 +3613,10 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
         }
     }
     for owner in ["URL", "java.net.URL"] {
+        facts.external_constructor_facts.push(crate::facts::ExternalConstructorFact {
+            type_name: owner.into(), arg_types: vec![JavaType::String],
+            provenance: FactProvenance::BuiltinExternalModel,
+        });
         facts
             .external_constructor_rust_result_facts
             .push(jdk_constructor_result_fact(owner, 1));
@@ -3620,7 +3624,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             owner,
             "getFile",
             0,
-            "URL::get_file",
+            "JavaNetURL::get_file",
             Vec::new(),
             FacadeSlot::Owned,
         ));
@@ -3628,7 +3632,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             owner,
             "get_file",
             0,
-            "URL::get_file",
+            "JavaNetURL::get_file",
             Vec::new(),
             FacadeSlot::Owned,
         ));
@@ -3636,7 +3640,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             owner,
             "openConnection",
             0,
-            "URL::open_connection",
+            "JavaNetURL::open_connection",
             Vec::new(),
             FacadeSlot::Owned,
         ));
@@ -3645,7 +3649,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
                 owner,
                 method,
                 0,
-                "URL::to_u_r_i",
+                "JavaNetURL::to_u_r_i",
                 Vec::new(),
                 FacadeSlot::Owned,
             ));
@@ -3654,7 +3658,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             owner,
             "open_connection",
             0,
-            "URL::open_connection",
+            "JavaNetURL::open_connection",
             Vec::new(),
             FacadeSlot::Owned,
         ));
@@ -6404,7 +6408,7 @@ pub fn known_external_method_return_type(
             })
         }
         (Some("CodeSource"), "getLocation" | "get_location", 0) => Some(JavaType::Named {
-            name: "URL".to_string(),
+            name: "java.net.URL".to_string(),
             args: Vec::new(),
         }),
         (Some("Class" | "JavaClass"), "isArray" | "is_array", 0) => {
@@ -6417,7 +6421,7 @@ pub fn known_external_method_return_type(
             })
         }
         (Some("ClassLoader"), "getResource" | "get_resource", 1) => Some(JavaType::Named {
-            name: "URL".to_string(),
+            name: "java.net.URL".to_string(),
             args: Vec::new(),
         }),
         (Some("ClassLoader"), "getResourceAsStream" | "get_resource_as_stream", 1) => {
@@ -9337,16 +9341,16 @@ pub(crate) fn java_class_support_item_with_classloader_shim(
         r#"
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
-pub struct URL {
+pub struct JavaNetURL {
     value: String,
 }
 
-impl URL {
-    pub fn new<S: Into<String>>(value: S) -> URL {
-        URL { value: value.into() }
+impl JavaNetURL {
+    pub fn new<S: Into<String>>(value: S) -> JavaNetURL {
+        JavaNetURL { value: value.into() }
     }
 
-    pub fn new_result<S: Into<String>>(value: S) -> Result<URL, JavaException> {
+    pub fn new_result<S: Into<String>>(value: S) -> Result<JavaNetURL, JavaException> {
         let value = value.into();
         let Some(separator) = value.find(':') else {
             return Err(JavaException::new("MalformedURLException", value));
@@ -9354,7 +9358,7 @@ impl URL {
         if separator == 0 || value[..separator].contains(|ch: char| ch.is_whitespace()) {
             return Err(JavaException::new("MalformedURLException", value));
         }
-        Ok(URL { value })
+        Ok(JavaNetURL { value })
     }
 
     pub fn get_file(&self) -> String {
@@ -9362,7 +9366,7 @@ impl URL {
     }
 }
 
-impl std::fmt::Display for URL {
+impl std::fmt::Display for JavaNetURL {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.value)
     }
@@ -9372,16 +9376,16 @@ impl std::fmt::Display for URL {
 pub struct ClassLoader;
 
 impl ClassLoader {
-    pub fn get_system_resource<S: Into<String>>(path: S) -> URL {
-        URL::new(path)
+    pub fn get_system_resource<S: Into<String>>(path: S) -> JavaNetURL {
+        JavaNetURL::new(path)
     }
 
     pub fn get_system_resource_as_stream<S: Into<String>>(_path: S) -> InputStream {
         InputStream::default()
     }
 
-    pub fn get_resource<S: Into<String>>(&self, path: S) -> Option<URL> {
-        Some(URL::new(path))
+    pub fn get_resource<S: Into<String>>(&self, path: S) -> Option<JavaNetURL> {
+        Some(JavaNetURL::new(path))
     }
 
     pub fn get_resource_as_stream<S: Into<String>>(&self, _path: S) -> Option<InputStream> {
@@ -9627,7 +9631,7 @@ impl ProtectionDomain {
             .map(|path| format!("file:{}", path.to_string_lossy()))
             .unwrap_or_else(|| "file:.".to_string());
         ProtectionDomain {
-            code_source: Some(CodeSource { location: URL::new(location) }),
+            code_source: Some(CodeSource { location: JavaNetURL::new(location) }),
         }
     }
 
@@ -9638,11 +9642,11 @@ impl ProtectionDomain {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct CodeSource {
-    location: URL,
+    location: JavaNetURL,
 }
 
 impl CodeSource {
-    pub fn get_location(&self) -> URL {
+    pub fn get_location(&self) -> JavaNetURL {
         self.location.clone()
     }
 }
@@ -12155,16 +12159,16 @@ impl<S: JavaAppendableReference> std::hash::Hash for JavaAppendableCarrier<S> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
-pub struct URL {
+pub struct JavaNetURL {
     value: String,
 }
 
-impl URL {
-    pub fn new<S: Into<String>>(value: S) -> URL {
-        URL { value: value.into() }
+impl JavaNetURL {
+    pub fn new<S: Into<String>>(value: S) -> JavaNetURL {
+        JavaNetURL { value: value.into() }
     }
 
-    pub fn new_result<S: Into<String>>(value: S) -> Result<URL, JavaException> {
+    pub fn new_result<S: Into<String>>(value: S) -> Result<JavaNetURL, JavaException> {
         let value = value.into();
         let Some(separator) = value.find(':') else {
             return Err(JavaException::new("MalformedURLException", value));
@@ -12172,7 +12176,7 @@ impl URL {
         if separator == 0 || value[..separator].contains(|ch: char| ch.is_whitespace()) {
             return Err(JavaException::new("MalformedURLException", value));
         }
-        Ok(URL { value })
+        Ok(JavaNetURL { value })
     }
 
     pub fn get_file(&self) -> String {
@@ -12205,7 +12209,7 @@ impl URL {
     }
 }
 
-impl std::fmt::Display for URL {
+impl std::fmt::Display for JavaNetURL {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.value)
     }
@@ -15049,16 +15053,16 @@ impl std::fmt::Display for StringTokenizer {
 pub struct ClassLoader;
 
 impl ClassLoader {
-    pub fn get_system_resource<S: Into<String>>(path: S) -> URL {
-        URL::new(path)
+    pub fn get_system_resource<S: Into<String>>(path: S) -> JavaNetURL {
+        JavaNetURL::new(path)
     }
 
     pub fn get_system_resource_as_stream<S: Into<String>>(_path: S) -> InputStream {
         InputStream::default()
     }
 
-    pub fn get_resource<S: Into<String>>(&self, path: S) -> Option<URL> {
-        Some(URL::new(path))
+    pub fn get_resource<S: Into<String>>(&self, path: S) -> Option<JavaNetURL> {
+        Some(JavaNetURL::new(path))
     }
 
     pub fn get_resource_as_stream<S: Into<String>>(&self, _path: S) -> Option<InputStream> {
@@ -20668,7 +20672,9 @@ fn platform_erased_object_to_string_downcasts(programs: &[&Program]) -> String {
             .iter()
             .any(|program| program_mentions_platform_erased_display_type(program, platform_type))
         {
-            arms.insert(erased_display_to_string_downcast_arms(platform_type));
+            arms.insert(erased_display_to_string_downcast_arms(
+                if *platform_type == "URL" { "JavaNetURL" } else { platform_type },
+            ));
         }
     }
     arms.into_iter().collect::<Vec<_>>().join("\n")
@@ -42266,6 +42272,7 @@ fn is_builtin_external_facade_type(name: &str) -> bool {
             | "Path"
             | "URI"
             | "URL"
+            | "JavaNetURL"
             | "URLConnection"
             | "JarURLConnection"
             | "JarFile"
@@ -52306,3 +52313,7 @@ mod native_date_facade_contracts;
 #[cfg(test)]
 #[path = "java_class_superclass_tests.rs"]
 mod class_superclass_contracts;
+
+#[cfg(test)]
+#[path = "stdlib_url_symbol_tests.rs"]
+mod url_symbol_contracts;

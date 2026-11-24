@@ -1144,7 +1144,7 @@ PYBRACES
     skip_alias_until >= FNR { next }
     in_prelude && alias_end[FNR] > 0 {
       name = alias_name[FNR]
-      if (name == "JavaException" || name == "JavaClass" || name == "FileSystem" || name == "Path" || name == "URI" || name == "File" || name == "URL" || name == "URLConnection" || name == "JarURLConnection" || name == "JarFile" || name == "JarEntry" || name == "Manifest" || name == "Attributes" || name == "AttributesName" || name == "Enumeration" || name == "JavaIterator" || name == "IOUtils" || (shared[name] && name != source_type)) {
+      if (name == "JavaException" || name == "JavaClass" || name == "FileSystem" || name == "Path" || name == "URI" || name == "File" || name == "JavaNetURL" || name == "URLConnection" || name == "JarURLConnection" || name == "JarFile" || name == "JarEntry" || name == "Manifest" || name == "Attributes" || name == "AttributesName" || name == "Enumeration" || name == "JavaIterator" || name == "IOUtils" || (shared[name] && name != source_type)) {
         pending = ""
         skip_alias_until = alias_end[FNR]
       } else {
@@ -1189,7 +1189,7 @@ PYBRACES
         impl_name = $0
         sub(/^impl([[:space:]]*<[^{}]+>)?[[:space:]]+(dyn[[:space:]]+)?/, "", impl_name)
         sub(/(<[^{}]+>)?[[:space:]]*(\{|where([[:space:]]|$)).*$/, "", impl_name)
-        if (impl_name == "JavaException" || impl_name == "JavaClass" || impl_name == "FileSystem" || impl_name == "Path" || impl_name == "URI" || impl_name == "File" || impl_name == "URL" || impl_name == "URLConnection" || impl_name == "JarURLConnection" || impl_name == "JarFile" || impl_name == "JarEntry" || impl_name == "Manifest" || impl_name == "Attributes" || impl_name == "AttributesName" || impl_name == "Enumeration" || impl_name == "JavaIterator" || impl_name == "IOUtils" || (shared[impl_name] && impl_name != source_type)) {
+        if (impl_name == "JavaException" || impl_name == "JavaClass" || impl_name == "FileSystem" || impl_name == "Path" || impl_name == "URI" || impl_name == "File" || impl_name == "JavaNetURL" || impl_name == "URLConnection" || impl_name == "JarURLConnection" || impl_name == "JarFile" || impl_name == "JarEntry" || impl_name == "Manifest" || impl_name == "Attributes" || impl_name == "AttributesName" || impl_name == "Enumeration" || impl_name == "JavaIterator" || impl_name == "IOUtils" || (shared[impl_name] && impl_name != source_type)) {
           skip_depth = 0
           skip_depth += opened[FNR]
           skip_depth -= closed[FNR]
@@ -1223,7 +1223,7 @@ PYBRACES
         keep_module_from_impl_to_shared = target_is_shared && from_trait_source != "" && !shared[from_trait_source]
         source_owned_shared_adapter = index(impl_target, "__JavaShared" source_type "As") == 1
         source_owned_wrapper = impl_target_raw ~ ("(^|::)(Rc|Arc)[[:space:]]*<[[:space:]]*" source_type "[[:space:]]*>$")
-        if (impl_target == "JavaException" || impl_target == "JavaClass" || impl_target == "FileSystem" || impl_target == "Path" || impl_target == "URI" || impl_target == "File" || impl_target == "URL" || impl_target == "URLConnection" || impl_target == "JarURLConnection" || impl_target == "JarFile" || impl_target == "JarEntry" || impl_target == "Manifest" || impl_target == "Attributes" || impl_target == "AttributesName" || impl_target == "Enumeration" || impl_target == "JavaIterator" || impl_target == "IOUtils" || (target_is_shared && !keep_module_from_impl_to_shared) || (shared[impl_trait] && impl_trait != source_type && !source_owned_shared_adapter && !source_owned_wrapper)) {
+        if (impl_target == "JavaException" || impl_target == "JavaClass" || impl_target == "FileSystem" || impl_target == "Path" || impl_target == "URI" || impl_target == "File" || impl_target == "JavaNetURL" || impl_target == "URLConnection" || impl_target == "JarURLConnection" || impl_target == "JarFile" || impl_target == "JarEntry" || impl_target == "Manifest" || impl_target == "Attributes" || impl_target == "AttributesName" || impl_target == "Enumeration" || impl_target == "JavaIterator" || impl_target == "IOUtils" || (target_is_shared && !keep_module_from_impl_to_shared) || (shared[impl_trait] && impl_trait != source_type && !source_owned_shared_adapter && !source_owned_wrapper)) {
           skip_depth = 0
           skip_depth += opened[FNR]
           skip_depth -= closed[FNR]
@@ -1263,7 +1263,7 @@ PYBRACES
         name = $0
         sub(/^(pub(\(crate\))?[[:space:]]+)?(struct|enum|trait)[[:space:]]+/, "", name)
         sub(/[[:space:]=;{(<:].*/, "", name)
-        if (name == "JavaException" || name == "JavaClass" || name == "FileSystem" || name == "Path" || name == "URI" || name == "File" || name == "URL" || name == "URLConnection" || name == "JarURLConnection" || name == "JarFile" || name == "JarEntry" || name == "Manifest" || name == "Attributes" || name == "AttributesName" || name == "Enumeration" || name == "JavaIterator" || name == "IOUtils" || (shared[name] && name != source_type)) {
+        if (name == "JavaException" || name == "JavaClass" || name == "FileSystem" || name == "Path" || name == "URI" || name == "File" || name == "JavaNetURL" || name == "URLConnection" || name == "JarURLConnection" || name == "JarFile" || name == "JarEntry" || name == "Manifest" || name == "Attributes" || name == "AttributesName" || name == "Enumeration" || name == "JavaIterator" || name == "IOUtils" || (shared[name] && name != source_type)) {
           pending = ""
           skip_depth = 0
           skip_depth += opened[FNR]
@@ -2622,12 +2622,12 @@ if grep -R -q 'ClassLoader' "$generated_dir"; then
 pub struct ClassLoader;
 
 impl ClassLoader {
-    pub fn get_system_resource<S: Into<String>>(path: S) -> URL {
-        URL::new(path)
+    pub fn get_system_resource<S: Into<String>>(path: S) -> JavaNetURL {
+        JavaNetURL::new(path)
     }
 
-    pub fn get_resource<S: Into<String>>(&self, path: S) -> Option<URL> {
-        Some(URL::new(path))
+    pub fn get_resource<S: Into<String>>(&self, path: S) -> Option<JavaNetURL> {
+        Some(JavaNetURL::new(path))
     }
 
     pub fn get_resource_as_stream<S: Into<String>>(&self, _path: S) -> Option<InputStream> {
@@ -2642,7 +2642,7 @@ RUST
   focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" \
     floating-point-display "$out_dir/producer-runtime-floating-point-display.rs" \
     >> "$shared_support_path" || exit 1
-  printf "ClassLoader\njava_normalize_scientific_string\njava_floating_scientific_string\njava_float_to_string\njava_double_to_string\n" >> "$shared_support_types_path"
+  printf "ClassLoader\nJavaNetURL\njava_normalize_scientific_string\njava_floating_scientific_string\njava_float_to_string\njava_double_to_string\n" >> "$shared_support_types_path"
 fi
 
 # Bootstrap platform compatibility users can need File without any per-unit
@@ -2720,7 +2720,7 @@ for name in sorted(names):
 PY_NATIVE_FILE_NAMES
 }
 
-if grep -R -q '^pub struct Path' "$generated_dir" || grep -R -q '^pub struct URI' "$generated_dir" || grep -R -q '^pub struct File' "$generated_dir" || grep -R -q '^pub struct URL' "$generated_dir" || grep -R -q '^pub struct JarURLConnection' "$generated_dir" || grep -R -q '^pub struct JarFile' "$generated_dir" || grep -R -q '^pub struct JarEntry' "$generated_dir" || grep -R -q '^pub struct Manifest' "$generated_dir" || grep -R -q '^pub struct Attributes' "$generated_dir" || grep -R -q '^pub struct AttributesName' "$generated_dir" || grep -R -q '^pub struct Enumeration' "$generated_dir" || grep -R -q 'JavaIterator' "$generated_dir" || grep -R -q '^pub struct AtomicInteger' "$generated_dir" || grep -R -q '^pub struct IOUtils' "$generated_dir" || grep -R -q '^pub struct BufferedImage' "$generated_dir" || grep -R -q '^pub struct Graphics' "$generated_dir"; then
+if grep -R -q '^pub struct Path' "$generated_dir" || grep -R -q '^pub struct URI' "$generated_dir" || grep -R -q '^pub struct File' "$generated_dir" || grep -R -q '^pub struct JavaNetURL' "$generated_dir" || grep -R -q '^pub struct JarURLConnection' "$generated_dir" || grep -R -q '^pub struct JarFile' "$generated_dir" || grep -R -q '^pub struct JarEntry' "$generated_dir" || grep -R -q '^pub struct Manifest' "$generated_dir" || grep -R -q '^pub struct Attributes' "$generated_dir" || grep -R -q '^pub struct AttributesName' "$generated_dir" || grep -R -q '^pub struct Enumeration' "$generated_dir" || grep -R -q 'JavaIterator' "$generated_dir" || grep -R -q '^pub struct AtomicInteger' "$generated_dir" || grep -R -q '^pub struct IOUtils' "$generated_dir" || grep -R -q '^pub struct BufferedImage' "$generated_dir" || grep -R -q '^pub struct Graphics' "$generated_dir"; then
   path_component="$out_dir/producer-runtime-native-path.rs"
   focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" \
     native-path "$path_component" >> "$shared_support_path" || exit 1
@@ -2821,13 +2821,13 @@ impl std::fmt::Display for URI {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
-pub struct URL {
+pub struct JavaNetURL {
     value: String,
 }
 
-impl URL {
-    pub fn new<S: Into<String>>(value: S) -> URL {
-        URL { value: value.into() }
+impl JavaNetURL {
+    pub fn new<S: Into<String>>(value: S) -> JavaNetURL {
+        JavaNetURL { value: value.into() }
     }
 
     pub fn get_file(&self) -> String {
@@ -3066,7 +3066,7 @@ RUST
       checked-enumeration "$out_dir/producer-runtime-checked-enumeration.rs" \
       >> "$shared_support_path" || exit 1
   fi
-  printf "FileSystem\nGraphics\nBufferedImage\nPath\nURI\nURL\nURLConnection\nJarURLConnection\nJarFile\nJarEntry\nManifest\nAttributes\nAttributesName\nEnumeration\nJavaIterator\nAtomicInteger\nJavaPathArg\nIOUtils\nlogger\n" >> "$shared_support_types_path"
+  printf "FileSystem\nGraphics\nBufferedImage\nPath\nURI\nJavaNetURL\nURLConnection\nJarURLConnection\nJarFile\nJarEntry\nManifest\nAttributes\nAttributesName\nEnumeration\nJavaIterator\nAtomicInteger\nJavaPathArg\nIOUtils\nlogger\n" >> "$shared_support_types_path"
   # The checked iterator export owns its complete nominal group. Its public
   # status enum must not survive in a module and be reexported over the same
   # crate-root definition; the private state and adapter have the same owner.

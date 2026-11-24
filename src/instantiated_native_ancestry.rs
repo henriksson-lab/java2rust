@@ -2116,6 +2116,10 @@ impl<'a> OriginalTypeNameScopes<'a> {
                 && !self.has_owned_header_transport && self.source_package_header_owner(&scope,written).is_some()=>
                 BoundOwner::Source(self.source_package_header_owner(&scope,written).expect("checked original SOURCE header proof")),
             Err(BindError::UnresolvedQualifiedTypeScope(_)) if written=="java.lang.String" && original_unshadowed_java_prefix(&scope,&visible_sources,&self.package_types)=>BoundOwner::External(written.into()),
+            // An exact known java.base TYPE, not a complete java.net package
+            // census. Unknown wildcard imports remain unresolved independently.
+            Err(BindError::UnresolvedQualifiedTypeScope(_)) if written=="java.net.URL"
+                && original_unshadowed_java_prefix(&scope,&visible_sources,&self.package_types)=>BoundOwner::External(written.into()),
             // Exact public platform owner, selected in the original raw scope.
             // This is name authority only: native storage/calls separately
             // require the canonical owner and their own backend/header proof.

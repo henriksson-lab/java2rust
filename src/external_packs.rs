@@ -32586,7 +32586,7 @@ pub fn java_platform_api_effect_for_receiver_with_arity(
             role: ExternalApiRole::Getter,
             receiver_mutability: ReceiverMutabilityFact::ReadOnly,
             return_type: Some(JavaType::Named {
-                name: "URL".to_string(),
+                name: "java.net.URL".to_string(),
                 args: Vec::new(),
             }),
             return_nullability: NullabilityState::DefinitelyNonNull,

@@ -1,3 +1,28 @@
+LATEST FOLLOW-UP — 2026-11-24 A894 URL namespace batch
+Current report: docs/commons-cli-url-namespace-checkpoint.txt.
+A894 frozen3802 buildPASS139.217s; focused46, maintained URL original/Rust0,
+expanded Date original/Rust0, environment1/assets9, preservation6 all PASS.
+A893 predecessor unit failure is a documented test-helper setup error; only its
+negative setup changed for A894. No production change between those snapshots.
+Full CLI measurement is RUNNING, not accepted: .tmp/a894-url-symbol-authority/
+full-cli-r1/RESULT.json; current controller session49768 (pre-reboot handle ONLY).
+Read authoritative receipt/process state after reboot; never blindly restart.
+Plan: docs/commons-cli-url-runtime-entry-plan.txt. Native URL parser/owner/
+erasure still unaccepted; reflection deployment question unanswered. Goal ACTIVE.
+The older pending-file hashes/uncompiled status below are HISTORICAL A893 entry
+state, superseded by this checkpoint/report. Keep all scratch evidence/pins.
+
+LATEST REBOOT HANDOVER — 2026-11-24
+Read docs/commons-cli-reboot-handover-2026-11-24.txt FIRST.
+HEAD4b4eab3 verified Date checkpoint; CURRENT URL symbol/constructor/provenance
+batch is dirty/untracked, NOT Rust-compiled, NOT promoted. All writers closed.
+Python15 PASS only; final URL fixture needs original+translated execution.
+Next: review, freeze A893, authenticate CLI/regular pair, focused Rust + maintained
+URL fixture, justified preservation/fullCLI measurement, then verified commit.
+Goal ACTIVE/UNFULFILLED; no whole CLI Rust/parity pass. User requested saving
+for reboot; no new build launched. Reflection deployment question unanswered.
+Detailed hashes, exact evidence paths and next steps are in the dated note.
+
 LATEST FOLLOW-UP after6a92d77: A892 ordinary SOURCE Date return repair.
 Goal still ACTIVE/incomplete; current selected Date checkpoint report has details.
 A890 System/Date wholepath original0, A889 Rust packagingFAIL43 exposed ordinary

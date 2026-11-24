@@ -97,7 +97,7 @@ pub(crate) fn bind_raw_units_implementation(
         pending.extend(crate::original_java_authority::bind_original_initializers_in_unit(current,selected_unit.as_ref(),&source_names));
         for (current, declared) in current.types.iter_mut().zip(&original.types) {
             bind_declaration(current, declared, original, &hierarchy, &mut pending, selected_unit.as_ref(), &source_names);
-            for canonical in ["java.util.HashSet", "java.util.Properties", "java.util.Date"] {
+            for canonical in ["java.util.HashSet", "java.util.Properties", "java.util.Date", "java.net.URL"] {
                 bind_platform_nominal_declaration(current, declared, &hierarchy, selected_unit.as_ref(), &source_names, &mut pending, canonical);
             }
         }
@@ -3149,3 +3149,7 @@ mod owned_source_header_namespace_contracts {
 #[cfg(test)]
 #[path = "original_date_type_binding_tests.rs"]
 mod original_date_type_binding_contracts;
+
+#[cfg(test)]
+#[path = "original_url_type_binding_tests.rs"]
+mod original_url_type_binding_contracts;

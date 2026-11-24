@@ -2475,7 +2475,7 @@ fn parse_expr_node(node: tree_sitter::Node, source: &str) -> Expr {
             let ty = parse_object_creation_type_node(node, source)
                 .unwrap_or_else(|| JavaType::Unknown("new".to_string()));
             let qualifier = parse_object_creation_qualifier_node(node, source).map(Box::new);
-            Expr::New { origin: crate::original_java_authority::NewExprOrigin::parsed(span(node)),
+            Expr::New { origin: crate::original_java_authority::NewExprOrigin::parsed(span(node), ty.clone()),
                 ty,
                 infer_type_arguments: node.child_by_field_name("type").is_some_and(|ty| {
                     named_children(ty).into_iter().any(|child| {

@@ -1,0 +1,163 @@
+LATEST FOLLOW-UP — 2026-11-24 A894 URL namespace batch
+Current report: docs/commons-cli-url-namespace-checkpoint.txt.
+A894 frozen3802 buildPASS139.217s; focused46, maintained URL original/Rust0,
+expanded Date original/Rust0, environment1/assets9, preservation6 all PASS.
+A893 predecessor unit failure is a documented test-helper setup error; only its
+negative setup changed for A894. No production change between those snapshots.
+Full CLI measurement is RUNNING, not accepted: .tmp/a894-url-symbol-authority/
+full-cli-r1/RESULT.json; current controller session49768 (pre-reboot handle ONLY).
+Read authoritative receipt/process state after reboot; never blindly restart.
+Plan: docs/commons-cli-url-runtime-entry-plan.txt. Native URL parser/owner/
+erasure still unaccepted; reflection deployment question unanswered. Goal ACTIVE.
+The older pending-file hashes/uncompiled status below are HISTORICAL A893 entry
+state, superseded by this checkpoint/report. Keep all scratch evidence/pins.
+
+REBOOT HANDOVER — 2026-11-24 (latest; supersedes older reboot notes)
+
+User requested saving handover before reboot. No further development/builds
+started for this request. Goal remains ACTIVE, UNFULFILLED; no pause status
+change was requested. Husky is unavailable; local offline Rust/JDK19 works.
+All three current agent writers are CLOSED. Process inspection found no current
+cargo/rustc/java/javac/python verification process. Old session IDs must not be
+reused after reboot.
+
+Scope and rules
+Full Apache Commons CLI 1.9.0, untouched Java pin
+698b238276c0e22e97e4aec703a0b00201d29666, all26 production files and actual
+closure. Read docs/apache-commons-cli-delivery-goal.txt and AGENTS.md.
+Parallel semantic reviews are authorized; coordinate edits centrally. Freeze
+sources and authenticate actual CLI + regular-rlib paths/hashes before/after
+emission. Never modify production Java pins or generated bodies. Standalone
+Rust tests use RUST_MIN_STACK=8388608; JDK children use -Xss8m. Preserve evidence,
+source guards and process/group reaping. Stage/commit only compiling verified
+coherent changes, keeping .tmp/pins/generated outputs out of commits.
+
+Committed checkpoint
+HEAD 4b4eab3f051a87a732b5d4b21db88df7e2fcb96c:
+Complete fixed-date producers before ordinary return facades.
+Previous 6a92d775f976333fe46bdb44505f9ceaa05439b2:
+Support retained Date and fixed-pattern CLI converters.
+A892 .tmp/a892-date-ordinary-return/: frozen3793 files, build PASS150.389s,
+focused28 PASS, expanded Date originalJava/generatedRust run0 PASS,
+environment1/assets9 PASS. CLI SHA
+225bba271f47c19d3e54e7a9b90898c94f687460ea2c47fad3bb91d30e0303b4;
+regular rlib SHA
+ba948a71bfc7c6301c4e33ae355c0a499b543050d95f2d016248ec4c95030fab.
+Exact artifact paths in ROLES.json. Reports in
+ docs/commons-cli-native-date-checkpoint.txt
+ docs/commons-cli-system-url-entry-gates.txt.
+
+UNCOMMITTED CURRENT BATCH — NOT COMPILED / NOT VERIFIED FOR PROMOTION
+URL native/SOURCE symbol and constructor-authority repair. Preserve all dirty
+and untracked files listed with hashes below; do NOT discard or call accepted.
+Native runtime physical symbol becomes JavaNetURL while SOURCE class URL stays
+URL. Original Java naming already maps java.net.URL to JavaNetURL. Qualification,
+ClassLoader/CodeSource facts, runtime copies, support stripping/merging and exact
+constructor selection are adjusted coherently. No URL parser, identity, DNS,
+nullable UTF16 transport or original-reference-provider redesign is claimed.
+Existing URL parser is still colon-only String; Eq/Hash still textual. Full URL
+semantics remain open.
+
+New native_url_constructor receipt requires current native TYPE/backend facts,
+exact builtin String constructor and ABI witness; replacement facts veto it.
+Original constructor spelling is retained privately by NewExprOrigin/parser.
+Check source-written lexical type separately from semantic descriptors: imported
+URL under a type binder named java is valid, while source-written java.net.URL
+under that binder is invalid. An outer java.lang.String field must retain its
+semantic type inside a method with binder java. Syntax provenance alone is NOT
+authority; synthetic construction gets no blanket lexical waiver.
+Unknown java.net.* remains Pending, not automatically absent or authorized.
+
+Current tests/evidence
+Python15 PASS: scripts/test_native_url_packaging.py (3),
+test_native_date_packaging.py (4), test_support_stripping.py (3),
+test_file_support_closure.py (5). Shell syntax and diff checks passed.
+New fixture tests/fixtures/URL.java returns0 only if SOURCE constructor/field
+and nullable explicit native URL signature coexist; latest fixture edit has NOT
+yet been run against originalJava or translator. New maintained integration:
+tests/native_url_namespace_contracts.rs. New Rust URL authority/binding/symbol
+units have NOT executed. Do not confuse Python synthetic strip/merge/rustc
+coverage with actual maintained translated fixture acceptance.
+Original JDK authority examples PASS/reject as appropriate in
+.tmp/a891-url-authority-plan/{outer-field-original,qualified-binder-invalid}/
+RESULT.json and the valid imported-generic-class receipt. Source/pair guards,
+-Xss8m, 8MB Rust stack and terminal child reaping recorded by agent.
+A891 actual baseline proves SOURCE URL constructor was wrongly lowered to native
+new_result and packaged SOURCE/native URL duplicates caused compilation failure:
+.tmp/a891-url-constructor-authority-entry/RECOVERED-RESULT.json
+.tmp/a891-url-packaged-entry/{ASSESSMENT.json,RECOVERED-RESULT.json,SYMBOL-PLAN.txt}.
+Initial method-selector/cache-guard recipe errors are preserved, recovered on
+unchanged artifacts; do not erase or count rejected attempts as passes.
+
+NEXT STEPS
+1. Check dirty-file hashes, git status and no surviving jobs. Independently
+   review current URL receipt + written-vs-semantic type tests before build.
+2. Run originalJava for final URL.java fixture. Freeze a fresh A893 source
+   snapshot including new files; never use target/debug as assumed producer.
+3. Reuse/adapt A892 verification infrastructure, not another ad hoc framework:
+   verify-source.py, build-package.py, test-candidate.py. Build actual CLI,
+   regular rlib, libtests and native_url_namespace_contracts host. Run focused
+   native_url_constructor, original_url_type_binding, stdlib_url_symbol units,
+   related constructor/binder controls and meaningful Date preservation.
+4. Run the actual maintained SOURCE/native URL translated fixture end-to-end.
+   Audit actual support/TLS closure if it fails; do not invent stub facades.
+5. At coherent verified boundary run justified preservation and a fresh full CLI
+   measurement for these cross-cutting physical-symbol changes. Attribute every
+   result to its frozen producer. Update reports and commit only after compiling
+   and verification. Keep all raw scratch/pins/generated output outside commit.
+
+Most recent WHOLE corpus: A887, NOT current full acceptance
+.tmp/a887-date-vertical-candidate/full-cli-r1/RESULT.json
+All26 production + unchanged A708 oracle emit/parse; original javac0;
+closure26/deps0/resources0, untouched116 pin rows. RustFAIL4:
+Class135, reflection347, URL400 twice. Oracle0, invalid1 URL transport,
+reached no-op0, unsupported/stubs0. No whole Rust compilation or CLI parity pass.
+A887 predates clone followups and A892; do NOT infer current counts.
+A889 targeted preservation6 PASS (Numbers/text2,RNG2,CSVtext2), but its selected
+argument/provider group was87PASS/1 pre-existingFAIL. Exact failure:
+lower::tests::current_source_reference_copy_contracts::
+map_insert_completion_keeps_one_stored_null_shell_and_fresh_header
+expects private rendered ::new(8) count1, got0; reproduced on A888. Private render
+unclassified; production retains fresh Key(8). No weakened assertion. Receipt
+.tmp/a889-map-constructor-review/. CSV equality3 older failures remain unaccepted
+A857/A663 scope; preserve paused/unverified A663 work.
+
+Remaining architectural decisions/gaps
+Reflection deployment choice (native explicit compiled classpath versus arbitrary
+Java loading via JVM interop) was asked but remains unanswered. Do not silently
+narrow scope. Plan: docs/commons-cli-reflection-runtime-plan.txt.
+System property/Date-default bridge is audited, not implemented. A890 original0,
+A889 Rust43 errors; isolated ordinary Date helper was fixed by A892, no updated
+43-error count measured. Generic System state needs full boot/launch/native
+profile, not sparse Date map/getenv/fake VM metadata. See .tmp/a890-system-date-entry/
+ENTRY-AUDIT.md and .tmp/a889-system-state-entry-audit/ENTRY-PLAN.txt.
+Date Locale/TimeZone public/default behavior and resource fallback remain open.
+
+Local environment
+JDK: /usr/lib/jvm/java-19-openjdk-amd64
+Rust: /home/mahogny/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin
+Offline CARGO_HOME:
+/data/henriksson/github/claude/new_java2rust/.tmp/commons-sweep/s41/a99-numbers-complete-execution-cache-C-preparation/cargo-home
+Lifecycle helper:
+.tmp/a561-source-identity-diagnostic-build/replay-r4/child_lifecycle.py
+Disk was ~13GB available recently; shared availability fluctuates. Avoid duplicate
+large targets; protect authenticated producer artifacts and dependency caches.
+
+Pending implementation file SHA256 at handover save
+61e1b3f8fe0119e692bd27d5210086b8d3b42f6acb5b84c18937284fb54c95ff  scripts/translate-focused-package.sh
+2d10801ee7280b784da89d58c6c512c1de7fe39de82665bcb1cb7cd1bedb1cd7  src/external_packs.rs
+9958f894879168a4acd1cada813747aee0808750217bac15e538fcaa49b10438  src/instantiated_native_ancestry.rs
+b1f3bd90dff981f7c4c756002e78e511df6e56b507ff717b6845e95d939bb589  src/lib.rs
+964c7a4a77a4b32f09c22eaf5cb73d9c2ac1a92cf376d40510c8c8bbf93d2a59  src/lower.rs
+07707db4492752c25d34ce87f07f134c0ee0d6e45e74072f87faf356dd76ed29  src/original_java_authority.rs
+a5dee02ba330409344cec72b16265e159bb2da132ac9b754cbc41afcda2c16cb  src/original_java_authority/initializer_types/binding.rs
+77aa15fd2bdd6a68d3ed267871c8c9d86611f371439bcdb90f4f5340a366fbc0  src/original_string_type_binding.rs
+3d55d29f38a13b90ce2ac3d5e7ea35645f2bc79e059dedc027f6a13a34d1b8d4  src/parser.rs
+55b079624851b09cd4c30b34fa3febd20741bbdcf5cb5c2ed1e22e74b77c930c  src/stdlib.rs
+07725742d0a1d802bbd03167a5333c1287d828415269f28a66d54fe46b202f76  scripts/test_native_url_packaging.py
+034ddff99a20b46eb0e68f3eb779a190995c298219ead99b23fbc077c7a555f4  src/native_url_constructor.rs
+17e71510bed943dbd5b1492854de59aa92e1a6905f65b88e46c4ae82606f3292  src/native_url_constructor_tests.rs
+77f6dab4b8d1e148fc19944520b9c0778a2f8598fa7aff524c80212ed4fea628  src/original_url_type_binding_tests.rs
+0de2866374241cebb473f3ac34549fded344d24a6c3485151ed00470d98638d5  src/stdlib_url_symbol_tests.rs
+181d05cd56ac1d1a119bf1e3353f474a0ce5bc14bf0da83cdb3bd3889527929a  tests/fixtures/URL.java
+82bc6f8faadc85094e3fb89de5223e65a9b47103e64e135d1a83469af68727a9  tests/native_url_namespace_contracts.rs

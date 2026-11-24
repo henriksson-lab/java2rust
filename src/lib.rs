@@ -1,3 +1,4 @@
+mod native_url_constructor;
 mod native_character_original_provider;
 mod native_file_input_stream_original_provider;
 mod native_print_writer_original_provider;
