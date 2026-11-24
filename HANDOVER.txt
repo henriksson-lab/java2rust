@@ -1,3 +1,19 @@
+LATEST TERMINAL CHECKPOINT — 2026-11-24 A894
+Code commit1cae360; work preserved. Read
+ docs/commons-cli-url-namespace-checkpoint.txt
+ docs/commons-cli-url-runtime-entry-plan.txt.
+A894 build/focused46/URL+Date original-Rust/environment1/assets9/preservation6PASS.
+Fresh FULL27 terminal: originaljavac0; all26+oracle emit/parse; RustFAIL4
+(Class/reflection/URLx2), invalid1/reachednoop0; guards/reapingPASS. NO full Rust/
+CLI parity acceptance. Aggregate .tmp/a894-url-symbol-authority/CHECKPOINT-RESULT.json.
+Old session49768 is TERMINAL; no controller restart needed. Older RUNNING notes
+below are historical. Goal ACTIVE/UNFULFILLED. No current agent writers/jobs.
+A895 original URL27 rows + identity/default-port boundary are measurement only,
+not Rust acceptance. Revised architecture rejects fake partial provider support
+and a broad new capability solver as a quick fix. Deployment preference still
+pending; reassess real native URL/reflection runtime plan before more repairs.
+Future broad runs use established opt1 producer build, not opt0 timing recipe.
+
 LATEST FOLLOW-UP — 2026-11-24 A894 URL namespace batch
 Current report: docs/commons-cli-url-namespace-checkpoint.txt.
 A894 frozen3802 buildPASS139.217s; focused46, maintained URL original/Rust0,

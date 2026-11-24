@@ -10,20 +10,23 @@ Local verified fixes are checkpoints, not delivery or evidence of a percentage
 complete. The next major milestone is whole-production Rust compilation;
 behavioral acceptance remains required after that milestone.
 
-Latest authenticated FULL run is A887, before the isolated clone follow-up:
-all26 production + unchanged oracle emit/parse, independentjavac_exit0,
-closure26/deps0/resources0; RustFAIL4 (Class/reflection2 + URL2), oracle0,
-invalid1/reachednoop0, unsupported/stubs0. Date's previous error and reached
-SDF no-op are removed. This is not whole-CLI compilation/parity acceptance.
-Selected Date/SDF/canonical owner checkpoint and current A889 clone/argument
-verification: docs/commons-cli-native-date-checkpoint.txt. Expanded Date
-original/generated behavior, environment/assets and preservation6 pass; the
-broader argument/provider group87PASS/1 pre-existing assertion is explicitly
-recorded, not hidden. Most recent FULL evidence remains A887, not A889.
-Reflection deployment-world question is pending with the user; existing goal
-does not authorize silently restricting original class availability. See
- docs/commons-cli-reflection-runtime-plan.txt. URL, reflection, exposed SOURCE
-Writer adapters and remaining date-default/platform joins remain required.
+Latest authenticated FULL run is A894, code checkpoint1cae360:
+all26 production + unchanged A708 oracle emit/parse; independentjavac0;
+closure26/deps0/resources0; original116 pin rows and final guards unchanged.
+RustFAIL4 (Class135/reflection347/URL400x2), oracle0; invalid1/reachednoop0,
+scanned unsupported/stubs0. No whole Rust compilation or CLI parity acceptance.
+Current component report: docs/commons-cli-url-namespace-checkpoint.txt.
+Build/focused46, URL+Date original/generated, environment1/assets9 and affected
+preservation6PASS. A893 first negative-test setup failure is explicitly preserved.
+A889 broader provider/argument87PASS/1pre-existing assertion remains attributed
+to that old producer, not newly greened. Class/URL runtime gaps remain larger than
+four local errors. No gate improvement versus A887: reassess architecture before
+further incremental repairs. URL plan docs/commons-cli-url-runtime-entry-plan.txt;
+reflection plan docs/commons-cli-reflection-runtime-plan.txt. Runtime-world choice
+is still unanswered; no class-availability restriction is authorized. Exposed
+SOURCE Writer adapters and Date/System/default-state joins remain required.
+Use optimized producer recipe for future full runs; A894 used opt0/debug0 and
+its1914.666s timing is not directly comparable with A887 opt1/debug0.
 
 The A755 ingress campaign is
 historical and its accepted successor contracts are closed. Maintain actual

@@ -1,3 +1,33 @@
+TERMINAL FULL MEASUREMENT — A894, 2026-11-24
+Code checkpoint 1cae3609e52c3e365996519e5fa3e4293f894081.
+.tmp/a894-url-symbol-authority/full-cli-r1/RESULT.json:
+FULL27_DIAGNOSTIC_NOT_PARITY; owned pipeline exit1 from generated Rust errors,
+terminal/reaped with no controller error/signal. All final source/view/pin/oracle/
+CLI+regular guards equal. All116 original pin rows untouched. Originaljavac0;
+26 production sources, no external production dependencies/resources, plus the
+unchanged A708 oracle6f9e5982d171212722c4f7a18f1ee34db05449a9135edb4f189d24c1f601fb7a.
+All27 translate/parse. RustFAIL4, all in Converter: Class135, reflection347,
+URL400 twice (nullable UTF16 input + concrete-to-erased result). Oracle0 errors.
+Generation failures0, parse0, scanned unsupported/stubs0, invalid-pattern files1,
+reached no-op calls0. This does NOT prove whole Rust compilation/CLI parity.
+Summary also reports unmodelled types286/calls45/upcasts59 and60 facade methods;
+these diagnostic counters are not classified away or evidence of acceptance.
+Full result supersedes historical A887 as the latest whole-corpus measurement.
+Aggregate: .tmp/a894-url-symbol-authority/CHECKPOINT-RESULT.json.
+
+Full1914.666s; translation1698.150, assembly197.389, check11.528s.
+Producer is opt0/debug0, unlike A887 opt1/debug0; do NOT call the timing delta
+a translator regression measurement. Use established optimized build-normal.py
+recipe for future broad runs; do not repeat a full run solely for timing now.
+No delivery-gate improvement relative to A8874 errors: the namespace/ordinary
+Date-return batches close component contracts but not the next full-compile gate.
+Incremental repair campaign is stopped for architectural reassessment. Updated
+URL entry plan records real native-runtime requirements and rejects unsafe
+partial provider registration/general demand-solver scope disguised as boxing.
+Reflection runtime-world/deployment preference remains unanswered. Full goal,
+all acceptance gates, Date/System/default-state and Writer behavior remain open.
+No new runtime-world restriction or partial completion claim is authorized.
+
 2026-11-24 — native/SOURCE URL namespace checkpoint
 
 CLI goal remains ACTIVE and UNFULFILLED. This batch repairs constructor/type
@@ -52,9 +82,7 @@ callback1, RNG2, CSV Character1 and nullable text1. Receipt preservation-r1/RESU
 records separate authenticated CLI/regular artifacts built from the same frozen
 source in host-target (the focused/full producer target was not mutated), exact
 selected test names, source/producer guards, environment and terminal reaping.
-Fresh fullCLI is still RUNNING on the A894 focused pair. Its final receipt will
-be appended after terminal evidence; do NOT claim a new full pass. Most recent
-terminal full corpus is historical A887 RustFAIL4, not A894 acceptance.
+Fresh fullCLI is now terminal RustFAIL4; details above. It is not acceptance.
 
 Next architecture entry
 Read docs/commons-cli-url-runtime-entry-plan.txt. Historical A887 converter

@@ -1,3 +1,47 @@
+FOLLOW-UP ENTRY EVIDENCE — A895, 2026-11-24
+
+Fresh original JDK19 constructor measurement:
+.tmp/a895-url-runtime-entry/original-r1/{RESULT.json,1.stdout,DECODED.json}
+27 records, original commands exit0/reaped, fixture/java/javac/modules SHA256
+bookends equal, -Xss8m and RUST_MIN_STACK8388608. This is original measurement,
+not Rust parity or acceptance. No equality, DNS lookup or URL connection test.
+Null produces MalformedURLException with retained NPE cause. Absolute paths
+retain dot segments; port70000 is accepted; invalid negative ports retain an
+IllegalArgumentException cause. Scheme lowercasing does not lowercase stored
+host spelling. Lone UTF16 surrogates survive in path/external form. These facts
+rule out blindly substituting a generic normalized UTF8/16-bit-port URL parser.
+Independent identity-original-r1/RESULT.json adds six original observations:
+HTTP numeric-loopback URLs with omitted port and explicit :80 have distinct
+reference identities/external forms but equal values and hashes; aliases retain
+identity. This is original evidence, not accepted native Rust Eq/Hash behavior.
+
+CURRENT completed A894 Converter unit (full run still pending at audit time):
+.tmp/a895-url-runtime-entry/CURRENT-GENERATED-ENTRY.json records exact frozen
+CLI/regular paths+hashes, generated-unit hash and before/after guards. URL::new
+still passes Option<JavaString> to JavaNetURL::new_result Into<String>, then
+emits an explicit Concrete -> ErasedObject compile refusal. A887 is no longer
+the only evidence for those seams; this is not a terminal full-crate result.
+
+Transport/behavior architecture review corrected an overstatement: runtime
+JavaErasedValue storage has independent operation projections, not one mandatory
+Object vtable. Full Equals/Hash/String operations are imposed by the compiler
+provider recipe/factory. However, omitting projections currently reaches native
+identity fallback for equality and an eventual hash panic. That is not safe
+partial support. Existing RustSlotShape/erased paths do not carry guaranteed
+operation availability or required operations through aliases, fields,
+containers and callback contracts. Required operations union, while guaranteed
+availability intersects at joins. A general safe demand solver is a new compiler
+dimension, with broad preservation risk, not a cheap URL registration patch.
+Counterexamples include Object a=echo(url);a.equals(a), and a URL stored in
+Map<String,Object> then read through values().iterator().next().equals(...).
+An unrelated proven String comparison must keep working when URL exists.
+
+Do not start that solver or weaken complete provider proofs from this audit.
+Compare real native URL owner/operations against the pending deployment/runtime
+choice before expanding the campaign. Class-keyed CLI maps demand equality/hash
+for Class keys, not automatically URL values, but that observation alone does
+not prove safe generic erasure. No runtime-world restriction is authorized here.
+
 2026-11-24 — URL runtime redesign entry plan; NOT an acceptance result
 
 No deployment/profile restriction has been approved by this document. Options
