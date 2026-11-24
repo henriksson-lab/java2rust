@@ -1,5 +1,27 @@
 2026-11-24 — Verified selected native fixed-date CLI checkpoint
 
+LATEST FOLLOW-UP: A892 ordinary Date-return producer boundary
+After6a92d77, an actual independent System/Date entry fixture revealed that an
+ordinary SOURCE helper returning Date bypassed the supported literal SDF producer,
+even though the generic Converter lambda worked. The slot dispatcher now completes
+native_date::lower_parse AFTER canonical/original erasure and BEFORE generic facade
+shortcuts, then applies the existing actual-to-target slot conversion. No new
+patterns, parser/runtime bodies or admission rules are introduced.
+Maintained Date fixture adds ordinary helper success, ParseException offset and
+null NPE. OriginalJDK19 run0 PASS; fresh A892 buildPASS150.389s, focused28 PASS,
+expanded original/generated Date run0 PASS, environment1/assets9 PASS. All source/
+producer guards and reapingPASS, RUST_MIN_STACK8388608. Evidence:
+ .tmp/a892-date-ordinary-return/{ROLES.json,SOURCE-ROWS.json,focused-r1/RESULT.json}.
+CLI 225bba271f47c19d3e54e7a9b90898c94f687460ea2c47fad3bb91d30e0303b4
+regular ba948a71bfc7c6301c4e33ae355c0a499b543050d95f2d016248ec4c95030fab
+Only the exact existing native Date producer hook changed; no Numbers/RNG/CSV
+paths or runtime assets changed. Prior A889 preservation6 remains explicitly
+that producer's evidence, not a new broad sweep. Full corpus is still A887;
+no whole-CLI compilation/parity or updated full-count inference is claimed.
+New entry audits: docs/commons-cli-system-url-entry-gates.txt.
+
+Earlier Date delivery evidence follows.
+
 The CLI delivery goal remains ACTIVE and incomplete. Husky is unavailable;
 verification is local/offline with pinned OpenJDK19. Original Apache sources,
 unchanged A708 oracle and generated production bodies were not edited.

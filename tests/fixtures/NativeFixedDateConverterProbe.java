@@ -30,6 +30,9 @@ public class NativeFixedDateConverterProbe {
     static int cloneOverload(Object value) { return 1; }
     static int cloneOverload(Date value) { return 2; }
     static Date converted(String value) throws Throwable { return converter(Date.class).apply(value); }
+    static Date directlyParsed(String text) throws java.text.ParseException {
+        return new SimpleDateFormat("EEE MMM dd HH:mm:ss zzz yyyy").parse(text);
+    }
     static Date wrapped(String value) throws Throwable {
         try { return converted(value); }
         catch (java.text.ParseException cause) { throw new CliParseException(cause); }
@@ -37,6 +40,13 @@ public class NativeFixedDateConverterProbe {
 
     public static int run() throws Throwable {
         Converter<Date, ?> converter = converter(Date.class);
+        inputs = 0;
+        Date direct = directlyParsed(input("Thu Jan 01 00:00:00 UTC 1970"));
+        if (inputs != 1 || direct.getTime() != 0L) return 28;
+        try { directlyParsed("Thu Xxx 01 00:00:00 UTC 1970"); return 29; }
+        catch (java.text.ParseException expected) { if (expected.getErrorOffset() != 4) return 30; }
+        try { directlyParsed(null); return 31; }
+        catch (NullPointerException expected) { }
         inputs = 0;
         Date first = converter.apply(input("Thu Jan 01 00:00:00 UTC 1970"));
         if (inputs != 1 || first.getTime() != 0L) return 1;

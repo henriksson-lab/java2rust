@@ -558,3 +558,36 @@ fn explicit_and_constructor_arguments_complete_fresh_clone_object_transport() {
         }
     }
 }
+
+#[test]
+fn ordinary_date_return_completes_whole_selected_formatter_before_facade_receiver() {
+    let base=context(facts());let env=environment();let expr=expression("java.text.SimpleDateFormat");
+    let target=Box::leak(Box::new(RustSlotShape::for_storage(date_type())));
+    let ctx=LowerCtx {current_return_shape:Some(target),..base};
+    let returned=lower_return_stmt(Some(&expr),&env,true,ctx);
+    let text=emit::emit_expr(&RustExpr::Block {stmts:vec![returned],tail:None});
+    assert_eq!(text.matches("JavaSimpleDateFormat::new_cli_fixed()").count(),1,"{text}");
+    assert_eq!(text.matches(".parse_result(").count(),1,"{text}");
+    assert!(!text.contains("compile_error!") && !text.contains("Default"),"whole producer, not independent SDF birth: {text}");
+    assert!(text.contains("return Ok("),"checked return completion: {text}");
+}
+#[test]
+fn fixed_parse_slot_completion_preserves_native_nullable_and_object_destinations() {
+    let ctx=context(facts());let env=environment();let expr=expression("java.text.SimpleDateFormat");
+    for (kind,slot) in [
+        ("assignment",Slot::Assignment(RustSlotShape::for_storage(date_type()))),
+        ("argument",Slot::Argument(RustSlotShape::for_storage(date_type()))),
+        ("nullable-return",Slot::Return(RustSlotShape::for_storage(crate::types::nullable_java_type(date_type())))),
+        ("object-return",Slot::Return(RustSlotShape::for_storage(ty("Object")))),
+        ("object-assignment",Slot::Assignment(RustSlotShape::for_storage(ty("Object")))),
+    ] {
+        let value=lower_expr_for_slot(&expr,&env,slot,ctx);let text=emit::emit_expr(&value);
+        assert_eq!(text.matches("new_cli_fixed()").count(),1,"{kind}: {text}");
+        assert_eq!(text.matches(".parse_result(").count(),1,"{kind}: {text}");
+        assert!(!text.contains("compile_error!"),"{kind}: {text}");
+        if kind.starts_with("object-") {
+            assert!(text.contains("java_original_reference()"),"{kind} retains original Date: {text}");
+        }
+        if kind=="nullable-return" {assert!(text.contains("Some("),"{kind}: {text}");}
+    }
+}

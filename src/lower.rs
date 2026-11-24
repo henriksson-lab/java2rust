@@ -94245,6 +94245,12 @@ fn lower_expr_for_slot_with_refinements_impl(
     if let Some(value)=lower_plain_object_birth_for_slot(expr,env,&slot,ctx){return value;}
     if let Some(value) = source_producer_reference::erase_for_slot(expr, env, &slot, ctx, refinements) { return value; }
     if let Some(value)=lower_canonical_erased_reference_for_slot(expr,env,&slot,ctx,refinements){return value;}
+    // Complete the selected fixed formatter producer before a generic facade
+    // path can lower its constructor independently. Object destinations above
+    // still retain the complete Date through their original-provider boundary.
+    if let Some((value, actual)) = native_date::lower_parse(expr, env, ctx) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some((value,actual))=lower_native_string_concat_with_actual(expr,env,ctx,refinements){
         return apply_expr_to_slot_via_plan(value,actual,&slot,ctx.facts);
     }

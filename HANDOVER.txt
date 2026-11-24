@@ -1,3 +1,20 @@
+LATEST FOLLOW-UP after6a92d77: A892 ordinary SOURCE Date return repair.
+Goal still ACTIVE/incomplete; current selected Date checkpoint report has details.
+A890 System/Date wholepath original0, A889 Rust packagingFAIL43 exposed ordinary
+Date-return helper bypass independently of missing System bridge. Main slot hook
+now completes existing selected SDF producer after canonical erasure before facade
+shortcuts. Build150.389s PASS; focused28 + expanded Date original/Rust0 +environment1
+/assets9 PASS, frozen3793 input guards/current pair/reaping8MB PASS.
+Artifacts .tmp/a892-date-ordinary-return/; ROLES.json exact CLI/regular pair.
+New audit docs/commons-cli-system-url-entry-gates.txt records complete bootstrap
+profile requirement and native/SOURCE URL symbol collision. No partial System
+map or guard-only URL patch was promoted. Next URL work needs coherent symbol,
+constructor, projection and support closure batch; generic System bridge needs
+declared boot/launch profile. Reflection deployment choice STILL unanswered.
+Most recent FULL corpus remains A8874 errors/reflection+URL/noop0, not A892.
+Prior A889 preservation6 and one pre-existing selected assertion remain attributed
+to those producers; no new broad/full sweep inferred. All writers closed.
+
 VERIFIED CHECKPOINT 2026-11-24: selected native fixed-date CLI support.
 Goal ACTIVE and incomplete; no pause/completion requested. Husky unavailable;
 local offline Rust/pinned JDK19 works. This batch follows be4d4ae; git HEAD/log

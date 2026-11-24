@@ -1,0 +1,77 @@
+2026-11-24 — System/Date and URL entry gates; no scope reduction
+
+Reflection runtime-world preference remains pending. The existing goal and full
+CLI acceptance gates are unchanged. These audits use actual untouched inputs
+and authenticated A889 producer, not hypothetical generated-code corrections.
+
+System property/default-state join
+
+Prior original audit .tmp/a882-date-system-property-audit/BRIDGE-PLAN.txt was
+rechecked against6a92d77. New whole-path fixture and audit:
+ .tmp/a890-system-date-entry/NativeSystemDatePropertyProbe.java
+ .tmp/a890-system-date-entry/{ORIGINAL-RESULT.json,BASELINE-RESULT.json,ENTRY-AUDIT.md}
+Pinned JDK19 original run0 PASS. A889 generation succeeds; maintained packaging
+fails43 Rust errors before execution. All fixture/tools/modules/source/producer
+hash guards match; children reaped, -Xss8m/RUST_MIN_STACK8388608. No Rust parity.
+
+Actual producer/storage/consumer defects: nullable retained UTF16 arguments are
+sent to AsRef<str>/scalar setters; old getter uses environment lookup and fresh
+headers; set_property returns Option<String> and mutates environment; overloaded
+get_property_1 is called but missing; default getter has nonoptional result;
+clear_property is an unimplemented generic facade. A setter!=null comparison is
+already folded to true, so replacing runtime bodies alone cannot fix semantics.
+Default String.toLowerCase emits a missing retained-carrier method. A direct
+Date-return helper also bypassed whole SDF construction; THAT sub-boundary was
+subsequently repaired and verified separately on A892, without claiming the
+System fixture now passes or guessing its new error count.
+
+Correct shared state is understood: UTF16 map retains original value/default/
+previous headers; all actual arguments run before null/empty key/value validation;
+boot generic Locale is captured before mutation, FORMAT stays lazy, and timezone
+property changes do not reset an already initialized timezone cache. Existing
+optional-return SLOT + ResultWrapped ABI can express this without a new enum.
+System-only sources need an explicit process-support demand, not accidental
+whole-platform facade imports. Namespace/backend/descriptor authority must be
+one exact static System receipt, never a leaf-name/arity match.
+
+The bootstrap profile is a real prerequisite. Date's current sparse store seeds
+locale fields only. JDK19 initial properties also include VM VersionProps/pairs
+and39 native platform slots; java.class.path is PRESENT EMPTY in the measured
+original, and java.version/java.home/os/user.name/encoding/etc are valid keys.
+A sparse-map None fallback would invent absence. Generic System support needs a
+complete declared boot/launch/native profile, or explicit unresolved initial-key
+knowledge until that profile exists. Do not silently use getenv, fabricate VM
+metadata or call valid unsupported properties absent. System.lineSeparator also
+retains its INITIAL property header independently of later property mutations.
+Full getProperties/setProperties additionally needs shared mutable Properties
+ownership/non-String entries/replacement; the four-method bridge does not prove it.
+Exact read-only plans .tmp/a889-system-state-entry-audit/ENTRY-PLAN.txt and
+.tmp/a882-date-system-property-audit/BRIDGE-PLAN.txt. No broad System bridge was
+implemented from incomplete bootstrap evidence.
+
+URL constructor namespace/symbol closure
+
+Historical A849 source URL(String) counterexample was revalidated on A889. Original
+JDK prints3. Current source owner still emits URL::new_result BEFORE ordinary
+SOURCE constructor planning. Raw and maintained packaged outputs contain two URL
+owners: native ClassLoader shim plus the real SOURCE class. Packaged compile and
+thin caller fail, including duplicate definitions and conflicting implementations;
+separate support-import/trait failures are preserved, not hidden.
+Evidence .tmp/a891-url-constructor-authority-entry/RECOVERED-RESULT.json and
+ .tmp/a891-url-packaged-entry/{ASSESSMENT.json,RECOVERED-RESULT.json,SYMBOL-PLAN.txt}.
+Initial owner-selector and packaging-pyc guard recipe errors were retained;
+recovery uses unchanged emission, bytecode-disabled assembly and exact source/
+producer/tool hashes. Only newly added caches were removed; no source bytes changed.
+
+A guard-only patch cannot close this whole path. Required coherent batch:
+1. Select genuine java.net.URL(String) through exact namespace, plain construction,
+   resolved String descriptor and current default-backend authority; SOURCE,
+   foreign, binder, prefix-shadow and mapped constructors remain with normal plans.
+2. Separate compiler-owned native URL physical symbol/domain from SOURCE URL.
+   Update BOTH runtime definitions, constructors, slot/signature projections,
+   ClassLoader and CodeSource resource producers consistently. Deleting a duplicate
+   struct while leaving resource methods bound to SOURCE URL::new is unsound.
+3. Verify native and SOURCE ownership together and diagnose independent support
+   closure failures. No name equality may certify original URL identity/value ops.
+This symbol batch does not establish actual URL parser/handler/DNS equality/hash
+semantics or unrestricted class loading. Those runtime entry plans remain open.
