@@ -70,11 +70,12 @@ def cargo_records(path):
         if value.get('reason')=='compiler-artifact':out.append(value)
     return out
 
-def cargo_role(records,manifest,name,kind,test):
+def cargo_role(records,manifest,name,kind,test,expected_opt_level='0'):
+    if expected_opt_level not in ('0','1'):raise RuntimeError('unsupported expected producer opt level')
     matches=[r for r in records if Path(r.get('manifest_path','')).resolve()==Path(manifest).resolve()and r.get('target',{}).get('name')==name and r['target'].get('kind')==kind and r.get('profile',{}).get('test')is test and r.get('executable')]
     if len(matches)!=1: raise RuntimeError(f'expected one Cargo role {name}/{kind}/{test}, got {len(matches)}')
     r=matches[0]
-    if r['profile'].get('opt_level')!='0' or r['profile'].get('debuginfo')!=0:raise RuntimeError('unexpected verified build profile')
+    if r['profile'].get('opt_level')!=expected_opt_level or r['profile'].get('debuginfo')!=0:raise RuntimeError('unexpected verified build profile')
     return r
 
 def copy_artifact(source,destination,artifacts):

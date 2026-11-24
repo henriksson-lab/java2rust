@@ -59,6 +59,16 @@ class VerifierContracts(unittest.TestCase):
         self.assertEqual(s.cargo_role([row],'/a/Cargo.toml','probe',['lib'],True),row)
         for records in [[row,row],[{**row,'manifest_path':'/wrong/Cargo.toml'}],[{**row,'profile':{**row['profile'],'test':False}}]]:
             with self.assertRaises(RuntimeError):s.cargo_role(records,'/a/Cargo.toml','probe',['lib'],True)
+    def test_cargo_role_opt_level_requires_explicit_match_and_keeps_old_default(self):
+        row={'manifest_path':'/a/Cargo.toml','target':{'name':'probe','kind':['lib']},'profile':{'test':True,'opt_level':'0','debuginfo':0},'executable':'/host'}
+        self.assertEqual(s.cargo_role([row],'/a/Cargo.toml','probe',['lib'],True),row)
+        optimized={**row,'profile':{**row['profile'],'opt_level':'1'}}
+        self.assertEqual(s.cargo_role([optimized],'/a/Cargo.toml','probe',['lib'],True,expected_opt_level='1'),optimized)
+        for record,expected in [(optimized,'0'),(row,'1'),(row,'2')]:
+            with self.subTest(expected=expected),self.assertRaises(RuntimeError):
+                s.cargo_role([record],'/a/Cargo.toml','probe',['lib'],True,expected_opt_level=expected)
+        with self.assertRaises(RuntimeError):s.cargo_role([optimized],'/a/Cargo.toml','probe',['lib'],True)
+
     def test_bookend_detects_mutation(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'input';p.write_text('before');rows=s.file_rows([p]);s.check_rows(rows,'input');p.write_text('after')

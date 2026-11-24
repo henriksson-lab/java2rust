@@ -1,3 +1,12 @@
+Latest saved checkpoint, 2026-11-25:
+docs/commons-cli-jvm-interface-checkpoint.txt records committed interface support,
+verified actual56-callback/82-row parity, and the fresh complete420-site diagnostic:
+305lowered/11lowering-frontiers/104blocked. Prior220lowering successes all preserved.
+Whole generated CLI crate compilation/full parity remain UNPROVED; all acceptance
+requirements below stay unchanged. User requested pausing at this saved checkpoint.
+
+----- Earlier checkpoints (historical where superseded) -----
+
 Latest JVM checkpoint, 2026-11-24:
 docs/commons-cli-jvm-conditional-checkpoint.txt records the verified conditional/
 checked-reference batch and bounded actual Option.Builder parity milestone. Prior

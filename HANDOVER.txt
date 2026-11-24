@@ -1,3 +1,55 @@
+SAVED PAUSE CHECKPOINT — fullCLI goal UNFULFILLED — 2026-11-25
+User requested pause when suitable. Work ends at this verified boundary with all
+jobs terminal/reaped and all Main/source guards released. Resume only on request.
+Current report: docs/commons-cli-jvm-interface-checkpoint.txt (read first).
+Goal scope/pin/acceptance unchanged: all26 CLI1.9.0 sources at698b238276c0e22e97e4aec703a0b00201d29666.
+
+Commits bc0da68 interfacefoundation +2111550 statefulOption/retryverifier.
+Freshactual R3 TERMINAL PASS .tmp/a932-focused-r3/CONSOLIDATED.json:
+56callbacks compile/execute82BYTE-EXACTJava/Rust rows,
+SHA9122a60b01c5672b57892dcf09d3af023044d410758f742089b58398902d68bb.
+All26/116pin/32definitions retained,364unbound/420manifest explicit. Emptyruntime
+classpath/checkJNI/8MB, guardsEqual/reaped. R3actual728.418s; R2old171core+26row
+composition and R1oldruntime5/docs7 explicitlyattributed, notfreshR3fullsuite.
+R1/R2 harness-only visibility/count failures retained; no production failure there.
+
+FreshFULL420 audit36921 TERMINAL COMPLETE_PINNED_DIAGNOSTIC_NOT_ACCEPTANCE:
+.tmp/a934-full-cli-opt1-r1/{RESULT,CONSOLIDATED,full-audit}.json. AllguardsEqual/
+reaped; source26/pin116/definitions32/callers423/deps0. Selection411/9frontier;
+planning316/95frontier; binding316; lowering305/11frontier/104blocked.
+All420originalsites mapped; allhistorical220lowerpasses preserved;85newlowerpasses.
+WholeRustcrate and fullCLIparity NOT attempted/proved. No goalcompletion claim.
+NormalCLI cc14aa72fc6a18a930f796d2ccda50d73002d49e23ce3974c8af2abfb82f683e,
+regularrlib556c56d98f0d001789b3e5f8c898273fdc156b4a663136799dad506139586d4f,
+underfullaudit/producer (notlibtest). Normalopt1/debug0/assertions+overflowon,
+freshCargoroles/source/pin/toolbookends. ActualR3APIhost42c3c298c8c6e8b5501fcd1dc00f7d2e256ffc6b7ff34b7fac4a67dc838b0cea.
+
+Reviewed profileoption usedforbaseline promoted into maintainedauditdriver/support
+andpuretested46checks afteraudit; noRustchange. Next broad runexplicit
+--producer-opt-level1, neverassumetargetdebug identity. No isolatedopt1speedupclaim.
+Allagentswritersclosed. No old execsessions needpoll/restart. .tmp excludedcommit.
+
+Next coherent priorities (no implementation started during pause):
+- Consider private immutable planningepoch/cache: code-proved triple fullinput/JDK
+  scans percall, repeatedrawunitparse andwholeProgram equality; retainpublicstale
+  checks plus pre/post publication guards. Report .tmp/a934-performance-code-review.
+- Largest actual family:40callback result-usecast frontiers. Isolated publicGEN
+  exporter .tmp/a933-result-use-candidate CLOSED/guarded:1011callsobservedonce,
+  43referencecasttapes; actualNoCheck for Properties.put(List<String>.get), true
+  String/Source/arraycasts elsewhere, oneactualHelpFormatter unboxinggap.
+- Implementsealedreceipt→exactmechanicalnestmatehelper→metadata/definitions/
+  binding/lowering with canonicalbodyguards; .tmp/a933-INTEGRATION-GATE.txt and
+  cast-helper-authentication-plan/PLAN.txt. Same-owner staticcasthelper UNSOUND
+  afterfailedclinit; empty nestednestmate measuredsafe. No Sourcealgorithmcopying.
+- Separate realgaps:9pre-this argumentframes; catch EXCEPTION_PARAMETER TYPE+
+  JavaThrowable completion; functionalcreation/SAM/methodrefcaller/lifetimes.
+  JVMthinmethodref factories mayavoidwideJNI; arbitrarySourceLambda bodies stayRust.
+- PreserveA663/native/otherCommonsbacklog unchanged. CLI remains soleactive delivery.
+Do not rerunfullcorpusforeachfix or promote unverifiedcandidate code. Usefocused
+contracts/coherentbatches and fresh authenticated milestone receipts.
+
+----- Earlier notes (historical where superseded) -----
+
 A931 ACTUAL BUILDER MILESTONE PASSED — goal ACTIVE / fullCLI UNFULFILLED
 2026-11-24. Latest note supersedes pending-run status below. Code ea00f60;
 this documentation commit records its fresh production evidence.

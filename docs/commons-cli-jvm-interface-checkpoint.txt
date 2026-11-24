@@ -1,0 +1,125 @@
+Saved CLI pause checkpoint, 2026-11-25
+
+The full Apache Commons CLI delivery goal is UNFULFILLED. The user requested a
+pause at a suitable checkpoint. All verification jobs are terminal and reaped.
+No production scope, correctness gate or original input has been relaxed.
+
+Committed implementation
+bc0da68: authenticated public-interface planning/binding/lowering and JVM runtime.
+2111550: stateful Option behavioral coverage and finite authenticated retry mode.
+Original public top-level java.base interface selections carry an opaque exact
+owner/module/member/descriptor/mode receipt. A fixed-arity publicLookup MethodHandle
+performs explicit invoke_interface without acquiring an interface JNI method ID or
+initializing that interface. Existing virtual/nonvirtual interface refusals remain.
+I/Z/C/V/reference transport preserves aliases and actual target Throwable identity.
+Source/nonpublic/nested interface eligibility and generic result casts remain
+separate contracts; absence of an exposed frontier does not establish their support.
+
+Verified actual CLI slice
+.tmp/a932-focused-r3/CONSOLIDATED.json and RESULT.json are terminal PASS evidence.
+All 26 untouched production inputs, 116 pin rows, 420 callback entries and 32
+scaffold definitions remain in scope. Exactly 56 callbacks execute; the other364
+are explicitly unbound, not accepted. The slice extends the previous Builder51
+with acceptsArg, private add(String), clearValues, hasValueSeparator and package
+processValue(String). Source algorithms execute in generated Rust; observer
+adapters only invoke entry points and read list contents/identity.
+Generated Rust compiles and executes82 rows BYTE-EXACT to independent original Java:
+ SHA256 9122a60b01c5672b57892dcf09d3af023044d410758f742089b58398902d68bb
+It covers limits, separators, empty tokens, UTF16, nulls, errors, shared/independent
+list state and clear/refill while retaining the original56-row prefix.
+Runtime classpath is empty; Source classes are authenticated scaffold bytes;
+-Xcheck:jni is enabled, Rust stack8388608 and Java stacks8MB. Final source, tool,
+producer and pin guards equal; all started children reaped. Actual test728.418s.
+R3 API host .tmp/a932-focused-r3/producer/root-libtest:
+ 42c3c298c8c6e8b5501fcd1dc00f7d2e256ffc6b7ff34b7fac4a67dc838b0cea
+This is a libtest/API producer, not the normal CLI/regular-rlib pair below.
+
+Evidence attribution and retained failures
+R3 executes actual CLI afresh;171 contract observations and26-row composition
+parity are explicitly reused from the unchanged-production R2 source/hosts.
+Five standalone runtime hosts plus seven compile-fail documentation checks remain
+attributed to R1, with unchanged runtime/production sources. No complete fresh R3
+suite or broad Native Numbers/RNG/CSV pass is claimed. The retry verifier has33
+pure Python checks; the subsequently promoted profile recipe has46 combined checks.
+R1 actual setup failed65.03s on a stale Public-only assertion after deliberately
+adding private/package helpers. R2 failed83.05s on the stale method count33 vs38.
+Both failures occurred before translation. The corrections preserve exact original
+visibility and derive the method count from the exact declaration set, with unique
+original IDs. Reuse accepts only that reviewed assertion patch plus three checker
+recipe paths, authenticates old source/log/host/tool/pin evidence and always runs
+actual CLI afresh. Legacy logs lacked historical digests: import cross-checks their
+recorded verdicts and pins observed log bytes; it does not invent old log hashes.
+
+Fresh full-manifest diagnostic
+.tmp/a934-full-cli-opt1-r1/{RESULT,CONSOLIDATED,full-audit}.json are terminal.
+Status COMPLETE_PINNED_DIAGNOSTIC_NOT_ACCEPTANCE. All final guards equal, children
+reaped, all26 inputs/116pin rows unchanged,32 definitions/423physical callers and
+zero metadata dependency units. Normal CLI and regular rlib are authenticated from
+the same fresh Cargo build, opt1/debug0, assertions/overflow checks on, incremental
+false. Executed recipe was the reviewed isolated profile candidate; its exact four
+script changes were promoted afterward and pure-tested, without Rust changes.
+ CLI producer/new-java2rust:
+ cc14aa72fc6a18a930f796d2ccda50d73002d49e23ce3974c8af2abfb82f683e
+ regular producer/libnew_java2rust.rlib:
+ 556c56d98f0d001789b3e5f8c898273fdc156b4a663136799dad506139586d4f
+All producer paths above are relative to that full-audit workspace.
+
+Stage             current420              historical A929420
+Selection         411ok /9frontier         411ok /9frontier
+Planning          316ok /95frontier        258ok /153frontier
+Binding           316ok                    258ok
+Lowering          305ok /11frontier        220ok /38frontier
+Other rows were blocked by earlier stages, not silently passed. All420 sites match
+by original raw-source/owner/declaration/kind/range/action identity. Every prior220
+lowering success remains successful;55 previously unattempted and30 formerly failing
+rows now lower. This proves per-callback diagnostic progress, NOT whole generated
+crate compilation or full behavioral acceptance; both remain not_attempted here.
+
+Current distinct-row frontier families (overlap; do not sum to95):
+40 generic invocation result-use casts;22 unsupported expressions/functional creation;
+13 try/catch/finally;12 argument conversions;12 executable class-literal TYPE sites;
+9 reference cast/instanceof;9 dynamic constructor-argument selections;2 array creation;
+1 type-variable conditional;1 field selection;1 array component. Eleven callbacks
+also retain lowered compile-error tokens. No current full-CLI acceptance is claimed.
+
+Timing/strategy evidence
+Full audit wall1038.170s: shared preparation264.720s (context224.458s plus replay
+39.623s), body planning733.361s, lowering14.499s. Preparation subphases are nested;
+do not double-count. Historical A929 took1330.454s on different code/profile, so
+this is not an isolated opt1 speedup measurement. Captured actual R3 profiling also
+shows substantial preparation/replay cost; no phase timings were fabricated.
+Read-only code review proved three repeated complete retained-input scans per
+method/new planning lookup, additional full-unit parsing and scans on field/local
+lookups, and repeated whole-Program equality during operation lookup. Their exact
+runtime shares are unmeasured. A private immutable planning epoch with mandatory
+pre/post publication guards and policy-specific syntax caches is the proposed safe
+optimization; public stale checks and canonical-body/origin negatives must remain.
+
+Next work, prepared but NOT promoted
+1. Reconcile final callback frontier examples with existing architectural reviews.
+2. Consider the timeboxed private planning-epoch optimization before expanding
+   receipt queries; it must preserve all producer/source/tool/pin correctness gates.
+3. Implement exact invocation-result-use authority, then authenticated mechanical
+   CHECKCAST helpers through metadata, definitions, storage, binding and lowering.
+   Nominal Java type, declared physical return and actual use completion differ.
+   Real Properties.put calls need NoCheck despite List<String> source typing;
+   List.get consumers and toArray require exact String/Source/array casts.
+   The isolated public-GENERATE exporter observed1011 original calls,43 reference
+   cast tapes; one real HelpFormatter stream result additionally needs unboxing.
+4. Keep pre-this frames, catch-type/Throwable completion and real JVM SAM creation
+   as separate coherent whole-path contracts. Method-reference factories may avoid
+   unnecessary wide JNI work; arbitrary Source lambda bodies must still be Rust.
+No Source body/pin/generated algorithm patch, placeholder or no-op facade is allowed.
+
+Detailed saved plans/evidence
+.tmp/a933-INTEGRATION-GATE.txt
+.tmp/a933-result-use-candidate/{CLOSED.json,SCHEMA.txt,CANDIDATE.patch}
+.tmp/a933-result-use-cast-inventory.json
+.tmp/a933-cast-helper-authentication-plan/PLAN.txt
+.tmp/a934-cast-interface-review/EARLY-PLANNING.txt (partial, not final counts)
+.tmp/a934-lowering-completion-review/LOOKAHEAD.txt (partial)
+.tmp/a934-construction-functional-review/{PLAN.txt,METHOD-REFERENCE-ALTERNATIVE.txt}
+.tmp/a934-performance-code-review/REPORT.txt
+.tmp/a934-reuse-batch-candidate (reviewed optional pure-import batching, NOT promoted)
+These scratch plans are available locally and excluded from commits. Resume from
+this report and the maintained runners; no live job needs restarting.

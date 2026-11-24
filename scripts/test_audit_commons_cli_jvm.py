@@ -2,6 +2,8 @@
 import sys
 sys.dont_write_bytecode = True
 import copy
+import contextlib
+import io
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -12,12 +14,13 @@ driver = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(driver)
 
 
-def cargo_rows():
+def cargo_rows(opt_level='0'):
     base = {'manifest_path': '/source/Cargo.toml', 'package_id': 'path+file:///source#new-java2rust@0.1.0',
-            'profile': {'test': False, 'opt_level': '0', 'debuginfo': 0}}
-    return [{**base, 'target': {'name': 'new-java2rust', 'kind': ['bin'], 'crate_types': ['bin']},
+            'profile': {'test': False, 'opt_level': opt_level, 'debuginfo': 0,
+                        'debug_assertions': True, 'overflow_checks': True}}
+    return [{**base, 'profile': dict(base['profile']), 'target': {'name': 'new-java2rust', 'kind': ['bin'], 'crate_types': ['bin']},
              'executable': '/target/debug/new-java2rust', 'filenames': ['/target/debug/new-java2rust']},
-            {**base, 'target': {'name': 'new_java2rust', 'kind': ['lib'], 'crate_types': ['lib']},
+            {**base, 'profile': dict(base['profile']), 'target': {'name': 'new_java2rust', 'kind': ['lib'], 'crate_types': ['lib']},
              'executable': None, 'filenames': ['/target/debug/libnew_java2rust.rlib', '/target/debug/libnew_java2rust.rmeta']}]
 
 
@@ -44,6 +47,54 @@ def report_fixture():
 
 
 class AuditDriverContracts(unittest.TestCase):
+    def test_producer_opt_level_is_explicit_and_finite(self):
+        base = ['--root', '/source', '--workspace', '/fresh', '--cargo-home', '/cargo',
+                '--jdk-home', '/jdk', '--commons-cli-source', '/pin']
+        self.assertEqual(driver.arguments(base).producer_opt_level, '0')
+        self.assertEqual(driver.arguments(base + ['--producer-opt-level', '1']).producer_opt_level, '1')
+        for bad in ('2', '3', 's', '-1'):
+            with self.subTest(bad=bad), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                driver.arguments(base + ['--producer-opt-level', bad])
+            self.assertEqual(error.exception.code, 2)
+
+    def test_producer_environment_changes_only_optimization(self):
+        zero = driver.producer_profile_environment('0')
+        one = driver.producer_profile_environment('1')
+        self.assertEqual(zero, {**one, 'CARGO_PROFILE_DEV_OPT_LEVEL': '0'})
+        self.assertEqual(one['CARGO_PROFILE_DEV_OPT_LEVEL'], '1')
+        self.assertEqual(one['CARGO_PROFILE_DEV_DEBUG'], '0')
+        self.assertEqual(one['CARGO_PROFILE_DEV_DEBUG_ASSERTIONS'], 'true')
+        self.assertEqual(one['CARGO_PROFILE_DEV_OVERFLOW_CHECKS'], 'true')
+        self.assertEqual(one['CARGO_PROFILE_DEV_INCREMENTAL'], 'false')
+        self.assertEqual(one['CARGO_INCREMENTAL'], '0')
+        self.assertFalse(any('TEST' in key for key in one))
+        with self.assertRaises(RuntimeError): driver.producer_profile_environment('2')
+
+    def test_normal_roles_accept_only_the_requested_coherent_profile(self):
+        for requested in ('0', '1'):
+            rows = cargo_rows(requested)
+            self.assertIsNot(rows[0]['profile'], rows[1]['profile'])
+            cli, library, rlib = driver.normal_roles(rows, '/source/Cargo.toml', requested)
+            self.assertEqual(cli['profile']['opt_level'], requested)
+            self.assertEqual(library['profile']['opt_level'], requested)
+            self.assertEqual(rlib, '/target/debug/libnew_java2rust.rlib')
+            for index in (0, 1):
+                for key, value in [('opt_level', '1' if requested == '0' else '0'),
+                                   ('debuginfo', 1), ('debug_assertions', False),
+                                   ('overflow_checks', False)]:
+                    broken = copy.deepcopy(rows)
+                    broken[index]['profile'][key] = value
+                    with self.subTest(requested=requested, index=index, key=key), self.assertRaises(RuntimeError):
+                        driver.normal_roles(broken, '/source/Cargo.toml', requested)
+                for missing in ('debug_assertions', 'overflow_checks'):
+                    broken = copy.deepcopy(rows)
+                    del broken[index]['profile'][missing]
+                    with self.subTest(requested=requested, index=index, missing=missing), self.assertRaises(RuntimeError):
+                        driver.normal_roles(broken, '/source/Cargo.toml', requested)
+        with self.assertRaises(RuntimeError): driver.normal_roles(cargo_rows('1'), '/source/Cargo.toml')
+        with self.assertRaises(RuntimeError): driver.normal_roles(cargo_rows(), '/source/Cargo.toml', '1')
+        with self.assertRaises(RuntimeError): driver.normal_roles(cargo_rows(), '/source/Cargo.toml', '2')
+
     def test_normal_roles_refuse_libtest_package_or_ambiguous_rlib(self):
         rows = cargo_rows()
         cli, library, rlib = driver.normal_roles(rows, '/source/Cargo.toml')

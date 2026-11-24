@@ -27,9 +27,19 @@ def tool(name):
     return str(Path(value).absolute())  # Preserve rustup proxy argv[0] until selection.
 
 
-def normal_roles(records, manifest):
+def producer_profile_environment(opt_level):
+    """Only producer optimization varies; keep the checked dev-profile recipe."""
+    if opt_level not in ('0', '1'):
+        raise RuntimeError('unsupported producer opt level')
+    return {'CARGO_PROFILE_DEV_OPT_LEVEL': opt_level,
+            'CARGO_PROFILE_DEV_DEBUG': '0', 'CARGO_PROFILE_DEV_INCREMENTAL': 'false',
+            'CARGO_PROFILE_DEV_DEBUG_ASSERTIONS': 'true',
+            'CARGO_PROFILE_DEV_OVERFLOW_CHECKS': 'true', 'CARGO_INCREMENTAL': '0'}
+
+
+def normal_roles(records, manifest, expected_opt_level='0'):
     """Authenticate one normal CLI and one regular library in ONE Cargo JSON epoch."""
-    cli = support.cargo_role(records, manifest, 'new-java2rust', ['bin'], False)
+    cli = support.cargo_role(records, manifest, 'new-java2rust', ['bin'], False, expected_opt_level=expected_opt_level)
     libraries = [r for r in records
                  if Path(r.get('manifest_path', '')).resolve() == Path(manifest).resolve()
                  and r.get('target', {}).get('name') == 'new_java2rust'
@@ -41,8 +51,11 @@ def normal_roles(records, manifest):
         raise RuntimeError(f'expected one regular library Cargo role, got {len(libraries)}')
     library = libraries[0]
     if (library.get('package_id') != cli.get('package_id') or not cli.get('package_id')
-            or library['profile'].get('opt_level') != '0'
-            or library['profile'].get('debuginfo') != 0):
+            or any(record['profile'].get('opt_level') != expected_opt_level
+                   or record['profile'].get('debuginfo') != 0
+                   or record['profile'].get('debug_assertions') is not True
+                   or record['profile'].get('overflow_checks') is not True
+                   for record in (cli, library))):
         raise RuntimeError('normal CLI/regular library package/profile mismatch')
     files = [path for path in library.get('filenames', []) if Path(path).suffix == '.rlib']
     if len(files) != 1:
@@ -147,6 +160,8 @@ def arguments(argv=None):
     for name in ['root', 'workspace', 'cargo-home', 'jdk-home', 'commons-cli-source']:
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--build-target', type=Path)
+    parser.add_argument('--producer-opt-level', choices=('0', '1'), default='0',
+                        help='Normal CLI/regular-rlib dev optimization; debug0, assertions/overflow checks on')
     parser.add_argument('--build-timeout', type=int, default=1200)
     parser.add_argument('--audit-timeout', type=int, default=1800)
     parser.add_argument('--min-free-gib', type=float, default=2)
@@ -193,10 +208,12 @@ def main(argv=None):
                    CARGO=cargo, RUSTC=rustc, RUSTDOC=rustdoc, CC=cc, AR=ar,
                    CARGO_HOME=str(a.cargo_home.resolve()), CARGO_TARGET_DIR=str(build),
                    CARGO_NET_OFFLINE='true', CARGO_INCREMENTAL='0',
-                   CARGO_PROFILE_DEV_OPT_LEVEL='0', CARGO_PROFILE_DEV_DEBUG='0', CARGO_PROFILE_DEV_INCREMENTAL='false',
                    RUST_MIN_STACK='8388608', RUSTUP_AUTO_INSTALL='0', TMPDIR=str(work / 'tmp'),
                    JAVA_HOME=str(jdk), JAVA2RUST_JVM_JDK=str(jdk), PYTHONDONTWRITEBYTECODE='1',
                    JAVA2RUST_JVM_COMPONENT_PROFILE='1', LANG='C.UTF-8', LC_ALL='C.UTF-8', TZ='UTC')
+        env.update(producer_profile_environment(a.producer_opt_level))
+        result['producer_profile'] = {'opt_level': a.producer_opt_level, 'debuginfo': 0,
+                                      'debug_assertions': True, 'overflow_checks': True, 'incremental': False}
         result['environment'] = dict(env)
         tool_rows = support.file_rows([cargo, rustc, rustdoc, git, cc, ar,
                                       jdk / 'bin/java', jdk / 'bin/javac', jdk / 'lib/modules', jdk / 'release',
@@ -268,7 +285,7 @@ def main(argv=None):
         result['environment'] = dict(env)
         result['roles']['selected-toolchain'] = selected
         run('normal-build', [cargo, 'build', '--offline', '--locked', '--lib', '--bin', 'new-java2rust', '--message-format=json'], a.build_timeout)
-        cli, library, rlib = normal_roles(support.cargo_records(work / 'normal-build.stdout'), source / 'Cargo.toml')
+        cli, library, rlib = normal_roles(support.cargo_records(work / 'normal-build.stdout'), source / 'Cargo.toml', a.producer_opt_level)
         for name, path, record in [('cli', cli['executable'], cli), ('regular-rlib', rlib, library)]:
             dest = work / 'producer' / ('new-java2rust' if name == 'cli' else 'libnew_java2rust.rlib')
             copied = support.copy_artifact(path, dest, artifacts)
