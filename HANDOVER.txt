@@ -1,3 +1,34 @@
+VERIFIED CLASS INITIALIZATION CHECKPOINT — 2026-11-24 A911/A913
+Goal ACTIVE/UNFULFILLED. General translator/runtime batch is staged for commit;
+commit containing this note is the checkpoint (git log identifies its hash).
+Read docs/commons-cli-class-initialization-checkpoint.txt FIRST for scope/results.
+A911 frozen3828 buildPASS101.901s; focused79PASS; original-Java/generated-Rust
+9/9PASS651.38s; preservation16PASS/1knownbaselineFAIL (exact4A894 map errors,
+all5new errors gone). All original/producer/source guards equal; children reaped.
+A913 final production adds only Supplier no-default native descriptor +unit:
+separate target buildPASS109.791s, focused80PASS. A911behavior/preservation belong
+to A911, not new A913runs; CORE-DELTA.json pins exact two compiled-file differences.
+Main compiled sources match A913 bytes. CHECKPOINT-RESULT.json is the aggregate.
+A913 optimized buildPASS184.665s, actualpair normal-r1/ROLES.json. Full26+unchanged
+A708oracle measurement NOW RUNNING, controller session19877. Authoritative state:
+ .tmp/a913-cli-supplier-prerequisite/full-cli-r1/RESULT.json
+plus pipeline.stdout/stderr and corpus/translation/summary.tsv. Do not restart
+on observation timeout; use actual session/owned child state, wait for terminal.
+Root runner deadline2400s and owned cleanup; source/pin/oracle/pair/view guards.
+Source writers CLOSED. Frozen producer/view must remain untouched while active.
+Most recent TERMINAL full remains A894RustFAIL4; pending A913 is not acceptance.
+A911actualpair underA905/target; A913opt0pair underA913/target; optimizedpair under
+A913/normal-target. Read rolepaths/hashes explicitly. No source/tracing WIP remains;
+.tmp contains scratch, pins, generatedbodies/evidence: keep out of commits.
+CLI-specific prerequisite/proxy audit: .tmp/a912-cli-initialization-prerequisites/
+REPORT.md (cleanpin698b238…,116files,26prod,JDKproof). Supplier is fixed; effectful
+SOURCE-default-interface proxies are NOT a CLI production blocker. No unrelated
+proxy campaign. Next: inspect fresh CLI reflection/URL failures, reconcile whole
+path plans and strategy if gates unchanged, then choose one coherent CLI batch.
+Reflection runtime-world question unanswered; no availability restriction adopted.
+Native EIIE public API/Thread facade/cross-class reference-array edges are not
+claimed delivered. A663 candidate remains unpromoted. Goal not complete/paused.
+
 CLASS INITIALIZATION ENTRY AUDIT — 2026-11-24 A896/A897
 Read docs/commons-cli-class-initialization-entry-plan.txt before implementing
 reflection/initialization. Authenticated A894 pair, guards/reaping8MB allPASS.

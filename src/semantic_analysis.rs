@@ -6148,6 +6148,13 @@ fn field_nullability_fact(
     facts: &FactSet,
 ) -> FieldNullabilityFact {
     let field_key = FieldKey::source_field(ty, field);
+    if crate::class_initialization::reference_field_requires_prepared_null(ty, field) {
+        return FieldNullabilityFact {
+            field: field_key,
+            state: NullabilityState::MaybeNull,
+            provenance: FieldNullabilityProvenance::ConservativeFallback,
+        };
+    }
     let initializer_non_null = field
         .initializer
         .as_ref()

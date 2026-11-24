@@ -438,6 +438,12 @@ struct LowerCtx<'a> {
     /// expression lowering. The birth planner replays it against support.
     current_field_initializer: Option<(&'a TypeDecl, &'a FieldDecl)>,
     current_initializer_type_scope:Option<InitializerLowerTypeScope<'a>>,
+    /// Re-entry guard for the exact allocation expression whose active-use
+    /// initialization has already been staged before its argument evaluation.
+    initialized_new_expression: Option<usize>,
+    /// Genuine declaring class for the compiler-materialized execution body.
+    /// It supplies class namespace only, never a forged Java callable lease.
+    current_class_initializer_owner: Option<&'a TypeDecl>,
     null_diagnostic: Option<&'a crate::null_diagnostic::ParameterNullDiagnostic>,
     null_operation_override: Option<&'a Expr>,
     parameter_null_diagnostics_enabled: bool,
@@ -965,6 +971,8 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         current_stmt: None,
         current_field_initializer: None,
         current_initializer_type_scope:None,
+        initialized_new_expression: None,
+        current_class_initializer_owner: None,
         null_diagnostic: None,
         null_operation_override: None,
         parameter_null_diagnostics_enabled: true,
@@ -3164,10 +3172,23 @@ fn static_storage_accessor_for_name(name: &str, env: &ShapeEnv, ctx: LowerCtx) -
     if let Some(place)=anonymous_static_storage_place(name,env,ctx){return place.getter;}
     let access_name =
         static_storage_access_name_for_name(name, env, ctx).unwrap_or_else(|| name.to_string());
-    match static_storage_owner_qualifier(name, env, ctx) {
+    let value = match static_storage_owner_qualifier(name, env, ctx) {
         Some(owner) => qualified_static_storage_accessor_projection(&owner, &access_name),
         None => static_storage_accessor_projection(&access_name),
-    }
+    };
+    static_storage_field_decl_for_expr(&Expr::Var(name.into()), env, ctx)
+        .map(|(owner, _)| apply_static_initialization_result(value.clone(), &owner.name, ctx))
+        .unwrap_or(value)
+}
+
+fn static_storage_target_returns_result(target: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
+    static_storage_field_decl_for_expr(target, env, ctx).is_some_and(|(owner, field)|
+        !crate::item_assembly::static_final_field_has_associated_const(owner, field)
+            && ctx.call_graph.class_initialization_required(&owner.name))
+}
+
+fn apply_static_storage_setter_result(value: RustExpr, returns_result: bool, _ctx: LowerCtx) -> RustExpr {
+    if returns_result { RustExpr::Try(Box::new(value)) } else { value }
 }
 
 fn static_storage_setter_for_name(name: &str, env: &ShapeEnv, ctx: LowerCtx) -> RustExpr {
@@ -6858,19 +6879,11 @@ fn static_storage_items_for_type(ty: &TypeDecl, ctx: LowerCtx, runtime_fragments
             class_monitor_symbol_name(ty)
         ));
     }
-    if crate::class_initialization::requires_initialization(ty) {
-        // Java class initialization is process-wide and synchronizing: a
-        // competing thread waits for completion, while the initializing
-        // thread may re-enter through a static accessor. `Once` supplies the
-        // cross-thread barrier and the per-class TLS flag supplies only that
-        // same-thread reentrancy exception; field storage remains process-wide.
+    if ctx.call_graph.class_initialization_required(&ty.name) {
         items.push(format!(
-            "static {}: std::sync::Once = std::sync::Once::new();",
-            class_init_guard_symbol_name(ty)
-        ));
-        items.push(format!(
-            "std::thread_local! {{ static {}: std::cell::Cell<bool> = const {{ std::cell::Cell::new(false) }}; }}",
-            class_init_reentrant_symbol_name(ty)
+            "static {}: JavaClassInitializationState = JavaClassInitializationState::new({:?});",
+            class_init_guard_symbol_name(ty),
+            source_object_java_class_name(ty, ctx),
         ));
     }
     items.extend(static_storage_field_items_for_type(ty, ctx, runtime_fragments));
@@ -6900,7 +6913,7 @@ fn static_storage_field_items_for_type(ty: &TypeDecl, ctx: LowerCtx, runtime_fra
             }
             let shape = ctx.signatures.required_declared_field_shape(ty, field);
             if crate::unsupported::representable_volatile_static_primitive(field) {
-                let initial = static_storage_initial_value_expr(ty, field, &shape, ctx);
+                let initial = static_storage_initial_fallback_value(&shape, ctx.facts);
                 return Some(format!(
                     "static {}: {} = {}::new({});",
                     static_storage_symbol_name(ty, &field.name),
@@ -6958,12 +6971,25 @@ fn static_storage_accessor_functions_for_type(ty: &TypeDecl, ctx: LowerCtx) -> V
         .flatten()
         .collect();
     if let Some(class_init) = class_init_function_for_type(ty, type_ctx) {
-        // Every storage getter must trigger class initialization first, so a
-        // `static { ... }` block is observed no matter which static is read.
+        // Active reads and writes share the same class state and Java failure
+        // channel. Recursive raw <clinit> accesses reenter that state safely.
         for function in &mut functions {
-            if function.name.starts_with("__static_") {
-                function.body.insert(0, class_init_call_stmt());
+            let result_type = function.return_type.take().unwrap_or(RustType::Unit);
+            let mut has_return = false;
+            for statement in &mut function.body {
+                if let RustStmt::Return(value) = statement {
+                    let value = value.take().unwrap_or_else(|| RustExpr::Literal("()".into()));
+                    *statement = RustStmt::Return(Some(function_call_projection(RustExpr::path(["Ok"]), vec![value])));
+                    has_return = true;
+                }
             }
+            if !has_return {
+                function.body.push(RustStmt::Return(Some(function_call_projection(
+                    RustExpr::path(["Ok"]), vec![RustExpr::Literal("()".into())],
+                ))));
+            }
+            function.return_type = Some(exception_result_type(result_type));
+            function.body.insert(0, class_init_call_stmt());
         }
         functions.push(class_init);
     }
@@ -6973,10 +6999,10 @@ fn static_storage_accessor_functions_for_type(ty: &TypeDecl, ctx: LowerCtx) -> V
 const CLASS_INIT_NAME: &str = "__java_class_init";
 
 fn class_init_call_stmt() -> RustStmt {
-    RustStmt::Expr(function_call_projection(
+    RustStmt::Expr(RustExpr::Try(Box::new(function_call_projection(
         RustExpr::path(["Self", CLASS_INIT_NAME]),
         Vec::new(),
-    ))
+    ))))
 }
 
 fn class_init_guard_symbol_name(ty: &TypeDecl) -> String {
@@ -6985,174 +7011,72 @@ fn class_init_guard_symbol_name(ty: &TypeDecl) -> String {
     static_storage_symbol_name(ty, "__java_class_init_done")
 }
 
-fn class_init_reentrant_symbol_name(ty: &TypeDecl) -> String {
-    static_storage_symbol_name(ty, "__java_class_init_reentrant")
-}
-
-fn class_init_reentrant_access_expr(symbol: &str, method: &str) -> RustExpr {
-    receiver_method_call_projection(
-        RustExpr::Var(symbol.to_string()),
-        "with",
-        vec![RustExpr::Closure {
-            is_move: false,
-            params: vec![RustClosureParam {
-                pattern: "state".to_string(),
-                ty: None,
-            }],
-            return_type: None,
-            body: RustClosureBody::Expr(Box::new(receiver_method_call_projection_exact(
-                RustExpr::Var("state".to_string()),
-                method,
-                if method == "set" {
-                    vec![RustExpr::Literal("true".to_string())]
-                } else {
-                    Vec::new()
-                },
-            ))),
-        }],
-    )
-}
-
-fn class_init_guard_fast_return_stmt(reentrant: &str) -> RustStmt {
-    RustStmt::If {
-        condition: class_init_reentrant_access_expr(reentrant, "get"),
-        then_body: vec![RustStmt::Return(None)],
-        else_body: Vec::new(),
-    }
-}
-
-/// Java runs static field initializers and `static { ... }` blocks once per
-/// class, in textual order (JLS 12.4.2). The per-field storage is otherwise
-/// initialized lazily, which cannot express a block that assigns other fields,
-/// so types carrying a static block get an explicit initializer function.
-///
-/// Emitted only for types that actually declare a static block, so types
-/// without one keep the existing lazy behaviour untouched.
+/// The graph owns both dependency order and the raw callable's exception ABI.
+/// Every prerequisite runs inside this class's transition, so a parent failure
+/// marks this class erroneous while preserving the first Error identity.
 fn class_init_function_for_type(ty: &TypeDecl, ctx: LowerCtx) -> Option<RustFunction> {
-    if !crate::class_initialization::requires_initialization(ty) {
+    if !ctx.call_graph.class_initialization_required(&ty.name) {
         return None;
     }
-    let guard = class_init_guard_symbol_name(ty);
-    let reentrant = class_init_reentrant_symbol_name(ty);
-    let fast_return = class_init_guard_fast_return_stmt(&reentrant);
-    let mut initializer_body = vec![RustStmt::Expr(class_init_reentrant_access_expr(
-        &reentrant, "set",
-    ))];
-    let mut env = crate::expr_shape::shape_env_for_type(ty, ctx.signatures);
-    let type_ctx = LowerCtx {
-        current_type: Some(&ty.name),
-        ..ctx
-    };
-    let mut next_block = 0usize;
-    if let Some(method) = crate::class_initialization::initializer(ty) {
-        let call = function_call_projection(
-            self_associated_path_projection(&crate::java_signature::source_method_rust_name(
-                method,
-            )),
-            Vec::new(),
-        );
-        let call = if ctx
-            .callable_analysis
-            .method_exception_plan(ty, method)
-            .wrap_returns_in_result()
-        {
-            unwrap_result_or_panic_uncaught_java_exception(call)
-        } else {
-            call
-        };
-        initializer_body.push(RustStmt::Expr(call));
+    let mut initializer_body = Vec::new();
+    if let Some(reason) = ctx.call_graph.class_initialization_unresolved().get(&ty.name) {
+        initializer_body.push(RustStmt::Expr(crate::unsupported::compile_error_expr(
+            &format!("unproved SOURCE initialization plan: {reason}"),
+        )));
+    } else if ctx.call_graph.class_initialization_ensure_for(&ty.name).is_none() {
+        initializer_body.push(RustStmt::Expr(crate::unsupported::compile_error_expr(
+            "missing solved SOURCE initialization callable",
+        )));
     } else {
-        // Compatibility for hand-built, unresolved IR. Resolved production input
-        // uses the canonical callable and its solved local contracts above.
-        for (index, member) in ty.members.iter().enumerate() {
-            push_static_init_blocks_before(
-                ty,
-                index,
-                &mut next_block,
-                &mut env,
-                &mut initializer_body,
-                type_ctx,
-            );
-            let Member::Field(field) = member else {
-                continue;
-            };
-            if !field.modifiers.contains(&Modifier::Static)
-                || crate::item_assembly::static_final_field_has_associated_const(ty, field)
-                || source_java_enum_constant_field(ty, field)
-                || field.initializer.is_none()
-            {
-                continue;
+        for dependency in ctx.call_graph.class_initialization_dependencies(&ty.name) {
+            if !ctx.call_graph.class_initialization_required(dependency) { continue; }
+            if let Some(parent) = emitted_source_type_for_fallibility_lookup(dependency, ctx) {
+                initializer_body.push(RustStmt::Expr(RustExpr::Try(Box::new(function_call_projection(
+                    owner_associated_path_projection(&source_static_owner_use_name(parent, ctx), CLASS_INIT_NAME),
+                    Vec::new(),
+                )))));
+            } else {
+                initializer_body.push(RustStmt::Expr(crate::unsupported::compile_error_expr(
+                    &format!("missing selected SOURCE initialization prerequisite {dependency}"),
+                )));
             }
-            let shape = ctx.signatures.required_declared_field_shape(ty, field);
-            let initial = wrap_bare_shared_constructor_for_assignment_slot(
-                static_storage_initial_value_expr(ty, field, &shape, type_ctx),
-                &shape,
-                type_ctx,
+        }
+        if let Some(method) = crate::class_initialization::initializer(ty) {
+            let call = function_call_projection(
+                self_associated_path_projection(&crate::java_signature::source_method_rust_name(method)),
+                Vec::new(),
             );
-            let initial = wrap_live_static_native_map_value(ty, field, initial, type_ctx);
-            let rust_field_name = static_storage_rust_field_name_for_owner(ty, &field.name);
-            let setter = static_storage_setter_path_projection(&rust_field_name);
-            initializer_body.push(RustStmt::Expr(function_call_projection(
-                setter,
-                vec![initial],
+            let call = if ctx.callable_analysis.method_exception_plan(ty, method).wrap_returns_in_result() {
+                RustExpr::Try(Box::new(call))
+            } else { call };
+            initializer_body.push(RustStmt::Expr(call));
+        } else if crate::class_initialization::requires_initialization(ty) {
+            initializer_body.push(RustStmt::Expr(crate::unsupported::compile_error_expr(
+                "SOURCE initialization requires its materialized raw callable",
             )));
         }
-        push_static_init_blocks_before(
-            ty,
-            ty.members.len(),
-            &mut next_block,
-            &mut env,
-            &mut initializer_body,
-            type_ctx,
-        );
-        // Any block recorded past the final member index (defensive against a
-        // position we did not anticipate) still has to run.
-        while next_block < ty.static_init_blocks.len() {
-            let block = &ty.static_init_blocks[next_block];
-            initializer_body.extend(lower_block(&block.block, &mut env, false, type_ctx));
-            next_block += 1;
-        }
     }
-    initializer_body.push(RustStmt::Expr(receiver_method_call_projection(
-        RustExpr::Var(reentrant.clone()),
-        "with",
+    let success = function_call_projection(RustExpr::path(["Ok"]), vec![RustExpr::Literal("()".into())]);
+    let call = receiver_method_call_projection(
+        RustExpr::Var(class_init_guard_symbol_name(ty)),
+        "ensure_initialized_result",
         vec![RustExpr::Closure {
             is_move: false,
-            params: vec![RustClosureParam {
-                pattern: "state".to_string(),
-                ty: None,
-            }],
-            return_type: None,
-            body: RustClosureBody::Expr(Box::new(receiver_method_call_projection_exact(
-                RustExpr::Var("state".to_string()),
-                "set",
-                vec![RustExpr::Literal("false".to_string())],
-            ))),
-        }],
-    )));
-    let body = vec![
-        fast_return,
-        RustStmt::Expr(receiver_method_call_projection(
-            RustExpr::Var(guard),
-            "call_once",
-            vec![RustExpr::Closure {
-                is_move: false,
-                params: Vec::new(),
-                return_type: None,
-                body: RustClosureBody::Expr(Box::new(RustExpr::Block {
-                    stmts: initializer_body,
-                    tail: None,
-                })),
-            }],
-        )),
-    ];
+            params: Vec::new(),
+            return_type: Some(exception_result_type(RustType::Unit)),
+            body: RustClosureBody::Expr(Box::new(RustExpr::Block {
+                stmts: initializer_body,
+                tail: Some(Box::new(success)),
+            })),
+        }, RustExpr::path(["java_class_initialization_current_thread_name"])],
+    );
     Some(RustFunction {
-        name: "__java_class_init".to_string(),
+        name: CLASS_INIT_NAME.into(),
         type_params: Vec::new(),
         params: Vec::new(),
-        return_type: None,
+        return_type: Some(exception_result_type(RustType::Unit)),
         where_bounds: Vec::new(),
-        body,
+        body: vec![RustStmt::Return(Some(call))],
         is_pub: true,
         is_pub_crate: false,
         receiver: None,
@@ -7164,23 +7088,6 @@ fn source_java_enum_constant_field(ty: &TypeDecl, field: &FieldDecl) -> bool {
         && field.modifiers.contains(&Modifier::Static)
         && field.modifiers.contains(&Modifier::Final)
         && java_enum_constant_field_matches_owner(field, &ty.name)
-}
-
-fn push_static_init_blocks_before(
-    ty: &TypeDecl,
-    member_index: usize,
-    next_block: &mut usize,
-    env: &mut crate::expr_shape::ShapeEnv,
-    body: &mut Vec<RustStmt>,
-    ctx: LowerCtx,
-) {
-    while let Some(block) = ty.static_init_blocks.get(*next_block) {
-        if block.member_index > member_index {
-            break;
-        }
-        body.extend(lower_block(&block.block, env, false, ctx));
-        *next_block += 1;
-    }
 }
 
 fn static_storage_accessors_for_field(
@@ -7232,17 +7139,10 @@ fn static_storage_accessors_for_field(
             },
         ];
     }
-    // A direct `new T(...)` initializer may still be a bare payload while the
-    // static slot stores a shared handle. A factory/builder call, however,
-    // already obeys its solved return ABI and can itself return that handle.
-    // Reuse the structural, idempotent constructor wrapper so static storage
-    // never creates `Handle<Handle<T>>` around an existing Java identity.
-    let initial = wrap_bare_shared_constructor_for_assignment_slot(
-        static_storage_initial_value_expr(ty, field, &shape, ctx),
-        &shape,
-        ctx,
-    );
-    let initial = wrap_live_static_native_map_value(ty, field, initial, ctx);
+    // Preparation installs only Java's zero/null value. Ordered <clinit>
+    // assignments execute the source initializer outside this storage lock.
+    // A same-thread recursive read must not run a later initializer early.
+    let initial = static_storage_initial_fallback_value(&shape, ctx.facts);
     if static_field_uses_final_shared_reference_storage(ty, field, &rust_ty, ctx) {
         return vec![RustFunction {
             name: getter_name,
@@ -7368,6 +7268,14 @@ fn live_static_native_map_rust_type(
     base: RustType,
     ctx: LowerCtx,
 ) -> RustType {
+    if ctx.signatures.required_declared_field_shape(ty, field).native_allocation.shared() {
+        // The solved map slot already owns the canonical shared allocation.
+        // Its optional shell represents the JVM-prepared null reference.
+        return base;
+    }
+    if let RustType::Option(inner) = base {
+        return RustType::Option(Box::new(live_static_native_map_rust_type(ty, field, *inner, ctx)));
+    }
     let RustType::Generic {
         base: rust_base,
         mut args,
@@ -7419,6 +7327,14 @@ fn wrap_live_static_native_map_value(
     {
         return value;
     }
+    let shape = ctx.signatures.required_declared_field_shape(ty, field);
+    if shape.native_allocation.shared() {
+        // A solved retained map is already a Java reference; rewrapping would
+        // copy its payload or manufacture a second allocation identity.
+        return value;
+    }
+    let nullable = shape.optional_element_type().is_some();
+    let input = if nullable { RustExpr::Var("__java_static_map".into()) } else { value.clone() };
     let tracked = match &field.ty {
         JavaType::Named { name, .. }
             if matches!(
@@ -7426,7 +7342,7 @@ fn wrap_live_static_native_map_value(
                 "Map" | "java.util.Map" | "HashMap" | "java.util.HashMap"
             ) =>
         {
-            function_call_projection(RustExpr::path(["JavaTrackedHashMap", "from"]), vec![value])
+            function_call_projection(RustExpr::path(["JavaTrackedHashMap", "from"]), vec![input])
         }
         JavaType::Named { name, .. }
             if matches!(
@@ -7439,18 +7355,27 @@ fn wrap_live_static_native_map_value(
                     | "java.util.TreeMap"
             ) =>
         {
-            function_call_projection(RustExpr::path(["JavaTrackedTreeMap", "from"]), vec![value])
+            function_call_projection(RustExpr::path(["JavaTrackedTreeMap", "from"]), vec![input])
         }
-        _ => value,
+        _ => input,
     };
-    function_call_projection(
+    let wrapped = function_call_projection(
         RustExpr::path(["std", "sync", "Arc", "new"]),
         vec![function_call_projection(
             RustExpr::path(["std", "sync", "RwLock", "new"]),
             vec![tracked],
         )],
-    )
+    );
+    if nullable {
+        receiver_method_call_projection_exact(value, "map", vec![single_untyped_closure_expr("__java_static_map", wrapped)])
+    } else {
+        wrapped
+    }
 }
+
+#[cfg(test)]
+#[path = "lower_prepared_static_map_tests.rs"]
+mod prepared_static_map_contracts;
 
 fn ragged_array2_static_storage_rust_type(
     declared_ty: &JavaType,
@@ -8001,10 +7926,10 @@ fn static_storage_reference_expr(
             None => self_associated_path_projection(&member),
         });
     }
-    Some(match owner {
+    Some(apply_static_initialization_result(match owner {
         Some(owner) => qualified_static_storage_accessor_projection(&owner, &member),
         None => static_storage_accessor_projection(&member),
-    })
+    }, &owner_ty.name, ctx))
 }
 
 fn primitive_rust_cast_type(ty: &JavaType) -> Option<&'static str> {
@@ -8102,10 +8027,10 @@ fn static_string_storage_reference_expr(
             Vec::new(),
         ));
     }
-    Some(match owner {
+    Some(apply_static_initialization_result(match owner {
         Some(owner) => qualified_static_storage_accessor_projection(&owner, &member),
         None => static_storage_accessor_projection(&member),
-    })
+    }, &owner_ty.name, ctx))
 }
 
 fn static_const_reference_name_for_type(ty: &TypeDecl, name: &str) -> String {
@@ -11277,7 +11202,7 @@ fn implicit_constructor_needs_ancestor_body_replay(ty: &TypeDecl, ctx: LowerCtx)
     let mut current=ty;let mut seen=BTreeSet::new();
     while seen.insert(current.name.clone()) {
         let Some(parent)=current.extends.as_deref().and_then(|n|find_context_type_decl_by_erased_name(ctx,n))else{return false;};
-        if crate::class_initialization::requires_initialization(parent) || parent.members.iter().any(|m|match m {
+        if parent.members.iter().any(|m|match m {
             Member::Constructor(c)=>c.body.as_ref().is_some_and(|b|b.statements.iter().any(|s|!matches!(s,Stmt::ConstructorInvocation{kind:crate::java_ir::ConstructorInvocationKind::Super,args,..}if args.is_empty()))),
             Member::Field(f)=>!f.modifiers.contains(&Modifier::Static)&&f.initializer.is_some(),
             Member::InstanceInitializer(_)=>true,_=>false,
@@ -11547,10 +11472,6 @@ fn lower_constructor(
         function.body=prepend_selected_construction_class_initializers(ty,function.body,ctx);
         return apply_representation_aware_constructor_signature(function,ty,ctor,ctx);
     }
-    if inherited_construction_needs_class_initialization(ty,ctx) {
-        let body=vec![RustStmt::Expr(crate::unsupported::compile_error_expr("source ancestor class initialization requires a selected replay receipt"))];
-        return constructor_function_shell_with_facts_and_support_contexts(ty,ctor,ctx.signatures,body,ctx.facts,&source_bound_support_programs(ctx),Some(ctx.clone_requirement_cache));
-    }
     if inherited_construction_publishes_this(ty,ctx) {
         let body=vec![RustStmt::Expr(crate::unsupported::compile_error_expr("inherited constructor publication requires a selected canonical birth receipt"))];
         return constructor_function_shell_with_facts_and_support_contexts(ty,ctor,ctx.signatures,body,ctx.facts,
@@ -11566,7 +11487,7 @@ fn lower_constructor(
             function.return_type = Some(exception_result_type(RustType::Named(rust_use_name_for_source_type(ty))));
         }
         return apply_representation_aware_constructor_signature(
-            prepend_class_init_for_constructor(ty, function), ty, ctor, ctx,
+            prepend_class_init_for_constructor(ty, function, ctx), ty, ctor, ctx,
         );
     }
     // A proven root Object.super() has no separate initialization phase.
@@ -11594,14 +11515,14 @@ fn lower_constructor(
             function.return_type = Some(exception_result_type(RustType::Named(rust_use_name_for_source_type(ty))));
         }
         return apply_representation_aware_constructor_signature(
-            prepend_class_init_for_constructor(ty, function), ty, ctor, ctx,
+            prepend_class_init_for_constructor(ty, function, ctx), ty, ctor, ctx,
         );
     }
     if let Some(body) = &ctor.body
         && let Some(function) = lower_delegating_constructor(ty, ctor, body, &env, constructor_ctx)
     {
         return apply_representation_aware_constructor_signature(
-            prepend_class_init_for_constructor(ty, function),
+            prepend_class_init_for_constructor(ty, function, ctx),
             ty,
             ctor,
             ctx,
@@ -11635,7 +11556,7 @@ fn lower_constructor(
             )));
         }
         return apply_representation_aware_constructor_signature(
-            prepend_class_init_for_constructor(ty, function),
+            prepend_class_init_for_constructor(ty, function, ctx),
             ty,
             ctor,
             ctx,
@@ -11665,7 +11586,7 @@ fn lower_constructor(
             function.return_type = Some(exception_result_type(RustType::Named(rust_use_name_for_source_type(ty))));
         }
         return apply_representation_aware_constructor_signature(
-            prepend_class_init_for_constructor(ty, function), ty, ctor, ctx,
+            prepend_class_init_for_constructor(ty, function, ctx), ty, ctor, ctx,
         );
     }
     let field_plans = plan_constructor_field_values_with_inherited_context(
@@ -11705,7 +11626,7 @@ fn lower_constructor(
             )));
         }
         return apply_representation_aware_constructor_signature(
-            prepend_class_init_for_constructor(ty, function),
+            prepend_class_init_for_constructor(ty, function, ctx),
             ty,
             ctor,
             ctx,
@@ -11762,7 +11683,7 @@ fn lower_constructor(
         )));
     }
     apply_representation_aware_constructor_signature(
-        prepend_class_init_for_constructor(ty, function),
+        prepend_class_init_for_constructor(ty, function, ctx),
         ty,
         ctor,
         ctx,
@@ -11795,26 +11716,26 @@ fn source_constructor_returns_result(ty: &TypeDecl, ctor: &ConstructorDecl, ctx:
     constructor_result_graph::source_returns_result(ty, ctor, ctx)
 }
 
-fn prepend_class_init_for_constructor(ty: &TypeDecl, mut function: RustFunction) -> RustFunction {
-    function.body = prepend_class_init_for_type(ty, function.body);
+fn prepend_class_init_for_constructor(ty: &TypeDecl, mut function: RustFunction, ctx: LowerCtx) -> RustFunction {
+    function.body = prepend_class_init_for_type(ty, function.body, LowerCtx { current_type: Some(&ty.name), ..ctx });
     function
 }
 
-fn prepend_class_init_for_type(ty: &TypeDecl, mut body: Vec<RustStmt>) -> Vec<RustStmt> {
-    if crate::class_initialization::requires_initialization(ty) {
-        body.insert(0, class_init_call_stmt());
+fn prepend_class_init_for_type(ty: &TypeDecl, mut body: Vec<RustStmt>, ctx: LowerCtx) -> Vec<RustStmt> {
+    if ctx.call_graph.class_initialization_required(&ty.name) {
+        let call = if ctx.current_type == Some(ty.name.as_str()) {
+            class_init_call_stmt()
+        } else {
+            RustStmt::Expr(RustExpr::Try(Box::new(function_call_projection(
+                owner_associated_path_projection(&source_static_owner_use_name(ty, ctx), CLASS_INIT_NAME),
+                Vec::new(),
+            ))))
+        };
+        body.insert(0, call);
     }
     body
 }
 
-
-fn inherited_construction_needs_class_initialization(ty:&TypeDecl,ctx:LowerCtx)->bool{
-    let mut current=ty;let mut seen=BTreeSet::new();
-    while seen.insert(current.name.clone()){
-        let Some(parent)=current.extends.as_deref().and_then(|n|find_context_type_decl_by_erased_name(ctx,n))else{return false;};
-        if crate::class_initialization::requires_initialization(parent){return true;}current=parent;
-    }false
-}
 
 fn inherited_construction_publishes_this(ty: &TypeDecl, ctx: LowerCtx) -> bool {
     let mut current=ty; let mut seen=BTreeSet::new();
@@ -11826,16 +11747,10 @@ fn inherited_construction_publishes_this(ty: &TypeDecl, ctx: LowerCtx) -> bool {
     false
 }
 
-fn prepend_selected_construction_class_initializers(ty:&TypeDecl,body:Vec<RustStmt>,ctx:LowerCtx)->Vec<RustStmt>{
-    let Some(parents)=ctx.representations.construction_replay_parents(ty,ctx.facts,ctx.support_local_type_program)else{return prepend_class_init_for_type(ty,body);};
-    let mut prefix=Vec::new();
-    for name in parents.iter().rev(){
-        if let Some(parent)=emitted_source_type_for_fallibility_lookup(name,ctx)
-            && crate::class_initialization::requires_initialization(parent) {
-            prefix.push(RustStmt::Expr(function_call_projection(RustExpr::path([source_static_owner_use_name(parent,ctx),CLASS_INIT_NAME.into()]),vec![])));
-        }
-    }
-    prefix.extend(prepend_class_init_for_type(ty,body));prefix
+fn prepend_selected_construction_class_initializers(ty: &TypeDecl, body: Vec<RustStmt>, ctx: LowerCtx) -> Vec<RustStmt> {
+    // The selected class state owns its ordered prerequisites. Running parents
+    // here would let their failures escape before the child becomes erroneous.
+    prepend_class_init_for_type(ty, body, ctx)
 }
 
 fn lower_selected_construction_members(ty:&TypeDecl,owner:&TypeDecl,env:&ShapeEnv,ctx:LowerCtx,returns_result:bool)->Vec<RustStmt>{
@@ -18941,6 +18856,11 @@ fn lower_method_with_exception_owner(
         current_type: Some(&ty.name),
         current_method: Some(&method.name),
         current_method_decl: Some(method),
+        current_class_initializer_owner: crate::class_initialization::initializer(exception_ty)
+            .filter(|original|crate::class_initialization::is_initializer(method)
+                && original.span==method.span && original.body==method.body
+                && method.params.is_empty() && method.type_params.is_empty())
+            .map(|_|exception_ty),
         current_method_contract: contract,
         current_constructor: None,
         current_constructor_decl: None,
@@ -19054,9 +18974,6 @@ fn lower_method_with_exception_owner(
         method_signature.return_shape(),
         wrap_returns_in_ok,
     );
-    if method.modifiers.contains(&Modifier::Static) {
-        body = prepend_class_init_for_type(ty, body);
-    }
     prepend_assigned_parameter_shadows(method, &mut body);
     if method.modifiers.contains(&Modifier::Synchronized)
         && !method.modifiers.contains(&Modifier::Static)
@@ -19099,12 +19016,18 @@ fn lower_method_with_exception_owner(
                 name: "__java_monitor_guard".to_string(),
                 ty: None,
                 value: Some(receiver_method_call_projection(
-                    RustExpr::Var(class_monitor_symbol_name(ty)),
+                    RustExpr::Var(class_monitor_symbol_name(exception_ty)),
                     "enter",
                     Vec::new(),
                 )),
             },
         );
+    }
+    if method.modifiers.contains(&Modifier::Static)
+        && !crate::class_initialization::is_initializer(method)
+    {
+        let declaring_owner = method_ctx.inherited_method_declaring_type.unwrap_or(exception_ty);
+        body = prepend_class_init_for_type(declaring_owner, body, method_ctx);
     }
     let mut function = method_function_shell_with_facts_exception_plan_and_support_contexts(
         ty,
@@ -20683,6 +20606,31 @@ fn liveness_covering_block<'a>(
     owned.as_ref().expect("just assigned")
 }
 
+fn lower_class_initializer_field_step(
+    block: &Block, ordinal: usize, ctx: LowerCtx,
+) -> Option<RustStmt> {
+    let owner=ctx.current_class_initializer_owner?;
+    let method=ctx.current_method_decl.filter(|method|crate::class_initialization::is_initializer(method))?;
+    if !method.body.as_ref().is_some_and(|actual|std::ptr::eq(actual,block)){return None;}
+    if !matches!(crate::class_initialization::ordered_initializers(owner).get(ordinal),
+        Some(crate::class_initialization::InitializationStep::Field(_))){return None;}
+    let Some(field)=crate::class_initialization::initializer_statement_field(owner,ordinal)else{
+        return Some(RustStmt::Expr(crate::unsupported::compile_error_expr("class initializer field execution lost its original producer")));
+    };
+    // Stateful enum constants have their own original allocation/header
+    // producer; the normal statement dispatcher owns that execution.
+    if field.is_enum_constant(){return None;}
+    let shape=ctx.signatures.required_declared_field_shape(owner,field);
+    // Execute the one original field producer under its own declaration frame,
+    // rather than creating a second callback/lambda under the synthetic body.
+    let value=static_storage_initial_value_expr(owner,field,&shape,ctx);
+    let value=wrap_bare_shared_constructor_for_assignment_slot(value,&shape,ctx);
+    let value=wrap_live_static_native_map_value(owner,field,value,ctx);
+    let call=function_call_projection(static_storage_setter_path_projection(
+        &static_storage_rust_field_name_for_owner(owner,&field.name)),vec![value]);
+    Some(RustStmt::Expr(apply_static_initialization_result(call,&owner.name,ctx)))
+}
+
 fn lower_block_with_refinements(
     block: &Block,
     env: &mut ShapeEnv,
@@ -20720,14 +20668,11 @@ fn lower_block_with_refinements(
             ..block_ctx
         };
         let mut profile_phase_start = std::time::Instant::now();
-        lower_stmt(
-            stmt,
-            env,
-            wrap_returns_in_ok,
-            stmt_ctx,
-            &block_refinements,
-            &mut body,
-        );
+        if let Some(step)=lower_class_initializer_field_step(block,stmt_index,stmt_ctx){
+            body.push(step);
+        }else{
+            lower_stmt(stmt,env,wrap_returns_in_ok,stmt_ctx,&block_refinements,&mut body);
+        }
         if profile_lowering {
             let detail = format!(
                 "{}::{}#{stmt_index}:{}",
@@ -39694,12 +39639,53 @@ fn lower_array_get_class(
     ))
 }
 
+fn source_new_initialization_call(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<RustExpr> {
+    if ctx.initialized_new_expression == Some(expr as *const Expr as usize) { return None; }
+    let Expr::New { ty, resolved, origin, .. } = expr else { return None; };
+    let selected = if let Some(call) = resolved {
+        let name = concrete_java_type_name(crate::types::without_nullable(&call.constructed_type))?;
+        if !ctx.source_symbols.has_source_type(name) { return None; }
+        ctx.source_symbols.source_type_name(name).to_owned()
+    } else {
+        let written = origin.original_written_type().unwrap_or(ty);
+        let name = concrete_java_type_name(crate::types::without_nullable(written))?;
+        ctx.source_symbols.selected_source_type_in_body(name, ctx.current_type?, env.type_env())?
+    };
+    // Batch lowering carries both an emitted declaration and a summary copy.
+    // The semantic owner above is already selected; pointer identity across
+    // those copies must not suppress its allocation-site initialization.
+    let owner = find_preferred_emitted_context_type_by_key(ctx, &selected)
+        .or_else(|| SourceContextOwnerKey::new(&selected).find_context_type(ctx))?;
+    if !ctx.source_emission.contains_declaration(owner) { return None; }
+    // An anonymous implementation does not initialize its abstract target
+    // interface as though that interface were its actual allocation class.
+    if owner.kind == TypeKind::Interface || !ctx.call_graph.class_initialization_required(&owner.name) { return None; }
+    let rust_owner = source_static_owner_use_name(owner, ctx);
+    Some(RustExpr::Try(Box::new(function_call_projection(
+        owner_associated_path_projection(&rust_owner, CLASS_INIT_NAME), Vec::new(),
+    ))))
+}
+
+fn completed_new_initialization_block(ensure: RustExpr, value: RustExpr) -> RustExpr {
+    let shape = value.recorded_slot_shape().cloned();
+    RustExpr::shaped_as(RustExprShape::ResultPropagated, shape, RustExpr::Block {
+        stmts: vec![RustStmt::Expr(ensure)], tail: Some(Box::new(value)),
+    })
+}
+
 fn lower_expr_with_refinements(
     expr: &Expr,
     env: &ShapeEnv,
     ctx: LowerCtx,
     refinements: &ExprRefinements,
-) -> RustExpr {
+ ) -> RustExpr {
+    if matches!(expr, Expr::New { .. })
+        && let Some(ensure) = source_new_initialization_call(expr, env, ctx) {
+        let value = lower_expr_with_refinements(expr, env, LowerCtx {
+            initialized_new_expression: Some(expr as *const Expr as usize), ..ctx
+        }, refinements);
+        return completed_new_initialization_block(ensure, value);
+    }
     if let Some((value, _)) = source_producer_object_calls::lower(expr, env, ctx, refinements) { return value; }
 
     if env.field_initializer_scope_rejected() || ctx.current_field_initializer.is_some_and(|(owner,field)|!current_field_initializer_origin_is_valid(owner,field,ctx)) {
@@ -43135,8 +43121,9 @@ fn anonymous_static_storage_place(name:&str,env:&ShapeEnv,ctx:LowerCtx<'_>)->Opt
     let rust_owner=source_static_owner_use_name(owner,ctx);
     let access=static_storage_rust_field_name_for_owner(owner,&field.name);
     Some(StaticStorageUpdatePlan{
-        getter:qualified_static_storage_accessor_projection(&rust_owner,&access),
+        getter:apply_static_initialization_result(qualified_static_storage_accessor_projection(&rust_owner,&access), &owner.name, ctx),
         setter:qualified_static_storage_setter_path_projection(&rust_owner,&access),
+        setter_returns_result:ctx.call_graph.class_initialization_required(&owner.name),
         shape:ctx.signatures.field_shape(&owner.name,&field.name)?.clone(),
     })
 }
@@ -46667,9 +46654,18 @@ enum AssignmentEvaluationMode {
     Compound(crate::java_ir::CompoundAssignmentOp),
 }
 
+/// A checked active-use accessor completes before its value enters a slot.
+/// Layout/nominal type stays the accessor payload's solved contract.
+fn apply_static_initialization_result(value: RustExpr, owner: &str, ctx: LowerCtx) -> RustExpr {
+    if ctx.call_graph.class_initialization_required(owner)
+        && !crate::coercion::expr_is_result_propagated(&value) {
+        RustExpr::Try(Box::new(value))
+    } else { value }
+}
+
 enum CapturedAssignmentStore {
     Place(RustExpr),
-    StaticSetter {getter:RustExpr,setter:RustExpr},
+    StaticSetter {getter:RustExpr,setter:RustExpr,returns_result:bool},
     /// Actual source-enum payload accessors are a location contract, never a
     /// Rust place. Both expressions refer only to a captured enum tag.
     ReceiverSetter {getter:RustExpr,receiver:RustExpr,setter:String},
@@ -47107,7 +47103,7 @@ fn capture_local_static_assignment_place(
     {
         return Some(CapturedAssignmentPlace{env:local,prelude:Vec::new(),target:target.clone(),
             shape:place.shape,store:CapturedAssignmentStore::StaticSetter{
-                getter:place.getter,setter:place.setter,
+                getter:place.getter,setter:place.setter,returns_result:place.setter_returns_result,
             }});
     }
     // Declaration/staticness precedes syntax: a value-qualified static must
@@ -47137,7 +47133,7 @@ fn capture_local_static_assignment_place(
         let shape=ctx.signatures.required_declared_field_shape(owner,field);
         let rust_owner=source_static_owner_use_name(owner,ctx);
         let access=static_storage_rust_field_name_for_owner(owner,&field.name);
-        let getter=qualified_static_storage_accessor_projection(&rust_owner,&access);
+        let getter=apply_static_initialization_result(qualified_static_storage_accessor_projection(&rust_owner,&access), &owner.name, ctx);
         let setter=qualified_static_storage_setter_path_projection(&rust_owner,&access);
         let mut prelude=Vec::new();
         if let Expr::FieldAccess(receiver,_)=target
@@ -47150,7 +47146,7 @@ fn capture_local_static_assignment_place(
             prelude.push(RustStmt::Expr(RustExpr::Block{stmts:vec![RustStmt::Expr(force_shared_borrow_projection(value))],tail:None}));
         }
         return Some(CapturedAssignmentPlace{env:local,prelude,target:target.clone(),shape,
-            store:CapturedAssignmentStore::StaticSetter{getter,setter}});
+            store:CapturedAssignmentStore::StaticSetter{getter,setter,returns_result:ctx.call_graph.class_initialization_required(&owner.name)}});
     }
     let stable=match target {
         Expr::Var(name)=>env.local_shape(name).is_some()
@@ -47659,7 +47655,10 @@ fn lower_captured_assignment_value(
     } else { stored };
     statements.push(match place.store {
         CapturedAssignmentStore::Place(target)=>RustStmt::Assign{target,value:stored},
-        CapturedAssignmentStore::StaticSetter{setter,..}=>RustStmt::Expr(function_call_projection(setter,vec![stored])),
+        CapturedAssignmentStore::StaticSetter{setter,returns_result,..}=>{
+            let call=function_call_projection(setter,vec![stored]);
+            RustStmt::Expr(if returns_result{RustExpr::Try(Box::new(call))}else{call})
+        },
         CapturedAssignmentStore::ReceiverSetter{receiver,setter,..}=>RustStmt::Expr(
             receiver_method_call_projection_exact(receiver,&setter,vec![stored])),
     });
@@ -52022,10 +52021,10 @@ fn lower_static_storage_field_access(
     lower_declared_static_storage_field_access(&owner, field, ctx).or_else(|| {
         let field_name = static_storage_access_name_for_owner(&owner, field, env, ctx)?;
         let rust_owner = emitted_static_storage_rust_owner(&owner, ctx);
-        Some(qualified_static_storage_accessor_projection(
+        Some(apply_static_initialization_result(qualified_static_storage_accessor_projection(
             &rust_owner,
             &field_name,
-        ))
+        ), &owner, ctx))
     })
 }
 
@@ -52039,8 +52038,7 @@ fn lower_declared_static_storage_field_access(
     field: &str,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    let owner_ty = preferred_static_storage_context_type(owner, ctx)?;
-    let field_decl = crate::java_naming::source_static_field_decl(owner_ty, field)?;
+    let (owner_ty, field_decl) = find_static_storage_owner_field(owner, field, ctx)?;
     if ctx
         .representations
         .java_enum_variant_path_for_label(&owner_ty.name, &field_decl.name)
@@ -52050,11 +52048,11 @@ fn lower_declared_static_storage_field_access(
         return None;
     }
     let field_name = static_storage_rust_field_name_for_owner(owner_ty, &field_decl.name);
-    let rust_owner = emitted_static_storage_rust_owner(owner, ctx);
-    Some(qualified_static_storage_accessor_projection(
+    let rust_owner = emitted_static_storage_rust_owner(&owner_ty.name, ctx);
+    Some(apply_static_initialization_result(qualified_static_storage_accessor_projection(
         &rust_owner,
         &field_name,
-    ))
+    ), &owner_ty.name, ctx))
 }
 
 fn lower_static_storage_field_access_for_slot(
@@ -52071,7 +52069,9 @@ fn lower_static_storage_field_access_for_slot(
     let field_name = static_storage_access_name_for_owner(&owner, field, env, ctx)?;
     let actual = static_storage_field_shape_for_owner(&owner, field, &field_name, env, ctx)?;
     let rust_owner = emitted_static_storage_rust_owner(&owner, ctx);
-    let getter = qualified_static_storage_accessor_projection(&rust_owner, &field_name);
+    let getter = apply_static_initialization_result(
+        qualified_static_storage_accessor_projection(&rust_owner, &field_name), &owner, ctx,
+    );
     // Cross-owner static reads bypass the general value-lowering tail. Their
     // selected getter still owns the same settled producer header; adapt that
     // header here without invoking its SAM or replaying the static read.
@@ -52551,6 +52551,8 @@ fn lower_static_storage_assignment_stmt(
         return None;
     }
     let exact=anonymous_static_storage_place(name,env,ctx);
+    let returns_result = exact.as_ref().map(|place| place.setter_returns_result)
+        .unwrap_or_else(|| static_storage_target_returns_result(target, env, ctx));
     let (setter,assignment_slot)=if let Some(place)=exact{(place.setter,Slot::Assignment(place.shape))}else{
         let static_name=env.static_storage_field_access_name(name)?;
         (static_storage_setter_for_name(static_name,env,ctx),static_storage_field_shape(name,env,ctx).map(Slot::Assignment)?)
@@ -52561,10 +52563,10 @@ fn lower_static_storage_assignment_stmt(
         adapt_reused_owned_value_for_slot(lowered_value, value, &assignment_slot, env, ctx);
     let assigned_value =
         wrap_optional_assignment_value_if_needed(value, env, assignment_slot, lowered_value, ctx);
-    Some(expr_stmt(function_call_projection(
+    Some(expr_stmt(apply_static_storage_setter_result(function_call_projection(
         setter,
         vec![assigned_value],
-    )))
+    ), returns_result, ctx)))
 }
 
 /// `staticArray[i] = v` — a write to one element of a Java `static` array.
@@ -52727,21 +52729,20 @@ fn lower_static_storage_assignment_value_expr(
         return None;
     }
     let exact=anonymous_static_storage_place(name,env,ctx);
-    let (getter,setter,assignment_slot)=if let Some(place)=exact{(place.getter,place.setter,Slot::Assignment(place.shape))}else{
+    let returns_result = exact.as_ref().map(|place| place.setter_returns_result)
+        .unwrap_or_else(|| static_storage_target_returns_result(target, env, ctx));
+    let (setter,assignment_slot)=if let Some(place)=exact{(place.setter,Slot::Assignment(place.shape))}else{
         let static_name=env.static_storage_field_access_name(name)?;
-        (static_storage_accessor_for_name(static_name,env,ctx),static_storage_setter_for_name(static_name,env,ctx),static_storage_field_shape(name,env,ctx).map(Slot::Assignment)?)
+        (static_storage_setter_for_name(static_name,env,ctx),static_storage_field_shape(name,env,ctx).map(Slot::Assignment)?)
     };
+    let shape = slot_target_shape(&assignment_slot)?.clone();
     let lowered_value =
         lower_assignment_value_for_slot(target, value, env, &assignment_slot, ctx, refinements);
     let lowered_value =
         adapt_reused_owned_value_for_slot(lowered_value, value, &assignment_slot, env, ctx);
     let assigned_value =
         wrap_optional_assignment_value_if_needed(value, env, assignment_slot, lowered_value, ctx);
-    Some(static_storage_assignment_value_projection(
-        setter,
-        assigned_value,
-        getter,
-    ))
+    checked_static_storage_assignment_value(setter, assigned_value, &shape, returns_result, env, ctx)
 }
 
 fn lower_qualified_static_storage_assignment_stmt(
@@ -52760,10 +52761,10 @@ fn lower_qualified_static_storage_assignment_stmt(
         refinements,
         Slot::Assignment(plan.shape),
     );
-    Some(expr_stmt(function_call_projection(
+    Some(expr_stmt(apply_static_storage_setter_result(function_call_projection(
         qualified_static_storage_setter_path_projection(&plan.rust_owner, &plan.field_name),
         vec![assigned_value],
-    )))
+    ), plan.setter_returns_result, ctx)))
 }
 
 fn lower_qualified_static_storage_assignment_value_expr(
@@ -52780,22 +52781,34 @@ fn lower_qualified_static_storage_assignment_value_expr(
         env,
         ctx,
         refinements,
-        Slot::Assignment(plan.shape),
+        Slot::Assignment(plan.shape.clone()),
     );
     let setter =
         qualified_static_storage_setter_path_projection(&plan.rust_owner, &plan.field_name);
-    let getter = qualified_static_storage_accessor_projection(&plan.rust_owner, &plan.field_name);
-    Some(static_storage_assignment_value_projection(
-        setter,
-        assigned_value,
-        getter,
-    ))
+    checked_static_storage_assignment_value(setter, assigned_value, &plan.shape, plan.setter_returns_result, env, ctx)
+}
+
+fn checked_static_storage_assignment_value(
+    setter: RustExpr, value: RustExpr, shape: &RustSlotShape, returns_result: bool,
+    env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<RustExpr> {
+    let name = env.fresh_local_name("__java_static_assigned");
+    let result = RustExpr::Var(name.clone());
+    let stored = captured_assignment_value_copy(result.clone(), shape, env, ctx)?;
+    Some(RustExpr::Block {
+        stmts: vec![ordered_assignment_let_stmt(&name, value), expr_stmt(
+            apply_static_storage_setter_result(function_call_projection(setter, vec![stored]), returns_result, ctx),
+        )],
+        tail: Some(Box::new(result)),
+    })
 }
 
 struct QualifiedStaticStorageAssignmentPlan {
+    java_owner: String,
     rust_owner: String,
     field_name: String,
     shape: RustSlotShape,
+    setter_returns_result: bool,
 }
 
 fn qualified_static_storage_assignment_plan(
@@ -52806,6 +52819,18 @@ fn qualified_static_storage_assignment_plan(
     let Expr::FieldAccess(receiver, field) = target else {
         return None;
     };
+    if let Some((owner, declaration)) = static_storage_field_decl_for_expr(target, env, ctx) {
+        if crate::item_assembly::static_final_field_has_associated_const(owner, declaration) {
+            return None;
+        }
+        return Some(QualifiedStaticStorageAssignmentPlan {
+            java_owner: owner.name.clone(),
+            rust_owner: emitted_static_storage_rust_owner(&owner.name, ctx),
+            field_name: static_storage_rust_field_name_for_owner(owner, &declaration.name),
+            shape: ctx.signatures.required_declared_field_shape(owner, declaration),
+            setter_returns_result: ctx.call_graph.class_initialization_required(&owner.name),
+        });
+    }
     let owner = static_storage_owner_type_name(receiver, env, ctx)?;
     // Support programs may index a source field by its declaration spelling
     // (`Commons`) while an import resolves the receiver to its qualified Java
@@ -52836,9 +52861,11 @@ fn qualified_static_storage_assignment_plan(
         emitted_static_storage_rust_owner(&owner, ctx)
     };
     Some(QualifiedStaticStorageAssignmentPlan {
+        java_owner: storage_owner.clone(),
         rust_owner,
         field_name,
         shape,
+        setter_returns_result: ctx.call_graph.class_initialization_required(&storage_owner),
     })
 }
 
@@ -53516,15 +53543,18 @@ fn lower_static_storage_update_value_expr(
     lower_static_storage_primitive_update_expr(
         plan.getter,
         plan.setter,
+        plan.setter_returns_result,
         matches!(op, UnaryOp::PreInc | UnaryOp::PostInc),
         primitive,
         matches!(op, UnaryOp::PreInc | UnaryOp::PreDec),
+        ctx,
     )
 }
 
 struct StaticStorageUpdatePlan {
     getter: RustExpr,
     setter: RustExpr,
+    setter_returns_result: bool,
     shape: RustSlotShape,
 }
 
@@ -53540,20 +53570,22 @@ fn static_storage_update_plan(
             Some(StaticStorageUpdatePlan {
                 getter: static_storage_accessor_for_name(static_name, env, ctx),
                 setter: static_storage_setter_for_name(static_name, env, ctx),
+                setter_returns_result: static_storage_target_returns_result(expr, env, ctx),
                 shape: static_storage_field_shape(name, env, ctx)?,
             })
         }
         Expr::FieldAccess(_, _) => {
             let plan = qualified_static_storage_assignment_plan(expr, env, ctx)?;
             Some(StaticStorageUpdatePlan {
-                getter: qualified_static_storage_accessor_projection(
+                getter: apply_static_initialization_result(qualified_static_storage_accessor_projection(
                     &plan.rust_owner,
                     &plan.field_name,
-                ),
+                ), &plan.java_owner, ctx),
                 setter: qualified_static_storage_setter_path_projection(
                     &plan.rust_owner,
                     &plan.field_name,
                 ),
+                setter_returns_result: plan.setter_returns_result,
                 shape: plan.shape,
             })
         }
@@ -53564,9 +53596,11 @@ fn static_storage_update_plan(
 fn lower_static_storage_primitive_update_expr(
     getter: RustExpr,
     setter: RustExpr,
+    setter_returns_result: bool,
     increment: bool,
     primitive: PrimitiveType,
     prefix: bool,
+    ctx: LowerCtx,
 ) -> Option<RustExpr> {
     let new_value = java_primitive_updated_value_projection(getter.clone(), increment, primitive)?;
     if prefix {
@@ -53578,10 +53612,10 @@ fn lower_static_storage_primitive_update_expr(
                     ty: None,
                     value: Some(new_value),
                 },
-                RustStmt::Expr(RustExpr::Call {
+                RustStmt::Expr(apply_static_storage_setter_result(RustExpr::Call {
                     function: Box::new(setter),
                     args: vec![RustExpr::Var("__java_new_value".to_string())],
-                }),
+                }, setter_returns_result, ctx)),
             ],
             tail: Some(Box::new(RustExpr::Var("__java_new_value".to_string()))),
         })
@@ -53594,19 +53628,23 @@ fn lower_static_storage_primitive_update_expr(
                     ty: None,
                     value: Some(getter),
                 },
-                RustStmt::Expr(RustExpr::Call {
+                RustStmt::Expr(apply_static_storage_setter_result(RustExpr::Call {
                     function: Box::new(setter),
                     args: vec![java_primitive_updated_value_projection(
                         RustExpr::Var("__java_old_value".to_string()),
                         increment,
                         primitive,
                     )?],
-                }),
+                }, setter_returns_result, ctx)),
             ],
             tail: Some(Box::new(RustExpr::Var("__java_old_value".to_string()))),
         })
     }
 }
+
+#[cfg(test)]
+#[path = "lower_static_initialization_consumer_tests.rs"]
+mod static_initialization_consumer_contracts;
 
 fn java_string_identity_compile_error_expr() -> RustExpr {
     crate::unsupported::compile_error_expr(
@@ -55710,7 +55748,10 @@ fn native_shape_type_scope(ctx: LowerCtx<'_>) -> Option<crate::expr_shape::Nativ
         (std::ptr::eq(selected,owner) && std::ptr::eq(unit,ctx.program)).then_some(Source::Primary(ctx.program))
     }
     if ctx.current_field_initializer.is_some_and(|(owner,field)|!current_field_initializer_origin_is_valid(owner,field,ctx)) {return None;}
-    let declaring=ctx.current_field_initializer.map(|(owner,_)|owner).or(ctx.inherited_method_declaring_type);
+    let declaring=ctx.current_field_initializer.map(|(owner,_)|owner)
+        .or(ctx.inherited_method_declaring_type)
+        .or_else(||ctx.current_method_decl.filter(|method|crate::class_initialization::is_initializer(method))
+            .and(ctx.current_class_initializer_owner));
     let owner=declaring.map(|ty|ty.name.as_str()).or(ctx.current_type)?;
     let source=if let Some((declaring_owner,field))=ctx.current_field_initializer {
         match field.original_type_use.as_ref().map(|origin|origin.declaration())
@@ -86153,6 +86194,8 @@ fn lower_anonymous_source_class_override_method(
         constructor_frame_owner: None,
         current_field_initializer: None,
         current_initializer_type_scope:None,
+        initialized_new_expression: None,
+        current_class_initializer_owner: None,
         current_return_shape: return_shape.as_ref(),
         result_propagation_mode: if exceptions.wrap_returns_in_result() {
             ResultPropagationMode::Propagate
@@ -86281,6 +86324,8 @@ fn lower_anonymous_source_class_helper_method(
         constructor_frame_owner: None,
         current_field_initializer: None,
         current_initializer_type_scope:None,
+        initialized_new_expression: None,
+        current_class_initializer_owner: None,
         current_self_handle: None,
         ..ctx
     };
@@ -89308,11 +89353,11 @@ fn render_anonymous_interface_for_update(
         let place = capture_local_static_assignment_place(target, env, ctx, &ExprRefinements::default())?;
         if !place.prelude.is_empty() { return None; }
         let JavaType::Primitive(primitive) = place.shape.java_ty else { return None; };
-        let CapturedAssignmentStore::StaticSetter { getter, setter } = place.store else { return None; };
+        let CapturedAssignmentStore::StaticSetter { getter, setter, returns_result } = place.store else { return None; };
         let value = if let Some(op) = unary {
-            lower_static_storage_primitive_update_expr(getter, setter,
+            lower_static_storage_primitive_update_expr(getter, setter, returns_result,
                 matches!(op, UnaryOp::PreInc | UnaryOp::PostInc), primitive,
-                matches!(op, UnaryOp::PreInc | UnaryOp::PreDec))?
+                matches!(op, UnaryOp::PreInc | UnaryOp::PreDec), ctx)?
         } else {
             let Expr::Binary { right, .. } = update else { return None; };
             lower_captured_assignment_value(target, right, AssignmentEvaluationMode::Plain,
@@ -92956,6 +93001,13 @@ fn lower_expr_for_slot_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if matches!(expr, Expr::New { .. })
+        && let Some(ensure) = source_new_initialization_call(expr, env, ctx) {
+        let value = lower_expr_for_slot_with_refinements(expr, env, slot, LowerCtx {
+            initialized_new_expression: Some(expr as *const Expr as usize), ..ctx
+        }, refinements);
+        return completed_new_initialization_block(ensure, value);
+    }
     if let Some(reason)=invalid_invocation_expr(expr){return invalid_invocation_projection(&reason);}
 
     if let Some(bound) = anonymous_enclosing_call_with_explicit_receiver(expr, env, ctx) {
@@ -139411,9 +139463,12 @@ class CallbackHolder {
             let setter_path = format!("{rust_owner}::__set_static_{rust_field}");
             let getter_call = format!("{rust_owner}::__static_{rust_field}()");
             match &place.store {
-                CapturedAssignmentStore::StaticSetter { getter, setter } => {
+                CapturedAssignmentStore::StaticSetter { getter, setter, returns_result } => {
+                    let checked=ctx.call_graph.class_initialization_required(&owner.name);
+                    assert_eq!(*returns_result,checked,"current declaration setter completion ABI");
                     assert_eq!(emit_expr(setter), setter_path, "current declaration setter ABI");
-                    assert_eq!(emit_expr(getter), getter_call, "current declaration getter ABI");
+                    let expected=if checked{format!("{getter_call}?")}else{getter_call};
+                    assert_eq!(emit_expr(getter), expected, "current declaration getter ABI");
                 }
                 _ => panic!("expected the actual source static storage operation"),
             }
@@ -139854,6 +139909,8 @@ class CallbackHolder {
             current_stmt: None,
             current_field_initializer: None,
         current_initializer_type_scope:None,
+        initialized_new_expression: None,
+        current_class_initializer_owner: None,
             null_diagnostic: None,
             null_operation_override: None,
             parameter_null_diagnostics_enabled: true,
@@ -152443,6 +152500,8 @@ class NumericBox {
             current_stmt: None,
             current_field_initializer: None,
         current_initializer_type_scope:None,
+        initialized_new_expression: None,
+        current_class_initializer_owner: None,
             null_diagnostic: None,
             null_operation_override: None,
             parameter_null_diagnostics_enabled: true,
@@ -157378,3 +157437,7 @@ mod native_throwable_cast;
 #[cfg(test)]
 #[path = "lower_native_throwable_cast_tests.rs"]
 mod native_throwable_cast_contracts;
+
+#[cfg(test)]
+#[path = "lower_prepared_static_producer_tests.rs"]
+mod prepared_static_producer_contracts;

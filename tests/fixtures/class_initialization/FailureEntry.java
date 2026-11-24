@@ -1,0 +1,2 @@
+class BrokenEntry {static int value=fail();static{} static int fail(){throw new IllegalStateException("broken");}}
+public class FailureEntry {public static int run(){int state=0;try{int ignored=BrokenEntry.value;}catch(Throwable e){state=1;}try{int ignored=BrokenEntry.value;}catch(Throwable e){state=state*10+2;}return state;}public static void main(String[]args){System.out.println(run()==12?0:1);}}

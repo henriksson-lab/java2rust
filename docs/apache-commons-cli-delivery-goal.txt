@@ -10,6 +10,14 @@ Local verified fixes are checkpoints, not delivery or evidence of a percentage
 complete. The next major milestone is whole-production Rust compilation;
 behavioral acceptance remains required after that milestone.
 
+Shared class initialization component checkpoint A911/A913:
+docs/commons-cli-class-initialization-checkpoint.txt. Focused80 on final narrow
+Supplier addition; core original/generated9PASS and preservation16PASS with one
+independently reproduced historical interface-map failure. No new full pass is
+inferred. Optimized A913 full26+oracle measurement is running; read its terminal
+receipt before changing the next CLI reflection/URL batch. CLI audit excludes a
+separate SOURCE default-interface proxy campaign from this goal's immediate work.
+
 Latest authenticated FULL run is A894, code checkpoint1cae360:
 all26 production + unchanged A708 oracle emit/parse; independentjavac0;
 closure26/deps0/resources0; original116 pin rows and final guards unchanged.

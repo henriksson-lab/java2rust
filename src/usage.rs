@@ -20,6 +20,9 @@ mod native_bulk_child_transfer_contracts;
 
 #[path = "usage_reference_return_nullability.rs"]
 mod reference_return_nullability;
+#[path = "usage_class_initialization.rs"]
+mod class_initialization_effects;
+pub(crate) use class_initialization_effects::ensure_key as source_initialization_ensure_key;
 pub(crate) use reference_return_nullability::{
     ReferenceReturnNullabilitySource, is_reference_type as returned_value_is_reference_type,
 };
@@ -146,9 +149,17 @@ pub struct CallGraph {
     eager_source_callback_bodies: HashSet<CallableKey>,
     source_lambda_frame: Option<SourceLambdaFrame>,
     constructor_namespace: Option<std::sync::Arc<crate::constructor_targets::NamespaceIndex>>,
+    initialization: class_initialization_effects::InitializationEffects,
 }
 
 impl CallGraph {
+    pub(crate) fn class_initialization_required(&self, owner: &str) -> bool { self.initialization.required(owner) }
+    pub(crate) fn class_initialization_ensure_for(&self, owner: &str) -> Option<&CallableKey> { self.initialization.owner_key(owner) }
+    pub(crate) fn class_initialization_ensures(&self) -> impl Iterator<Item=&CallableKey> { self.initialization.ensures.iter() }
+    pub(crate) fn class_initialization_unresolved(&self) -> &HashMap<String,String> { &self.initialization.unresolved }
+    pub(crate) fn class_initialization_dependencies(&self, owner: &str) -> &[String] {
+        self.initialization.dependencies_for(owner)
+    }
     pub(crate) fn constructor_namespace(&self)->Option<std::sync::Arc<crate::constructor_targets::NamespaceIndex>>{self.constructor_namespace.clone()}
 
     /// Positive execution metadata from the existing consumed-stream callback
@@ -262,6 +273,7 @@ impl CallGraph {
             native_stream_births: HashSet::new(),
             eager_source_callback_bodies: HashSet::new(),
             source_lambda_frame: None,
+            initialization: Default::default(),
             constructor_namespace: None,
         }
     }
@@ -276,6 +288,7 @@ impl CallGraph {
             native_stream_births: HashSet::new(),
             eager_source_callback_bodies: HashSet::new(),
             source_lambda_frame: None,
+            initialization: Default::default(),
             constructor_namespace: None,
         }
     }
@@ -559,6 +572,9 @@ pub enum CallGraphEdgeKind {
     HandledExceptionBoundary,
     UnresolvedExternalMethodCall,
     UnresolvedExternalConstructorCall,
+    /// Separate unchecked Error-domain active use; declared checked throws on
+    /// an ordinary call cannot discharge this implicit initialization edge.
+    ClassInitialization,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -2520,6 +2536,9 @@ pub(crate) fn build_call_graph_with_source_callback_symbols(
         }
     });
     let mut graph = CallGraph::default();
+    graph.initialization = class_initialization_effects::InitializationEffects::build(program);
+    for key in graph.initialization.ensures.clone() { graph.nodes.insert(key); }
+    class_initialization_effects::install_plan_edges(&mut graph);
     graph.source_lambda_frame = Some(SourceLambdaFrame {
         types_allocation: (program.types.as_ptr() as usize, program.types.len()),
         snapshot: std::sync::Arc::new(program.clone()),
@@ -2867,6 +2886,9 @@ fn build_type_call_graph(
             Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let caller = CallableKey::source_method_for_type(ty, method);
                 graph.nodes.insert(caller.clone());
+                if method.modifiers.contains(&Modifier::Static) && !crate::class_initialization::is_initializer(method) {
+                    class_initialization_effects::record_entry(&ty.name,&caller,graph);
+                }
                 if let Some(body) = &method.body {
                     let mut context = CallGraphBuildContext::new(
                         ty.name.clone(),
@@ -2897,12 +2919,20 @@ fn build_type_call_graph(
                             }
                         }
                     }
-                    collect_call_graph_edges_from_block(body, graph, &mut context, facts);
+                    if crate::class_initialization::is_initializer(method) {
+                        for (ordinal,statement) in body.statements.iter().enumerate() {
+                            if !class_initialization_effects::record_initializer_field(ty,ordinal,statement,graph,&context) {
+                                collect_call_graph_edges_from_stmt(statement,graph,&mut context,facts);
+                            }
+                            context.type_env.learn_stmt(statement);
+                        }
+                    } else { collect_call_graph_edges_from_block(body, graph, &mut context, facts); }
                 }
             }
             Member::Constructor(ctor) => {
                 let caller = CallableKey::source_constructor_for_type(ty, ctor);
                 graph.nodes.insert(caller.clone());
+                class_initialization_effects::record_entry(&ty.name,&caller,graph);
                 // A direct-super constructor executes these real initializer
                 // phases; a this-delegating frame reaches them through its
                 // selected target, never a second execution/analysis edge.
@@ -2950,6 +2980,7 @@ fn build_type_call_graph(
         let caller = CallableKey::constructor_identity(ty.name.clone(), "new");
         if crate::constructor_targets::admits_implicit(ty) {
             graph.nodes.insert(caller.clone());
+            class_initialization_effects::record_entry(&ty.name,&caller,graph);
             add_default_super_constructor_edges(ty, &caller, constructor_owners, graph);
         }
         for callee in ty.members.iter().filter_map(|member| match member {
@@ -3631,6 +3662,9 @@ fn collect_typed_callback_body(
                 for callee in resolved_constructor_call_graph_keys(&call, context) {
                     add_call_graph_edge(graph, &contract, callee, CallGraphEdgeKind::ConstructorCall, facts);
                 }
+                if let Some(owner)=context.constructor_owners.exact(&call.declaring_type) {
+                    class_initialization_effects::record_owner(&owner.name,graph,&contract,facts);
+                }
                 context
                     .consumed_callback_bodies
                     .insert(SourceLambdaBodyKey::Expr(expr));
@@ -3669,6 +3703,10 @@ fn collect_typed_callback_body(
                     CallGraphEdgeKind::DirectMethodCall,
                     facts,
                 );
+                if call.kind==crate::java_ir::CallKind::Static
+                    && let Some(owner)=context.constructor_owners.exact(&call.declaring_type) {
+                    class_initialization_effects::record_owner(&owner.name,graph,&contract,facts);
+                }
                 context
                     .consumed_callback_bodies
                     .insert(SourceLambdaBodyKey::Expr(expr));
@@ -3784,6 +3822,7 @@ fn collect_call_graph_edges_from_expr(
     context: &mut CallGraphBuildContext<'_>,
     facts: &FactSet,
 ) {
+    class_initialization_effects::record_expression(expr, graph, context, facts);
     if let Expr::Cast { ty, expr: inner } = expr {
         collect_source_functional_value_contract(ty, inner, graph, context, facts);
     }

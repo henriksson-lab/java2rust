@@ -1,11 +1,46 @@
 //! Materialize class-initializer bodies as internal callables so ordinary
 //! binding, storage, liveness and exception analysis owns their contracts.
 use crate::java_ir::{
-    Block, Expr, JavaType, Member, MethodDecl, Modifier, Program, Stmt, TypeDecl,
+    Block, Expr, FieldDecl, JavaType, Member, MethodDecl, Modifier, Program, StaticInitBlock, Stmt, TypeDecl,
 };
+
+#[path = "class_initialization_plan.rs"]
+pub(crate) mod plan;
 
 // Not a Java identifier: source declarations cannot impersonate this method.
 const INITIALIZER_NAME: &str = "<clinit>";
+pub(crate) const ENSURE_NAME: &str = "<ensure_initialized>";
+pub(crate) const ENSURE_RUST_NAME: &str = "__java_class_init";
+
+/// Recursive active uses can observe the JVM-prepared null before an ordered
+/// initializer writes even a final reference. Constant variables are prepared
+/// with their constant value instead and have no such transient null state.
+pub(crate) fn reference_field_requires_prepared_null(owner: &TypeDecl, field: &FieldDecl) -> bool {
+    field.modifiers.contains(&Modifier::Static)
+        && !matches!(crate::types::without_nullable(&field.ty), JavaType::Primitive(_) | JavaType::Void)
+        && !crate::item_assembly::static_final_field_has_associated_const(owner, field)
+}
+
+/// Finite prerequisite contract of the current native kernel. The pinned JDK19
+/// startup observation and interface surfaces are recorded in A898. This is not
+/// an absence rule for other external classes, nor a class-loading permission.
+pub(crate) fn native_prerequisite_is_ready(owner: &str) -> bool {
+    matches!(owner,
+        "java.lang.Object" | "java.lang.Enum" | "java.lang.Record"
+        | "java.lang.Throwable" | "java.lang.Exception" | "java.lang.RuntimeException"
+        | "java.lang.Error" | "java.lang.Number" | "java.lang.CharSequence"
+        | "java.util.Comparator")
+}
+
+pub(crate) fn native_external_interface_descriptor(owner: &str) -> Option<plan::ExternalInterfaceDescriptor> {
+    let declares_default_methods = match owner {
+        "java.io.Serializable" | "java.lang.Cloneable" | "java.lang.Comparable"
+        | "java.util.function.Supplier" => false,
+        "java.util.Comparator" | "java.lang.CharSequence" => true,
+        _ => return None,
+    };
+    Some(plan::ExternalInterfaceDescriptor { superinterfaces: Vec::new(), declares_default_methods })
+}
 
 pub(crate) fn is_initializer(method: &MethodDecl) -> bool {
     method.name == INITIALIZER_NAME
@@ -22,6 +57,117 @@ pub(crate) fn requires_initialization(ty: &TypeDecl) -> bool {
     !ty.static_init_blocks.is_empty()
         || initializer(ty).is_some()
         || crate::constructor_plan::enum_requires_instance_initialization(ty)
+        || ty.members.iter().any(|member| matches!(member, Member::Field(field)
+            if field.modifiers.contains(&Modifier::Static) && field.initializer.is_some()
+                && !crate::item_assembly::static_final_field_has_associated_const(ty, field)
+                && !field.is_enum_constant()))
+}
+
+/// References to original field producers retain their own initializer and
+/// callback identity. Materialization copies syntax, never its source context.
+#[derive(Clone, Copy)]
+pub(crate) enum InitializationStep<'a> { Field(&'a FieldDecl), Block(&'a StaticInitBlock) }
+pub(crate) fn ordered_initializers(ty: &TypeDecl) -> Vec<InitializationStep<'_>> {
+    let mut steps = Vec::new();
+    for index in 0..=ty.members.len() {
+        for block in &ty.static_init_blocks {
+            if block.member_index == index { steps.push(InitializationStep::Block(block)); }
+        }
+        if let Some(Member::Field(field)) = ty.members.get(index)
+            && field.modifiers.contains(&Modifier::Static)
+            && field.initializer.is_some()
+            && !crate::item_assembly::static_final_field_has_associated_const(ty, field)
+            && (!field.is_enum_constant() || crate::constructor_plan::enum_requires_instance_initialization(ty))
+        { steps.push(InitializationStep::Field(field)); }
+    }
+    steps
+}
+/// Join only a current synthetic assignment to its exact original field. Graph
+/// consumers can use the field's initializer key instead of minting a second
+/// lexical lambda under `<clinit>`. No fake MethodDecl source lease is created.
+pub(crate) fn initializer_statement_field(ty: &TypeDecl, ordinal: usize) -> Option<&FieldDecl> {
+    let InitializationStep::Field(field) = *ordered_initializers(ty).get(ordinal)? else { return None; };
+    let Stmt::Assign { target: Expr::Var(name), value } = initializer(ty)?.body.as_ref()?.statements.get(ordinal)? else { return None; };
+    (name == &field.name && field.initializer.as_ref() == Some(value)).then_some(field)
+}
+
+/// A pass-local permission to refresh only genuine compiler-owned field copies.
+/// Callers leave these copies untouched while transforming canonical fields;
+/// refresh checks that promise before publishing the transformed expressions.
+pub(crate) struct FieldInitializerCopies {
+    owner_header: TypeDecl,
+    header: MethodDecl,
+    statement_count: usize,
+    fields: Vec<(usize, FieldDecl, Expr)>,
+}
+impl FieldInitializerCopies {
+    fn owner_header(ty: &TypeDecl) -> TypeDecl {
+        let mut header = ty.clone();
+        header.members.clear();
+        header.static_init_blocks.clear();
+        header
+    }
+    fn unique_initializer(ty: &TypeDecl) -> bool {
+        ty.members.iter().filter(|member| matches!(member,
+            Member::Method(method) if is_initializer(method))).count() == 1
+    }
+    pub(crate) fn capture(ty: &TypeDecl) -> Option<Self> {
+        if !Self::unique_initializer(ty) { return None; }
+        let method = initializer(ty)?;
+        if method.span != ty.span || method.original_type_context.is_some()
+            || method.return_type != JavaType::Void || !method.params.is_empty()
+            || !method.type_params.is_empty() || !method.type_param_bounds.is_empty()
+            || !method.throws.is_empty()
+            || method.modifiers != [Modifier::Private, Modifier::Static] { return None; }
+        let body = method.body.as_ref()?;
+        let steps = ordered_initializers(ty);
+        if body.statements.len() != steps.len() { return None; }
+        let mut fields = Vec::new();
+        for (ordinal, step) in steps.into_iter().enumerate() {
+            match step {
+                InitializationStep::Field(_) => {
+                    let field = initializer_statement_field(ty, ordinal)?;
+                    let mut declaration = field.clone(); declaration.initializer = None;
+                    fields.push((ordinal, declaration, field.initializer.clone()?));
+                }
+                InitializationStep::Block(_) => {
+                    if !matches!(body.statements[ordinal], Stmt::Block(_)) { return None; }
+                }
+            }
+        }
+        let mut header = method.clone(); header.body = None;
+        Some(Self { owner_header: Self::owner_header(ty), header, statement_count: body.statements.len(), fields })
+    }
+    pub(crate) fn contains(&self, ordinal: usize) -> bool {
+        self.fields.iter().any(|(index, _, _)| *index == ordinal)
+    }
+    pub(crate) fn refresh(self, ty: &mut TypeDecl) -> bool {
+        if Self::owner_header(ty) != self.owner_header || !Self::unique_initializer(ty) { return false; }
+        let Some(method) = initializer(ty) else { return false; };
+        let mut header = method.clone(); header.body = None;
+        let Some(body) = method.body.as_ref() else { return false; };
+        if header != self.header || body.statements.len() != self.statement_count { return false; }
+        let steps = ordered_initializers(ty);
+        if steps.len() != self.statement_count { return false; }
+        let mut replacements = Vec::new();
+        for (ordinal, declaration, copied) in self.fields {
+            let Some(InitializationStep::Field(field)) = steps.get(ordinal) else { return false; };
+            let mut current = (**field).clone(); current.initializer = None;
+            if current != declaration { return false; }
+            let Some(Stmt::Assign { target: Expr::Var(name), value }) = body.statements.get(ordinal) else { return false; };
+            if name != &field.name || value != &copied { return false; }
+            let Some(value) = field.initializer.clone() else { return false; };
+            replacements.push((ordinal, value));
+        }
+        let method = ty.members.iter_mut().find_map(|member| match member {
+            Member::Method(method) if is_initializer(method) => Some(method), _ => None,
+        }).expect("validated initializer");
+        for (ordinal, value) in replacements {
+            let Stmt::Assign { value: target, .. } = &mut method.body.as_mut().unwrap().statements[ordinal] else { unreachable!() };
+            *target = value;
+        }
+        true
+    }
 }
 
 pub(crate) fn materialize(program: &mut Program) {
@@ -42,28 +188,14 @@ fn materialize_type(ty: &mut TypeDecl) {
     let mut statements = Vec::new();
     // Keep each block's lexical scope while interleaving field writes in the
     // original Java order. Existing associated scalar constants need no store.
-    for index in 0..=ty.members.len() {
-        for block in &ty.static_init_blocks {
-            if block.member_index == index {
-                statements.push(Stmt::Block(block.block.clone()));
-            }
-        }
-        let Some(Member::Field(field)) = ty.members.get(index) else {
-            continue;
-        };
-        if !field.modifiers.contains(&Modifier::Static)
-            || crate::item_assembly::static_final_field_has_associated_const(ty, field)
-            || (field.is_enum_constant()
-                && !crate::constructor_plan::enum_requires_instance_initialization(ty))
-        {
-            continue;
-        }
-        if let Some(value) = &field.initializer {
-            statements.push(Stmt::Assign {
+    for step in ordered_initializers(ty) {
+        statements.push(match step {
+            InitializationStep::Block(block) => Stmt::Block(block.block.clone()),
+            InitializationStep::Field(field) => Stmt::Assign {
                 target: Expr::Var(field.name.clone()),
-                value: value.clone(),
-            });
-        }
+                value: field.initializer.as_ref().expect("selected initializer").clone(),
+            },
+        });
     }
     ty.members.push(Member::Method(MethodDecl {
             original_type_context: None,

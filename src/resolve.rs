@@ -1996,13 +1996,16 @@ fn assign_local_binding_ids(program: &mut Program) {
 }
 
 fn assign_local_binding_ids_for_type(ty: &mut TypeDecl) {
-    assign_local_binding_ids_for_members(&mut ty.members);
+    let copies = crate::class_initialization::FieldInitializerCopies::capture(ty);
+    assign_local_binding_ids_for_members(&mut ty.members, copies.as_ref());
+    if let Some(copies) = copies { let _ = copies.refresh(ty); }
 }
 
-fn assign_local_binding_ids_for_members(members: &mut [Member]) {
+fn assign_local_binding_ids_for_members(members: &mut [Member], copies: Option<&crate::class_initialization::FieldInitializerCopies>) {
     for member in members {
         match member {
             Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
+                let is_initializer = crate::class_initialization::is_initializer(method);
                 let mut occurrences = HashMap::new();
                 for param in &mut method.params {
                     param.binding = Some(next_binding_id(
@@ -2012,7 +2015,15 @@ fn assign_local_binding_ids_for_members(members: &mut [Member]) {
                     ));
                 }
                 if let Some(body) = &mut method.body {
-                    assign_local_binding_ids_for_block(body, &mut occurrences);
+                    if is_initializer && copies.is_some() {
+                        for (ordinal, statement) in body.statements.iter_mut().enumerate() {
+                            if !copies.unwrap().contains(ordinal) {
+                                assign_local_binding_ids_for_stmt(statement, &mut occurrences);
+                            }
+                        }
+                    } else {
+                        assign_local_binding_ids_for_block(body, &mut occurrences);
+                    }
                 }
             }
             Member::Constructor(constructor) => {
@@ -2228,7 +2239,7 @@ fn assign_local_binding_ids_for_expr(
                 assign_local_binding_ids_for_expr(arg, occurrences);
             }
             if let Some(members) = body {
-                assign_local_binding_ids_for_members(members);
+                assign_local_binding_ids_for_members(members, None);
             }
         }
         Expr::ArrayCreation {
@@ -3176,6 +3187,7 @@ fn resolve_type_calls(
     facts: &mut FactSet,
     external_facts: &ResolverExternalFacts<'_>,
 ) {
+    let copies = crate::class_initialization::FieldInitializerCopies::capture(ty);
     let methods = symbols.methods_for_hierarchy(&ty.name);
     let constructors = symbols.constructors_for(&ty.name);
     let mut fields = collect_field_env(ty, symbols);
@@ -3260,6 +3272,7 @@ fn resolve_type_calls(
                 resolve_block_calls(init.body_mut(),&ty.name,symbols,&methods,constructors,&mut env,diagnostics,facts,external,Some(&member),None);
             }
             Member::Method(method) => {
+                let is_initializer = crate::class_initialization::is_initializer(method);
                 if let Some(body) = &mut method.body {
                     let mut env = fields.clone();
                     env.set_callable_type_scope_span(Some((method.span.start(),method.span.end())));
@@ -3274,6 +3287,15 @@ fn resolve_type_calls(
                         &method.type_param_bounds,
                     );
                     insert_resolver_parameter_types(&mut env, &method.params);
+                    if is_initializer && copies.is_some() {
+                        for (ordinal, statement) in body.statements.iter_mut().enumerate() {
+                            if !copies.as_ref().unwrap().contains(ordinal) {
+                                resolve_stmt_calls(statement, &ty.name, symbols, &methods,
+                                    constructors, &mut env, diagnostics, facts, external_facts,
+                                    Some(&method.name), Some(&method.return_type));
+                            }
+                        }
+                    } else {
                     resolve_block_calls(
                         body,
                         &ty.name,
@@ -3287,6 +3309,7 @@ fn resolve_type_calls(
                         Some(&method.name),
                         Some(&method.return_type),
                     );
+                    }
                 }
             }
             Member::Constructor(ctor) => {
@@ -3323,6 +3346,11 @@ fn resolve_type_calls(
                 resolve_type_calls(nested, symbols, diagnostics, facts, external_facts)
             }
             _ => {}
+        }
+    }
+    if let Some(copies) = copies {
+        if !copies.refresh(ty) {
+            diagnostics.error("class_initializer_field_producer_changed", "class initializer field transport changed during resolution");
         }
     }
 }

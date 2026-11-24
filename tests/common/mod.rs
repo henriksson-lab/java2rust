@@ -140,6 +140,30 @@ fn verify_translated_batch_sources(
     )
 }
 
+/// The thin Rust executable represents the original Java main entry. Runtime
+/// thread metadata belongs to that adapter, not to any SOURCE method named main.
+fn native_java_main_entry(main: &str, out: &Path) -> String {
+    let support = fs::read_to_string(out.join("generated-shared-support.rs")).unwrap_or_default();
+    if !support.contains("pub fn java_class_initialization_register_current_thread_name(") {
+        return main.to_owned();
+    }
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&tree_sitter_rust::LANGUAGE.into()).unwrap();
+    let tree = parser.parse(main, None).expect("Rust entry parse");
+    assert!(!tree.root_node().has_error(), "invalid Rust caller adapter");
+    let mut cursor = tree.root_node().walk();
+    let entries = tree.root_node().named_children(&mut cursor).filter(|node| {
+        node.kind() == "function_item" && node.child_by_field_name("name")
+            .is_some_and(|name| name.utf8_text(main.as_bytes()).ok() == Some("main"))
+    }).collect::<Vec<_>>();
+    assert_eq!(entries.len(), 1, "one actual top-level Rust entry is required");
+    let body = entries[0].child_by_field_name("body").expect("main body");
+    let mut registered = main.to_owned();
+    registered.insert_str(body.start_byte() + 1,
+        "\nlet _ = translated::java_class_initialization_register_current_thread_name(\"main\".into());\n");
+    registered
+}
+
 fn verify_translated_batch_sources_with_authority(
     name: &str,
     sources: &[new_java2rust::BatchSource],
@@ -222,6 +246,7 @@ fn verify_translated_batch_sources_with_authority(
             "[package]\nname=\"batch-behavior-probe\"\nversion=\"0.0.0\"\nedition=\"2024\"\n[dependencies]\ntranslated={{package=\"new-java2rust-focused-output\",path={:?}}}\n",
             out.join("generated-crate").to_str().unwrap(),
         )).unwrap();
+        let main = native_java_main_entry(main, &out);
         fs::write(probe.join("src/main.rs"), main).unwrap();
         let mut command = Command::new(env!("CARGO"));
         command
@@ -578,6 +603,7 @@ pub(crate) fn verify_java_sources_zero_contract(java_class: &str, sources: &[(&s
         .collect::<Vec<_>>();
     let compiled = run_with_watchdog(
         Command::new("javac")
+            .arg("-J-Xss8m")
             .arg("-d")
             .arg(&scratch)
             .args(source_paths),
@@ -590,6 +616,7 @@ pub(crate) fn verify_java_sources_zero_contract(java_class: &str, sources: &[(&s
     );
     let oracle = run_with_watchdog(
         Command::new("java")
+            .arg("-Xss8m")
             .arg("-Xmx128m")
             .arg("-cp")
             .arg(&scratch)

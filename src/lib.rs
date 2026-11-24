@@ -53,6 +53,7 @@ pub enum RuntimeSupport {
     NativePrintWriterCore,
     NativeDateEnvironment,
     NativeDate,
+    ClassInitialization,
 }
 
 impl RuntimeSupport {
@@ -70,6 +71,7 @@ impl RuntimeSupport {
             "native-print-writer-core" => Some(Self::NativePrintWriterCore),
             "native-date-environment" => Some(Self::NativeDateEnvironment),
             "native-date" => Some(Self::NativeDate),
+            "class-initialization" => Some(Self::ClassInitialization),
             _ => None,
         }
     }
@@ -88,6 +90,7 @@ impl RuntimeSupport {
             Self::NativePrintWriterCore => rust_ir::RustItem::Raw(format!(
                 "mod java_print_writer_core {{\n{}\n}}", include_str!("java_print_writer_core.rs"))),
             Self::NativeDate => stdlib::java_date_runtime_support_item(),
+            Self::ClassInitialization => rust_ir::RustItem::Raw(include_str!("java_class_initialization_state.rs").into()),
             Self::NativeDateEnvironment => rust_ir::RustItem::Raw(format!(
                 "// java2rust-runtime-bundle: java-text-case\n// java2rust-runtime-bundle: java-date\nmod java_date_environment {{\n{}\n}}",
                 include_str!("java_date_environment.rs"))),
@@ -4998,3 +5001,6 @@ mod java_hybrid_calendar_tests;
 
 #[cfg(test)]
 mod java_text_parse_exception_tests;
+
+#[cfg(test)]
+mod java_class_initialization_state_tests;

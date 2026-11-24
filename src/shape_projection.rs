@@ -103,7 +103,16 @@ pub(crate) fn native_collection_storage_value_shape(
     projected.native_allocation = shape.native_allocation;
     projected.nested_native_allocations = shape.nested_native_allocations;
     projected.erased_reference_storage = shape.erased_reference_storage;
-    projected.view = shape.view;
+    // Facts-only native collection plans start with the default Native view.
+    // A prepared SOURCE producer has a representation-owned erased header;
+    // retain its storage projection instead of reverting only its view while
+    // keeping BoxedDynTrait dispatch. Explicit/custom input views stay intact.
+    let source_producer_view = shape.view == ViewShape::Native
+        && projected.view == ViewShape::DynTraitView
+        && matches!(projected.dispatch, DispatchShape::BoxedDynTrait { .. })
+        && matches!(crate::types::without_nullable(&shape.java_ty), JavaType::Named { name, .. }
+            if representations.source_producer_declaration_for_name(name, facts).is_some());
+    if !source_producer_view { projected.view = shape.view; }
     projected.mutability = shape.mutability;
     projected.nested_collection_views = shape.nested_collection_views;
     projected.nominal_java_ty = shape.nominal_java_ty;

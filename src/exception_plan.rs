@@ -53,6 +53,9 @@ pub struct CallableFallibility {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FallibilityReason {
+    /// An active SOURCE class use can fail with initialization Error even when
+    /// the invoked member's declared checked exceptions are locally handled.
+    ClassInitializationThrow,
     /// Exact two-argument native stream birth eagerly queries its source.
     NativeStreamBirthThrow,
     NativeNumericTextThrow,
@@ -747,6 +750,11 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
             (key, fallibility)
         })
         .collect::<HashMap<_, _>>();
+    for key in call_graph.class_initialization_ensures() {
+        let entry=callables.entry(key.clone()).or_default();
+        entry.returns_result=true;
+        entry.reasons.push(FallibilityReason::ClassInitializationThrow);
+    }
     for key in call_graph.native_stream_births() {
         let entry=callables.entry(key.clone()).or_default();
         entry.returns_result=true;

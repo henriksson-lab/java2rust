@@ -31086,6 +31086,9 @@ pub fn java_platform_exception_facts() -> Vec<ExceptionFact> {
         ("java.lang.ClassNotFoundException", ExceptionKind::Checked),
         ("RuntimeException", ExceptionKind::Unchecked),
         ("java.lang.RuntimeException", ExceptionKind::Unchecked),
+        ("java.lang.LinkageError", ExceptionKind::Unchecked),
+        ("java.lang.ExceptionInInitializerError", ExceptionKind::Unchecked),
+        ("java.lang.NoClassDefFoundError", ExceptionKind::Unchecked),
     ]
     .into_iter()
     .map(|(type_name, kind)| ExceptionFact {

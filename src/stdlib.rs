@@ -1319,6 +1319,15 @@ pub(crate) fn native_functional_runtime_parent_names(binary: &str) -> Option<Vec
 }
 
 pub fn is_known_java_subtype(actual: &str, target: &str) -> bool {
+    // Qualified-only native families deliberately have no short-name alias:
+    // that spelling can still name a genuine SOURCE declaration. Preserve
+    // their exact binary authority before the legacy nominal leaf view.
+    if jdk_exception_binary_name(actual).is_some()
+        && jdk_exception_binary_name(target).is_some()
+        && jdk_exception_is_subtype(actual, target)
+    {
+        return true;
+    }
     let actual = canonical_subtype_name(actual);
     let target = canonical_subtype_name(target);
     let actual = actual.as_str();
@@ -1511,6 +1520,9 @@ jdk_exception_catalog! {
     // Commons CLI). Native metadata must not claim that unqualified identity.
     qualified {
         "java.text.ParseException" => "java.lang.Exception",
+        "java.lang.LinkageError" => "java.lang.Error",
+        "java.lang.ExceptionInInitializerError" => "java.lang.LinkageError",
+        "java.lang.NoClassDefFoundError" => "java.lang.LinkageError",
     }
 }
 
@@ -1526,9 +1538,13 @@ pub(crate) fn jdk_exception_binary_name(name: &str) -> Option<&'static str> {
 /// This is what decides that a target is *this relation's* to answer, so it has
 /// to be derived from the table rather than listed beside it.
 fn jdk_exception_hierarchy_names(name: &str) -> bool {
+    let name = jdk_exception_binary_name(name).unwrap_or(name);
     JDK_EXCEPTION_PARENTS
         .iter()
-        .any(|(child, parent)| *child == name || *parent == name)
+        .any(|(child, parent)| {
+            jdk_exception_binary_name(child).unwrap_or(child) == name
+                || jdk_exception_binary_name(parent).unwrap_or(parent) == name
+        })
 }
 
 /// Whether `name` is a JDK/runtime throwable type that should use the
@@ -1572,7 +1588,8 @@ pub(crate) fn native_exception_message_constructor_is_transparent(name: &str) ->
 /// handful, and a cycle would be a typo in the table above, so the visited set
 /// is a guard rather than an expectation.
 fn jdk_exception_is_subtype(actual: &str, target: &str) -> bool {
-    let mut current = actual;
+    let mut current = jdk_exception_binary_name(actual).unwrap_or(actual);
+    let target = jdk_exception_binary_name(target).unwrap_or(target);
     let mut seen = 0usize;
     loop {
         if current == target {
@@ -1580,17 +1597,21 @@ fn jdk_exception_is_subtype(actual: &str, target: &str) -> bool {
         }
         let Some((_, parent)) = JDK_EXCEPTION_PARENTS
             .iter()
-            .find(|(child, _)| *child == current)
+            .find(|(child, _)| jdk_exception_binary_name(child).unwrap_or(child) == current)
         else {
             return false;
         };
-        current = parent;
+        current = jdk_exception_binary_name(parent).unwrap_or(parent);
         seen += 1;
         if seen > JDK_EXCEPTION_PARENTS.len() {
             return false;
         }
     }
 }
+
+#[cfg(test)]
+#[path = "initialization_error_catalog_tests.rs"]
+mod initialization_error_catalog_contracts;
 
 pub fn is_known_single_arg_generic_supertype(actual: &str, target: &str) -> bool {
     matches!(
@@ -48372,12 +48393,12 @@ mod jdk_exception_hierarchy_tests {
     fn every_edge_names_a_reachable_parent() {
         for (child, parent) in JDK_EXCEPTION_PARENTS {
             assert!(
-                is_known_exception_type(child),
-                "{child} is not recognised as an exception type"
+                is_known_throwable_type(child),
+                "{child} is not recognised as a throwable type"
             );
             assert!(
-                is_known_exception_type(parent),
-                "{parent} is not recognised as an exception type"
+                is_known_throwable_type(parent),
+                "{parent} is not recognised as a throwable type"
             );
             // And the edge is usable in the direction it is written.
             assert!(is_known_java_subtype(child, parent), "{child} -> {parent}");

@@ -1,0 +1,99 @@
+Shared SOURCE class initialization checkpoint — 2026-11-24
+
+The translator now executes ordered static field/block work through shared Java
+class-initialization state instead of lazy per-field initializer closures and a
+success-only Once/TLS guard. This is a verified component checkpoint. CLI delivery
+is ACTIVE/UNFULFILLED; no whole CLI Rust compilation/parity pass is claimed.
+Most recent terminal full CLI run remains A894 RustFAIL4 in Class/reflection/URL.
+
+Implemented behavior
+- All nonconstant static field producers retain their original declaration,
+  source scope and callback identities. Storage begins at prepared zero/null;
+  source work executes once in Java order, outside state/field locks.
+- Shared states distinguish uninitialized, initializing(thread), initialized and
+  erroneous. Same-thread recursion sees partial/default fields; peers wait and
+  recheck. Java failures publish erroneous state and wake peers. Host unwinds,
+  including JavaException-typed panic payloads, remain host failures.
+- First Error retains identity; other Java failures get null-message EIIE with
+  original cause. Later uses receive fresh NCDFEs sharing a separate cause-less
+  diagnostic EIIE. Pinned JDK19 raw class/detailMessage policy does not invoke
+  SOURCE overrides; actual Java thread metadata comes from native entry adapters.
+- Exact hierarchy plans initialize superclass then default-declaring interfaces
+  in Java order. Reads/writes, static entries and allocation consume the same
+  checked state. Allocation initializes before arguments; synchronized static
+  entry initializes before its monitor. Checked-call catches cannot suppress
+  separate implicit initialization Error edges in the fallibility graph.
+- Prepared reference nullability reaches signatures, storage and consumers;
+  nullable live maps retain their original owning header. Assignment values
+  retain the converted RHS without a potentially concurrent field readback.
+- Strict pass-local snapshots keep field lambdas in their original binding and
+  resolution domains. Refresh touches only unchanged compiler field copies;
+  duplicate initializers, changed owner/header/targets/expressions/bindings and
+  stale copies remain rejected. Final original/copy Expr equality is unchanged.
+- The shared collection projector preserves a positively selected SOURCE
+  producer's representation-owned DynTraitView instead of overwriting it with
+  facts-only Native. Custom views, original ownership/nested/domain metadata and
+  complete downstream declaration/SAM/signature/emitter/header checks remain.
+
+Verified evidence
+A911 frozen3828, build101.901sPASS. Focused79PASS (6new24.32s +73existing71.16s).
+All9 independent original-Java/generated-Rust probes PASS651.38s: field-only
+ordering, allocation-before-arguments, recursive defaults, static writes,
+reference defaults, failed initialization, SOURCE Error identity/nonvirtual raw
+summary/shared diagnostic causes, retained generic callback headers, and exact
+superclass/default-interface diamond order (41235; non-default interface skipped).
+Preservation17 terminal:16PASS/1historicalFAIL. The six prior Numbers/text/RNG/CSV
+checks, static Number retention and runtime assets9 pass. The generic interface
+probe has exactly the same4 map-key/unboxing errors independently reproduced on
+A894; all5 new materialization/header errors are gone. Its test remains failing;
+no assertion, Java input or generated body was changed to obtain this comparison.
+
+A913 final code adds only the exact native Supplier descriptor and its unit:
+build109.791sPASS, focused80PASS (6new+74existing). Behavioral9/preservation17 above
+belong to A911, NOT fresh A913 runs. CORE-DELTA.json proves those are the only two
+compiled-file differences; this metadata addition is verified by actual CLI/JDK
+closure evidence and a targeted source plan test. Main compiled bytes match A913.
+A913 optimized CLI+regular build184.665sPASS; fresh full measurement uses that pair.
+All verification children reaped and frozen source/artifact bookends equal.
+RUST_MIN_STACK=8388608. Original JVM tests use javac -J-Xss8m/java -Xss8m; standalone
+preservation hosts set JAVA_TOOL_OPTIONS=-Xss8m. Concurrent waiter tests have
+bounded completion checks but do not prove deterministic Condvar wait entry.
+
+Exact artifacts and receipts
+A911 .tmp/a911-class-initialization-candidate/{ROLES.json,focused-r1/RESULT.json,
+ preservation-r1/RESULT.json}; actual producer paths are under A905/target.
+CLI SHA528b51983e97a71238857c8d525896f45c8001e12e95f5b0b5481bb1387f15e1
+regular SHA556223ac5c1d113e444a081e7bd6b07cb9b391a33100b9356e56f1455f84dc34
+A913 .tmp/a913-cli-supplier-prerequisite/{CHECKPOINT-RESULT.json,CORE-DELTA.json,
+ ROLES.json,focused-r1/RESULT.json,normal-r1/ROLES.json,normal-r1/RESULT.json}.
+Opt0 CLI SHAeab96a488a26c070691a749498d871842e171596ac1228782432f93ae60afb78
+regular SHAc5e1bc2285f63ae23758400aadd2132cfa13006dece67c36b323faa2a28329b7
+Normal optimized roles have different hashes: read normal-r1/ROLES.json explicitly.
+Historical interface comparison: .tmp/a906-interface-statics-historical/RESULT.json
+and COMPARISON.txt. Resolver-only binding witness: .tmp/a907-interface-init-join/.
+Failed candidates/tracing A902–A910 remain attributed to their recorded producers;
+old paths overwritten by target-cache reuse are historical, not current artifacts.
+
+Native/corpus scope and next work
+A898 plus .tmp/a903-native-number-prerequisite-audit/RESULT.json support the finite
+positive readiness/interface profile. Number has no nonconstant static work or
+instance state; CharSequence has no fields/parents and three defaults. No unknown
+external prerequisite is inferred absent. Unknown plans still refuse compilation.
+.tmp/a912-cli-initialization-prerequisites/REPORT.md records the untouched CLI pin,
+116-file hashes/26-production census and guarded JDK19 proof. Its only missing
+native declaration descriptor was Supplier in HelpFormatter.Builder and
+DeprecatedAttributes.Builder. Supplier has no parents/defaults/static work, so
+A913 adds its exact FQN no-default descriptor, without a readiness assumption.
+
+Effectful SOURCE default-interface proxy creation is a general remaining gap;
+A904 original probes record its bound receiver ordering and pinned InternalError
+policy. The CLI audit proves its SOURCE callback protocols have no such defaults,
+so do not start an unrelated proxy repair campaign for this goal. Public EIIE API,
+arbitrary reflection/class loading, Thread facade integration and further
+cross-class prepared reference/array cases are not delivered by this checkpoint.
+Reflection runtime-world choice remains unanswered; no availability restriction
+was adopted. Preserve A663 candidate work without promotion.
+
+Next: measure the complete CLI source/dependency/resource/oracle scope with the
+optimized frozen A913 pair, audit actual generated reflection/URL failures, and
+choose the next coherent corpus-specific batch. Keep all acceptance gates intact.

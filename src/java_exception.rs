@@ -359,3 +359,40 @@ impl JavaException {
         JavaClass::<()>::for_name(self.binary_name)
     }
 }
+
+// java-class-initialization-exception-support-begin
+impl JavaException {
+    /// VM initialization diagnostics use the original Throwable metadata, not
+    /// virtual SOURCE getMessage/toString calls. The cached diagnostic has no
+    /// cause; the first thrown exception retains the original cause separately.
+    pub fn class_initialization_diagnostic(&self, java_thread_name: &JavaExceptionText) -> Self {
+        let mut text = JavaUtf16::from_scalar("Exception ");
+        text.push_text(&JavaUtf16::from_scalar(self.binary_name));
+        if let Some(message) = &self.message {
+            text.push_text(&JavaUtf16::from_scalar(": "));
+            text.push_text(&JavaTextView::java_text_view(message));
+        }
+        text.push_text(&JavaUtf16::from_scalar(" [in thread \""));
+        text.push_text(&JavaTextView::java_text_view(java_thread_name));
+        text.push_text(&JavaUtf16::from_scalar("\"]"));
+        Self::from_constructor("java.lang.ExceptionInInitializerError",
+            Some(java_exception_text_from_utf16(text)), None)
+    }
+
+    /// JLS first failure: Error identity is preserved; other Throwables are
+    /// wrapped with a null detail message and the exact retained original cause.
+    pub fn into_class_initialization_first_failure(self) -> Self {
+        if self.is_instance(&["java.lang.Error"]) { self }
+        else { Self::from_constructor("java.lang.ExceptionInInitializerError", None, Some(self)) }
+    }
+
+    /// Each later active use creates a fresh NCDFE, retaining the one cached
+    /// diagnostic EIIE identity. Never rethrow the first initializing failure.
+    pub fn failed_class_initialization(binary_name: &str, diagnostic: Self) -> Self {
+        let mut text = JavaUtf16::from_scalar("Could not initialize class ");
+        text.push_text(&JavaUtf16::from_scalar(binary_name));
+        Self::from_constructor("java.lang.NoClassDefFoundError",
+            Some(java_exception_text_from_utf16(text)), Some(diagnostic))
+    }
+}
+// java-class-initialization-exception-support-end

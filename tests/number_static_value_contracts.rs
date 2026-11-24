@@ -47,6 +47,14 @@ fn static_number_retention_selects_sync_source_owners_and_releases_guards_before
     let expected = String::from_utf8(java.stdout).unwrap();
     assert_eq!(expected, "true\n17\n1\ntrue\n18\n3\ntrue\n4\n");
     let main = r#"use translated::*;
+mod probe {
+    pub trait Complete { fn complete(self); }
+    impl Complete for () { fn complete(self) {} }
+    impl<E: std::fmt::Debug> Complete for Result<(), E> {
+        fn complete(self) { self.unwrap(); }
+    }
+}
+use probe::Complete;
 fn main() {
     let owner = SourceNumberProviderProbe::make(7);
     NumberStaticValueProbe::publish(owner.clone()).unwrap();
@@ -55,7 +63,7 @@ fn main() {
     let result = std::thread::spawn(|| NumberStaticValueProbe::consume().unwrap()).join().unwrap();
     println!("{}", result);
     println!("{}", SourceNumberProviderProbe::reads(owner.clone()));
-    SourceNumberProviderProbe::reenter(owner.clone()).unwrap();
+    SourceNumberProviderProbe::reenter(owner.clone()).complete();
     let taken = NumberStaticValueProbe::take().unwrap();
     println!("{}", taken.java_reference_identity() == owner.java_reference_identity() && NumberStaticValueProbe::peek().is_none());
     println!("{}", taken.byte_value_result().unwrap());

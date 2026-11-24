@@ -1,0 +1,173 @@
+//! Implicit SOURCE active-use effects, in the existing callable graph domain.
+use super::*;
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct InitializationEffects {
+    owners: HashMap<String, CallableKey>,
+    pub(super) ensures: HashSet<CallableKey>,
+    pub(super) unresolved: HashMap<String,String>,
+    dependencies: HashMap<String,Vec<String>>,
+    bodies: HashMap<String,CallableKey>,
+}
+pub(crate) fn ensure_key(owner: &TypeDecl) -> CallableKey {
+    CallableKey::Method { type_name: JavaOwnerKey::source_type(owner), method_name: crate::class_initialization::ENSURE_NAME.into() }
+}
+fn types(program: &Program) -> Vec<&TypeDecl> {
+    fn visit<'a>(ty: &'a TypeDecl, out: &mut Vec<&'a TypeDecl>) { out.push(ty); for m in &ty.members {if let Member::Type(child)=m {visit(child,out);}} }
+    let mut out=vec![]; for ty in &program.types {visit(ty,&mut out);} out
+}
+impl InitializationEffects {
+    pub(super) fn dependencies_for(&self, owner: &str) -> &[String] {
+        self.dependencies.get(owner).map(Vec::as_slice).unwrap_or(&[])
+    }
+    pub(super) fn required(&self, owner: &str) -> bool { self.owners.contains_key(owner) }
+    pub(super) fn owner_key(&self,owner:&str)->Option<&CallableKey>{self.owners.get(owner)}
+    pub(super) fn build(program: &Program) -> Self {
+        use crate::class_initialization::plan::{plan_for_with_external_interfaces,InitializationDependency as Dependency};
+        let mut result=Self::default();
+        let owners=types(program);
+        let mut dependencies=HashMap::<String,Vec<String>>::new();
+        let mut required=HashSet::new();
+        for owner in &owners {
+            if crate::class_initialization::requires_initialization(owner) {required.insert(owner.name.clone());}
+            match plan_for_with_external_interfaces(owner,program,crate::class_initialization::native_external_interface_descriptor) {
+                Ok(plan)=>for dependency in plan.dependencies {
+                    match dependency {
+                        Dependency::SourceSuperclass(parent)|Dependency::DefaultMethodInterface(parent)=>dependencies.entry(owner.name.clone()).or_default().push(parent.name.clone()),
+                        Dependency::ExternalSuperclass(name)|Dependency::ExternalDefaultMethodInterface(name)=>{
+                            if crate::class_initialization::native_prerequisite_is_ready(&name){continue;}
+                            // Only the finite positively observed native profile
+                            // discharges a prerequisite. Unknown is not absent.
+                            required.insert(owner.name.clone());
+                            result.unresolved.entry(owner.name.clone()).or_insert_with(||format!("unproved native initialization prerequisite {name}"));
+                        }
+                    }
+                },
+                Err(error)=>{required.insert(owner.name.clone());result.unresolved.insert(owner.name.clone(),format!("{error:?}"));}
+            }
+        }
+        loop {
+            let before=required.len();
+            for(owner,parents)in &dependencies {if parents.iter().any(|p|required.contains(p)){required.insert(owner.clone());}}
+            if before==required.len(){break;}
+        }
+        for owner in owners {if required.contains(&owner.name) {
+            let key=ensure_key(owner); result.owners.insert(owner.name.clone(),key.clone());result.ensures.insert(key);
+            if let Some(body)=crate::class_initialization::initializer(owner){result.bodies.insert(owner.name.clone(),CallableKey::source_method_for_type(owner,body));}
+        }}
+        result.dependencies=dependencies;
+        result
+    }
+}
+pub(super) fn install_plan_edges(graph:&mut CallGraph){
+    for(owner,key)in graph.initialization.owners.clone(){
+        if let Some(body)=graph.initialization.bodies.get(&owner){
+            graph.nodes.insert(body.clone());graph.edges.push(CallGraphEdge{caller:key.clone(),callee:body.clone(),kind:CallGraphEdgeKind::DirectMethodCall});
+        }
+        for parent in graph.initialization.dependencies.get(&owner).into_iter().flatten(){
+            if let Some(parent)=graph.initialization.owners.get(parent){graph.edges.push(CallGraphEdge{caller:key.clone(),callee:parent.clone(),kind:CallGraphEdgeKind::ClassInitialization});}
+        }
+    }
+}
+fn catches_initialization(catches:&[JavaType],facts:&FactSet)->bool {
+    let error=JavaType::Named{name:"java.lang.Error".into(),args:vec![]};
+    catches.iter().any(|catch|facts.hierarchy_subtype_policy(&error,catch).reaches()
+        || (!crate::effective_facts::EffectiveFacts::new(facts).has_parsed_source_definition(catch)
+            && matches!(catch,JavaType::Named{name,args} if args.is_empty() && crate::stdlib::is_known_java_subtype("java.lang.Error",name))))
+}
+pub(super) fn record_owner(owner:&str,graph:&mut CallGraph,context:&CallGraphBuildContext<'_>,facts:&FactSet) {
+    if catches_initialization(&context.handled_catch_types,facts){return;}
+    record_entry(owner,&context.current_callable,graph);
+}
+pub(super) fn record_entry(owner:&str,caller:&CallableKey,graph:&mut CallGraph) {
+    let Some(ensure)=graph.initialization.owners.get(owner).cloned()else{return;};
+    let edge=CallGraphEdge{caller:caller.clone(),callee:ensure,kind:CallGraphEdgeKind::ClassInitialization};
+    graph.nodes.insert(edge.caller.clone());graph.nodes.insert(edge.callee.clone());
+    if !graph.edges.contains(&edge){graph.edges.push(edge);}
+}
+fn field_owner(expr:&Expr,context:&CallGraphBuildContext<'_>)->Option<(String,String)> {
+    match expr {
+        Expr::Var(name) if !context.type_env.is_callable_local(name)=>context.source_symbols.source_lexical_field_identity(&context.current_type,name).map(|(o,n,_)|(o,n)),
+        Expr::FieldAccess(receiver,name)=>{
+            if let Some(scope)=context.source_symbols.scoped_type_prefix_bindings(&context.current_type,&context.program.imports)
+                && let Some(field)=scope.source_static_field(receiver,name,&context.type_env){return Some((field.declaring_owner,field.java_name));}
+            let ty=crate::types::infer_expr_type(receiver,&context.type_env);
+            context.source_symbols.source_field_identity_for_receiver(&ty,name).map(|(o,n,_)|(o,n))
+        }
+        _=>None,
+    }
+}
+pub(super) fn record_expression(expr:&Expr,graph:&mut CallGraph,context:&CallGraphBuildContext<'_>,facts:&FactSet) {
+    if let Some((owner,name))=field_owner(expr,context)
+        && let Some(ty)=context.constructor_owners.exact(&owner) {
+        let mut fields=ty.members.iter().filter_map(|m|match m{Member::Field(f)if f.name==name||crate::parser::to_snake_case(&f.name)==crate::parser::to_snake_case(&name)=>Some(f),_=>None});
+        if let Some(field)=fields.next(){
+            if fields.next().is_some(){
+                graph.initialization.unresolved.insert(owner.clone(),format!("ambiguous SOURCE field initialization trigger {name}"));
+                record_owner(&owner,graph,context,facts);
+            }else if field.modifiers.contains(&Modifier::Static)
+                && !crate::item_assembly::static_final_field_has_associated_const(ty,field){record_owner(&owner,graph,context,facts);}
+        }
+    }
+    match expr {
+        Expr::Call{resolved:Some(call),..}if call.kind==crate::java_ir::CallKind::Static && call.invocation_is_consistent()=>{
+            if let Some(owner)=context.constructor_owners.exact(&call.declaring_type){record_owner(&owner.name,graph,context,facts);}
+        }
+        Expr::New{origin,ty,resolved,..}=>{
+            let selected=resolved.as_ref().filter(|c|c.invocation_is_consistent()).and_then(|c|context.constructor_owners.exact(&c.declaring_type))
+                .or_else(|| {let JavaType::Named{name,..}=ty else{return None;};context.constructor_owners.written_new(&context.current_type,origin,name)});
+            if let Some(owner)=selected {record_owner(&owner.name,graph,context,facts);}
+        }
+        _=>{}
+    }
+}
+
+/// The raw execution body invokes the original field initializer producer;
+/// copying its syntax must not register a second set of deferred callbacks.
+pub(super) fn record_initializer_field(ty:&TypeDecl,ordinal:usize,statement:&Stmt,graph:&mut CallGraph,context:&CallGraphBuildContext<'_>)->bool {
+    let steps=crate::class_initialization::ordered_initializers(ty);
+    if !matches!(steps.get(ordinal),Some(crate::class_initialization::InitializationStep::Field(_))){return false;}
+    let Some(field)=crate::class_initialization::initializer_statement_field(ty,ordinal)else{
+        graph.initialization.unresolved.insert(ty.name.clone(),format!("unproved resolved <clinit>/field initializer join at statement {ordinal}"));
+        return true;
+    };
+    // The checked own-field store has the same active-use completion as its
+    // accessor. Keep that Rust Result ABI even though same-thread recursion
+    // makes this particular ensure succeed while the initializer is executing.
+    record_entry(&ty.name,&context.current_callable,graph);
+    let callee=CallableKey::FieldInitializer{type_name:JavaOwnerKey::source_type(ty),field_name:field.name.clone()};
+    graph.nodes.insert(callee.clone());
+    graph.edges.push(CallGraphEdge{caller:context.current_callable.clone(),callee,kind:CallGraphEdgeKind::DirectMethodCall});
+    let Stmt::Assign{value,..}=statement else{return true;};
+    let mut originals=Vec::new();let mut copies=Vec::new();
+    crate::semantic_analysis::walk_expr(field.initializer.as_ref().expect("field producer"),&mut|expr|if let Expr::Lambda{body,..}=expr{originals.push(SourceLambdaBodyKey::for_lambda(body));});
+    crate::semantic_analysis::walk_expr(value,&mut|expr|if let Expr::Lambda{body,..}=expr{copies.push(SourceLambdaBodyKey::for_lambda(body));});
+    for(original,copied)in originals.into_iter().zip(copies){
+        if let Some((creator,callable))=graph.source_lambda_frame.as_ref().and_then(|frame|frame.callables.get(&original.domain_key())).and_then(|pair|pair.clone()){
+            graph.record_source_lambda_site(copied,&creator,&callable);
+        }else{
+            graph.initialization.unresolved.insert(ty.name.clone(),format!("unproved original field callback identity at statement {ordinal}"));
+        }
+    }
+    let mut anonymous=Vec::new();
+    crate::semantic_analysis::walk_expr(field.initializer.as_ref().unwrap(),&mut|expr|if let Expr::New{body:Some(members),..}=expr{
+        for member in members {
+            let method=match member {Member::Method(method)|Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl{frame:method,..})=>method,_=>continue};
+            let site=method as *const crate::java_ir::MethodDecl as usize;
+            anonymous.push(graph.source_lambda_frame.as_ref().and_then(|frame|frame.anonymous_callables.get(&site)).and_then(|pair|pair.clone()));
+        }
+    });
+    let mut ordinal=0;
+    crate::semantic_analysis::walk_expr(value,&mut|expr|if let Expr::New{body:Some(members),..}=expr{
+        for member in members {
+            let method=match member {Member::Method(method)|Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl{frame:method,..})=>method,_=>continue};
+            if let Some(Some((creator,callable)))=anonymous.get(ordinal){graph.record_source_anonymous_method_site(method,creator,callable);}
+            else {graph.initialization.unresolved.insert(ty.name.clone(),format!("unproved original field anonymous identity at statement {ordinal}"));}
+            ordinal+=1;
+        }
+    });
+    true
+}
+
+#[cfg(test)]
+#[path="usage_class_initialization_tests.rs"]
+mod tests;

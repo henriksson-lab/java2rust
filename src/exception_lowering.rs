@@ -336,6 +336,7 @@ where I: Iterator<Item = Result<T, E>>, F: std::ops::FnMut(T) -> Result<U, E> {
     .to_string();
     item.push_str(&java_exception_text_support(facts));
     item.push_str(include_str!("java_exception.rs"));
+    item.push_str(include_str!("java_class_initialization_state.rs"));
     item.push_str(r#"
 fn java_exception_parent(class_name: &str) -> Option<&'static str> {
     match class_name {

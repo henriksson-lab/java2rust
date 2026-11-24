@@ -20130,6 +20130,11 @@ pub fn field_shape_constraints_with_facts(
     facts: &FactSet,
 ) -> Vec<SignatureConstraint> {
     let mut constraints = field_shape_constraints_with_owner_name(&ty.name, field, facts);
+    if crate::class_initialization::reference_field_requires_prepared_null(ty, field) {
+        push_unique_signature_constraints(&mut constraints, &[
+            SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+        ]);
+    }
     if field.is_enum_constant()
         && crate::constructor_plan::enum_requires_instance_initialization(ty)
     {
@@ -20275,6 +20280,10 @@ pub fn field_shape_constraints_with_facts(
     }
     constraints
 }
+
+#[cfg(test)]
+#[path = "prepared_static_reference_storage_tests.rs"]
+mod prepared_static_reference_storage_contracts;
 
 fn field_shape_constraints_with_owner_name(
     owner_type_name: &str,
@@ -22669,6 +22678,12 @@ impl<'a> SourceReturnNullabilityContext<'a> {
                 name.as_str()
             }
             Expr::FieldAccess(receiver, field) if is_this_receiver_expr(receiver) => field.as_str(),
+            Expr::FieldAccess(receiver, field)
+                if matches!(receiver.as_ref(), Expr::Var(name)
+                    if (name == self.type_name || self.owner.source_names.as_ref().is_some_and(|names|
+                        name == &names.canonical || name == &names.binary))
+                        && !self.binding_types.contains_key(name)
+                        && !scoped_name_is_shadowed(scopes, name)) => field.as_str(),
             _ => return None,
         };
         let declared = self
@@ -22690,7 +22705,8 @@ impl<'a> SourceReturnNullabilityContext<'a> {
                 })
             });
         if declared.is_some_and(|field| {
-            constructor_reference_field_needs_null_storage(self.type_name, field, self.facts)
+            crate::class_initialization::reference_field_requires_prepared_null(self.owner, field)
+                || constructor_reference_field_needs_null_storage(self.type_name, field, self.facts)
         }) {
             // A method may run through a published partial receiver. Reads
             // follow physical storage even when completed constructors prove

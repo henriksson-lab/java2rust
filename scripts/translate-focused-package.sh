@@ -1068,6 +1068,18 @@ for name in sorted(names): print(name)
 PY_NATIVE_DATE_NAMES
 fi
 
+# This group includes a module/TLS owner, not just facade structs. Export its
+# complete producer-owned definition before removing per-unit copies.
+if grep -R -q '^// java2rust-runtime-component: class-initialization$' "$generated_dir"; then
+  init_component="$out_dir/producer-runtime-class-initialization.rs"
+  focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" \
+    class-initialization "$init_component" >> "$shared_support_path" || exit 1
+  printf '%s\n' JavaClassInitializationState JavaClassInitializationPhase \
+    java_class_initialization_thread_metadata java_class_initialization_register_current_thread_name \
+    java_class_initialization_current_thread_name java_class_initialization_clear_current_thread_name \
+    >> "$shared_support_types_path"
+fi
+
 if [[ -f "$out_dir/producer-runtime-java-charset-path.txt" ]]; then
   printf '%s\n' JavaCharsetNameInput JavaStringCharsetInput java_charset_null_argument \
     >> "$shared_support_types_path"
@@ -2603,6 +2615,7 @@ RUST
   fi
   printf "InputStream\n" >> "$shared_support_types_path"
   printf "JavaException\n" >> "$shared_support_types_path"
+  printf "JavaClassInitializationState\nJavaClassInitializationPhase\njava_class_initialization_thread_metadata\n" >> "$shared_support_types_path"
 fi
 
 # Class tokens and their reflection helpers are producer-owned runtime types.
