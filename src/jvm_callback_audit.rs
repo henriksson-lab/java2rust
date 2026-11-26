@@ -399,6 +399,7 @@ fn inspect_expected(
                     match BodyPlan::build(BodyInput {
                         unit: s.unit,
                         environment: original,
+                        queries: Some(frame.queries),
                         program: &frame.context.support_program,
                         owner: s.owner,
                         fragment: s.fragment,

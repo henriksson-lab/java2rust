@@ -283,10 +283,19 @@ fn build_flag<'a>(
     program: &'a Program,
     provenance: Option<&'a CurrentBodyProvenance>,
 ) -> Result<BodyPlan<'a>, Frontier> {
+    build_flag_with_queries(fixture, program, provenance, None)
+}
+fn build_flag_with_queries<'a>(
+    fixture: &'a ProvenanceFixture,
+    program: &'a Program,
+    provenance: Option<&'a CurrentBodyProvenance>,
+    queries: Option<&'a crate::original_java_authority::PlanningQueries<'a>>,
+) -> Result<BodyPlan<'a>, Frontier> {
     let (owner, method, context) = flag(program);
     BodyPlan::build(BodyInput {
         unit: &fixture.unit,
         environment: &fixture.environment,
+        queries,
         program,
         owner,
         fragment: BodyFragment::Method(method),
@@ -295,6 +304,20 @@ fn build_flag<'a>(
         census: &fixture.census,
         provenance,
     })
+}
+#[test]
+fn scoped_original_queries_do_not_authorize_changed_raw_body() {
+    let fixture = provenance_fixture();
+    fixture.environment.with_planning_queries(|queries| {
+        assert!(build_flag_with_queries(&fixture, &fixture.raw, None, Some(queries)).is_ok());
+        let mut changed = fixture.raw.clone();
+        change_flag(&mut changed);
+        assert_eq!(
+            build_flag_with_queries(&fixture, &changed, None, Some(queries)).unwrap_err().code(),
+            "jvm_body_provenance"
+        );
+        Ok(())
+    }).unwrap();
 }
 #[test]
 fn prebuild_literal_mutation_cannot_borrow_raw_or_prepared_body() {
@@ -449,6 +472,7 @@ fn build_named<'a>(fixture: &'a ProvenanceFixture, name: &str) -> BodyPlan<'a> {
     BodyPlan::build(BodyInput {
         unit: &fixture.unit,
         environment: &fixture.environment,
+        queries: None,
         program: &fixture.raw,
         owner,
         fragment: BodyFragment::Method(method),

@@ -545,15 +545,24 @@ impl VerifiedOriginalEnvironment {
     ) -> Result<Option<VerifiedExecutableSelection<'a>>, String> {
         self.validate_unchanged()?;
         let path = path.canonicalize().map_err(|e| e.to_string())?;
+        self.executable_selection_snapshot(&path, context, site, edge)
+    }
+    pub(super) fn executable_selection_snapshot<'a>(
+        &'a self,
+        path: &Path,
+        context: &OriginalExecutableContext,
+        site: Span,
+        edge: &str,
+    ) -> Result<Option<VerifiedExecutableSelection<'a>>, String> {
         if self
             .sources
-            .get(&path)
+            .get(path)
             .is_none_or(|s| s.as_str() != context.original_source())
         {
             return Ok(None);
         }
         let mut rows = self.executable_edges.iter().filter(|row| {
-            row.source == path
+            row.source.as_path() == path
                 && row.context.as_ref() == Some(context)
                 && row.site == site
                 && row.edge == edge
@@ -583,6 +592,20 @@ impl VerifiedOriginalEnvironment {
             return Ok(None);
         }
         let result = self.executable_selection(path, context, site.source_span(), "METHOD")?;
+        Ok(result.filter(|value| value.row.method_site.as_ref() == Some(site)))
+    }
+    pub(super) fn method_selection_snapshot(
+        &self,
+        path: &Path,
+        context: &OriginalExecutableContext,
+        site: &OriginalCallSiteId,
+    ) -> Result<Option<VerifiedExecutableSelection<'_>>, String> {
+        if site.executable_context() != context
+            || site.original_source() != context.original_source()
+        {
+            return Ok(None);
+        }
+        let result = self.executable_selection_snapshot(path, context, site.source_span(), "METHOD")?;
         Ok(result.filter(|value| value.row.method_site.as_ref() == Some(site)))
     }
     pub(crate) fn constructor_new_selection_in_context(

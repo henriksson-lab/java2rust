@@ -10,6 +10,8 @@ mod executable_types;
 mod executable_adaptation;
 mod field_selection;
 mod conditional_selection;
+mod planning_queries;
+pub(crate) use planning_queries::PlanningQueries;
 pub use conditional_selection::{ConditionalExprOrigin,OriginalConditionalSiteId};
 pub(crate) use conditional_selection::{VerifiedConditionalSelection,ConditionalType,ConditionalConditionAdaptation};
 pub use field_selection::{ValueExprOrigin,OriginalFieldSiteId,FieldSiteKind};
@@ -1423,9 +1425,19 @@ impl VerifiedOriginalEnvironment {
             return Err("original parser syntax is not admitted".into());
         }
         let path = path.canonicalize().map_err(|e| e.to_string())?;
+        self.bind_index_canonical_snapshot(&path, index)
+    }
+    fn bind_index_canonical_snapshot(
+        &self,
+        path: &Path,
+        index: &OriginalSyntaxIndex,
+    ) -> Result<Vec<VerifiedTypeUse>, String> {
+        if !index.valid_syntax {
+            return Err("original parser syntax is not admitted".into());
+        }
         let source = self
             .sources
-            .get(&path)
+            .get(path)
             .ok_or("source not in owned environment")?;
         if index.unit.as_ref() != source {
             return Err("original syntax/source mismatch".into());
@@ -1439,7 +1451,7 @@ impl VerifiedOriginalEnvironment {
                 .bindings
                 .iter()
                 .filter(|b| {
-                    b.source == path
+                    b.source.as_path() == path
                         && b.role == original.role
                         && utf16_to_original_utf8(source, b.start_utf16) == Some(original.start)
                         && utf16_to_original_utf8(source, b.end_utf16) == Some(original.end)

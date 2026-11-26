@@ -218,9 +218,25 @@ impl VerifiedOriginalEnvironment {
     ) -> Result<Option<VerifiedExecutableTypeSelection<'_>>, String> {
         self.validate_unchanged()?;
         let source = path_.canonicalize().map_err(|e| e.to_string())?;
-        let Some(text) = self
+        let Some(text) = self.sources.get(&source).filter(|s| s.as_str() == context.original_source()) else {
+            return Ok(None);
+        };
+        if !matches!(context, OriginalExecutableContext::FieldInitializer { .. }) {
+            return Ok(None);
+        }
+        let parsed = crate::parser::parse_java_source(text);
+        self.field_rhs_class_literal_selection_snapshot(&source, context, current, &parsed)
+    }
+    pub(super) fn field_rhs_class_literal_selection_snapshot(
+        &self,
+        source: &Path,
+        context: &OriginalExecutableContext,
+        current: &FieldDecl,
+        parsed: &crate::parser::ParsedProgram,
+    ) -> Result<Option<VerifiedExecutableTypeSelection<'_>>, String> {
+        let Some(_text) = self
             .sources
-            .get(&source)
+            .get(source)
             .filter(|s| s.as_str() == context.original_source())
         else {
             return Ok(None);
@@ -228,7 +244,6 @@ impl VerifiedOriginalEnvironment {
         let OriginalExecutableContext::FieldInitializer { field, span } = context else {
             return Ok(None);
         };
-        let parsed = crate::parser::parse_java_source(text);
         let Some(original) = original_field(&parsed.program.types, field) else {
             return Ok(None);
         };
@@ -236,7 +251,7 @@ impl VerifiedOriginalEnvironment {
             return Ok(None);
         }
         let mut rows = self.executable_type_rows.iter().filter(|row| {
-            row.source == source
+            row.source.as_path() == source
                 && row.context.as_ref() == Some(context)
                 && row.anchor == *span
                 && row.site.is_some()

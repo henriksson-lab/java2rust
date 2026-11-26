@@ -28,6 +28,8 @@ CORE[1:1]=[('primitive-conditional-types','primitive_conditional_type::tests::')
 CORE_MINIMUM.update({'primitive-conditional-types':4,'primitive-conditional-resolver':1,'parameterized-arguments':1})
 CORE[1:1]=[('public-interface','jvm_operation_plan::tests::owned_public_interface_calls_plan_and_lower_without_admitting_generic_result_casts_or_source_interfaces'),('public-interface-receipt','jvm_operation_plan::tests::public_interface_receipt_cannot_be_reused_for_another_target_or_dispatch_mode')]
 CORE_MINIMUM.update({'public-interface':1,'public-interface-receipt':1})
+CORE[1:1]=[('planning-queries','original_java_authority::planning_queries::tests::'),('planning-query-body','jvm_operation_plan::tests::scoped_original_queries_do_not_authorize_changed_raw_body')]
+CORE_MINIMUM.update({'planning-queries':3,'planning-query-body':1})
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'
 PIN_SHA='9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1'
 
@@ -182,7 +184,7 @@ def main(argv=None):
                 result['skipped'].append({'gate':label,'reason':'focused contract selection','accepted':False});save()
                 continue
             passed=cohort(label,host,names,ignored,prefix,minimum=CORE_MINIMUM[label])
-            if label in {'owned-parser-preparation','public-interface','public-interface-receipt','primitive-conditional-types','primitive-conditional-resolver','parameterized-arguments','conditional-recipes'} and not passed:
+            if label in {'owned-parser-preparation','planning-queries','planning-query-body','public-interface','public-interface-receipt','primitive-conditional-types','primitive-conditional-resolver','parameterized-arguments','conditional-recipes'} and not passed:
                 result['skipped'].append({'gate':'remaining-contracts-and-runtime','reason':label+' prerequisite failed','accepted':False});save()
                 raise RuntimeError(label+' failed; repair shared pipeline before expensive component gates')
         basic=cohort('callback-parity',host,names,ignored,'jvm_component_callback_tests::',count=1)

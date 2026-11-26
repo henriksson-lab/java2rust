@@ -737,9 +737,25 @@ impl VerifiedOriginalEnvironment {
         let source = path_.canonicalize().map_err(|e| e.to_string())?;
         if site.executable_context() != context
             || site.original_source() != context.original_source()
+            || self.sources.get(&source).is_none_or(|text| text != site.original_source())
+        {
+            return Ok(None);
+        }
+        let unit = crate::parser::parse_java_source(site.original_source());
+        self.field_selection_snapshot(&source, context, site, &unit)
+    }
+    pub(super) fn field_selection_snapshot<'a>(
+        &'a self,
+        source: &Path,
+        context: &OriginalExecutableContext,
+        site: &OriginalFieldSiteId,
+        unit: &crate::parser::ParsedProgram,
+    ) -> Result<Option<VerifiedFieldSelection<'a>>, String> {
+        if site.executable_context() != context
+            || site.original_source() != context.original_source()
             || self
                 .sources
-                .get(&source)
+                .get(source)
                 .is_none_or(|text| text != site.original_source())
         {
             return Ok(None);
@@ -747,7 +763,6 @@ impl VerifiedOriginalEnvironment {
         // Reconstruct the exact raw parser/index before binding a sealed
         // observation. Neither a copied ID nor a caller-provided row can re-own
         // a foreign unit/context or turn a local variable into a field.
-        let unit = crate::parser::parse_java_source(site.original_source());
         if unit.diagnostics.has_errors()
             || unit
                 .original_syntax
@@ -757,7 +772,7 @@ impl VerifiedOriginalEnvironment {
             return Ok(None);
         }
         let mut rows = self.field_selections.iter().filter(|row| {
-            row.source == source
+            row.source.as_path() == source
                 && row.context.as_ref() == Some(context)
                 && row.site.as_ref() == Some(site)
         });

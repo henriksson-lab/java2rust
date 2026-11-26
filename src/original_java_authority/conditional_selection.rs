@@ -550,13 +550,21 @@ impl VerifiedOriginalEnvironment {
     ) -> Result<Option<VerifiedConditionalSelection<'_>>, String> {
         self.validate_unchanged()?;
         let source = unit.canonicalize().map_err(|e| e.to_string())?;
+        self.conditional_selection_snapshot(&source, context, site)
+    }
+    pub(super) fn conditional_selection_snapshot(
+        &self,
+        source: &Path,
+        context: &OriginalExecutableContext,
+        site: &OriginalConditionalSiteId,
+    ) -> Result<Option<VerifiedConditionalSelection<'_>>, String> {
         if site.executable_context() != context
-            || self.sources.get(&source).map(String::as_str) != Some(site.original_source())
+            || self.sources.get(source).map(String::as_str) != Some(site.original_source())
         {
             return Ok(None);
         }
         let mut rows = self.conditional_selections.iter().filter(|row| {
-            row.source == source
+            row.source.as_path() == source
                 && row.context.as_ref() == Some(context)
                 && row.site.as_ref() == Some(site)
         });

@@ -844,6 +844,9 @@ pub(crate) enum BodyFragment<'a> {
 pub(crate) struct BodyInput<'a> {
     pub(crate) unit: &'a Path,
     pub(crate) environment: &'a VerifiedOriginalEnvironment,
+    /// Available only inside the structured, bookended callback frame.
+    /// Standalone callers retain the ordinary per-query freshness checks.
+    pub(crate) queries: Option<&'a crate::original_java_authority::PlanningQueries<'a>>,
     pub(crate) program: &'a Program,
     pub(crate) owner: &'a TypeDecl,
     pub(crate) fragment: BodyFragment<'a>,
@@ -1067,7 +1070,11 @@ impl<'a> BodyPlan<'a> {
                 "operation plan requires upfront JVM world",
             ));
         }
-        input.environment.validate_unchanged()?;
+        if let Some(queries) = input.queries {
+            queries.validate_environment(input.environment)?;
+        } else {
+            input.environment.validate_unchanged()?;
+        }
         let source_hash = format!(
             "{:x}",
             Sha256::digest(input.context.original_source().as_bytes())
@@ -1085,16 +1092,22 @@ impl<'a> BodyPlan<'a> {
                 "current source owner has no expected byte census",
             ));
         }
-        let parsed = crate::parser::parse_java_source(input.context.original_source());
+        let parsed = if let Some(queries) = input.queries {
+            queries.raw_unit(input.unit)?
+        } else {
+            std::sync::Arc::new(crate::parser::parse_java_source(input.context.original_source()))
+        };
         if parsed.diagnostics.has_errors() {
             return Err(Frontier::new(
                 "jvm_original_parse",
                 "executable context original source does not parse",
             ));
         }
-        input
-            .environment
-            .bind_index(input.unit, &parsed.original_syntax)?;
+        if let Some(queries) = input.queries {
+            queries.bind_index(input.unit, &parsed.original_syntax)?;
+        } else {
+            input.environment.bind_index(input.unit, &parsed.original_syntax)?;
+        }
         if !parsed
             .original_syntax
             .executable_contexts()
@@ -1244,7 +1257,11 @@ impl<'a> BodyPlan<'a> {
         let frontiers = planned.iter().filter_map(|entry| match &entry.route {
             Route::Unsupported(reason) => Some(reason.clone()), _ => None,
         }).collect();
-        input.environment.validate_unchanged()?;
+        if let Some(queries) = input.queries {
+            queries.validate_environment(input.environment)?;
+        } else {
+            input.environment.validate_unchanged()?;
+        }
         Ok(Self {
             unit: input.unit.to_path_buf(),
             owner: input.owner,
@@ -2096,9 +2113,17 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
                 "current method name differs from original site",
             ));
         }
-        let selected = input
-            .environment
-            .method_selection(input.unit, input.context, site)?
+        let selected_and_adaptation = if let Some(queries) = input.queries {
+            queries.method_selection_and_adaptation(input.unit, input.context, site)?
+        } else {
+            match input.environment.method_selection(input.unit, input.context, site)? {
+                Some(selected) => Some((selected, input.environment.method_invocation_adaptation(
+                    input.unit, input.context, site,
+                )?)),
+                None => None,
+            }
+        };
+        let (selected, adaptation) = selected_and_adaptation
             .ok_or_else(|| {
                 Frontier::new(
                     "jvm_method_selection",
@@ -2118,9 +2143,7 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
             selected,
             args.as_slice(),
             resolved.as_ref().map(|call| &call.return_type),
-            input
-                .environment
-                .method_invocation_adaptation(input.unit, input.context, site)?,
+            adaptation,
         )
     } else if let Expr::New {
         origin,
@@ -2134,9 +2157,17 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
         let site = origin
             .source_span()
             .ok_or_else(|| Frontier::new("jvm_new_origin", "new has no original site"))?;
-        let selected = input
-            .environment
-            .constructor_new_selection_in_context(input.unit, input.context, site)?
+        let selected_and_adaptation = if let Some(queries) = input.queries {
+            queries.constructor_new_selection_and_adaptation_in_context(input.unit, input.context, site)?
+        } else {
+            match input.environment.constructor_new_selection_in_context(input.unit, input.context, site)? {
+                Some(selected) => Some((selected, input.environment.constructor_invocation_adaptation(
+                    input.unit, input.context, site,
+                )?)),
+                None => None,
+            }
+        };
+        let (selected, adaptation) = selected_and_adaptation
             .ok_or_else(|| {
                 Frontier::new(
                     "jvm_constructor_selection",
@@ -2156,9 +2187,7 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
             selected,
             args.as_slice(),
             None,
-            input
-                .environment
-                .constructor_invocation_adaptation(input.unit, input.context, site)?,
+            adaptation,
         )
     } else {
         return Err(Frontier::new(
@@ -2382,9 +2411,12 @@ fn plan_expression(
                         "class literal is outside direct field RHS",
                     ));
                 }
-                let selected = input
-                    .environment
-                    .field_rhs_class_literal_selection(input.unit, input.context, field)?
+                let selection = if let Some(queries) = input.queries {
+                    queries.field_rhs_class_literal_selection(input.unit, input.context, field)?
+                } else {
+                    input.environment.field_rhs_class_literal_selection(input.unit, input.context, field)?
+                };
+                let selected = selection
                     .ok_or_else(|| {
                         Frontier::new(
                             "jvm_class_literal_type",

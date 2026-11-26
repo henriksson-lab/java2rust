@@ -1,0 +1,175 @@
+//! Snapshot queries for one structured callback-planning scope. This is not a
+//! persistent freshness cache: accepted results cross both file bookends.
+use super::*;
+use crate::{diagnostics::Span, java_ir::FieldDecl, parser::ParsedProgram};
+
+struct RawUnit {
+    parsed: Arc<ParsedProgram>,
+    bindings: Result<Vec<VerifiedTypeUse>, String>,
+}
+
+/// Only with_planning_queries constructs this immutable query view. Row
+/// lifetimes are tied to its borrow, not to the longer-lived environment.
+pub(crate) struct PlanningQueries<'env> {
+    environment: &'env VerifiedOriginalEnvironment,
+    raw: BTreeMap<PathBuf, RawUnit>,
+}
+
+impl VerifiedOriginalEnvironment {
+    /// The callback cannot return a borrowed query/row. Owned output is only
+    /// returned after the postcheck, including when the callback returns Err.
+    /// Host panics propagate; they never publish a successful Java artifact.
+    pub(crate) fn with_planning_queries<'env, T>(
+        &'env self,
+        run: impl for<'query> FnOnce(&'query PlanningQueries<'env>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.validate_unchanged()?;
+        let queries = PlanningQueries::capture(self);
+        let outcome = run(&queries);
+        let bookend = self.validate_unchanged();
+        match (outcome, bookend) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Err(error), Ok(())) => Err(error),
+            (Ok(_), Err(stale)) => Err(format!("planning query postbookend: {stale}")),
+            (Err(error), Err(stale)) => {
+                Err(format!("{error}\nplanning query postbookend: {stale}"))
+            }
+        }
+    }
+}
+
+impl<'env> PlanningQueries<'env> {
+    fn capture(environment: &'env VerifiedOriginalEnvironment) -> Self {
+        let raw = environment
+            .sources
+            .iter()
+            .map(|(path, source)| {
+                // EXACT existing validators' legacy parser policy. JVM-origin
+                // parser products are a different policy and are not substituted.
+                let parsed = Arc::new(crate::parser::parse_java_source(source));
+                let bindings =
+                    environment.bind_index_canonical_snapshot(path, &parsed.original_syntax);
+                (path.clone(), RawUnit { parsed, bindings })
+            })
+            .collect();
+        Self { environment, raw }
+    }
+    pub(crate) fn validate_environment(
+        &self,
+        environment: &VerifiedOriginalEnvironment,
+    ) -> Result<(), String> {
+        if !std::ptr::eq(self.environment, environment) {
+            return Err("planning query belongs to another original environment".into());
+        }
+        Ok(())
+    }
+    /// Paths are the canonical immutable SOURCE keys already selected by the
+    /// callback frame. No per-expression filesystem re-resolution occurs.
+    fn unit(&self, path: &Path) -> Result<&RawUnit, String> {
+        self.raw
+            .get(path)
+            .ok_or_else(|| "planning query requires an exact canonical owned source path".into())
+    }
+    pub(crate) fn raw_unit(&self, path: &Path) -> Result<Arc<ParsedProgram>, String> {
+        Ok(Arc::clone(&self.unit(path)?.parsed))
+    }
+    pub(crate) fn bind_index(
+        &self,
+        path: &Path,
+        index: &OriginalSyntaxIndex,
+    ) -> Result<Vec<VerifiedTypeUse>, String> {
+        let unit = self.unit(path)?;
+        if index != &unit.parsed.original_syntax {
+            return Err(
+                "planning query original syntax/policy differs from its cached unit".into(),
+            );
+        }
+        unit.bindings.clone()
+    }
+    pub(crate) fn method_selection_and_adaptation(
+        &self,
+        path: &Path,
+        context: &OriginalExecutableContext,
+        site: &OriginalCallSiteId,
+    ) -> Result<
+        Option<(
+            VerifiedExecutableSelection<'_>,
+            Option<VerifiedInvocationAdaptation<'_>>,
+        )>,
+        String,
+    > {
+        self.unit(path)?;
+        let Some(selected) = self
+            .environment
+            .method_selection_snapshot(path, context, site)?
+        else {
+            return Ok(None);
+        };
+        let adaptation = self
+            .environment
+            .selected_invocation_adaptation_snapshot(path, selected, "METHOD")?;
+        Ok(Some((selected, adaptation)))
+    }
+    pub(crate) fn constructor_new_selection_and_adaptation_in_context(
+        &self,
+        path: &Path,
+        context: &OriginalExecutableContext,
+        site: Span,
+    ) -> Result<
+        Option<(
+            VerifiedExecutableSelection<'_>,
+            Option<VerifiedInvocationAdaptation<'_>>,
+        )>,
+        String,
+    > {
+        self.unit(path)?;
+        let Some(selected) = self
+            .environment
+            .executable_selection_snapshot(path, context, site, "NEW")?
+        else {
+            return Ok(None);
+        };
+        let adaptation = self
+            .environment
+            .selected_invocation_adaptation_snapshot(path, selected, "NEW")?;
+        Ok(Some((selected, adaptation)))
+    }
+    pub(crate) fn field_selection(
+        &self,
+        path: &Path,
+        context: &OriginalExecutableContext,
+        site: &OriginalFieldSiteId,
+    ) -> Result<Option<VerifiedFieldSelection<'_>>, String> {
+        let unit = self.unit(path)?;
+        self.environment
+            .field_selection_snapshot(path, context, site, &unit.parsed)
+    }
+    pub(crate) fn conditional_selection(
+        &self,
+        path: &Path,
+        context: &OriginalExecutableContext,
+        site: &OriginalConditionalSiteId,
+    ) -> Result<Option<VerifiedConditionalSelection<'_>>, String> {
+        self.unit(path)?;
+        self.environment
+            .conditional_selection_snapshot(path, context, site)
+    }
+    pub(crate) fn field_rhs_class_literal_selection(
+        &self,
+        path: &Path,
+        context: &OriginalExecutableContext,
+        current: &FieldDecl,
+    ) -> Result<Option<VerifiedExecutableTypeSelection<'_>>, String> {
+        let unit = self.unit(path)?;
+        self.environment.field_rhs_class_literal_selection_snapshot(
+            path,
+            context,
+            current,
+            &unit.parsed,
+        )
+    }
+}
+
+#[cfg(test)]
+#[path = "../original_planning_queries_tests.rs"]
+mod tests;

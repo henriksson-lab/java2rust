@@ -229,6 +229,7 @@ fn genuine_prepared_bodies_certify_exact_local_parameter_field_and_final_rhs_bou
             let plan = BodyPlan::build(BodyInput {
                 unit: selected.unit,
                 environment: &original,
+                queries: Some(frame.queries),
                 program: &frame.context.support_program,
                 owner: selected.owner,
                 fragment: selected.fragment,
@@ -275,6 +276,7 @@ fn genuine_prepared_bodies_certify_exact_local_parameter_field_and_final_rhs_bou
                         BodyPlan::build(BodyInput {
                             unit: selected.unit,
                             environment: &original,
+                            queries: Some(frame.queries),
                             program: &stale,
                             owner: stale_owner,
                             fragment: BodyFragment::Method(stale_method),

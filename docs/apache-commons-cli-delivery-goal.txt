@@ -1,3 +1,11 @@
+Latest active checkpoint, 2026-11-26:
+docs/commons-cli-planning-query-checkpoint.txt records guarded query caching,
+176fresh contract observations,26-row composition and56-callback/82-row parity.
+The full420 audit preserves EXACTLY all A934 stages/diagnostics (305lowered),
+with measured body planning733s→29s. Full CLI acceptance stays UNPROVED.
+
+----- Earlier checkpoints (historical where superseded) -----
+
 Latest saved checkpoint, 2026-11-25:
 docs/commons-cli-jvm-interface-checkpoint.txt records committed interface support,
 verified actual56-callback/82-row parity, and the fresh complete420-site diagnostic:

@@ -236,6 +236,7 @@ pub(crate) struct PreparedCallbackFrame<'a> {
     pub(crate) census: &'a crate::jvm_operation_plan::MetadataCensus,
     pub(crate) provenance: &'a crate::jvm_operation_plan::CurrentBodyProvenance,
     pub(crate) original: &'a Arc<VerifiedOriginalEnvironment>,
+    pub(crate) queries: &'a crate::original_java_authority::PlanningQueries<'a>,
     pub(crate) expected: &'a Arc<crate::jvm_source_scaffold::ExpectedDefinitionClosure>,
     pub(crate) prepare_timings_ms: std::collections::BTreeMap<String, u128>,
     profile: &'a mut CallbackProfile,
@@ -357,15 +358,18 @@ pub(crate) fn with_prepared_callbacks<T>(
         .map_err(|error| format!("{}: {}", error.code(), error.detail()))?;
         profile.mark("provenance_replay");
         let prepare_timings_ms = profile.timings_ms.clone();
-        run(PreparedCallbackFrame {
-            context,
-            world: &world,
-            census: &census,
-            provenance: &provenance,
-            original,
-            expected,
-            prepare_timings_ms,
-            profile: &mut profile,
+        original.with_planning_queries(|queries| {
+            run(PreparedCallbackFrame {
+                context,
+                world: &world,
+                census: &census,
+                provenance: &provenance,
+                original,
+                queries,
+                expected,
+                prepare_timings_ms,
+                profile: &mut profile,
+            })
         })
     })();
     // Evaluate BOTH independently even if preparation or run returned Err.
@@ -419,6 +423,7 @@ pub(crate) fn compile_selected_callbacks(
                 BodyPlan::build(BodyInput {
                     unit: selected.unit,
                     environment: original,
+                    queries: Some(frame.queries),
                     program: &context.support_program,
                     owner: selected.owner,
                     fragment: selected.fragment,

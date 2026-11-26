@@ -468,8 +468,16 @@ impl VerifiedOriginalEnvironment {
     ) -> Result<Option<VerifiedInvocationAdaptation<'a>>, String> {
         self.validate_unchanged()?;
         let source = path_.canonicalize().map_err(|e| e.to_string())?;
+        self.selected_invocation_adaptation_snapshot(&source, selected, edge)
+    }
+    pub(super) fn selected_invocation_adaptation_snapshot<'a>(
+        &'a self,
+        source: &Path,
+        selected: VerifiedExecutableSelection<'_>,
+        edge: &str,
+    ) -> Result<Option<VerifiedInvocationAdaptation<'a>>, String> {
         let mut rows = self.invocation_adaptations.iter().filter(|r| {
-            r.source == source
+            r.source.as_path() == source
                 && r.context.as_ref() == Some(selected.context())
                 && r.site == selected.original_site()
                 && r.edge == edge

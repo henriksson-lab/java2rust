@@ -60,7 +60,12 @@ pub(super) fn plan(input: &BodyInput<'_>, expr: &Expr) -> Result<Operation, Fron
         return Err(frontier("conditional recipe requires its exact source node"));
     };
     let site = origin.original_site().ok_or_else(|| frontier("conditional lacks its original syntax site"))?;
-    let selected = input.environment.conditional_selection(input.unit, input.context, site)?
+    let selection = if let Some(queries) = input.queries {
+        queries.conditional_selection(input.unit, input.context, site)?
+    } else {
+        input.environment.conditional_selection(input.unit, input.context, site)?
+    };
+    let selected = selection
         .ok_or_else(|| frontier("conditional lacks owned javac attribution"))?;
     if selected.frontier().is_some()
         || !matches!(selected.condition_adaptation(), ConditionalConditionAdaptation::BooleanIdentity)

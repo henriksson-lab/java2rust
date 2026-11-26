@@ -1,0 +1,71 @@
+A935 guarded planning-query checkpoint — 2026-11-26
+Full CLI delivery remains ACTIVE and UNFULFILLED.
+
+General change
+Private PlanningQueries exists only inside a structured callback-planning frame.
+Entry and postbookend both invoke the complete original environment validation;
+postvalidation runs on ordinary callback errors too, preserving both failures.
+Source/tool/helper/JDK bytes plus V2 codec/path integrity remain checked. Public,
+unscoped query APIs retain their existing freshness and canonicalization checks.
+Scoped queries require exact environment identity and canonical owned paths.
+They reuse immutable legacy-policy parser products/type bindings and pair selected
+method/new facts with argument adaptation, avoiding repeated whole-JDK reads.
+Rows borrow the query scope; only bookended owned output is returned. Cached raw
+syntax grants no current-body authority. Program/world/owner/fragment/ABI checks,
+independent provenance replay and per-operation current-body checks remain intact.
+Native preparation, algorithms, runtime implementations and source pins are unchanged.
+
+Verification
+Cheap offline cargo check --lib --bins --tests passed75s. Maintained verifier
+Python contracts34pass. Frozen .tmp/a935-focused-r1/RESULT.json terminal
+PASS_BOUNDED_CHECKPOINT:176 contract observations/37groups,26-row composition and
+fresh actual56-callback/82-row Java/Rust parity all pass. New owned-JDK tests cover
+cache/selection equivalence, foreign environments and parser policy, duplicate and
+missing observations, stale entry, JDK drift on success/error, Latin1 decoding,
+codec-manifest drift and same-byte path-alias retargeting. Changed-body negative
+and prepared assignment regressions exercise the scoped route.
+API host .tmp/a935-focused-r1/producer/root-libtest SHA
+ 710444c9d00c261b2703bc7c3777ddbeee56169b7cb30033fc296e4fe6f0c610
+Generated Rust compiles and executes82 rows byte-exact to independent original Java:
+ 9122a60b01c5672b57892dcf09d3af023044d410758f742089b58398902d68bb
+All26/116pin/32definitions/420manifest retained;364callbacks explicitly unbound.
+Empty runtime classpath, checkJNI, Rust8388608/Java8MB; final guards equal and all
+started children reaped. Runtime5/docs7 are historical unchanged-source evidence,
+not newly run here; no new broad Numbers/RNG/CSV claim. No runtime source changed.
+
+Full420 preservation and measured performance
+.tmp/a935-full-cli-opt1-r1/{RESULT,CONSOLIDATED,full-audit}.json terminal complete.
+Normal CLI/regular-rlib pair, opt1/debug0, assertions/overflow on, fresh targets:
+ CLI producer/new-java2rust SHA
+ 66ba1a12d9a47f8d9ee562178581f19253a8e94a628fae53d6d21e91d0d326c0
+ regular producer/libnew_java2rust.rlib SHA
+ 7ae3d0795906a62bb1446e5a964e0d3f97ce1e02765bbe7858c1a96992923fb1
+Both producer paths are relative to that full-audit workspace. Source/pin/tool and
+producer bookends equal; all children reaped.420 original sites map bijectively to
+A934 with ZERO stage/status/diagnostic differences. Selection411/9frontier,
+planning316/95frontier, binding316, lowering305/11frontier/104blocked unchanged.
+This is a per-callback diagnostic: whole generated crate compilation/full CLI parity
+remain unproved. The largest remaining family is generic result-use completion.
+
+Observed same-corpus/opt1 runs, not a repeated controlled benchmark:
+                         A934           A935
+Body planning            733.361s       29.337s
+Audit total             1038.170s      326.319s
+Actual56 test total      728.418s      607.153s
+Actual56 body plans       78.128s        6.150s
+Preparation/provenance are still substantial and were deliberately preserved.
+No claim is made that all cross-run timing variation is caused by this change.
+
+Next semantic batch (isolated, UNVERIFIED candidate)
+.tmp/a936-result-use-candidate/source derives from the frozen A935 source, outside
+Main. Authority, helper-catalog/scaffold, binder/lowering work has explicit owners.
+Scope: all66 concrete-reference completion sites (27NoCheck+39single casts),
+including JDK/Source types and String[]/SourceOption[]. One real HelpFormatter
+implicit-unboxing site remains a separate completion contract. Genuine original
+public-GENERATE facts and sealed same-execution receipts must drive each result.
+Declared physical return, nominal Java type and actual checked completion differ.
+Independent empty top-level compiler-owned helpers avoid altering Source nesting
+attributes; exact bytecode/target/access/loader/definition proofs are required.
+All actual targets are public/top-level; private/nested/caller-sensitive extensions
+remain closed. Source algorithms stay Rust; original pins and generated bodies
+must not be patched. Candidate code has not been compiled or accepted yet.

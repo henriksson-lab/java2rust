@@ -1,3 +1,55 @@
+A935 VERIFIED ACTIVE CHECKPOINT — 2026-11-26 — fullCLI UNFULFILLED
+Goal resumed by user; do not treat older paused notes as current status.
+Read docs/commons-cli-planning-query-checkpoint.txt first. CLI pin/scope unchanged.
+
+Main privatePlanningQueries batch VERIFIED: offlinealltargetcheckPASS75s,
+34PythonverifierPASS; .tmp/a935-focused-r1/CONSOLIDATED.json terminalPASS176core/
+37groups +26rowcomposition +freshactual56callbacks/82BYTE-EXACTJava/Rustrows.
+SHA9122a60b01c5672b57892dcf09d3af023044d410758f742089b58398902d68bb.
+Source26/pin116/definitions32/manifest420 retained,364unbound. Emptyclasspath/
+checkJNI/8MB, finalguardsEqual/reaped. API710444c9d00c261b2703bc7c3777ddbeee56169b7cb30033fc296e4fe6f0c610.
+AllRootverificationjobs41532/69120 TERMINAL; allMainsourceguardsreleased.
+
+.tmp/a935-full-cli-opt1-r1/CONSOLIDATED.json: ALL420exactsites match A934 withZERO
+stage/diagnosticdifferences;305lowered/11lowerfrontiers/104blocked unchanged.
+NormalCLI66ba1a12d9a47f8d9ee562178581f19253a8e94a628fae53d6d21e91d0d326c0;
+regular7ae3d0795906a62bb1446e5a964e0d3f97ce1e02765bbe7858c1a96992923fb1,
+underfullaudit/producer; normalopt1/debug0/assertions+overflow. AllguardsEqual/reaped.
+Measuredbodyplanning733.361→29.337s, fullaudit1038.170→326.319s, actual56body78.128→6.150s.
+Notrepeatedcontrolledbenchmark. WholeRustcrate/fullCLIparity STILLunproved.
+
+Safetycontract: tokenonlystructuredframeAFTERcanonicalprovenance, mandatoryentry+
+postcompleteEnvchecks evenErr. PublicunscopedAPIstaysfresh. ExactEnvpointer/canonical
+sourcekeys; immutablelegacyNativeparsercache, pairedselection+adaptation; no global
+freshnessbool. Currentbody/World/program/owner/fragment/ABIproofs remainchecked.
+NoNative solver/provenancereplay/loweroperation-equality shortcuts; no runtimechange.
+
+NEXT SEMANTIC WORK IS ISOLATED ONLY .tmp/a936-result-use-candidate/source,
+baseA935frozen3935sources. CURRENTcandidatewriters are native(authority/exporter),
+vertical(helpercatalog+scaffold+classfile+definitions); lower backend CLOSED.
+Root owns candidateoperationplan/lib/component/audit+wiring. No candidateCargo/JVM
+run authorized untilallwritersclose, all codeUNVERIFIED/notMain. Mainmaycommit
+A935 foundation independently; don'toverwritewithcandidatewholefiles afterdocs.
+ScopeALL66reference sites:27NoCheck+39CHECKCAST, allpublictop-levelJDK/Source and
+String[]/Option[]; noString-onlyshortcut.1HelpFormatterunboxseparatecontract.
+SharedAPIs agreed PlanningQueries.result_use_for_selected; verifiedreceipt/target
+facts native; CastHelperCatalog/ClassKey/MethodKey vertical; rootCallPlan raw_result,
+completedresult(), reference_helpers; lowerbinder+opsusegenuineactualdefinedhelper.
+HelperindependentemptyTOPLEVELclass avoids SourceInnerClasses/NestMembersedits;
+not fakeSourceDecl/platform. ExactCode/CPtarget/byte/ownedenvironment/catalognonce/
+definitionSourcecomponentdeps/accessproofs stillrequired. Native2argsnoGEN unchanged;
+explicitJVM3rdflag only. Sameexecution cheapidentity forqueries; all Source
+algorithmsRust, originalalgo classoutputmemoryonlyanalysis NEVERruntime.
+ActualCLIcountscaffoldwillgrow32→33 iffhelperneeded; validator must distinguish
+original32+mechanicalhelper explicitly, no weakenedsourcecensus.
+
+Plans/evidence .tmp/a935-result-use-integration-plan,top-level-cast-helper-review,
+A933closedexportercandidate, A936BASE-ROWS.json/backendclosure. Broader Try/SAM/
+pre-this/typevar/type-site/argument/loweringgaps remain asA934. PreserveotherCommons/
+A663backlog. Stage/commit coherentverifiedbatch only; no tmp/pins/generated commits.
+
+----- Earlier notes (historical where superseded) -----
+
 SAVED PAUSE CHECKPOINT — fullCLI goal UNFULFILLED — 2026-11-25
 User requested pause when suitable. Work ends at this verified boundary with all
 jobs terminal/reaped and all Main/source guards released. Resume only on request.

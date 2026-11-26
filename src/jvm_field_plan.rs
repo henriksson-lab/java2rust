@@ -234,9 +234,12 @@ pub(super) fn selected_field(
     let Some(site) = origin.original_site() else {
         return Ok(None);
     };
-    let Some(selected) = input
-        .environment
-        .field_selection(input.unit, input.context, site)?
+    let selection = if let Some(queries) = input.queries {
+        queries.field_selection(input.unit, input.context, site)?
+    } else {
+        input.environment.field_selection(input.unit, input.context, site)?
+    };
+    let Some(selected) = selection
     else {
         return Ok(None);
     };
