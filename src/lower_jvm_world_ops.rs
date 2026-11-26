@@ -391,6 +391,28 @@ impl<'a> CallNames<'a> {
         candidate
     }
 }
+/// Complete a reference call after its real invocation, before any consumer.
+/// The helper expressions come only from sealed CallPlan keys and bound metadata;
+/// this function emits transport and does not authorize a cast from a Java name.
+fn complete_reference_value(
+    mut value: RustExpr,
+    helpers: impl IntoIterator<Item = RustExpr>,
+    names: &mut CallNames<'_>,
+    statements: &mut Vec<RustStmt>,
+) -> Result<RustExpr, Frontier> {
+    let object = ValueType::Reference("Ljava/lang/Object;".into());
+    for helper in helpers {
+        let saved = names.fresh("__jvm_completed_result");
+        statements.push(stage(saved.clone(), value));
+        // Borrow the actual owning nullable header; no nullcheck, copying of a
+        // payload, or nominal String downcast is introduced at this boundary.
+        let arguments = borrowed(RustExpr::ArrayLiteral(vec![argument(
+            RustExpr::Var(saved), &object,
+        )?]));
+        value = unwrap_value(checked(helper, "invoke_static", vec![arguments]), &object)?;
+    }
+    Ok(value)
+}
 fn method_call(
     plan: &BoundBodyPlan<'_, '_>,
     expression: &Expr,
@@ -565,7 +587,21 @@ fn method_call(
                 ));
             }
         };
-        unwrap_value(checked(member, method, arguments), selected.result())?
+        let raw = unwrap_value(checked(member, method, arguments), selected.raw_result())?;
+        let helpers = selected.reference_helpers().iter().map(|helper| {
+            if helper.mode() != InvocationMode::Static
+                || helper.descriptor() != "(Ljava/lang/Object;)Ljava/lang/Object;"
+                || helper.owner().compiler_helper().is_none()
+            {
+                return Err(Frontier::new("jvm_result_helper", "unverified cast helper cannot complete a reference result"));
+            }
+            let index = plan.metadata().method_index(helper)?;
+            Ok(indexed(plan, "methods", index))
+        }).collect::<Result<Vec<_>, Frontier>>()?;
+        if !helpers.is_empty() && !matches!(selected.raw_result(), ValueType::Reference(_)) {
+            return Err(Frontier::new("jvm_result_helper", "reference completion cannot unbox or convert a primitive result"));
+        }
+        complete_reference_value(raw, helpers, &mut names, &mut statements)?
     };
     Ok((block(statements, result), shape(selected.result(), ctx)?))
 }
@@ -1380,3 +1416,7 @@ pub(super) fn capture_target(
 #[cfg(test)]
 #[path = "lower_jvm_world_ops_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "lower_jvm_result_completion_tests.rs"]
+mod result_completion_tests;

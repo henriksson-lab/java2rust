@@ -1,0 +1,100 @@
+Apache Commons CLI result-use checkpoint (A936, 2026-11-27)
+
+The full CLI delivery goal remains active and unfulfilled. The untouched 1.9.0 pin
+is 698b238276c0e22e97e4aec703a0b00201d29666. Other corpora/A663 remain backlog.
+
+Generic invocation completion now uses owned public-javac observations taken at
+started(GENERATE), with exact original tree identity and source/context/member/
+physical/logical ABI joins. Positive NoCheck is distinct from a checked reference
+tape. Every reference-return call needs this proof, including equal-erasure
+secondary-bound cases. JVM callback entry rejects missing epochs before body
+preparation; the legacy Native analysis protocol remains unchanged.
+
+Checked tapes use a standalone mechanical Object-to-Object cast helper. Its
+public top-level target/access facts, exact bytecode/constant-pool target, bytes,
+owned environment, definition nonce and Source component dependencies are checked.
+An unnamed-package helper is selected only when an eligible target requires it.
+Helpers are distinct from Source declarations and platform class lookup grants.
+Original algorithm class bytes stay in compiler memory and are never runtime
+assets. Original algorithms and pinned Java bodies remain unchanged.
+
+Fresh full-scope diagnostic: .tmp/a936-full-cli-opt1-r1/RESULT.json and full-audit.json.
+All 26 sources, 116 pinned files and 420 callback identities retained. Definitions
+are exactly the original 31 Source classes, Bridge and one authenticated helper.
+Selection 411 ok/9 frontier; planning and binding 337 ok; lowering 326 ok, 11 lower
+frontiers and 83 earlier-blocked callbacks. All previous 305 lowered callbacks
+are preserved; 21 newly lower (SEMANTIC-DELTA.json). This is a diagnostic, not
+whole-crate compilation or complete behavioral acceptance.
+
+Normal opt1/debug0 producer pair (assertions and overflow checks retained):
+CLI a969e3d339834896fefb15aa9c0e89e60b49ddc241639f66142486c15fb7f348
+rlib 3a172b00cb0538fb52442b0f1b1b969a7ccb8a126c35cd5a6d8fd2fbc2aa9314
+The audit completed with equal guards and all started children reaped. Its
+678.184-second timing overlapped CPU-heavy verification and is not a controlled
+performance comparison against A935's 326.319 seconds.
+
+Focused verification: .tmp/a936-focused-r2/RESULT.json.
+API libtest d6d4654cfbecf213e31fceccc362efef866eadd95084769a5d27b210b4a85498.
+All 43 core cohorts (187 executions, 184 unique names), plus four CLI argument
+contracts, have passed. The new real probe runs all 16 callbacks with zero unbound
+callbacks and matches 25 independent Java rows exactly. It covers NoCheck vs
+Serializable/String/Source casts, nulls, identity, live replacement, array aliases
+and failures, and cast-before-array-NPE ordering. Bootstrap String CCE text is
+compared exactly; Source loader-specific CCE text is not claimed identical.
+Probe stdout SHA 7e4e57b0314132932512d08ed476a2da90dcb3c81b535ea425af5392eb845048.
+The existing 26-row composition test also passed with genuine JVM analysis.
+Fresh CLI recovery: .tmp/a936-cli-recovery-opt1-r1/RESULT.json is terminal
+PASS_BOUNDED_CHECKPOINT, equal guards and all started children reaped.
+All 56 selected actual CLI callbacks match 82 independent Java rows byte exactly;
+364 callbacks remain explicitly unbound. Definitions are exactly32 original
+(including Bridge) plus one authenticated helper. Stdout SHA
+9122a60b01c5672b57892dcf09d3af023044d410758f742089b58398902d68bb.
+Optimized API libtest SHA
+32bf0badea7b5b31a0abb0e62f8ce435cb3b8eccef4c721ca5d35ed5d8cd0b0f.
+Its Cargo artifact retains assertions/overflow checks and debug0; actual JVM
+algorithm caller builds retain their established profile. CLI execution655.706s.
+The recovery reauthenticated45 old proof groups against identical compiled
+inputs. Those contracts/probe/composition remain attributed to R2's opt0 host;
+they were not rerun on the opt1 host. Only three checker recipes changed.
+R2's original CLI attempt timed out at1200s during preparation. It remains a
+preserved failure; the recovery admits only that exact timeout, never a completed
+behavior failure. All fresh actual CLI execution and final bookends are required.
+
+Rust/Java stacks are 8MB; actual JVM runs use checkJNI and empty original-class
+runtime classpaths. The maintained verifier and full-audit runner provide fresh
+source/producer/tool/pin bookends and lifecycle receipts. Python verifier46 and
+audit13 contracts passed. Runtime source is unchanged; runtime5/docs7 and whole
+Numbers/RNG/CSV execution were not rerun. Native protocol, parser, conditional,
+reference-join, representation and relevant translator contracts were retained.
+
+Remaining acceptance: 94 callbacks do not yet lower; a complete generated crate,
+all callbacks bound and broad independent CLI parsing/groups/converters/help/
+errors/state parity remain unproved. No complete-CLI acceptance is claimed.
+
+Fresh bounded lookahead plans:
+.tmp/a936-fresh-class-literal-review: 12 callbacks, ordinary JDK literals and
+File[].class. General literal-site proof and canonical field correspondence,
+plus noninitializing JDK array-Class binding; no production primitive/Source
+literals justify expanding the first batch.
+.tmp/a937-explicit-type-operations-fresh: 9 callbacks/10 casts/3 instanceof.
+Reuse target metadata with separate operation permission and predicate ABI.
+.tmp/a936-residual-conversion-review: checked generic widening, generic owner
+constructor instantiation, six enhanced-for contexts and one implicit unbox.
+.tmp/a936-constructor-argument-lookahead: nine pre-this/super argument-frame gaps.
+.tmp/a936-functional-factory-lookahead and .tmp/a937-sam-lifetime-review: ordinary
+JDK factories are separate from Source capture/session and caller-sensitive
+loader/reflection contracts. The Source session/capture family is a substantial
+cross-function extension and must be assessed before starting that campaign.
+
+R1 was a preserved diagnostic failure: a literal workspace OPTIONS comparison
+and a named helper unable to name an unnamed Source target. Both were repaired
+and covered in R2. R1's source path was a mutable candidate later superseded;
+its producer/manifest/logs are historical failure evidence only. R2/full-audit
+have separate frozen snapshots and remain the current verification sources.
+
+Repeat the full focused verifier from a fresh workspace using
+scripts/verify-jvm-callback-checkpoint.py with --actual-cli --skip-runtime
+--producer-opt-level 1 and the explicit root/JDK/Cargo-home/untouched-pin paths.
+The narrow historical-cutoff recovery additionally takes --reuse-checkpoint
+<old RESULT.json> --reuse-unchanged-code; all non-recipe inputs must be identical.
+This is a selected-callback checkpoint, never a substitute for delivery acceptance.

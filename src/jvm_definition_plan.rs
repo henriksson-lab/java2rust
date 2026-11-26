@@ -73,6 +73,14 @@ impl DefinitionPlan {
                     external_dependencies.insert(dependency.to_owned());
                 }
             }
+            // Mechanical helpers resolve SOURCE components in this exact
+            // definition loader. Never depend on parent lookup or lazy linking.
+            for dependency in expected.cast_helpers().definition_dependencies(binary) {
+                if dependency == *binary || !expected.classes().contains_key(&dependency) {
+                    return Err("cast helper dependency is not an exact Source definition".into());
+                }
+                own.insert(dependency);
+            }
             dependencies.insert(binary.clone(), own);
             let path =
                 PathBuf::from("jvm-classes").join(format!("{}.class", binary.replace('.', "/")));

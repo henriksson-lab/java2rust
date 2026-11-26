@@ -32,7 +32,7 @@ def report_fixture():
               'final_inputs_unchanged': True, 'global_diagnostics': [], 'metadata_dependencies': {},
               'non_callback_frontiers': [], 'timings_ms': {},
               'sources': [{'path': p, 'raw_sha256': h, 'encoding': 'UTF-8'} for p, h in java.items()],
-              'definitions': {f'package.C{i}': 'b' * 64 for i in range(32)}, 'rows': []}
+              'definitions': {name: 'b' * 64 for name in driver.CLI_SOURCE_DEFINITIONS}, 'rows': []}
     for i in range(420):
         stages = {name: {'status': 'ok', 'diagnostics': [], 'not_attempted_reason': None} for name in driver.STAGES}
         if i == 0:
@@ -40,13 +40,33 @@ def report_fixture():
             stages['lowering'] = {'status': 'not_attempted', 'diagnostics': [], 'not_attempted_reason': 'blocked by planning'}
         report['rows'].append({'id': i, 'source': source, 'raw_sha256': java[source], 'encoding': 'UTF-8',
                                'stages': stages,
-                               'callers': [{'binary_name': 'package.C0', 'method_name': 'm', 'method_descriptor': '()V', 'bci': i}]})
+                               'callers': [{'binary_name': 'org.apache.commons.cli.Option', 'method_name': 'm', 'method_descriptor': '()V', 'bci': i}]})
     for i in range(3):
-        report['rows'][i]['callers'].append({'binary_name': 'package.C0', 'method_name': 'other', 'method_descriptor': '()V', 'bci': i})
+        report['rows'][i]['callers'].append({'binary_name': 'org.apache.commons.cli.Option', 'method_name': 'other', 'method_descriptor': '()V', 'bci': i})
     return report, java
 
 
 class AuditDriverContracts(unittest.TestCase):
+    def test_mechanical_definition_cannot_replace_or_hide_an_original(self):
+        report, java = report_fixture()
+        helper = 'java2rust.generated.CheckedReferenceCasts'
+        report['definitions'][helper] = 'c' * 64
+        report['mechanical_definitions'] = {helper: 'c' * 64}
+        driver.validate_report(report, java, 1)
+        wrong = copy.deepcopy(report)
+        del wrong['definitions']['org.apache.commons.cli.Option']
+        wrong['definitions']['unrelated.Replacement'] = 'b' * 64
+        with self.assertRaises(RuntimeError): driver.validate_report(wrong, java, 1)
+        wrong = copy.deepcopy(report)
+        wrong['mechanical_definitions'][helper] = 'd' * 64
+        with self.assertRaises(RuntimeError): driver.validate_report(wrong, java, 1)
+        wrong = copy.deepcopy(report)
+        wrong['mechanical_definitions'] = {'org.apache.commons.cli.Option': 'b' * 64}
+        with self.assertRaises(RuntimeError): driver.validate_report(wrong, java, 1)
+        wrong = copy.deepcopy(report)
+        wrong['mechanical_definitions'] = {}
+        with self.assertRaises(RuntimeError): driver.validate_report(wrong, java, 1)
+
     def test_producer_opt_level_is_explicit_and_finite(self):
         base = ['--root', '/source', '--workspace', '/fresh', '--cargo-home', '/cargo',
                 '--jdk-home', '/jdk', '--commons-cli-source', '/pin']

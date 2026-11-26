@@ -51,6 +51,7 @@ pub(crate) struct ClassKey {
     descriptor: String,
     module: String,
     source_owner: Option<OriginalDeclarationId>,
+    compiler_helper: Option<crate::jvm_cast_helpers::CastHelperClassKey>,
 }
 impl ClassKey {
     pub(crate) fn descriptor(&self) -> &str {
@@ -62,6 +63,20 @@ impl ClassKey {
     pub(crate) fn source_owner(&self) -> Option<&OriginalDeclarationId> {
         self.source_owner.as_ref()
     }
+    pub(crate) fn compiler_helper(&self) -> Option<&crate::jvm_cast_helpers::CastHelperClassKey> {
+        self.compiler_helper.as_ref()
+    }
+    pub(crate) fn is_compiler_helper(&self) -> bool {
+        self.compiler_helper.is_some()
+    }
+    fn compiler_only(key: &crate::jvm_cast_helpers::CastHelperClassKey) -> Self {
+        Self {
+            descriptor: format!("L{};", key.binary_name().replace('.', "/")),
+            module: String::new(),
+            source_owner: None,
+            compiler_helper: Some(key.clone()),
+        }
+    }
     pub(crate) fn binary_name(&self) -> Option<String> {
         self.descriptor
             .strip_prefix('L')
@@ -71,7 +86,9 @@ impl ClassKey {
     pub(crate) fn sort_key(&self) -> String {
         format!(
             "{}|{}|{}",
-            if self.source_owner.is_some() {
+            if self.compiler_helper.is_some() {
+                "COMPILER"
+            } else if self.source_owner.is_some() {
                 "SOURCE"
             } else {
                 "CLASS"
@@ -85,6 +102,7 @@ impl ClassKey {
             descriptor: format!("L{};", binary.replace('.', "/")),
             module: module.into(),
             source_owner: None,
+            compiler_helper: None,
         }
     }
 }
@@ -214,6 +232,7 @@ struct SourceClass {
 pub(crate) struct MetadataCensus {
     classes: Vec<SourceClass>,
     original_units: Vec<crate::jvm_source_scaffold::SourceUnit>,
+    helpers: crate::jvm_cast_helpers::CastHelperCatalog,
 }
 impl MetadataCensus {
     pub(crate) fn from_expected_closure(
@@ -263,6 +282,7 @@ impl MetadataCensus {
                     descriptor: format!("L{};", names.binary.replace('.', "/")),
                     module: String::new(),
                     source_owner: Some(original.clone()),
+                    compiler_helper: None,
                 };
                 let mut fields = vec![];
                 for member in &owner.members {
@@ -350,6 +370,7 @@ impl MetadataCensus {
         Ok(Self {
             classes,
             original_units: closure.plan().original_units().to_vec(),
+            helpers: closure.cast_helpers().clone(),
         })
     }
     pub(crate) fn source_classes(&self) -> impl Iterator<Item = (&ClassKey, &ClassHeader)> {
@@ -863,6 +884,8 @@ pub(crate) struct CallPlan {
     receiver_role: ReceiverRole,
     parameters: Vec<ValueType>,
     result: ValueType,
+    raw_result: ValueType,
+    reference_helpers: Vec<MemberKey>,
     conversions: Vec<CallArgumentConversion>,
     expanded: Option<ExpandedArguments>,
 }
@@ -930,6 +953,12 @@ impl CallPlan {
     }
     pub(crate) fn result(&self) -> &ValueType {
         &self.result
+    }
+    pub(crate) fn raw_result(&self) -> &ValueType {
+        &self.raw_result
+    }
+    pub(crate) fn reference_helpers(&self) -> &[MemberKey] {
+        &self.reference_helpers
     }
     pub(crate) fn conversions(&self) -> &[CallArgumentConversion] {
         &self.conversions
@@ -2218,11 +2247,57 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
     let public_interface=PublicInterfaceReceipt::selected(selected)?;
     let descriptor = classfile::method_descriptor(selected.declared_erasure_descriptor())?;
     let instantiated = classfile::method_descriptor(selected.instantiated_descriptor())?;
-    if descriptor.result() != instantiated.result() {
-        return Err(Frontier::new(
+    let mut reference_helpers = Vec::new();
+    let mut completed_result = descriptor.result().clone();
+    // A secondary-bound CHECKCAST can be required even when the erased
+    // declared and instantiated result descriptors are identical.
+    let needs_result_use = !is_new
+        && matches!(descriptor.result(), ValueType::Reference(_));
+    if needs_result_use || descriptor.result() != instantiated.result() {
+        let missing = || Frontier::new(
             "jvm_invocation_result_cast",
-            "generic invocation result needs a separate original checked-result proof",
-        ));
+            "reference invocation result needs a separate original checked-result proof",
+        );
+        if is_new || !matches!(descriptor.result(), ValueType::Reference(_)) {
+            return Err(missing());
+        }
+        let Expr::Call { origin, .. } = expr else { return Err(missing()); };
+        let site = origin.original_site().ok_or_else(missing)?;
+        let queries = input.queries.ok_or_else(missing)?;
+        let receipt = queries.result_use_for_selected(input.unit, input.context, site, selected)?
+            .ok_or_else(missing)?;
+        if receipt.declared_result_descriptor() != descriptor.result().descriptor()
+            || receipt.logical_result_descriptor() != selected.invocation_result_descriptor()
+        {
+            return Err(Frontier::new("jvm_invocation_result_cast", "result-use receipt differs from selected physical/logical result"));
+        }
+        completed_result = classfile::field_descriptor(receipt.logical_result_descriptor())?;
+        if !matches!(completed_result, ValueType::Reference(_)) {
+            return Err(Frontier::new("jvm_invocation_result_cast", "primitive/unboxing completion requires its own proof"));
+        }
+        match receipt.kind() {
+            crate::original_java_authority::ResultUseKind::NoCheck => {
+                if !receipt.targets().is_empty() { return Err(missing()); }
+            }
+            crate::original_java_authority::ResultUseKind::ReferenceTape => {
+                input.census.helpers.validate_environment(input.environment)?;
+                if receipt.targets().is_empty() { return Err(missing()); }
+                for target in receipt.targets() {
+                    let helper = input.census.helpers.method_for_target(target).ok_or_else(|| {
+                        Frontier::new("jvm_cast_helper", "original result cast has no authenticated helper in this definition closure")
+                    })?;
+                    input.census.helpers.validate_member(helper.owner(), helper.name(), helper.descriptor())?;
+                    reference_helpers.push(MemberKey {
+                        owner: ClassKey::compiler_only(helper.owner()),
+                        name: helper.name().into(),
+                        descriptor: helper.descriptor().into(),
+                        mode: InvocationMode::Static,
+                        source_declaration: None,
+                        public_interface: None,
+                    });
+                }
+            }
+        }
     }
     let adaptation = adaptation.ok_or_else(|| {
         Frontier::new(
@@ -2275,13 +2350,15 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
         conversions,
         expanded,
         parameters: descriptor.parameters().to_vec(),
+        raw_result: descriptor.result().clone(),
+        reference_helpers,
         result: if is_new {
             ValueType::Reference(format!(
                 "L{};",
                 selected.target_binary_owner().replace('.', "/")
             ))
         } else {
-            descriptor.result().clone()
+            completed_result
         },
     })
 }
@@ -2658,6 +2735,13 @@ impl MetadataPlan {
                 match &entry.route {
                     Route::Planned(Operation::Call(call) | Operation::New(call)) => {
                         member(call.member.clone());
+                        for helper in &call.reference_helpers {
+                            let class = helper.owner.compiler_helper().ok_or_else(|| Frontier::new(
+                                "jvm_cast_helper", "checked completion lacks a compiler-owned helper class",
+                            ))?;
+                            census.helpers.validate_member(class, helper.name(), helper.descriptor())?;
+                            member(helper.clone());
+                        }
                         for conversion in &call.conversions {
                             if let Some(bridge) = &conversion.bridge {
                                 member(bridge.clone());
@@ -2823,6 +2907,9 @@ impl<'a, 'body> BoundBodyPlan<'a, 'body> {
         }
         for entry in &body.expressions {
             if let Route::Planned(Operation::Call(call) | Operation::New(call)) = &entry.route {
+                for helper in call.reference_helpers() {
+                    metadata.method_index(helper)?;
+                }
                 for conversion in call.conversions() {
                     if let Some(bridge) = conversion.bridge() {
                         metadata.method_index(bridge)?;

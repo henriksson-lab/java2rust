@@ -12,6 +12,8 @@ mod field_selection;
 mod conditional_selection;
 mod planning_queries;
 pub(crate) use planning_queries::PlanningQueries;
+mod result_use;
+pub(crate) use result_use::{ResultUseKind,ResultUseTarget,VerifiedResultUse};
 pub use conditional_selection::{ConditionalExprOrigin,OriginalConditionalSiteId};
 pub(crate) use conditional_selection::{VerifiedConditionalSelection,ConditionalType,ConditionalConditionAdaptation};
 pub use field_selection::{ValueExprOrigin,OriginalFieldSiteId,FieldSiteKind};
@@ -609,6 +611,7 @@ pub struct VerifiedOriginalEnvironment {
     invocation_adaptations:Vec<executable_adaptation::OwnedInvocationAdaptation>,
     field_selections:Vec<field_selection::OwnedFieldSelection>,
     conditional_selections:Vec<conditional_selection::OwnedConditionalSelection>,
+    result_uses: Option<result_use::ResultUseEpoch>,
     execution: OwnedAnalysisExecution,
     encoding: OwnedEncodingPolicy,
     source_plan: Option<LoadedSourcePlan>,
@@ -998,7 +1001,12 @@ impl VerifiedOriginalEnvironment {
     /// Mint authority only by compiling/executing the bundled analyzer. This
     /// API has no `from_json`, owner override or externally claimed tool hash.
     pub fn analyze(request: &OwnedOriginalAnalysisRequest) -> Result<Self, String> {
-        Self::analyze_internal(request, None)
+        Self::analyze_internal(request, None, false)
+    }
+    /// Explicit JVM observation epoch; generated original class bytes remain
+    /// analyzer-local and never become runtime implementations.
+    pub fn analyze_jvm(request: &OwnedOriginalAnalysisRequest) -> Result<Self, String> {
+        Self::analyze_internal(request, None, true)
     }
     /// Analyze a compiled subset of one immutable discovery snapshot. Excluded
     /// discovery candidates remain integrity inputs, but are not compiler units.
@@ -1015,7 +1023,16 @@ impl VerifiedOriginalEnvironment {
             encoding: OriginalEncoding::Utf8,
             workspace: workspace.to_path_buf(),
         };
-        Self::analyze_internal(&request, Some(plan))
+        Self::analyze_internal(&request, Some(plan), false)
+    }
+    pub fn analyze_jvm_inputs(
+        jdk_home: &Path,
+        plan: &LoadedSourcePlan,
+        compiled_source_files: &[PathBuf],
+        workspace: &Path,
+    ) -> Result<Self,String> {
+        let request=OwnedOriginalAnalysisRequest{jdk_home:jdk_home.to_owned(),source_files:compiled_source_files.to_vec(),encoding:OriginalEncoding::Utf8,workspace:workspace.to_owned()};
+        Self::analyze_internal(&request,Some(plan),true)
     }
     pub fn validate_input_plan(
         &self,
@@ -1048,7 +1065,7 @@ impl VerifiedOriginalEnvironment {
         }
         self.validate_unchanged()
     }
-    fn analyze_internal(request: &OwnedOriginalAnalysisRequest, plan: Option<&LoadedSourcePlan>) -> Result<Self, String> {
+    fn analyze_internal(request: &OwnedOriginalAnalysisRequest, plan: Option<&LoadedSourcePlan>, jvm_result_use: bool) -> Result<Self, String> {
         if request.workspace.exists() {
             return Err("owned analysis workspace must be fresh".into());
         }
@@ -1147,12 +1164,10 @@ impl VerifiedOriginalEnvironment {
             }
         }
         let encoding_arg = if plan.is_some() { "--per-source-v2" } else { request.encoding.name() };
-        let mut child = owned_java_command(jdk.join("bin/java"))
-            .arg("-cp")
-            .arg(&classes)
-            .arg("OwnedBindingAnalysis")
-            .arg(encoding_arg)
-            .arg(&empty)
+        let mut command = owned_java_command(jdk.join("bin/java"));
+        command.arg("-cp").arg(&classes).arg("OwnedBindingAnalysis").arg(encoding_arg).arg(&empty);
+        if jvm_result_use {command.arg("--jvm-result-use-v1");}
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1190,9 +1205,12 @@ impl VerifiedOriginalEnvironment {
             return Err("analysis class/source path changed".into());
         }
         let observations = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
+        let (legacy_observations,result_use_tail)=if jvm_result_use {
+            result_use::split_observations(&observations)?
+        }else{(observations.as_str(),"")};
         loaded.validate_unchanged().map_err(|e| e.to_string())?;
         if plan.is_some() {
-            validate_source_v2_observations(&observations, &source_descriptors)?;
+            validate_source_v2_observations(legacy_observations, &source_descriptors)?;
         }
         let mut bindings = Vec::new();
         let mut type_bindings = Vec::new();
@@ -1212,7 +1230,7 @@ impl VerifiedOriginalEnvironment {
         let mut field_selections=Vec::new();
         let mut conditional_selections=Vec::new();
         let mut constructor_units = BTreeMap::new();
-        for line in observations.lines() {
+        for line in legacy_observations.lines() {
             let mut columns = line.split('\t');
             let kind = columns.next().unwrap_or("");
             let fields = columns.map(decode64).collect::<Result<Vec<_>, _>>()?;
@@ -1350,8 +1368,11 @@ impl VerifiedOriginalEnvironment {
             }
         }
         conditional_selection::validate_unique(&conditional_selections)?;
-        Ok(Self {
+        let result_uses=if jvm_result_use {Some(result_use::parse_epoch(result_use_tail,&sources,&mut constructor_units)?)}else{None};
+        if let Some(epoch)=&result_uses {result_use::validate_dependency_epoch(legacy_observations,epoch)?;}
+        let environment=Self {
             constructor_edges,executable_edges,executable_type_rows,invocation_adaptations,field_selections,conditional_selections,
+            result_uses,
             // Only completed, validated actual execution mints this witness.
             execution: OwnedAnalysisExecution(Arc::new(())),
             encoding: if plan.is_some() { OwnedEncodingPolicy::PerSourceV2 } else { OwnedEncodingPolicy::UniformV1(request.encoding) },
@@ -1370,8 +1391,11 @@ impl VerifiedOriginalEnvironment {
             initializer_scopes,
             initializer_types,
             initializer_binders,callable_scopes,callable_types,callable_binders,
-        })
+        };
+        environment.validate_result_use_selections()?;
+        Ok(environment)
     }
+    pub(crate) fn same_owned_execution(&self, other:&Self)->bool {self.execution==other.execution}
     pub fn validate_unchanged(&self) -> Result<(), String> {
         if let Some(plan) = &self.source_plan {
             plan.validate_unchanged().map_err(|e| e.to_string())?;
@@ -4032,6 +4056,7 @@ mod source_type_observation_index_contracts {
         // Query-only test data. No owned execution/context is minted or used.
         VerifiedOriginalEnvironment {
             constructor_edges: Vec::new(),executable_edges:Vec::new(),executable_type_rows:Vec::new(),invocation_adaptations:Vec::new(),field_selections:Vec::new(),conditional_selections:Vec::new(),
+            result_uses: None,
             execution: OwnedAnalysisExecution(Arc::new(())), encoding: OwnedEncodingPolicy::UniformV1(OriginalEncoding::Utf8),
             source_plan: None, observations: String::new(), input_bytes: BTreeMap::new(),
             sources: BTreeMap::from([(path.to_path_buf(), SOURCE.into())]), source_request_count: 1,

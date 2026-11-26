@@ -233,4 +233,114 @@ class ReuseContracts(unittest.TestCase):
         reuse=self.load();(self.work/'core.stdout').write_text('after import mutation')
         with self.assertRaisesRegex(RuntimeError,'reused evidence'):reuse.guard()
 
+class UnchangedCodeReuseContracts(unittest.TestCase):
+    """Same-code, explicitly attributed opt0->opt1 retry, never new algorithms."""
+    setUp=ReuseContracts.setUp
+    save=ReuseContracts.save
+    def prepare_unchanged(self):
+        (self.source/s.RETRY_TEST).write_bytes((self.old/s.RETRY_TEST).read_bytes())
+        self.rows=s.frozen_tree_rows(self.source)
+        for prefix in ('DEV','TEST'):self.env['CARGO_PROFILE_'+prefix+'_OPT_LEVEL']='0'
+        for command in self.commands:command['environment']=dict(self.env)
+        records=[]
+        for role in ('root-libtest','cli-libtest'):
+            record=self.roles[role]['cargo_artifact']
+            record['profile'].update(debug_assertions=True,overflow_checks=True)
+            records.append(record)
+        (self.work/'root-build.stdout').write_text('\n'.join(map(json.dumps,records))+'\n')
+        actual=next(c for c in self.commands if c['label']=='actual-cli-callbacks')
+        actual['command'].append('--show-output')
+        self.current_env={**self.env,'CARGO_PROFILE_DEV_OPT_LEVEL':'1','CARGO_PROFILE_TEST_OPT_LEVEL':'1'}
+        return actual
+    def load_unchanged(self,**kwargs):
+        self.save()
+        return s.CheckpointReuse(self.work/'RESULT.json',self.source,self.rows,self.root,self.tools,self.current_env,self.specs,unchanged_code=True,producer_opt_level='1',**kwargs)
+    def test_unchanged_recipe_only_with_explicit_profile_attribution(self):
+        self.make_timeout();reuse=self.load_unchanged()
+        self.assertEqual(set(reuse.delta),s.RETRY_RECIPES)
+        self.assertEqual(reuse.receipt()['prior_producer_opt_level'],'0')
+        self.assertEqual(reuse.receipt()['current_producer_opt_level'],'1')
+        self.assertTrue(reuse.receipt()['prior_actual_timeout'])
+        self.assertEqual(reuse.cohort('core',self.names,self.ignored)['host'],self.roles['root-libtest']['path'])
+        self.assertNotIn('actual-cli-callbacks',reuse.validated)
+    def test_unchanged_accepts_no_recipe_changes(self):
+        self.make_timeout()
+        for name in s.RETRY_RECIPES:
+            (self.source/name).write_bytes((self.old/name).read_bytes())
+            (self.root/name).write_bytes((self.old/name).read_bytes())
+            self.tools[str(self.root/name)]=s.sha(self.root/name)
+        self.rows=s.frozen_tree_rows(self.source)
+        self.assertEqual(self.load_unchanged().delta,{})
+    def test_unchanged_refuses_rust_cargo_and_fixture_changes(self):
+        self.prepare_unchanged()
+        for name in ['src/production.rs','Cargo.toml',s.RETRY_TEST]:
+            original=(self.source/name).read_bytes();(self.source/name).write_bytes(original+b'changed')
+            self.rows=s.frozen_tree_rows(self.source)
+            with self.assertRaisesRegex(RuntimeError,'non-recipe'):self.load_unchanged()
+            (self.source/name).write_bytes(original)
+    def test_unchanged_refuses_other_environment_and_partial_profile_changes(self):
+        self.prepare_unchanged()
+        for key,value in [('RUST_MIN_STACK','1'),('JAVA_HOME','/foreign'),('CARGO_PROFILE_DEV_DEBUG','1'),('CARGO_PROFILE_TEST_OPT_LEVEL','0'),('CARGO_PROFILE_DEV_OPT_LEVEL','2')]:
+            original=dict(self.current_env);self.current_env[key]=value
+            with self.assertRaisesRegex(RuntimeError,'environment'):self.load_unchanged()
+            self.current_env=original
+    def test_unchanged_refuses_unasserted_old_artifacts(self):
+        self.prepare_unchanged()
+        for flag in ['debug_assertions','overflow_checks']:
+            record=self.roles['root-libtest']['cargo_artifact'];record['profile'][flag]=False
+            (self.work/'root-build.stdout').write_text('\n'.join(json.dumps(self.roles[r]['cargo_artifact'])for r in ('root-libtest','cli-libtest'))+'\n')
+            with self.assertRaisesRegex(RuntimeError,'assertions/overflow'):self.load_unchanged()
+            record['profile'][flag]=True
+    def make_timeout(self):
+        actual=self.prepare_unchanged()
+        actual['outcome'].update(exit_code=-15,error=repr(s.subprocess.TimeoutExpired(actual['command'],1200)),seconds=1200.1)
+        text='running 1 test\ntest '+self.names[1]+' has been running for over 60 seconds\n'
+        (self.work/'actual-cli-callbacks.stdout').write_text(text)
+        actual['verdict']=s.verdict(text,[self.names[1]])
+        return actual
+    def test_exact_preparation_timeout_is_not_imported_as_pass(self):
+        self.make_timeout();reuse=self.load_unchanged()
+        self.assertTrue(reuse.receipt()['prior_actual_timeout'])
+        self.assertNotIn('actual-cli-callbacks',reuse.validated)
+    def test_timeout_refuses_other_deadline_unreaped_or_signal(self):
+        actual=self.make_timeout();original=dict(actual['outcome'])
+        for delta in [{'seconds':1199},{'exit_code':-9},{'error':'TimeoutExpired(other, 1200)'},{'direct_child_reaped':False},{'pending_signal':2},{'cleanup':[]}]:
+            actual['outcome']={**original,**delta}
+            with self.assertRaises(RuntimeError):self.load_unchanged()
+        actual['outcome']=original
+    def test_timeout_refuses_panic_or_completed_failure_in_either_stream(self):
+        actual=self.make_timeout()
+        for suffix,text in [('stderr',"thread 'main' panicked at fixture"),('stdout','test result: FAILED. 0 passed; 1 failed; 0 ignored;\n')]:
+            p=self.work/('actual-cli-callbacks.'+suffix);original=p.read_text();p.write_text(original+text)
+            actual['verdict']=s.verdict((self.work/'actual-cli-callbacks.stdout').read_text(),[self.names[1]])
+            with self.assertRaisesRegex(RuntimeError,'behavioral verdict'):self.load_unchanged()
+            p.write_text(original)
+    def test_unchanged_refuses_completed_behavior_failure_and_pass(self):
+        actual=self.prepare_unchanged()
+        with self.assertRaisesRegex(RuntimeError,'exact preparation timeout'):self.load_unchanged()
+        actual['outcome'].update(exit_code=0,error=None)
+        text='test '+self.names[1]+' ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n'
+        (self.work/'actual-cli-callbacks.stdout').write_text(text)
+        actual['verdict']=s.verdict(text,[self.names[1]])
+        self.prior['status']='PASS_BOUNDED_CHECKPOINT'
+        with self.assertRaisesRegex(RuntimeError,'exact preparation timeout'):self.load_unchanged()
+    def test_unchanged_requires_exact_show_output_command(self):
+        actual=self.make_timeout();actual['command'].remove('--show-output');actual['outcome']['error']=repr(s.subprocess.TimeoutExpired(actual['command'],1200))
+        with self.assertRaisesRegex(RuntimeError,'actual host/recipe'):self.load_unchanged()
+
+class ProducerProfileContracts(unittest.TestCase):
+    def test_producer_role_keeps_assertions_and_overflow_at_both_opt_levels(self):
+        for opt in ('0','1'):
+            row={'reason':'compiler-artifact','manifest_path':'/a/Cargo.toml','target':{'name':'probe','kind':['lib']},'profile':{'test':True,'opt_level':opt,'debuginfo':0,'debug_assertions':True,'overflow_checks':True},'executable':'/host'}
+            self.assertEqual(runner.producer_role([row],'/a/Cargo.toml','probe',['lib'],opt),row)
+            for flag in ('debug_assertions','overflow_checks'):
+                for bad in (False,None):
+                    changed={**row,'profile':{**row['profile'],flag:bad}}
+                    with self.assertRaisesRegex(RuntimeError,'assertions and overflow'):runner.producer_role([changed],'/a/Cargo.toml','probe',['lib'],opt)
+    def test_profile_recovery_flags_are_explicit(self):
+        base=['--root','/repo','--workspace','/evidence','--jdk-home','/jdk']
+        with self.assertRaises(SystemExit):runner.arguments(base+['--reuse-unchanged-code'])
+        args=runner.arguments(base+['--reuse-checkpoint','/prior/RESULT.json','--reuse-unchanged-code','--producer-opt-level','1','--actual-cli','--commons-cli-source','/pin','--skip-runtime'])
+        self.assertTrue(args.reuse_unchanged_code);self.assertEqual(args.producer_opt_level,'1')
+
 if __name__=='__main__':unittest.main()

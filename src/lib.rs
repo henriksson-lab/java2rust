@@ -1,5 +1,6 @@
 pub mod execution_world;
 mod jvm_class_metadata;
+mod jvm_cast_helpers;
 mod jvm_definition_plan;
 mod jvm_binding_emit;
 mod jvm_callback_emit;
@@ -18,6 +19,8 @@ mod jvm_callback_audit;
 mod jvm_callback_audit_tests;
 #[cfg(test)]
 mod jvm_component_callback_tests;
+#[cfg(test)]
+mod jvm_result_use_component_tests;
 #[cfg(test)]
 mod jvm_cli_callback_tests;
 mod native_character_original_provider;

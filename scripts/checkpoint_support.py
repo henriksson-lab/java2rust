@@ -141,6 +141,14 @@ def reviewed_retry_delta(old_source,old_rows,source,rows):
                'kind':'reviewed-test-assertion'if p==RETRY_TEST else'checker-recipe'}
             for p in sorted(changed)}
 
+def unchanged_code_retry_delta(old_rows,rows):
+    """Recipe-only retries must not change any producer, fixture or Cargo byte."""
+    validate_manifest(old_rows);validate_manifest(rows)
+    if set(old_rows)!=set(rows):raise RuntimeError('reuse source census changed')
+    changed={p for p in rows if old_rows[p]!=rows[p]}
+    if not changed<=RETRY_RECIPES:raise RuntimeError('unchanged-code reuse forbids non-recipe source changes')
+    return {p:{'before':old_rows[p],'after':rows[p],'kind':'checker-recipe'}for p in sorted(changed)}
+
 class CheckpointReuse:
     """Reauthenticated old prerequisites; never substitutes for fresh actual CLI.
 
@@ -148,7 +156,10 @@ class CheckpointReuse:
     the recorded verdict, and pin the observed bytes for this entire new run.
     The result remains explicitly attributed to the old source and test host.
     """
-    def __init__(self,path,source,rows,root,tools,env,specs):
+    def __init__(self,path,source,rows,root,tools,env,specs,*,unchanged_code=False,producer_opt_level='0'):
+        if producer_opt_level not in ('0','1') or (producer_opt_level!='0' and not unchanged_code):
+            raise RuntimeError('unsupported reuse producer opt level/mode')
+        self.unchanged_code=unchanged_code;self.producer_opt_level=producer_opt_level
         self.path=Path(path).resolve();self.work=self.path.parent
         self.file_rows={str(self.path):sha(self.path)}
         prior=json.loads(self.path.read_text());self.prior=prior
@@ -166,7 +177,7 @@ class CheckpointReuse:
         if prior['source'].get('rows')!=len(self.old_rows) or prior.get('bookends_after',{}).get('source_rows')!=self.old_rows:
             raise RuntimeError('prior source manifest/bookend mismatch')
         self.file_rows[str(manifest)]=sha(manifest)
-        self.delta=reviewed_retry_delta(self.old_source,self.old_rows,source,rows)
+        self.delta=(unchanged_code_retry_delta(self.old_rows,rows) if unchanged_code else reviewed_retry_delta(self.old_source,self.old_rows,source,rows))
         old_tools=prior['guards']['tools']
         if prior.get('bookends_after',{}).get('tools')!=old_tools:
             raise RuntimeError('prior tool bookends differ')
@@ -189,6 +200,13 @@ class CheckpointReuse:
         output_keys={'CARGO_TARGET_DIR','TMPDIR','JAVA2RUST_JVM_CALLBACK_TARGET_DIR','JAVA2RUST_JVM_CLI_CALLBACK_TARGET_DIR'}
         old_env={k:v for k,v in prior['environment'].items()if k not in output_keys}
         new_env={k:v for k,v in env.items()if k not in output_keys}
+        self.prior_opt_level='0'
+        if unchanged_code:
+            for prefix in ('DEV','TEST'):
+                key='CARGO_PROFILE_'+prefix+'_OPT_LEVEL'
+                if old_env.get(key)!='0' or new_env.get(key)!=producer_opt_level:
+                    raise RuntimeError('reuse execution environment profile differs')
+                old_env.pop(key);new_env.pop(key)
         if old_env!=new_env:raise RuntimeError('reuse execution environment differs')
         old_pin=prior.get('bookends_after',{}).get('pin_rows')
         pin_manifest=self.work/'PIN-ROWS.json'
@@ -236,17 +254,29 @@ class CheckpointReuse:
         for role,name,kind in [('root-libtest','new_java2rust',['lib']),('cli-libtest','new-java2rust',['bin'])]:
             record=cargo_role(cargo_records(build),self.old_source/'Cargo.toml',name,kind,True)
             if record!=self.roles[role]['cargo_artifact']:raise RuntimeError('prior Cargo role epoch differs')
+            if unchanged_code and any(record['profile'].get(key)is not True for key in ('debug_assertions','overflow_checks')):
+                raise RuntimeError('prior artifact assertions/overflow checks are not enabled')
         for spec in specs:self._validate_group(spec)
         actual=self.commands['actual-cli-callbacks'];outcome=actual['outcome']
-        if outcome.get('started')is not True or outcome.get('direct_child_reaped')is not True or outcome.get('error')is not None or outcome.get('pending_signal')is not None or not all(c.get('terminal_reaped')is True for c in outcome.get('cleanup',[])):
+        prior_timeout=(unchanged_code and outcome.get('exit_code')==-15
+            and outcome.get('error')==repr(subprocess.TimeoutExpired(actual['command'],1200))
+            and 1200<=outcome.get('seconds',0)<1260
+            and bool(outcome.get('cleanup')))
+        if unchanged_code and not prior_timeout:
+            raise RuntimeError('unchanged-code recovery requires the exact preparation timeout')
+        if outcome.get('started')is not True or outcome.get('direct_child_reaped')is not True or (outcome.get('error')is not None and not prior_timeout) or outcome.get('pending_signal')is not None or not all(c.get('terminal_reaped')is True for c in outcome.get('cleanup',[])):
             raise RuntimeError('prior actual child did not finish cleanly')
         wanted=select_tests(*self.catalogues['root-libtest'],'jvm_cli_callback_tests::',True,1)
         expected=[self.roles['root-libtest']['path'],'--exact',*wanted,'--test-threads=1','--format','pretty','--color','never','--ignored']
+        if unchanged_code:expected.append('--show-output')
         if actual['command']!=expected or actual.get('cwd')!=str(self.old_source)or actual.get('environment')!=prior['environment']:
             raise RuntimeError('prior actual host/recipe differs')
         actual_verdict=verdict((self.work/'actual-cli-callbacks.stdout').read_text(),wanted)
         if json.loads(json.dumps(actual_verdict))!=actual.get('verdict',{}):raise RuntimeError('prior actual verdict/log mismatch')
-        if outcome.get('exit_code')not in (0,101):raise RuntimeError('unexpected prior actual exit')
+        if prior_timeout and (actual_verdict['observed'] or actual_verdict['summary'] or any(token in (self.work/('actual-cli-callbacks.'+suffix)).read_text().lower() for suffix in ('stdout','stderr') for token in ('panic','fatal runtime error','test result:','... failed'))):
+            raise RuntimeError('prior timeout contains a behavioral verdict')
+        if outcome.get('exit_code')not in (0,101)and not prior_timeout:raise RuntimeError('unexpected prior actual exit')
+        self.prior_actual_timeout=prior_timeout
         if prior['status']=='PASS_BOUNDED_CHECKPOINT' and not actual_verdict['exact_nonzero_pass']:
             raise RuntimeError('prior passing status disagrees with actual log')
         self.guard()
@@ -282,7 +312,9 @@ class CheckpointReuse:
         check_rows(self.file_rows,'reused evidence')
 
     def receipt(self):
-        return {'policy':'reviewed-method-count-assertion-retry-v1',
+        return {'policy':('unchanged-code-opt-profile-retry-v1' if self.unchanged_code else 'reviewed-method-count-assertion-retry-v1'),
+                'prior_producer_opt_level':self.prior_opt_level,'current_producer_opt_level':self.producer_opt_level,
+                'prior_actual_timeout':self.prior_actual_timeout,
                 'prior_result':str(self.path),'prior_result_sha256':self.file_rows[str(self.path)],
                 'source_delta':self.delta,'prior_source_snapshot':str(self.old_source),
                 'attribution':'old prerequisite hosts/source; current actual CLI always executed fresh',

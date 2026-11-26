@@ -110,6 +110,16 @@ impl<'env> PlanningQueries<'env> {
             .selected_invocation_adaptation_snapshot(path, selected, "METHOD")?;
         Ok(Some((selected, adaptation)))
     }
+    pub(crate) fn result_use_for_selected(
+        &self,
+        path: &Path,
+        context: &OriginalExecutableContext,
+        site: &OriginalCallSiteId,
+        selected: VerifiedExecutableSelection<'_>,
+    ) -> Result<Option<VerifiedResultUse<'_>>, String> {
+        self.unit(path)?;
+        self.environment.result_use_for_selected_snapshot(path, context, site, selected)
+    }
     pub(crate) fn constructor_new_selection_and_adaptation_in_context(
         &self,
         path: &Path,

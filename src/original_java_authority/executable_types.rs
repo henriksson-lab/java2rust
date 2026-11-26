@@ -39,7 +39,7 @@ impl VerifiedExecutableTypeSelection<'_> {
         &self.row.binder_kind
     }
 }
-fn original_owner(
+pub(super) fn original_owner(
     unit: &crate::parser::ParsedProgram,
     s: Span,
     binary: &str,
@@ -68,7 +68,7 @@ fn original_owner(
 }
 // All legal class-literal types have a concrete erasure. No TYPEVAR bound is
 // guessed; genuine binary names already include nested-class '$' separators.
-fn graph_descriptor(graph: &OriginalJavaTypeSelection) -> Option<String> {
+pub(super) fn graph_descriptor(graph: &OriginalJavaTypeSelection) -> Option<String> {
     Some(match graph {
         OriginalJavaTypeSelection::Declared { binary_name, .. } => {
             format!("L{};", binary_name.replace('.', "/"))

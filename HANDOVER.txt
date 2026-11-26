@@ -1,3 +1,67 @@
+A936 VERIFIED ACTIVE CHECKPOINT — 2026-11-27 — full CLI goal UNFULFILLED
+The user resumed the goal. Older pause/candidate notes below are historical.
+Read docs/commons-cli-result-use-checkpoint.txt first. Pin/scope unchanged.
+
+Committed batch: owned javac result-use observations, positive NoCheck vs ordered
+checked reference tapes, authenticated standalone cast helpers and strict JVM
+entry/result proof. Every reference-return call needs evidence, even equal erased
+return descriptors. Original algorithms stay Rust; Java helpers only perform
+literal casts. Native two-argument analysis protocol and runtime source unchanged.
+
+Fresh normal full audit .tmp/a936-full-cli-opt1-r1/RESULT.json is terminal diagnostic,
+not acceptance: all26 sources/pin116/420 exact callback identities; definitions33
+(original31+Bridge+mechanical helper). Selection411, planning/binding337,
+lowering326. All old305 lowered callbacks preserved,21 newly lower. Remaining:
+9 selection,74 planning and11 lowering frontiers. Whole Rust crate/full CLI parity
+still UNPROVED. SEMANTIC-DELTA.json authenticates exact row bijection/improvements.
+Normal opt1 CLI a969e3d339834896fefb15aa9c0e89e60b49ddc241639f66142486c15fb7f348;
+regular rlib3a172b00cb0538fb52442b0f1b1b969a7ccb8a126c35cd5a6d8fd2fbc2aa9314.
+
+Verification attribution matters:
+- .tmp/a936-focused-r2:191 contracts/44 groups, new16-callback/25-row byte-exact
+  independent Java/Rust-JVM probe and existing26-row composition PASS on opt0 API
+  d6d4654cfbecf213e31fceccc362efef866eadd95084769a5d27b210b4a85498.
+  Its actual CLI phase TIMED OUT at1200s before Rust emission: do not call R2 PASS.
+- .tmp/a936-cli-recovery-opt1-r1: terminal PASS_BOUNDED_CHECKPOINT, fresh actual56
+  callbacks/82 rows byte exact;364 unbound, exact33 definitions. Stdout SHA
+  9122a60b01c5672b57892dcf09d3af023044d410758f742089b58398902d68bb.
+  API opt1 SHA32bf0badea7b5b31a0abb0e62f8ce435cb3b8eccef4c721ca5d35ed5d8cd0b0f,
+  assertions/overflow retained. Recovery reauthenticates45 prior groups and keeps
+  old source/host/profile attribution; current host complete-core-suite=false.
+  Only3 checker recipes differ; Rust/Cargo/fixtures unchanged. Exact timeout-only
+  reuse policy with46 Python contracts; failed behavior cannot be reused away.
+All terminal bookends equal/reaped, empty original runtime classpath/checkJNI,
+Rust/Java8MB. Runtime5/docs7 and Numbers/RNG/CSV executions not rerun (JVM-only
+batch; Native protocol/parser/conditional/reference contracts preserved).
+
+ALL Root verification sessions7023/99283/87149/95687/1982 TERMINAL. No active
+source guards or compilers. Do not poll old handles. Scratch .tmp/a936-LIVE.txt
+and candidate notes are historical; Main includes integrated verified fixes.
+Preserve frozen R2/recovery/full source trees and authenticated producer roles.
+R1 source path was a mutable candidate later superseded; only its archived
+producer/manifest/logs constitute historical diagnostic failure evidence.
+
+Next bounded CLI work: fresh .tmp/a936-fresh-class-literal-review/PLAN.txt audits
+12 callbacks (ordinary JDK literals and File[].class): general exact literal-site
+transport/query, canonical field correspondence and noninitializing array-Class
+binding. No production primitive/void/Source literals justify broadening that batch.
+Other complete read-only plans: .tmp/a937-explicit-type-operations-fresh (9callbacks,
+10casts+3instanceof); .tmp/a936-residual-conversion-review (generic widening/owner
+constructor instantiation,6 foreach contexts and1 unbox);
+.tmp/a936-constructor-argument-lookahead (9 pre-delegation argument frames);
+.tmp/a936-functional-factory-lookahead and .tmp/a937-sam-lifetime-review.
+JDK functional factories are separate from Source capture/session lifetime and
+caller-sensitive loader/reflection contracts; assess the substantial Source
+cross-function extension upfront before that campaign. Do not fake Source code
+as Java adapters or weaken gates. Keep Source/JDK/resource closure and all420 scope.
+
+Use proactive parallel semantic/architectural reviews, explicit producer hashes,
+cheap focused tests then coherent broad batches. Commit compiling verified
+checkpoints; exclude tmp, pins and generated assets. A663/other Commons remain
+backlog. Goal ACTIVE; do not mark complete or pause unless user requests.
+
+----- Prior A935 checkpoint and earlier notes (historical) -----
+
 A935 VERIFIED ACTIVE CHECKPOINT — 2026-11-26 — fullCLI UNFULFILLED
 Goal resumed by user; do not treat older paused notes as current status.
 Read docs/commons-cli-planning-query-checkpoint.txt first. CLI pin/scope unchanged.

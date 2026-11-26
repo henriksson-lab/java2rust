@@ -95,6 +95,7 @@ fn empty_metadata_has_no_unrequested_source_or_platform_members() {
     let census = MetadataCensus {
         classes: vec![],
         original_units: vec![],
+        helpers: crate::jvm_cast_helpers::CastHelperCatalog::empty(),
     };
     let metadata = MetadataPlan::for_bodies(&census, &[]).unwrap();
     assert!(
@@ -124,6 +125,12 @@ impl Drop for ProvenanceFixture {
     }
 }
 fn provenance_fixture() -> ProvenanceFixture {
+    provenance_fixture_with_result_use(false)
+}
+fn jvm_provenance_fixture() -> ProvenanceFixture {
+    provenance_fixture_with_result_use(true)
+}
+fn provenance_fixture_with_result_use(observe_result_use: bool) -> ProvenanceFixture {
     use crate::original_java_authority::{OriginalEncoding, OwnedOriginalAnalysisRequest};
     use std::time::{SystemTime, UNIX_EPOCH};
     let root = std::env::temp_dir().join(format!(
@@ -174,12 +181,17 @@ fn provenance_fixture() -> ProvenanceFixture {
     let jdk = std::env::var_os("JAVA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"));
-    let environment = VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+    let request = OwnedOriginalAnalysisRequest {
         jdk_home: jdk.clone(),
         source_files: vec![unit.clone()],
         encoding: OriginalEncoding::Utf8,
         workspace: root.join("owned"),
-    })
+    };
+    let environment = if observe_result_use {
+        VerifiedOriginalEnvironment::analyze_jvm(&request)
+    } else {
+        VerifiedOriginalEnvironment::analyze(&request)
+    }
     .unwrap();
     let classes = root.join("classes");
     std::fs::create_dir(&classes).unwrap();
@@ -233,12 +245,14 @@ fn provenance_fixture() -> ProvenanceFixture {
                 descriptor: "Lproof/Body;".into(),
                 module: String::new(),
                 source_owner: Some(origin),
+                compiler_helper: None,
             },
             header: classfile::parse(&std::fs::read(classes.join("proof/Body.class")).unwrap())
                 .unwrap(),
             fields: vec![],
         }],
         original_units: vec![source_unit],
+        helpers: crate::jvm_cast_helpers::CastHelperCatalog::empty(),
     };
     ProvenanceFixture {
         root,
@@ -308,16 +322,21 @@ fn build_flag_with_queries<'a>(
 #[test]
 fn scoped_original_queries_do_not_authorize_changed_raw_body() {
     let fixture = provenance_fixture();
-    fixture.environment.with_planning_queries(|queries| {
-        assert!(build_flag_with_queries(&fixture, &fixture.raw, None, Some(queries)).is_ok());
-        let mut changed = fixture.raw.clone();
-        change_flag(&mut changed);
-        assert_eq!(
-            build_flag_with_queries(&fixture, &changed, None, Some(queries)).unwrap_err().code(),
-            "jvm_body_provenance"
-        );
-        Ok(())
-    }).unwrap();
+    fixture
+        .environment
+        .with_planning_queries(|queries| {
+            assert!(build_flag_with_queries(&fixture, &fixture.raw, None, Some(queries)).is_ok());
+            let mut changed = fixture.raw.clone();
+            change_flag(&mut changed);
+            assert_eq!(
+                build_flag_with_queries(&fixture, &changed, None, Some(queries))
+                    .unwrap_err()
+                    .code(),
+                "jvm_body_provenance"
+            );
+            Ok(())
+        })
+        .unwrap();
 }
 #[test]
 fn prebuild_literal_mutation_cannot_borrow_raw_or_prepared_body() {
@@ -459,6 +478,13 @@ fn nested_try_completion_is_a_statement_frontier_before_native_catches() {
 }
 
 fn build_named<'a>(fixture: &'a ProvenanceFixture, name: &str) -> BodyPlan<'a> {
+    build_named_with_queries(fixture, name, None)
+}
+fn build_named_with_queries<'a>(
+    fixture: &'a ProvenanceFixture,
+    name: &str,
+    queries: Option<&'a crate::original_java_authority::PlanningQueries<'a>>,
+) -> BodyPlan<'a> {
     let owner = &fixture.raw.types[0];
     let method = owner
         .members
@@ -472,7 +498,7 @@ fn build_named<'a>(fixture: &'a ProvenanceFixture, name: &str) -> BodyPlan<'a> {
     BodyPlan::build(BodyInput {
         unit: &fixture.unit,
         environment: &fixture.environment,
-        queries: None,
+        queries,
         program: &fixture.raw,
         owner,
         fragment: BodyFragment::Method(method),
@@ -502,129 +528,152 @@ fn selected_in<'a>(body: &'a BodyPlan<'_>, name: &str) -> (&'a CallPlan, &'a [Ex
 }
 #[test]
 fn verified_invocation_recipes_stage_actual_operands_conversions_and_expansion() {
-    let fixture = provenance_fixture();
-    let boxed = build_named(&fixture, "boxed");
-    assert!(boxed.frontiers().is_empty(), "{:?}", boxed.frontiers());
-    let (call, args) = selected_in(&boxed, "format");
-    assert_eq!(call.expanded().unwrap().fixed(), 1);
-    assert_eq!(
-        call.expanded().unwrap().component().unwrap().module(),
-        "java.base"
-    );
-    assert_eq!(call.conversions()[1].kind(), ArgumentConversionKind::Box);
-    let bridge = call.conversions()[1].bridge().unwrap();
-    assert_eq!(
-        bridge.owner().binary_name().as_deref(),
-        Some("java.lang.Character")
-    );
-    assert_eq!(bridge.descriptor(), "(C)Ljava/lang/Character;");
-    let stages = call.argument_steps(args).unwrap();
-    assert!(
-        matches!(&stages[0],InvocationArgumentStep::Operand{expression,tail:None,..}if std::ptr::eq(*expression,&args[0]))
-    );
-    assert!(matches!(
-        &stages[1],
-        InvocationArgumentStep::Allocate { length: 1, .. }
-    ));
-    assert!(
-        matches!(&stages[2],InvocationArgumentStep::Operand{expression,tail:Some(0),..}if std::ptr::eq(*expression,&args[1]))
-    );
-    let metadata = MetadataPlan::for_bodies(&fixture.census, &[&boxed]).unwrap();
-    assert!(metadata.method_index(bridge).is_ok());
-    assert!(
-        metadata
-            .class_index(call.expanded().unwrap().component().unwrap())
-            .is_ok()
-    );
-    assert!(BoundBodyPlan::bind(&boxed, &metadata).is_ok());
-    let fixed = build_named(&fixture, "fixed");
-    let (call, args) = selected_in(&fixed, "format");
-    assert!(call.expanded().is_none());
-    assert_eq!(call.argument_steps(args).unwrap().len(), 2);
-    let empty = build_named(&fixture, "noTail");
-    let (call, args) = selected_in(&empty, "format");
-    assert!(matches!(
-        call.argument_steps(args).unwrap().last(),
-        Some(InvocationArgumentStep::Allocate { length: 0, .. })
-    ));
-    let two = build_named(&fixture, "two");
-    let (call, args) = selected_in(&two, "format");
-    assert!(
-        matches!(&call.argument_steps(args).unwrap()[3],InvocationArgumentStep::Operand{expression,tail:Some(1),..}if std::ptr::eq(*expression,&args[2]))
-    );
-    assert_eq!(
-        call.conversions()[1].kind(),
-        ArgumentConversionKind::ReferenceWiden
-    );
-    let unbox = build_named(&fixture, "unbox");
-    let (call, args) = selected_in(&unbox, "take");
-    assert_eq!(call.conversions()[0].kind(), ArgumentConversionKind::Unbox);
-    assert_eq!(call.conversions()[0].bridge().unwrap().descriptor(), "()C");
-    assert!(
-        matches!(&call.argument_steps(args).unwrap()[0],InvocationArgumentStep::Operand{expression,..}if std::ptr::eq(*expression,&args[0]))
-    );
-    let birth = build_named(&fixture, "birth");
-    let (call, args) = selected_in(&birth, "<init>");
-    assert_eq!(call.member().mode(), InvocationMode::Constructor);
-    assert_eq!(call.conversions()[1].kind(), ArgumentConversionKind::Box);
-    assert!(matches!(
-        &call.argument_steps(args).unwrap()[1],
-        InvocationArgumentStep::Allocate { length: 1, .. }
-    ));
+    let fixture = jvm_provenance_fixture();
+    fixture.environment.with_planning_queries(|queries| {
+        let boxed = build_named_with_queries(&fixture, "boxed", Some(queries));
+        assert!(boxed.frontiers().is_empty(), "{:?}", boxed.frontiers());
+        let (call, args) = selected_in(&boxed, "format");
+        assert_eq!(call.expanded().unwrap().fixed(), 1);
+        assert_eq!(
+            call.expanded().unwrap().component().unwrap().module(),
+            "java.base"
+        );
+        assert_eq!(call.conversions()[1].kind(), ArgumentConversionKind::Box);
+        let bridge = call.conversions()[1].bridge().unwrap();
+        assert_eq!(
+            bridge.owner().binary_name().as_deref(),
+            Some("java.lang.Character")
+        );
+        assert_eq!(bridge.descriptor(), "(C)Ljava/lang/Character;");
+        let stages = call.argument_steps(args).unwrap();
+        assert!(
+            matches!(&stages[0],InvocationArgumentStep::Operand{expression,tail:None,..}if std::ptr::eq(*expression,&args[0]))
+        );
+        assert!(matches!(
+            &stages[1],
+            InvocationArgumentStep::Allocate { length: 1, .. }
+        ));
+        assert!(
+            matches!(&stages[2],InvocationArgumentStep::Operand{expression,tail:Some(0),..}if std::ptr::eq(*expression,&args[1]))
+        );
+        let metadata = MetadataPlan::for_bodies(&fixture.census, &[&boxed]).unwrap();
+        assert!(metadata.method_index(bridge).is_ok());
+        assert!(
+            metadata
+                .class_index(call.expanded().unwrap().component().unwrap())
+                .is_ok()
+        );
+        assert!(BoundBodyPlan::bind(&boxed, &metadata).is_ok());
+        let fixed = build_named_with_queries(&fixture, "fixed", Some(queries));
+        let (call, args) = selected_in(&fixed, "format");
+        assert!(call.expanded().is_none());
+        assert_eq!(call.argument_steps(args).unwrap().len(), 2);
+        let empty = build_named_with_queries(&fixture, "noTail", Some(queries));
+        let (call, args) = selected_in(&empty, "format");
+        assert!(matches!(
+            call.argument_steps(args).unwrap().last(),
+            Some(InvocationArgumentStep::Allocate { length: 0, .. })
+        ));
+        let two = build_named_with_queries(&fixture, "two", Some(queries));
+        let (call, args) = selected_in(&two, "format");
+        assert!(
+            matches!(&call.argument_steps(args).unwrap()[3],InvocationArgumentStep::Operand{expression,tail:Some(1),..}if std::ptr::eq(*expression,&args[2]))
+        );
+        assert_eq!(
+            call.conversions()[1].kind(),
+            ArgumentConversionKind::ReferenceWiden
+        );
+        let unbox = build_named_with_queries(&fixture, "unbox", Some(queries));
+        let (call, args) = selected_in(&unbox, "take");
+        assert_eq!(call.conversions()[0].kind(), ArgumentConversionKind::Unbox);
+        assert_eq!(call.conversions()[0].bridge().unwrap().descriptor(), "()C");
+        assert!(
+            matches!(&call.argument_steps(args).unwrap()[0],InvocationArgumentStep::Operand{expression,..}if std::ptr::eq(*expression,&args[0]))
+        );
+        let birth = build_named_with_queries(&fixture, "birth", Some(queries));
+        let (call, args) = selected_in(&birth, "<init>");
+        assert_eq!(call.member().mode(), InvocationMode::Constructor);
+        assert_eq!(call.conversions()[1].kind(), ArgumentConversionKind::Box);
+        assert!(matches!(
+            &call.argument_steps(args).unwrap()[1],
+            InvocationArgumentStep::Allocate { length: 1, .. }
+        ));
+        Ok(())
+    }).unwrap();
 }
 #[test]
 fn invocation_adaptation_preserves_finite_lanes_and_component_identity_frontiers() {
-    let fixture = provenance_fixture();
-    for (name, kind) in [
-        ("widen", ArgumentConversionKind::PrimitiveWiden),
-        ("unboxWiden", ArgumentConversionKind::UnboxWiden),
-    ] {
-        let body = build_named(&fixture, name);
+    let fixture = jvm_provenance_fixture();
+    fixture
+        .environment
+        .with_planning_queries(|queries| {
+            for (name, kind) in [
+                ("widen", ArgumentConversionKind::PrimitiveWiden),
+                ("unboxWiden", ArgumentConversionKind::UnboxWiden),
+            ] {
+                let body = build_named_with_queries(&fixture, name, Some(queries));
+                assert!(
+                    body.frontiers().is_empty(),
+                    "{name}: {:?}",
+                    body.frontiers()
+                );
+                assert_eq!(
+                    selected_in(&body, "takeInt").0.conversions()[0].kind(),
+                    kind
+                );
+            }
+            let chars = build_named_with_queries(&fixture, "charTail", Some(queries));
+            assert!(chars.frontiers().is_empty(), "{:?}", chars.frontiers());
+            assert_eq!(
+                selected_in(&chars, "chars").0.expanded().unwrap().element(),
+                &ValueType::Primitive(PrimitiveType::Char)
+            );
+            let source = build_named_with_queries(&fixture, "sourceComponent", Some(queries));
+            assert!(
+                selected_in(&source, "sources")
+                    .0
+                    .expanded()
+                    .unwrap()
+                    .component()
+                    .unwrap()
+                    .source_owner()
+                    .is_some()
+            );
+            assert!(
+                build_named_with_queries(&fixture, "unknownComponent", Some(queries))
+                    .frontiers()
+                    .iter()
+                    .any(|f| f.code() == "jvm_vararg_component")
+            );
+            assert!(
+                build_named_with_queries(&fixture, "intTail", Some(queries))
+                    .frontiers()
+                    .iter()
+                    .any(|f| f.code() == "jvm_vararg_array_lane")
+            );
+            assert!(
+                build_named_with_queries(&fixture, "genericResult", Some(queries))
+                    .frontiers()
+                    .iter()
+                    .any(|f| f.code() == "jvm_operation_proof"
+                        && f.detail().contains(
+                            "cast helper catalog belongs to another owned original execution"
+                        ))
+            );
+            Ok(())
+        })
+        .unwrap();
+    // Missing epochs remain a distinct rejection, even for same-erasure calls.
+    let legacy = provenance_fixture();
+    for name in ["boxed", "genericResult"] {
         assert!(
-            body.frontiers().is_empty(),
-            "{name}: {:?}",
-            body.frontiers()
-        );
-        assert_eq!(
-            selected_in(&body, "takeInt").0.conversions()[0].kind(),
-            kind
+            build_named(&legacy, name)
+                .frontiers()
+                .iter()
+                .any(|f| f.code() == "jvm_invocation_result_cast"),
+            "{name}"
         );
     }
-    let chars = build_named(&fixture, "charTail");
-    assert!(chars.frontiers().is_empty(), "{:?}", chars.frontiers());
-    assert_eq!(
-        selected_in(&chars, "chars").0.expanded().unwrap().element(),
-        &ValueType::Primitive(PrimitiveType::Char)
-    );
-    let source = build_named(&fixture, "sourceComponent");
-    assert!(
-        selected_in(&source, "sources")
-            .0
-            .expanded()
-            .unwrap()
-            .component()
-            .unwrap()
-            .source_owner()
-            .is_some()
-    );
-    assert!(
-        build_named(&fixture, "unknownComponent")
-            .frontiers()
-            .iter()
-            .any(|f| f.code() == "jvm_vararg_component")
-    );
-    assert!(
-        build_named(&fixture, "intTail")
-            .frontiers()
-            .iter()
-            .any(|f| f.code() == "jvm_vararg_array_lane")
-    );
-    assert!(
-        build_named(&fixture, "genericResult")
-            .frontiers()
-            .iter()
-            .any(|f| f.code() == "jvm_invocation_result_cast")
-    );
 }
 
 #[test]
@@ -746,6 +795,8 @@ public class InterfaceProbe {
  public boolean add(List<String> values,String value){return values.add(value);}
  public void clear(List<String> values){values.clear();}
  public String get(List<String> values){return values.get(0);}
+ public String explicitCast(Object value){return (String)value;}
+ public int unbox(List<Integer> values){return values.get(0);}
  public interface SourceFace{int read();}
  private interface HiddenFace{int read();}
  public int source(SourceFace value){return value.read();}
@@ -787,7 +838,7 @@ public class InterfaceProbe {
         assert_eq!(found.len(), 1, "{name}: {report:#?}");
         found[0]
     };
-    for name in ["size", "add", "clear"] {
+    for name in ["size", "add", "clear", "get"] {
         assert!(
             row(name).stages.values().all(|stage| stage.status == "ok"),
             "{name}: {:#?}; {}",
@@ -796,7 +847,8 @@ public class InterfaceProbe {
         );
     }
     for (name, code) in [
-        ("get", "jvm_invocation_result_cast"),
+        ("explicitCast", "jvm_cast_type"),
+        ("unbox", "jvm_operation_proof"),
         ("source", "jvm_public_interface"),
         ("hidden", "jvm_public_interface"),
         ("nested", "jvm_public_interface"),

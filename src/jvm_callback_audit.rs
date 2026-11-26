@@ -98,6 +98,8 @@ pub struct JvmAuditReport {
     pub behavioral_parity: String,
     pub sources: Vec<AuditSource>,
     pub definitions: BTreeMap<String, String>,
+    /// Authenticated compiler definitions, distinct from original Source/bridge.
+    pub mechanical_definitions: BTreeMap<String, String>,
     pub tools: BTreeMap<PathBuf, String>,
     pub metadata_dependencies: BTreeMap<PathBuf, String>,
     pub non_callback_frontiers: Vec<String>,
@@ -132,6 +134,7 @@ pub fn audit(request: &JvmAuditRequest) -> JvmAuditReport {
         behavioral_parity: "not_attempted".into(),
         sources: vec![],
         definitions: BTreeMap::new(),
+        mechanical_definitions: BTreeMap::new(),
         tools: BTreeMap::new(),
         metadata_dependencies: BTreeMap::new(),
         non_callback_frontiers: vec![],
@@ -208,7 +211,7 @@ fn audit_inner(request: &JvmAuditRequest, report: &mut JvmAuditReport) -> Result
         .collect();
     report.progress(request)?;
     let start = Instant::now();
-    let original = Arc::new(VerifiedOriginalEnvironment::analyze_inputs(
+    let original = Arc::new(VerifiedOriginalEnvironment::analyze_jvm_inputs(
         &request.jdk_home,
         &request.source_inputs,
         &request.source_files,
@@ -285,6 +288,12 @@ fn audit_inner(request: &JvmAuditRequest, report: &mut JvmAuditReport) -> Result
         .iter()
         .map(|(binary, bytes)| (binary.clone(), format!("{:x}", Sha256::digest(bytes))))
         .collect();
+    if let Some(helper) = expected.cast_helpers().class_key() {
+        helper.validate_in(&expected)?;
+        let hash = report.definitions.get(helper.binary_name())
+            .ok_or("authenticated helper is absent from the definition census")?;
+        report.mechanical_definitions.insert(helper.binary_name().to_owned(), hash.clone());
+    }
     report.tools = expected.tool_sha256().clone();
     report.metadata_dependencies = expected.dependency_sha256().clone();
     let outcome = inspect_expected(request, &original, &expected, report);

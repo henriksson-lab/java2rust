@@ -30,6 +30,9 @@ CORE[1:1]=[('public-interface','jvm_operation_plan::tests::owned_public_interfac
 CORE_MINIMUM.update({'public-interface':1,'public-interface-receipt':1})
 CORE[1:1]=[('planning-queries','original_java_authority::planning_queries::tests::'),('planning-query-body','jvm_operation_plan::tests::scoped_original_queries_do_not_authorize_changed_raw_body')]
 CORE_MINIMUM.update({'planning-queries':3,'planning-query-body':1})
+RESULT_USE_CORE=[('result-use-authority','original_java_authority::result_use::tests::'),('cast-helper-metadata','jvm_class_metadata::cast_helper_contracts::'),('cast-helper-catalog','jvm_cast_helpers::tests::'),('cast-helper-scaffold','jvm_source_scaffold::cast_helper_scaffold_contracts::'),('result-use-binding','jvm_binding_emit::result_completion_tests::'),('result-use-lowering','lower::jvm_world_ops::result_completion_tests::'),('result-use-parity','jvm_result_use_component_tests::')]
+CORE += RESULT_USE_CORE
+CORE_MINIMUM.update(dict(zip([label for label,_ in RESULT_USE_CORE],[2,3,1,2,2,4,1])))
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'
 PIN_SHA='9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1'
 
@@ -50,6 +53,8 @@ def arguments(argv=None):
     p.add_argument('--commons-cli-source',type=Path,help='Required for --actual-cli; exact untouched1.9.0 checkout')
     p.add_argument('--actual-cli',action='store_true')
     p.add_argument('--reuse-checkpoint',type=Path,help='Finite reviewed method-count retry: reuse authenticated old core/basic evidence, always run current actual CLI')
+    p.add_argument('--reuse-unchanged-code',action='store_true',help='Recover an authenticated 1200s CLI preparation timeout with byte-identical compiled inputs; only checker recipes may differ, prior contracts retain their old producer attribution')
+    p.add_argument('--producer-opt-level',choices=('0','1'),default='0',help='Translator test-host optimization; debug0, assertions and overflow checks required')
     p.add_argument('--skip-runtime',action='store_true')
     p.add_argument('--contract-cohort',action='append',choices=[label for label,_ in CORE],help='Run selected contracts plus mandatory owned-parser preparation and executable parity; omitted contracts are recorded as unverified')
     p.add_argument('--expected-runtime-docs',type=int,default=7)
@@ -62,9 +67,18 @@ def arguments(argv=None):
     if a.actual_cli and not a.commons_cli_source:p.error('--actual-cli requires --commons-cli-source')
     if a.actual_cli and a.contract_cohort:p.error('--actual-cli requires the complete contract suite')
     if a.reuse_checkpoint and (not a.actual_cli or not a.skip_runtime or a.contract_cohort):p.error('--reuse-checkpoint requires --actual-cli --skip-runtime and the complete prior contract suite')
+    if a.reuse_unchanged_code and not a.reuse_checkpoint:p.error('--reuse-unchanged-code requires --reuse-checkpoint')
+    if a.reuse_checkpoint and a.producer_opt_level!='0' and not a.reuse_unchanged_code:p.error('changing retry producer optimization requires --reuse-unchanged-code')
     if a.min_free_gib<0:p.error('free-space floor cannot be negative')
     if a.expected_runtime_docs<1 or a.command_timeout<1 or a.cli_timeout<1:p.error('counts/timeouts must be positive')
     return a
+
+def producer_role(records,manifest,name,kind,opt_level):
+    record=support.cargo_role(records,manifest,name,kind,True,expected_opt_level=opt_level)
+    profile=record['profile']
+    if profile.get('debug_assertions')is not True or profile.get('overflow_checks')is not True:
+        raise RuntimeError('verified producer must retain assertions and overflow checks')
+    return record
 
 def contract_labels(requested):
     return set(requested)|{'owned-parser-preparation'} if requested else {label for label,_ in CORE}
@@ -95,7 +109,7 @@ def main(argv=None):
         if build.exists() or runtime.exists():raise RuntimeError('build/runtime targets must be fresh and exclusively owned')
         for folder in [build,runtime,work/'tmp',work/'producer']:folder.mkdir(parents=True,exist_ok=False)
         relevant={k:v for k,v in os.environ.items()if k in ['HOME','USER','LOGNAME','SYSTEMROOT','LD_LIBRARY_PATH','RUSTUP_HOME']}
-        relevant.update(PATH=str(Path(cargo).parent)+':'+str(jdk/'bin')+':/usr/local/bin:/usr/bin:/bin',CARGO=cargo,RUSTC=rustc,RUSTDOC=rustdoc,CC=cc,AR=ar,CARGO_HOME=str(home),CARGO_TARGET_DIR=str(build),CARGO_NET_OFFLINE='true',CARGO_INCREMENTAL='0',CARGO_PROFILE_DEV_OPT_LEVEL='0',CARGO_PROFILE_DEV_DEBUG='0',CARGO_PROFILE_DEV_INCREMENTAL='false',CARGO_PROFILE_TEST_OPT_LEVEL='0',CARGO_PROFILE_TEST_DEBUG='0',CARGO_PROFILE_TEST_INCREMENTAL='false',RUST_MIN_STACK='8388608',TMPDIR=str(work/'tmp'),JAVA_HOME=str(jdk),JAVA2RUST_JVM_JDK=str(jdk),JAVA2RUST_JVM_CALLBACK_TARGET_DIR=str(work/'component-target'),JAVA2RUST_JVM_CLI_CALLBACK_TARGET_DIR=str(work/'cli-component-target'),JAVA2RUST_JVM_COMPONENT_PROFILE='1',PYTHONDONTWRITEBYTECODE='1',RUSTUP_AUTO_INSTALL='0',LANG='C.UTF-8',LC_ALL='C.UTF-8',TZ='UTC')
+        relevant.update(PATH=str(Path(cargo).parent)+':'+str(jdk/'bin')+':/usr/local/bin:/usr/bin:/bin',CARGO=cargo,RUSTC=rustc,RUSTDOC=rustdoc,CC=cc,AR=ar,CARGO_HOME=str(home),CARGO_TARGET_DIR=str(build),CARGO_NET_OFFLINE='true',CARGO_INCREMENTAL='0',CARGO_PROFILE_DEV_OPT_LEVEL=a.producer_opt_level,CARGO_PROFILE_DEV_DEBUG='0',CARGO_PROFILE_DEV_INCREMENTAL='false',CARGO_PROFILE_TEST_OPT_LEVEL=a.producer_opt_level,CARGO_PROFILE_TEST_DEBUG='0',CARGO_PROFILE_TEST_INCREMENTAL='false',RUST_MIN_STACK='8388608',TMPDIR=str(work/'tmp'),JAVA_HOME=str(jdk),JAVA2RUST_JVM_JDK=str(jdk),JAVA2RUST_JVM_CALLBACK_TARGET_DIR=str(work/'component-target'),JAVA2RUST_JVM_CLI_CALLBACK_TARGET_DIR=str(work/'cli-component-target'),JAVA2RUST_JVM_COMPONENT_PROFILE='1',PYTHONDONTWRITEBYTECODE='1',RUSTUP_AUTO_INSTALL='0',LANG='C.UTF-8',LC_ALL='C.UTF-8',TZ='UTC')
         env=relevant;result['environment']=dict(relevant)
         if a.commons_cli_source:env['JAVA2RUST_COMMONS_CLI_SOURCE']=str(a.commons_cli_source.resolve());result['environment']=dict(env)
         helper_dir=Path(__file__).resolve().parent
@@ -162,17 +176,17 @@ def main(argv=None):
             specs=[('audit-cli-contracts','cli-libtest','jvm_audit_cli_contracts::',4,None),
                    *[(label,'root-libtest',prefix,None,CORE_MINIMUM[label])for label,prefix in CORE],
                    ('callback-parity','root-libtest','jvm_component_callback_tests::',1,None)]
-            reuse=support.CheckpointReuse(a.reuse_checkpoint,source,rows,root,tool_rows,env,specs)
+            reuse=support.CheckpointReuse(a.reuse_checkpoint,source,rows,root,tool_rows,env,specs,unchanged_code=a.reuse_unchanged_code,producer_opt_level=a.producer_opt_level)
             if reuse.pin_rows!=pin_rows:raise RuntimeError('reuse/current CLI pin rows differ')
             result['reuse']=reuse.receipt();result['reused_groups']=[]
             result['scope'].update(verification_mode='fresh_actual_with_attributed_prior_prerequisites',
                 current_host_complete_contract_suite=False,runtime_verified_in_this_checkpoint=False)
             save();guard()
         run('root-build',[cargo,'test','--offline','--locked','--lib','--bin','new-java2rust','--no-run','--message-format=json'])
-        record=support.cargo_role(support.cargo_records(work/'root-build.stdout'),source/'Cargo.toml','new_java2rust',['lib'],True)
+        record=producer_role(support.cargo_records(work/'root-build.stdout'),source/'Cargo.toml','new_java2rust',['lib'],a.producer_opt_level)
         host=support.copy_artifact(record['executable'],work/'producer/root-libtest',artifacts);result['roles']['root-libtest']={'path':host,'sha256':artifacts[host],'cargo_artifact':record};save()
         names,ignored=host_catalogue('root',host)
-        cli_record=support.cargo_role(support.cargo_records(work/'root-build.stdout'),source/'Cargo.toml','new-java2rust',['bin'],True)
+        cli_record=producer_role(support.cargo_records(work/'root-build.stdout'),source/'Cargo.toml','new-java2rust',['bin'],a.producer_opt_level)
         cli_host=support.copy_artifact(cli_record['executable'],work/'producer/cli-libtest',artifacts);result['roles']['cli-libtest']={'path':cli_host,'sha256':artifacts[cli_host],'cargo_artifact':cli_record};save()
         cli_names,cli_ignored=host_catalogue('cli',cli_host)
         cohort('audit-cli-contracts',cli_host,cli_names,cli_ignored,'jvm_audit_cli_contracts::',count=4)
@@ -194,6 +208,7 @@ def main(argv=None):
             else:result['skipped'].append({'gate':'actual-cli-callbacks','reason':'basic executable/composition prerequisite failed','accepted':False});save()
         else:result['skipped'].append({'gate':'actual-cli-callbacks','reason':'not requested','accepted':False});save()
         if not a.skip_runtime:
+            env.update(CARGO_PROFILE_DEV_OPT_LEVEL='0',CARGO_PROFILE_TEST_OPT_LEVEL='0')
             env['CARGO_TARGET_DIR']=str(runtime)
             manifest=source/'runtime/java-jvm/Cargo.toml';cmd=[cargo,'test','--offline','--locked','--manifest-path',str(manifest),'--no-run','--message-format=json']
             for name in ['authenticated_callbacks','callbacks','fields','platform','interfaces']:cmd+=['--test',name]

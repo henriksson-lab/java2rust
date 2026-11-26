@@ -5,6 +5,18 @@ use crate::{
     original_java_authority::InvocationMode,
 };
 
+fn validate_result_helper_abi(mode: InvocationMode, descriptor: &str) -> Result<(), Frontier> {
+    if mode != InvocationMode::Static || descriptor != "(Ljava/lang/Object;)Ljava/lang/Object;" {
+        return Err(Frontier::new("jvm_result_helper", "cast helper must retain its exact static Object-to-Object ABI"));
+    }
+    Ok(())
+}
+/// Shared emission for already authenticated SOURCE and compiler-helper keys.
+/// No class lookup by ambient name may replace this actual definition token.
+fn owned_definition_binding(binary: &str) -> String {
+    let asset = format!("jvm-classes/{}.class", binary.replace('.', "/"));
+    format!(" let definition = definitions.classes.get({binary:?}).expect(\"compiler definition census\");\n if definition.bytes() != include_bytes!({asset:?}) {{ return Err(java2rust_jvm::Error::Host(java2rust_jvm::HostError {{ operation: \"owned definition bytes\", code: -110 }})); }}\n classes.push(definition.class().clone());\n")
+}
 /// Definitions are created inside the binder, so callers cannot substitute a
 /// same-named class from another loader for a selected SOURCE definition.
 pub(crate) fn emit(
@@ -15,6 +27,11 @@ pub(crate) fn emit(
     let mut out = definitions.emit_metadata_loader();
     out.push_str("\nstruct JvmContext<'world> {\n vm: &'world java2rust_jvm::Jvm,\n _definitions: MetadataDefinitions<'world>,\n classes: Vec<java2rust_jvm::JavaClass<'world>>,\n fields: Vec<java2rust_jvm::Field<'world>>,\n methods: Vec<java2rust_jvm::Method<'world>>,\n constructors: Vec<java2rust_jvm::Constructor<'world>>,\n}\nfn bind_jvm_context<'world>(vm: &'world java2rust_jvm::Jvm) -> java2rust_jvm::Result<'world, JvmContext<'world>> {\n let definitions = define_metadata(vm)?;\n let mut classes = Vec::new();\n");
     for key in metadata.classes() {
+        // Compiler helpers are expected definitions, never ambient platform names.
+        // Validate before any binary-key lookup or class cache access.
+        if let Some(helper) = key.compiler_helper() {
+            helper.validate_in(definitions.expected())?;
+        }
         let binary = key.binary_name().ok_or_else(|| {
             Frontier::new(
                 "jvm_class_binding",
@@ -22,15 +39,14 @@ pub(crate) fn emit(
             )
         })?;
         let units = binary.encode_utf16().collect::<Vec<_>>();
-        if key.source_owner().is_some() {
+        if key.source_owner().is_some() || key.compiler_helper().is_some() {
             if !definitions.expected().classes().contains_key(&binary) {
                 return Err(Frontier::new(
                     "jvm_class_binding",
-                    "SOURCE Class is outside the expected definitions",
+                    "owned Class is outside the expected definitions",
                 ));
             }
-            let asset = format!("jvm-classes/{}.class", binary.replace('.', "/"));
-            out.push_str(&format!(" let definition = definitions.classes.get({binary:?}).expect(\"compiler definition census\");\n if definition.bytes() != include_bytes!({asset:?}) {{ return Err(java2rust_jvm::Error::Host(java2rust_jvm::HostError {{ operation: \"SOURCE definition bytes\", code: -110 }})); }}\n classes.push(definition.class().clone());\n"));
+            out.push_str(&owned_definition_binding(&binary));
         } else {
             out.push_str(&format!(
                 " classes.push(vm.load_class(&{units:?}, false)?);\n"
@@ -47,6 +63,11 @@ pub(crate) fn emit(
     }
     out.push_str(" let mut methods = Vec::new();\n");
     for method in metadata.methods() {
+        if let Some(helper) = method.owner().compiler_helper() {
+            helper.validate_in(definitions.expected())?;
+            validate_result_helper_abi(method.mode(), method.descriptor())?;
+            helper.validate_method(method.name(), method.descriptor())?;
+        }
         let class = metadata.class_index(method.owner())?;
         let name = method.name().encode_utf16().collect::<Vec<_>>();
         let descriptor = method.descriptor().encode_utf16().collect::<Vec<_>>();
@@ -70,3 +91,7 @@ pub(crate) fn emit(
     definitions.expected().plan().validate_unchanged()?;
     Ok(out)
 }
+
+#[cfg(test)]
+#[path = "jvm_binding_result_completion_tests.rs"]
+mod result_completion_tests;

@@ -218,6 +218,7 @@ pub(crate) struct ClassHeader {
     nest_host: Option<String>,
     nest_members: Vec<String>,
     pool: Vec<Pool>,
+    structural_nesting: bool,
 }
 impl ClassHeader {
     pub(crate) fn binary_name(&self) -> &str {
@@ -249,6 +250,49 @@ impl ClassHeader {
     }
     pub(crate) fn methods(&self) -> &[MethodHeader] {
         &self.methods
+    }
+    /// Authenticate a deliberately tiny mechanical definition, not arbitrary
+    /// SOURCE algorithms or unchecked constant-pool contents.
+    pub(crate) fn validate_cast_helper(
+        &self, binary: &str, methods: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        if self.binary_name != binary || self.flags != 0x0031
+            || self.superclass.as_deref() != Some("java.lang.Object")
+            || !self.interfaces.is_empty() || !self.fields.is_empty()
+            || self.structural_nesting || self.nest_host.is_some() || !self.nest_members.is_empty()
+            || methods.is_empty() || self.methods.len() != methods.len() + 1
+        { return Err("cast helper is not an empty standalone final Object subclass".into()); }
+        let mut constructor = false;
+        for method in &self.methods {
+            let code = method.code.as_ref().ok_or("cast helper method has no Code")?;
+            if code.max_stack != 1 || code.max_locals != 1 || code.exception_handlers != 0 {
+                return Err("cast helper method stack/locals/handlers differ".into());
+            }
+            if method.name == "<init>" {
+                if constructor || method.flags != 0x0002 || method.descriptor != "()V"
+                    || code.bytes.len() != 5 || code.bytes[0] != 0x2a
+                    || code.bytes[1] != 0xb7 || code.bytes[4] != 0xb1
+                { return Err("cast helper constructor is not trivial/private".into()); }
+                let index = u16::from_be_bytes([code.bytes[2],code.bytes[3]]);
+                let (tag, owner, name, descriptor) = pool_member(&self.pool,index)?;
+                if tag != 10 || owner != "java.lang.Object" || name != "<init>" || descriptor != "()V" {
+                    return Err("cast helper constructor does not invoke Object constructor".into());
+                }
+                constructor = true;
+            } else {
+                let target = methods.get(&method.name).ok_or("unregistered cast helper method")?;
+                if method.flags != 0x0009 || method.descriptor != "(Ljava/lang/Object;)Ljava/lang/Object;"
+                    || code.bytes.len() != 5 || code.bytes[0] != 0x2a
+                    || code.bytes[1] != 0xc0 || code.bytes[4] != 0xb0
+                { return Err("cast helper is not exactly aload_0/checkcast/areturn".into()); }
+                let index = u16::from_be_bytes([code.bytes[2],code.bytes[3]]);
+                if reference_class_descriptor(&self.pool,index)? != *target {
+                    return Err("cast helper CHECKCAST target differs from original receipt".into());
+                }
+            }
+        }
+        if !constructor { return Err("cast helper has no authenticated constructor".into()); }
+        Ok(())
     }
     pub(crate) fn field(&self, name: &str) -> Result<&FieldHeader, String> {
         let mut rows = self.fields.iter().filter(|field| field.name == name);
@@ -362,6 +406,21 @@ fn class(pool: &[Pool], index: u16) -> Result<String, String> {
         }
         _ => Err("classfile index is not Class".into()),
     }
+}
+// CONSTANT_Class for CHECKCAST may hold a reference-array descriptor. Do not
+// weaken the ordinary owner decoder, which correctly rejects arrays.
+fn reference_class_descriptor(pool: &[Pool], index: u16) -> Result<String, String> {
+    let Some(Pool::Class(name)) = pool.get(index as usize) else {
+        return Err("CHECKCAST operand is not CONSTANT_Class".into());
+    };
+    let text = utf(pool,*name)?;
+    let descriptor = if text.starts_with('[') { text } else {
+        format!("L{};", class(pool,index)?.replace('.',"/"))
+    };
+    if !matches!(field_descriptor(&descriptor)?,ValueType::Reference(_)) {
+        return Err("CHECKCAST target is not a reference descriptor".into());
+    }
+    Ok(descriptor)
 }
 fn attributes<'a>(
     reader: &mut Reader<'a>,
@@ -633,7 +692,9 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ClassHeader, String> {
     let mut nest_host = None;
     let mut nest_members = vec![];
     let mut seen_members = false;
+    let mut structural_nesting = false;
     for (name, bytes) in attrs {
+        if matches!(name.as_str(), "InnerClasses" | "EnclosingMethod" | "NestHost" | "NestMembers") { structural_nesting = true; }
         if name == "NestHost" {
             if nest_host.is_some() || bytes.len() != 2 {
                 return Err("invalid/duplicate NestHost".into());
@@ -669,6 +730,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ClassHeader, String> {
         nest_host,
         nest_members,
         pool,
+        structural_nesting,
     })
 }
 
@@ -1173,3 +1235,7 @@ fn pop_width_any(stack: &mut Vec<StackValue>) -> Result<StackValue, String> {
 #[cfg(test)]
 #[path = "jvm_class_metadata_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "jvm_cast_helper_metadata_tests.rs"]
+mod cast_helper_contracts;

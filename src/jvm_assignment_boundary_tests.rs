@@ -178,7 +178,7 @@ fn genuine_prepared_bodies_certify_exact_local_parameter_field_and_final_rhs_bou
         .map(PathBuf::from)
         .unwrap_or_else(|| "/usr/lib/jvm/java-19-openjdk-amd64".into());
     let original = Arc::new(
-        VerifiedOriginalEnvironment::analyze_inputs(
+        VerifiedOriginalEnvironment::analyze_jvm_inputs(
             &jdk,
             &inputs,
             &[path.clone()],

@@ -86,6 +86,10 @@ def production_census(pin):
             'dependency_scope': 'direct pinned POM declarations plus actual audit metadata classpath; not a reconstructed Maven parent graph'}
 
 
+# Original named definitions plus SourceBridge at the immutable CLI pin.
+CLI_SOURCE_DEFINITIONS = frozenset(['java2rust.generated.SourceBridge', 'org.apache.commons.cli.AlreadySelectedException', 'org.apache.commons.cli.AmbiguousOptionException', 'org.apache.commons.cli.BasicParser', 'org.apache.commons.cli.Char', 'org.apache.commons.cli.CommandLine', 'org.apache.commons.cli.CommandLine$Builder', 'org.apache.commons.cli.CommandLineParser', 'org.apache.commons.cli.Converter', 'org.apache.commons.cli.DefaultParser', 'org.apache.commons.cli.DefaultParser$Builder', 'org.apache.commons.cli.DeprecatedAttributes', 'org.apache.commons.cli.DeprecatedAttributes$Builder', 'org.apache.commons.cli.GnuParser', 'org.apache.commons.cli.HelpFormatter', 'org.apache.commons.cli.HelpFormatter$Builder', 'org.apache.commons.cli.HelpFormatter$OptionComparator', 'org.apache.commons.cli.MissingArgumentException', 'org.apache.commons.cli.MissingOptionException', 'org.apache.commons.cli.Option', 'org.apache.commons.cli.Option$Builder', 'org.apache.commons.cli.OptionBuilder', 'org.apache.commons.cli.OptionGroup', 'org.apache.commons.cli.OptionValidator', 'org.apache.commons.cli.Options', 'org.apache.commons.cli.ParseException', 'org.apache.commons.cli.Parser', 'org.apache.commons.cli.PatternOptionBuilder', 'org.apache.commons.cli.PosixParser', 'org.apache.commons.cli.TypeHandler', 'org.apache.commons.cli.UnrecognizedOptionException', 'org.apache.commons.cli.Util'])
+
+
 def validate_report(report, java_rows, exit_code):
     """A complete diagnostic is useful even with frontiers; no execution PASS."""
     status = report.get('status')
@@ -106,8 +110,13 @@ def validate_report(report, java_rows, exit_code):
     if len(sources) != 26 or source_rows != java_rows or any(s['encoding'] != 'UTF-8' for s in sources):
         raise RuntimeError('audit original source/codec census mismatch')
     definitions = report.get('definitions', {})
-    if len(definitions) != 32 or any(not isinstance(h, str) or re.fullmatch('[0-9a-f]{64}', h) is None for h in definitions.values()):
-        raise RuntimeError('audit definition census mismatch')
+    mechanical = report.get('mechanical_definitions', {})
+    if (not isinstance(definitions, dict) or not isinstance(mechanical, dict)
+            or len(mechanical) > 1 or set(mechanical) & CLI_SOURCE_DEFINITIONS
+            or set(definitions) != CLI_SOURCE_DEFINITIONS | set(mechanical)
+            or any(definitions.get(name) != digest for name, digest in mechanical.items())
+            or any(not isinstance(h, str) or re.fullmatch('[0-9a-f]{64}', h) is None for h in definitions.values())):
+        raise RuntimeError('audit original/mechanical definition census mismatch')
     rows = report.get('rows', [])
     if len(rows) != 420 or {r['id'] for r in rows} != set(range(420)):
         raise RuntimeError('audit must retain exactly all420 manifest IDs')

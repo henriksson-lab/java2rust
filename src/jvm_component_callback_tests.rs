@@ -327,7 +327,7 @@ fn selected_callback_component_runs_original_algorithms_on_actual_jvm_storage() 
         26
     );
     let original = Arc::new(
-        VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+        VerifiedOriginalEnvironment::analyze_jvm(&OwnedOriginalAnalysisRequest {
             jdk_home: jdk.clone(),
             source_files: vec![probe.clone()],
             encoding: OriginalEncoding::Utf8,
@@ -351,25 +351,20 @@ fn selected_callback_component_runs_original_algorithms_on_actual_jvm_storage() 
         )
         .unwrap(),
     );
-    assert_eq!(
-        expected
-            .classes()
-            .keys()
-            .map(String::as_str)
-            .collect::<std::collections::BTreeSet<_>>(),
-        [
-            "CallbackBodyProbe",
-            "CallbackBodyProbe$ConstantReader",
-            "CallbackFieldBase",
-            "CallbackFieldDerived",
-            "CallbackConstantOwner",
-            "CallbackStaticOwner",
-            "CallbackStaticChild",
-            plan.bridge_binary_name()
-        ]
-        .into_iter()
-        .collect::<std::collections::BTreeSet<_>>()
-    );
+    let mut definition_binaries = [
+        "CallbackBodyProbe", "CallbackBodyProbe$ConstantReader", "CallbackFieldBase",
+        "CallbackFieldDerived", "CallbackConstantOwner", "CallbackStaticOwner",
+        "CallbackStaticChild", plan.bridge_binary_name(),
+    ].into_iter().map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
+    let mut helper_hashes = BTreeMap::new();
+    if let Some(helper) = expected.cast_helpers().class_key() {
+        helper.validate_in(&expected).unwrap();
+        assert!(definition_binaries.insert(helper.binary_name().to_owned()), "helper must not impersonate an original definition");
+        let bytes = expected.class_bytes(helper.binary_name()).expect("authenticated helper bytes");
+        helper_hashes.insert(helper.binary_name().to_owned(), format!("{:x}", Sha256::digest(bytes)));
+    }
+    assert_eq!(expected.classes().keys().cloned().collect::<std::collections::BTreeSet<_>>(), definition_binaries);
+    std::fs::write(work.join("HELPER-DEFINITIONS.json"), serde_json::to_vec_pretty(&helper_hashes).unwrap()).unwrap();
     let ids = plan
         .callbacks()
         .iter()
@@ -382,8 +377,28 @@ fn selected_callback_component_runs_original_algorithms_on_actual_jvm_storage() 
             "declaration": site.declaration().map(|id| format!("{id:?}")), "selected": true,
         })).collect::<Vec<_>>()
     ).unwrap()).unwrap();
+    let legacy_original = Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+        jdk_home: jdk.clone(), source_files: vec![probe.clone()],
+        encoding: OriginalEncoding::Utf8, workspace: work.join("legacy-owned"),
+    }).unwrap());
+    let legacy_plan = scaffold::plan(Arc::clone(&legacy_original), &[SourceUnit::read(&probe, SourceEncoding::Utf8).unwrap()]).unwrap();
+    let legacy_expected = Arc::new(scaffold::compile_headers(&legacy_plan, &JavacRequest {
+        jdk_home: jdk.clone(), workspace: work.join("legacy-headers"), classpath: vec![],
+    }).unwrap());
+    let legacy_ids = legacy_plan.callbacks().iter().map(|site|site.id()).collect::<Vec<_>>();
+    let legacy_request = jvm_component::Request {
+        source_files: vec![probe.clone()], jdk_home: jdk.clone(),
+        workspace: work.join("legacy-compiler"), canonical_owner: "CallbackBodyProbe".into(), methods: vec![],
+    };
+    match jvm_component::compile_selected_callbacks(&legacy_request, Arc::clone(&legacy_original), Arc::clone(&legacy_expected), &legacy_ids) {
+        Err(error) => assert!(error.contains("jvm_result_use_epoch_required"), "{error}"),
+        Ok(_) => panic!("same-environment legacy analysis cannot emit executable JVM callbacks"),
+    }
+    assert!(!legacy_request.workspace.exists(), "missing-epoch rejection must precede body preparation");
+    legacy_original.validate_unchanged().unwrap();
+    legacy_expected.plan().validate_unchanged().unwrap();
     let other_original = Arc::new(
-        VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+        VerifiedOriginalEnvironment::analyze_jvm(&OwnedOriginalAnalysisRequest {
             jdk_home: jdk.clone(),
             source_files: vec![probe.clone()],
             encoding: OriginalEncoding::Utf8,

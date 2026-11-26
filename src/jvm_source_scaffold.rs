@@ -150,6 +150,7 @@ impl GeneratedSource {
 #[derive(Clone)]
 pub(crate) struct ForwardingHeaderPlan {
     environment: Arc<VerifiedOriginalEnvironment>,
+    cast_helpers: crate::jvm_cast_helpers::CastHelperPlan,
     originals: Vec<SourceUnit>,
     sources: Vec<GeneratedSource>,
     callbacks: Vec<CallbackSite>,
@@ -1031,13 +1032,21 @@ pub(crate) fn plan(
     for unit in units {
         unit.validate()?;
     }
-    let rendered = render(units, Some(&environment))?;
+    let mut rendered = render(units, Some(&environment))?;
+    let cast_helpers = crate::jvm_cast_helpers::CastHelperPlan::build(environment.clone(), units)?;
+    if let Some((relative_path, text)) = cast_helpers.generated_source()? {
+        if rendered.sources.iter().any(|source| source.relative_path == relative_path) {
+            return Err("cast helper path collides with an original generated source".into());
+        }
+        rendered.sources.push(GeneratedSource { relative_path, text: text.into() });
+    }
     environment.validate_unchanged()?;
     for unit in units {
         unit.validate()?;
     }
     Ok(ForwardingHeaderPlan {
         environment,
+        cast_helpers,
         originals: units.to_vec(),
         sources: rendered.sources,
         callbacks: rendered.callbacks,
@@ -1057,11 +1066,13 @@ pub(crate) struct JavacRequest {
 pub(crate) struct ExpectedDefinitionClosure {
     plan: ForwardingHeaderPlan,
     classes: BTreeMap<String, Arc<[u8]>>,
+    cast_helpers: crate::jvm_cast_helpers::CastHelperCatalog,
     tool_sha256: BTreeMap<PathBuf, String>,
     dependency_sha256: BTreeMap<PathBuf, String>,
     javac_arguments: Vec<std::ffi::OsString>,
 }
 impl ExpectedDefinitionClosure {
+    pub(crate) fn cast_helpers(&self) -> &crate::jvm_cast_helpers::CastHelperCatalog { &self.cast_helpers }
     pub(crate) fn plan(&self) -> &ForwardingHeaderPlan {
         &self.plan
     }
@@ -1286,9 +1297,11 @@ pub(crate) fn compile_headers(
         if classes.is_empty() {
             return Err("scaffold compiler emitted no definitions".into());
         }
+        let cast_helpers = plan.cast_helpers.authenticate(&classes)?;
         Ok(ExpectedDefinitionClosure {
             plan: plan.clone(),
             classes,
+            cast_helpers,
             tool_sha256: before_tools.clone(),
             dependency_sha256: before_dependencies.clone(),
             javac_arguments: args,
@@ -1314,3 +1327,7 @@ pub(crate) fn compile_headers(
 #[cfg(test)]
 #[path = "jvm_source_scaffold_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path="jvm_cast_helper_scaffold_tests.rs"]
+mod cast_helper_scaffold_contracts;

@@ -536,6 +536,9 @@ pub(super) fn parse_observation(
     })
 }
 impl VerifiedOriginalEnvironment {
+    pub(super) fn owns_executable_selection(&self, selected: VerifiedExecutableSelection<'_>) -> bool {
+        self.executable_edges.iter().any(|row| std::ptr::eq(row, selected.row))
+    }
     fn executable_selection<'a>(
         &'a self,
         path: &Path,

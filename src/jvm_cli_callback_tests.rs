@@ -506,7 +506,7 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
     );
 
     let original = Arc::new(
-        VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+        VerifiedOriginalEnvironment::analyze_jvm(&OwnedOriginalAnalysisRequest {
             jdk_home: jdk.clone(),
             source_files: sources.clone(),
             encoding: OriginalEncoding::Utf8,
@@ -531,7 +531,56 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         )
         .unwrap_or_else(|e| compilation_error(&work, "headers-javac", e)),
     );
-    assert_eq!(expected.classes().len(), 32);
+    // The untouched pin has31 SOURCE definitions plus its generated Bridge.
+    // Compare exact identities, then extend by the authenticated helper catalog;
+    // a larger anonymous class count is not a substitute for this closure.
+    let mut definition_binaries = [
+        "org.apache.commons.cli.AlreadySelectedException",
+        "org.apache.commons.cli.AmbiguousOptionException",
+        "org.apache.commons.cli.BasicParser",
+        "org.apache.commons.cli.Char",
+        "org.apache.commons.cli.CommandLine",
+        "org.apache.commons.cli.CommandLine$Builder",
+        "org.apache.commons.cli.CommandLineParser",
+        "org.apache.commons.cli.Converter",
+        "org.apache.commons.cli.DefaultParser",
+        "org.apache.commons.cli.DefaultParser$Builder",
+        "org.apache.commons.cli.DeprecatedAttributes",
+        "org.apache.commons.cli.DeprecatedAttributes$Builder",
+        "org.apache.commons.cli.GnuParser",
+        "org.apache.commons.cli.HelpFormatter",
+        "org.apache.commons.cli.HelpFormatter$Builder",
+        "org.apache.commons.cli.HelpFormatter$OptionComparator",
+        "org.apache.commons.cli.MissingArgumentException",
+        "org.apache.commons.cli.MissingOptionException",
+        "org.apache.commons.cli.Option",
+        "org.apache.commons.cli.Option$Builder",
+        "org.apache.commons.cli.OptionBuilder",
+        "org.apache.commons.cli.OptionGroup",
+        "org.apache.commons.cli.OptionValidator",
+        "org.apache.commons.cli.Options",
+        "org.apache.commons.cli.ParseException",
+        "org.apache.commons.cli.Parser",
+        "org.apache.commons.cli.PatternOptionBuilder",
+        "org.apache.commons.cli.PosixParser",
+        "org.apache.commons.cli.TypeHandler",
+        "org.apache.commons.cli.UnrecognizedOptionException",
+        "org.apache.commons.cli.Util",
+    ].into_iter().map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(definition_binaries.len(),31);
+    assert!(definition_binaries.insert(plan.bridge_binary_name().to_owned()));
+    assert_eq!(definition_binaries.len(),32);
+    expected.cast_helpers().validate_environment(&original).unwrap();
+    let helper = expected.cast_helpers().class_key().expect("actual CLI original contains genuine reference-result cast tapes");
+    helper.validate_in(&expected).unwrap();
+    assert!(definition_binaries.insert(helper.binary_name().to_owned()), "compiler helper must not impersonate an original definition");
+    assert_eq!(expected.classes().keys().cloned().collect::<std::collections::BTreeSet<_>>(),definition_binaries);
+    let definition_hashes = definition_binaries.iter().map(|binary| (binary.clone(),digest(expected.class_bytes(binary).expect("exact original/helper definition bytes")))).collect::<BTreeMap<_,_>>();
+    std::fs::write(work.join("DEFINITION-CENSUS.json"),serde_json::to_vec_pretty(&serde_json::json!({
+        "original_definition_count":32,"helper_binary":helper.binary_name(),
+        "helper_sha256":digest(expected.class_bytes(helper.binary_name()).unwrap()),
+        "actual_definitions":definition_hashes,
+    })).unwrap()).unwrap();
     let parsed = units
         .iter()
         .map(|u| crate::parser::parse_java_source(u.source()))

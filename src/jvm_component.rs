@@ -316,6 +316,9 @@ pub(crate) fn with_prepared_callbacks<T>(
         {
             return Err("selected callback source census differs from metadata closure".into());
         }
+        if !original.has_result_use_epoch() {
+            return Err("jvm_result_use_epoch_required: JVM callback bodies require owned compiler result-use observations".into());
+        }
         // These decoded strings belong to the SAME immutable source/codec
         // plan already guarded by expected. Re-reading as UTF8 would change
         // the input for a genuine non-UTF8 loaded original source universe.

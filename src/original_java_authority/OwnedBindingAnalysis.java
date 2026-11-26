@@ -13,12 +13,14 @@ import javax.tools.*;
 import com.sun.source.tree.*;
 import com.sun.source.util.*;
 
-/** Analysis-only metadata experiment. Never calls generate or executes source code. */
+/** Isolated metadata prototype: generate to private memory only; never executes source code. */
 public final class OwnedBindingAnalysis {
     static String sha(byte[] value) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));
     }
+    static boolean suppressRecords;
     static void record(String kind, String... fields) {
+        if(suppressRecords)return;
         StringJoiner line = new StringJoiner("\t");
         line.add(kind);
         for (String field : fields) line.add(Base64.getEncoder().encodeToString(field.getBytes(StandardCharsets.UTF_8)));
@@ -42,6 +44,16 @@ public final class OwnedBindingAnalysis {
     }
     static final class CaptureManager extends ForwardingJavaFileManager<StandardJavaFileManager> {
         final Map<String, String[]> dependencies = new TreeMap<>();
+        final Map<String,ByteArrayOutputStream> generated=new TreeMap<>();
+        @Override public JavaFileObject getJavaFileForOutput(Location location,String name,JavaFileObject.Kind kind,FileObject sibling)throws IOException {
+            if(kind!=JavaFileObject.Kind.CLASS)throw new IOException("unsupported generated output kind");
+            if(generated.containsKey(name))throw new IOException("duplicate generated class "+name);
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();generated.put(name,bytes);
+            return new SimpleJavaFileObject(URI.create("mem:///"+name.replace('.','/')+".class"),kind) {
+                @Override public OutputStream openOutputStream(){return bytes;}
+            };
+        }
+
         CaptureManager(StandardJavaFileManager base) { super(base); }
         final class Captured extends ForwardingJavaFileObject<JavaFileObject> {
             final String binary;
@@ -74,7 +86,7 @@ public final class OwnedBindingAnalysis {
             return super.isSameFile(a, b);
         }
     }
-    static final class Scan extends TreePathScanner<Void, Void> {
+    static class Scan extends TreePathScanner<Void, Void> {
         final Trees trees; final Elements elements; final Types types; final CompilationUnitTree unit;
         final String source; final SourcePositions positions;
         Scan(Trees trees, Elements elements, Types types, CompilationUnitTree unit) throws IOException {
@@ -1016,8 +1028,112 @@ public final class OwnedBindingAnalysis {
             return super.visitNewClass(node,value);
         }
     }
+    // Prototype: public API only; receipts are additional, never legacy rows.
+    static final class ResultUses implements TaskListener {
+        final JavacTask task; final Trees trees;
+        final IdentityHashMap<Tree,Boolean> originals=new IdentityHashMap<>();
+        final IdentityHashMap<TypeElement,ClassTree> roots=new IdentityHashMap<>();
+        final IdentityHashMap<TypeElement,CompilationUnitTree> units=new IdentityHashMap<>();
+        final IdentityHashMap<TypeElement,String[]> sourceTargetFacts=new IdentityHashMap<>();
+        final IdentityHashMap<Tree,Call> calls=new IdentityHashMap<>();
+        final List<Call> ordered=new ArrayList<>();
+        final Set<TypeElement> generated=Collections.newSetFromMap(new IdentityHashMap<>());
+        ResultUses(JavacTask task,Trees trees){this.task=task;this.trees=trees;}
+        static final class Call {
+            final CompilationUnitTree unit;final Scan scan;final TypeElement eventOwner;final String[] prefix;
+            final boolean reference; int observations;String status="UNSUPPORTED",reason="MISSING_GENERATE_OBSERVATION",tape="",event="";
+            Call(CompilationUnitTree u,Scan s,TypeElement owner,String[] p,boolean ref){unit=u;scan=s;eventOwner=owner;prefix=p;reference=ref;}
+        }
+        void capture(CompilationUnitTree unit)throws IOException {
+            Scan scan=new Scan(trees,task.getElements(),task.getTypes(),unit) {
+                @Override public Void scan(Tree node,Void v){if(node!=null)originals.put(node,true);return super.scan(node,v);}
+                @Override public Void visitClass(ClassTree node,Void v){Element e=trees.getElement(getCurrentPath());if(e instanceof TypeElement){roots.put((TypeElement)e,node);units.put((TypeElement)e,unit);
+                    TypeElement type=(TypeElement)e;long start=positions.getStartPosition(unit,node),end=positions.getEndPosition(unit,node);
+                    sourceTargetFacts.put(type,new String[]{elements.getBinaryName(type).toString(),type.getQualifiedName().toString(),elements.getModuleOf(type).getQualifiedName().toString(),type.getNestingKind().name(),type.getEnclosingElement() instanceof TypeElement?elements.getBinaryName((TypeElement)type.getEnclosingElement()).toString():"",Boolean.toString(type.getModifiers().contains(Modifier.PUBLIC)),unit.getSourceFile().toUri().toString(),Long.toString(start),Long.toString(end),start>=0&&end>=start?source.substring((int)start,(int)end):""});}return super.visitClass(node,v);}
+                @Override public Void visitMethodInvocation(MethodInvocationTree node,Void v){
+                    Element e=trees.getElement(getCurrentPath());ExecutableContext c=executableContext(node);
+                    if(e instanceof ExecutableElement && e.getKind()==ElementKind.METHOD && c!=null){
+                        TypeElement lexical=null;for(TreePath p=getCurrentPath();p!=null;p=p.getParentPath())if(p.getLeaf() instanceof ClassTree){Element owner=trees.getElement(p);if(owner instanceof TypeElement)lexical=(TypeElement)owner;break;}
+                        ExecutableElement method=(ExecutableElement)e;
+                        TypeMirror actual=trees.getTypeMirror(getCurrentPath());
+                        Tree select=node.getMethodSelect();TypeMirror chosen=trees.getTypeMirror(new TreePath(getCurrentPath(),select));
+                        long a=positions.getStartPosition(unit,node),b=positions.getEndPosition(unit,node);
+                        TypeElement targetOwner=(TypeElement)method.getEnclosingElement();
+                        String mode=method.getModifiers().contains(Modifier.STATIC)?"STATIC":targetOwner.getKind().isInterface()?"INTERFACE":"VIRTUAL";
+                        Tree receiver=node.getMethodSelect() instanceof MemberSelectTree?((MemberSelectTree)node.getMethodSelect()).getExpression():null;
+                        if(!method.getModifiers().contains(Modifier.STATIC)&&(method.getModifiers().contains(Modifier.PRIVATE)||receiver instanceof IdentifierTree&&((IdentifierTree)receiver).getName().contentEquals("super")||receiver instanceof MemberSelectTree&&((MemberSelectTree)receiver).getIdentifier().contentEquals("super")))mode="SPECIAL";
+                        String[] prefix={unit.getSourceFile().toUri().toString(),c.kind,Long.toString(c.start),Long.toString(c.end),source.substring((int)c.start,(int)c.end),c.name,
+                            Long.toString(c.ownerStart),Long.toString(c.ownerEnd),source.substring((int)c.ownerStart,(int)c.ownerEnd),elements.getBinaryName(c.owner).toString(),
+                            Long.toString(a),Long.toString(b),source.substring((int)a,(int)b),method.getSimpleName().toString(),
+                            descriptorOf((ExecutableType)types.erasure(method.asType())),chosen instanceof ExecutableType?descriptorOf((ExecutableType)chosen):"",jvmTypeDescriptor(actual),describeTypeSelection(actual),
+                            lexical==null?"":elements.getBinaryName(lexical).toString(),elements.getBinaryName(targetOwner).toString(),elements.getModuleOf(targetOwner).getQualifiedName().toString(),trees.getPath(targetOwner)==null?"CLASS":"SOURCE",mode};
+                        Call call=new Call(unit,this,lexical,prefix,jvmTypeDescriptor(actual).startsWith("L")||jvmTypeDescriptor(actual).startsWith("["));
+                        calls.put(node,call);ordered.add(call);
+                    }
+                    return super.visitMethodInvocation(node,v);
+                }
+            };
+            scan.scan(unit,null);
+        }
+        String target(TypeMirror mirror,Scan scan){
+            if(mirror==null||mirror.getKind()==TypeKind.INTERSECTION)throw new IllegalArgumentException("UNSUPPORTED_CAST_TARGET");
+            TypeMirror erased=task.getTypes().erasure(mirror),component=erased;int depth=0;
+            while(component.getKind()==TypeKind.ARRAY){depth++;component=((ArrayType)component).getComponentType();}
+            String binary="",canonical="",module="",origin="PRIMITIVE",nesting="",enclosing="",publicFlag="false",uri="",start="",end="",text="";
+            if(component instanceof DeclaredType){
+                TypeElement type=(TypeElement)((DeclaredType)component).asElement();String[] original=sourceTargetFacts.get(type);
+                if(original!=null){binary=original[0];canonical=original[1];module=original[2];nesting=original[3];enclosing=original[4];publicFlag=original[5];uri=original[6];start=original[7];end=original[8];text=original[9];origin="SOURCE";}
+                else {binary=task.getElements().getBinaryName(type).toString();canonical=type.getQualifiedName().toString();module=task.getElements().getModuleOf(type).getQualifiedName().toString();origin="CLASS";nesting=type.getNestingKind().name();enclosing=type.getEnclosingElement() instanceof TypeElement?task.getElements().getBinaryName((TypeElement)type.getEnclosingElement()).toString():"";publicFlag=Boolean.toString(type.getModifiers().contains(Modifier.PUBLIC));}
+            }else if(!component.getKind().isPrimitive()||depth==0)throw new IllegalArgumentException("UNSUPPORTED_CAST_TARGET");
+            StringJoiner row=new StringJoiner("\t");row.add("ERASED_TARGET_V2");
+            for(String field:List.of(scan.jvmTypeDescriptor(erased),binary,canonical,module,origin,nesting,enclosing,Integer.toString(depth),publicFlag,uri,start,end,text))row.add(Base64.getEncoder().encodeToString(field.getBytes(StandardCharsets.UTF_8)));
+            return row.toString();
+        }
+        @Override public void started(TaskEvent event){if(event.getKind()!=TaskEvent.Kind.GENERATE)return;
+            TypeElement owner=event.getTypeElement();ClassTree root=roots.get(owner);if(root==null)return;
+            if(!generated.add(owner)){for(Call c:ordered)if(c.eventOwner==owner){c.status="UNSUPPORTED";c.reason="REPEATED_CLASS_GENERATE";}return;}
+            CompilationUnitTree unit=units.get(owner);
+            new TreeScanner<Void,List<Tree>>() {
+                @Override public Void visitClass(ClassTree node,List<Tree> parents){return node==root?super.visitClass(node,parents):null;}
+                @Override public Void scan(Tree node,List<Tree> parents){if(node==null)return null;
+                    Call call=calls.get(node);
+                    if(call!=null && call.eventOwner==owner){
+                        call.observations++;call.event=task.getElements().getBinaryName(owner).toString();
+                        try {
+                            if(call.observations!=1)throw new IllegalArgumentException("REPEATED_CALL_IDENTITY");
+                            if(!call.reference)throw new IllegalArgumentException("PRIMITIVE_RESULT_NOT_SUPPORTED");
+                            List<String> tape=new ArrayList<>(); boolean boundary=false;
+                            for(int i=parents.size()-1;i>=0;i--){Tree parent=parents.get(i);
+                                if(parent instanceof ParenthesizedTree)continue;
+                                if(parent instanceof TypeCastTree){
+                                    TypeCastTree cast=(TypeCastTree)parent;
+                                    if(originals.containsKey(parent)){
+                                        if(cast.getType().getKind()==Tree.Kind.INTERSECTION_TYPE)throw new IllegalArgumentException("EXPLICIT_INTERSECTION_FRONTIER");
+                                        boundary=true;break;
+                                    }
+                                    TreePath path=new TreePath(unit);for(int j=0;j<=i;j++)if(parents.get(j)!=unit)path=new TreePath(path,parents.get(j));
+                                    TypeMirror mirror=trees.getTypeMirror(new TreePath(path,cast.getType()));
+                                    if(mirror==null||mirror.getKind().isPrimitive())throw new IllegalArgumentException("PRIMITIVE_COMPLETION_FRONTIER");
+                                    tape.add(target(mirror,call.scan));continue;
+                                }
+                                if(!originals.containsKey(parent))throw new IllegalArgumentException("SYNTHETIC_CONSUMER_FRONTIER");
+                                boundary=true;break;
+                            }
+                            if(!boundary)throw new IllegalArgumentException("MISSING_ORIGINAL_CONSUMER");
+                            call.tape=String.join("\n",tape);call.status=tape.isEmpty()?"POSITIVE_NO_CHECK":"POSITIVE_REFERENCE_TAPE";call.reason="";
+                        }catch(RuntimeException unsupported){call.status="UNSUPPORTED";call.reason=unsupported.getMessage()==null?unsupported.getClass().getName():unsupported.getMessage();call.tape="";}
+                    }
+                    List<Tree> next=new ArrayList<>(parents);next.add(node);return super.scan(node,next);
+                }
+            }.scan(root,List.of());
+        }
+        @Override public void finished(TaskEvent event){}
+        void emit(){for(Call call:ordered){List<String> row=new ArrayList<>(Arrays.asList(call.prefix));row.addAll(List.of(call.event,call.status,call.reason,Integer.toString(call.observations),call.tape,"PUBLIC_JAVAC_STARTED_GENERATE_IDENTITY_V1"));record("EXECUTABLE_RESULT_USE_V1",row.toArray(new String[0]));}}
+    }
+
     public static void main(String[] args) throws Exception {
-        if(args.length!=2)throw new IOException("invalid owned analysis arguments");
+        if(args.length!=2&&(args.length!=3||!args[2].equals("--jvm-result-use-v1")))throw new IOException("invalid owned analysis arguments");
+        boolean resultUse=args.length==3;
         boolean perSource=args[0].equals("--per-source-v2");
         String managerEncoding=perSource?"UTF-8":args[0];
         JavaCompiler compiler=ToolProvider.getSystemJavaCompiler();
@@ -1050,6 +1166,9 @@ public final class OwnedBindingAnalysis {
                 record(perSource?"SOURCEv2":"SOURCE",unit.getSourceFile().toUri().toString(),sha(snapshot.originalBytes),sha(decoded.getBytes(StandardCharsets.UTF_16LE)),snapshot.encoding);
                 new Scan(trees,task.getElements(),task.getTypes(),unit).scan(unit,null);
             }
+            // Freeze the old protocol completely before the new generation epoch.
+            ResultUses resultUses=resultUse?new ResultUses(task,trees):null;
+            if(resultUse){suppressRecords=true;try{for(CompilationUnitTree unit:units)resultUses.capture(unit);}finally{suppressRecords=false;}}
             for(String[] dependency:manager.dependencies.values())record("DEPENDENCY",dependency);
             int errors=0;
             for(Diagnostic<? extends JavaFileObject> diagnostic:diagnostics.getDiagnostics()) {
@@ -1058,6 +1177,14 @@ public final class OwnedBindingAnalysis {
             }
             record("SUMMARY",Integer.toString(units.size()),Integer.toString(manager.dependencies.size()),Integer.toString(errors));
             if(errors!=0)System.exit(2);
+            if(!resultUse)return;
+            task.addTaskListener(resultUses);task.generate();
+            resultUses.emit();
+            for(String[] dependency:manager.dependencies.values())record("RESULT_USE_DEPENDENCY_V1",dependency);
+            int generatedErrors=0;for(Diagnostic<? extends JavaFileObject> d:diagnostics.getDiagnostics())if(d.getKind()==Diagnostic.Kind.ERROR)generatedErrors++;
+            for(Map.Entry<String,ByteArrayOutputStream> output:manager.generated.entrySet())record("RESULT_USE_CLASS_OUTPUT_V1",output.getKey(),sha(output.getValue().toByteArray()));
+            record("RESULT_USE_EPOCH_V1",Integer.toString(resultUses.calls.size()),Integer.toString(manager.generated.size()),Integer.toString(generatedErrors));
+            if(generatedErrors!=0)System.exit(3);
         }
     }
 }

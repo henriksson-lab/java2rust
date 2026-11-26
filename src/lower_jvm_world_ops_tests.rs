@@ -62,7 +62,7 @@ fn authenticated_boolean_calls_compose_lazily_without_native_result_inference() 
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"));
     let original = Arc::new(
-        VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+        VerifiedOriginalEnvironment::analyze_jvm(&OwnedOriginalAnalysisRequest {
             jdk_home: jdk.clone(),
             source_files: vec![path.clone()],
             encoding: OriginalEncoding::Utf8,
@@ -186,7 +186,10 @@ fn authenticated_boolean_calls_compose_lazily_without_native_result_inference() 
                 negative.rust
             ),
             Err(error) => assert!(
-                error.contains("jvm_call_current") || error.contains("jvm_unboxing_proof"),
+                error.contains("jvm_call_current")
+                    || error.contains("jvm_unboxing_proof")
+                    || (error.contains("jvm_operation_proof")
+                        && error.contains("unsupported original result-use: SYNTHETIC_CONSUMER_FRONTIER")),
                 "{error}"
             ),
         }
