@@ -13,6 +13,32 @@ pub(crate) enum FunctionalBodyKind {
     Block,
     Reference,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FunctionalReturnConversion { Identity, NullReference, ReferenceWiden }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VerifiedFunctionalReturnSite {
+    span: Span,
+    graph: Option<OriginalJavaTypeSelection>,
+    descriptor: String,
+    conversion: FunctionalReturnConversion,
+}
+impl VerifiedFunctionalReturnSite {
+    pub(crate) fn operand_span(&self)->Span {self.span}
+    pub(crate) fn actual_graph(&self)->Option<&OriginalJavaTypeSelection>{self.graph.as_ref()}
+    pub(crate) fn actual_descriptor(&self)->&str{&self.descriptor}
+    pub(crate) fn conversion(&self)->FunctionalReturnConversion{self.conversion}
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VerifiedFunctionalReturnAdaptation {
+    target: OriginalJavaTypeSelection,
+    descriptor: String,
+    sites: Vec<VerifiedFunctionalReturnSite>,
+}
+impl VerifiedFunctionalReturnAdaptation {
+    pub(crate) fn target_graph(&self)->&OriginalJavaTypeSelection{&self.target}
+    pub(crate) fn target_descriptor(&self)->&str{&self.descriptor}
+    pub(crate) fn sites(&self)->&[VerifiedFunctionalReturnSite]{&self.sites}
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VerifiedFunctionalParameter {
     index: usize,
@@ -127,6 +153,7 @@ pub(super) struct OwnedFunctionalSelection {
     lexical_this: bool,
     body_graph: Option<OriginalJavaTypeSelection>,
     body_descriptor: String,
+    return_adaptation: Option<VerifiedFunctionalReturnAdaptation>,
     implementation: Option<VerifiedLambdaImplementation>,
     factory_sites: Vec<VerifiedFunctionalFactorySite>,
     positive: bool,
@@ -202,6 +229,7 @@ impl VerifiedFunctionalSelection<'_> {
     pub(crate) fn body_result_descriptor(&self) -> &str {
         &self.row.body_descriptor
     }
+    pub(crate) fn return_adaptation(&self)->Option<&VerifiedFunctionalReturnAdaptation>{self.row.return_adaptation.as_ref()}
     pub(crate) fn implementation(&self) -> &VerifiedLambdaImplementation {
         self.row.implementation.as_ref().unwrap()
     }
@@ -465,12 +493,62 @@ fn parameters(
     }
     Ok(out)
 }
+fn return_operand_spans(text:&str,whole:Span,body:Span,kind:FunctionalBodyKind)->Result<Vec<Span>,String>{
+    if kind==FunctionalBodyKind::Expression {return Ok(vec![body])}
+    if kind!=FunctionalBodyKind::Block{return Err("return adaptation requires a real lambda body".into())}
+    let mut parser=tree_sitter::Parser::new();parser.set_language(&tree_sitter_java::LANGUAGE.into()).map_err(|e|e.to_string())?;
+    let tree=parser.parse(text,None).ok_or("return syntax absent")?;
+    fn find(node:tree_sitter::Node<'_>,span:Span)->Option<tree_sitter::Node<'_>>{
+        if node.start_byte()==span.start()&&node.end_byte()==span.end(){return Some(node)}
+        let mut cursor=node.walk();node.named_children(&mut cursor).find_map(|n|find(n,span))
+    }
+    let lambda=find(tree.root_node(),whole).ok_or("return owner syntax absent")?;
+    let block=lambda.child_by_field_name("body").filter(|n|n.start_byte()==body.start()&&n.end_byte()==body.end()&&n.kind()=="block").ok_or("return block differs")?;
+    fn walk(node:tree_sitter::Node<'_>,out:&mut Vec<Span>)->Result<(),String>{
+        if matches!(node.kind(),"lambda_expression"|"class_declaration"|"interface_declaration"|"class_body"){return Err("nested callable return scope remains unsupported".into())}
+        if node.kind()=="return_statement"{
+            let mut cursor=node.walk();let mut children=node.named_children(&mut cursor).filter(|child|!matches!(child.kind(),"line_comment"|"block_comment"));
+            let operand=children.next().ok_or("reference lambda has bare return")?;
+            if children.next().is_some(){return Err("return syntax has ambiguous operand".into())}
+            out.push(Span::new(operand.start_byte(),operand.end_byte()));return Ok(())
+        }
+        let mut cursor=node.walk();for child in node.named_children(&mut cursor){walk(child,out)?}Ok(())
+    }
+    let mut spans=vec![];walk(block,&mut spans)?;Ok(spans)
+}
+fn parse_return_adaptation(value:&str,text:&str,whole:Span,body:Span,kind:FunctionalBodyKind,target:&OriginalJavaTypeSelection,descriptor:&str)->Result<VerifiedFunctionalReturnAdaptation,String>{
+    let fields=value.split('\t').map(decode64).collect::<Result<Vec<_>,_>>()?;
+    if fields.len()!=5||fields[4]!="PUBLIC_JAVAC_LAMBDA_RETURN_V1"||graph(&fields[1])?!=*target||fields[2]!=descriptor{return Err("functional return target/proof differs".into())}
+    if fields[0]=="VOID_DISCARD" {
+        if target!=&OriginalJavaTypeSelection::Void||descriptor!="V"||!fields[3].is_empty(){return Err("void return profile differs".into())}
+        return Ok(VerifiedFunctionalReturnAdaptation{target:target.clone(),descriptor:descriptor.into(),sites:vec![]})
+    }
+    if fields[0]!="REFERENCE_TRANSPORT"||!matches!(descriptor.as_bytes().first(),Some(b'L'|b'[')){return Err("return conversion needs independent reference assignment proof".into())}
+    let spans=return_operand_spans(text,whole,body,kind)?;let mut sites=vec![];
+    for line in fields[3].lines(){
+        let f=line.split('\t').map(decode64).collect::<Result<Vec<_>,_>>()?;
+        if f.len()!=6{return Err("functional return tuple differs".into())}
+        let position=span(text,&f,0)?;
+        if spans.get(sites.len())!=Some(&position){return Err("functional return operand inventory differs".into())}
+        let conversion=match f[5].as_str(){"IDENTITY"=>FunctionalReturnConversion::Identity,"NULL_REFERENCE"=>FunctionalReturnConversion::NullReference,"REFERENCE_WIDEN"=>FunctionalReturnConversion::ReferenceWiden,_=>return Err("unsupported lambda return conversion".into())};
+        let actual=if conversion==FunctionalReturnConversion::NullReference{
+            if !matches!(f[3].as_str(),"NULL"|"NULL[<nulltype>]")||f[4]!="NULL"||!matches!(crate::parser::parse_expr(&text[position.start()..position.end()]),crate::java_ir::Expr::Literal(crate::java_ir::Literal::Null)){return Err("null lambda return proof differs".into())}None
+        }else{
+            let actual=graph(&f[3])?;graph_abi(&actual,&f[4])?;
+            if !matches!(f[4].as_bytes().first(),Some(b'L'|b'['))||conversion==FunctionalReturnConversion::Identity&&actual!=*target{return Err("reference lambda return graph differs".into())}Some(actual)
+        };
+        sites.push(VerifiedFunctionalReturnSite{span:position,graph:actual,descriptor:f[4].clone(),conversion});
+    }
+    if sites.len()!=spans.len(){return Err("functional return census incomplete".into())}
+    Ok(VerifiedFunctionalReturnAdaptation{target:target.clone(),descriptor:descriptor.into(),sites})
+}
 fn parse_row(
     f: &[String],
     sources: &BTreeMap<PathBuf, String>,
     parsed: &mut BTreeMap<PathBuf, crate::parser::ParsedProgram>,
 ) -> Result<OwnedFunctionalSelection, String> {
-    if f.len() != 50 || f[45] != "PUBLIC_JAVAC_FUNCTIONAL_BODY_IDENTITY_V1" {
+    if !(f.len()==50 && f[45]=="PUBLIC_JAVAC_FUNCTIONAL_BODY_IDENTITY_V1"
+        || f.len()==51 && f[45]=="PUBLIC_JAVAC_FUNCTIONAL_BODY_IDENTITY_AND_RETURN_V2") {
         return Err("invalid functional observation schema/proof".into());
     }
     let source = path(&f[0], sources)?;
@@ -581,6 +659,7 @@ fn parse_row(
         lexical_this,
         body_graph: None,
         body_descriptor: f[35].clone(),
+        return_adaptation: None,
         implementation: None,
         factory_sites: vec![],
         positive,
@@ -716,6 +795,9 @@ fn parse_row(
     row.target = Some(carrier);
     row.sam_owner = Some(sam);
     row.sam_parameters = parameter_graphs;
+    if let Some(profile)=f.get(50).filter(|value|!value.is_empty()) {
+        row.return_adaptation=Some(parse_return_adaptation(profile,text,whole,body,body_kind,&sam_result,&ground.result().descriptor())?);
+    }
     row.sam_result = Some(sam_result);
     row.parameters = params;
     row.body_graph = body_graph;

@@ -2,7 +2,8 @@
 """Build a normal producer and verify one external All-callback JVM component.
 
 This is fixture delivery evidence, never whole-CLI acceptance. Producer reuse is
-limited to a successful receipt from this runner; it does not claim a fresh build.
+limited to an authenticated completed normal build. A failed pre-component disk-floor
+recipe needs explicit recovery; it does not claim a fresh build.
 """
 import sys
 sys.dont_write_bytecode = True
@@ -29,6 +30,7 @@ def arguments(argv=None):
     for name in ('root', 'workspace', 'cargo-home', 'jdk-home', 'fixture'):
         p.add_argument('--' + name, type=Path, required=True)
     p.add_argument('--producer-checkpoint', type=Path)
+    p.add_argument('--recover-built-checkpoint', action='store_true', help='Recover only a terminal disk-floor stop after a complete authenticated normal build and before component execution')
     p.add_argument('--producer-proof', type=Path, help='explicit supplemental dep-info proof for an older checkpoint')
     p.add_argument('--oracle-class', default='DeliveryOracle')
     p.add_argument('--expected-callbacks', type=int, default=10)
@@ -42,6 +44,8 @@ def arguments(argv=None):
         p.error('timeouts and expected counts must be positive')
     if a.expected_functional_bodies is not None and a.expected_functional_bodies < 0:
         p.error('--expected-functional-bodies must be nonnegative')
+    if a.recover_built_checkpoint and not a.producer_checkpoint:
+        p.error('--recover-built-checkpoint requires --producer-checkpoint')
     if a.producer_proof and not a.producer_checkpoint:
         p.error('--producer-proof requires --producer-checkpoint')
     return a
@@ -101,6 +105,24 @@ def validate_bundle(path, primary, rows, callbacks, expected_functional_bodies=N
         if support.sha(output / asset) != digest:
             raise RuntimeError('bundle asset hash mismatch: ' + name)
     return manifest
+
+
+def eligible_normal_checkpoint(receipt, recover=False):
+    if (receipt.get('final_guards_equal') is not True
+            or receipt.get('all_started_children_reaped') is not True
+            or receipt.get('producer_epoch', {}).get('kind') != 'fresh_normal_pair'):
+        return False
+    if not recover:
+        return receipt.get('status') == 'VERIFIED_FIXTURE_DELIVERY'
+    commands = receipt.get('commands', [])
+    return (receipt.get('status') == 'FAIL_PRESERVED'
+            and receipt.get('error') == "RuntimeError('less than 2GiB free workspace space')"
+            and set(receipt.get('roles', {})) == {'cli', 'regular-rlib'}
+            and bool(receipt.get('dep_info_proof'))
+            and bool(commands) and commands[-1].get('label') == 'normal-build'
+            and all(command.get('label') in {'select-cargo','select-rustc','select-rustdoc','normal-metadata','normal-build'}
+                    and support.lifecycle_ok(command.get('outcome', {}))
+                    and not command.get('outcome', {}).get('timed_out') for command in commands))
 
 
 def main(argv=None):
@@ -225,11 +247,8 @@ def main(argv=None):
             old = a.producer_checkpoint.resolve()
             old_result = json.loads((old / 'RESULT.json').read_text())
             old_rows = support.validate_manifest(json.loads((old / 'SOURCE-ROWS.json').read_text()))
-            if (old_result.get('runner') != result['runner'] or old_result.get('status') != 'VERIFIED_FIXTURE_DELIVERY'
-                    or old_result.get('final_guards_equal') is not True
-                    or old_result.get('all_started_children_reaped') is not True
-                    or old_result.get('producer_epoch', {}).get('kind') != 'fresh_normal_pair'):
-                raise RuntimeError('reuse requires a successful delivery-runner checkpoint')
+            if old_result.get('runner') != result['runner'] or not eligible_normal_checkpoint(old_result,a.recover_built_checkpoint):
+                raise RuntimeError('reuse requires a successful checkpoint or explicit authenticated pre-component disk-floor recovery')
             # Finite recipe/fixture waiver requires actual compiled-input exclusion.
             relative_fixture = fixture.relative_to(root) if fixture.is_relative_to(root) else None
             archived_tools = dep_info.archived_tool_rows(
@@ -290,7 +309,8 @@ def main(argv=None):
                 'source_delta_policy': 'exact reviewed recipes and fixture only; all excluded from actual compiled inputs',
             }
             roles = [(name, old_result['roles'][name]['path'], record) for name, record in [('cli', old_cli), ('regular-rlib', old_lib)]]
-            result['producer_epoch'] = {'kind': 'reused_normal_pair', 'checkpoint': str(old), 'fresh_main_compiler': False}
+            result['producer_epoch'] = {'kind': 'reused_normal_pair', 'checkpoint': str(old), 'fresh_main_compiler': False,
+                                        'built_checkpoint_disk_recovery': bool(a.recover_built_checkpoint)}
             build_log_sha = support.sha(log)
         else:
             run('normal-metadata', [selected['cargo'], 'metadata', '--offline', '--locked', '--format-version=1'], source, 120)

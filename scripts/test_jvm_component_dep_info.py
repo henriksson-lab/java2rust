@@ -352,5 +352,29 @@ class CommonsComponentContracts(unittest.TestCase):
             publish(value);(root/'asset.class').write_bytes(b'changed')
             with self.assertRaises(RuntimeError):r.validate_component(path,discovery,selection,132)
 
+
+class BuiltCheckpointRecoveryTests(unittest.TestCase):
+    def test_disk_recovery_never_accepts_compile_guard_or_execution_failures(self):
+        import copy
+        import importlib.util
+        spec=importlib.util.spec_from_file_location('recovery_delivery',Path(__file__).with_name('verify-jvm-component-delivery.py'))
+        runner=importlib.util.module_from_spec(spec);spec.loader.exec_module(runner)
+        good={'status':'FAIL_PRESERVED','final_guards_equal':True,'all_started_children_reaped':True,
+              'producer_epoch':{'kind':'fresh_normal_pair'},'roles':{'cli':{},'regular-rlib':{}},
+              'dep_info_proof':{'path':'proof'},'error':"RuntimeError('less than 2GiB free workspace space')",
+              'commands':[{'label':'normal-build','outcome':{'started':True,'exit_code':0,'direct_child_reaped':True,'timed_out':False,'cleanup':[]}}]}
+        self.assertTrue(runner.eligible_normal_checkpoint(good,True))
+        self.assertFalse(runner.eligible_normal_checkpoint(good,False))
+        for mutate in [lambda d:d.update(final_guards_equal=False),lambda d:d.update(all_started_children_reaped=False),
+                       lambda d:d.update(error='compile failed'),lambda d:d.update(dep_info_proof=None),
+                       lambda d:d['commands'][0].update(label='component'),
+                       lambda d:d['commands'][0]['outcome'].update(exit_code=1),
+                       lambda d:d['commands'][0]['outcome'].update(timed_out=True),
+                       lambda d:d['roles'].update({'delivery-host':{}})]:
+            bad=copy.deepcopy(good);mutate(bad);self.assertFalse(runner.eligible_normal_checkpoint(bad,True))
+        passed=copy.deepcopy(good);passed['status']='VERIFIED_FIXTURE_DELIVERY'
+        self.assertTrue(runner.eligible_normal_checkpoint(passed,False))
+        self.assertFalse(runner.eligible_normal_checkpoint(passed,True))
+
 if __name__ == '__main__':
     unittest.main()

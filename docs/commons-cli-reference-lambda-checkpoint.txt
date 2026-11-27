@@ -1,0 +1,83 @@
+A949 REFERENCE LAMBDAS VERIFIED — 2026-11-27 — full CLI UNFULFILLED
+
+Concrete noncapturing expression/block reference-returning lambdas now have
+original-javac return-conversion receipts, exact ordered return-site/frame checks,
+and genuine synthetic implementation/LMF identity. Source algorithms execute in
+Rust; generated Java factories only forward the proved SAM ABI to Rust callbacks.
+Void handling remains explicit. Generic-ground targets, captures, method references
+and missing original/GEN joins remain frontiers. No fabricated original nodes.
+Synthetic expression-lambda return consumers now require an exact original call,
+lambda body, implementation identity and matching return receipt. Ordinary synthetic
+consumers do not gain permission. A new caller-sensitive fence rejects selected
+Class.forName/Class.newInstance/Constructor.newInstance/Method.invoke execution
+until a lexical caller/loader/access recipe exists; Source names alone do not fence.
+
+Fresh normal R3 opt1/debug0 producer, assertions/overflow enabled:
+CLI 3004b2313930de8d9d1eaaabab62476ee4a5424721b4733caa0b4b04b65c4ae2
+regular-rlib a0fb0c25a1147c94a109da59cf6fa631318a2c63b2a25979b4dc2bae011eba50
+.tmp/a949-normal-r3/RESULT.json VERIFIED_FIXTURE_DELIVERY, All10/9 baseline.
+Frozen source, normal Cargo JSON and actual two-role dep-info evidence retained.
+The later thin fixture static-field observation correction is excluded from BOTH
+compiled roles by actual dep-info; it does not change compiler source attribution.
+
+.tmp/a949-reference-r3/RESULT.json VERIFIED_FIXTURE_DELIVERY: two production
+sources, All8 callbacks/four functional bodies, entire generated crate compiled,
+independent original Java/generated Rust seven-row stdout byte equality. Exercises
+real public Source SAM dispatch, shared mutation, null/reference widening, named
+expression calls and exceptions. Empty runtime classpath excludes original Source
+and oracle classes. stdout SHA256:
+6bfa8ebd878bbb476ea1baa11c2feb2f13004692f6ba02d27a53f1ef7f22f165
+New tests/fixtures/jvm_reference_lambdas contains only inputs and thin observers.
+
+.tmp/a949-focused-r1/RESULT.json PASS_BOUNDED_CHECKPOINT, fresh opt0/debug0
+libtest hosts on frozen R3 compiler source: 59 selected tests, including owned
+functional authority, helper/frame, lambda return consumer, caller-sensitive,
+assignment/reference, metadata/IR, public interface/receipt, primitive composition,
+result-use lowering, CLI contracts and executable callback parity. Not fullsuite.
+Python dep-info/recovery contract tests24 pass. Explicit disk-floor recovery only
+accepts a complete authenticated normal build before component execution; retains
+normal Cargo/.d/artifact/guard/lifecycle checks and never calls reuse a fresh build.
+
+.tmp/a949-full-audit-r1/RESULT.json:
+VERIFIED_REUSED_NORMAL_FULL420_DIAGNOSTIC_PRIOR389_PRESERVED.
+All26 sources/420 original callbacks retain exact identities/callers;392 lower,
+all prior389 preserved, planning25 frontiers/lowering3 frontiers. Added originals
+55 CommandLine.getParsedOptionValue,137 Builder.DEFAULT_DEPRECATED_FORMAT,
+404 TypeHandler.createValue. Two actual functional bodies lower. Whole CLI Rust
+compilation/parity NOT attempted by this diagnostic. Not full CLI acceptance.
+Measured prepare_context183771ms, provenance_replay43149ms, finalbookends65507ms;
+required independent provenance remains enabled. Reuse producer builds and batch
+semantic repairs before broad checks; do not weaken those proofs for speed.
+
+.tmp/a949-native-wire-r1/RESULT.json:
+VERIFIED_NATIVE_TWOARG_WIRE_IDENTICAL_NOT_CORPUS_PARITY. A947/A949 frozen owned
+Java helpers, exact same26-source framed input,121799336 output bytes identical,
+SHA256 d435d47571c55e8c46d8aca18483a2926d1109cd7ce895dadfb072509a6219c6.
+This is Native wire preservation, not fresh Numbers/RNG/CSV execution. Prior actual
+public CLI132/11 and prior93/131 parity remain A947 evidence, not rerun here.
+All above terminal checks have final guards equal and all children reaped.
+Rust libtests use RUST_MIN_STACK=8388608; external javac/java8MiB. Owned analyzer
+inside the actual translator uses its recorded default stack, not an8MiB claim.
+
+Preserve failures: referenceR1 original synthetic-consumer frontier led real repair;
+referenceR2 compiled but thin caller incorrectly used instance reads on static
+fields, fixed before R3. NormalR2 disk-floor after successful build and recoveryR1
+disk-floor retained; recoveryR2 authenticates same R2 pair with no rebuild, historical
+before final consumer repair. DiscoveryR1 overly strict abstract-interface recipe
+failure retained; corrected R2 proves eight discovery callbacks, not parity.
+No claim that failed/older measurements passed on current code.
+
+Next: read .tmp/a948-converter-architecture-review/PLAN.txt and updated design-only
+.tmp/a950-identity-generic-lookahead/PLAN.txt. Full eager default converter table
+still requires genuine identity-lambda GEN join, generic binder/erasure transport,
+method-reference/escaping-capture adaptation, platform accessibility and lexical
+reflection/lifetime contracts. DEFAULT_DEPRECATED_FORMAT is now a positive join,
+so do not repeat the earlier hypothetical concat failure as current evidence.
+No one-entry converter bypass or silently unbound dependencies. A663 unpromoted.
+
+Space: about70GiB free at last measurement; serialize heavy builds, reuse one
+producer pair, keep2GiB reserve. Read-only parallel reviews authorized; agents hit
+account usage limits earlier, so Root integrated this batch. Keep current R3 normal
+Cargo target for rlib deps and copied producers/source/reports, offlineCargo/pins.
+Closed old targets retired only with protected-artifact cleanup receipts. All jobs
+terminal at this checkpoint; goal ACTIVE/unfulfilled.

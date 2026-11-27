@@ -7,6 +7,7 @@ pub(super) struct LambdaBodyScope {
     site: OriginalFunctionalSiteId,
     parameters: Vec<BodyParameterView>,
     result: JavaType,
+    reference_returns: Vec<(usize, Expr)>,
 }
 impl LambdaBodyScope {
     pub(super) fn parameters(&self) -> &[BodyParameterView] {
@@ -14,6 +15,9 @@ impl LambdaBodyScope {
     }
     pub(super) fn result_type(&self) -> &JavaType {
         &self.result
+    }
+    pub(super) fn is_reference_return(&self, expression:&Expr)->bool {
+        self.reference_returns.iter().any(|(pointer,snapshot)|*pointer==expression as *const Expr as usize && snapshot==expression)
     }
     pub(super) fn matches_current(&self, lambda: &Expr) -> bool {
         matches!(lambda,Expr::Lambda {origin,..} if origin.original_site()==Some(&self.site))
@@ -25,36 +29,22 @@ fn fail(detail: impl Into<String>) -> Frontier {
 /// Syntax frontier only; this returns the original borrowed operand, never a
 /// functional authority token. `plan` still requires the opaque owned receipt.
 fn expression_body(lambda: &Expr) -> Result<&Expr, Frontier> {
-    let Expr::Lambda {
-        body: LambdaBody::Expr(value),
-        ..
-    } = lambda
-    else {
-        return Err(fail("first lambda-body tier requires an expression body"));
-    };
-    if !matches!(value.as_ref(), Expr::Call { .. }) {
-        return Err(fail("first void expression lambda requires a call body"));
+    match lambda {Expr::Lambda {body:LambdaBody::Expr(value),..}=>Ok(value),_=>Err(fail("expression body required"))}
+}
+fn return_operands(lambda:&Expr)->Result<Vec<&Expr>,Frontier>{
+    fn block<'a>(statements:&'a [Stmt],out:&mut Vec<&'a Expr>){
+        for statement in statements {match statement {
+            Stmt::Return(Some(value))=>out.push(value),
+            Stmt::Block(b)|Stmt::LabeledBlock{body:b,..}|Stmt::While{body:b,..}|Stmt::DoWhile{body:b,..}|Stmt::EnhancedFor{body:b,..}=>block(&b.statements,out),
+            Stmt::If{then_block,else_block,..}=>{block(&then_block.statements,out);if let Some(b)=else_block{block(&b.statements,out)}},
+            Stmt::For{init,body,..}=>{block(init,out);block(&body.statements,out)},
+            Stmt::Switch{cases,..}=>for case in cases{block(&case.statements,out)},
+            Stmt::Try{body,catches,finally_block,..}=>{block(&body.statements,out);for catch in catches{block(&catch.body.statements,out)};if let Some(b)=finally_block{block(&b.statements,out)}},
+            _=>{},
+        }}
     }
-    let mut writes = false;
-    crate::semantic_analysis::walk_expr_outside_lambdas(value, &mut |expr| {
-        if matches!(expr,Expr::Binary {op,..} if op.is_assignment())
-            || matches!(
-                expr,
-                Expr::Unary {
-                    op: UnaryOp::PreInc | UnaryOp::PostInc | UnaryOp::PreDec | UnaryOp::PostDec,
-                    ..
-                }
-            )
-        {
-            writes = true;
-        }
-    });
-    if writes {
-        return Err(fail(
-            "first lambda frame has no parameter/local mutation contract",
-        ));
-    }
-    Ok(value)
+    let Expr::Lambda{body,..}=lambda else{return Err(fail("lambda body required"))};
+    let mut operands=vec![];match body{LambdaBody::Expr(value)=>operands.push(value.as_ref()),LambdaBody::Block(b)=>block(&b.statements,&mut operands)};Ok(operands)
 }
 pub(super) fn plan(input: &BodyInput<'_>) -> Result<Option<LambdaBodyScope>, Frontier> {
     let BodyFragment::LambdaBody { lambda } = input.fragment else {
@@ -63,49 +53,32 @@ pub(super) fn plan(input: &BodyInput<'_>) -> Result<Option<LambdaBodyScope>, Fro
     if input.provenance.is_none() {
         return Err(fail("lambda bodies require canonical prepared provenance"));
     }
-    let _value = expression_body(lambda)?;
     let Expr::Lambda { origin, params, .. } = lambda else {
         unreachable!()
     };
     let site = origin
         .original_site()
         .ok_or_else(|| fail("lambda has no genuine functional site"))?;
-    // First activation tier is an actual static FIELD initializer. This proves
-    // its lexical receiver and pointer membership independently of SAM instance
-    // transport. Other enclosing shapes remain explicit frontiers.
-    let OriginalExecutableContext::FieldInitializer {
-        field: original,
-        span,
-    } = input.context
-    else {
-        return Err(fail(
-            "first static lambda body requires its real field context",
-        ));
-    };
-    let mut fields = input
-        .owner
-        .members
-        .iter()
-        .filter_map(|member| match member {
-            Member::Field(field)
-                if field
-                    .initializer
-                    .as_ref()
-                    .is_some_and(|value| std::ptr::eq(value, lambda)) =>
-            {
-                Some(field)
+    // Membership is proved in the actual owner field or named method. A
+    // noncapturing lambda may be lexically inside an instance method; its
+    // genuine generated implementation must still be static.
+    let mut members=Vec::new();
+    for member in &input.owner.members {match member {
+        Member::Field(field)=>{
+            if let (Some(value),OriginalExecutableContext::FieldInitializer{field:id,..})=(&field.initializer,input.context) {
+                if field.original_type_use.as_ref().is_some_and(|ty|ty.declaration()==id){members.push(value)}
             }
-            _ => None,
-        });
-    let field = fields
-        .next()
-        .ok_or_else(|| fail("lambda is not the actual owner field initializer"))?;
-    if fields.next().is_some()
-        || !field.modifiers.contains(&Modifier::Static)
-        || field.original_type_use.as_ref().map(|ty| ty.declaration()) != Some(original)
-        || *span != site.source_span()
-    {
-        return Err(fail("lambda differs from its exact static field origin"));
+        }
+        Member::Method(method)=>{
+            if let OriginalExecutableContext::NamedCallable(id)=input.context {
+                if id.matches_declaration_span(method.span){if let Some(body)=&method.body{statement_roots(&body.statements,&mut members)}}
+            }
+        }
+        _=>{},
+    }}
+    let mut nodes=Vec::new();for root in members{collect_expression(root,&mut nodes)}
+    if nodes.iter().filter(|node|std::ptr::eq(**node,lambda)).count()!=1 {
+        return Err(fail("lambda is not an exact original-context owner operand"));
     }
     let selected = if let Some(queries) = input.queries {
         queries.functional_selection(input.unit, input.context, site)?
@@ -116,8 +89,6 @@ pub(super) fn plan(input: &BodyInput<'_>) -> Result<Option<LambdaBodyScope>, Fro
     }
     .ok_or_else(|| fail("missing owned functional selection"))?;
     if selected.source() != input.unit
-        || selected.result_graph()
-            != &crate::original_java_authority::OriginalJavaTypeSelection::Void
         || selected.original_site() != site
         || selected.context() != input.context
         || selected.caller_binary_owner()
@@ -130,21 +101,44 @@ pub(super) fn plan(input: &BodyInput<'_>) -> Result<Option<LambdaBodyScope>, Fro
         || !selected.is_supported_static_body()
         || selected.lexical_this()
         || !selected.captures().is_empty()
-        || selected.body_kind() != FunctionalBodyKind::Expression
-        || selected.result_descriptor() != "V"
+        || selected.body_kind() == FunctionalBodyKind::Reference
     {
         return Err(fail(
-            "lambda needs a noncapturing static void-expression recipe",
+            "lambda needs a genuine noncapturing static implementation",
         ));
     }
     let grounded = classfile::method_descriptor(selected.grounded_descriptor())?;
-    if grounded.result() != &ValueType::Void
+    if !(grounded.result()==&ValueType::Void || grounded.result().is_reference())
         || grounded.parameters().len() != params.len()
         || selected.parameters().len() != params.len()
     {
         return Err(fail(
             "ground SAM and actual lambda parameter inventories differ",
         ));
+    }
+    let result=if grounded.result()==&ValueType::Void {JavaType::Void}
+        else {functional_reference_type(input,&selected,selected.result_graph())?};
+    let mut reference_returns=Vec::new();
+    if grounded.result().is_reference() {
+        let adaptation=selected.return_adaptation().ok_or_else(||fail("reference lambda lacks original return-conversion receipt"))?;
+        if adaptation.target_graph()!=selected.result_graph() || adaptation.target_descriptor()!=selected.result_descriptor(){return Err(fail("lambda return target differs from original SAM"))}
+        let operands=return_operands(lambda)?;
+        if operands.len()!=adaptation.sites().len(){return Err(fail("canonical lambda return inventory differs"))}
+        // Preparation may rewrite reference expression structure, but genuine
+        // return operands keep original value/call spans. The whole body has
+        // independently passed canonical provenance validation above.
+        for (operand,site) in operands.into_iter().zip(adaptation.sites()) {
+            let span=match operand {
+                Expr::Call{origin,..}=>origin.original_site().map(|site|site.source_span()),
+                _=>operand.value_origin().and_then(|origin|origin.source_span()),
+            };
+            // Null literals have no value origin; the single expression body
+            // or exact ordered original Return-site census supplies membership.
+            if span.is_some_and(|span|span!=site.operand_span()){return Err(fail("lambda return operand origin differs"))}
+            reference_returns.push((operand as *const Expr as usize,operand.clone()));
+        }
+    } else if matches!(lambda,Expr::Lambda{body:LambdaBody::Expr(_),..}) && !matches!(expression_body(lambda)?,Expr::Call{..}|Expr::New{..}|Expr::Binary{..}|Expr::Unary{..}) {
+        return Err(fail("void expression lambda requires a legal statement expression"));
     }
     let mut parameters = vec![];
     let mut bindings = BTreeSet::new();
@@ -181,7 +175,8 @@ pub(super) fn plan(input: &BodyInput<'_>) -> Result<Option<LambdaBodyScope>, Fro
     Ok(Some(LambdaBodyScope {
         site: site.clone(),
         parameters,
-        result: JavaType::Void,
+        result,
+        reference_returns,
     }))
 }
 
@@ -189,41 +184,20 @@ pub(super) fn plan(input: &BodyInput<'_>) -> Result<Option<LambdaBodyScope>, Fro
 mod contracts {
     use super::*;
     #[test]
-    fn void_expression_frame_borrows_actual_call_and_refuses_mutating_suffixes() {
-        let lambda = crate::parser::parse_expr("o -> sink(o)");
-        let Expr::Lambda {
-            body: LambdaBody::Expr(value),
-            ..
-        } = &lambda
-        else {
-            panic!()
-        };
-        assert!(std::ptr::eq(
-            expression_body(&lambda).unwrap(),
-            value.as_ref()
-        ));
-        for text in [
-            "o -> sink(o++)",
-            "o -> sink(o += 1)",
-            "o -> sink(values[0]++)",
-        ] {
-            let current = crate::parser::parse_expr(text);
-            assert!(
-                expression_body(&current)
-                    .unwrap_err()
-                    .detail()
-                    .contains("mutation"),
-                "{text}"
-            );
-        }
+    fn reference_expression_frame_borrows_real_operand() {
+        let lambda=crate::parser::parse_expr("s -> s.trim()");
+        let operand=expression_body(&lambda).unwrap();
+        let returns=return_operands(&lambda).unwrap();
+        assert_eq!(returns.len(),1);assert!(std::ptr::eq(returns[0],operand));
+        assert!(!std::ptr::eq(returns[0],&operand.clone()));
     }
     #[test]
-    fn block_and_value_bodies_do_not_enter_void_call_tier() {
-        for text in ["o -> 1", "o -> { sink(o); }"] {
-            assert!(
-                expression_body(&crate::parser::parse_expr(text)).is_err(),
-                "{text}"
-            );
-        }
+    fn block_return_inventory_keeps_original_order_and_excludes_deferred_scopes() {
+        let lambda=crate::parser::parse_expr("s -> { if(s==null) return null; return s.trim(); }");
+        let operands=return_operands(&lambda).unwrap();assert_eq!(operands.len(),2);
+        assert!(matches!(operands[0],Expr::Literal(Literal::Null)));
+        assert!(matches!(operands[1],Expr::Call{..}));
+        let throwing=crate::parser::parse_expr("s -> { throw new IllegalArgumentException(s); }");
+        assert!(return_operands(&throwing).unwrap().is_empty());
     }
 }

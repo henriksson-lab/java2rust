@@ -1,3 +1,19 @@
+A949 REFERENCE LAMBDAS VERIFIED — 2026-11-27 — full CLI UNFULFILLED
+Read docs/commons-cli-reference-lambda-checkpoint.txt for current evidence.
+Fresh normalR3 pair3004/a0fb; All10/9 baseline and new Source SAM/reference lambda
+All8/four bodies/seven original-Java vs whole-generated-Rust observations PASS.
+Focused59 and Python24 pass. Fresh full420 diagnostic392 lowered, ALL prior389
+preserved;25 planning/three lowering frontiers remain. Native twoarg wire identical
+A947/A949, not fresh Numbers/RNG/CSV runtime evidence. Public132/11 and93/131 remain
+A947 behavioral evidence. All source guards equal/children reaped, jobs terminal.
+Full eager converter/generic/methodref/capture/reflection/lifetime closure remains;
+read updated .tmp/a950-identity-generic-lookahead/PLAN.txt. A663 unpromoted.
+Keep R3 normal-target/deps/copiedpair/source/reports and offlineCargo/pins. About
+70GiB free; heavy builds serial, read-only parallel reasoning,2GiB reserve.
+GoalACTIVE/unfulfilled. Stage/commit compiling verified coherent batches authorized.
+
+----- Historical checkpoints below -----
+
 A948 SOURCE INTERFACE RECEIPT VERIFIED — 2026-11-27 — full CLI UNFULFILLED
 Read docs/commons-cli-source-interface-checkpoint.txt, then the A947 public-parse
 checkpoint. Exact owned SOURCE_DECLARED public top-level interface owner/member/

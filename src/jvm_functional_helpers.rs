@@ -34,6 +34,7 @@ struct Spec {
     raw_sam: String,
     ground_sam: String,
     parameters: Vec<Ty>,
+    result: Ty,
     dependencies: BTreeMap<String, String>,
 }
 #[derive(Clone)]
@@ -81,7 +82,10 @@ fn render(
         return None;
     }
     let name = match origin {
-        Origin::Class if target_root && module == "java.base" => binary_name.clone(),
+        Origin::Class if module == "java.base" && (target_root || matches!(binary_name.as_str(),
+            "java.lang.Object" | "java.lang.String" | "java.lang.Throwable" | "java.lang.Exception"
+            | "java.lang.RuntimeException" | "java.lang.Integer" | "java.lang.Boolean"
+            | "java.lang.Character")) => binary_name.clone(),
         Origin::Source if module.is_empty() => {
             let t = source_type(binary_name, originals)?;
             let n = t.source_names.as_ref()?;
@@ -145,13 +149,13 @@ impl FunctionalFactoryPlan {
             let sam = cf::method_descriptor(selected.grounded_descriptor())?;
             let target = selected.target_carrier();
             if !selected.is_supported_static_body()
-                || selected.body_kind() != FunctionalBodyKind::Expression
+                || selected.body_kind() == FunctionalBodyKind::Reference
                 || !selected.captures().is_empty()
                 || selected.lexical_this()
-                || sam.result() != &cf::ValueType::Void
+                || !(sam.result() == &cf::ValueType::Void || sam.result().is_reference())
                 || sam.parameters().iter().any(|p| !p.is_reference())
-                || target.origin() != "CLASS"
-                || target.component_module() != "java.base"
+                || !((target.origin() == "CLASS" && target.component_module() == "java.base")
+                    || (target.origin() == "SOURCE" && target.component_module().is_empty()))
                 || !target.is_public()
                 || !target.is_top_level()
                 || target.array_depth() != 0
@@ -176,6 +180,10 @@ impl FunctionalFactoryPlan {
                 .iter()
                 .any(|p| render(p, false, &originals, &mut dependencies).is_none())
             {
+                continue;
+            }
+            let result = selected.sam_result_graph().clone();
+            if sam.result().is_reference() && render(&result, false, &originals, &mut dependencies).is_none() {
                 continue;
             }
             let operation = u32::try_from(
@@ -241,6 +249,7 @@ impl FunctionalFactoryPlan {
                 raw_sam: selected.sam_declared_descriptor().into(),
                 ground_sam: selected.grounded_descriptor().into(),
                 parameters,
+                result,
                 dependencies,
             });
         }
@@ -254,7 +263,10 @@ impl FunctionalFactoryPlan {
             // its stored source dependencies give exact canonical spellings.
             fn emit(g:&Ty,deps:&BTreeMap<String,String>)->String{let Ty::Declared{binary_name,arguments,..}=g else{unreachable!()};let n=deps.get(binary_name).unwrap_or(binary_name);if arguments.is_empty(){n.clone()}else{format!("{}<{}>",n,arguments.iter().map(|a|emit(a,deps)).collect::<Vec<_>>().join(","))}}
             let target=emit(&spec.target,&spec.dependencies);let params=spec.parameters.iter().enumerate().map(|(i,p)|format!("{} p{i}",emit(p,&spec.dependencies))).collect::<Vec<_>>().join(",");let slots=(0..spec.parameters.len()).map(|i|format!("p{i}")).collect::<Vec<_>>().join(",");
-            (PathBuf::from(format!("{}.java",spec.binary.replace('.',"/"))),format!("{package}public final class {name} {{ private {name}() {{}} public static {target} create() {{ return ({params}) -> {{ {BRIDGE}.invoke({},null,new java.lang.Object[]{{{slots}}}); }}; }} }}\n",spec.operation))
+            let invocation=format!("{BRIDGE}.invoke({},null,new java.lang.Object[]{{{slots}}})",spec.operation);
+            let body=if spec.result==Ty::Void {format!("{invocation};")}
+                else {format!("return ({}) {invocation};",emit(&spec.result,&spec.dependencies))};
+            (PathBuf::from(format!("{}.java",spec.binary.replace('.',"/"))),format!("{package}public final class {name} {{ private {name}() {{}} public static {target} create() {{ return ({params}) -> {{ {body} }}; }} }}\n"))
         }).collect()
     }
     pub(crate) fn authenticate(
@@ -505,8 +517,19 @@ fn authenticate_class(
     }
     opcode(b, &mut p, 0xb8)?;
     member(header, u2(b, &mut p)?, BRIDGE, "invoke", BRIDGE_ABI)?;
-    opcode(b, &mut p, 0x57)?;
-    opcode(b, &mut p, 0xb1)?;
+    if spec.result == Ty::Void {
+        opcode(b, &mut p, 0x57)?;
+        opcode(b, &mut p, 0xb1)?;
+    } else {
+        let result=cf::method_descriptor(&spec.ground_sam)?.result().descriptor().to_owned();
+        if result!="Ljava/lang/Object;" {
+            opcode(b,&mut p,0xc0)?;
+            if header.class_descriptor(u2(b,&mut p)?)? != result {
+                return Err("factory return CHECKCAST differs from genuine grounded result".into());
+            }
+        }
+        opcode(b,&mut p,0xb0)?;
+    }
     if p != b.len() || code.max_stack() != if spec.parameters.is_empty() { 3 } else { 6 } {
         return Err("factory forwarding Code has extra algorithm/stack".into());
     }

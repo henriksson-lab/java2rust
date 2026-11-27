@@ -876,3 +876,30 @@ public class InterfaceProbe {
     assert_eq!(report.rust_compilation, "not_attempted");
     std::fs::remove_dir_all(work).unwrap();
 }
+
+#[test]
+fn caller_sensitive_jdk_invocations_do_not_inherit_jni_execution_authority() {
+    use crate::jvm_component::{audit,JvmAuditRequest};
+    use crate::source_input::{LoadedSourcePlan,SourceEncoding};
+    use std::{path::PathBuf,sync::Arc};
+    let work=std::env::temp_dir().join(format!("jvm-caller-sensitive-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&work).unwrap();let source=work.join("CallerProbe.java");
+    std::fs::write(&source,r#"public class CallerProbe {
+        public Class<?> load(String name) throws Exception { return Class.forName(name); }
+        public Object construct(java.lang.reflect.Constructor<?> ctor) throws Exception { return ctor.newInstance(); }
+        public Object reflect(java.lang.reflect.Method method,Object target) throws Exception { return method.invoke(target); }
+        public Object source(String name) { return LocalClass.forName(name); }
+    }
+    class LocalClass { static Object forName(String name) { return name; } }
+    "#).unwrap();
+    let paths=vec![source.canonicalize().unwrap()];let report=audit(&JvmAuditRequest {
+        source_inputs:Arc::new(LoadedSourcePlan::load_uniform(&paths,SourceEncoding::Utf8).unwrap()),source_files:paths,
+        jdk_home:std::env::var_os("JAVA2RUST_JVM_JDK").or_else(||std::env::var_os("JAVA_HOME")).map(PathBuf::from).unwrap_or_else(||"/usr/lib/jvm/java-19-openjdk-amd64".into()),workspace:work.join("audit")});
+    assert!(report.global_diagnostics.is_empty(),"{report:#?}");assert!(report.final_inputs_unchanged);
+    for name in ["load","construct","reflect","source"] {
+        let needle=format!("raw_name: {name:?}");let rows=report.rows.iter().filter(|row|row.original_declaration_identity.as_ref().is_some_and(|id|id.contains("method_declaration")&&id.contains(&needle))).collect::<Vec<_>>();
+        assert_eq!(rows.len(),1,"{name}: {report:#?}");let stage=&rows[0].stages["planning"];
+        if name=="source" {assert_eq!(stage.status,"ok","{report:#?}")}
+        else {assert_eq!(stage.status,"frontier","{report:#?}");assert!(stage.diagnostics.iter().any(|d|d.code=="jvm_caller_sensitive"),"{report:#?}")}
+    }
+}

@@ -5,6 +5,9 @@ use crate::diagnostics::Span;
 use executable_selection::{descriptor, path, span};
 #[path = "vararg_consumers.rs"]
 mod vararg_consumers;
+#[path = "lambda_return_consumers.rs"]
+mod lambda_return_consumers;
+pub(super) fn validate_lambda_return_consumers(environment:&VerifiedOriginalEnvironment)->Result<(),String>{lambda_return_consumers::validate(environment)}
 pub(super) fn validate_vararg_consumers(
     environment: &VerifiedOriginalEnvironment,
 ) -> Result<(), String> {
@@ -93,6 +96,7 @@ pub(super) struct OwnedResultUse {
     pub(super) targets: Vec<ResultUseTarget>,
     pub(super) iteration_consumer: bool,
     vararg_consumer: bool,
+    lambda_return_consumer: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ResultUseEpoch {
@@ -100,6 +104,7 @@ pub(super) struct ResultUseEpoch {
     outputs: BTreeMap<String, String>,
     dependencies: Vec<Vec<String>>,
     vararg_consumers: Vec<vararg_consumers::OwnedVarargConsumer>,
+    lambda_return_consumers: Vec<lambda_return_consumers::OwnedLambdaReturnConsumer>,
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VerifiedResultUse<'a> {
@@ -404,6 +409,7 @@ fn parse_row(
             "PUBLIC_JAVAC_STARTED_GENERATE_IDENTITY_V1"
                 | "PUBLIC_JAVAC_STARTED_GENERATE_ITERATION_IDENTITY_V1"
                 | "PUBLIC_JAVAC_STARTED_GENERATE_VARARG_IDENTITY_V1"
+                | "PUBLIC_JAVAC_STARTED_GENERATE_LAMBDA_RETURN_IDENTITY_V1"
         )
     {
         return Err("invalid result-use schema/proof".into());
@@ -493,6 +499,7 @@ fn parse_row(
         targets,
         iteration_consumer: f[28] == "PUBLIC_JAVAC_STARTED_GENERATE_ITERATION_IDENTITY_V1",
         vararg_consumer: f[28] == "PUBLIC_JAVAC_STARTED_GENERATE_VARARG_IDENTITY_V1",
+        lambda_return_consumer: f[28] == "PUBLIC_JAVAC_STARTED_GENERATE_LAMBDA_RETURN_IDENTITY_V1",
     })
 }
 
@@ -516,6 +523,7 @@ pub(super) fn parse_epoch(
     let mut outputs = BTreeMap::new();
     let mut dependencies = vec![];
     let mut vararg_consumers = vec![];
+    let mut lambda_return_consumers = vec![];
     let mut summary = None;
     let mut sites = std::collections::BTreeSet::new();
     let mut dependency_keys = std::collections::BTreeSet::new();
@@ -533,6 +541,13 @@ pub(super) fn parse_epoch(
                     return Err("duplicate result-use invocation".into());
                 }
                 rows.push(row);
+            }
+            "RESULT_USE_LAMBDA_RETURN_CONSUMER_V1" => {
+                let row=lambda_return_consumers::parse(&f,sources,parsed)?;
+                if lambda_return_consumers.iter().any(|old:&lambda_return_consumers::OwnedLambdaReturnConsumer|old.same_child(&row)){
+                    return Err("duplicate lambda return result consumer".into())
+                }
+                lambda_return_consumers.push(row);
             }
             "RESULT_USE_VARARG_CONSUMER_V1" => {
                 let row = vararg_consumers::parse(&f, sources, parsed)?;
@@ -591,6 +606,7 @@ pub(super) fn parse_epoch(
         outputs,
         dependencies,
         vararg_consumers,
+        lambda_return_consumers,
     })
 }
 pub(super) fn validate_dependency_epoch(

@@ -272,3 +272,42 @@ fn genuine_functional_packets_reject_stale_typing_body_and_class_output_joins() 
         );
     }
 }
+
+#[test]
+fn reference_lambda_returns_keep_exact_original_operands_and_reject_forged_conversions() {
+    let work=std::env::temp_dir().join(format!("jvm-functional-returns-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&work).unwrap();let source=work.join("ReturnProof.java");
+    std::fs::write(&source,r#"import java.util.function.*;
+public class ReturnProof {
+ static final Function<String,Object> RETURNS = s -> { if(s==null) return null; return s.trim(); };
+ static final Function<String,String> TRIM = s -> s.trim();
+ static final Function<String,Object> THROWS = s -> { throw new IllegalArgumentException(s); };
+ static final Supplier<Object> NULL_VALUE = () -> null;
+ static final Function<String,String> IDENTITY = s -> s;
+}"#).unwrap();
+    let jdk=std::env::var_os("JAVA_HOME").map(PathBuf::from).unwrap_or_else(||"/usr/lib/jvm/java-19-openjdk-amd64".into());
+    let env=VerifiedOriginalEnvironment::analyze_jvm(&OwnedOriginalAnalysisRequest{jdk_home:jdk,source_files:vec![source.clone()],encoding:OriginalEncoding::Utf8,workspace:work.join("owned")}).unwrap();
+    let inventory=env.functional_inventory().unwrap();
+    let find=|name:&str|inventory.iter().find(|s|matches!(s.context(),OriginalExecutableContext::FieldInitializer{field,..}if field.original_name()==name)).unwrap();
+    let returns=find("RETURNS");let adaptation=returns.return_adaptation().unwrap();assert_eq!(adaptation.target_descriptor(),"Ljava/lang/Object;");assert_eq!(adaptation.sites().len(),2);
+    assert_eq!(adaptation.sites()[0].conversion(),FunctionalReturnConversion::NullReference);
+    assert_eq!(adaptation.sites()[1].conversion(),FunctionalReturnConversion::ReferenceWiden);
+    assert!(adaptation.sites()[1].actual_graph().unwrap().is_jdk_string());assert_eq!(adaptation.sites()[1].actual_descriptor(),"Ljava/lang/String;");
+    assert_eq!(find("TRIM").return_adaptation().unwrap().sites()[0].conversion(),FunctionalReturnConversion::Identity);
+    assert!(find("THROWS").return_adaptation().unwrap().sites().is_empty());
+    assert_eq!(find("NULL_VALUE").return_adaptation().unwrap().sites()[0].conversion(),FunctionalReturnConversion::NullReference);
+    assert!(env.functional_observations().iter().any(|s|s.original_site().original_expression()=="s -> s"&&!s.is_supported()),"return proof must not replace missing body/GEN identity");
+    let row=rows(&env).into_iter().find(|f|f[5]=="RETURNS").unwrap();
+    for change in 0..5 {
+        let mut changed=row.clone();let mut profile=changed[50].split('\t').map(decode64).collect::<Result<Vec<_>,_>>().unwrap();
+        match change {
+            0=>profile[2]="Ljava/lang/String;".into(),
+            1=>profile[3]=profile[3].lines().skip(1).collect::<Vec<_>>().join("\n"),
+            2=>{let mut sites=profile[3].lines().map(|line|line.split('\t').map(decode64).collect::<Result<Vec<_>,_>>().unwrap()).collect::<Vec<_>>();sites[1][5]="IDENTITY".into();profile[3]=sites.into_iter().map(|site|site.iter().map(|s|enc(s)).collect::<Vec<_>>().join("\t")).collect::<Vec<_>>().join("\n");},
+            3=>profile[4]="FORGED_RETURN".into(),
+            _=>profile[3]=profile[3].lines().rev().collect::<Vec<_>>().join("\n"),
+        }
+        changed[50]=profile.iter().map(|s|enc(s)).collect::<Vec<_>>().join("\t");
+        assert!(parse_row(&changed,&env.sources,&mut BTreeMap::new()).is_err(),"forged return axis {change}");
+    }
+}

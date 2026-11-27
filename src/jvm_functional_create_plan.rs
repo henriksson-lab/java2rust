@@ -62,7 +62,7 @@ pub(super) fn plan(input: &BodyInput<'_>, expression: &Expr) -> Result<Operation
         source_declaration: None,
         public_interface: None,
     };
-    let target_type = field_ops::graph_type(selected.target_graph(), input.census)?;
+    let target_type = functional_reference_type(input, &selected, selected.target_graph())?;
     if !compatible_java(descriptor.result(), &target_type) {
         return Err(fail("factory lost original target reference type"));
     }

@@ -8,7 +8,7 @@ pub(crate) use catch_selection::VerifiedCatchSelection;
 mod callable_types;
 mod functional_sites;
 mod functional_selection;
-pub(crate) use functional_selection::{VerifiedFunctionalSelection,VerifiedFunctionalParameter,VerifiedLambdaImplementation,FunctionalBodyKind,VerifiedFunctionalFactorySite};
+pub(crate) use functional_selection::{VerifiedFunctionalSelection,VerifiedFunctionalParameter,VerifiedLambdaImplementation,FunctionalBodyKind,VerifiedFunctionalFactorySite,VerifiedFunctionalReturnAdaptation,VerifiedFunctionalReturnSite,FunctionalReturnConversion};
 mod constructor_selection;
 mod constructor_argument_adaptation;
 mod executable_sites;
@@ -1433,6 +1433,7 @@ impl VerifiedOriginalEnvironment {
         environment.validate_result_use_selections()?;
         environment.validate_iteration_consumers()?;
         result_use::validate_vararg_consumers(&environment)?;
+        result_use::validate_lambda_return_consumers(&environment)?;
         Ok(environment)
     }
     pub(crate) fn same_owned_execution(&self, other:&Self)->bool {self.execution==other.execution}

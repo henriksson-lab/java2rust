@@ -71,13 +71,7 @@ fn emit_one_inner(
     let (mut env, locals, method, constructor, statements, rhs, _is_static) =
         match plan.body().fragment() {
             BodyFragment::LambdaBody { lambda } => {
-                let Expr::Lambda {
-                    body: LambdaBody::Expr(value),
-                    ..
-                } = lambda
-                else {
-                    return Err("unsupported JVM lambda body form".into());
-                };
+                let Expr::Lambda {body,..}=lambda else {return Err("unsupported JVM lambda body form".into())};
                 let mut env = crate::expr_shape::shape_env_for_type(owner, ctx.signatures);
                 for parameter in plan.body().parameters() {
                     let shape = ctx
@@ -92,7 +86,11 @@ fn emit_one_inner(
                         parameter.binding.clone(),
                     );
                 }
-                (env, &[][..], None, None, None, Some(value.as_ref()), true)
+                let (statements,rhs)=match body {
+                    LambdaBody::Expr(value)=>(None,Some(value.as_ref())),
+                    LambdaBody::Block(block)=>(Some(block.statements.as_slice()),None),
+                };
+                (env, &[][..], None, None, statements, rhs, true)
             }
             BodyFragment::Method(method) => {
                 let signature = ctx.signatures.required_method_signature(owner, method);
@@ -248,7 +246,7 @@ fn emit_one_inner(
         .iter()
         .zip(params.iter_mut().skip(parameter_offset))
     {
-        let written = parameter.binding.as_ref().is_some_and(|binding| {
+        let written = matches!(plan.body().fragment(),BodyFragment::LambdaBody{..}) || parameter.binding.as_ref().is_some_and(|binding| {
             current_callable_binding_facts(binding, body_ctx).is_some_and(|facts| {
                 facts
                     .uses()
@@ -261,18 +259,16 @@ fn emit_one_inner(
         }
     }
     let mut body = if matches!(plan.body().fragment(), BodyFragment::LambdaBody { .. }) {
-        // A void-compatible expression lambda executes its original call and
-        // discards its value. It is not an implicit value-returning method.
-        if result_shape.is_some() {
-            return Err("unsupported nonvoid JVM lambda body".into());
+        if let Some(statements)=statements {
+            lower_statements_with_refinements(statements,None,&mut env,true,body_ctx,&ExprRefinements::default())
+        } else if let Some(result)=result_shape.as_ref() {
+            let value=lower_expr_for_slot_with_refinements(rhs.ok_or("lambda lacks expression body")?,&env,
+                Slot::Return(result.clone()),body_ctx,&ExprRefinements::default());
+            vec![return_stmt(Some(value),true)]
+        } else {
+            let value=lower_expr_with_refinements(rhs.ok_or("lambda lacks expression body")?,&env,body_ctx,&ExprRefinements::default());
+            vec![RustStmt::Expr(value)]
         }
-        let value = lower_expr_with_refinements(
-            rhs.ok_or("lambda lacks expression body")?,
-            &env,
-            body_ctx,
-            &ExprRefinements::default(),
-        );
-        vec![RustStmt::Expr(value)]
     } else if let Some(statements) = statements {
         lower_statements_with_refinements(
             statements,
@@ -348,9 +344,10 @@ fn emit_one_inner(
     }
     if result_shape.is_none() {
         body.push(return_stmt(None, true));
-    } else if method.is_some() && plan.body().has_scoped_completion() {
+    } else if method.is_some() && plan.body().has_scoped_completion()
+        || result_shape.is_some() && matches!(plan.body().fragment(),BodyFragment::LambdaBody {lambda:Expr::Lambda {body:LambdaBody::Block(_),..}}) {
         // The zero-error original javac epoch and certified unchanged method
-        // prove that a nonvoid Java body cannot complete normally. Rust cannot
+        // or nonvoid-compatible block lambda prove no normal completion. Rust cannot
         // infer that Continue is impossible across our protected IIFE boundary.
         // Never fabricate a return value for this unreachable completion.
         body.push(RustStmt::Expr(RustExpr::MacroCall {

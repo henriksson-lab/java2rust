@@ -1334,11 +1334,11 @@ public final class OwnedBindingAnalysis {
             new Scan(trees,task.getElements(),task.getTypes(),unit) {
                 void functional(Tree node,boolean lambda) {
                     Site site=new Site();site.scan=this;site.unit=unit;site.tree=node;site.body=lambda?((LambdaExpressionTree)node).getBody():node;
-                    String[] r=new String[50];Arrays.fill(r,"");site.row=r;r[0]=unit.getSourceFile().toUri().toString();r[10]=lambda?"LAMBDA":"METHOD_REFERENCE";
+                    String[] r=new String[51];Arrays.fill(r,"");site.row=r;r[0]=unit.getSourceFile().toUri().toString();r[10]=lambda?"LAMBDA":"METHOD_REFERENCE";
                     long a=positions.getStartPosition(unit,node),b=positions.getEndPosition(unit,node),ba=positions.getStartPosition(unit,site.body),bb=positions.getEndPosition(unit,site.body);
                     if(a<0||b<=a||b>source.length()||ba<a||bb<=ba||bb>b)throw new IllegalStateException("functional source span unavailable");
                     r[11]=Long.toString(a);r[12]=Long.toString(b);r[13]=source.substring((int)a,(int)b);r[14]=Long.toString(ba);r[15]=Long.toString(bb);r[16]=source.substring((int)ba,(int)bb);
-                    r[17]=lambda?(((LambdaExpressionTree)node).getBody() instanceof BlockTree?"BLOCK":"EXPRESSION"):"REFERENCE";r[33]="false";r[41]="0";r[42]="UNSUPPORTED";r[43]=lambda?"MISSING_ORIGINAL_BODY_GENERATE_JOIN":"METHOD_REFERENCE_FRONTIER";r[45]="PUBLIC_JAVAC_FUNCTIONAL_BODY_IDENTITY_V1";r[49]="false";
+                    r[17]=lambda?(((LambdaExpressionTree)node).getBody() instanceof BlockTree?"BLOCK":"EXPRESSION"):"REFERENCE";r[33]="false";r[41]="0";r[42]="UNSUPPORTED";r[43]=lambda?"MISSING_ORIGINAL_BODY_GENERATE_JOIN":"METHOD_REFERENCE_FRONTIER";r[45]="PUBLIC_JAVAC_FUNCTIONAL_BODY_IDENTITY_AND_RETURN_V2";r[49]="false";
                     ExecutableContext c=executableContext(node);
                     if(c!=null){r[1]=c.kind;r[2]=Long.toString(c.start);r[3]=Long.toString(c.end);r[4]=source.substring((int)c.start,(int)c.end);r[5]=c.name;r[6]=Long.toString(c.ownerStart);r[7]=Long.toString(c.ownerEnd);r[8]=source.substring((int)c.ownerStart,(int)c.ownerEnd);r[9]=elements.getBinaryName(c.owner).toString();}
                     for(TreePath p=getCurrentPath();p!=null;p=p.getParentPath())if(p.getLeaf() instanceof ClassTree){Element e=trees.getElement(p);if(e instanceof TypeElement)site.owner=(TypeElement)e;break;}
@@ -1382,6 +1382,34 @@ public final class OwnedBindingAnalysis {
                     for(Element e:ordered){TreePath p=trees.getPath(e);if(p==null){unsupported(site,"CAPTURE_DECLARATION_UNAVAILABLE");return;}CompilationUnitTree u=p.getCompilationUnit();long ca=positions.getStartPosition(u,p.getLeaf()),cb=positions.getEndPosition(u,p.getLeaf());String text;try{text=u.getSourceFile().getCharContent(true).toString();}catch(IOException error){throw new UncheckedIOException(error);}if(ca<0||cb<=ca||cb>text.length()){unsupported(site,"CAPTURE_SOURCE_UNAVAILABLE");return;}
                         capRows.add(tuple(Integer.toString(index++),Long.toString(ca),Long.toString(cb),text.substring((int)ca,(int)cb),e.getSimpleName().toString(),describeTypeSelection(e.asType()),jvmTypeDescriptor(e.asType()),e.getKind().name(),modifiers(e),u.getSourceFile().toUri().toString()));}
                     r[32]=String.join("\n",capRows);r[33]=Boolean.toString(self[0]);
+                    // Independent original Java return-conversion facts. No GEN
+                    // observation can infer these from a physical Object result.
+                    TypeMirror result=site.ground.getReturnType();
+                    if(result.getKind()==TypeKind.VOID)r[50]=tuple("VOID_DISCARD",describeTypeSelection(result),"V","","PUBLIC_JAVAC_LAMBDA_RETURN_V1");
+                    else if(Set.of(TypeKind.DECLARED,TypeKind.ARRAY).contains(result.getKind())) {
+                        List<String> returns=new ArrayList<>();final boolean[] validReturn={true};
+                        class ReturnFacts {
+                            void add(ExpressionTree value,TreePath path) {
+                                if(value==null){validReturn[0]=false;return;}
+                                TypeMirror actual=trees.getTypeMirror(path);
+                                if(actual==null||!Set.of(TypeKind.DECLARED,TypeKind.ARRAY,TypeKind.NULL).contains(actual.getKind())||!types.isAssignable(actual,result)){validReturn[0]=false;return;}
+                                long ra=positions.getStartPosition(unit,value),rb=positions.getEndPosition(unit,value);
+                                if(ra<ba||rb<=ra||rb>bb){validReturn[0]=false;return;}
+                                String conversion=actual.getKind()==TypeKind.NULL?"NULL_REFERENCE":types.isSameType(actual,result)?"IDENTITY":"REFERENCE_WIDEN";
+                                if(!conversion.equals("NULL_REFERENCE")&&!types.isSubtype(actual,result)){validReturn[0]=false;return;}
+                                returns.add(tuple(Long.toString(ra),Long.toString(rb),source.substring((int)ra,(int)rb),describeTypeSelection(actual),jvmTypeDescriptor(actual),conversion));
+                            }
+                        }
+                        ReturnFacts facts=new ReturnFacts();
+                        if(site.body instanceof ExpressionTree)facts.add((ExpressionTree)site.body,bodyPath);
+                        else new TreePathScanner<Void,Void>() {
+                            @Override public Void visitReturn(ReturnTree node,Void v){facts.add(node.getExpression(),node.getExpression()==null?getCurrentPath():new TreePath(getCurrentPath(),node.getExpression()));return null;}
+                            @Override public Void visitLambdaExpression(LambdaExpressionTree node,Void v){return null;}
+                            @Override public Void visitClass(ClassTree node,Void v){return null;}
+                        }.scan(bodyPath,null);
+                        if(validReturn[0])r[50]=tuple("REFERENCE_TRANSPORT",describeTypeSelection(result),jvmTypeDescriptor(result),String.join("\n",returns),"PUBLIC_JAVAC_LAMBDA_RETURN_V1");
+                    }
+
                     if(c==null||site.owner==null||unrepresentedOperatorOwner(site.owner))unsupported(site,"UNREPRESENTED_FUNCTIONAL_CONTEXT");
                     else if(nested[0])unsupported(site,"NESTED_FUNCTIONAL_BODY_FRONTIER");
                     else if(!captures.isEmpty()||self[0])unsupported(site,"CAPTURING_LAMBDA_FRONTIER");
@@ -1426,7 +1454,7 @@ public final class OwnedBindingAnalysis {
 
     // Prototype: public API only; receipts are additional, never legacy rows.
     static final class ResultUses implements TaskListener {
-        final JavacTask task; final Trees trees; Iterations iterations;
+        final JavacTask task; final Trees trees; Iterations iterations; Functionals functionals;
         final IdentityHashMap<Tree,Boolean> originals=new IdentityHashMap<>();
         final IdentityHashMap<TypeElement,ClassTree> roots=new IdentityHashMap<>();
         final IdentityHashMap<TypeElement,CompilationUnitTree> units=new IdentityHashMap<>();
@@ -1437,7 +1465,7 @@ public final class OwnedBindingAnalysis {
         ResultUses(JavacTask task,Trees trees){this.task=task;this.trees=trees;}
         static final class Call {
             final CompilationUnitTree unit;final Scan scan;final TypeElement eventOwner;final String[] prefix;
-            Iterations.Loop iterationConsumer; Call varargConsumer; int varargArgument=-1;
+            Iterations.Loop iterationConsumer; Call varargConsumer; Functionals.Site lambdaConsumer; int varargArgument=-1;
             MethodInvocationTree node; List<ExpressionTree> originalArguments=List.of(); int expandedFixed=-1;String expandedArrayDescriptor="";NewArrayTree expandedArray;
             final boolean reference; int observations;String status="UNSUPPORTED",reason="MISSING_GENERATE_OBSERVATION",tape="",event="";
             Call(CompilationUnitTree u,Scan s,TypeElement owner,String[] p,boolean ref){unit=u;scan=s;eventOwner=owner;prefix=p;reference=ref;}
@@ -1538,6 +1566,28 @@ public final class OwnedBindingAnalysis {
                 }
             }return found;
         }
+        Functionals.Site lambdaReturnConsumer(Call call,Tree parent,List<Tree> parents) {
+            if(functionals==null||!(parent instanceof ReturnTree)||originals.containsKey(parent)
+                ||strippedVarargRoot(((ReturnTree)parent).getExpression())!=call.node)return null;
+            Functionals.Site found=null;
+            for(Functionals.Site site:functionals.sites) {
+                if(site.owner!=call.eventOwner||site.body!=call.node||!(site.tree instanceof LambdaExpressionTree)
+                    ||!site.row[17].equals("EXPRESSION")||!site.row[42].equals("POSITIVE")||site.observations!=1
+                    ||site.ground==null||site.ground.getReturnType().getKind()==TypeKind.VOID||site.row[50].isEmpty())continue;
+                boolean same=true;for(int i=0;i<10;i++)same&=site.row[i].equals(call.prefix[i]);
+                if(!same)continue;
+                ExecutableElement implementation=null;
+                for(int i=parents.size()-1;i>=0;i--)if(parents.get(i) instanceof MethodTree) {
+                    TreePath path=new TreePath(call.unit);for(int j=0;j<=i;j++)if(parents.get(j)!=call.unit)path=new TreePath(path,parents.get(j));
+                    Element element=trees.getElement(path);if(element instanceof ExecutableElement)implementation=(ExecutableElement)element;break;
+                }
+                if(implementation==null||!implementation.getModifiers().contains(Modifier.STATIC)
+                    ||!implementation.getSimpleName().contentEquals(site.row[37])
+                    ||!call.scan.descriptorOf((ExecutableType)implementation.asType()).equals(site.row[38])
+                    ||!task.getElements().getBinaryName((TypeElement)implementation.getEnclosingElement()).contentEquals(site.row[36]))continue;
+                if(found!=null)return null;found=site;
+            }return found;
+        }
         @Override public void started(TaskEvent event){if(event.getKind()!=TaskEvent.Kind.GENERATE)return;
             TypeElement owner=event.getTypeElement();ClassTree root=roots.get(owner);if(root==null)return;
             if(!generated.add(owner)){for(Call c:ordered)if(c.eventOwner==owner){c.status="UNSUPPORTED";c.reason="REPEATED_CLASS_GENERATE";}return;}
@@ -1568,7 +1618,7 @@ public final class OwnedBindingAnalysis {
                                     if(mirror==null||mirror.getKind().isPrimitive())throw new IllegalArgumentException("PRIMITIVE_COMPLETION_FRONTIER");
                                     tape.add(target(mirror,call.scan));continue;
                                 }
-                                if(!originals.containsKey(parent)){Iterations.Loop loop=iterations==null?null:iterations.consumer(node,parent);Call outer=varargConsumer(call,parent);if(loop==null&&outer==null)throw new IllegalArgumentException("SYNTHETIC_CONSUMER_FRONTIER");if(loop!=null&&outer!=null)throw new IllegalArgumentException("AMBIGUOUS_DERIVED_CONSUMER");call.iterationConsumer=loop;call.varargConsumer=outer;boundary=true;break;}
+                                if(!originals.containsKey(parent)){Iterations.Loop loop=iterations==null?null:iterations.consumer(node,parent);Call outer=varargConsumer(call,parent);Functionals.Site lambda=lambdaReturnConsumer(call,parent,parents);int matches=(loop==null?0:1)+(outer==null?0:1)+(lambda==null?0:1);if(matches==0)throw new IllegalArgumentException("SYNTHETIC_CONSUMER_FRONTIER");if(matches!=1)throw new IllegalArgumentException("AMBIGUOUS_DERIVED_CONSUMER");call.iterationConsumer=loop;call.varargConsumer=outer;call.lambdaConsumer=lambda;boundary=true;break;}
                                 boundary=true;break;
                             }
                             if(!boundary)throw new IllegalArgumentException("MISSING_ORIGINAL_CONSUMER");
@@ -1590,9 +1640,14 @@ public final class OwnedBindingAnalysis {
                 &&(call.varargConsumer.observations!=1||call.varargConsumer.expandedArray==null)){
                 call.status="UNSUPPORTED";call.reason="VARARG_CONSUMER_IDENTITY_FRONTIER";call.tape="";call.varargConsumer=null;
             }
+            if(call.status.startsWith("POSITIVE")&&call.lambdaConsumer!=null
+                &&(!call.lambdaConsumer.row[42].equals("POSITIVE")||call.lambdaConsumer.observations!=1)){
+                call.status="UNSUPPORTED";call.reason="LAMBDA_RETURN_CONSUMER_IDENTITY_FRONTIER";call.tape="";call.lambdaConsumer=null;
+            }
             List<String> row=new ArrayList<>(Arrays.asList(call.prefix));String proof="PUBLIC_JAVAC_STARTED_GENERATE_IDENTITY_V1";
-            if(call.status.startsWith("POSITIVE")){if(call.iterationConsumer!=null)proof="PUBLIC_JAVAC_STARTED_GENERATE_ITERATION_IDENTITY_V1";else if(call.varargConsumer!=null)proof="PUBLIC_JAVAC_STARTED_GENERATE_VARARG_IDENTITY_V1";}
+            if(call.status.startsWith("POSITIVE")){if(call.iterationConsumer!=null)proof="PUBLIC_JAVAC_STARTED_GENERATE_ITERATION_IDENTITY_V1";else if(call.varargConsumer!=null)proof="PUBLIC_JAVAC_STARTED_GENERATE_VARARG_IDENTITY_V1";else if(call.lambdaConsumer!=null)proof="PUBLIC_JAVAC_STARTED_GENERATE_LAMBDA_RETURN_IDENTITY_V1";}
             row.addAll(List.of(call.event,call.status,call.reason,Integer.toString(call.observations),call.tape,proof));record("EXECUTABLE_RESULT_USE_V1",row.toArray(new String[0]));
+            if(call.status.startsWith("POSITIVE")&&call.lambdaConsumer!=null){String[] lambda=call.lambdaConsumer.row;List<String> sidecar=new ArrayList<>(Arrays.asList(call.prefix));sidecar.addAll(Arrays.asList(lambda[11],lambda[12],lambda[13],lambda[36],lambda[37],lambda[38],"EXACT_ORIGINAL_LAMBDA_RETURN_CALL_V1"));record("RESULT_USE_LAMBDA_RETURN_CONSUMER_V1",sidecar.toArray(new String[0]));}
             if(call.status.startsWith("POSITIVE")&&call.varargConsumer!=null){Call outer=call.varargConsumer;List<String> sidecar=new ArrayList<>(Arrays.asList(call.prefix));sidecar.addAll(Arrays.asList(outer.prefix[10],outer.prefix[11],outer.prefix[12],Integer.toString(call.varargArgument),Integer.toString(outer.expandedFixed),outer.expandedArrayDescriptor,"EXACT_ORIGINAL_EXPANDED_METHOD_ARGUMENT_V1"));record("RESULT_USE_VARARG_CONSUMER_V1",sidecar.toArray(new String[0]));}
         }}
     }
@@ -1654,7 +1709,7 @@ public final class OwnedBindingAnalysis {
             finally{suppressRecords=false;}
             Iterations iterations=new Iterations(task,trees,resultUses);resultUses.iterations=iterations;
             suppressRecords=true;try{for(CompilationUnitTree unit:units)iterations.capture(unit);}finally{suppressRecords=false;}
-            Functionals functionals=new Functionals(task,trees,resultUses);
+            Functionals functionals=new Functionals(task,trees,resultUses);resultUses.functionals=functionals;
             suppressRecords=true;try{for(CompilationUnitTree unit:units)functionals.capture(unit);}finally{suppressRecords=false;}
             task.addTaskListener(functionals);task.addTaskListener(iterations);task.addTaskListener(resultUses);task.generate();
             iterations.completeConsumers();resultUses.emit();iterations.emit();

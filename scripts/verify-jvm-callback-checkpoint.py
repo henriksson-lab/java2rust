@@ -66,13 +66,17 @@ CORE[1:1]=[
     ('functional-body','jvm_operation_plan::functional_body_ops::contracts::'),
     ('functional-audit','jvm_callback_audit::functional_closure_contracts::'),
 ]
-CORE_MINIMUM.update({'catch-authority':2,'catch-plan':3,'functional-authority':2,'functional-factory':2,'functional-body':2,'functional-audit':2})
+CORE_MINIMUM.update({'catch-authority':2,'catch-plan':3,'functional-authority':3,'functional-factory':2,'functional-body':2,'functional-audit':2})
 CORE += [('callable-type-authority','original_java_authority::declared_callable_types::tests::'),
          ('boolean-consumer-plan','jvm_operation_plan::boolean_ops::tests::'),
          ('boolean-wrapper-field','jvm_operation_plan::field_ops::tests::boolean_wrapper_fact_requires_exact_bootstrap_declared_graph'),
          ('string-concat-plan','jvm_operation_plan::string_concat_ops::tests::')]
 CORE_MINIMUM.update({'callable-type-authority':3,'boolean-consumer-plan':2,'boolean-wrapper-field':1,'string-concat-plan':1})
 CORE_MINIMUM['audit-ir']=4
+CORE += [('caller-sensitive-plan','jvm_operation_plan::tests::caller_sensitive_jdk_invocations_do_not_inherit_jni_execution_authority')]
+CORE_MINIMUM['caller-sensitive-plan']=1
+CORE += [('lambda-return-consumer','original_java_authority::result_use::lambda_return_consumers::tests::')]
+CORE_MINIMUM['lambda-return-consumer']=1
 
 
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'

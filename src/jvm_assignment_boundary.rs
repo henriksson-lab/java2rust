@@ -93,7 +93,7 @@ impl Scope {
 struct Inventory<'body, F, C> {
     sites: Vec<BoundarySite<'body>>,
     scope: Scope,
-    return_type: Option<&'body JavaType>,
+    return_type: Option<JavaType>,
     field: F,
     catch: C,
 }
@@ -267,8 +267,8 @@ impl<
                 }
                 Stmt::Expr(value) | Stmt::Throw(value) => self.expression(value),
                 Stmt::Return(Some(value)) => {
-                    if let Some(target) = self.return_type {
-                        self.push(value, target, Destination::Return);
+                    if let Some(target) = self.return_type.clone() {
+                        self.push(value, &target, Destination::Return);
                     }
                     self.expression(value);
                 }
@@ -374,6 +374,7 @@ fn inventory_with_fields<'body>(
     fragment: BodyFragment<'body>,
     field: impl Fn(&Expr) -> Option<&'body FieldDecl>,
     catch: impl Fn(&crate::java_ir::CatchClause) -> Option<(crate::binding_id::BindingId, JavaType)>,
+    lambda_frame: Option<(&[crate::jvm_operation_plan::BodyParameterView], &JavaType)>,
 ) -> Vec<BoundarySite<'body>> {
     let mut inventory = Inventory {
         sites: vec![],
@@ -398,6 +399,10 @@ fn inventory_with_fields<'body>(
             param.binding.as_ref(),
         );
     }
+    if let Some((parameters,result))=lambda_frame {
+        inventory.return_type=Some(result.clone());
+        for param in parameters {inventory.scope.declare(&param.name,&param.source_name,&param.ty,param.binding.as_ref());}
+    }
     match fragment {
         BodyFragment::ConstructorArgument { value, .. } => {
             // Inventory only real nested stores. The outer constructor operand
@@ -405,9 +410,16 @@ fn inventory_with_fields<'body>(
             // assignment destination manufactured from its formal slot.
             inventory.expression(value);
         }
-        BodyFragment::LambdaBody { .. } => {
-            // The admitted expression-void body has no Java assignment or
-            // return boundary. Its actual nested calls retain their own uses.
+        BodyFragment::LambdaBody { lambda } => {
+            if lambda_frame.is_some() {
+                if let Expr::Lambda {body,..}=lambda {match body {
+                    crate::java_ir::LambdaBody::Expr(value)=>{
+                        if let Some(target)=inventory.return_type.clone() {inventory.push(value,&target,Destination::Return);}
+                        inventory.expression(value);
+                    }
+                    crate::java_ir::LambdaBody::Block(block)=>inventory.block(&block.statements),
+                }}
+            }
         }
         BodyFragment::FieldRhs { field, value }
         | BodyFragment::ConstructorFinalRhs { field, value, .. }
@@ -415,7 +427,7 @@ fn inventory_with_fields<'body>(
             inventory.field_rhs(field, value)
         }
         BodyFragment::Method(method) => {
-            inventory.return_type = Some(&method.return_type);
+            inventory.return_type = Some(method.return_type.clone());
             if let Some(body) = &method.body {
                 inventory.block(&body.statements);
             }
@@ -444,7 +456,7 @@ fn inventory_with_fields<'body>(
 }
 #[cfg(test)]
 fn inventory(fragment: BodyFragment<'_>) -> Vec<BoundarySite<'_>> {
-    inventory_with_fields(fragment, |_| None, |_| None)
+    inventory_with_fields(fragment, |_| None, |_| None, None)
 }
 
 /// Unforgeable outside this module: construction needs the planner's opaque
@@ -482,6 +494,7 @@ impl<'plan, 'body> AssignmentBoundaries<'plan, 'body> {
             certificate.fragment(),
             |target| certificate.source_field_target(target),
             |clause| certificate.catch_parameter(clause),
+            certificate.lambda_frame(),
         );
         Ok(Self { certificate, sites })
     }
@@ -501,6 +514,7 @@ impl<'plan, 'body> AssignmentBoundaries<'plan, 'body> {
             self.certificate.fragment(),
             |target| self.certificate.source_field_target(target),
             |clause| self.certificate.catch_parameter(clause),
+            self.certificate.lambda_frame(),
         );
         let mut rows = self
             .sites

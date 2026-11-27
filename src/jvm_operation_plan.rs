@@ -13,6 +13,13 @@ use crate::{
 };
 #[path = "jvm_functional_create_plan.rs"]
 mod functional_create_ops;
+fn functional_reference_type(input: &BodyInput<'_>, selected: &crate::original_java_authority::VerifiedFunctionalSelection<'_>, graph: &crate::original_java_authority::OriginalJavaTypeSelection) -> Result<JavaType,Frontier> {
+    if input.provenance.is_none() || selected.context()!=input.context || selected.source()!=input.unit {
+        return Err(Frontier::new("jvm_functional_type","functional type has another lexical scope"));
+    }
+    // Type variables/captures still require a separately proved scope/erasure contract.
+    field_ops::graph_type(graph,input.census)
+}
 #[path = "jvm_functional_body.rs"]
 mod functional_body_ops;
 #[path = "jvm_field_plan.rs"]
@@ -1771,10 +1778,15 @@ impl<'plan, 'body> CertifiedCurrentBody<'plan, 'body> {
         self.body.catches.iter().flat_map(|plan| plan.handlers()).find(|handler| std::ptr::eq(handler.clause(), clause))
             .map(|handler| (handler.binding().clone(), handler.logical_type().clone()))
     }
-    pub(crate) fn return_target(&self, expression: &Expr) -> Option<&'body JavaType> {
+    pub(crate) fn lambda_frame(&self) -> Option<(&[BodyParameterView], &JavaType)> {
+        if !self.matches_current() || !matches!(self.body.fragment,BodyFragment::LambdaBody {..}) {return None}
+        self.body.lambda_body.as_ref().map(|_|(self.body.parameters.as_slice(), &self.body.result))
+    }
+    pub(crate) fn return_target(&self, expression: &Expr) -> Option<&'plan JavaType> {
         if !self.matches_current() {
             return None;
         }
+        if let Some(scope)=&self.body.lambda_body {return scope.is_reference_return(expression).then_some(&self.body.result);}
         let BodyFragment::Method(method) = self.body.fragment else {
             return None;
         };
@@ -2046,8 +2058,11 @@ fn validate_fragment<'a>(
         BodyFragment::LambdaBody {lambda} => {
             let scope=lambda_body.ok_or_else(||Frontier::new("jvm_lambda_body","missing genuine lambda body scope"))?;
             if !scope.matches_current(lambda) {return Err(Frontier::new("jvm_lambda_body","lambda scope differs"));}
-            let Expr::Lambda {body:LambdaBody::Expr(value),..}=lambda else {return Err(Frontier::new("jvm_lambda_body","unsupported lambda body"));};
-            roots.push(value.as_ref());
+            let Expr::Lambda {body,..}=lambda else {return Err(Frontier::new("jvm_lambda_body","unsupported lambda body"));};
+            match body {
+                LambdaBody::Expr(value)=>roots.push(value.as_ref()),
+                LambdaBody::Block(block)=>{validate_statement_world(&block.statements)?;statement_roots(&block.statements,&mut roots);},
+            }
             scope.result_type().clone()
         }
         BodyFragment::Method(method) => {
@@ -2588,6 +2603,17 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
             "jvm_call_mode",
             "new/method original invocation mode mismatch",
         ));
+    }
+    // JNI supplies no original lexical Java caller. These actual JDK entries
+    // carry @CallerSensitive in the selected JDK and need a separate lexical
+    // adapter/loader/access contract; header transport alone cannot grant it.
+    if selected.target_origin()=="CLASS" && selected.target_module()=="java.base"
+        && matches!((selected.target_binary_owner(),selected.name()),
+            ("java.lang.Class","forName"|"newInstance")
+            |("java.lang.reflect.Constructor","newInstance")
+            |("java.lang.reflect.Method","invoke")) {
+        return Err(Frontier::new("jvm_caller_sensitive",
+            "selected caller-sensitive JDK invocation requires an original lexical-caller/loader/access recipe"));
     }
     let public_interface=PublicInterfaceReceipt::selected(selected,input.census)?;
     let descriptor = classfile::method_descriptor(selected.declared_erasure_descriptor())?;
