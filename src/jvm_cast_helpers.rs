@@ -1,9 +1,11 @@
-//! Compiler-owned, standalone CHECKCAST definitions. No original declaration,
+//! Compiler-owned, standalone CHECKCAST/INSTANCEOF definitions. No original declaration,
 //! SOURCE algorithm, unchecked cast or platform-name execution grant is minted.
 use crate::{
     jvm_class_metadata,
     jvm_source_scaffold::{ExpectedDefinitionClosure, SourceUnit},
-    original_java_authority::{ResultUseTarget, VerifiedOriginalEnvironment},
+    original_java_authority::{
+        ReferenceTypeTarget, ResultUseTarget, TypeOperationCompletion, VerifiedOriginalEnvironment,
+    },
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -13,10 +15,36 @@ use std::{
 };
 
 pub(crate) const METHOD_DESCRIPTOR: &str = "(Ljava/lang/Object;)Ljava/lang/Object;";
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum HelperOperation {
+    CheckCast,
+    InstanceOf,
+}
+impl HelperOperation {
+    pub(crate) fn descriptor(self) -> &'static str {
+        match self {
+            Self::CheckCast => METHOD_DESCRIPTOR,
+            Self::InstanceOf => "(Ljava/lang/Object;)Z",
+        }
+    }
+    pub(crate) fn opcode(self) -> u8 {
+        match self {
+            Self::CheckCast => 0xc0,
+            Self::InstanceOf => 0xc1,
+        }
+    }
+    pub(crate) fn return_opcode(self) -> u8 {
+        match self {
+            Self::CheckCast => 0xb0,
+            Self::InstanceOf => 0xac,
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CastSpec {
     name: String,
-    target: ResultUseTarget,
+    operation: HelperOperation,
+    target: ReferenceTypeTarget,
 }
 #[derive(Clone)]
 pub(crate) struct CastHelperPlan {
@@ -24,7 +52,7 @@ pub(crate) struct CastHelperPlan {
     binary: Option<String>,
     methods: Vec<CastSpec>,
 }
-fn java_target(target: &ResultUseTarget) -> Result<String, String> {
+fn java_target(target: &ReferenceTypeTarget) -> Result<String, String> {
     if !target.is_public()
         || !target.is_top_level()
         || !target.enclosing().is_empty()
@@ -98,48 +126,70 @@ impl CastHelperPlan {
             names(&parsed.program.types, &mut binaries);
             originals.extend(parsed.program.types);
         }
-        let mut targets: BTreeMap<String, ResultUseTarget> = BTreeMap::new();
+        let mut candidates = Vec::new();
         for row in environment.result_use_inventory()? {
             for target in row.targets() {
-                // Guarded targets remain absent, never become PositiveNoCheck.
-                // A later body request will report the unsupported helper tier.
-                if java_target(target).is_err() {
-                    continue;
-                }
-                if let Some(id) = target.source_declaration() {
-                    let matching = originals
-                        .iter()
-                        .filter(|owner| {
-                            owner.source_names.as_ref().is_some_and(|n| {
-                                n.original_declaration.as_ref() == Some(id)
-                                    && n.binary == target.component_binary()
-                                    && n.canonical == target.component_canonical()
-                            }) && id.matches_type_declaration(owner)
-                        })
-                        .count();
-                    if matching != 1 {
-                        return Err(
-                            "cast helper Source target is not in exact original top-level census"
-                                .into(),
-                        );
-                    }
-                }
-                match targets.get(target.descriptor()) {
-                    Some(old) if old != target => {
-                        return Err("one cast descriptor has conflicting target authority".into());
-                    }
-                    Some(_) => {}
-                    None => {
-                        targets.insert(target.descriptor().into(), target.clone());
-                    }
-                }
+                candidates.push((HelperOperation::CheckCast, target.clone()));
             }
         }
+        for row in environment.type_operation_inventory()? {
+            let operation = match row.completion() {
+                TypeOperationCompletion::ReferenceCast => HelperOperation::CheckCast,
+                TypeOperationCompletion::InstanceOf => HelperOperation::InstanceOf,
+                TypeOperationCompletion::ObjectIdentity => continue,
+            };
+            let target = row
+                .reference_target()
+                .ok_or("checked type operator has no reference target")?;
+            candidates.push((operation, target.clone()));
+        }
+        let mut identities: BTreeMap<String, ReferenceTypeTarget> = BTreeMap::new();
+        let mut targets: BTreeMap<(HelperOperation, String), ReferenceTypeTarget> = BTreeMap::new();
+        for (operation, target) in candidates {
+            // Unsupported access shapes stay absent. A consumer requesting such
+            // an operation gets a frontier, never an identity/no-check grant.
+            if java_target(&target).is_err() {
+                continue;
+            }
+            if let Some(id) = target.source_declaration() {
+                let matching = originals
+                    .iter()
+                    .filter(|owner| {
+                        owner.source_names.as_ref().is_some_and(|n| {
+                            n.original_declaration.as_ref() == Some(id)
+                                && n.binary == target.component_binary()
+                                && n.canonical == target.component_canonical()
+                        }) && id.matches_type_declaration(owner)
+                    })
+                    .count();
+                if matching != 1 {
+                    return Err(
+                        "type helper Source target is not in exact original top-level census"
+                            .into(),
+                    );
+                }
+            }
+            if let Some(old) = identities.get(target.descriptor()) {
+                if old != &target {
+                    return Err("one type descriptor has conflicting target authority".into());
+                }
+            } else {
+                identities.insert(target.descriptor().into(), target.clone());
+            }
+            targets.insert((operation, target.descriptor().into()), target);
+        }
         let methods = targets
-            .into_values()
+            .into_iter()
             .enumerate()
-            .map(|(i, target)| CastSpec {
-                name: format!("cast_{i:04}"),
+            .map(|(i, ((operation, _), target))| CastSpec {
+                name: format!(
+                    "{}_{i:04}",
+                    match operation {
+                        HelperOperation::CheckCast => "cast",
+                        HelperOperation::InstanceOf => "instanceof",
+                    }
+                ),
+                operation,
                 target,
             })
             .collect::<Vec<_>>();
@@ -154,6 +204,7 @@ impl CastHelperPlan {
                 digest.update([0]);
             }
             for spec in &methods {
+                digest.update([spec.operation.opcode()]);
                 digest.update(spec.target.descriptor().as_bytes());
                 digest.update([0]);
             }
@@ -199,7 +250,11 @@ impl CastHelperPlan {
             "public final class {simple} {{\n private {simple}() {{}}\n"
         ));
         for spec in &self.methods {
-            source.push_str(&format!(" public static java.lang.Object {}(java.lang.Object value) {{ return ({})value; }}\n",spec.name,java_target(&spec.target)?));
+            let target = java_target(&spec.target)?;
+            source.push_str(&match spec.operation {
+                HelperOperation::CheckCast => format!(" public static java.lang.Object {}(java.lang.Object value) {{ return ({target})value; }}\n", spec.name),
+                HelperOperation::InstanceOf => format!(" public static boolean {}(java.lang.Object value) {{ return value instanceof {target}; }}\n", spec.name),
+            });
         }
         source.push_str("}\n");
         Ok(Some((
@@ -225,9 +280,9 @@ impl CastHelperPlan {
         let expected = self
             .methods
             .iter()
-            .map(|m| (m.name.clone(), m.target.descriptor().into()))
+            .map(|m| (m.name.clone(), (m.operation, m.target.descriptor().into())))
             .collect();
-        header.validate_cast_helper(binary, &expected)?;
+        header.validate_type_helper(binary, &expected)?;
         let mut source_dependencies = BTreeMap::new();
         for spec in &self.methods {
             if spec.target.source_declaration().is_some() {
@@ -289,18 +344,25 @@ impl CastHelperClassKey {
         &self.definition.binary
     }
     pub(crate) fn validate_method(&self, name: &str, descriptor: &str) -> Result<(), String> {
-        if descriptor != METHOD_DESCRIPTOR
-            || self
-                .definition
-                .methods
-                .iter()
-                .filter(|m| m.name == name)
-                .count()
-                != 1
-        {
-            return Err("method is not an authenticated mechanical cast helper".into());
+        self.method_operation(name, descriptor).map(|_| ())
+    }
+    pub(crate) fn method_operation(
+        &self,
+        name: &str,
+        descriptor: &str,
+    ) -> Result<HelperOperation, String> {
+        let mut matching = self
+            .definition
+            .methods
+            .iter()
+            .filter(|m| m.name == name && m.operation.descriptor() == descriptor);
+        let found = matching
+            .next()
+            .ok_or("method is not an authenticated mechanical type helper")?;
+        if matching.next().is_some() {
+            return Err("ambiguous authenticated mechanical type helper".into());
         }
-        Ok(())
+        Ok(found.operation)
     }
     pub(crate) fn validate_in(&self, expected: &ExpectedDefinitionClosure) -> Result<(), String> {
         expected.cast_helpers().validate_class_key(self)?;
@@ -320,6 +382,7 @@ pub(crate) struct CastHelperMethodKey {
     owner: CastHelperClassKey,
     name: String,
     target_descriptor: String,
+    operation: HelperOperation,
 }
 impl CastHelperMethodKey {
     pub(crate) fn owner(&self) -> &CastHelperClassKey {
@@ -329,7 +392,10 @@ impl CastHelperMethodKey {
         &self.name
     }
     pub(crate) fn descriptor(&self) -> &'static str {
-        METHOD_DESCRIPTOR
+        self.operation.descriptor()
+    }
+    pub(crate) fn operation(&self) -> HelperOperation {
+        self.operation
     }
     pub(crate) fn target_descriptor(&self) -> &str {
         &self.target_descriptor
@@ -387,12 +453,21 @@ impl CastHelperCatalog {
         &self,
         target: &ResultUseTarget,
     ) -> Option<CastHelperMethodKey> {
+        self.method_for_reference_target(target, HelperOperation::CheckCast)
+    }
+    /// Target metadata selects a mechanical method, not permission to execute
+    /// any operator. Callers must separately validate the exact original site.
+    pub(crate) fn method_for_reference_target(
+        &self,
+        target: &ReferenceTypeTarget,
+        operation: HelperOperation,
+    ) -> Option<CastHelperMethodKey> {
         let class = self.class.as_ref()?;
         let mut specs = class
             .definition
             .methods
             .iter()
-            .filter(|m| m.target == *target);
+            .filter(|m| m.target == *target && m.operation == operation);
         let spec = specs.next()?;
         if specs.next().is_some() {
             return None;
@@ -401,6 +476,7 @@ impl CastHelperCatalog {
             owner: class.clone(),
             name: spec.name.clone(),
             target_descriptor: target.descriptor().into(),
+            operation: spec.operation,
         })
     }
     pub(crate) fn definition_dependencies(&self, binary: &str) -> BTreeSet<String> {
@@ -437,11 +513,9 @@ mod tests {
         };
         assert!(catalog.validate_class_key(&a).is_ok());
         assert!(catalog.validate_class_key(&b).is_err());
-        assert!(
-            catalog
-                .validate_member(&b, "cast_0000", METHOD_DESCRIPTOR)
-                .is_err()
-        );
+        assert!(catalog
+            .validate_member(&b, "cast_0000", METHOD_DESCRIPTOR)
+            .is_err());
         assert!(a.validate_method("cast_0000", METHOD_DESCRIPTOR).is_err());
         assert!(CastHelperCatalog::empty().validate_class_key(&a).is_err());
     }

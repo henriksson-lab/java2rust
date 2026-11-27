@@ -2545,6 +2545,16 @@ fn solve_signatures_and_provider_storage_impl(
     prepared: Option<&PreparedOriginalTypeReplay>,
 ) -> ProfiledSignaturePlan {
     facts.invalidate_source_interface_projection_catalog();
+    // JVM headers do not own Native SOURCE payload allocations. In particular,
+    // do not reintroduce Throwable/provider inventory after the inner solver
+    // has finalized JVM slots and cleared its Native physical contracts.
+    if representations.world_plan().is_jvm() {
+        return solve_signatures_with_source_protocol_context(
+            program, representations, usage, facts, support_program,
+            progress_sink, summaries, emission, prepared,
+        );
+    }
+
     let mut requirements = BTreeMap::<String, crate::storage_strategy::StoragePlacement>::new();
     let throwable_owners = crate::source_throwable_authority::plan(support_program, prepared, emission, facts);
     loop {
@@ -21874,7 +21884,7 @@ fn expr_casts_param_through_closed_enum(
     representations: &RepresentationPlan,
 ) -> bool {
     match expr {
-        Expr::Cast { ty, expr } => {
+        Expr::Cast { ty, expr, .. } => {
             let cast_uses_closed_enum = matches!(
                 representations.dispatch_for(ty),
                 DispatchShape::ClosedEnum { .. }
@@ -23450,7 +23460,7 @@ fn source_return_expr_nullability_state(
                 refinements,
             )
         }
-        Expr::Cast { ty, expr } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => {
+        Expr::Cast { ty, expr, .. } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => {
             // Reference casts preserve null. Only a later dereference or
             // primitive unboxing can require a non-null value.
             source_return_expr_nullability_state(expr, source_nullability, ctx, scopes, refinements)
@@ -24057,7 +24067,7 @@ fn collect_binding_nullability_states_from_expr(
                 collect_binding_nullability_states_from_expr(element, states, scopes);
             }
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             let mut lambda_scope = SourceScope::default();
             for param in params {
                 lambda_scope
@@ -24180,7 +24190,7 @@ fn source_expr_nullability_state(expr: &Expr) -> Option<NullabilityState> {
             ..
         } => source_expr_nullability_state(right),
         Expr::Literal(Literal::Null) => Some(NullabilityState::DefinitelyNull),
-        Expr::Cast { ty, expr } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => {
+        Expr::Cast { ty, expr, .. } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => {
             source_expr_nullability_state(expr)
         }
         Expr::Call {
@@ -24939,7 +24949,7 @@ fn collect_binding_nullability_states_by_binding_from_expr(
                 }
             }
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             let mut lambda_scope = SourceScope::default();
             for param in params {
                 lambda_scope
@@ -25761,7 +25771,7 @@ fn collect_local_constraint_sets_from_expr(
                 visit!(expr);
             }
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             let mut lambda_types = local_types.clone();
             for param in params {
                 if let Some(ty) = param.ty.as_ref().or_else(|| {
@@ -26370,7 +26380,7 @@ fn collect_local_plans_from_expr(
                 visit(expr);
             }
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             for param in params {
                 if let Some(binding) = &param.binding
                     && let Some(set) = local_constraint_set_for_binding(constraints, binding)
@@ -31465,7 +31475,7 @@ class SourceEnhancedForNullableLocalOnly {
         };
         let body = Block {
             statements: vec![Stmt::If {
-                condition: Expr::InstanceOf {
+                condition: Expr::InstanceOf { origin: Default::default(),
                     expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
@@ -31512,7 +31522,7 @@ class SourceEnhancedForNullableLocalOnly {
         let body = Block {
             statements: vec![Stmt::Expr(Expr::Binary {
                 op: BinaryOp::And,
-                left: Box::new(Expr::InstanceOf {
+                left: Box::new(Expr::InstanceOf { origin: Default::default(),
                     expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
@@ -32912,7 +32922,7 @@ class GuardFlow {
             body: Some(Block {
                 statements: vec![
                     Stmt::If {
-                        condition: Expr::InstanceOf {
+                        condition: Expr::InstanceOf { origin: Default::default(),
                             expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                             ty: JavaType::String,
                             binding: Some("value".to_string()),
@@ -33009,7 +33019,7 @@ class GuardFlow {
             body: Some(Block {
                 statements: vec![
                     Stmt::If {
-                        condition: Expr::InstanceOf {
+                        condition: Expr::InstanceOf { origin: Default::default(),
                             expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                             ty: JavaType::String,
                             binding: Some("value".to_string()),
@@ -33055,7 +33065,7 @@ class GuardFlow {
             body: Some(Block {
                 statements: vec![Stmt::Return(Some(Expr::Ternary {
                     origin: Default::default(),
-                    condition: Box::new(Expr::InstanceOf {
+                    condition: Box::new(Expr::InstanceOf { origin: Default::default(),
                         expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                         ty: JavaType::String,
                         binding: Some("value".to_string()),
@@ -33142,7 +33152,7 @@ class GuardFlow {
                 statements: vec![
                     Stmt::Expr(Expr::Ternary {
                         origin: Default::default(),
-                        condition: Box::new(Expr::InstanceOf {
+                        condition: Box::new(Expr::InstanceOf { origin: Default::default(),
                             expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                             ty: JavaType::String,
                             binding: Some("value".to_string()),
@@ -33198,7 +33208,7 @@ class GuardFlow {
                 statements: vec![
                     Stmt::Expr(Expr::Binary {
                         op: BinaryOp::And,
-                        left: Box::new(Expr::InstanceOf {
+                        left: Box::new(Expr::InstanceOf { origin: Default::default(),
                             expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                             ty: JavaType::String,
                             binding: Some("value".to_string()),
@@ -39852,7 +39862,7 @@ fn collect_map_view_backing_receiver_mutated_names_from_expr(
                 );
             }
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             let mut lambda_aliases = aliases.clone();
             for param in params {
                 lambda_aliases.remove(&param.source_name);
@@ -40022,7 +40032,7 @@ fn collect_field_receiver_mutated_names_from_expr(expr: &Expr, mutated: &mut Has
                 collect_field_receiver_mutated_names_from_expr(arg, mutated);
             }
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             let mut lambda_mutated = HashSet::new();
             match body {
                 LambdaBody::Expr(expr) => {
@@ -40324,7 +40334,7 @@ fn collect_array_element_mutated_names_from_expr(expr: &Expr, mutated: &mut Hash
                 collect_array_element_mutated_names_from_expr(arg, mutated);
             }
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             let mut lambda_mutated = HashSet::new();
             match body {
                 LambdaBody::Expr(expr) => {
@@ -40646,7 +40656,7 @@ fn collect_input_stream_read_buffer_argument_names_from_expr(
                 collect_input_stream_read_buffer_argument_names_from_members(body, names);
             }
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             let mut lambda_names = HashSet::new();
             match body {
                 LambdaBody::Expr(expr) => {
@@ -40918,7 +40928,7 @@ fn collect_mutated_local_names_from_expr(expr: &Expr, mutated: &mut HashSet<Stri
                 collect_mutated_local_names_from_members(body, mutated);
             }
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             let mut lambda_mutated = HashSet::new();
             match body {
                 LambdaBody::Expr(expr) => {
@@ -45970,3 +45980,7 @@ mod raw_stored_child_domain_contracts;
 #[cfg(test)]
 #[path = "character_signature_normalization_tests.rs"]
 mod character_signature_normalization_contracts;
+
+#[cfg(test)]
+#[path = "signature_jvm_world_boundary_tests.rs"]
+mod jvm_world_boundary_contracts;

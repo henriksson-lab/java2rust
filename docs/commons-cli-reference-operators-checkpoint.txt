@@ -1,0 +1,94 @@
+A938 VERIFIED BOUNDED CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
+
+Scope remains Apache Commons CLI1.9.0, untouched698b238276c0e22e97e4aec703a0b00201d29666,
+all26production files/all420callbacks/dependency+resource closure. No corpus/body
+patches, no difficult-path exclusions, no acceptance-gate relaxation.
+
+General changes
+- JVM-only Cast/InstanceOf syntax origins and owned43-column pre-GENERATE operator
+  observations join exact source/context/whole/operand/written-type spans. Native
+  parsing leaves origins absent. Genuine Object and sole-Object-bound T casts are
+  identity operations; primitive/unboxing/intersection/pattern/generic-array and
+  unsupported local/anonymous scopes remain explicit frontiers.
+- CHECKCAST and INSTANCEOF share the existing single compiler-owned helper class.
+  Validate exact5-byte opcode/return profiles, typed static ABI, target facts,
+  actual SOURCE definition dependencies and same-analysis/catalog nonce. Result
+  completion remains cast-only; target-fact reuse never grants another site's
+  operation. Null casts preserve null; predicates return false without nullcheck.
+- Unknown nonpublic GENERATE expressions are pruned before public tree dispatch;
+  their entire event owner's result-use proofs become explicit unsupported,
+  including earlier positives. Other owners remain independently admissible.
+  No JDK internals/reflection or blanket exception suppression.
+- Apply the proven raw JVM world before shared representation/signature solving.
+  JVM signatures avoid Native provider/Throwable storage reinsertion and Native
+  postsolve layout products; Native layout diagnostic producers remain Native
+  policy. The default Native builder and its actual contract checks remain.
+- Maintained verifier accepts focused cohorts in requested order after mandatory
+  preparation and stops on failed shared-boundary prerequisites.
+
+Fresh evidence (all terminal; equal source/tool/producer guards, children reaped)
+.tmp/a938-full-cli-opt1-r1/RESULT.json:
+  COMPLETE_PINNED_DIAGNOSTIC_NOT_ACCEPTANCE.26sources/116pinfiles/420EXACTsame
+  callbacks/33definitions(original31+Bridge+one mechanical helper). Selection411,
+  planning/binding357,lowering345. ALL337prior lowered preserved. Added IDs
+  104,257,295,319,360,387,405,412.75notlowered:9selection/54planning/12lowering.
+  Parser.processOption369 now plans/binds but exposes pre-existing dynamic string
+  concat at Parser.java243, "Unrecognized option: " + arg. No cast regression.
+  CLI ed7a16e528b438dc85fd2a69836aaf5e2724335190ca99862da3b8c335e95cfc
+  rlib b0023c236e0922ab737e3cdac18d35bc3d5318e645860c4ab629c3e9904eaae7
+  Opt1/debug0, assertions/overflow retained, one normal Cargo epoch.
+
+.tmp/a938-focused-r4/RESULT.json: PASS_BOUNDED_CHECKPOINT.
+  18contract cohorts/39core executions,4CLI argument tests,1basic26-row component.
+  New18-callback/19-row independent Java/Rust-JVM oracle: exact null/alias/source
+  and JDK shadows, wrong casts, generic-T identity, polluted generic SOURCE-face
+  map, real inner getOrDefault NoCheck despite logical SOURCE-face result, failed
+  Class setter preserving state, operand-once/argument ordering, negated if/&&/
+  boolean callback arguments, target noninitialization then active initialization.
+  New stdoutSHA4ce09f761347d336fff92f833e80a3d39fe3d1ce42f72dd160bb397967a21df3.
+  Genuine foreign-catalog, swapped/missing origins and changed current-body leases
+  rejected. Genuine same-input Native/JVM world and real SOURCE Throwable provider
+  tests prove Native checks retained and Native inventories absent from JVM.
+  Existing result-use and10-row class-literal parity preserved.
+  API848e9a3122bd0c8d6cab857bf3cb73666256a3fdb96ad25c0e5c32cc777ba1fc.
+
+.tmp/a938-actual-cli-r1/RESULT.json: PASS_SELECTED_ACTUAL_CLI_PARITY.
+  Fresh56selected callbacks/82byte-exact independent Java/Rust rows,33definitions,
+  364unselected/unbound callbacks. stdoutSHA
+  9122a60b01c5672b57892dcf09d3af023044d410758f742089b58398902d68bb.
+  RUST_MIN_STACK=8388608, Java/Javac8MB, checkJNI, empty original runtime classpath.
+  This selected fixture is NOT whole-CLI behavioral acceptance.
+
+Preservation and explicit limitations
+- cargo check --offline --locked --tests PASS (latestR6); Python verifier48tests
+  PASS. No runtime implementation changes; standalone runtime hosts/docs and broad
+  Numbers/RNG/CSV execution were not rerun. No such current-pass claim.
+- .tmp/a938-native-preservation-r2: first5executions PASS: qualified generic cast,
+  Native instanceof-pattern parse, erased StringBuilder/String casts/identity,
+  Native Throwable casts/failures, Class token identity/escaping boundaries.
+  This overall runner is FAIL_PRESERVED, NOT a seven-test pass.
+- SourceThrowableOwnerProbe Native fixture fails24generated-Rust errors. Authenticated
+  A937827a/04b7 and currented7a/b002 produce BYTEIDENTICAL raw+packaged Rust and the
+  same24errors: .tmp/a938-source-throwable-baseline/COMPARISON.json. Proven existing
+  limitation, not an accepted preservation pass or promoted A663 work.
+- .tmp/a938-native-layering-r1 fails a stale source-text guard. Exact static audit
+  of A937 and A938 shows both split at the wrapper/impl prefix before reaching
+  cast variant helpers: BASELINE-SOURCE-GUARD.json. Historical execution was not
+  claimed. The test's pattern spelling was mechanically updated for the AST field;
+  its existing extraction defect remains documented, not silently weakened.
+- Whole generated Rust crate compilation and full CLI behavioral parity remain
+  UNPROVED. No claim that345 individually lowered callbacks form a runnable whole.
+
+Next bounded work
+.tmp/a938-remaining-cli-triage/PLAN.txt and existing derived-iteration API plan:
+  certify live enhanced-for protocols/element casts with distinct derived IDs,
+  original-consumer joins, metadata and statement plans; no Rust collection copy.
+  Other families: pre-this frames, checked generic adaptation, escaping functional
+  callbacks, Try completion, arrays and dynamic concat. See exact fresh triage.
+.tmp/a938-parser369-concat-review/PLAN.txt records the actual dynamic-concat node
+  and UTF16/null/fresh-identity/order requirements. Do not use native fallback,
+  intern a dynamic result, or substitute String.concat semantics.
+
+Earlier R1-R3 failed/interrupted/test-recipe evidence is retained as historical,
+not silently relabeled. Final code/tests were frozen for R4/full audit; only this
+report, delivery note and handover were added afterward. All acceptance scope stays.

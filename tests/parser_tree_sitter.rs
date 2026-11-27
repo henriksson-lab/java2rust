@@ -551,7 +551,7 @@ class CastedConditionTernary {
     else {
         panic!("expected casted condition ternary");
     };
-    let Expr::Cast { ty, expr } = condition.as_ref() else {
+    let Expr::Cast { ty, expr, .. } = condition.as_ref() else {
         panic!("expected casted condition");
     };
     assert_eq!(

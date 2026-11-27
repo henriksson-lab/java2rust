@@ -36,6 +36,12 @@ CORE_MINIMUM.update(dict(zip([label for label,_ in RESULT_USE_CORE],[2,3,1,2,2,4
 LITERAL_CLASS_CORE=[('literal-class-provenance','jvm_operation_plan::class_literal_provenance_contracts::'),('literal-class-plan','jvm_operation_plan::literal_class_contracts::'),('literal-class-binding','jvm_binding_emit::literal_class_binding_tests::'),('literal-class-parity','jvm_class_literal_component_tests::')]
 CORE += LITERAL_CLASS_CORE
 CORE_MINIMUM.update({'literal-class-provenance':1,'literal-class-plan':2,'literal-class-binding':2,'literal-class-parity':1})
+TYPE_OPERATION_CORE=[('type-operation-authority','original_java_authority::type_operations::tests::'),('type-operation-plan','jvm_operation_plan::type_operation_ops::tests::'),('type-operation-binding','jvm_binding_emit::type_operation_tests::'),('type-operation-lowering','lower::jvm_world_ops::type_operation_tests::'),('type-operation-parity','jvm_type_operation_component_tests::')]
+CORE += TYPE_OPERATION_CORE
+CORE_MINIMUM.update(dict(zip([label for label,_ in TYPE_OPERATION_CORE],[2,2,1,3,1])))
+CORE_MINIMUM['cast-helper-metadata']=5
+CORE += [('batch-world-context','batch_world_context_contracts::'),('signature-world-boundary','signature::jvm_world_boundary_contracts::')]
+CORE_MINIMUM.update({'batch-world-context':2,'signature-world-boundary':2})
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'
 PIN_SHA='9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1'
 
@@ -85,6 +91,12 @@ def producer_role(records,manifest,name,kind,opt_level):
 
 def contract_labels(requested):
     return set(requested)|{'owned-parser-preparation'} if requested else {label for label,_ in CORE}
+
+def ordered_contracts(requested):
+    if not requested:return list(CORE)
+    prefixes=dict(CORE)
+    labels=list(dict.fromkeys(['owned-parser-preparation',*requested]))
+    return [(label,prefixes[label])for label in labels]
 
 def main(argv=None):
     a=arguments(argv);root=a.root.resolve();work=a.workspace.resolve()
@@ -194,14 +206,15 @@ def main(argv=None):
         cli_names,cli_ignored=host_catalogue('cli',cli_host)
         cohort('audit-cli-contracts',cli_host,cli_names,cli_ignored,'jvm_audit_cli_contracts::',count=4)
         selected_contracts=contract_labels(a.contract_cohort)
-        result['scope']['contract_cohorts']=[label for label,_ in CORE if label in selected_contracts]
+        ordered=ordered_contracts(a.contract_cohort)
+        result['scope']['contract_cohorts']=[label for label,_ in ordered]
         result['scope']['complete_contract_suite']=not bool(a.contract_cohort)
         for label,prefix in CORE:
             if label not in selected_contracts:
                 result['skipped'].append({'gate':label,'reason':'focused contract selection','accepted':False});save()
-                continue
+        for label,prefix in ordered:
             passed=cohort(label,host,names,ignored,prefix,minimum=CORE_MINIMUM[label])
-            if label in {'owned-parser-preparation','planning-queries','planning-query-body','public-interface','public-interface-receipt','primitive-conditional-types','primitive-conditional-resolver','parameterized-arguments','conditional-recipes'} and not passed:
+            if label in {'owned-parser-preparation','planning-queries','planning-query-body','public-interface','public-interface-receipt','primitive-conditional-types','primitive-conditional-resolver','parameterized-arguments','conditional-recipes','batch-world-context','signature-world-boundary','type-operation-authority','type-operation-plan'} and not passed:
                 result['skipped'].append({'gate':'remaining-contracts-and-runtime','reason':label+' prerequisite failed','accepted':False});save()
                 raise RuntimeError(label+' failed; repair shared pipeline before expensive component gates')
         basic=cohort('callback-parity',host,names,ignored,'jvm_component_callback_tests::',count=1)

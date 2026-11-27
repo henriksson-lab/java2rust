@@ -485,7 +485,7 @@ pub(super) fn materialize_string_object_cast_source(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<(RustExpr, RustSlotShape)> {
-    let Expr::Cast { ty, expr: inner } = source else {
+    let Expr::Cast { ty, expr: inner, .. } = source else {
         return None;
     };
     if let JavaType::Named { name, .. } = crate::types::without_nullable(ty) {

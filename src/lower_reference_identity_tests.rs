@@ -303,7 +303,7 @@ fn native_throwable_clone_proof_does_not_admit_generic_any_subtype_cast() {
     let method = ctx.current_method_decl.unwrap();
     let signature = ctx.signatures.required_method_signature(owner, method);
     let env = shape_env_for_method(owner, method, signature, ctx.signatures);
-    let Stmt::Return(Some(Expr::Cast { ty, expr })) = &method.body.as_ref().unwrap().statements[0]
+    let Stmt::Return(Some(Expr::Cast { ty, expr, .. })) = &method.body.as_ref().unwrap().statements[0]
     else {
         panic!("prepared native Throwable cast");
     };

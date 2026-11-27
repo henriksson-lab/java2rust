@@ -966,7 +966,7 @@ mod tests {
     }
 
     fn string_instanceof_binding(binding: &str) -> Expr {
-        Expr::InstanceOf {
+        Expr::InstanceOf { origin: Default::default(),
             expr: Box::new(var("input")),
             ty: JavaType::String,
             binding: Some(binding.to_string()),

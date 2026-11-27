@@ -170,7 +170,7 @@ impl Check<'_>{
                 let header=self.receiver_owner(receiver).and_then(|owner|self.field(owner,name));
                 self.expr(receiver);header.map(Value::Header).unwrap_or(Value::Unknown)
             },
-            Expr::Cast{ty,expr:inner}=>{
+            Expr::Cast{ty,expr:inner, .. }=>{
                 let value=self.expr(inner);
                 if bare(ty,self.binder){
                     let origin=match &value{

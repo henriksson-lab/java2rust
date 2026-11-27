@@ -321,7 +321,7 @@ impl Initialization<'_> {
                     && self.creation(then_expr, initialized)
                     && self.creation(else_expr, initialized)
             }
-            Expr::Cast { ty, expr } if !matches!(ty, JavaType::Primitive(_)) => {
+            Expr::Cast { ty, expr, .. } if !matches!(ty, JavaType::Primitive(_)) => {
                 self.creation(expr, initialized)
             }
             _ => false,

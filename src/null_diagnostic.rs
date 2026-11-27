@@ -117,7 +117,7 @@ impl SourceLocalSlots {
                             let mut constants = ConstantScope::default();
                             constants.focus_on_owner(None, scope.constants.clone());
                             let value = fold_constant_expr(
-                                &Expr::Cast {
+                                &Expr::Cast { origin: Default::default(),
                                     ty: ty.clone(),
                                     expr: Box::new(initializer.clone()),
                                 },

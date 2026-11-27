@@ -16,6 +16,8 @@ mod field_ops;
 pub(crate) use field_ops::FieldPlan;
 #[path = "jvm_conditional_plan.rs"]
 mod conditional_ops;
+#[path = "jvm_type_operation_plan.rs"]
+mod type_operation_ops;
 pub(crate) use conditional_ops::{ConditionalPlan, ScalarConditionalPlan};
 use sha2::{Digest, Sha256};
 use std::{
@@ -1066,6 +1068,8 @@ pub(crate) enum Operation {
     },
     ReferenceIdentity,
     PrimitiveCast,
+    ReferenceCast { helper: Option<MemberKey> },
+    InstanceOf { helper: MemberKey },
     Conditional(ScalarConditionalPlan),
     ReferenceConditional(ConditionalPlan),
 }
@@ -2322,6 +2326,9 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
                     let helper = input.census.helpers.method_for_target(target).ok_or_else(|| {
                         Frontier::new("jvm_cast_helper", "original result cast has no authenticated helper in this definition closure")
                     })?;
+                    if helper.operation() != crate::jvm_cast_helpers::HelperOperation::CheckCast {
+                        return Err(Frontier::new("jvm_cast_helper", "result completion requires a cast-only helper"));
+                    }
                     input.census.helpers.validate_member(helper.owner(), helper.name(), helper.descriptor())?;
                     reference_helpers.push(MemberKey {
                         owner: ClassKey::compiler_only(helper.owner()),
@@ -2590,10 +2597,7 @@ fn plan_expression(
                 ..
             } => Some(Operation::PrimitiveCast),
             Expr::Cast { .. } | Expr::InstanceOf { .. } => {
-                return Err(Frontier::new(
-                    "jvm_cast_type",
-                    "reference cast/instanceof requires exact original target Class receipt",
-                ));
+                Some(type_operation_ops::plan(input, expr)?)
             }
             Expr::Ternary { .. } => Some(conditional_ops::plan(input, expr)?),
             Expr::Super => {
@@ -2771,6 +2775,9 @@ impl MetadataPlan {
                                 "jvm_cast_helper", "checked completion lacks a compiler-owned helper class",
                             ))?;
                             census.helpers.validate_member(class, helper.name(), helper.descriptor())?;
+                            if class.method_operation(helper.name(), helper.descriptor())? != crate::jvm_cast_helpers::HelperOperation::CheckCast {
+                                return Err(Frontier::new("jvm_cast_helper", "result completion cannot bind a predicate helper"));
+                            }
                             member(helper.clone());
                         }
                         for conversion in &call.conversions {
@@ -2782,6 +2789,21 @@ impl MetadataPlan {
                     }
                     Route::Planned(Operation::StringLiteral(_)) => {
                         member(codec_member(Codec::StringIntern))
+                    }
+                    Route::Planned(Operation::ReferenceCast { helper: Some(helper) } | Operation::InstanceOf { helper }) => {
+                        let class = helper.owner.compiler_helper().ok_or_else(|| Frontier::new(
+                            "jvm_cast_helper", "reference operator lacks compiler-owned helper class",
+                        ))?;
+                        census.helpers.validate_member(class, helper.name(), helper.descriptor())?;
+                        let expected = if matches!(&entry.route, Route::Planned(Operation::InstanceOf { .. })) {
+                            crate::jvm_cast_helpers::HelperOperation::InstanceOf
+                        } else { crate::jvm_cast_helpers::HelperOperation::CheckCast };
+                        if class.method_operation(helper.name(), helper.descriptor())? != expected
+                            || helper.mode != InvocationMode::Static
+                        {
+                            return Err(Frontier::new("jvm_cast_helper", "reference operator helper operation/ABI disagreement"));
+                        }
+                        member(helper.clone());
                     }
                     Route::Planned(Operation::SelectedField(selected)) => {
                         let field = selected.key();
@@ -2960,6 +2982,9 @@ impl<'a, 'body> BoundBodyPlan<'a, 'body> {
                 }
             }
             match &entry.route {
+                Route::Planned(Operation::ReferenceCast { helper: Some(helper) } | Operation::InstanceOf { helper }) => {
+                    metadata.method_index(helper)?;
+                }
                 Route::Planned(Operation::Call(call)) => {
                     metadata.method_index(call.member())?;
                 }

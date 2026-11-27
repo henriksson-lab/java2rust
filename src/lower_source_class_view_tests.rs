@@ -140,7 +140,7 @@ fn array_of_class_views_cannot_enter_erased_covariant_or_sync_codecs() {
         let refused=source_class_views::refuse_slot(&original,&env,&Slot::Assignment(target),ctx).expect("no proxy-as-Cell element codec");
         assert!(emit::emit_expr(&refused).contains("compile_error!"));
     }
-    let cast=Expr::Cast{ty:crate::parser::parse_hierarchy_type("Object[]"),expr:Box::new(original)};
+    let cast=Expr::Cast{ origin: Default::default(),ty:crate::parser::parse_hierarchy_type("Object[]"),expr:Box::new(original)};
     assert!(source_class_views::dependent_access(&cast,&env,ctx).is_some());
     let mut sync=actual.clone();sync.native_allocation=crate::storage_strategy::StoragePlacement::new(true,true,true);
     assert!(emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&sync,ctx.facts,ctx.representations)).contains("compile_error!"));

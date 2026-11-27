@@ -26,6 +26,17 @@ fn fixture(target: &str) -> Vec<u8> {
     fixture_profile(target, false)
 }
 fn fixture_profile(target: &str, nesting: bool) -> Vec<u8> {
+    fixture_operation(
+        target,
+        nesting,
+        crate::jvm_cast_helpers::HelperOperation::CheckCast,
+    )
+}
+fn fixture_operation(
+    target: &str,
+    nesting: bool,
+    operation: crate::jvm_cast_helpers::HelperOperation,
+) -> Vec<u8> {
     let mut out = vec![];
     u4(&mut out, 0xcafebabe);
     u2(&mut out, 0);
@@ -47,7 +58,7 @@ fn fixture_profile(target: &str, nesting: bool) -> Vec<u8> {
     u2(&mut out, 7);
     utf8(&mut out, "Code");
     utf8(&mut out, "cast_0000");
-    utf8(&mut out, "(Ljava/lang/Object;)Ljava/lang/Object;");
+    utf8(&mut out, operation.descriptor());
     utf8(&mut out, target);
     out.push(7);
     u2(&mut out, 12);
@@ -67,7 +78,10 @@ fn fixture_profile(target: &str, nesting: bool) -> Vec<u8> {
     u2(&mut out, 9);
     u2(&mut out, 10);
     u2(&mut out, 11);
-    code(&mut out, &[0x2a, 0xc0, 0, 13, 0xb0]);
+    code(
+        &mut out,
+        &[0x2a, operation.opcode(), 0, 13, operation.return_opcode()],
+    );
     if nesting {
         u2(&mut out, 1);
         u2(&mut out, 14);
@@ -92,56 +106,45 @@ fn exact_literal_cast_helper_accepts_class_and_source_array_operands() {
         header
             .validate_cast_helper("fixture.Cast", &expected(target))
             .unwrap();
-        assert!(
-            header
-                .validate_cast_helper("foreign.Cast", &expected(target))
-                .is_err()
-        );
+        assert!(header
+            .validate_cast_helper("foreign.Cast", &expected(target))
+            .is_err());
     }
 }
 #[test]
 fn literal_cast_rejects_wrong_pool_kind_target_and_malformed_array() {
     let header = parse(&fixture("java/lang/String")).unwrap();
-    assert!(
-        header
-            .validate_cast_helper("fixture.Cast", &expected("Ljava/lang/Object;"))
-            .is_err()
-    );
+    assert!(header
+        .validate_cast_helper("fixture.Cast", &expected("Ljava/lang/Object;"))
+        .is_err());
     for index in [0, 10, 12] {
         let mut wrong = header.clone();
         wrong.methods[1].code.as_mut().unwrap().bytes[3] = index;
-        assert!(
-            wrong
-                .validate_cast_helper("fixture.Cast", &expected("Ljava/lang/String;"))
-                .is_err()
-        );
+        assert!(wrong
+            .validate_cast_helper("fixture.Cast", &expected("Ljava/lang/String;"))
+            .is_err());
     }
     let bad = parse(&fixture("[V")).unwrap();
-    assert!(
-        bad.validate_cast_helper("fixture.Cast", &expected("[V"))
-            .is_err()
-    );
+    assert!(bad
+        .validate_cast_helper("fixture.Cast", &expected("[V"))
+        .is_err());
     let mut wrong = header;
     let Pool::Member { owner, .. } = &mut wrong.pool[8] else {
         panic!("member")
     };
     *owner = 2;
-    assert!(
-        wrong
-            .validate_cast_helper("fixture.Cast", &expected("Ljava/lang/String;"))
-            .is_err()
-    );
+    assert!(wrong
+        .validate_cast_helper("fixture.Cast", &expected("Ljava/lang/String;"))
+        .is_err());
 }
 #[test]
 fn helper_whole_class_profile_declines_effects_extra_flow_and_signature_changes() {
     let header = parse(&fixture("java/lang/String")).unwrap();
     let targets = expected("Ljava/lang/String;");
     let nested = parse(&fixture_profile("java/lang/String", true)).unwrap();
-    assert!(
-        nested
-            .validate_cast_helper("fixture.Cast", &targets)
-            .is_err()
-    );
+    assert!(nested
+        .validate_cast_helper("fixture.Cast", &targets)
+        .is_err());
     let mutations: Vec<Box<dyn Fn(&mut ClassHeader)>> = vec![
         Box::new(|h| h.structural_nesting = true),
         Box::new(|h| h.flags |= 0x400),
@@ -178,12 +181,70 @@ fn helper_whole_class_profile_declines_effects_extra_flow_and_signature_changes(
             "mutation{i}"
         );
     }
-    assert!(
-        header
-            .validate_cast_helper("fixture.Cast", &BTreeMap::new())
-            .is_err()
-    );
+    assert!(header
+        .validate_cast_helper("fixture.Cast", &BTreeMap::new())
+        .is_err());
     let mut more = targets;
     more.insert("cast_0001".into(), "Ljava/lang/Object;".into());
     assert!(header.validate_cast_helper("fixture.Cast", &more).is_err());
+}
+
+#[test]
+fn exact_instanceof_profile_and_mixed_class_require_typed_boolean_abi() {
+    use crate::jvm_cast_helpers::HelperOperation as Op;
+    let mut header = parse(&fixture_operation("pkg/Target", false, Op::InstanceOf)).unwrap();
+    let mut methods =
+        BTreeMap::from([("cast_0000".into(), (Op::InstanceOf, "Lpkg/Target;".into()))]);
+    header
+        .validate_type_helper("fixture.Cast", &methods)
+        .unwrap();
+    assert!(header
+        .validate_cast_helper("fixture.Cast", &expected("Lpkg/Target;"))
+        .is_err());
+    let mut cast = header.methods[1].clone();
+    cast.name = "checked".into();
+    cast.descriptor = Op::CheckCast.descriptor().into();
+    cast.code.as_mut().unwrap().bytes[1] = Op::CheckCast.opcode();
+    cast.code.as_mut().unwrap().bytes[4] = Op::CheckCast.return_opcode();
+    header.methods.push(cast);
+    methods.insert("checked".into(), (Op::CheckCast, "Lpkg/Target;".into()));
+    header
+        .validate_type_helper("fixture.Cast", &methods)
+        .unwrap();
+    let mut duplicate = header.clone();
+    duplicate.methods[2] = duplicate.methods[1].clone();
+    assert!(duplicate
+        .validate_type_helper("fixture.Cast", &methods)
+        .is_err());
+}
+#[test]
+fn instanceof_profile_rejects_opcode_return_pool_and_effect_mismatches() {
+    use crate::jvm_cast_helpers::HelperOperation as Op;
+    let header = parse(&fixture_operation("pkg/Target", false, Op::InstanceOf)).unwrap();
+    let methods = BTreeMap::from([("cast_0000".into(), (Op::InstanceOf, "Lpkg/Target;".into()))]);
+    let mutations: Vec<Box<dyn Fn(&mut ClassHeader)>> = vec![
+        Box::new(|h| h.methods[1].code.as_mut().unwrap().bytes[1] = 0xc0),
+        Box::new(|h| h.methods[1].code.as_mut().unwrap().bytes[4] = 0xb0),
+        Box::new(|h| h.methods[1].descriptor = Op::CheckCast.descriptor().into()),
+        Box::new(|h| h.methods[1].code.as_mut().unwrap().bytes[3] = 12),
+        Box::new(|h| h.methods[1].code.as_mut().unwrap().exception_handlers = 1),
+        Box::new(|h| h.methods[1].code.as_mut().unwrap().max_stack = 2),
+        Box::new(|h| h.methods[1].code.as_mut().unwrap().bytes.push(0)),
+        Box::new(|h| h.structural_nesting = true),
+        Box::new(|h| h.methods[1].flags |= 0x20),
+    ];
+    for (index, mutate) in mutations.iter().enumerate() {
+        let mut wrong = header.clone();
+        mutate(&mut wrong);
+        assert!(
+            wrong
+                .validate_type_helper("fixture.Cast", &methods)
+                .is_err(),
+            "mutation {index}"
+        );
+    }
+    let foreign = BTreeMap::from([("cast_0000".into(), (Op::InstanceOf, "Lpkg/Other;".into()))]);
+    assert!(header
+        .validate_type_helper("fixture.Cast", &foreign)
+        .is_err());
 }

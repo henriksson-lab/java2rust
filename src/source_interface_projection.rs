@@ -489,7 +489,7 @@ fn has_known_uncanonical_creation(program:&Program,target:&str,all:&[&TypeDecl],
                 }
                 creations==1 && !anonymous
             },
-            Expr::Cast{ty:JavaType::Named{name,args},expr} if name==target && (args.is_empty() || producer_arity==Some(args.len()))=>typed_creation(expr,target,producer_arity),
+            Expr::Cast{ty:JavaType::Named{name,args},expr, .. } if name==target && (args.is_empty() || producer_arity==Some(args.len()))=>typed_creation(expr,target,producer_arity),
             Expr::Ternary{then_expr,else_expr,..}=>typed_creation(then_expr,target,producer_arity)&&typed_creation(else_expr,target,producer_arity),
             _=>false,
         }
@@ -498,7 +498,7 @@ fn has_known_uncanonical_creation(program:&Program,target:&str,all:&[&TypeDecl],
     let mut blocked=false;
     crate::semantic_analysis::walk_program_exprs(program,&mut |expr|match expr {
         Expr::New{ty,body:Some(_),..} if outer_target(ty)=>blocked=true,
-        Expr::Cast{ty,expr} if outer_target(ty)&&contains_creation(expr)&&!certified(expr,ty)=>blocked=true,
+        Expr::Cast{ty,expr, .. } if outer_target(ty)&&contains_creation(expr)&&!certified(expr,ty)=>blocked=true,
         Expr::Call{args,resolved:Some(call),..}=>{
             blocked|=args.iter().zip(&call.arg_target_types).any(|(arg,ty)|outer_target(ty)&&direct_creation(arg)&&!certified(arg,ty));
             blocked|=call.arg_coercions.iter().any(|proof|outer_target(&proof.target)

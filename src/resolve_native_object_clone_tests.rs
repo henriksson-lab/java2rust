@@ -163,7 +163,7 @@ fn no_public_clone_catalog_or_cast_wrapped_selector_permission() {
         .is_none()
     );
     let call = selected("C", &symbols, &facts).unwrap();
-    let cast = Expr::Cast {
+    let cast = Expr::Cast { origin: Default::default(),
         ty: JavaType::Named {
             name: "C".into(),
             args: vec![],

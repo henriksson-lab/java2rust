@@ -12,6 +12,14 @@ runner = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(runner)
 
 class VerifierContracts(unittest.TestCase):
+    def test_focused_contract_order_keeps_preparation_then_requested_fail_fast_order(self):
+        requested=['type-operation-authority','batch-world-context','type-operation-authority','owned-parser-preparation']
+        self.assertEqual([label for label,_ in runner.ordered_contracts(requested)],
+            ['owned-parser-preparation','type-operation-authority','batch-world-context'])
+        self.assertEqual(set(label for label,_ in runner.ordered_contracts(requested)),runner.contract_labels(requested))
+    def test_complete_contract_order_preserves_all_original_gates(self):
+        self.assertEqual(runner.ordered_contracts(None),runner.CORE)
+        self.assertEqual(runner.ordered_contracts([]),runner.CORE)
     def test_finite_reuse_requires_fresh_actual_and_skip_runtime(self):
         base=['--root','/repo','--workspace','/evidence','--jdk-home','/jdk','--reuse-checkpoint','/prior/RESULT.json']
         for suffix in [[],['--actual-cli','--commons-cli-source','/pin'],['--skip-runtime']]:

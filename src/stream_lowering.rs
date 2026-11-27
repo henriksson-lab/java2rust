@@ -907,7 +907,7 @@ fn emit_stream_lambda_body_with_locals_prec_impl(
             stream_lambda_expr(projected, 12)
         }
         Expr::Var(name, _) => stream_lambda_expr(ctx.bare_name_expr(name, locals), 12),
-        Expr::Cast { ty, expr } => {
+        Expr::Cast { ty, expr, .. } => {
             let plan = stream_lambda_cast_plan(ty, expr, param, locals, ctx, param_shape)?;
             // Checked casts and primitive unboxing still use their existing
             // exception-aware fallback. Identity casts must retain the
@@ -1732,7 +1732,7 @@ mod null_comparator_contracts;
 fn selected_null_stream_comparator(expr:&Expr,env:&ShapeEnv,facts:&FactSet)->bool{
     match expr {
         Expr::Literal(Literal::Null)=>true,
-        Expr::Cast{ty,expr}=>{
+        Expr::Cast{ty,expr, .. }=>{
             let JavaType::Named{name,args}=crate::types::without_nullable(ty)else{return false;};
             if args.len()!=1 || env.type_env().is_type_parameter_name(name)
                 || crate::call_plan::java_type_owner_is_parsed_source(name,env.type_env(),facts)
@@ -5774,7 +5774,7 @@ fn stream_lambda_arg_actual_shape(
         Expr::Var(name, _) if name == param => param_shape
             .cloned()
             .or_else(|| ctx.env.and_then(|env| env.local_shape(name)).cloned()),
-        Expr::Cast { ty, expr } => {
+        Expr::Cast { ty, expr, .. } => {
             stream_lambda_cast_plan(ty, expr, param, locals, ctx, param_shape)
                 .map(|plan| plan.target().clone())
         }

@@ -77,7 +77,7 @@ fn malformed_initializer_copies_keep_the_conservative_origin_check() {
             body.statements.push(body.statements[0].clone());
         } else {
             let Stmt::Assign { value, .. } = &mut body.statements[0] else { panic!("field copy") };
-            *value = Expr::Cast { ty: recipe.header.owner.clone(), expr: Box::new(value.clone()) };
+            *value = Expr::Cast { origin: Default::default(), ty: recipe.header.owner.clone(), expr: Box::new(value.clone()) };
         }
         assert!(crate::class_initialization::FieldInitializerCopies::capture(interface).is_none());
         assert!(creation_blocked(&changed, &recipe.header), "malformed copy remains inspected");

@@ -629,7 +629,7 @@ mod audited_io_member_type_binding_contracts {
         let source = composed_source("Object make() { return (java.util.function.Function<java.nio.file.Path, String> & java.io.Serializable) java.nio.file.Path::toString; }");
         let (program, pending) = bind(&source);
         assert!(pending.is_empty(), "{pending:?}");
-        let Expr::Cast { ty, expr } = returned(&program, "make")
+        let Expr::Cast { ty, expr, .. } = returned(&program, "make")
         else { panic!("original intersection cast") };
         assert_eq!(ty, &JavaType::Intersection(vec![JavaType::Named {
             name: "java.util.function.Function".into(),

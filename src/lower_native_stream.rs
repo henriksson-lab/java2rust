@@ -195,7 +195,7 @@ pub(super) fn lower_null_comparison(op: BinaryOp, left: &Expr, right: &Expr, env
 
 /// Both reference casts preserve null; the later dereference owns its NPE.
 pub(super) fn cast_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<RustSlotShape> {
-    let Expr::Cast { ty, expr: source } = expr else { return None; };
+    let Expr::Cast { ty, expr: source, .. } = expr else { return None; };
     selected_kind(ty, env, ctx)?;
     let actual = physical_call_value_shape(source, env, ctx);
     if !matches!(source.as_ref(), Expr::Literal(Literal::Null))
@@ -214,7 +214,7 @@ pub(super) fn lower_cast(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx, refinements
     -> Option<(RustExpr, RustSlotShape)>
 {
     let target = cast_shape(expr, env, ctx)?;
-    let Expr::Cast { ty, expr: source } = expr else { return None; };
+    let Expr::Cast { ty, expr: source, .. } = expr else { return None; };
     if matches!(source.as_ref(), Expr::Literal(Literal::Null)) {
         return Some((typed_none_for_java_type(ty, ctx.facts), target));
     }

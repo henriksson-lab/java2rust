@@ -1,5 +1,6 @@
 //! Bind only metadata requested by exact selected JVM body plans.
 use crate::{
+    jvm_cast_helpers::HelperOperation,
     jvm_definition_plan::DefinitionPlan,
     jvm_operation_plan::{Frontier, MetadataPlan},
     original_java_authority::InvocationMode,
@@ -14,18 +15,40 @@ fn validate_result_helper_abi(mode: InvocationMode, descriptor: &str) -> Result<
     }
     Ok(())
 }
+/// The operation is returned only by the authenticated helper catalog. This
+/// mechanical ABI check cannot manufacture helper or original-operator authority.
+fn validate_operator_helper_abi(
+    mode: InvocationMode,
+    descriptor: &str,
+    operation: HelperOperation,
+) -> Result<(), Frontier> {
+    if mode != InvocationMode::Static || descriptor != operation.descriptor() {
+        return Err(Frontier::new(
+            "jvm_operator_helper",
+            "authenticated operator helper requires its exact static typed ABI",
+        ));
+    }
+    match operation {
+        HelperOperation::CheckCast => validate_result_helper_abi(mode, descriptor),
+        HelperOperation::InstanceOf => Ok(()),
+    }
+}
 /// Shared emission for already authenticated SOURCE and compiler-helper keys.
 /// No class lookup by ambient name may replace this actual definition token.
 fn owned_definition_binding(binary: &str) -> String {
     let asset = format!("jvm-classes/{}.class", binary.replace('.', "/"));
-    format!(" let definition = definitions.classes.get({binary:?}).expect(\"compiler definition census\");\n if definition.bytes() != include_bytes!({asset:?}) {{ return Err(java2rust_jvm::Error::Host(java2rust_jvm::HostError {{ operation: \"owned definition bytes\", code: -110 }})); }}\n classes.push(definition.class().clone());\n")
+    format!(
+        " let definition = definitions.classes.get({binary:?}).expect(\"compiler definition census\");\n if definition.bytes() != include_bytes!({asset:?}) {{ return Err(java2rust_jvm::Error::Host(java2rust_jvm::HostError {{ operation: \"owned definition bytes\", code: -110 }})); }}\n classes.push(definition.class().clone());\n"
+    )
 }
 /// Only sealed JDK array-literal keys reach this route. Array tokens never
 /// stand in for SOURCE definitions or member-owner/allocation capabilities.
 fn array_literal_binding(key: &crate::jvm_operation_plan::ClassKey) -> Option<String> {
     let lookup = key.array_literal_lookup_name()?;
     let units = lookup.encode_utf16().collect::<Vec<_>>();
-    Some(format!(" classes.push(vm.load_class(&{units:?}, false)?);\n if vm.class_name(classes.last().expect(\"just bound array Class\"))? != {units:?} {{ return Err(java2rust_jvm::Error::Host(java2rust_jvm::HostError {{ operation: \"selected array class name\", code: -110 }})); }}\n"))
+    Some(format!(
+        " classes.push(vm.load_class(&{units:?}, false)?);\n if vm.class_name(classes.last().expect(\"just bound array Class\"))? != {units:?} {{ return Err(java2rust_jvm::Error::Host(java2rust_jvm::HostError {{ operation: \"selected array class name\", code: -110 }})); }}\n"
+    ))
 }
 /// Definitions are created inside the binder, so callers cannot substitute a
 /// same-named class from another loader for a selected SOURCE definition.
@@ -79,8 +102,8 @@ pub(crate) fn emit(
     for method in metadata.methods() {
         if let Some(helper) = method.owner().compiler_helper() {
             helper.validate_in(definitions.expected())?;
-            validate_result_helper_abi(method.mode(), method.descriptor())?;
-            helper.validate_method(method.name(), method.descriptor())?;
+            let operation = helper.method_operation(method.name(), method.descriptor())?;
+            validate_operator_helper_abi(method.mode(), method.descriptor(), operation)?;
         }
         let class = metadata.class_index(method.owner())?;
         let name = method.name().encode_utf16().collect::<Vec<_>>();
@@ -113,3 +136,7 @@ mod result_completion_tests;
 #[cfg(test)]
 #[path = "jvm_literal_class_binding_tests.rs"]
 mod literal_class_binding_tests;
+
+#[cfg(test)]
+#[path = "jvm_binding_type_operation_tests.rs"]
+mod type_operation_tests;

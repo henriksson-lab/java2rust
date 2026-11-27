@@ -104,7 +104,7 @@ impl Check<'_>{
                 &&qualifier.as_deref().is_none_or(|e|self.expr(e))&&args.iter().all(|e|self.expr(e))
                 &&resolved.as_ref().is_none_or(|c|c.declaring_type!=self.binder&&self.ty(&c.constructed_type)
                     &&c.params.iter().all(|p|self.ty(&p.ty))&&self.coercions(&c.arg_coercions,args)),
-            Expr::Cast{ty,expr}=>{
+            Expr::Cast{ty,expr, .. }=>{
                 if bare(ty,self.binder)&&matches!(expr.as_ref(),Expr::Call{resolved:Some(call),..}
                     if self.reps.source_producer_declaration_for_name(&call.declaring_type,self.facts)
                         .is_some_and(|proof|MethodKey::source_method(proof.declaration(),proof.method()).rust_name==call.rust_name))

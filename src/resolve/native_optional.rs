@@ -709,11 +709,11 @@ impl Walker<'_> {
                     scope.members(members);
                 }
             }
-            Expr::Cast { ty, expr } | Expr::InstanceOf { ty, expr, .. } => {
+            Expr::Cast { ty, expr, .. } | Expr::InstanceOf { ty, expr, .. } => {
                 self.ty(ty);
                 self.expr(expr);
             }
-            Expr::Lambda { params, body , ..} => {
+            Expr::Lambda { params, body, ..} => {
                 let mut scope = self.clone();
                 for param in params {
                     if let Some(ty) = &mut param.ty {

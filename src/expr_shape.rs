@@ -2639,7 +2639,7 @@ fn infer_expr_shape_with_context_and_external_index(
             }
             shape
         }
-        Expr::Cast { ty, expr } => {
+        Expr::Cast { ty, expr, .. } => {
             let mut target = value_shape_or_conservative(ctx, ty.clone());
             if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) {
                 let actual = infer_expr_shape_with_context(expr, env, ctx);
@@ -2930,7 +2930,7 @@ pub(crate) fn native_stream_generate_supplier_result_shape(
     let facts = ctx.facts?;
     if matches!(supplier, Expr::Literal(Literal::Null)) { return None; }
     let mut result = match supplier {
-        Expr::MethodReference { target, method, receiver , ..} => {
+        Expr::MethodReference { target, method, receiver, ..} => {
             if method == "new" {
                 let constructor = ctx.source_symbols?.constructor_reference_with_input_types(
                     target, &[], ctx.current_type.unwrap_or_default(), env.type_env(), facts,
@@ -2945,7 +2945,7 @@ pub(crate) fn native_stream_generate_supplier_result_shape(
                 &call, method, 0, signatures, ctx.representations, ctx.facts,
             )).unwrap_or_else(|| value_shape_or_conservative(ctx, call.return_type.clone()))
         },
-        Expr::Lambda { params, body , ..} if params.is_empty() => match body {
+        Expr::Lambda { params, body, ..} if params.is_empty() => match body {
             LambdaBody::Expr(value) => {
                 if matches!(value.as_ref(), Expr::Literal(Literal::Null)) {
                     let object = value_shape_or_conservative(ctx, JavaType::Named {
@@ -2968,7 +2968,7 @@ pub(crate) fn native_stream_generate_supplier_result_shape(
                 }
             },
         },
-        Expr::Cast { ty, expr } => {
+        Expr::Cast { ty, expr, .. } => {
             let sam = crate::effective_facts::EffectiveFacts::new(facts).native_functional_carrier(ty)?;
             if !sam.inputs().is_empty() || sam.method() != "get" { return None; }
             let JavaType::Named { args, .. } = ty else { return None; };
@@ -3833,7 +3833,7 @@ fn comparator_object_field_initializer(declared_ty: &JavaType, initializer: Opti
     java_type_is_comparator(declared_ty)
         && initializer.is_some_and(|initializer| match initializer {
             Expr::New { ty, body: None, .. } => !java_type_is_comparator(ty),
-            Expr::Cast { ty, expr } => {
+            Expr::Cast { ty, expr, .. } => {
                 java_type_is_comparator(ty)
                     && matches!(
                         expr.as_ref(),

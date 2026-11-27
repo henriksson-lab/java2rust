@@ -21344,7 +21344,7 @@ fn expr_mentions_java_type(expr: &Expr, target_simple_name: &str) -> bool {
                         })
                 })
         }
-        Expr::Cast { ty, expr } | Expr::InstanceOf { ty, expr, .. } => {
+        Expr::Cast { ty, expr, .. } | Expr::InstanceOf { ty, expr, .. } => {
             java_type_mentions_simple_name(ty, target_simple_name)
                 || expr_mentions_java_type(expr, target_simple_name)
         }
@@ -27587,7 +27587,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                     }
                 }
             }
-            Expr::Cast { ty, expr } | Expr::InstanceOf { ty, expr, .. } => {
+            Expr::Cast { ty, expr, .. } | Expr::InstanceOf { ty, expr, .. } => {
                 self.add_declared_java_type(ty, local_types);
                 self.add_declared_external_types_from_expr(expr, local_types);
             }

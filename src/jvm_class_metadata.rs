@@ -256,6 +256,15 @@ impl ClassHeader {
     pub(crate) fn validate_cast_helper(
         &self, binary: &str, methods: &std::collections::BTreeMap<String, String>,
     ) -> Result<(), String> {
+        let typed = methods.iter().map(|(name,target)| (
+            name.clone(), (crate::jvm_cast_helpers::HelperOperation::CheckCast, target.clone())
+        )).collect();
+        self.validate_type_helper(binary, &typed)
+    }
+    pub(crate) fn validate_type_helper(
+        &self, binary: &str,
+        methods: &std::collections::BTreeMap<String, (crate::jvm_cast_helpers::HelperOperation, String)>,
+    ) -> Result<(), String> {
         if self.binary_name != binary || self.flags != 0x0031
             || self.superclass.as_deref() != Some("java.lang.Object")
             || !self.interfaces.is_empty() || !self.fields.is_empty()
@@ -263,6 +272,7 @@ impl ClassHeader {
             || methods.is_empty() || self.methods.len() != methods.len() + 1
         { return Err("cast helper is not an empty standalone final Object subclass".into()); }
         let mut constructor = false;
+        let mut observed = std::collections::BTreeSet::new();
         for method in &self.methods {
             let code = method.code.as_ref().ok_or("cast helper method has no Code")?;
             if code.max_stack != 1 || code.max_locals != 1 || code.exception_handlers != 0 {
@@ -280,14 +290,15 @@ impl ClassHeader {
                 }
                 constructor = true;
             } else {
-                let target = methods.get(&method.name).ok_or("unregistered cast helper method")?;
-                if method.flags != 0x0009 || method.descriptor != "(Ljava/lang/Object;)Ljava/lang/Object;"
+                if !observed.insert(method.name.as_str()) { return Err("duplicate mechanical type helper method".into()); }
+                let (operation,target) = methods.get(&method.name).ok_or("unregistered type helper method")?;
+                if method.flags != 0x0009 || method.descriptor != operation.descriptor()
                     || code.bytes.len() != 5 || code.bytes[0] != 0x2a
-                    || code.bytes[1] != 0xc0 || code.bytes[4] != 0xb0
-                { return Err("cast helper is not exactly aload_0/checkcast/areturn".into()); }
+                    || code.bytes[1] != operation.opcode() || code.bytes[4] != operation.return_opcode()
+                { return Err("type helper opcode/return/ABI differs from its exact operation".into()); }
                 let index = u16::from_be_bytes([code.bytes[2],code.bytes[3]]);
                 if reference_class_descriptor(&self.pool,index)? != *target {
-                    return Err("cast helper CHECKCAST target differs from original receipt".into());
+                    return Err("type helper Class operand differs from original receipt".into());
                 }
             }
         }

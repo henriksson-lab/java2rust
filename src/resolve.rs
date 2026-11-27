@@ -2195,7 +2195,7 @@ fn assign_local_binding_ids_for_expr(
     occurrences: &mut HashMap<(BindingKind, String), usize>,
 ) {
     match expr {
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             for param in params {
                 param.binding = Some(next_binding_id(
                     BindingKind::Local,
@@ -2861,11 +2861,11 @@ fn qualify_nested_expr_types(
                 }
             }
         }
-        Expr::Cast { ty, expr } | Expr::InstanceOf { ty, expr, .. } => {
+        Expr::Cast { ty, expr, .. } | Expr::InstanceOf { ty, expr, .. } => {
             qualify_nested_java_type(ty, direct_nested, captured_type_params);
             qualify_nested_expr_types(expr, direct_nested, captured_type_params);
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             for param in params {
                 if let Some(ty) = &mut param.ty {
                     qualify_nested_java_type(ty, direct_nested, captured_type_params);
@@ -6982,7 +6982,8 @@ fn resolve_expr_calls_with_target(
             args,
             resolved,
             type_args,
-         .. } => {
+            ..
+        } => {
             if let Some(receiver) = receiver {
                 resolve_expr_calls(
                     receiver,
@@ -7814,7 +7815,7 @@ fn resolve_lambda_with_single_param_type(
     external_facts: &ResolverExternalFacts<'_>,
     enclosing_member: Option<&str>,
 ) {
-    let Expr::Lambda { params, body , ..} = expr else {
+    let Expr::Lambda { params, body, ..} = expr else {
         return;
     };
 
@@ -7995,7 +7996,7 @@ fn resolve_lambda_with_expected_type(
         }
         return;
     }
-    let Expr::Lambda { params, body , ..} = expr else {
+    let Expr::Lambda { params, body, ..} = expr else {
         return;
     };
     let (expected_params, expected_return) = if let Some(functional_method) =
@@ -8424,7 +8425,8 @@ fn infer_resolver_expr_type_with_facts(
             args,
             resolved: None,
             type_args,
-         .. } => {
+            ..
+        } => {
             let receiver_type = receiver.as_deref().map(|receiver| {
                 infer_resolver_expr_type_with_facts(
                     receiver,
@@ -9069,7 +9071,7 @@ fn infer_stream_map_return_type(
         Some(JavaType::Named { name, args }) if name == "Stream" => args.first()?,
         _ => return None,
     };
-    let Expr::Lambda { params, body , ..} = &args[0] else {
+    let Expr::Lambda { params, body, ..} = &args[0] else {
         return None;
     };
 
@@ -9247,7 +9249,7 @@ fn supplier_nominal_result_type(
     facts: &ResolverExternalFacts<'_>,
 ) -> Option<JavaType> {
     match supplier {
-        Expr::Lambda { params, body , ..} if params.is_empty() => match body {
+        Expr::Lambda { params, body, ..} if params.is_empty() => match body {
             LambdaBody::Expr(value) => Some(infer_resolver_expr_type_with_facts(
                 value, current_type, symbols, env, facts,
             )),
@@ -9255,7 +9257,7 @@ fn supplier_nominal_result_type(
                 block, current_type, symbols, &mut env.clone(), facts,
             ),
         },
-        Expr::MethodReference { target, method, receiver , ..} => {
+        Expr::MethodReference { target, method, receiver, ..} => {
             if method == "new" {
                 let JavaType::Named { name, args } = crate::parser::parse_hierarchy_type(target) else { return None; };
                 let owner=symbols.source_type_name_in_body(&name,current_type,env)?;
@@ -9518,7 +9520,7 @@ fn infer_stream_lambda_flat_map_return_type(
         Some(JavaType::Named { name, args }) if name == "Stream" => args.first()?,
         _ => return None,
     };
-    let Expr::Lambda { params, body , ..} = &args[0] else {
+    let Expr::Lambda { params, body, ..} = &args[0] else {
         return None;
     };
 
@@ -10021,7 +10023,7 @@ pub(crate) fn exact_functional_creation_cast_inner<'a>(
     env: &TypeEnv,
     facts: &FactSet,
 ) -> Option<&'a Expr> {
-    let Expr::Cast { ty, expr } = arg else {
+    let Expr::Cast { ty, expr, .. } = arg else {
         return None;
     };
     if !matches!(expr.as_ref(), Expr::Lambda { .. } | Expr::MethodReference { .. }) {
@@ -13746,7 +13748,7 @@ impl CaptureAnalyzer<'_> {
 
     fn analyze_expr(&mut self, expr: &Expr, ctx: &mut CaptureContext) {
         match expr {
-            Expr::Lambda { params, body , ..} => self.analyze_lambda(params, body, ctx),
+            Expr::Lambda { params, body, ..} => self.analyze_lambda(params, body, ctx),
             Expr::MethodReference {
                 target, receiver, ..
             } => self.analyze_method_reference(target, receiver.as_deref(), ctx),
@@ -13808,7 +13810,7 @@ impl CaptureAnalyzer<'_> {
         target: &JavaType,
     ) {
         match expr {
-            Expr::Lambda { params, body , ..} => {
+            Expr::Lambda { params, body, ..} => {
                 self.analyze_lambda_with_target(params, body, ctx, Some(target))
             }
             Expr::MethodReference {
@@ -13835,7 +13837,7 @@ impl CaptureAnalyzer<'_> {
                 self.analyze_expr_with_target(then_expr, ctx, target);
                 self.analyze_expr_with_target(else_expr, ctx, target);
             }
-            Expr::Cast { ty, expr } => self.analyze_expr_with_target(expr, ctx, ty),
+            Expr::Cast { ty, expr, .. } => self.analyze_expr_with_target(expr, ctx, ty),
             _ => self.analyze_expr(expr, ctx),
         }
     }
@@ -14021,7 +14023,7 @@ impl CaptureAnalyzer<'_> {
             }
             Expr::Var(name, _) => capture_var(name, ctx, captures),
             Expr::This | Expr::Super => capture_this(ctx, captures),
-            Expr::Lambda { params, body , ..} => self.analyze_lambda(params, body, ctx),
+            Expr::Lambda { params, body, ..} => self.analyze_lambda(params, body, ctx),
             Expr::MethodReference {
                 target, receiver, ..
             } => {
@@ -15338,7 +15340,7 @@ mod tests {
             ("IntSupplier", crate::types::nullable_java_type(parse("java.util.function.IntSupplier"))),
             ("Consumer<? super Integer>", parse("java.util.function.Consumer<? super Integer>")),
         ] {
-            let argument = crate::java_ir::Expr::Cast {
+            let argument = crate::java_ir::Expr::Cast { origin: Default::default(),
                 ty: parse(cast),
                 expr: Box::new(crate::java_ir::Expr::MethodReference { origin: Default::default(),
                     target: "Host".into(),
@@ -15352,7 +15354,7 @@ mod tests {
             let crate::java_ir::Expr::Cast { expr, .. } = &argument else { unreachable!() };
             assert!(std::ptr::eq(selected, expr.as_ref()));
         }
-        let lambda = crate::java_ir::Expr::Cast {
+        let lambda = crate::java_ir::Expr::Cast { origin: Default::default(),
             ty: parse("IntSupplier"),
             expr: Box::new(crate::java_ir::Expr::Lambda { origin: Default::default(),
                 params: Vec::new(),
@@ -15385,7 +15387,7 @@ mod tests {
             ("UnaryOperator<Integer>", "Function<Integer, Integer>"),
             ("java.util.function.IntSupplier", "Optional<java.util.function.IntSupplier>"),
         ] {
-            let argument = crate::java_ir::Expr::Cast {
+            let argument = crate::java_ir::Expr::Cast { origin: Default::default(),
                 ty: parse(cast),
                 expr: Box::new(crate::parser::parse_expr("Host::value")),
             };
@@ -15393,7 +15395,7 @@ mod tests {
                 &argument, &parse(target), "Host", &symbols, &env, &facts,
             ).is_none(), "different descriptor {cast} -> {target}");
         }
-        let intersection = crate::java_ir::Expr::Cast {
+        let intersection = crate::java_ir::Expr::Cast { origin: Default::default(),
             ty: crate::java_ir::JavaType::Intersection(vec![
                 parse("java.util.function.IntSupplier"), parse("java.io.Serializable"),
             ]),
@@ -15402,7 +15404,7 @@ mod tests {
         assert!(super::exact_functional_creation_cast_inner(
             &intersection, &parse("java.util.function.IntSupplier"), "Host", &symbols, &env, &facts,
         ).is_none());
-        let stored = crate::java_ir::Expr::Cast {
+        let stored = crate::java_ir::Expr::Cast { origin: Default::default(),
             ty: parse("java.util.function.IntSupplier"),
             expr: Box::new(crate::java_ir::Expr::Var("stored".into(), Default::default())),
         };
@@ -15426,7 +15428,7 @@ mod tests {
         let mut env = crate::types::TypeEnv::new();
         env.insert_static_type_alias("Base", "q.Base");
         let parse = crate::parser::parse_hierarchy_type;
-        let cast = |ty: &str| crate::java_ir::Expr::Cast {
+        let cast = |ty: &str| crate::java_ir::Expr::Cast { origin: Default::default(),
             ty: parse(ty),
             expr: Box::new(crate::parser::parse_expr("Host::value")),
         };
@@ -16745,7 +16747,7 @@ class Composition {
             };
             args[0].clone()
         };
-        let Expr::Lambda { params, body , ..} = callback(
+        let Expr::Lambda { params, body, ..} = callback(
             methods
                 .iter()
                 .find(|method| method.name == "delayed")

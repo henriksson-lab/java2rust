@@ -25,7 +25,7 @@ mod expression_type_site_shape_contracts {
     #[test]
     fn cast_preserves_all_ordered_intersection_bounds_and_generic_components() {
         let value = returned("class Probe { Object run(Object value) { return (java.util.function.Function<java.nio.file.Path, String[]> & java.io.Serializable & Cloneable) value; } }");
-        let Expr::Cast { ty: JavaType::Intersection(bounds), expr } = value else {
+        let Expr::Cast { ty: JavaType::Intersection(bounds), expr, .. } = value else {
             panic!("all original cast bounds must survive");
         };
         assert_eq!(bounds, vec![
@@ -74,7 +74,7 @@ mod expression_type_site_shape_contracts {
         let Expr::Switch { cases, .. } = value else { panic!("original switch") };
         assert_eq!(cases.len(), 2);
         assert_eq!(cases[0].labels.len(), 2);
-        assert!(matches!(&cases[0].value, Expr::Cast { ty: JavaType::String, expr }
+        assert!(matches!(&cases[0].value, Expr::Cast { ty: JavaType::String, expr, .. }
             if matches!(expr.as_ref(), Expr::Var(name, _) if name == "value")));
         assert!(matches!(cases[1].value, Expr::Literal(Literal::Null)));
     }
@@ -113,6 +113,11 @@ fn parsed_conditional_origin(span: Span) -> crate::original_java_authority::Cond
 fn parsed_class_literal_origin(span: Span) -> crate::original_java_authority::ClassLiteralExprOrigin {
     if CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get) {
         crate::original_java_authority::ClassLiteralExprOrigin::parsed(span)
+    } else { Default::default() }
+}
+fn parsed_type_operation_origin(span: Span, kind: crate::original_java_authority::TypeOperationKind) -> crate::original_java_authority::TypeOperationExprOrigin {
+    if CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get) {
+        crate::original_java_authority::TypeOperationExprOrigin::parsed(span, kind)
     } else { Default::default() }
 }
 /// Native parsing retains value-based name/member equality. Field-use identity
@@ -619,7 +624,7 @@ fn qualify_java_sql_expr(expr: &mut Expr, imported: &JavaSqlImports) {
                 }
             }
         }
-        Expr::Cast { ty, expr } | Expr::InstanceOf { expr, ty, .. } => {
+        Expr::Cast { ty, expr, .. } | Expr::InstanceOf { expr, ty, .. } => {
             qualify_java_sql_type(ty, imported);
             qualify_java_sql_expr(expr, imported);
         }
@@ -2545,6 +2550,7 @@ fn parse_expr_node(node: tree_sitter::Node, source: &str) -> Expr {
             }
         }
         "cast_expression" => Expr::Cast {
+            origin: parsed_type_operation_origin(span(node), crate::original_java_authority::TypeOperationKind::Cast),
             ty: parse_cast_type_node(node, source),
             expr: Box::new(
                 node.child_by_field_name("value")
@@ -2857,6 +2863,7 @@ fn parse_postfix_update_operand(operand:tree_sitter::Node,source:&str,op:UnaryOp
             return unsupported_expr_node(operand,"cast update operand without value");
         };
         Expr::Cast {
+            origin: parsed_type_operation_origin(span(operand), crate::original_java_authority::TypeOperationKind::Cast),
             ty:parse_cast_type_node(operand,source),
             expr:Box::new(parse_postfix_update_operand(value,source,op)),
         }
@@ -3274,6 +3281,7 @@ fn parse_instanceof_expr_node(node: tree_sitter::Node, source: &str) -> Expr {
         return unsupported_expr_node(node, "unsupported instanceof record or unnamed pattern");
     }
     Expr::InstanceOf {
+        origin: parsed_type_operation_origin(span(node), crate::original_java_authority::TypeOperationKind::InstanceOf),
         expr: Box::new(
             node.child_by_field_name("left")
                 .map(|left| parse_expr_node(left, source))
@@ -4487,7 +4495,7 @@ mod nullable_stage0_source_name_tests {
 mod update_expression_tests {
     use super::*;
     fn update(op:UnaryOp,expr:Expr)->Expr {Expr::Unary{op,expr:Box::new(expr)}}
-    fn cast(ty:PrimitiveType,expr:Expr)->Expr {Expr::Cast{ty:JavaType::Primitive(ty),expr:Box::new(expr)}}
+    fn cast(ty:PrimitiveType,expr:Expr)->Expr {Expr::Cast{ origin: Default::default(),ty:JavaType::Primitive(ty),expr:Box::new(expr)}}
     #[test]
     fn update_expression_postfix_cast_updates_original_place_before_conversion() {
         for (name,primitive) in [("int",PrimitiveType::Int),("double",PrimitiveType::Double),("byte",PrimitiveType::Byte)] {

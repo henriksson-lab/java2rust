@@ -191,7 +191,7 @@ pub(crate) fn prepare_context(
     )?;
     let facts =
         crate::effective_external_facts_with_stdlib(&crate::facts::FactSet::default(), None);
-    let mut built = crate::build_batch_translation_context(
+    let built = crate::build_batch_translation_context_with_world(
         source,
         Program::default(),
         true,
@@ -200,20 +200,13 @@ pub(crate) fn prepare_context(
         None,
         std::time::Instant::now(),
         Some(prepared),
+        world.clone(),
     );
     if std::env::var_os("JAVA2RUST_JVM_COMPONENT_PROFILE").is_some() {
         eprintln!("JVM_COMPONENT native_context_timings {:?}", built.timings);
     }
     if built.diagnostics.has_errors() {
         return Err(format!("component context: {:?}", built.diagnostics));
-    }
-    if world.is_jvm() {
-        built.context.representations =
-            built.context.representations.with_world_plan(world.clone());
-        built
-            .context
-            .signatures
-            .project_world_slots(&built.context.representations);
     }
     Ok((built, world))
 }
@@ -318,6 +311,9 @@ pub(crate) fn with_prepared_callbacks<T>(
         }
         if !original.has_result_use_epoch() {
             return Err("jvm_result_use_epoch_required: JVM callback bodies require owned compiler result-use observations".into());
+        }
+        if !original.has_type_operation_epoch() {
+            return Err("jvm_type_operation_epoch_required: JVM callback bodies require owned explicit type-operation observations".into());
         }
         // These decoded strings belong to the SAME immutable source/codec
         // plan already guarded by expected. Re-reading as UTF8 would change

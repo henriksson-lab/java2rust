@@ -609,7 +609,7 @@ pub(crate) fn unknown_unary_operand(operand: JavaType) -> JavaType {
 pub(crate) fn is_null_reference_expression(expr: &Expr) -> bool {
     match expr {
         Expr::Literal(Literal::Null) => true,
-        Expr::Cast { ty, expr } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => is_null_reference_expression(expr),
+        Expr::Cast { ty, expr, .. } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => is_null_reference_expression(expr),
         _ => false,
     }
 }
@@ -720,7 +720,7 @@ fn nominal_stream_mapper_value_type(expr: &Expr, env: &TypeEnv) -> JavaType {
 fn nominal_reference_stream_map_result(receiver: &JavaType, mapper: &Expr, env: &TypeEnv) -> Option<JavaType> {
     let JavaType::Named { args, .. } = nominal_reference_stream_receiver(receiver, env)? else { return None; };
     let result = match mapper {
-        Expr::Lambda { params, body , ..} if params.len() == 1 => {
+        Expr::Lambda { params, body, ..} if params.len() == 1 => {
             // Java forbids redeclaring an enclosing local as a lambda
             // parameter. A normalized parser name colliding with an existing
             // local is therefore not proof of a distinct source binding.
@@ -2316,7 +2316,7 @@ mod primitive_widening_tests {
 mod pattern_condition_scope_tests {
     use super::*;
     fn pattern(name: &str) -> Expr {
-        Expr::InstanceOf { expr: Box::new(Expr::Var("value".into(), Default::default())), ty: JavaType::String, binding: Some(name.into()) }
+        Expr::InstanceOf { origin: Default::default(), expr: Box::new(Expr::Var("value".into(), Default::default())), ty: JavaType::String, binding: Some(name.into()) }
     }
     #[test]
     fn pattern_condition_scope_keeps_exact_java_bindings_and_parent_scope() {

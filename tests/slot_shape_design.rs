@@ -18487,6 +18487,7 @@ class Dog implements Animal {}
     );
     assert_eq!(raw_list_cast_plan.target().java_ty(), typed_list_ty);
     let raw_list_expr = Expr::Cast {
+        origin: Default::default(),
         ty: JavaType::Named {
             name: "List".to_string(),
             args: Vec::new(),
@@ -18544,6 +18545,7 @@ fn conversion_plan_uses_target_slot_shape_for_unresolved_unknown_calls() {
     );
 
     let explicit_cast = Expr::Cast {
+        origin: Default::default(),
         ty: JavaType::String,
         expr: Box::new(unresolved_call),
     };

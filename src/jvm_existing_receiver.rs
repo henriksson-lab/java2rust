@@ -360,7 +360,7 @@ impl<'a> Validator<'a> {
                     Err(PlanError::TypeMismatch)
                 }
             }
-            Expr::Cast { ty, expr } => {
+            Expr::Cast { ty, expr, .. } => {
                 let target =
                     PrimitiveKind::from_java(ty).ok_or(PlanError::UnsupportedExpression)?;
                 let actual = self.expr(expr, bindings)?;

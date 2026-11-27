@@ -838,7 +838,7 @@ fn concrete_comparator_initializer_type(initializer: &Expr) -> Option<JavaType> 
                 Some(ty.clone())
             }
         }
-        Expr::Cast { ty, expr } if java_type_is_comparator(ty) => {
+        Expr::Cast { ty, expr, .. } if java_type_is_comparator(ty) => {
             concrete_comparator_initializer_type(expr)
         }
         _ => None,
@@ -909,7 +909,7 @@ fn collect_expr_reference_identity_equality_diagnostics(
             ));
         }
     }
-    if let Expr::Cast { ty, expr: source } = expr
+    if let Expr::Cast { ty, expr: source, .. } = expr
         && erased_object_cast_to_supertype_requires_hierarchy_diagnostic(source, ty, env, identity)
     {
         diagnostics.push(LoweringDiagnosticPlan::new(
@@ -920,7 +920,7 @@ fn collect_expr_reference_identity_equality_diagnostics(
                 concrete_java_type_name(ty).unwrap_or("unknown")
             ),
         ));
-    } else if let Expr::Cast { ty, expr: source } = expr
+    } else if let Expr::Cast { ty, expr: source, .. } = expr
         && source_class_cast_to_supertype_requires_hierarchy_diagnostic(source, ty, env, identity)
     {
         diagnostics.push(LoweringDiagnosticPlan::new(
@@ -1213,6 +1213,7 @@ fn pattern_instanceof_condition_parts(
             expr,
             ty,
             binding: Some(binding),
+            ..
         } => Some((expr, ty, binding, None)),
         Expr::Binary {
             op: BinaryOp::And,
@@ -1223,6 +1224,7 @@ fn pattern_instanceof_condition_parts(
                 expr,
                 ty,
                 binding: Some(binding),
+                ..
             } = left.as_ref()
             else {
                 return None;

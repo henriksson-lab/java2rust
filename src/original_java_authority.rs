@@ -7,6 +7,8 @@ mod constructor_selection;
 mod executable_sites;
 mod executable_selection;
 mod executable_types;
+mod type_operations;
+mod type_operation_sites;
 mod executable_adaptation;
 mod field_selection;
 mod conditional_selection;
@@ -20,6 +22,9 @@ pub use field_selection::{ValueExprOrigin,OriginalFieldSiteId,FieldSiteKind};
 pub(crate) use field_selection::{VerifiedFieldSelection,FieldReceiverRole,FieldConstantValue};
 pub(crate) use executable_adaptation::{VerifiedInvocationAdaptation,InvocationArity,ArgumentConversionKind,ArgumentConversion,ConversionBridge};
 pub(crate) use executable_types::VerifiedExecutableTypeSelection;
+pub use type_operation_sites::{TypeOperationExprOrigin,TypeOperationKind,OriginalTypeOperationSiteId};
+pub(crate) use type_operations::{VerifiedTypeOperation,TypeOperationCompletion};
+pub(crate) use result_use::ResultUseTarget as ReferenceTypeTarget;
 pub use executable_sites::{ClassLiteralExprOrigin,CallExprOrigin,OriginalCallSiteId,OriginalExecutableContext,OriginalExecutableTypeSiteId};
 pub(crate) use executable_selection::{VerifiedExecutableSelection,InvocationMode,ReceiverRole};
 pub(crate) use constructor_selection::{ConstructorEdgeKind, ConstructorTargetOrigin, VerifiedConstructorSelection};
@@ -226,6 +231,7 @@ pub struct OriginalSyntaxIndex {
     conditional_sites: Vec<OriginalConditionalSiteId>,
     executable_new_sites:Vec<(OriginalExecutableContext,crate::diagnostics::Span)>,
     executable_type_sites:Vec<OriginalExecutableTypeSiteId>,
+    type_operation_sites:Vec<OriginalTypeOperationSiteId>,
     executable_contexts: Vec<OriginalExecutableContext>,
     initializers: Vec<OriginalInitializerId>,
     formals: Vec<OriginalFormalTypeUse>,
@@ -472,7 +478,7 @@ impl OriginalSyntaxIndex {
             functional_sites: Vec::new(),
             field_sites: Vec::new(),
             conditional_sites: Vec::new(),
-            call_sites:Vec::new(),executable_contexts:Vec::new(),executable_new_sites:Vec::new(),executable_type_sites:Vec::new(),
+            call_sites:Vec::new(),executable_contexts:Vec::new(),executable_new_sites:Vec::new(),executable_type_sites:Vec::new(),type_operation_sites:Vec::new(),
             initializers: Vec::new(),
             formals: Vec::new(),
             hierarchy_uses: Vec::new(),
@@ -483,6 +489,7 @@ impl OriginalSyntaxIndex {
         (result.executable_contexts,result.call_sites,result.executable_new_sites,result.executable_type_sites)=executable_sites::capture(root,&result);
         result.field_sites=field_selection::capture(root,&result);
         result.conditional_sites=conditional_selection::capture(root,&result);
+        result.type_operation_sites=type_operation_sites::capture(root,&result);
         result
     }
 }
@@ -493,7 +500,9 @@ mod attach_syntax {
             match value {
                 Expr::Var(_,origin)=>origin.attach(index),
                 Expr::FieldAccess(v,_,origin)=>{origin.attach(index);expr(v,index);},
-                Expr::Unary{expr:v,..}|Expr::Cast{expr:v,..}|Expr::InstanceOf{expr:v,..}=>expr(v,index),
+                Expr::Unary{expr:v,..}=>expr(v,index),
+                Expr::Cast{origin,expr:v,..}=>{origin.attach(index,TypeOperationKind::Cast);expr(v,index);},
+                Expr::InstanceOf{origin,expr:v,..}=>{origin.attach(index,TypeOperationKind::InstanceOf);expr(v,index);},
                 Expr::ArrayAccess(a,b)|Expr::Binary{left:a,right:b,..}=>{expr(a,index);expr(b,index);},
                 Expr::ArrayCreation{dimensions,initializer,..}=>{for v in dimensions{expr(v,index);}if let Some(values)=initializer{for v in values{expr(v,index);}}},
                 Expr::ArrayInitializer(values)=>for v in values{expr(v,index);},
@@ -613,6 +622,7 @@ pub struct VerifiedOriginalEnvironment {
     field_selections:Vec<field_selection::OwnedFieldSelection>,
     conditional_selections:Vec<conditional_selection::OwnedConditionalSelection>,
     result_uses: Option<result_use::ResultUseEpoch>,
+    type_operations: Option<Vec<type_operations::OwnedTypeOperation>>,
     execution: OwnedAnalysisExecution,
     encoding: OwnedEncodingPolicy,
     source_plan: Option<LoadedSourcePlan>,
@@ -1369,11 +1379,12 @@ impl VerifiedOriginalEnvironment {
             }
         }
         conditional_selection::validate_unique(&conditional_selections)?;
-        let result_uses=if jvm_result_use {Some(result_use::parse_epoch(result_use_tail,&sources,&mut constructor_units)?)}else{None};
+        let (result_tail,type_operations)=if jvm_result_use {let (tail,ops)=type_operations::parse_epoch(result_use_tail,&sources,&mut constructor_units)?;(tail,Some(ops))}else{(String::new(),None)};
+        let result_uses=if jvm_result_use {Some(result_use::parse_epoch(&result_tail,&sources,&mut constructor_units)?)}else{None};
         if let Some(epoch)=&result_uses {result_use::validate_dependency_epoch(legacy_observations,epoch)?;}
         let environment=Self {
             constructor_edges,executable_edges,executable_type_rows,invocation_adaptations,field_selections,conditional_selections,
-            result_uses,
+            result_uses,type_operations,
             // Only completed, validated actual execution mints this witness.
             execution: OwnedAnalysisExecution(Arc::new(())),
             encoding: if plan.is_some() { OwnedEncodingPolicy::PerSourceV2 } else { OwnedEncodingPolicy::UniformV1(request.encoding) },
@@ -4057,7 +4068,7 @@ mod source_type_observation_index_contracts {
         // Query-only test data. No owned execution/context is minted or used.
         VerifiedOriginalEnvironment {
             constructor_edges: Vec::new(),executable_edges:Vec::new(),executable_type_rows:Vec::new(),invocation_adaptations:Vec::new(),field_selections:Vec::new(),conditional_selections:Vec::new(),
-            result_uses: None,
+            result_uses: None,type_operations:None,
             execution: OwnedAnalysisExecution(Arc::new(())), encoding: OwnedEncodingPolicy::UniformV1(OriginalEncoding::Utf8),
             source_plan: None, observations: String::new(), input_bytes: BTreeMap::new(),
             sources: BTreeMap::from([(path.to_path_buf(), SOURCE.into())]), source_request_count: 1,

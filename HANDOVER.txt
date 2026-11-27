@@ -1,3 +1,60 @@
+A938 VERIFIED ACTIVE CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
+Goal remains ACTIVE. Earlier pauses/checkpoints below are historical.
+Read docs/commons-cli-reference-operators-checkpoint.txt first.
+
+New owned explicit reference Cast/InstanceOf operators, strict typed mechanical
+helpers, sticky JVM-only syntax origins and actual Object/T identity receipts.
+Preserve Native parser behavior and cast-only invocation-result completion.
+Raw JVM world now reaches shared signatures before Native finalization; Native
+provider/Throwable/layout stages no longer leak into JVM plans. DefaultNative
+checks remain. Public GEN traversal cannot abort on opaque internal expressions;
+instead whole affected owner loses result-use proof, other owners preserved.
+
+Fresh full420 diagnostic .tmp/a938-full-cli-opt1-r1 terminal: same26/116pin/420sites/
+33defs, selection411,plan+bind357,lower345; ALL337prior preserved+8IDs
+104,257,295,319,360,387,405,412.75notlowered(9selection/54planning/12lowering).
+No wholeRustcrate/fullCLIbehavioral acceptance. Source pin unchanged.
+Normal CLIed7a16e528b438dc85fd2a69836aaf5e2724335190ca99862da3b8c335e95cfc;
+rlibb0023c236e0922ab737e3cdac18d35bc3d5318e645860c4ab629c3e9904eaae7.
+
+.tmp/a938-focused-r4 PASS_BOUNDED_CHECKPOINT18cohorts39core+4CLIargs+basic26rows.
+New18callback/19row real parity validates genuine generic Map NoCheck→explicit
+Sourcecast, null/alias/shadows/Tidentity/CCE/order/controlflow/no-clinit; foreign
+catalogs and modified site/body proofs rejected. Prior result-use/classliteral
+parity retained. API848e9a3122bd0c8d6cab857bf3cb73666256a3fdb96ad25c0e5c32cc777ba1fc.
+.tmp/a938-actual-cli-r1 fresh56callback/82rowCLI parityPASS,364unbound,33defs;
+stdoutSHA9122a60b01c5672b57892dcf09d3af023044d410758f742089b58398902d68bb.
+All final guards equal/childrenreaped,8MB Rust/Java+checkJNI/empty original runtimeCP.
+Latestcargo check --testsPASS; Pythonverifier48PASS.
+
+Nativepreservation first5executionsPASS in .tmp/a938-native-preservation-r2.
+OverallrunnerFAIL: SourceThrowableOwnerProbe24compileerrors. HistoricalA937 and
+current outputs are byteidentical +same24errors; proven pre-existing/unverified
+limitation .tmp/a938-source-throwable-baseline/COMPARISON.json, NOTNativepass.
+Layering source-text guard alsoFAIL; staticexactA937/A938predicate audit shows
+pre-existing wrapper-prefix extraction defect, not historicaltestexecutionPASS.
+Do not promote A663 or claim broader Numbers/RNG/CSV/runtime5/docs7 newpasses.
+
+ALL Root A938 jobs TERMINAL: focused45964PASS,full25006diagnosticPASS,
+actualCLI69523PASS,Native33530FAIL/layering91539FAIL asabove. Baseline52254terminal.
+Olderfailed/check/replay jobs alsoTERMINAL; R1interruptedJSONRUNNING is stale,
+seeABORT.json. No source guards/builds active; neverpoll oldhandles.
+
+Nextplans fromfresh75failure census: .tmp/a938-remaining-cli-triage/PLAN.txt,
+.tmp/a938-enhanced-for-review/DERIVED_ITERATION_API.txt. Prioritize derivedlive
+iteration+originalconsumerjoins+typed elementcasts+Metadata/BindingId/lowerer.
+No fakeOriginalSite IDs, native fallback or snapshots. Other coherent families
+are generic adaptation, constructorframes, escapingSAMs, Try completion, arrays.
+369Parser.processOption nowexposes real String+arg error-message concat aftercast
+admission; .tmp/a938-parser369-concat-review/PLAN.txt has minimalwholepathplan.
+
+Proactive parallel semantic reviews continue with explicit producer path/hash
+bookends and read-only agents under guards. Stage/commit compiling verified
+batches, exclude .tmp/pins/generated artifacts. Entire420/dependency/resources
+and original acceptance gates remain; otherCommons/A663 stay backlog.
+
+----- Prior A937 checkpoint (historical) -----
+
 A937 VERIFIED ACTIVE CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
 Goal remains ACTIVE. Old pauses/candidate notes below are historical.
 Read docs/commons-cli-class-literal-checkpoint.txt first. Scope/pin unchanged.

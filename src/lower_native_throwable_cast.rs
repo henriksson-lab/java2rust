@@ -15,7 +15,7 @@ fn owner(ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx) -> Option<&'static str> {
 pub(super) fn lower(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx, refinements: &ExprRefinements)
     -> Option<(RustExpr, RustSlotShape)>
 {
-    let Expr::Cast { ty, expr: source } = expr else { return None; };
+    let Expr::Cast { ty, expr: source, .. } = expr else { return None; };
     let target = owner(ty, env, ctx)?;
     let actual = physical_call_value_shape(source, env, ctx);
     owner(&actual.java_ty, env, ctx)?;

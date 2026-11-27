@@ -4697,7 +4697,7 @@ fn lower_source_number_for_slot(
     let target = slot_target_shape(slot)?;
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
     if !effective.native_number_reference_carrier(&target.java_ty) { return None; }
-    if let Expr::Cast { ty, expr: inner } = expr
+    if let Expr::Cast { ty, expr: inner, .. } = expr
         && effective.native_number_reference_carrier(ty)
     {
         let inner_shape = physical_call_value_shape(inner, env, ctx);
@@ -8044,7 +8044,7 @@ fn static_primitive_storage_initial_value_expr(
             }
             Some(lower_unary_expr(*op, value))
         }
-        Expr::Cast { expr, ty: cast_ty } if primitive_rust_cast_type(cast_ty).is_some() => {
+        Expr::Cast { expr, ty: cast_ty, .. } if primitive_rust_cast_type(cast_ty).is_some() => {
             Some(RustExpr::Cast {
                 expr: Box::new(static_primitive_storage_initial_value_expr(ty, expr, ctx)?),
                 ty: primitive_rust_cast_type(cast_ty)?.to_string(),
@@ -17089,13 +17089,15 @@ fn substitute_source_constructor_param_expr_vars_by_name_compat(
             body: body.clone(),
             resolved: resolved.clone(),
         },
-        Expr::Cast { ty, expr } => Expr::Cast {
+        Expr::Cast { ty, expr, origin } => Expr::Cast {
+            origin: origin.clone(),
             ty: ty.clone(),
             expr: Box::new(
                 substitute_source_constructor_param_expr_vars_by_name_compat(expr, bindings),
             ),
         },
-        Expr::InstanceOf { expr, ty, binding } => Expr::InstanceOf {
+        Expr::InstanceOf { expr, ty, binding, origin } => Expr::InstanceOf {
+            origin: origin.clone(),
             expr: Box::new(
                 substitute_source_constructor_param_expr_vars_by_name_compat(expr, bindings),
             ),
@@ -24991,6 +24993,7 @@ fn lower_instanceof_pattern_if_stmt(
             expr,
             ty,
             binding: Some(binding),
+            ..
         } = left.as_ref()
     {
         if !expr_reads_name(right, binding) && !block_reads_name(then_block, binding) {
@@ -25048,6 +25051,7 @@ fn lower_instanceof_pattern_if_stmt(
         expr,
         ty,
         binding: Some(binding),
+        ..
     } = condition
     else {
         return None;
@@ -25308,6 +25312,7 @@ fn instanceof_pattern_option_projection(
         expr: source,
         ty,
         binding: Some(binding),
+        ..
     } = expr
     else {
         return None;
@@ -25675,7 +25680,7 @@ fn lower_native_capability_cast_invocation(
     else {
         return None;
     };
-    let Expr::Cast { ty, expr: source } = receiver.as_ref() else {
+    let Expr::Cast { ty, expr: source, .. } = receiver.as_ref() else {
         return None;
     };
     let actual = physical_call_value_shape(source, env, ctx);
@@ -25981,6 +25986,7 @@ fn exact_type_refinement_from_instanceof_pattern_expr(
         expr: source,
         ty,
         binding: Some(binding),
+        ..
     } = expr
     else {
         return None;
@@ -27481,7 +27487,7 @@ fn functional_interface_initializer_is_callable_local(
     java_type_is_known_functional_interface(declared_ty)
         && initializer.is_some_and(|initializer| match initializer {
             Expr::Lambda { .. } | Expr::MethodReference { .. } => true,
-            Expr::Cast { ty, expr } => {
+            Expr::Cast { ty, expr, .. } => {
                 java_type_is_known_functional_interface(ty)
                     && matches!(
                         expr.as_ref(),
@@ -27504,7 +27510,7 @@ fn comparator_object_initializer_local(
         && java_type_is_comparator(declared_ty)
         && initializer.is_some_and(|initializer| match initializer {
             Expr::New { ty, body: None, .. } => !java_type_is_comparator(ty),
-            Expr::Cast { ty, expr } => {
+            Expr::Cast { ty, expr, .. } => {
                 java_type_is_comparator(ty)
                     && matches!(
                         expr.as_ref(),
@@ -33330,7 +33336,7 @@ fn collect_expr_read_counts(expr: &Expr, counts: &mut HashMap<String, usize>) {
                 collect_expr_read_counts(item, counts);
             }
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             let mut nested = HashMap::new();
             match body {
                 LambdaBody::Expr(expr) => collect_expr_read_counts(expr, &mut nested),
@@ -33671,7 +33677,7 @@ fn collect_expr_read_names(expr: &Expr, names: &mut std::collections::HashSet<St
                 collect_expr_read_names(item, names);
             }
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             match body {
                 LambdaBody::Expr(expr) => collect_expr_read_names(expr, names),
                 LambdaBody::Block(block) => collect_stmt_read_names(&block.statements, names),
@@ -34975,7 +34981,7 @@ fn expr_reads_self(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
         Expr::ArrayInitializer(values) => {
             values.iter().any(|value| expr_reads_self(value, env, ctx))
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             let mut lambda_env = env.clone();
             for param in params {
                 let shape = fallback_local_shape_from_declared_type(
@@ -35883,7 +35889,7 @@ fn lower_ordered_arrays_set_all_stmt(
         force_mutable_borrow_projection(value)
     };
     let mut statements = vec![ordered_assignment_let_stmt(&target_name, target_value)];
-    let callback = if let Expr::Lambda { params, body , ..} = generator {
+    let callback = if let Expr::Lambda { params, body, ..} = generator {
         lower_callback_lambda_expr_with_return_shape(
             params,
             body,
@@ -40283,7 +40289,8 @@ fn lower_associated_facade_value_receiver_call(
         type_args,
         args,
         resolved,
-     .. } = expr
+        ..
+    } = expr
     else {
         return None;
     };
@@ -40748,7 +40755,7 @@ fn lower_expr_with_refinements_impl(
             array_element_type_has_default(&array_plan, ctx),
         );
     }
-    if let Expr::Lambda { params, body , ..} = expr {
+    if let Expr::Lambda { params, body, ..} = expr {
         return lower_callback_lambda_expr(params, body, env, ctx);
     }
     if let Expr::MethodReference { target, method, .. } = expr {
@@ -43039,7 +43046,7 @@ fn lower_cast_expr_variant_with_refinements(
     refinements: &ExprRefinements,
 ) -> RustExpr {
     if let Some((value, _)) = native_stream::lower_cast(expr, env, ctx, refinements) { return value; }
-    if let Expr::Cast { ty, expr: source } = expr {
+    if let Expr::Cast { ty, expr: source, .. } = expr {
         if let Some((value, _)) = source_object_clone::cast(ty, source, env, ctx) { return value; }
         if let Some((value, _)) = class_reference::lower_cast(ty, source, env, ctx, refinements) { return value; }
     }
@@ -43061,7 +43068,7 @@ fn lower_cast_expr_variant_with_refinements(
         return value;
     }
     match expr {
-        Expr::Cast { ty, expr } => {
+        Expr::Cast { ty, expr, .. } => {
             if matches!(expr.as_ref(), Expr::Literal(Literal::Null)) {
                 return typed_none_for_java_type(ty, ctx.facts);
             }
@@ -43348,7 +43355,7 @@ fn checked_reference_cast_actual_shape(target_ty: &JavaType, source: &RustSlotSh
 fn lower_completed_native_string_cast_for_slot(
     expr:&Expr, env:&ShapeEnv, slot:&Slot, ctx:LowerCtx, refinements:&ExprRefinements,
 )->Option<RustExpr>{
-    let Expr::Cast{ty,expr:source}=expr else{return None};
+    let Expr::Cast{ty,expr:source, .. }=expr else{return None};
     let source_shape=physical_call_value_shape(source,env,ctx);
     let source_shape=refined_non_null_erased_source_shape(source_shape.clone(),source,refinements,ctx.facts)
         .unwrap_or(source_shape);
@@ -45701,7 +45708,7 @@ fn expr_is_null_literal(expr: &Expr) -> bool {
 /// cast. Keep their Java type for overload resolution, then construct null in
 /// the destination's physical carrier before argument-conversion shortcuts.
 fn reference_cast_null_literal(mut expr: &Expr) -> Option<&Expr> {
-    while let Expr::Cast { ty, expr: inner } = expr {
+    while let Expr::Cast { ty, expr: inner, .. } = expr {
         if matches!(ty, JavaType::Primitive(_) | JavaType::Void) {
             return None;
         }
@@ -47178,6 +47185,7 @@ fn branch_refinements(
         expr,
         ty,
         binding: None,
+        ..
     } = condition
         && let Expr::Var(local_name, _) = expr.as_ref()
     {
@@ -48013,7 +48021,7 @@ fn captured_dense_array2_expression_is_nonmutating(expr: &Expr, env: &ShapeEnv, 
             && captured_dense_array2_expression_is_nonmutating(condition,env,ctx)
             && captured_dense_array2_expression_is_nonmutating(then_expr,env,ctx)
             && captured_dense_array2_expression_is_nonmutating(else_expr,env,ctx),
-        Expr::Cast {ty:JavaType::Primitive(_),expr:inner} =>
+        Expr::Cast {ty:JavaType::Primitive(_),expr:inner, .. } =>
             captured_dense_array2_expression_is_nonmutating(inner,env,ctx),
         Expr::ArrayAccess(array,index) => primitive(expr,env,ctx) && array_location(array,env,ctx)
             && captured_dense_array2_expression_is_nonmutating(index,env,ctx),
@@ -55251,7 +55259,7 @@ fn lower_explicit_primitive_numeric_cast_operand(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     let JavaType::Primitive(target) = ty else {
@@ -59647,7 +59655,7 @@ fn introduce_mutating_self_argument_temporaries(
             && source_owned_interface_reference_shape(source, env, ctx).is_some()
     };
     let borrowed_temporary = |source: &Expr, target: &RustSlotShape| {
-        let owned_native_cast = if let Expr::Cast { ty, expr } = source {
+        let owned_native_cast = if let Expr::Cast { ty, expr, .. } = source {
             let actual = physical_call_value_shape(expr, env, ctx);
             let plan = plan_cast_conversion_from_actual(actual, ty, ctx.expr_shape_context());
             let actual_ty = plan
@@ -61979,7 +61987,7 @@ fn rewrite_optional_erased_borrowed_string_view_call_args(
             }
             continue;
         }
-        let Expr::Cast { ty, expr } = arg else {
+        let Expr::Cast { ty, expr, .. } = arg else {
             continue;
         };
         if !same_concrete_java_type_name(ty, "String") {
@@ -61998,7 +62006,7 @@ fn rewrite_optional_erased_borrowed_string_view_call_args(
 }
 
 fn lower_current_self_cast_unshaped_argument(arg: &Expr, ctx: LowerCtx) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr } = arg else {
+    let Expr::Cast { ty, expr, .. } = arg else {
         return None;
     };
     if expr_is_current_self_reference(expr)
@@ -62079,7 +62087,7 @@ fn lower_current_self_cast_for_slot(expr: &Expr, slot: &Slot, ctx: LowerCtx) -> 
     if let Some(value) = lower_managed_self_erasure_for_slot(expr, slot, ctx) {
         return Some(value);
     }
-    if let Expr::Cast { ty, expr: inner } = expr
+    if let Expr::Cast { ty, expr: inner, .. } = expr
         && expr_is_current_self_reference(inner)
         && let Some(upcast_gap) = unsupported_current_self_exception_upcast_expr(ty, ctx)
     {
@@ -62092,7 +62100,7 @@ fn lower_current_self_cast_for_slot(expr: &Expr, slot: &Slot, ctx: LowerCtx) -> 
             current_self_ty = current_self_java_type(ctx)?;
             &current_self_ty
         }
-        Expr::Cast { ty, expr: inner } if cast_inner_is_current_self(inner, ty, ctx) => ty,
+        Expr::Cast { ty, expr: inner, .. } if cast_inner_is_current_self(inner, ty, ctx) => ty,
         _ => return None,
     };
     let target = slot_target_shape(slot)?;
@@ -62944,7 +62952,7 @@ fn cast_type_accepts_exact_refined_type(
 }
 
 fn exact_erased_object_cast_parts(expr: &Expr) -> Option<(&JavaType, &str)> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     let Expr::Var(local_name, _) = inner.as_ref() else {
@@ -62963,14 +62971,14 @@ fn lower_functional_cast_callback_unshaped(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = arg else {
+    let Expr::Cast { ty, expr: inner, .. } = arg else {
         return None;
     };
     if !java_type_is_known_functional_interface(ty) {
         return None;
     }
     match inner.as_ref() {
-        Expr::Lambda { params, body , ..} => Some(lower_callback_lambda_expr(params, body, env, ctx)),
+        Expr::Lambda { params, body, ..} => Some(lower_callback_lambda_expr(params, body, env, ctx)),
         Expr::MethodReference { target, method, .. } => {
             let plan = plan_method_reference_with_shape_env(target, method, env, ctx);
             Some(method_reference_expr(&plan))
@@ -67384,7 +67392,7 @@ fn lower_single_input_callback_arg(
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
     match arg {
-        Expr::Lambda { params, body , ..} if params.len() == 1 => {
+        Expr::Lambda { params, body, ..} if params.len() == 1 => {
             Some(lower_callback_lambda_expr_with_shapes(
                 params,
                 body,
@@ -67398,7 +67406,7 @@ fn lower_single_input_callback_arg(
         Expr::MethodReference { target, method, .. } => {
             lower_typed_single_input_method_reference(target, method, &element_shape, env, ctx)
         }
-        Expr::Cast { ty, expr } if java_type_is_known_functional_interface(ty) => {
+        Expr::Cast { ty, expr, .. } if java_type_is_known_functional_interface(ty) => {
             let cast_shape = functional_interface_single_input_shape(ty).unwrap_or(element_shape);
             lower_single_input_callback_arg(expr, cast_shape, env, ctx)
         }
@@ -67895,7 +67903,7 @@ fn lower_functional_callback_with_contract(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> RustExpr {
-    let Expr::Lambda { params, body , ..} = arg else {
+    let Expr::Lambda { params, body, ..} = arg else {
         return lower_functional_callback_with_contract_impl(arg, shape, returns_result, env, ctx);
     };
     let string_reference = |shape: &RustSlotShape| {
@@ -68127,7 +68135,7 @@ fn lower_functional_callback_with_contract_impl(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> RustExpr {
-    if let Expr::Lambda { params, body , ..} = arg
+    if let Expr::Lambda { params, body, ..} = arg
         && let Some((inputs, result, _)) = source_lambda_contract(shape, ctx)
         && inputs.len() == params.len()
     {
@@ -68478,7 +68486,7 @@ fn lower_functional_callback_with_contract_impl(
             callback_ctx,
         );
     }
-    let lowered = if let Expr::Lambda { params, body , ..} = arg {
+    let lowered = if let Expr::Lambda { params, body, ..} = arg {
         lower_callback_lambda_expr_with_shapes(
             params,
             body,
@@ -69012,7 +69020,7 @@ pub(crate) fn lower_native_boxed_compare_method_reference(
     comparator: &Expr, element: &RustSlotShape, left: RustExpr, right: RustExpr,
     env: &ShapeEnv, facts: &FactSet,
 ) -> Option<RustExpr> {
-    let Expr::MethodReference { target, method, receiver , ..} = comparator else { return None; };
+    let Expr::MethodReference { target, method, receiver, ..} = comparator else { return None; };
     if crate::method_reference_plan::bound_method_reference_source(target, receiver.as_deref(), env).is_some() { return None; }
     let crate::call_plan::NativeJavaInstanceMethod::PrimitiveCompareTo { source } =
         crate::call_plan::native_boxed_compare_method_reference(target, method, env.type_env(), facts)?
@@ -69270,7 +69278,7 @@ fn stream_like_map_result_element_shape(
     if !matches!(name.as_str(), "map" | "mapToPair") || args.len() != 1 {
         return None;
     }
-    let Expr::Lambda { params, body , ..} = &args[0] else {
+    let Expr::Lambda { params, body, ..} = &args[0] else {
         return None;
     };
     if params.len() != 1 {
@@ -76416,7 +76424,7 @@ fn cast_current_this_to_owned_current_type_needs_clone(
     if target_shape.ownership != OwnershipShape::Owned {
         return false;
     }
-    let Expr::Cast { expr, ty } = source else {
+    let Expr::Cast { expr, ty, .. } = source else {
         return false;
     };
     if !matches!(expr.as_ref(), Expr::This) {
@@ -79926,7 +79934,7 @@ fn lower_explicit_external_facade_cast_receiver(
             unwrap_required_java_value(value, ctx)
         } else { value });
     }
-    let Expr::Cast { ty, expr: inner } = receiver else {
+    let Expr::Cast { ty, expr: inner, .. } = receiver else {
         return None;
     };
     let cast_type = concrete_java_type_name(ty)?;
@@ -85958,7 +85966,7 @@ impl StreamComparatorLoweringContext<'_> {
         if sam.method() != "compare" || functional_interface_input_shapes_for_slot(&shape, ctx)?.len() != 2 { return None; }
         match comparator {
             Expr::Lambda { params, .. } if params.len() == 2 => {},
-            Expr::MethodReference { target, method, receiver , ..} => {
+            Expr::MethodReference { target, method, receiver, ..} => {
                 let nominal = callback_nominal_input_types(&shape, ctx)?;
                 // Reuse selected SOURCE invocation identity. Native Integer
                 // references have their separate typed admission path.
@@ -92903,11 +92911,13 @@ fn bind_anonymous_counter_field_reads(expr: &Expr, field: &str) -> Option<Expr> 
                 .collect::<Option<Vec<_>>>()?,
             resolved: resolved.clone(),
         }),
-        Expr::Cast { ty, expr } => Some(Expr::Cast {
+        Expr::Cast { ty, expr, origin } => Some(Expr::Cast {
+            origin: origin.clone(),
             ty: ty.clone(),
             expr: Box::new(bind_anonymous_counter_field_reads(expr, field)?),
         }),
-        Expr::InstanceOf { expr, ty, binding } => Some(Expr::InstanceOf {
+        Expr::InstanceOf { expr, ty, binding, origin } => Some(Expr::InstanceOf {
+            origin: origin.clone(),
             expr: Box::new(bind_anonymous_counter_field_reads(expr, field)?),
             ty: ty.clone(),
             binding: binding.clone(),
@@ -93324,7 +93334,7 @@ fn lower_priority_queue_lambda_comparator_constructor_expr(
     if !crate::stdlib::java_type_is_priority_queue(ty) {
         return None;
     }
-    let [Expr::Lambda { params, body , ..}] = args else {
+    let [Expr::Lambda { params, body, ..}] = args else {
         return None;
     };
     let [left, right] = params.as_slice() else {
@@ -94604,7 +94614,7 @@ fn lower_native_generic_composition_for_slot(
 fn lower_erased_native_array_cast_for_slot(
     expr: &Expr, env: &ShapeEnv, slot: &Slot, ctx: LowerCtx, refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty: ty @ JavaType::Array(_), expr: source } = expr else { return None; };
+    let Expr::Cast { ty: ty @ JavaType::Array(_), expr: source, .. } = expr else { return None; };
     let target = slot_target_shape(slot)?;
     if target.view == ViewShape::ReferenceArray || !target.native_allocation.shared() { return None; }
     let actual = physical_call_value_shape(source, env, ctx);
@@ -94766,7 +94776,7 @@ fn native_object_erasure_uses_default_backend(ty: &JavaType, ctx: LowerCtx) -> b
 }
 
 fn native_platform_object_upcast_operand<'a>(mut expr: &'a Expr, env: &ShapeEnv, ctx: LowerCtx) -> &'a Expr {
-    while let Expr::Cast { ty: JavaType::Named { name, args }, expr: source } = expr {
+    while let Expr::Cast { ty: JavaType::Named { name, args }, expr: source, .. } = expr {
         if !args.is_empty()
             || !native_object_erasure_uses_default_backend(&JavaType::Named { name: name.clone(), args: vec![] }, ctx)
             || env.type_env().is_type_parameter_name(name)
@@ -95020,7 +95030,7 @@ fn lower_stored_reference_array_for_slot(
     if matches!(expr, Expr::Literal(Literal::Null)) {
         return Some(RustExpr::Var("None".into()));
     }
-    if let Expr::Cast { ty, expr: source } = expr {
+    if let Expr::Cast { ty, expr: source, .. } = expr {
         let mut cast_shape = RustSlotShape::for_storage(ty.clone());
         crate::java_reference_array_plan::select_stored_view(
             &mut cast_shape,
@@ -95151,7 +95161,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     if let Some((value, actual)) = native_stream::lower_cast(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
-    if let Expr::Cast { ty, expr: source } = expr
+    if let Expr::Cast { ty, expr: source, .. } = expr
         && let Some((value, actual)) = source_object_clone::cast(ty, source, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
@@ -96000,7 +96010,7 @@ fn lower_expr_for_slot_with_refinements_impl(
             lowered
         };
     }
-    if let Expr::Cast { ty, expr: inner } = expr
+    if let Expr::Cast { ty, expr: inner, .. } = expr
         && let Some(inner_shape) = source_method_return_shape_for_call(inner, env, ctx)
         && let Some(downcast) = lower_boxed_source_interface_cast_to_type_param(
             ty,
@@ -96028,7 +96038,7 @@ fn lower_expr_for_slot_with_refinements_impl(
         // carrier; the destination slot was solved for the exact handle.
         return exact_erased_object;
     }
-    if let Expr::Cast { ty, expr: inner } = expr {
+    if let Expr::Cast { ty, expr: inner, .. } = expr {
         // Selected native producers publish their actual result before this
         // specialized hierarchy consumer decides whether erased recovery is
         // required. A fresh SOURCE clone is already a typed owner/variant.
@@ -97154,7 +97164,7 @@ fn lower_expr_for_slot_with_refinements_impl(
             lowered
         };
     }
-    if let Expr::Lambda { params, body , ..} = expr
+    if let Expr::Lambda { params, body, ..} = expr
         && let Some(return_shape) = callback_result_shape_from_functional_slot(&slot, ctx)
     {
         return lower_callback_lambda_expr_with_return_shape(
@@ -97896,7 +97906,7 @@ fn lower_source_producer_recovery_cast_for_slot(
         return Some(value);
     }
 
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     let JavaType::Named { name, args } = ty else {
@@ -98016,7 +98026,7 @@ fn lower_owning_source_producer_ingress_for_slot(
 ) -> Option<RustExpr> {
     let target = slot_target_shape(slot)?;
     let recipe = current_source_producer_header_recipe_for_slot(target, ctx)?;
-    let (source, raw_cast) = if let Expr::Cast { ty, expr: inner } = expr {
+    let (source, raw_cast) = if let Expr::Cast { ty, expr: inner, .. } = expr {
         if java_type_is_in_scope_type_parameter(crate::types::without_nullable(ty), ctx) { return None; }
         let JavaType::Named { name, args } = crate::types::without_nullable(ty) else { return None; };
         if !args.is_empty() { return None; }
@@ -98072,7 +98082,7 @@ fn lower_source_producer_same_header_cast_for_slot(
     expr: &Expr, env: &ShapeEnv, slot: &Slot, ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = expr else { return None; };
+    let Expr::Cast { ty, expr: inner, .. } = expr else { return None; };
     if java_type_is_in_scope_type_parameter(crate::types::without_nullable(ty), ctx) { return None; }
     let target = slot_target_shape(slot)?;
     let target_recipe = crate::source_callbacks::source_producer_header_recipe_for_slot(
@@ -98243,7 +98253,7 @@ fn lower_erased_producer_result_cast_value(
     let runtime_fragments = &runtime_builder;
     let runtime_value = (|| {
 
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     if let Some(actual) = physical_source_erased_result_shape(inner, ctx) {
@@ -98642,6 +98652,7 @@ fn lower_same_generic_interface_retarget_cast_for_slot(
     let Expr::Cast {
         ty: target_java_ty,
         expr: inner,
+        ..
     } = expr
     else {
         return None;
@@ -99052,7 +99063,7 @@ fn lower_reference_array_covariance_for_slot(
     // needs the payload's original element shape in order to perform the
     // invariant `Vec<S> -> Vec<T>` conversion, so retain the cast target as
     // the legality witness and lower the inner expression here.
-    let cast_inner_actual = if let Expr::Cast { ty, expr: inner } = expr
+    let cast_inner_actual = if let Expr::Cast { ty, expr: inner, .. } = expr
         && crate::types::sequence_element_type_after_optional(ty).is_some()
     {
         Some((
@@ -103918,7 +103929,7 @@ fn lower_functional_slot_lambda(
             },
         );
     }
-    let Expr::Lambda { params, body , ..} = expr else {
+    let Expr::Lambda { params, body, ..} = expr else {
         return None;
     };
     let shapes = functional_interface_input_shapes_for_slot(target, ctx)?;
@@ -104813,7 +104824,7 @@ fn native_enum_cast_shapes(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<(RustSlotShape, RustSlotShape)> {
-    let Expr::Cast { ty, expr: source } = expr else {
+    let Expr::Cast { ty, expr: source, .. } = expr else {
         return None;
     };
     let decl = find_source_enum_type_decl_for_java_type(ty, ctx)?;
@@ -104843,7 +104854,7 @@ fn native_enum_cast_shapes(
 
 fn lower_native_enum_cast(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<RustExpr> {
     let (mut actual, result) = native_enum_cast_shapes(expr, env, ctx)?;
-    let Expr::Cast { ty, expr: source } = expr else {
+    let Expr::Cast { ty, expr: source, .. } = expr else {
         return None;
     };
     actual.ownership = OwnershipShape::Owned;
@@ -104981,7 +104992,7 @@ fn lower_native_enum_value_for_slot(
 fn lower_erased_sequence_cast(
     expr: &Expr, env: &ShapeEnv, slot: Option<&Slot>, ctx: LowerCtx, refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: source } = expr else { return None; };
+    let Expr::Cast { ty, expr: source, .. } = expr else { return None; };
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
     if !effective.native_sequence_reference_carrier(ty) { return None; }
     let actual = physical_call_value_shape(source, env, ctx);
@@ -105016,7 +105027,7 @@ fn lower_erased_iterable_cast(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: source } = expr else {
+    let Expr::Cast { ty, expr: source, .. } = expr else {
         return None;
     };
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
@@ -106425,7 +106436,7 @@ fn lower_functional_cast_callback_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     if !matches!(
@@ -109194,7 +109205,7 @@ fn lower_primitive_casted_array_access(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = array else {
+    let Expr::Cast { ty, expr: inner, .. } = array else {
         return None;
     };
     let JavaType::Primitive(target) = ty else {
@@ -110656,7 +110667,7 @@ fn lower_optional_cast_source_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     let target = slot_target_shape(slot)?;
@@ -110711,7 +110722,7 @@ fn lower_typed_collection_value_cast_source_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     let target = slot_target_shape(slot)?;
@@ -110740,7 +110751,7 @@ fn lower_erased_object_raw_sequence_cast_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     let kind = crate::stdlib::java_collection_kind_for_type(ty)?;
@@ -110787,7 +110798,7 @@ fn lower_map_carrier_cast_source_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     let target = slot_target_shape(slot)?;
@@ -110854,7 +110865,7 @@ fn lower_erased_object_cast_for_erased_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     if !java_type_is_erased_object_name(ty)
@@ -110878,7 +110889,7 @@ fn lower_erased_object_cast_for_concrete_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     if !java_type_is_erased_object_name(ty) {
@@ -110940,7 +110951,7 @@ fn lower_concrete_cast_source_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     // Reference reification may use the destination's type. Numeric casts
@@ -110977,7 +110988,7 @@ fn lower_target_typed_external_call_cast_source_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     if matches!(ty, JavaType::Primitive(_)) {
@@ -111108,7 +111119,7 @@ fn lower_erased_external_call_cast_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     let target = slot_target_shape(slot)?;
@@ -111187,7 +111198,7 @@ fn lower_concrete_external_call_cast_for_erased_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     if java_type_is_erased_object_name(ty) || !slot_targets_erased_object_type_with_ctx(slot, ctx) {
@@ -111460,7 +111471,7 @@ fn lower_raw_erasure_cast_source_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     let target = slot_target_shape(slot)?;
@@ -111606,7 +111617,7 @@ fn lower_callback_call_expr_for_slot(
     let rust_args = args
         .iter()
         .map(|arg| match arg {
-            Expr::Lambda { params, body , ..} => lower_callback_lambda_expr_with_return_shape(
+            Expr::Lambda { params, body, ..} => lower_callback_lambda_expr_with_return_shape(
                 params,
                 body,
                 env,
@@ -125915,7 +125926,7 @@ fn lower_list_interface_expr(
             shape,
         ));
     }
-    if let Expr::Cast { ty, expr: source } = expr {
+    if let Expr::Cast { ty, expr: source, .. } = expr {
         let plan =
             crate::conversion_plan::plan_cast_conversion(source, ty, env, ctx.expr_shape_context());
         if !matches!(
@@ -137960,7 +137971,7 @@ class Child extends Base {}
         let mut env=ShapeEnv::new();
         let mut array=RustSlotShape::for_storage(JavaType::Array(Box::new(crate::parser::parse_type("Object"))));
         array.view=ViewShape::ReferenceArray;env.insert_local_shape("values",array);
-        let expr=Expr::Cast{ty:crate::parser::parse_type("java.lang.String"),expr:Box::new(Expr::ArrayAccess(Box::new(Expr::Var("values".into(), Default::default())),Box::new(Expr::Literal(Literal::Int(0)))))};
+        let expr=Expr::Cast{ origin: Default::default(),ty:crate::parser::parse_type("java.lang.String"),expr:Box::new(Expr::ArrayAccess(Box::new(Expr::Var("values".into(), Default::default())),Box::new(Expr::Literal(Literal::Int(0)))))};
         for mode in [ResultPropagationMode::Propagate,ResultPropagationMode::UncaughtPanic] {
             let ctx=LowerCtx{result_propagation_mode:mode,..base};
             let mut target=RustSlotShape::for_storage(crate::types::nullable_java_type(crate::parser::parse_type("java.lang.String")));
@@ -138863,7 +138874,7 @@ class Child extends Base {}
         let ctx = native_string_array_test_ctx();
         let mut env = ShapeEnv::new();
         let qualified = JavaType::Named { name: "java.lang.String".into(), args: vec![] };
-        let null_cast = Expr::Cast { ty: qualified.clone(), expr: Box::new(Expr::Literal(Literal::Null)) };
+        let null_cast = Expr::Cast { origin: Default::default(), ty: qualified.clone(), expr: Box::new(Expr::Literal(Literal::Null)) };
         let actual = native_string_format_template_header_shape(&null_cast, &env, ctx)
             .expect("qualified null cast keeps the selected native nullable header");
         assert!(actual.optional_element_type().is_some());
@@ -139447,7 +139458,7 @@ class CallbackHolder {
         receiver.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, sync);
         receiver.require_native_allocation_at(&[0], receiver.native_allocation);
         receiver.erased_reference_storage.require_canonical_at(&[0, 0]);
-        let source = Expr::Cast {
+        let source = Expr::Cast { origin: Default::default(),
             ty: declared.clone(), expr: Box::new(Expr::Literal(Literal::Null)),
         };
         (source, receiver, RustSlotShape::for_storage(declared))
@@ -139861,7 +139872,7 @@ class CallbackHolder {
         ).is_some(), "fully qualified native owner is not the raw List binder");
         for name in ["List", "foreign.List", "java.fake.List"] {
             let ty = JavaType::Named { name: name.into(), args: Vec::new() };
-            let cast = Expr::Cast { ty: ty.clone(), expr: Box::new(Expr::Literal(Literal::Null)) };
+            let cast = Expr::Cast { origin: Default::default(), ty: ty.clone(), expr: Box::new(Expr::Literal(Literal::Null)) };
             assert!(native_bulk_null_source_plan(
                 NativeCollectionMethod::AddAll, &cast, &receiver, &RustSlotShape::for_storage(ty), &env, ctx,
             ).is_none(), "no native authority from {name}");
@@ -139886,7 +139897,7 @@ class CallbackHolder {
         let resolved = crate::resolve::resolve_program(&source.program, source.diagnostics);
         let source_ctx = lower_test_ctx_with_facts(resolved.facts);
         let ty = crate::parser::parse_hierarchy_type("List<Object>");
-        let cast = Expr::Cast { ty: ty.clone(), expr: Box::new(Expr::Literal(Literal::Null)) };
+        let cast = Expr::Cast { origin: Default::default(), ty: ty.clone(), expr: Box::new(Expr::Literal(Literal::Null)) };
         assert!(native_bulk_null_source_plan(
             NativeCollectionMethod::AddAll, &cast, &receiver, &RustSlotShape::for_storage(ty), &env, source_ctx,
         ).is_none(), "source List is not a native null-source contract");
@@ -152058,7 +152069,7 @@ class ResourceInitializerLiveness {
         refinements
             .exact_erased_object_locals
             .insert("item".to_string(), exact_ty.clone());
-        let expr = Expr::Cast {
+        let expr = Expr::Cast { origin: Default::default(),
             ty: exact_ty,
             expr: Box::new(Expr::Var("item".to_string(), Default::default())),
         };
@@ -157041,7 +157052,7 @@ fn lower_native_numeric_canonical_boundary(
     let target = slot_target_shape(slot)?;
     if !crate::erased_reference_storage::canonical_header_slot(target, ctx.facts) { return None; }
     let (source, upcast) = match expr {
-        Expr::Cast { ty, expr: inner } => {
+        Expr::Cast { ty, expr: inner, .. } => {
             let required = crate::types::without_nullable(ty);
             let JavaType::Named { name, args } = required else { return None; };
             if !args.is_empty() || !matches!(name.as_str(), "Number" | "java.lang.Number")

@@ -2061,7 +2061,7 @@ fn expr_has_checked_cast(
         if found {
             return;
         }
-        if let Expr::Cast { ty, expr } = expr {
+        if let Expr::Cast { ty, expr, .. } = expr {
             if !matches!(ty, JavaType::Primitive(_) | JavaType::Void)
                 && !matches!(expr.as_ref(), Expr::Literal(crate::java_ir::Literal::Null))
             {
@@ -3109,7 +3109,7 @@ fn block_has_unhandled_nullable_boolean_unboxing(
                 Expr::Binary { op: BinaryOp::And | BinaryOp::Or, left, right } => {
                     found = nullable_boolean(left, env) || nullable_boolean(right, env);
                 }
-                Expr::Unary { op: UnaryOp::Not, expr } | Expr::Cast { ty: JavaType::Primitive(PrimitiveType::Boolean), expr } => {
+                Expr::Unary { op: UnaryOp::Not, expr } | Expr::Cast { ty: JavaType::Primitive(PrimitiveType::Boolean), expr, .. } => {
                     found = nullable_boolean(expr, env);
                 }
                 Expr::Ternary { condition, .. } => found = nullable_boolean(condition, env),
@@ -3376,6 +3376,7 @@ fn block_has_unhandled_shaped_call_null_check(
                 Expr::Cast {
                     ty: JavaType::Primitive(_),
                     expr,
+                    ..
                 } => {
                     found = nullable(expr, env);
                     return;
@@ -3674,7 +3675,7 @@ fn source_field_lambda_creation_target(
 ) -> Option<crate::slot_shape::RustSlotShape> {
     if std::ptr::eq(root, site) { return target.cloned(); }
     match root {
-        Expr::Cast { ty, expr } => {
+        Expr::Cast { ty, expr, .. } => {
             let shape = crate::shape_projection::storage_shape_for_java_type(ctx.representations()?, ty.clone());
             source_field_lambda_creation_target(expr, site, Some(&shape), env, ctx)
         }
@@ -3967,7 +3968,7 @@ fn collect_typed_source_field_lambdas_in_expr(
                 );
             }
         }
-        let Expr::Lambda { params: source_params, body , ..} = node else { return; };
+        let Expr::Lambda { params: source_params, body, ..} = node else { return; };
         let Some(key) = sites.source_lambda_callable(body, creator) else { return; };
         keys.source_creations.borrow_mut().insert(key.clone());
         keys.visited_synthetics.borrow_mut().insert(key.clone());
@@ -4435,14 +4436,14 @@ fn block_has_unhandled_nullable_callback_receiver(
                 && input.optional_element_type().is_some()
             {
                 found |= match comparator {
-                    Expr::Lambda { params, body , ..} => {
+                    Expr::Lambda { params, body, ..} => {
                         let names = params.iter().map(|parameter| parameter.name.clone()).collect::<HashSet<_>>();
                         match body {
                             crate::java_ir::LambdaBody::Expr(value) => expr_has_nullable_receiver_deref(value, &names),
                             crate::java_ir::LambdaBody::Block(block) => block_has_unhandled_nullable_receiver_deref(block, &names),
                         }
                     }
-                    Expr::MethodReference { target, method, receiver , ..} => {
+                    Expr::MethodReference { target, method, receiver, ..} => {
                         // Binary references use one receiver plus one argument,
                         // or two static arguments. The unary callback selector
                         // probes different arities and cannot prove this cut.
@@ -5765,7 +5766,7 @@ fn cause_or_self_rethrow_target<'a>(
     else {
         return None;
     };
-    let Expr::Cast { ty: cast_ty, expr } = then_expr else {
+    let Expr::Cast { ty: cast_ty, expr, .. } = then_expr else {
         return None;
     };
     if exception_class_name(ty) != exception_class_name(cast_ty) || expr.as_ref() != cause.as_ref()
@@ -7877,7 +7878,7 @@ class Use {
         };
         let cause_runtime_rethrow = Expr::Ternary {
             origin: Default::default(),
-            condition: Box::new(Expr::InstanceOf {
+            condition: Box::new(Expr::InstanceOf { origin: Default::default(),
                 expr: Box::new(cause_expr.clone()),
                 ty: JavaType::Named {
                     name: "RuntimeException".to_string(),
@@ -7885,7 +7886,7 @@ class Use {
                 },
                 binding: None,
             }),
-            then_expr: Box::new(Expr::Cast {
+            then_expr: Box::new(Expr::Cast { origin: Default::default(),
                 ty: JavaType::Named {
                     name: "RuntimeException".to_string(),
                     args: Vec::new(),
@@ -8460,7 +8461,7 @@ mod qualified_new_receiver_effect_contracts {
         let variable=Expr::Var("outer".into(), Default::default());
         assert!(qualified_new_qualifier_may_be_null(&variable,&env,ctx));
         assert!(qualified_new_qualifier_may_be_null(&Expr::Literal(crate::java_ir::Literal::Null),&env,ctx));
-        let null=Expr::Cast{ty:outer,expr:Box::new(Expr::Literal(crate::java_ir::Literal::Null))};
+        let null=Expr::Cast{ origin: Default::default(),ty:outer,expr:Box::new(Expr::Literal(crate::java_ir::Literal::Null))};
         assert!(qualified_new_qualifier_may_be_null(&null,&env,ctx),"cast-null retains intrinsic receiver NPE");
         assert!(!qualified_new_qualifier_may_be_null(&Expr::This,&env,ctx));
         env.set_local_proven_non_null("outer",true);

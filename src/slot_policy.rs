@@ -690,7 +690,7 @@ fn expr_assigns_to_binding(expr: &Expr, binding_name: &str, binding_shadowed: bo
             expr_assigns_to_binding(array, binding_name, binding_shadowed)
                 || expr_assigns_to_binding(index, binding_name, binding_shadowed)
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             let lambda_binding_shadowed = binding_shadowed
                 || params
                     .iter()
@@ -1947,7 +1947,7 @@ mod tests {
     fn idless_borrowed_return_policy_ignores_pattern_binding_assignment() {
         let method = private_static_idless_method_with_body(vec![
             Stmt::If {
-                condition: Expr::InstanceOf {
+                condition: Expr::InstanceOf { origin: Default::default(),
                     expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
@@ -1984,7 +1984,7 @@ mod tests {
         let method = private_static_idless_method_with_body(vec![
             Stmt::Expr(Expr::Ternary {
                 origin: Default::default(),
-                condition: Box::new(Expr::InstanceOf {
+                condition: Box::new(Expr::InstanceOf { origin: Default::default(),
                     expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
@@ -2020,7 +2020,7 @@ mod tests {
         let method = private_static_idless_method_with_body(vec![
             Stmt::Expr(Expr::Binary {
                 op: BinaryOp::And,
-                left: Box::new(Expr::InstanceOf {
+                left: Box::new(Expr::InstanceOf { origin: Default::default(),
                     expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
@@ -2057,7 +2057,7 @@ mod tests {
                 op: BinaryOp::Or,
                 left: Box::new(Expr::Unary {
                     op: UnaryOp::Not,
-                    expr: Box::new(Expr::InstanceOf {
+                    expr: Box::new(Expr::InstanceOf { origin: Default::default(),
                         expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                         ty: JavaType::String,
                         binding: Some("value".to_string()),
@@ -2091,7 +2091,7 @@ mod tests {
     #[test]
     fn idless_borrowed_return_policy_rejects_pattern_binding_return() {
         let method = private_static_idless_method_with_body(vec![Stmt::If {
-            condition: Expr::InstanceOf {
+            condition: Expr::InstanceOf { origin: Default::default(),
                 expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                 ty: JavaType::String,
                 binding: Some("value".to_string()),
@@ -2125,7 +2125,7 @@ mod tests {
                 op: UnaryOp::Not,
                 expr: Box::new(Expr::Unary {
                     op: UnaryOp::Not,
-                    expr: Box::new(Expr::InstanceOf {
+                    expr: Box::new(Expr::InstanceOf { origin: Default::default(),
                         expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                         ty: JavaType::String,
                         binding: Some("value".to_string()),
@@ -2160,7 +2160,7 @@ mod tests {
             Stmt::If {
                 condition: Expr::Unary {
                     op: UnaryOp::Not,
-                    expr: Box::new(Expr::InstanceOf {
+                    expr: Box::new(Expr::InstanceOf { origin: Default::default(),
                         expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                         ty: JavaType::String,
                         binding: Some("value".to_string()),
@@ -2200,7 +2200,7 @@ mod tests {
         let method = private_static_idless_method_with_body(vec![Stmt::If {
             condition: Expr::Unary {
                 op: UnaryOp::Not,
-                expr: Box::new(Expr::InstanceOf {
+                expr: Box::new(Expr::InstanceOf { origin: Default::default(),
                     expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
@@ -2234,7 +2234,7 @@ mod tests {
     fn idless_borrowed_return_policy_ignores_while_pattern_binding_assignment() {
         let method = private_static_idless_method_with_body(vec![
             Stmt::While {
-                condition: Expr::InstanceOf {
+                condition: Expr::InstanceOf { origin: Default::default(),
                     expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
@@ -2269,7 +2269,7 @@ mod tests {
     #[test]
     fn idless_borrowed_return_policy_rejects_while_pattern_binding_return() {
         let method = private_static_idless_method_with_body(vec![Stmt::While {
-            condition: Expr::InstanceOf {
+            condition: Expr::InstanceOf { origin: Default::default(),
                 expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                 ty: JavaType::String,
                 binding: Some("value".to_string()),
@@ -2301,7 +2301,7 @@ mod tests {
         let method = private_static_idless_method_with_body(vec![
             Stmt::For {
                 init: Vec::new(),
-                condition: Some(Expr::InstanceOf {
+                condition: Some(Expr::InstanceOf { origin: Default::default(),
                     expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
@@ -2338,7 +2338,7 @@ mod tests {
     fn idless_borrowed_return_policy_rejects_for_pattern_binding_return() {
         let method = private_static_idless_method_with_body(vec![Stmt::For {
             init: Vec::new(),
-            condition: Some(Expr::InstanceOf {
+            condition: Some(Expr::InstanceOf { origin: Default::default(),
                 expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                 ty: JavaType::String,
                 binding: Some("value".to_string()),
@@ -2462,7 +2462,7 @@ mod tests {
             Stmt::Switch {
                 selector: Expr::Var("input".to_string(), Default::default()),
                 cases: vec![crate::java_ir::SwitchCase {
-                    labels: vec![crate::java_ir::SwitchLabel::Expr(Expr::InstanceOf {
+                    labels: vec![crate::java_ir::SwitchLabel::Expr(Expr::InstanceOf { origin: Default::default(),
                         expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                         ty: JavaType::String,
                         binding: Some("value".to_string()),
@@ -2497,7 +2497,7 @@ mod tests {
         let method = private_static_idless_method_with_body(vec![Stmt::Switch {
             selector: Expr::Var("input".to_string(), Default::default()),
             cases: vec![crate::java_ir::SwitchCase {
-                labels: vec![crate::java_ir::SwitchLabel::Expr(Expr::InstanceOf {
+                labels: vec![crate::java_ir::SwitchLabel::Expr(Expr::InstanceOf { origin: Default::default(),
                     expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                     ty: JavaType::String,
                     binding: Some("value".to_string()),
@@ -2528,7 +2528,7 @@ mod tests {
             Stmt::Expr(Expr::Switch {
                 selector: Box::new(Expr::Var("input".to_string(), Default::default())),
                 cases: vec![crate::java_ir::SwitchExprCase {
-                    labels: vec![crate::java_ir::SwitchLabel::Expr(Expr::InstanceOf {
+                    labels: vec![crate::java_ir::SwitchLabel::Expr(Expr::InstanceOf { origin: Default::default(),
                         expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                         ty: JavaType::String,
                         binding: Some("value".to_string()),
@@ -2593,7 +2593,7 @@ mod tests {
                 selector: Box::new(Expr::Var("input".to_string(), Default::default())),
                 cases: vec![
                     crate::java_ir::SwitchExprCase {
-                        labels: vec![crate::java_ir::SwitchLabel::Expr(Expr::InstanceOf {
+                        labels: vec![crate::java_ir::SwitchLabel::Expr(Expr::InstanceOf { origin: Default::default(),
                             expr: Box::new(Expr::Var("input".to_string(), Default::default())),
                             ty: JavaType::String,
                             binding: Some("value".to_string()),

@@ -37,6 +37,10 @@ fn genuine_helper_case(package: Option<&str>) {
  public static Target target(Object value){return Probe.<Target>id(value);}
  public static Target[] array(Object value){return Probe.<Target[]>id(value);}
  public static Object wide(Object value){return Probe.<String>id(value);}
+ public static Target explicit(Object value){return (Target)value;}
+ public static String explicitText(Object value){return (String)value;}
+ public static boolean isTarget(Object value){return value instanceof Target;}
+ public static boolean isText(Object value){return value instanceof String;}
 }"#
         ),
     )
@@ -165,6 +169,65 @@ fn genuine_helper_case(package: Option<&str>) {
         .into_iter()
         .collect()
     );
+    use crate::{
+        jvm_cast_helpers::HelperOperation as Op, original_java_authority::TypeOperationCompletion,
+    };
+    let mut predicates = BTreeSet::new();
+    let mut explicit_casts = BTreeSet::new();
+    let mut identity = false;
+    for row in environment.type_operation_inventory().unwrap() {
+        let operation = match row.completion() {
+            TypeOperationCompletion::ReferenceCast => Op::CheckCast,
+            TypeOperationCompletion::InstanceOf => Op::InstanceOf,
+            TypeOperationCompletion::ObjectIdentity => {
+                identity = true;
+                assert!(row.reference_target().is_none());
+                continue;
+            }
+        };
+        let target = row.reference_target().unwrap();
+        let method = catalog
+            .method_for_reference_target(target, operation)
+            .unwrap();
+        assert_eq!(method.operation(), operation);
+        assert_eq!(method.descriptor(), operation.descriptor());
+        catalog
+            .validate_member(method.owner(), method.name(), method.descriptor())
+            .unwrap();
+        let wrong = match operation {
+            Op::CheckCast => Op::InstanceOf,
+            Op::InstanceOf => Op::CheckCast,
+        };
+        assert!(method
+            .owner()
+            .validate_method(method.name(), wrong.descriptor())
+            .is_err());
+        match operation {
+            Op::CheckCast => {
+                explicit_casts.insert(target.descriptor().to_owned());
+                let result_method = catalog.method_for_target(target).unwrap();
+                assert_eq!(
+                    result_method, method,
+                    "same target cast deduplicates across independent authorities"
+                );
+            }
+            Op::InstanceOf => {
+                predicates.insert(target.descriptor().to_owned());
+            }
+        }
+    }
+    assert!(
+        identity,
+        "the genuine erased T cast needs no mechanical operation"
+    );
+    let expected_types = BTreeSet::from([
+        "Ljava/lang/String;".to_owned(),
+        format!("L{target_internal};"),
+    ]);
+    assert_eq!(predicates, expected_types);
+    assert_eq!(explicit_casts, expected_types);
+    assert!(helper_source.contains(" instanceof "));
+    assert!(!helper_source.contains("static {"));
     let definitions =
         crate::jvm_definition_plan::DefinitionPlan::from_expected(first.clone()).unwrap();
     let order = definitions.order();

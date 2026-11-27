@@ -7,7 +7,7 @@ pub(super) fn lower(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<(RustExpr, RustSlotShape)> {
-    let Expr::Cast { ty, expr: inner } = expr else {
+    let Expr::Cast { ty, expr: inner, .. } = expr else {
         return None;
     };
     if !source_throwable::authenticated(ty, ctx) {

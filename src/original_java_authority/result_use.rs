@@ -181,7 +181,7 @@ fn source_type<'a>(
     }
     None
 }
-fn parse_target(
+pub(super) fn parse_target(
     text: &str,
     sources: &BTreeMap<PathBuf, String>,
     parsed: &mut BTreeMap<PathBuf, crate::parser::ParsedProgram>,

@@ -6435,7 +6435,7 @@ pub fn actual_shape_for_slot_expr(
     env: &ShapeEnv,
     ctx: ExprShapeContext<'_>,
 ) -> RustSlotShape {
-    if let Expr::Cast { ty, expr: inner } = expr {
+    if let Expr::Cast { ty, expr: inner, .. } = expr {
         let inner_shape = infer_expr_shape_with_context(inner, env, ctx);
         if cast_target_only_erases_generic_detail(&inner_shape.java_ty, ty) {
             inner_shape

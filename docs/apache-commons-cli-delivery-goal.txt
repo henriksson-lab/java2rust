@@ -1,4 +1,16 @@
 Latest active checkpoint, 2026-11-27:
+docs/commons-cli-reference-operators-checkpoint.txt records exact operator-site
+CAST/INSTANCEOF authority, typed5-byte helpers, upfront JVM world and public GEN
+boundary,18cohorts/19-row new parity and fresh56callback/82-row CLI parity.
+Fresh420-site diagnostic preserves ALL337prior lowered callbacks and adds8
+(345lowered/75notlowered). Five Native preservation executions pass; explicit
+pre-existing SourceThrowable compilation and stale layering guard failures remain
+reported. Whole generated crate/full CLI acceptance stays UNPROVED.
+All delivery requirements below remain unchanged. Goal ACTIVE.
+
+----- Earlier checkpoints (historical where superseded) -----
+
+Latest active checkpoint, 2026-11-27:
 docs/commons-cli-class-literal-checkpoint.txt records exact literal-site authority,
 noninitializing JDK array-Class tokens,10-row real component parity, five Native
 Class contracts, runtime5/docs7,26-row composition and fresh56callback/82-row CLI

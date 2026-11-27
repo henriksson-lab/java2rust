@@ -1037,6 +1037,7 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &ValueScope<'_>
         Expr::Cast {
             ty: declared,
             expr: value,
+            ..
         }
         | Expr::InstanceOf {
             ty: declared,
@@ -1046,7 +1047,7 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &ValueScope<'_>
             ty_in_scope(declared, substitutions, values);
             expr(value, substitutions, values);
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             for param in params.iter_mut() {
                 if let Some(declared) = &mut param.ty {
                     ty_in_scope(declared, substitutions, values);

@@ -33,7 +33,7 @@ pub(super) fn record_sources(
     context: &UsageAnalysisContext<'_>,
 ) {
     match expr {
-        Expr::Cast { ty, expr } if is_reference_type(ty) => {
+        Expr::Cast { ty, expr, .. } if is_reference_type(ty) => {
             // Reference casts preserve null; primitive unboxing/conversion does not.
             record_sources(expr, facts, owner, types, context);
         }

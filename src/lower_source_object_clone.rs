@@ -694,7 +694,7 @@ mod prepared_contracts {
             "{text}"
         );
         assert!(!text.contains("downcast"), "{text}");
-        let wrapper = Expr::Cast {
+        let wrapper = Expr::Cast { origin: Default::default(),
             ty: JavaType::Named {
                 name: "Other".into(),
                 args: vec![],
@@ -793,7 +793,7 @@ mod prepared_contracts {
         let (expression, env, ctx) = input(
             "class P implements Cloneable{int n; Object copy() throws CloneNotSupportedException{return(Other)super.clone();}static int run(){P original=new P();P alias=original;alias.n=3;return original.n;}}class Other{}",
         );
-        let Expr::Cast { ty, expr: source } = expression else {
+        let Expr::Cast { ty, expr: source, .. } = expression else {
             panic!("actual unrelated source cast")
         };
         assert!(selected_class_target(ty, &env, ctx).is_some());

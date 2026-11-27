@@ -4918,7 +4918,7 @@ fn collect_dispatch_requirement_facts_from_stmt(stmt: &Stmt, facts: &mut FactSet
 
 fn collect_dispatch_requirement_facts_from_expr(expr: &Expr, facts: &mut FactSet) {
     match expr {
-        Expr::Cast { ty, expr } => {
+        Expr::Cast { ty, expr, .. } => {
             push_dispatch_requirement_fact(facts, ty, DispatchRequirementKind::NeedsDowncast);
             collect_dispatch_requirement_facts_from_expr(expr, facts);
         }
@@ -7603,7 +7603,7 @@ fn walk_expr_with_types(expr: &Expr, types: &TypeEnv, visit: &mut impl FnMut(&Ex
     walk_expr_outside_lambdas(expr, &mut |expr| {
         visit(expr, types);
         match expr {
-            Expr::Lambda { params, body , ..} => {
+            Expr::Lambda { params, body, ..} => {
                 let mut nested = types.clone();
                 for param in params {
                     // Do not accidentally inherit an outer binding's type for
@@ -8175,7 +8175,7 @@ mod tests {
     #[test]
     fn dispatch_requirement_scan_sees_qualified_new_receiver() {
         let expr = qualified_new_expr(
-            Expr::Cast {
+            Expr::Cast { origin: Default::default(),
                 ty: JavaType::Named {
                     name: "Target".to_string(),
                     args: Vec::new(),

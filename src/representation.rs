@@ -3376,6 +3376,9 @@ impl RepresentationPlan {
         program: &Program,
         anonymous_context: &Program,
     ) -> Vec<RepresentationDiagnostic> {
+        // These diagnostics describe Native layout and trait products. The JVM
+        // owns that storage/inheritance; its member and body checks are separate.
+        if self.world_plan.is_jvm() { return Vec::new(); }
         self.diagnostics
             .iter()
             .cloned()
@@ -3393,6 +3396,7 @@ impl RepresentationPlan {
     }
 
     pub fn diagnostics_for_type(&self, ty: &TypeDecl) -> Vec<RepresentationDiagnostic> {
+        if self.world_plan.is_jvm() { return Vec::new(); }
         hierarchy_edge_diagnostic_policy(ty, self).into_diagnostics()
     }
 

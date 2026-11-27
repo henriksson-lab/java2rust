@@ -8394,7 +8394,7 @@ fn lower_consumes_cast_and_instanceof_plans_without_rechecking_representation_fa
         .and_then(|tail| tail.split("fn lower_callback_lambda_expr").next())
         .expect("expression lowering function should be present");
     let cast_instanceof_branch = expression_lowering
-        .split("Expr::Cast { ty, expr } =>")
+        .split("Expr::Cast { ty, expr, .. } =>")
         .nth(1)
         .and_then(|tail| tail.split("Expr::ClassLiteral(ty, _)").next())
         .expect("cast and instanceof lowering branch should be present");

@@ -2557,7 +2557,7 @@ impl ConstructorPublicationScan {
                 false
             }
             Expr::ArrayInitializer(items) => { for item in items { let retained = self.expression(item, locals); self.needs_header |= retained; } false }
-            Expr::Lambda { params, body , ..} => {
+            Expr::Lambda { params, body, ..} => {
                 let mut captured = Self { fields: self.fields.clone(), self_calls: self.self_calls.clone(), ..Self::default() };
                 let mut scope = locals.clone(); for param in params { scope.insert(param.name.clone(), false); scope.insert(param.source_name.clone(), false); }
                 match body { LambdaBody::Expr(body) => { captured.expression(body, &mut scope); }, LambdaBody::Block(body) => captured.block(body, &mut scope) }
@@ -3774,7 +3774,7 @@ fn collect_anonymous_body_facts_from_expr(
             }
             collect_anonymous_body_facts_from_expr(expr, owner, program, declared, locals, into);
         }
-        Expr::Cast { ty, expr } => {
+        Expr::Cast { ty, expr, .. } => {
             record_erased_reference_storage(ty, expr, owner, program, declared, locals, into);
             collect_anonymous_body_facts_from_expr(expr, owner, program, declared, locals, into);
         }
@@ -4449,7 +4449,7 @@ fn mark_captures_in_expr(
                 mark_anonymous_capture_aliases(body, owner, declared, outer_locals, into);
             }
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             let mut lambda_bound = bound.clone();
             lambda_bound.extend(params.iter().map(|param| param.name.clone()));
             match body {

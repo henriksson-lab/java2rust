@@ -53,6 +53,7 @@ fn closed_constant(expr: &Expr, scope: &ConstantScope) -> Option<ConstantValue> 
         Expr::Cast {
             ty: JavaType::Primitive(_),
             expr,
+            ..
         } => {
             closed_constant(expr, scope)?;
         }

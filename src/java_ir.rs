@@ -611,10 +611,12 @@ pub enum Expr {
         resolved: Option<ResolvedConstructor>,
     },
     Cast {
+        origin: crate::original_java_authority::TypeOperationExprOrigin,
         ty: JavaType,
         expr: Box<Expr>,
     },
     InstanceOf {
+        origin: crate::original_java_authority::TypeOperationExprOrigin,
         expr: Box<Expr>,
         ty: JavaType,
         binding: Option<String>,

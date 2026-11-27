@@ -24,6 +24,11 @@ mod jvm_result_use_component_tests;
 #[cfg(test)]
 mod jvm_class_literal_component_tests;
 #[cfg(test)]
+mod jvm_type_operation_component_tests;
+#[cfg(test)]
+#[path = "batch_world_context_tests.rs"]
+mod batch_world_context_contracts;
+#[cfg(test)]
 mod jvm_cli_callback_tests;
 mod native_character_original_provider;
 mod native_file_input_stream_original_provider;
@@ -1604,6 +1609,25 @@ fn shared_batch_scope_diagnostics(resolved:&DiagnosticBag)->DiagnosticBag {
 
 fn build_batch_translation_context(
     source_program: Program,
+    summary_program: Program,
+    context_sources_are_emitted: bool,
+    external_facts: &FactSet,
+    source_emission: &source_emission::SourceEmissionPlan,
+    event_sink: Option<&(dyn Fn(BatchTranslationEvent) + Send + Sync)>,
+    batch_start: Instant,
+    prepared_types: Option<Arc<original_string_type_binding::PreparedOriginalTypeUnits>>,
+) -> BatchTranslationContextBuild {
+    build_batch_translation_context_with_world(
+        source_program, summary_program, context_sources_are_emitted,
+        external_facts, source_emission, event_sink, batch_start, prepared_types,
+        execution_world::WorldPlan::default(),
+    )
+}
+
+/// Select physical representation before solving signatures and publishing
+/// layout products. A world supplies no original member/body authority.
+fn build_batch_translation_context_with_world(
+    source_program: Program,
     mut summary_program: Program,
     context_sources_are_emitted: bool,
     external_facts: &FactSet,
@@ -1611,6 +1635,7 @@ fn build_batch_translation_context(
     event_sink: Option<&(dyn Fn(BatchTranslationEvent) + Send + Sync)>,
     batch_start: Instant,
     prepared_types: Option<Arc<original_string_type_binding::PreparedOriginalTypeUnits>>,
+    world: execution_world::WorldPlan,
 ) -> BatchTranslationContextBuild {
     let mut timings = BatchTranslationTimings::default();
     let mut analysis_profile = BatchAnalysisProfile {
@@ -1701,6 +1726,7 @@ fn build_batch_translation_context(
             &support_program, &semantic.facts,
             source_symbols.current_prepared_source_aliases(&support_program).as_ref(),
         );
+    representations = representations.with_world_plan(world.clone());
     representations.project_source_hierarchy_carriers_into_facts(&mut semantic.facts);
     timings.global_representation_ms = representation_start.elapsed().as_millis();
     emit_batch_phase_progress(
@@ -1742,14 +1768,16 @@ fn build_batch_translation_context(
         );
     timings.global_signature_ms = signature_start.elapsed().as_millis();
     let (signature_plan, signature_profile) = profiled_signatures.into_parts();
-    representations.source_generic_allocations = signature_plan.source_generic_allocations.clone();
-    representations.install_hierarchy_products(&support_program, &signature_plan);
-    representations.complete_construction_headers(&support_program, &semantic.facts, &signature_plan);
-    representations.record_certified_flattened_state_base_edges(&support_program, &summary_program, &semantic.facts);
-    source_interface_projection::publish_with_signature_context_and_emission_plan(
-        &support_program, &summary_program, &mut semantic.facts,
-        &representations, &signature_plan, source_emission,
-    );
+    if !world.is_jvm() {
+        representations.source_generic_allocations = signature_plan.source_generic_allocations.clone();
+        representations.install_hierarchy_products(&support_program, &signature_plan);
+        representations.complete_construction_headers(&support_program, &semantic.facts, &signature_plan);
+        representations.record_certified_flattened_state_base_edges(&support_program, &summary_program, &semantic.facts);
+        source_interface_projection::publish_with_signature_context_and_emission_plan(
+            &support_program, &summary_program, &mut semantic.facts,
+            &representations, &signature_plan, source_emission,
+        );
+    }
     analysis_profile.signature = signature_profile;
     emit_batch_phase_progress(
         event_sink,
@@ -3046,11 +3074,11 @@ fn rewrite_type_name_in_expr(expr: &mut Expr, old_name: &str, new_name: &str) {
                 rewrite_type_name_in_resolved_constructor(resolved, old_name, new_name);
             }
         }
-        Expr::Cast { ty, expr } | Expr::InstanceOf { ty, expr, .. } => {
+        Expr::Cast { ty, expr, .. } | Expr::InstanceOf { ty, expr, .. } => {
             rewrite_type_name_in_java_type(ty, old_name, new_name);
             rewrite_type_name_in_expr(expr, old_name, new_name);
         }
-        Expr::Lambda { params, body , ..} => {
+        Expr::Lambda { params, body, ..} => {
             for param in params {
                 if let Some(ty) = &mut param.ty {
                     rewrite_type_name_in_java_type(ty, old_name, new_name);

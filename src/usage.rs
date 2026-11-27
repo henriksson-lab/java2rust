@@ -3509,7 +3509,7 @@ fn collect_source_functional_value_contract(
         return;
     }
     let (ty, expr) = match expr {
-        Expr::Cast { ty, expr }
+        Expr::Cast { ty, expr, .. }
             if context
                 .source_symbols
                 .source_functional_interface_call(ty)
@@ -3552,7 +3552,7 @@ fn collect_source_constructor_callback_arguments(
 fn callback_value_needs_contract(expr: &Expr) -> bool {
     match expr {
         Expr::Lambda { .. } | Expr::MethodReference { .. } => true,
-        Expr::Cast { ty, expr } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => {
+        Expr::Cast { ty, expr, .. } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => {
             callback_value_needs_contract(expr)
         }
         Expr::Ternary {
@@ -3622,7 +3622,7 @@ fn collect_typed_callback_body(
     }
     let contract = context.child_for(formal.clone());
     match expr {
-        Expr::Lambda { params, body , ..} if params.len() == inputs.len() => {
+        Expr::Lambda { params, body, ..} if params.len() == inputs.len() => {
             if !context
                 .consumed_callback_bodies
                 .insert(SourceLambdaBodyKey::for_lambda(body))
@@ -3710,7 +3710,7 @@ fn collect_typed_callback_body(
                 context
                     .consumed_callback_bodies
                     .insert(SourceLambdaBodyKey::Expr(expr));
-            } else if let Some(Expr::Lambda { params, body , ..}) =
+            } else if let Some(Expr::Lambda { params, body, ..}) =
                 crate::resolve::native_method_reference_lambda_with_receiver(
                     target,
                     receiver.as_deref(),
@@ -3733,7 +3733,7 @@ fn collect_typed_callback_body(
                 );
             }
         }
-        Expr::Cast { ty, expr } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => {
+        Expr::Cast { ty, expr, .. } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => {
             // The cast supplies the Java selection descriptor even when the
             // outer formal has a wider wildcard input. Invocation still uses
             // the same declaration-scoped callback effect contract.
@@ -3823,7 +3823,7 @@ fn collect_call_graph_edges_from_expr(
     facts: &FactSet,
 ) {
     class_initialization_effects::record_expression(expr, graph, context, facts);
-    if let Expr::Cast { ty, expr: inner } = expr {
+    if let Expr::Cast { ty, expr: inner, .. } = expr {
         collect_source_functional_value_contract(ty, inner, graph, context, facts);
     }
     if let Expr::MethodReference {
@@ -3900,7 +3900,7 @@ fn collect_call_graph_edges_from_expr(
                 // consumed so ordinary argument traversal cannot duplicate it
                 // or misattribute its effects to callback creation.
                 if let Some((comparator, input)) = stream.comparator_extremum_callback() {
-                    if let Expr::Lambda { params, body , ..} = comparator
+                    if let Expr::Lambda { params, body, ..} = comparator
                         && params.len() == 2
                     {
                         let key = SourceLambdaBodyKey::for_lambda(body);
@@ -3918,7 +3918,7 @@ fn collect_call_graph_edges_from_expr(
                                 LambdaBody::Block(block) => collect_call_graph_edges_from_block(block, graph, &mut child, facts),
                             }
                         }
-                    } else if let Expr::MethodReference { target, method, receiver , ..} = comparator {
+                    } else if let Expr::MethodReference { target, method, receiver, ..} = comparator {
                         if let Some(call) = crate::resolve::resolve_source_method_reference_with_receiver(
                             target, receiver.as_deref(), method, &[input.java_ty.clone(), input.java_ty.clone()],
                             &context.current_type, context.source_symbols, &context.type_env, facts,
@@ -7202,7 +7202,7 @@ fn record_native_call_input_domains(
     {
         let storage_types =
             native_storage_type_env(&[values, action], facts, owner, types, context);
-        if let Expr::Lambda { params, body , ..} = action
+        if let Expr::Lambda { params, body, ..} = action
             && let [param] = params.as_slice()
             && let Some(source) = native_sequence_element_storage_slot(
                 values, facts, owner, &storage_types, context,
@@ -7265,7 +7265,7 @@ fn record_native_call_input_domains(
         }
     }
     if name == "forEach"
-        && let [Expr::Lambda { params, body , ..}] = args.as_slice()
+        && let [Expr::Lambda { params, body, ..}] = args.as_slice()
         && params.len() == 2
         && crate::effective_facts::EffectiveFacts::new(context.facts)
             .retained_native_map_kind(&receiver_ty)
@@ -7734,7 +7734,7 @@ fn record_object_query_source_header(
             record_object_query_source_header(right, facts, owner, types, context);
             return;
         }
-        Expr::Cast { ty, expr: value }
+        Expr::Cast { ty, expr: value, .. }
             if crate::effective_facts::EffectiveFacts::new(context.facts).native_erased_object_carrier(ty)
                 && !usage_java_type_name(ty).is_some_and(|name| types.is_type_parameter_name(name)
                     || facts.type_params_in_scope.iter().any(|binder| binder == name)) => {
@@ -7920,7 +7920,7 @@ fn record_native_assignment_value_domains(
     // structural child slot beneath Object. Couple only the stored reference
     // domain to that original backing header, never nullability or identity.
     if let Expr::ArrayAccess(array, _) = target
-        && let Expr::Cast { ty: JavaType::Array(element), expr: original } = array.as_ref()
+        && let Expr::Cast { ty: JavaType::Array(element), expr: original, .. } = array.as_ref()
     {
         let storage_types = native_storage_type_env(&[original, value], facts, owner, types, context);
         let effective = crate::effective_facts::EffectiveFacts::new(context.facts);
@@ -7986,11 +7986,11 @@ fn record_reference_cast_value_domain(
                 );
             }
         }
-        Expr::Cast { ty, expr: source }
+        Expr::Cast { ty, expr: source, .. }
             if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) =>
         {
             let mut source = source.as_ref();
-            while let Expr::Cast { ty, expr } = source {
+            while let Expr::Cast { ty, expr, .. } = source {
                 if matches!(ty, JavaType::Primitive(_) | JavaType::Void) {
                     return;
                 }
@@ -8276,7 +8276,7 @@ fn record_native_generic_composition_storage(
         return false;
     }
     let lambda = match &args[0] {
-        Expr::Lambda { params, body , ..}
+        Expr::Lambda { params, body, ..}
             if params.len() == 1 && params[0].binding.is_some() && params[0].ty.is_some() =>
         {
             Some((params, body))
@@ -8383,7 +8383,7 @@ fn record_source_callback_value_storage(
         root_ty: sam.return_type.clone(),
     };
     match expr {
-        Expr::Lambda { params, body , ..} if params.len() == sam.arg_target_types.len() => {
+        Expr::Lambda { params, body, ..} if params.len() == sam.arg_target_types.len() => {
             record_native_lambda_environment(params, body, destination, facts, types, context);
             for (index, param) in params.iter().enumerate() {
                 let (Some(binding), Some(source)) = (&param.binding, argument(index)) else {
@@ -8519,7 +8519,7 @@ fn record_native_stream_backing_retention(
         // later stage changes the scalar payload or has no generic child.
         if let Some(callback) = args.first().filter(|_| matches!(name.as_str(), "map" | "filter"
             | "mapToInt" | "map_to_int" | "mapToLong" | "map_to_long" | "mapToDouble" | "map_to_double")) {
-            if let Expr::Lambda { params, body , ..} = callback {
+            if let Expr::Lambda { params, body, ..} = callback {
                 record_native_lambda_environment(params, body, destination, facts, &storage_types, context);
             } else if let Some(callback) = native_collection_storage_slot(callback, facts, owner, &storage_types, context) {
                 let edge = (callback, destination.clone());
@@ -8587,7 +8587,7 @@ fn record_stored_stream_stage_domains(
             source.clone(), target.clone(), facts, &storage_types, context,
         );
     }
-    if let Expr::Lambda { params, body , ..} = &args[0]
+    if let Expr::Lambda { params, body, ..} = &args[0]
         && let [param] = params.as_slice()
     {
         record_native_lambda_environment(params, body, destination, facts, &storage_types, context);
@@ -8772,7 +8772,7 @@ fn record_iterator_stream_factory_domains(
                 &args[0], &supplier_ty, owner, symbols, &storage_types, context.facts,
             )
         }).unwrap_or(&args[0]);
-        if let Expr::Lambda { params, body , ..} = callback
+        if let Expr::Lambda { params, body, ..} = callback
             && params.is_empty()
         {
             record_native_lambda_environment(
@@ -8795,7 +8795,7 @@ fn record_iterator_stream_factory_domains(
             // Retain the supplier's environment separately from the produced
             // values. A nullable Supplier never makes every element nullable.
             usage.native_callback_environment_domains.push((source, destination.clone()));
-        } else if let Expr::MethodReference { target: callback_owner, method, receiver , ..} = callback
+        } else if let Expr::MethodReference { target: callback_owner, method, receiver, ..} = callback
             && let Some(symbols) = context.source_symbols.as_ref()
         {
             if let Some(call) = crate::resolve::resolve_source_method_reference_with_receiver(
@@ -9191,7 +9191,7 @@ fn record_native_value_domain_storage(
     let effective = crate::effective_facts::EffectiveFacts::new(context.facts);
     let destination_ty = crate::types::optional_element_type(&destination.ty)
         .unwrap_or_else(|| destination.ty.clone());
-    if let Expr::Cast { ty: JavaType::Array(_), expr: source } = expr
+    if let Expr::Cast { ty: JavaType::Array(_), expr: source, .. } = expr
         && matches!(destination_ty, JavaType::Array(_))
     {
         let storage_types = native_storage_type_env(&[source], facts, owner, types, context);
@@ -9257,7 +9257,7 @@ fn record_native_value_domain_storage(
             return;
         }
     }
-    if let Expr::Cast { ty, expr: source } = expr
+    if let Expr::Cast { ty, expr: source, .. } = expr
         && crate::effective_facts::EffectiveFacts::new(context.facts)
             .native_iterable_element_type(ty)
             .is_some()
@@ -9286,7 +9286,7 @@ fn record_native_value_domain_storage(
             .push((nullable.clone(), nullable));
         return;
     }
-    if let Expr::Cast { ty, expr: inner } = expr
+    if let Expr::Cast { ty, expr: inner, .. } = expr
         && record_source_callback_value_storage(
             inner,
             ty,
@@ -9654,7 +9654,7 @@ fn record_native_value_domain_storage(
             return;
         }
     }
-    if let Expr::MethodReference { target, receiver, method , ..} = expr
+    if let Expr::MethodReference { target, receiver, method, ..} = expr
         && let Some(inputs) = functional_value_input_types(&destination.ty, context)
         && let Some(symbols) = context.source_symbols.as_ref()
     {
@@ -10223,7 +10223,7 @@ fn record_native_value_domain_storage(
             }
         }
     }
-    if let Expr::Cast { ty, expr: source } = expr {
+    if let Expr::Cast { ty, expr: source, .. } = expr {
         let storage_types = native_storage_type_env(&[source], facts, owner, types, context);
         let actual = native_storage_expr_type(source, facts, owner, &storage_types, context);
         let effective = crate::effective_facts::EffectiveFacts::new(context.facts);
@@ -10420,7 +10420,7 @@ fn record_native_value_domain_storage(
             }
         }
     }
-    let Expr::Lambda { body, params , ..} = expr else {
+    let Expr::Lambda { body, params, ..} = expr else {
         if !has_projectable_native_value_domain(expr) {
             return;
         }
@@ -11437,7 +11437,7 @@ fn native_collection_storage_slot(
             slot.ty = crate::types::infer_expr_type(expr, types);
             return Some(slot);
         }
-        Expr::Cast { ty, expr } => {
+        Expr::Cast { ty, expr, .. } => {
             let source_ty = native_storage_expr_type(expr, facts, owner, types, context);
             if matches!(ty, JavaType::Array(_))
                 && !matches!(
@@ -11539,7 +11539,7 @@ fn expr_is_null_literal(expr: &Expr) -> bool {
         Expr::Literal(crate::java_ir::Literal::Null) => true,
         // A reference cast preserves the null value. Primitive casts instead
         // unbox at invocation and can throw rather than yield a null result.
-        Expr::Cast { ty, expr } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => {
+        Expr::Cast { ty, expr, .. } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => {
             expr_is_null_literal(expr)
         }
         _ => false,
@@ -11712,7 +11712,7 @@ fn source_call_arg_nullability(
             then_state, else_state,
         ));
     }
-    if let Expr::Cast { ty, expr } = arg {
+    if let Expr::Cast { ty, expr, .. } = arg {
         if matches!(ty, JavaType::Primitive(_)) {
             return Some(NullabilityState::DefinitelyNonNull);
         }
@@ -11936,7 +11936,7 @@ fn record_stream_collection_element_transfers(
     fn forwards_reference(expr: &Expr, param: &str) -> bool {
         match expr {
             Expr::Var(name, _) => name == param,
-            Expr::Cast { ty, expr } if !matches!(ty, JavaType::Primitive(_)) => {
+            Expr::Cast { ty, expr, .. } if !matches!(ty, JavaType::Primitive(_)) => {
                 forwards_reference(expr, param)
             }
             _ => false,
@@ -11947,7 +11947,7 @@ fn record_stream_collection_element_transfers(
     // maps and flat maps instead have their own result domains.
     if let Some((callback, element)) = stream.comparator_extremum_callback() {
         let mut destinations = Vec::new();
-        if let Expr::Lambda { params, body , ..} = callback {
+        if let Expr::Lambda { params, body, ..} = callback {
             if params.len() != 2 { return; }
             for param in params {
                 if let Some(binding) = &param.binding {
@@ -11961,7 +11961,7 @@ fn record_stream_collection_element_transfers(
                 SourceLambdaBodyKey::for_lambda(body).domain_key(),
                 NativeCallbackValueDomains { result: None, inputs: vec![element.java_ty.clone(); 2] },
             );
-        } else if let Expr::MethodReference { target, method, receiver , ..} = callback {
+        } else if let Expr::MethodReference { target, method, receiver, ..} = callback {
             if let Some(symbols) = context.source_symbols.as_ref() {
                 let inputs = vec![crate::types::without_nullable(element.nominal_java_type()).clone(); 2];
                 if let Some(call) = crate::resolve::resolve_source_method_reference_with_receiver(
@@ -13042,7 +13042,7 @@ fn analyze_expr_with_context(
                 source_return_nullability,
             );
         }
-        Expr::Cast { expr, ty } => {
+        Expr::Cast { expr, ty, .. } => {
             if let Expr::Var(binding, _) = expr.as_ref() {
                 record_use(
                     facts,
@@ -13374,7 +13374,7 @@ fn analyze_expr_with_context(
                 );
             }
         }
-        Expr::Lambda { params, body , ..} => analyze_lambda_body(
+        Expr::Lambda { params, body, ..} => analyze_lambda_body(
             params,
             body,
             facts,
@@ -15280,12 +15280,12 @@ mod tests {
 
     #[test]
     fn generic_stream_supplier_cast_null_result_does_not_treat_unboxing_as_null() {
-        let reference = Expr::Cast {
+        let reference = Expr::Cast { origin: Default::default(),
             ty: crate::parser::parse_hierarchy_type("Integer"),
             expr: Box::new(Expr::Literal(Literal::Null)),
         };
         assert!(super::expr_is_null_literal(&reference));
-        let unboxing = Expr::Cast {
+        let unboxing = Expr::Cast { origin: Default::default(),
             ty: JavaType::Primitive(PrimitiveType::Int), expr: Box::new(reference),
         };
         assert!(!super::expr_is_null_literal(&unboxing),
@@ -19045,7 +19045,7 @@ class TernaryPatternUsageScope {
                             selector: Box::new(Expr::Var("o".to_string(), Default::default())),
                             cases: vec![
                                 crate::java_ir::SwitchExprCase {
-                                    labels: vec![SwitchLabel::Expr(Expr::InstanceOf {
+                                    labels: vec![SwitchLabel::Expr(Expr::InstanceOf { origin: Default::default(),
                                         expr: Box::new(Expr::Var("o".to_string(), Default::default())),
                                         ty: JavaType::String,
                                         binding: Some("s".to_string()),

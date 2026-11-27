@@ -13,6 +13,7 @@ pub(crate) fn erased_array_cast_source<'a>(
     let Expr::Cast {
         ty: JavaType::Array(element),
         expr: source,
+        ..
     } = expr
     else {
         return None;

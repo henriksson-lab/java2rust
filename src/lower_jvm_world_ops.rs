@@ -1,6 +1,7 @@
 //! Total JVM reference-operation backend for the shared body lowerer.
 //! Root attaches this as a child module of lower.rs; no second statement grammar.
 use super::*;
+use crate::jvm_cast_helpers::HelperOperation;
 use crate::jvm_class_metadata::{ConstantValue, ValueType};
 use crate::jvm_operation_plan::{
     self as jvm, BoundBodyPlan, CallArgumentConversion, CallPlan, Codec, FieldKey, FieldPlan,
@@ -407,11 +408,68 @@ fn complete_reference_value(
         // Borrow the actual owning nullable header; no nullcheck, copying of a
         // payload, or nominal String downcast is introduced at this boundary.
         let arguments = borrowed(RustExpr::ArrayLiteral(vec![argument(
-            RustExpr::Var(saved), &object,
+            RustExpr::Var(saved),
+            &object,
         )?]));
         value = unwrap_value(checked(helper, "invoke_static", vec![arguments]), &object)?;
     }
     Ok(value)
+}
+/// Evaluate an already authenticated reference operand once. The operation
+/// chooses transport only; the sealed plan/catalog owns Java target authority.
+fn explicit_reference_operation(
+    value: RustExpr,
+    helper: Option<(RustExpr, HelperOperation)>,
+    env: &ShapeEnv,
+) -> Result<RustExpr, Frontier> {
+    let mut names = CallNames::new(env);
+    let name = names.fresh("__jvm_type_operand");
+    let statements = vec![stage(name.clone(), value)];
+    let saved = RustExpr::Var(name);
+    let result = match helper {
+        None => saved,
+        Some((method, operation)) => {
+            let arguments = borrowed(RustExpr::ArrayLiteral(vec![argument(
+                saved,
+                &ValueType::Reference("Ljava/lang/Object;".into()),
+            )?]));
+            let result = match operation {
+                HelperOperation::CheckCast => ValueType::Reference("Ljava/lang/Object;".into()),
+                HelperOperation::InstanceOf => ValueType::Primitive(PrimitiveType::Boolean),
+            };
+            unwrap_value(checked(method, "invoke_static", vec![arguments]), &result)?
+        }
+    };
+    Ok(block(statements, result))
+}
+fn explicit_helper(
+    plan: &BoundBodyPlan<'_, '_>,
+    member: &jvm::MemberKey,
+    operation: HelperOperation,
+) -> Result<RustExpr, Frontier> {
+    if member.mode() != InvocationMode::Static || member.descriptor() != operation.descriptor() {
+        return Err(Frontier::new(
+            "jvm_operator_helper",
+            "explicit operator helper ABI differs",
+        ));
+    }
+    let owner = member.owner().compiler_helper().ok_or_else(|| {
+        Frontier::new(
+            "jvm_operator_helper",
+            "operator helper has no authenticated compiler definition",
+        )
+    })?;
+    if owner.method_operation(member.name(), member.descriptor())? != operation {
+        return Err(Frontier::new(
+            "jvm_operator_helper",
+            "operator helper kind differs",
+        ));
+    }
+    Ok(indexed(
+        plan,
+        "methods",
+        plan.metadata().method_index(member)?,
+    ))
 }
 fn method_call(
     plan: &BoundBodyPlan<'_, '_>,
@@ -567,7 +625,7 @@ fn method_call(
             InvocationMode::Static => ("invoke_static", vec![arguments]),
             InvocationMode::Interface => {
                 let receiver = reference(receiver_arg.unwrap_or_else(|| receiver(plan)));
-                ("invoke_interface",vec![receiver,arguments])
+                ("invoke_interface", vec![receiver, arguments])
             }
             InvocationMode::Virtual | InvocationMode::Special => {
                 let receiver = reference(receiver_arg.unwrap_or_else(|| receiver(plan)));
@@ -588,18 +646,28 @@ fn method_call(
             }
         };
         let raw = unwrap_value(checked(member, method, arguments), selected.raw_result())?;
-        let helpers = selected.reference_helpers().iter().map(|helper| {
-            if helper.mode() != InvocationMode::Static
-                || helper.descriptor() != "(Ljava/lang/Object;)Ljava/lang/Object;"
-                || helper.owner().compiler_helper().is_none()
-            {
-                return Err(Frontier::new("jvm_result_helper", "unverified cast helper cannot complete a reference result"));
-            }
-            let index = plan.metadata().method_index(helper)?;
-            Ok(indexed(plan, "methods", index))
-        }).collect::<Result<Vec<_>, Frontier>>()?;
+        let helpers = selected
+            .reference_helpers()
+            .iter()
+            .map(|helper| {
+                if helper.mode() != InvocationMode::Static
+                    || helper.descriptor() != "(Ljava/lang/Object;)Ljava/lang/Object;"
+                    || helper.owner().compiler_helper().is_none()
+                {
+                    return Err(Frontier::new(
+                        "jvm_result_helper",
+                        "unverified cast helper cannot complete a reference result",
+                    ));
+                }
+                let index = plan.metadata().method_index(helper)?;
+                Ok(indexed(plan, "methods", index))
+            })
+            .collect::<Result<Vec<_>, Frontier>>()?;
         if !helpers.is_empty() && !matches!(selected.raw_result(), ValueType::Reference(_)) {
-            return Err(Frontier::new("jvm_result_helper", "reference completion cannot unbox or convert a primitive result"));
+            return Err(Frontier::new(
+                "jvm_result_helper",
+                "reference completion cannot unbox or convert a primitive result",
+            ));
         }
         complete_reference_value(raw, helpers, &mut names, &mut statements)?
     };
@@ -848,10 +916,13 @@ fn expression_primitive(
             };
             primitive_array_element(plan, array, env, ctx)
         }
-        Route::Planned(Operation::ArrayLength | Operation::ReferenceIdentity) => true,
+        Route::Planned(
+            Operation::ArrayLength | Operation::ReferenceIdentity | Operation::InstanceOf { .. },
+        ) => true,
         Route::Planned(Operation::Conditional(_)) => true,
-        Route::Planned(Operation::PrimitiveCast)
-        | Route::DelegatePrimitive => primitive_only(plan, expr, env, ctx),
+        Route::Planned(Operation::PrimitiveCast) | Route::DelegatePrimitive => {
+            primitive_only(plan, expr, env, ctx)
+        }
         Route::Unsupported(reason) if reason.code() == "jvm_foreign_expression" => {
             matches!(expr,Expr::Var(name, _)if captured_assignment_name_has_lexical_binding(name,env))
                 && declared_local()
@@ -879,6 +950,7 @@ fn primitive_only(
         Expr::Cast {
             ty: JavaType::Primitive(_),
             expr,
+            ..
         } => expression_primitive(plan, expr, env, ctx),
         Expr::Ternary {
             origin: _,
@@ -971,7 +1043,11 @@ pub(super) fn lower(
                         let logical =
                             infer_expr_shape_with_context(expr, env, ctx.expr_shape_context());
                         Some((
-                            copied(RustExpr::Var(env.binding_access_name(name).map(str::to_owned).unwrap_or_else(|| crate::parser::to_snake_case(name)))),
+                            copied(RustExpr::Var(
+                                env.binding_access_name(name)
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| crate::parser::to_snake_case(name)),
+                            )),
                             ctx.representations.project_world_slot(&logical),
                         ))
                     }
@@ -984,6 +1060,50 @@ pub(super) fn lower(
                     })?;
                     Some(field_read(plan, field, ctx, env)?)
                 }
+            }
+            Route::Planned(Operation::ReferenceCast { helper }) => {
+                let Expr::Cast {
+                    ty, expr: operand, ..
+                } = expr
+                else {
+                    return Err(Frontier::new(
+                        "jvm_cast_shape",
+                        "reference cast/source node mismatch",
+                    ));
+                };
+                let helper = helper
+                    .as_ref()
+                    .map(|member| {
+                        explicit_helper(plan, member, HelperOperation::CheckCast)
+                            .map(|method| (method, HelperOperation::CheckCast))
+                    })
+                    .transpose()?;
+                Some((
+                    explicit_reference_operation(
+                        lower_expr_with_refinements(operand, env, ctx, refinements),
+                        helper,
+                        env,
+                    )?,
+                    ctx.representations
+                        .project_world_slot(&RustSlotShape::conservative(ty.clone())),
+                ))
+            }
+            Route::Planned(Operation::InstanceOf { helper }) => {
+                let Expr::InstanceOf { expr: operand, .. } = expr else {
+                    return Err(Frontier::new(
+                        "jvm_instanceof_shape",
+                        "instanceof/source node mismatch",
+                    ));
+                };
+                let method = explicit_helper(plan, &helper, HelperOperation::InstanceOf)?;
+                Some((
+                    explicit_reference_operation(
+                        lower_expr_with_refinements(operand, env, ctx, refinements),
+                        Some((method, HelperOperation::InstanceOf)),
+                        env,
+                    )?,
+                    RustSlotShape::conservative(JavaType::Primitive(PrimitiveType::Boolean)),
+                ))
             }
             Route::Planned(Operation::ClassLiteral(class)) => {
                 let index = plan.metadata().class_index(&class)?;
@@ -1016,7 +1136,7 @@ pub(super) fn lower(
                 return Err(Frontier::new(
                     "jvm_namespace_value",
                     "namespace qualifier cannot be evaluated as a Java value",
-                ))
+                ));
             }
             Route::Planned(Operation::Call(selected)) => Some(method_call(
                 plan,
@@ -1133,56 +1253,109 @@ pub(super) fn lower(
                 }
             }
             Route::Planned(Operation::Conditional(selected)) => {
-                let Expr::Ternary { condition, then_expr, else_expr, .. } = expr else {
-                    return Err(Frontier::new("jvm_conditional_shape", "scalar conditional/source mismatch"));
+                let Expr::Ternary {
+                    condition,
+                    then_expr,
+                    else_expr,
+                    ..
+                } = expr
+                else {
+                    return Err(Frontier::new(
+                        "jvm_conditional_shape",
+                        "scalar conditional/source mismatch",
+                    ));
                 };
                 let arm = |source: &Expr, kind: PrimitiveType| -> Result<RustExpr, Frontier> {
                     let value = lower_expr_with_refinements(source, env, ctx, refinements);
                     Ok(match (kind, selected.result()) {
                         (from, to) if from == to => value,
                         (PrimitiveType::Char, PrimitiveType::Int) => RustExpr::Cast {
-                            expr: Box::new(call(value, "as_u16", vec![])), ty: "i32".into(),
+                            expr: Box::new(call(value, "as_u16", vec![])),
+                            ty: "i32".into(),
                         },
                         (PrimitiveType::Int, PrimitiveType::Char) => function_call_projection(
-                            RustExpr::path(["JavaCodeUnit"]), vec![RustExpr::Cast {
-                                expr: Box::new(value), ty: "u16".into(),
+                            RustExpr::path(["JavaCodeUnit"]),
+                            vec![RustExpr::Cast {
+                                expr: Box::new(value),
+                                ty: "u16".into(),
                             }],
                         ),
-                        _ => return Err(Frontier::new("jvm_conditional_conversion", "unproved scalar arm conversion")),
+                        _ => {
+                            return Err(Frontier::new(
+                                "jvm_conditional_conversion",
+                                "unproved scalar arm conversion",
+                            ));
+                        }
                     })
                 };
-                Some((RustExpr::If {
-                    condition: Box::new(lower_expr_with_refinements(condition, env, ctx, refinements)),
-                    then_expr: Box::new(arm(then_expr, selected.then_type())?),
-                    else_expr: Box::new(arm(else_expr, selected.else_type())?),
-                }, RustSlotShape::conservative(JavaType::Primitive(selected.result()))))
+                Some((
+                    RustExpr::If {
+                        condition: Box::new(lower_expr_with_refinements(
+                            condition,
+                            env,
+                            ctx,
+                            refinements,
+                        )),
+                        then_expr: Box::new(arm(then_expr, selected.then_type())?),
+                        else_expr: Box::new(arm(else_expr, selected.else_type())?),
+                    },
+                    RustSlotShape::conservative(JavaType::Primitive(selected.result())),
+                ))
             }
             Route::Planned(Operation::ReferenceConditional(conditional)) => {
-                let Expr::Ternary { condition, then_expr, else_expr, .. } = expr else {
-                    return Err(Frontier::new("jvm_conditional_shape", "conditional/source node mismatch"));
+                let Expr::Ternary {
+                    condition,
+                    then_expr,
+                    else_expr,
+                    ..
+                } = expr
+                else {
+                    return Err(Frontier::new(
+                        "jvm_conditional_shape",
+                        "conditional/source node mismatch",
+                    ));
                 };
                 let certificate = plan.body().certified_current_body()?;
-                let boundaries = crate::jvm_assignment_boundary::AssignmentBoundaries::for_body(certificate)?;
-                let target = ctx.representations.project_world_slot(
-                    &RustSlotShape::conservative(conditional.result_type().clone()),
-                );
+                let boundaries =
+                    crate::jvm_assignment_boundary::AssignmentBoundaries::for_body(certificate)?;
+                let target = ctx
+                    .representations
+                    .project_world_slot(&RustSlotShape::conservative(
+                        conditional.result_type().clone(),
+                    ));
                 let arm = |source: &Expr| -> Result<RustExpr, Frontier> {
-                    let witness = boundaries.conditional_arm(expr, source).ok_or_else(||
-                        Frontier::new("jvm_conditional_boundary", "missing exact attributed arm boundary"))?;
-                    let Dispatch::Handled(value, actual) = lower(plan, source, env, ctx, refinements) else {
-                        return Err(Frontier::new("jvm_conditional_completion", "reference arm did not publish a completed JVM producer"));
+                    let witness = boundaries.conditional_arm(expr, source).ok_or_else(|| {
+                        Frontier::new(
+                            "jvm_conditional_boundary",
+                            "missing exact attributed arm boundary",
+                        )
+                    })?;
+                    let Dispatch::Handled(value, actual) =
+                        lower(plan, source, env, ctx, refinements)
+                    else {
+                        return Err(Frontier::new(
+                            "jvm_conditional_completion",
+                            "reference arm did not publish a completed JVM producer",
+                        ));
                     };
                     witness.transport(source, &actual, &target, value)
                 };
                 // Rust's If preserves the original lazy choice. Metadata may
                 // cover both arms, but no arm evaluation escapes this branch.
-                Some((RustExpr::If {
-                    condition: Box::new(lower_expr_with_refinements(condition, env, ctx, refinements)),
-                    then_expr: Box::new(arm(then_expr)?),
-                    else_expr: Box::new(arm(else_expr)?),
-                }, target))
+                Some((
+                    RustExpr::If {
+                        condition: Box::new(lower_expr_with_refinements(
+                            condition,
+                            env,
+                            ctx,
+                            refinements,
+                        )),
+                        then_expr: Box::new(arm(then_expr)?),
+                        else_expr: Box::new(arm(else_expr)?),
+                    },
+                    target,
+                ))
             }
-
         })
     })();
     match result {
@@ -1420,3 +1593,7 @@ mod tests;
 #[cfg(test)]
 #[path = "lower_jvm_result_completion_tests.rs"]
 mod result_completion_tests;
+
+#[cfg(test)]
+#[path = "lower_jvm_type_operation_tests.rs"]
+mod type_operation_tests;

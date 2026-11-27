@@ -53,7 +53,7 @@ impl<'a> StreamPlan<'a> {
         fn forwards(expr: &Expr, param: &str) -> bool {
             match expr {
                 Expr::Var(name, _) => name == param,
-                Expr::Cast { ty, expr }
+                Expr::Cast { ty, expr, .. }
                     if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) =>
                 {
                     forwards(expr, param)
@@ -1092,7 +1092,7 @@ fn lambda_plan(lambda: &Expr) -> Option<LambdaPlan<'_>> {
 
 fn unary_lambda_plan(lambda: &Expr, allows_void_block: bool) -> Option<LambdaPlan<'_>> {
     match lambda {
-        Expr::Lambda { params, body , ..} if params.len() == 1 => {
+        Expr::Lambda { params, body, ..} if params.len() == 1 => {
             let param = params.first()?;
             let body = match body {
                 LambdaBody::Expr(body) => StreamLambdaBody::Expr(body),
@@ -1136,7 +1136,7 @@ fn unary_lambda_plan(lambda: &Expr, allows_void_block: bool) -> Option<LambdaPla
 
 pub(crate) fn reduce_lambda_plan(lambda: &Expr) -> Option<ReduceLambdaPlan<'_>> {
     match lambda {
-        Expr::Lambda { params, body , ..} if params.len() == 2 => {
+        Expr::Lambda { params, body, ..} if params.len() == 2 => {
             let body = match body {
                 LambdaBody::Expr(body) => StreamLambdaBody::Expr(body),
                 LambdaBody::Block(block) if block_returns_value(block) => {
@@ -1248,7 +1248,7 @@ fn is_non_null_filter_arg(expr: &Expr) -> bool {
             crate::stdlib::canonical_external_receiver_type_key(target) == "Objects"
                 && matches!(method.as_str(), "nonNull" | "non_null")
         }
-        Expr::Lambda { params, body , ..} if params.len() == 1 => {
+        Expr::Lambda { params, body, ..} if params.len() == 1 => {
             let param_name = &params[0].name;
             let LambdaBody::Expr(expr) = body else {
                 return false;

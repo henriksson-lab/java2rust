@@ -304,7 +304,7 @@ pub(crate) fn fold_constant_expr(expr: &Expr, scope: &ConstantScope) -> Option<C
             fold_constant_expr(left, scope)?,
             fold_constant_expr(right, scope)?,
         ),
-        Expr::Cast { ty, expr } => fold_cast(ty, fold_constant_expr(expr, scope)?),
+        Expr::Cast { ty, expr, .. } => fold_cast(ty, fold_constant_expr(expr, scope)?),
         Expr::Ternary {
             origin: _,
             condition,

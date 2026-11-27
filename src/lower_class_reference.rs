@@ -427,7 +427,7 @@ pub(super) fn lower_for_slot(
         return None;
     }
     let destination = slot_target_shape(slot)?;
-    if let Expr::Cast { ty, expr: source } = expr {
+    if let Expr::Cast { ty, expr: source, .. } = expr {
         if let Some(recipe) = target(&destination.java_ty, env, ctx)
             && let Some((value, actual)) = lower_cast(ty, source, env, ctx, refinements)
         {

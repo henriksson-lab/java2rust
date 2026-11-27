@@ -101,7 +101,7 @@ fn object_cast_string_refuses_source_binder_foreign_and_custom_endpoints() {
     let foreign=crate::parser::parse_expr("(foreign.Object)\"fixed\"");
     assert!(lower_native_string_array_element_erasure(&foreign,&target,&ShapeEnv::new(),lower_test_ctx_with_facts(facts()),&ExprRefinements::default()).is_none());
     for owner in ["Object","java.lang.Object"] {
-        let expr=Expr::Cast { ty:named(owner),expr:Box::new(Expr::Literal(Literal::String("fixed".into()))) };
+        let expr=Expr::Cast { origin: Default::default(), ty:named(owner),expr:Box::new(Expr::Literal(Literal::String("fixed".into()))) };
         let mut changed=facts();mapping(&mut changed,owner,"CustomObject");
         assert!(lower_native_string_array_element_erasure(&expr,&target,&ShapeEnv::new(),lower_test_ctx_with_facts(changed),&ExprRefinements::default()).is_none(),"mapped cast endpoint {owner}");
     }

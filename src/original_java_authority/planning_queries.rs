@@ -165,6 +165,16 @@ impl<'env> PlanningQueries<'env> {
         self.environment
             .conditional_selection_snapshot(path, context, site)
     }
+    pub(crate) fn type_operation_selection(
+        &self,
+        path: &Path,
+        context: &OriginalExecutableContext,
+        site: &OriginalTypeOperationSiteId,
+    ) -> Result<Option<VerifiedTypeOperation<'_>>, String> {
+        let unit = self.unit(path)?;
+        self.environment
+            .type_operation_selection_snapshot(path, context, site, &unit.parsed)
+    }
     pub(crate) fn class_literal_selection(
         &self,
         path: &Path,
