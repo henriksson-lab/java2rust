@@ -1,3 +1,26 @@
+A948 SOURCE INTERFACE RECEIPT VERIFIED — 2026-11-27 — full CLI UNFULFILLED
+Read docs/commons-cli-source-interface-checkpoint.txt, then the A947 public-parse
+checkpoint. Exact owned SOURCE_DECLARED public top-level interface owner/member/
+expected-byte ABI now supplies a distinct receipt; hidden/nested cases stay out.
+Corrected source compiled; SAME R2 libtest hosts PASS32 focused cases after disk-
+floor recovery. All final guards equal and children reaped. No new full corpus,
+normal producer pair or Source-interface-specific runtime parity claim.
+Latest full389/420 and public132/11 remain A947 evidence, not rerun here.
+Larger lambda/factory/frame work is UNFINISHED: parallel agents hit account usage
+limits before source changes. Root unfinished integration is archived ONLY in
+.tmp/a948-preparation/UNFINISHED-ROOT.patch and functional reference-type candidate.
+Do not promote it without genuine authority APIs, return/GEN proofs and tests.
+Resume .tmp/a948-converter-architecture-review/PLAN.txt centrally if agents remain
+unavailable. Full eager converter closure/methodrefs/captures/generic transport/
+reflection/loading/lifetime work remains. Source algorithms must stay Rust.
+Current Main has no live source guard/jobs. R2 copied test hosts retained under
+.tmp/a948-focused-r2/producer; build caches retired by explicit cleanup receipts.
+A947 copied normal pair/source/reports retained but its Cargo target is retired;
+old Cargo artifact paths are unavailable. Keep offlineCargo/pins/A663 untouched.
+Root free2.6GiB; one heavy build at a time and2GiB reserve. GoalACTIVE.
+
+----- Historical checkpoints below -----
+
 A947 PUBLIC PARSING VERIFIED — 2026-11-27 — full CLI UNFULFILLED
 Read docs/commons-cli-public-parse-checkpoint.txt for evidence and replay commands.
 Current normal R2 pair d749718b.../3bb3421b...; All10/9 baseline PASS.

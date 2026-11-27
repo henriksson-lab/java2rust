@@ -152,6 +152,7 @@ fn member(
     let name = selected.name().to_owned();
     let descriptor = selected.declared_erasure_descriptor().to_owned();
     let public_interface = (mode == InvocationMode::Interface).then(|| PublicInterfaceReceipt {
+        source_declaration: None,
         owner: owner.clone(),
         name: name.clone(),
         descriptor: descriptor.clone(),

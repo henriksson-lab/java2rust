@@ -1,0 +1,61 @@
+A948 Source interface binding — verified bounded checkpoint, 2026-11-27
+
+The compiler now has a distinct positive Source interface receipt. It requires
+an actual owned selected SOURCE_DECLARED invocation, public top-level interface,
+public instance method, exact source owner/member identities, expected definition
+membership, and matching public interface/header ABI bytes. The receipt includes
+the original member identity and exact ClassKey, name, descriptor and Interface
+mode; another owner/member/mode cannot reuse it. The existing CLASS/java.base
+path remains separate. Hidden/nested interfaces remain frontiers in this batch.
+Iteration keeps its prior JDK receipt with no Source declaration identity.
+
+A genuine two-source audit regression adds public top-level PublicSourceFace
+alongside the existing JDK, hidden and nested interface cases. The32-case same-artifact recovery passed, proving its
+planning/lowering path; it does not establish
+complete CLI converters or full-library behavioral parity. Runtime/JNI unchanged.
+
+A948 first diagnostic cargo check failed missing receipt field in iteration;
+the field was added. First frozen focused build compiled at opt1, then positive
+Source test failed because the compiler used SOURCE rather than SOURCE_DECLARED
+as its executable-origin tag. Both failures remain preserved. The exact tag is
+corrected; current R2 uses opt0/debug0 with assertions+overflow checks and
+RUST_MIN_STACK=8388608. R2 compiled successfully, then stopped before tests at the2GiB disk reserve.
+The original FAIL receipt is retained. After authenticating/copying the actual
+CLI host from Cargo JSON and retiring the closed build cache, the SAME compiled
+root/CLI hosts passed all32 selected cases in .tmp/a948-focused-recovery-r1:
+CLI contracts7, original parser1, public interface1, receipt negatives1, iteration1,
+metadata15, result-use binding2, namespace3, and executable callback parity1.
+Terminal status PASS_SAME_R2_HOSTS_BOUNDED_RECOVERY, final guards equal and every
+child reaped. No recompilation or source edits occurred during that recovery.
+Root host SHA53cd6b7cec88fa9f6cf0f634e1f083357c031d5fcaade0e5101ad279466ede0d;
+CLI host SHA775b97c276b3083d28606226e73674e310b38309921dcddf30f6112ef8edec96.
+This is focused libtest evidence, not a fresh normal CLI/regular-rlib pair.
+No Source-interface-specific runtime parity case or full corpus run is claimed.
+
+Parallel agents hit account usage limits before implementing the larger lambda
+authority/frame batch. Unfinished Root integration is archived in
+.tmp/a948-preparation/UNFINISHED-ROOT.patch and
+jvm_functional_reference_type.rs.candidate; it is not promoted or verified.
+Resume the whole-path converter plan in .tmp/a948-converter-architecture-review:
+nonvoid/reference/block bodies, exact identity/null GEN fallback, lexical generic
+binders and actual erasures, return adaptation, full eager default-table factories,
+Source SAM invocation, captures and method-reference adaptation. Source algorithms
+must remain Rust. Ambiguous original/GEN joins remain explicit frontiers.
+
+Full goal remains active/unfulfilled. Latest complete corpus diagnostic389/420
+and actual public parse132/11 belong to A947, not a fresh A948 corpus pass.
+No new Numbers/RNG/CSV/full runtime parity claim. Retained copied A947 pair/source/
+reports remain authenticated; its closed normal Cargo target is retired, and
+original Cargo target paths are unavailable. Cleanup receipts in this directory
+record before/after protection and retention of reports/copied producers/hosts.
+
+Next verification and implementation
+The maintained focused runner can replay these cohorts from a fresh checkout:
+python3 scripts/verify-jvm-callback-checkpoint.py --root "$PWD" --workspace "$PWD/.tmp/source-interface-fresh" --jdk-home "$JAVA_HOME" --cargo-home "$CARGO_HOME" --producer-opt-level 0 --skip-runtime --contract-cohort public-interface --contract-cohort public-interface-receipt --contract-cohort iteration-syntax --contract-cohort metadata --contract-cohort result-use-binding --contract-cohort field-namespace
+Allow space for the unoptimized Cargo target AND copied hosts above the2GiB
+reserve. Retained recovery logs use the exact established8MiB Rust stack recipe.
+The next normal producer and independent fixture must exercise Source SAM dispatch
+at runtime together with nonvoid lambda forwarding. Current Consumer-only factory
+and frame limits remain; this receipt alone does not activate Converter defaults.
+All verification jobs are terminal. Historical A947 normal-target is retired;
+use retained copied roles for evidence, or build a fresh producer for current work.

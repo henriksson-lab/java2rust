@@ -744,6 +744,7 @@ fn literal_string_add_does_not_intern_runtime_or_dead_branch_expressions() {
 fn public_interface_receipt_cannot_be_reused_for_another_target_or_dispatch_mode() {
     let owner = ClassKey::platform("java.util.List", "java.base");
     let receipt = PublicInterfaceReceipt {
+        source_declaration: None,
         owner: owner.clone(),
         name: "size".into(),
         descriptor: "()I".into(),
@@ -806,12 +807,15 @@ public class InterfaceProbe {
  public interface SourceFace{int read();}
  private interface HiddenFace{int read();}
  public int source(SourceFace value){return value.read();}
+ public int topSource(PublicSourceFace value){return value.read();}
  public int hidden(HiddenFace value){return value.read();}
  public Object nested(java.util.Map.Entry<Object,Object> entry){return entry.getKey();}
 }"#,
     )
     .unwrap();
-    let paths = vec![source.canonicalize().unwrap()];
+    let face=work.join("PublicSourceFace.java");
+    std::fs::write(&face,"public interface PublicSourceFace { int read(); }").unwrap();
+    let paths = vec![source.canonicalize().unwrap(),face.canonicalize().unwrap()];
     let report = audit(&JvmAuditRequest {
         source_inputs: Arc::new(
             LoadedSourcePlan::load_uniform(&paths, SourceEncoding::Utf8).unwrap(),
@@ -844,7 +848,7 @@ public class InterfaceProbe {
         assert_eq!(found.len(), 1, "{name}: {report:#?}");
         found[0]
     };
-    for name in ["size", "add", "clear", "get", "explicitCast"] {
+    for name in ["size", "add", "clear", "get", "explicitCast", "topSource"] {
         assert!(
             row(name).stages.values().all(|stage| stage.status == "ok"),
             "{name}: {:#?}; {}",

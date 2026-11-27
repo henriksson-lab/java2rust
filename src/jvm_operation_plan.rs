@@ -224,22 +224,50 @@ struct PublicInterfaceReceipt {
     owner: ClassKey,
     name: String,
     descriptor: String,
+    source_declaration: Option<OriginalDeclarationId>,
 }
 impl PublicInterfaceReceipt {
-    fn selected(selected: VerifiedExecutableSelection<'_>) -> Result<Option<Self>, Frontier> {
+    fn selected(selected: VerifiedExecutableSelection<'_>, census: &MetadataCensus) -> Result<Option<Self>, Frontier> {
         if selected.invocation_mode()!=InvocationMode::Interface {return Ok(None);}
-        if selected.target_origin()!="CLASS" || selected.target_source_owner().is_some()
-            || selected.target_module()!="java.base" || selected.target_nesting()!="TOP_LEVEL"
+        if selected.target_nesting()!="TOP_LEVEL"
             || !selected.owner_modifiers().iter().any(|m|m=="PUBLIC")
             || !selected.modifiers().iter().any(|m|m=="PUBLIC")
-            || selected.modifiers().iter().any(|m|m=="STATIC"||m=="PRIVATE")
-        {
-            return Err(Frontier::new("jvm_public_interface", "interface call requires an originally selected public top-level java.base owner and public instance member"));
+            || selected.modifiers().iter().any(|m|m=="STATIC"||m=="PRIVATE") {
+            return Err(Frontier::new("jvm_public_interface", "selected interface requires public top-level owner and public instance member"));
         }
-        Ok(Some(Self {owner:ClassKey::platform(selected.target_binary_owner(),selected.target_module()),name:selected.name().into(),descriptor:selected.declared_erasure_descriptor().into()}))
+        let (owner, declaration) = if selected.target_origin()=="CLASS"
+            && selected.target_source_owner().is_none() && selected.target_module()=="java.base" {
+            (ClassKey::platform(selected.target_binary_owner(),selected.target_module()),None)
+        } else if selected.target_origin()=="SOURCE_DECLARED" && selected.target_module().is_empty() {
+            let original=selected.target_source_owner().ok_or_else(||Frontier::new("jvm_public_interface","Source interface lacks original owner"))?;
+            let declaration=selected.target_source_declaration().ok_or_else(||Frontier::new("jvm_public_interface","Source interface lacks original member"))?;
+            let class=census.source(original).ok_or_else(||Frontier::new("jvm_public_interface","Source interface is outside expected definitions"))?;
+            if class.original_owner.kind!=TypeKind::Interface || class.header.flags() & 0x0201 != 0x0201
+                || class.header.has_own_nesting() || class.header.nest_host().is_some()
+                || class.key.binary_name().as_deref()!=Some(selected.target_binary_owner())
+                || !declaration.is_direct_method_of(original) {
+                return Err(Frontier::new("jvm_public_interface","Source interface owner/header/declaration differs"));
+            }
+            let mut methods=class.original_owner.members.iter().filter_map(|member|match member {
+                Member::Method(method) if declaration.matches_declaration_span(method.span)=>Some(method), _=>None });
+            let method=methods.next().ok_or_else(||Frontier::new("jvm_public_interface","Source member absent from original owner"))?;
+            if methods.next().is_some() || crate::parser::expression_identifier_name(selected.name())!=method.name {
+                return Err(Frontier::new("jvm_public_interface","Source member identity differs"));
+            }
+            let mut headers=class.header.methods().iter().filter(|method|method.name()==selected.name()
+                && method.descriptor()==selected.declared_erasure_descriptor());
+            let header=headers.next().ok_or_else(||Frontier::new("jvm_public_interface","Source interface ABI absent from expected bytes"))?;
+            if headers.next().is_some() || header.flags() & 0x0001 == 0 || header.flags() & 0x000a != 0 {
+                return Err(Frontier::new("jvm_public_interface","Source interface ABI access differs"));
+            }
+            (class.key.clone(),Some(declaration.clone()))
+        } else {
+            return Err(Frontier::new("jvm_public_interface","interface requires an authenticated public java.base or exact Source definition"));
+        };
+        Ok(Some(Self {owner,name:selected.name().into(),descriptor:selected.declared_erasure_descriptor().into(),source_declaration:declaration}))
     }
     fn matches(&self, key:&MemberKey) -> bool {
-        key.mode==InvocationMode::Interface && key.source_declaration.is_none()
+        key.mode==InvocationMode::Interface && key.source_declaration==self.source_declaration
             && key.owner==self.owner && key.name==self.name && key.descriptor==self.descriptor
     }
 }
@@ -2561,7 +2589,7 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
             "new/method original invocation mode mismatch",
         ));
     }
-    let public_interface=PublicInterfaceReceipt::selected(selected)?;
+    let public_interface=PublicInterfaceReceipt::selected(selected,input.census)?;
     let descriptor = classfile::method_descriptor(selected.declared_erasure_descriptor())?;
     let instantiated = classfile::method_descriptor(selected.instantiated_descriptor())?;
     let mut reference_helpers = Vec::new();
