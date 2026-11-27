@@ -1,0 +1,76 @@
+A955 ORIGINAL REFERENCE FACTORIES — 2026-11-27 — CLI UNFULFILLED
+
+All15 actual CLI method references now have original classfile/LMF joins. These
+are metadata receipts, NOT executable factories or new Source body authority.
+No reference row becomes functional POSITIVE and no caller-sensitive fence moves.
+Latest lowering remains historical A951396/420; no new whole CLI Rust/parity pass.
+
+Pre-GEN V2 selections additionally retain the genuine containing method name,
+erased JVM ABI, modifiers and direct/nested-functional scope. Rust checks original
+callable spelling/span and nesting. Historical V1 selections retain no invented
+parent ABI. Direct static-final reference fields use exact unique PUTSTATIC/
+immediately preceding factory flow. Named callables require their exact original
+header ABI and a unique actual factory with matching standard LMF, SAM raw/ground
+tuple, target/captured-receiver descriptor, selected owner/name/ABI and handle kind.
+Multiple original expressions cannot claim one actual factory. Repeated identical
+references within one method stay ambiguous, without positional/name guessing.
+References inside another functional body need a further GEN join.
+
+Paths.get uses an actual private static synthetic adapter. The validator proves
+unchanged reference prefix/result ABI, exact loads/iconst_0/anewarray/invokestatic/
+areturn, stack/locals, empty exception table, array component and selected member.
+The generated lambda$ display name is read from actual LMF, never inferred. No
+adapter is treated as an original method or copied as a Source algorithm.
+Bound receiver capture, unbound receivers, JVM primitive boxing, constructor
+handles and result discard retain the actual original bootstrap tuple.
+
+Current evidence:
+- .tmp/a955-focused-r2/RESULT.json = PASS_BOUNDED_CHECKPOINT:34 selected tests,
+  including method-reference contract, existing functional authority/factories,
+  Source member catalog, metadata, CLI audit/component and callback parity.
+  Contract proves separate overloaded parents, ambiguous twins, genuine Source
+  constructor/method identities and rejection of a nonempty varargs tail.
+  Root libtest SHA256 efd0bab235256527e081be810addda534b322e387d9ca6470a04b3726b46e805
+  CLI libtest SHA256 55be4b8c34a442853fd46bb1d4dabe3dd69bde875de68a5b3ea351ac21f9659f
+- .tmp/a955-cli-reference-factories-r2/RESULT.json =
+  PASS_PROTOCOL_AND_ORIGINAL_CLI_FACTORIES_NOT_TRANSLATION_OR_PARITY.
+  Maintained runner authenticates collector/JDK/pinned26 bytes/checkpoint source
+  manifest/copied libtest, then explicitly runs the ignored full-corpus contract.
+  All15 original factory joins PASS:14 direct +one verified empty-varargs adapter.
+  Report .tmp/a955-cli-reference-factories-r2/rust-corpus/reference-factories.json
+  SHA256 581a34a270bff697ab7c42df2e646d194ff8a3fe7125de48016c7a554a89887b.
+  Stores each original range, member ABI, parent ABI, bytecode position and class
+  hash. Class/Converter fields bind in clinit; compareTo in determineMaxSinceLength;
+  Source this::addOptionGroup in addOptions; nine TypeHandler refs in putDefaultMap.
+
+All final guards equal and all children reaped. Four compiler/test input files
+byte-equal frozen R2. The checker alone has one additional RUNNING status update
+before its optional corpus step; same producer replay passed after that fix.
+Earlier A955 focusedR1 passed before adding the maintained ignored corpus test;
+corpusR1 also passed before the checker status correction. All preserved.
+Historical A954 packet was used only for the initial javap rewrite audit. Fresh
+V2 protocol preflight on pinned26/all15 preceded Rust builds. No new operand/type
+profile was admitted by parent-signature observation.
+
+Rust hosts RUST_MIN_STACK=8388608; opt0/debug0 with assertions/overflow retained,
+incrementalfalse, JDK19, external javac -J-Xss8m, owned JVM actual default stack,
+UTC/C.UTF-8, Java option environment cleared. Runtime suite, full root suite,
+full CLI Rust compilation/behavior, actual public132/11 and Numbers/RNG/CSV were
+not rerun. Ordinary callback fixture parity is narrower than CLI acceptance.
+
+Repeat corpus check with an authenticated passed focused checkpoint:
+python3 scripts/verify-owned-method-reference-protocol.py --root "$ROOT" --workspace "$FRESH" --jdk-home "$JAVA_HOME" --source-manifest "$PINNED_PROVENANCE_REPORT" --cli-factories-checkpoint "$CHECKPOINT"
+The ignored corpus test requires explicit inputs and never silently skips.
+
+Next: original SAM target/ground/exception/carrier census, then compiler-owned
+Source factory/forwarder recipes and per-member planning/binding proofs on the
+existing Source ClassKey. Include an explicit compiled-language-adapter capability
+instead of weakening lambda body-operation/closure gates. Source Options target
+must reach its real Rust callback; preserve full eager converter closure and
+caller/loader/init/receiver evaluation semantics. Do not treat original classfile
+metadata as executable Source definitions or reemit Source lambda algorithms.
+
+Goal ACTIVE/unfulfilled. No live jobs/guards. Only superseded A955R1 build-target
+retired, with copied-host checks and .tmp/a955-target-retirement.json. Keep R2
+target/deps, frozen sources/copied hosts/reports, A951normalR2/offlineCargo/pins/
+A663. About19GiB free; builds serial,2GiB reserve. Agents account-limited.

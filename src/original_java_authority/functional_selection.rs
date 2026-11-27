@@ -1069,7 +1069,7 @@ pub(super) fn parse_epoch(
             }
             let f = c.map(decode64).collect::<Result<Vec<_>, _>>()?;
             match tag {
-                "FUNCTIONAL_REFERENCE_SELECTION_V1" => references.push(f),
+                "FUNCTIONAL_REFERENCE_SELECTION_V1" | "FUNCTIONAL_REFERENCE_SELECTION_V2" => references.push(f),
                 "FUNCTIONAL_REFERENCE_EPOCH_V1" => {
                     if reference_summary.replace(f).is_some() { return Err("duplicate reference epoch".into()); }
                 }
@@ -1159,6 +1159,7 @@ pub(super) fn parse_epoch(
         validate_implementation(row, &classes)?;
     }
     method_references::attach(&mut rows, references, reference_summary, sources, parsed)?;
+    method_references::bind_factories(&mut rows, &classes)?;
     Ok((rest, FunctionalEpoch { rows, classes,parameters }))
 }
 impl VerifiedOriginalEnvironment {

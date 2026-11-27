@@ -1349,14 +1349,28 @@ public final class OwnedBindingAnalysis {
         // Materialize selected-member facts before GENERATE mutates the trees.
         // A selection is metadata, not an executable factory/body receipt.
         void reference(Site site,MemberReferenceTree node,TreePath current) {
-            Scan scan=site.scan;String[] r=new String[26];Arrays.fill(r,"");site.reference=r;
+            Scan scan=site.scan;String[] r=new String[30];Arrays.fill(r,"");site.reference=r;
             r[0]=site.row[0];r[1]=site.row[11];r[2]=site.row[12];r[3]=site.row[13];
             Tree qualifier=node.getQualifierExpression();
             long a=scan.positions.getStartPosition(site.unit,qualifier),b=scan.positions.getEndPosition(site.unit,qualifier);
             if(a<0||b<=a||b>scan.source.length())throw new IllegalStateException("method reference qualifier position missing");
             r[4]=Long.toString(a);r[5]=Long.toString(b);r[6]=scan.source.substring((int)a,(int)b);
             r[7]=node.getMode().name();r[9]=qualifier.getKind().name();
-            r[23]="PUBLIC_JAVAC_ORIGINAL_METHOD_REFERENCE_SELECTION_V1";r[24]="UNSUPPORTED";r[25]="NON_EXECUTABLE_REFERENCE_TARGET";
+            r[23]="PUBLIC_JAVAC_ORIGINAL_METHOD_REFERENCE_SELECTION_V2";r[24]="UNSUPPORTED";r[25]="NON_EXECUTABLE_REFERENCE_TARGET";
+            boolean nested=false;
+            for(TreePath at=current.getParentPath();at!=null;at=at.getParentPath()) {
+                if(at.getLeaf() instanceof LambdaExpressionTree)nested=true;
+                if(at.getLeaf() instanceof MethodTree) {
+                    Element parent=trees.getElement(at);
+                    if(parent instanceof ExecutableElement) {
+                        ExecutableElement executable=(ExecutableElement)parent;
+                        r[26]=executable.getSimpleName().toString();r[27]=scan.descriptorOf((ExecutableType)scan.types.erasure(executable.asType()));
+                        r[28]=scan.modifiers(executable);r[29]=nested?"NESTED_FUNCTIONAL":"DIRECT_NAMED";
+                    }
+                    break;
+                }
+                if(at.getLeaf() instanceof ClassTree)break;
+            }
             Element selected=trees.getElement(current);
             if(!(selected instanceof ExecutableElement))return;
             ExecutableElement method=(ExecutableElement)selected;
@@ -1552,7 +1566,7 @@ public final class OwnedBindingAnalysis {
                     row[45]="PUBLIC_JAVAC_STATIC_FIELD_IDENTITY_V1";row[46]="PUBLIC_JAVAC_ORIGINAL_PARAMETER_IDENTITY_V1";row[51]=site.fieldIdentity;
                 }
                 record("FUNCTIONAL_SELECTION_V1",row);
-                if(site.reference!=null){record("FUNCTIONAL_REFERENCE_SELECTION_V1",site.reference);referenceCount++;if(site.reference[24].equals("SELECTED"))selectedReferenceCount++;}
+                if(site.reference!=null){record("FUNCTIONAL_REFERENCE_SELECTION_V2",site.reference);referenceCount++;if(site.reference[24].equals("SELECTED"))selectedReferenceCount++;}
             }
             record("FUNCTIONAL_REFERENCE_EPOCH_V1",Integer.toString(referenceCount),Integer.toString(selectedReferenceCount),Integer.toString(referenceCount-selectedReferenceCount),"PUBLIC_JAVAC_ORIGINAL_METHOD_REFERENCE_EPOCH_V1");
             for(Map.Entry<String,ByteArrayOutputStream> entry:manager.generated.entrySet()){byte[] bytes=entry.getValue().toByteArray();record("FUNCTIONAL_CLASS_BYTES_V1",entry.getKey(),sha(bytes),Base64.getEncoder().encodeToString(bytes));}

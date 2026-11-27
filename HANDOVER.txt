@@ -1,3 +1,25 @@
+A955 ALL15 ORIGINAL REFERENCE FACTORIES — 2026-11-27 — CLI UNFULFILLED
+Read docs/commons-cli-original-reference-factories-checkpoint.txt. Selected refs
+now bind actual original LMFs by genuine parent ABI or exact static field flow,
+SAM/selected handle/capture tuple and unique bytecode site. Paths.get's actual
+synthetic empty-String[] adapter has exact Code/CP/stack proof. No guessed lambda$
+names, fabricated original methods, Source execution grant or fence relaxation.
+Fresh frozen R2:34 focused checks incl callback parity PASS. Current maintained
+protocol runner/corpusR2 same authenticated host: pinned26/all15 factory joins
+PASS (14direct/one adapter), explicit per-reference parent/BCI/class-hash report.
+Four compiler/test files equal R2; only checker RUNNING bookkeeping changed later,
+then same producer corpus replay PASS. All guards equal/reaped. No live jobs.
+Full CLI Rust/parity UNPROVED; A951396/420 historical. Goal ACTIVE/unfulfilled.
+Next SAM/ground/exception/carrier census and Source-owned compiler language
+factory/forwarder capability through existing ClassKey +per-member proofs. Bind
+real Options Rust target callback; preserve eager converter closure, init/loader/
+caller semantics. Never substitute original classfile algorithms for Rust bodies.
+Superseded A955R1 target retired with receipt; KEEP R2 deps/targets/copied hosts/
+frozen sources/reports, A951normalR2/offlineCargo/pins/A663. About19GiB free;
+heavy builds serial,2GiB reserve. Agents account-limited. Read A952 design too.
+
+----- Historical checkpoints below -----
+
 A954 METHOD-REFERENCE SELECTIONS — 2026-11-27 — CLI UNFULFILLED
 Read docs/commons-cli-method-reference-selection-checkpoint.txt. Owned pre-GEN
 javac selected-member facts now bind exact reference/qualifier/owner/ABI/Source

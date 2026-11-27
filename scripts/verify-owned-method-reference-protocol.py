@@ -14,6 +14,8 @@ def main():
     parser.add_argument('--jdk-home', type=Path, required=True)
     parser.add_argument('--source-manifest', type=Path, required=True,
                         help='Existing provenance report containing sources/path/raw_sha256/encoding')
+    parser.add_argument('--cli-factories-checkpoint', type=Path,
+                        help='Also run the authenticated checkpoint libtest against every original CLI factory')
     args = parser.parse_args()
     root, work, jdk = args.root.resolve(), args.workspace.absolute(), args.jdk_home.resolve()
     if work.exists(): raise RuntimeError('fresh protocol workspace required')
@@ -63,15 +65,50 @@ def main():
                 protected.update(support.file_rows([work/'classes'/p for p in classes]))
         rows = []
         for line in (work/'owned-packet.stdout').read_text().splitlines():
-            if line.startswith('FUNCTIONAL_REFERENCE_SELECTION_V1\t'):
+            if line.startswith(('FUNCTIONAL_REFERENCE_SELECTION_V1\t','FUNCTIONAL_REFERENCE_SELECTION_V2\t')):
                 fields=[base64.b64decode(v,validate=True).decode() for v in line.split('\t')[1:]]
-                if len(fields)!=26: raise RuntimeError('reference schema mismatch')
+                if len(fields) not in (26,30): raise RuntimeError('reference schema mismatch')
                 rows.append({'source':fields[0], 'expression':fields[3], 'qualifier_graph':fields[10],
                     'qualifier_descriptor':fields[11], 'mode':fields[7], 'qualifier_element':fields[8],
                     'member_name':fields[14], 'member_descriptor':fields[15], 'varargs':fields[17],
-                    'status':fields[24], 'frontier':fields[25]})
+                    'status':fields[24], 'frontier':fields[25],
+                    'parent_name':fields[26] if len(fields)==30 else None,
+                    'parent_descriptor':fields[27] if len(fields)==30 else None,
+                    'parent_scope':fields[29] if len(fields)==30 else None})
         result.update(status='PASS_PROTOCOL_ONLY_NOT_TRANSLATION_OR_PARITY', references=rows,
                       sources=len(files), selected=sum(r['status']=='SELECTED' for r in rows))
+        if args.cli_factories_checkpoint:
+            result['status']='RUNNING'
+            checkpoint=args.cli_factories_checkpoint.resolve()
+            prior=json.loads((checkpoint/'RESULT.json').read_text())
+            if prior['status']!='PASS_BOUNDED_CHECKPOINT' or prior.get('final_guards_equal')is not True or prior.get('all_started_children_reaped')is not True:
+                raise RuntimeError('factory check requires a passed authenticated checkpoint')
+            snapshot=checkpoint/'source'
+            source_rows=support.validate_manifest(json.loads((checkpoint/'SOURCE-ROWS.json').read_text()))
+            support.check_frozen_tree(snapshot,source_rows)
+            if support.sha(snapshot/'src/original_java_authority/OwnedBindingAnalysis.java')!=support.sha(frozen):
+                raise RuntimeError('collector differs from checkpoint producer')
+            role=prior['roles']['root-libtest'];host=Path(role['path'])
+            if support.sha(host)!=role['sha256']:raise RuntimeError('copied libtest host drift')
+            protected.update(support.file_rows([host,checkpoint/'RESULT.json',checkpoint/'SOURCE-ROWS.json']))
+            result['factory_producer']=role
+            test='original_java_authority::functional_selection::method_references::factories::tests::all_pinned_cli_reference_factories_have_actual_original_joins'
+            test_env={**env,'JAVA_HOME':str(jdk),'RUST_MIN_STACK':'8388608',
+                      'JAVA2RUST_REFERENCE_SOURCE_MANIFEST':str(args.source_manifest.resolve()),
+                      'JAVA2RUST_REFERENCE_WORKSPACE':str(work/'rust-corpus')}
+            command=[str(host),'--ignored','--exact',test,'--test-threads=1']
+            entry={'label':'original-cli-factories','command':command,'environment':test_env}
+            result['commands'].append(entry);save()
+            support.check_rows(protected,'factory inputs')
+            entry['outcome']=run_child(command,snapshot,test_env,work/'original-cli-factories.stdout',work/'original-cli-factories.stderr',240)
+            support.check_rows(protected,'factory inputs');support.check_frozen_tree(snapshot,source_rows)
+            entry['guards_equal']=True;save()
+            if not support.lifecycle_ok(entry['outcome']):raise RuntimeError('original CLI factory joins failed')
+            report=work/'rust-corpus/reference-factories.json'
+            result['original_cli_factories']={'path':str(report),'sha256':support.sha(report),
+                'report':json.loads(report.read_text())}
+            protected.update(support.file_rows([report]))
+            result['status']='PASS_PROTOCOL_AND_ORIGINAL_CLI_FACTORIES_NOT_TRANSLATION_OR_PARITY'
     except BaseException as exc:
         result.update(status='FAIL_PRESERVED', error=repr(exc)); raise
     finally:

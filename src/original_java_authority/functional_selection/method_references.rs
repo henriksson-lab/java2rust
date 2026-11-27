@@ -1,6 +1,17 @@
 //! Public pre-GENERATE javac selections. These are metadata observations, never
 //! a language-adapter, original-body or caller-sensitive execution grant.
 use super::*;
+mod factories;
+pub(crate) use factories::VerifiedReferenceFactory;
+pub(super) use factories::bind_factories;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ReferenceParent {
+    name: String,
+    descriptor: String,
+    modifiers: Vec<String>,
+    nested_functional: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VerifiedMethodReferenceSelection {
@@ -20,8 +31,17 @@ pub(crate) struct VerifiedMethodReferenceSelection {
     varargs: bool,
     declaration: Option<OriginalDeclarationId>,
     lexical_owner: ResultUseTarget,
+    parent: Option<ReferenceParent>,
+    factory: Option<VerifiedReferenceFactory>,
+    factory_frontier: String,
 }
 impl VerifiedMethodReferenceSelection {
+    pub(crate) fn factory(&self) -> Option<&VerifiedReferenceFactory> {
+        self.factory.as_ref()
+    }
+    pub(crate) fn factory_frontier(&self) -> &str {
+        &self.factory_frontier
+    }
     pub(crate) fn source(&self) -> &Path {
         &self.source
     }
@@ -165,6 +185,68 @@ fn selected(
         at = parent.parent();
     }
     let constructor = f[7] == "NEW";
+    let parent = if f.len() == 30 && !f[26].is_empty() {
+        let mut at = node.parent();
+        let mut nested = false;
+        let mut found = None;
+        while let Some(n) = at {
+            if n.kind() == "lambda_expression" {
+                nested = true;
+            }
+            if matches!(n.kind(), "method_declaration" | "constructor_declaration") {
+                found = Some(n);
+                break;
+            }
+            if matches!(
+                n.kind(),
+                "class_declaration" | "interface_declaration" | "class_body"
+            ) {
+                break;
+            }
+            at = n.parent();
+        }
+        let OriginalExecutableContext::NamedCallable(id) = row
+            .context
+            .as_ref()
+            .ok_or("reference parent lacks context")?
+        else {
+            return Err("reference parent is not genuine named callable".into());
+        };
+        if found.is_none_or(|n| n.byte_range() != (id.start..id.end))
+            || f[26]
+                != if row.context.as_ref().unwrap().kind() == "CONSTRUCTOR" {
+                    "<init>"
+                } else {
+                    id.original_name()
+                }
+            || f[29]
+                != if nested {
+                    "NESTED_FUNCTIONAL"
+                } else {
+                    "DIRECT_NAMED"
+                }
+        {
+            return Err("reference parent differs from exact original callable/scope".into());
+        }
+        classfile::method_descriptor(&f[27])?;
+        Some(ReferenceParent {
+            name: f[26].clone(),
+            descriptor: f[27].clone(),
+            modifiers: flags(&f[28])?,
+            nested_functional: nested,
+        })
+    } else {
+        if f.len() == 30
+            && (f[26..30].iter().any(|s| !s.is_empty())
+                || matches!(
+                    row.context,
+                    Some(OriginalExecutableContext::NamedCallable(_))
+                ))
+        {
+            return Err("reference lost named callable identity".into());
+        }
+        None
+    };
     if !constructor {
         let mut cursor = node.walk();
         if node
@@ -256,6 +338,9 @@ fn selected(
         varargs,
         declaration,
         lexical_owner,
+        parent,
+        factory: None,
+        factory_frontier: "UNVERIFIED_ORIGINAL_FACTORY".into(),
     }))
 }
 
@@ -289,7 +374,9 @@ pub(super) fn attach(
     }
     let mut seen = BTreeSet::new();
     for f in frames {
-        if f.len() != 26 || f[23] != "PUBLIC_JAVAC_ORIGINAL_METHOD_REFERENCE_SELECTION_V1" {
+        if !(f.len() == 26 && f[23] == "PUBLIC_JAVAC_ORIGINAL_METHOD_REFERENCE_SELECTION_V1"
+            || f.len() == 30 && f[23] == "PUBLIC_JAVAC_ORIGINAL_METHOD_REFERENCE_SELECTION_V2")
+        {
             return Err("invalid selected reference frame schema/proof".into());
         }
         let source = path(&f[0], sources)?;
@@ -342,7 +429,10 @@ public class ReferenceProbe {
  public ReferenceProbe append(String value){ return this; }
  public ReferenceProbe append(Integer value){ return this; }
  Consumer<String> bound(){ return this::append; }
+ Consumer<String> bound(int ignored){ return this::append; }
  Function<String,String> parameter(String target){ return target::concat; }
+ static void sink(Function<String,Integer> value){}
+ void twins(){sink(Integer::parseInt);sink(Integer::parseInt);}
 }"#,
         )
         .unwrap();
@@ -357,13 +447,13 @@ public class ReferenceProbe {
         })
         .unwrap();
         let observations = env.functional_observations();
-        assert_eq!(observations.len(), 8);
+        assert_eq!(observations.len(), 11);
         assert_eq!(
             observations
                 .iter()
                 .filter(|o| o.selected_reference().is_some())
                 .count(),
-            7
+            10
         );
         assert!(
             env.functional_inventory().unwrap().is_empty(),
@@ -401,10 +491,89 @@ public class ReferenceProbe {
             find("Integer::compareTo").descriptor(),
             "(Ljava/lang/Integer;)I"
         );
+        let selected = observations
+            .iter()
+            .filter_map(|o| o.selected_reference())
+            .collect::<Vec<_>>();
+        assert_eq!(selected.iter().filter(|r| r.factory().is_some()).count(), 8);
+        assert_eq!(
+            selected
+                .iter()
+                .filter(|r| r.factory().is_some_and(|f| f.uses_empty_varargs_adapter()))
+                .count(),
+            1
+        );
+        let bound = selected
+            .iter()
+            .filter(|r| r.original_site().original_expression() == "this::append")
+            .map(|r| r.factory().unwrap().site().method_descriptor())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            bound,
+            BTreeSet::from([
+                "()Ljava/util/function/Consumer;",
+                "(I)Ljava/util/function/Consumer;"
+            ])
+        );
+        assert!(
+            selected
+                .iter()
+                .filter(|r| r.factory().is_none())
+                .all(|r| !r.factory_frontier().is_empty())
+        );
+        // The adapter receipt must authenticate empty-array behavior, not
+        // merely its selected target and synthetic method display name.
+        let path = find("java.nio.file.Paths::get");
+        let factory = path.factory().unwrap();
+        let epoch = env.functional_selections.as_ref().unwrap();
+        let binary = path.lexical_owner().component_binary();
+        let original = &epoch.classes[binary];
+        assert_eq!(factory.class_sha256(), sha(original));
+        let class = classfile::parse(original).unwrap();
+        let classfile::BootstrapArgument::MethodHandle(target) =
+            &factory.dynamic().bootstrap().arguments()[1]
+        else {
+            panic!()
+        };
+        let method = class
+            .methods()
+            .iter()
+            .find(|m| {
+                m.name() == target.member().name() && m.descriptor() == target.member().descriptor()
+            })
+            .unwrap();
+        let code = method.code().unwrap().bytes();
+        let offsets = original
+            .windows(code.len())
+            .enumerate()
+            .filter_map(|(i, v)| (v == code).then_some(i))
+            .collect::<Vec<_>>();
+        assert_eq!(offsets.len(), 1);
+        assert_eq!(code[1], 0x03);
+        let mut changed = original.to_vec();
+        changed[offsets[0] + 1] = 0x04;
+        let mut classes = epoch.classes.clone();
+        classes.insert(binary.into(), changed.into());
+        let mut altered_rows = epoch.rows.clone();
+        bind_factories(&mut altered_rows, &classes).unwrap();
+        let altered_path = altered_rows
+            .iter()
+            .find(|r| r.site == *path.original_site())
+            .unwrap()
+            .reference
+            .as_ref()
+            .unwrap();
+        assert!(
+            altered_path.factory().is_none(),
+            "nonempty varargs tail received an empty-tail proof"
+        );
         let frames = env
             .observations
             .lines()
-            .filter(|l| l.starts_with("FUNCTIONAL_REFERENCE_SELECTION_V1\t"))
+            .filter(|l| {
+                l.starts_with("FUNCTIONAL_REFERENCE_SELECTION_V1\t")
+                    || l.starts_with("FUNCTIONAL_REFERENCE_SELECTION_V2\t")
+            })
             .map(|l| {
                 l.split('\t')
                     .skip(1)
