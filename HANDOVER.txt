@@ -1,3 +1,31 @@
+A957 REFERENCES EXECUTE — 2026-11-27 — FULL CLI UNFULFILLED
+Read docs/commons-cli-reference-execution-checkpoint.txt. SourceReferenceKey now
+binds per-member to existing Source ClassKey, has same-execution/catalog/ABI
+checks, ReferenceCreate and JVM lowering. JDK real bodies, Source targets require
+complete actual Rust callback in selected closure; omission regression PASS.
+JVM parser retains simple bound identifier receivers; Native policy unchanged.
+Fresh normalR1 pair97df/fafb: complete10-callback/seven-language-factory/zero-Rust-
+lambda fixture compiles whole Rust crate and matches9 Java rows incl escaped
+Source callback mutation2->12, Source caller/loader, varargs/null/cmp/parser/ctor.
+FocusedR3 19 checks PASS. Fresh full420 now400 lower, ALL prior396 preserved;
+new four Converter reference initializer bodies. Full420 Rust/full parity UNPROVED.
+Public132/11 preserved fresh current,288 explicitly unbound. Native exacttwoarg
+121799336bytes equality current/A951 PASS; not fresh Numbers/RNG/CSV execution.
+All receipts final guards equal/children reaped. Source/algorithm pins untouched.
+NEXT: per-root audit source dependency closure false-negative347 addOptions
+needs already-planned346 addOptionGroup in metadata/lowering closure. Keep hard
+Source-body requirement (full selected fixture proves real behavior). Then
+remaining captured suppliers, NUMBER/OBJECT/DATE/Character factories/direct API
+caller forwarding, arrays/protected/resource/stream/return and lower fallback
+families; concrete IDs in checkpoint. GoalACTIVE/full CLI NOT accepted.
+Failed focusR1 Arc-test compile and R2 reference camel-name check retained/fixed;
+publicparseR1 wrong oracle FQN rejected preflight, R2 PASS. No live jobs. Retired
+only A957 focused caches with receipts; copied hosts/source/reports retained.
+KEEP CURRENT normalR1 normal-target/deps, copiedpair/evidence/source/offlineCargo/
+pins/A663. About13GiB free; heavy builds serial,2GiB reserve. Agents account-limited.
+
+----- Historical checkpoints below -----
+
 A956 ALL15 COMPILED SOURCE FACTORIES — 2026-11-27 — CLI UNFULFILLED
 Read docs/commons-cli-source-reference-factories-checkpoint.txt. Source-owned
 private static language factories now render original SAM generics/checked E,

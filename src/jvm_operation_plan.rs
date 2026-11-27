@@ -13,6 +13,8 @@ use crate::{
 };
 #[path = "jvm_functional_create_plan.rs"]
 mod functional_create_ops;
+#[path = "jvm_reference_create_plan.rs"]
+mod reference_create_ops;
 #[path = "jvm_method_reference_type.rs"]
 mod method_reference_type;
 fn functional_reference_type(input: &BodyInput<'_>, selected: &crate::original_java_authority::VerifiedFunctionalSelection<'_>, graph: &crate::original_java_authority::OriginalJavaTypeSelection) -> Result<JavaType,Frontier> {
@@ -287,8 +289,10 @@ pub(crate) struct MemberKey {
     mode: InvocationMode,
     source_declaration: Option<OriginalDeclarationId>,
     public_interface: Option<PublicInterfaceReceipt>,
+    source_reference: Option<crate::jvm_source_members::SourceReferenceKey>,
 }
 impl MemberKey {
+    pub(crate) fn source_reference(&self)->Option<&crate::jvm_source_members::SourceReferenceKey> {self.source_reference.as_ref()}
     pub(crate) fn validate_interface_receipt(&self) -> Result<(),Frontier> {
         match (&self.public_interface,self.mode) {
             (Some(receipt),InvocationMode::Interface) if receipt.matches(self)=>Ok(()),
@@ -335,6 +339,7 @@ pub(crate) struct MetadataCensus {
     original_units: Vec<crate::jvm_source_scaffold::SourceUnit>,
     helpers: crate::jvm_cast_helpers::CastHelperCatalog,
     functional_helpers: crate::jvm_functional_helpers::FunctionalFactoryCatalog,
+    source_members: crate::jvm_source_members::SourceMemberCatalog,
 }
 impl MetadataCensus {
     pub(crate) fn functional_helpers(&self)->&crate::jvm_functional_helpers::FunctionalFactoryCatalog {
@@ -479,6 +484,7 @@ impl MetadataCensus {
             original_units: closure.plan().original_units().to_vec(),
             helpers: closure.cast_helpers().clone(),
             functional_helpers: closure.functional_helpers().clone(),
+            source_members: closure.source_members().clone(),
         })
     }
     pub(crate) fn source_classes(&self) -> impl Iterator<Item = (&ClassKey, &ClassHeader)> {
@@ -1199,6 +1205,9 @@ impl CallPlan {
 pub(crate) enum Operation {
     Name,
     FunctionalCreate { factory: MemberKey, site: crate::original_java_authority::OriginalFunctionalSiteId, body_operation: u32, target_type: JavaType },
+    /// Authenticated Java language adaptation; Source targets still require a
+    /// complete original Rust method body in the same callback closure.
+    ReferenceCreate { factory: MemberKey, target_type: JavaType },
     This,
     Null,
     StringLiteral(Vec<u16>),
@@ -1531,6 +1540,7 @@ impl<'a> BodyPlan<'a> {
             });
         }
         classify_field_namespaces(&mut planned);
+        reference_create_ops::classify_namespaces(&mut planned);
         classify_special_receivers(&mut planned);
         string_concat_ops::classify(&input, &mut planned)?;
         let mut frontiers: Vec<Frontier> = planned.iter().filter_map(|entry| match &entry.route {
@@ -2444,6 +2454,7 @@ fn plan_argument_conversion(
                 },
                 source_declaration: None,
                 public_interface: None,
+                source_reference: None,
             })
         })
         .transpose()?;
@@ -2680,6 +2691,7 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
                         mode: InvocationMode::Static,
                         source_declaration: None,
                         public_interface: None,
+                source_reference: None,
                     });
                 }
             }
@@ -2728,6 +2740,7 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
         mode: selected.invocation_mode(),
         source_declaration: selected.target_source_declaration().cloned(),
         public_interface,
+        source_reference: None,
     };
     member.validate_interface_receipt()?;
     Ok(CallPlan {
@@ -2794,6 +2807,7 @@ fn plan_expression(
         }
         Ok(match expr {
             Expr::Lambda {..}=>Some(functional_create_ops::plan(input,expr)?),
+            Expr::MethodReference {..}=>Some(reference_create_ops::plan(input,expr)?),
             Expr::Literal(Literal::Null) => Some(Operation::Null),
             Expr::Literal(Literal::String(value)) => {
                 Some(Operation::StringLiteral(value.encode_utf16().collect()))
@@ -3028,6 +3042,7 @@ pub(crate) fn codec_member(codec: Codec) -> MemberKey {
         mode,
         source_declaration: None,
         public_interface: None,
+                source_reference: None,
     }
 }
 pub(crate) fn abi_codec(ty: &JavaType, boxing: bool) -> Result<Option<Codec>, Frontier> {
@@ -3072,6 +3087,7 @@ impl MetadataPlan {
         census: &MetadataCensus,
         bodies: &[&BodyPlan<'_>],
     ) -> Result<Self, Frontier> {
+        reference_create_ops::validate_closure(bodies)?;
         let mut classes = BTreeMap::new();
         let mut fields = BTreeMap::new();
         let mut methods = BTreeMap::new();
@@ -3160,6 +3176,10 @@ impl MetadataPlan {
                             || !matches!(descriptor.result(),ValueType::Reference(_)) {
                             return Err(Frontier::new("jvm_functional_factory","factory metadata ABI disagrees"));
                         }
+                        member(factory.clone());
+                    }
+                    Route::Planned(Operation::ReferenceCreate {factory,..})=> {
+                        reference_create_ops::validate_member(census,factory)?;
                         member(factory.clone());
                     }
                     Route::Planned(Operation::StringLiteral(_)) => {
@@ -3379,7 +3399,7 @@ impl<'a, 'body> BoundBodyPlan<'a, 'body> {
                 }
             }
             match &entry.route {
-                Route::Planned(Operation::FunctionalCreate {factory,..}) => {
+                Route::Planned(Operation::FunctionalCreate {factory,..} | Operation::ReferenceCreate {factory,..}) => {
                     metadata.method_index(factory)?;
                     metadata.class_index(factory.owner())?;
                 }

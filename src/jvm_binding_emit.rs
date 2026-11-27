@@ -103,6 +103,13 @@ pub(crate) fn emit(
     }
     out.push_str(" let mut methods = Vec::new();\n");
     for method in metadata.methods() {
+        if let Some(key)=method.source_reference() {
+            key.validate_in(definitions.expected())?;
+            if method.name()!=key.name() || method.descriptor()!=key.descriptor() || method.mode()!=InvocationMode::Static
+                || method.owner().source_owner()!=Some(key.owner()) || method.owner().binary_name().as_deref()!=Some(key.binary_name()) {
+                return Err(Frontier::new("jvm_reference_factory","per-member Source factory binding differs"));
+            }
+        }
         if let Some(helper) = method.owner().compiler_helper() {
             helper.validate_in(definitions.expected())?;
             let operation = helper.method_operation(method.name(), method.descriptor())?;

@@ -99,6 +99,7 @@ fn empty_metadata_has_no_unrequested_source_or_platform_members() {
         original_units: vec![],
         helpers: crate::jvm_cast_helpers::CastHelperCatalog::empty(),
         functional_helpers: crate::jvm_functional_helpers::FunctionalFactoryCatalog::empty(),
+        source_members: crate::jvm_source_members::SourceMemberCatalog::default(),
     };
     let metadata = MetadataPlan::for_bodies(&census, &[]).unwrap();
     assert!(
@@ -259,6 +260,7 @@ fn provenance_fixture_with_result_use(observe_result_use: bool) -> ProvenanceFix
         original_units: vec![source_unit],
         helpers: crate::jvm_cast_helpers::CastHelperCatalog::empty(),
         functional_helpers: crate::jvm_functional_helpers::FunctionalFactoryCatalog::empty(),
+        source_members: crate::jvm_source_members::SourceMemberCatalog::default(),
     };
     ProvenanceFixture {
         root,
@@ -756,6 +758,7 @@ fn public_interface_receipt_cannot_be_reused_for_another_target_or_dispatch_mode
         mode: InvocationMode::Interface,
         source_declaration: None,
         public_interface: Some(receipt),
+        source_reference: None,
     };
     assert!(key.validate_interface_receipt().is_ok());
     let mut changed = key.clone();

@@ -81,6 +81,8 @@ CORE += [('source-member-scaffold','jvm_source_scaffold::source_member_scaffold_
 CORE_MINIMUM['source-member-scaffold']=1
 CORE += [('method-reference-authority','original_java_authority::functional_selection::method_references::tests::')]
 CORE_MINIMUM['method-reference-authority']=1
+CORE += [('reference-creation','jvm_reference_create_tests::')]
+CORE_MINIMUM['reference-creation']=1
 
 
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'

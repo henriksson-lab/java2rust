@@ -1000,6 +1000,7 @@ fn render(
 ) -> Result<Rendered, String> {
     let mut sources = vec![];
     let mut source_members = crate::jvm_source_members::SourceMemberPlan::default();
+    if let Some(environment)=environment {source_members.bind_environment(environment);}
     let mut callbacks = vec![];
     let mut frontiers = vec![];
     let mut paths = BTreeSet::new();

@@ -1,0 +1,88 @@
+A957 METHOD-REFERENCE EXECUTION — 2026-11-27 — CLI UNFULFILLED
+
+Authenticated SourceReferenceKey members now flow through MetadataCensus,
+MemberKey, private Source binding, ReferenceCreate planning and JVM lowering.
+They use the existing Source ClassKey plus a per-member catalog/world/ABI proof,
+not a fake original method or separate helper ClassKey. Source catalogs additionally
+check the same owned analysis execution, preventing foreign-epoch borrowing.
+
+ReferenceCreate explicitly represents JVM language adaptation. JDK targets retain
+their real JDK bodies; Source targets require their complete original Rust method
+body in the selected metadata closure. This does not fake a lambda body_operation
+or drop Source children. The new contract emits the whole fixture, then removes
+the Source add(String) callback and proves that compilation rejects the omission.
+Bound receiver evaluation is staged once. JVM-only parser policy retains simple
+identifier receivers; verified no-capture references classify actual type qualifier
+subtrees as namespaces. Native parser behavior is unchanged. Canonical prepared
+program/provenance and exact site/owner/member checks remain required.
+
+Current verified evidence, final guards equal and all started children reaped:
+- .tmp/a957-focused-r3/RESULT.json = PASS_BOUNDED_CHECKPOINT:19 selected tests
+  (new creation/closure1, parser policy7, reference authority1, Source catalog1,
+  owned parser1, callback parity1, CLI audit4/component3).
+  Root libtest SHA256 5e7010faba786a046bbc79addd4c1c8a973cbb0f96bf620e73b1ae98df00c9f4
+  CLI libtest SHA256 2d73621efceb3e4229437a912af3ff3ee55494d0898af07620027cdbc1ed04b9
+- .tmp/a957-normal-r1/RESULT.json = VERIFIED_FIXTURE_DELIVERY. Fresh normal
+  opt1/debug0 CLI +regular-rlib pair, actual CargoJSON and dual dep-info proof.
+  CLI SHA256 97df2563660c9a4df31c28badc62b45d7d8eafe889b999afae0200945ed2cac5
+  regular rlib SHA256 fafb51973d1c4226f38b9cc1fb6d7bda511e16d5e1702e69d09e148eed97680c
+  New tests/fixtures/jvm_method_references:complete10 original callbacks,
+  seven real language factories, zero Rust lambda body operations. Independent
+  original javac and whole generated Rust crate compile; all nine output rows
+  identical. Parser boxing, String constructor, bound receiver/null creation,
+  unbound comparator, Paths.get varargs, Source-loader Class.forName/missing class
+  and escaped bound Source callback updating JVM storage from2 to12 via TWO real
+  Rust add(String) calls. No original/oracle class enters generated runtime classpath.
+  stdout SHA256 4da8ff326fd8479e41699a8408528aee6b9aa7e7a3e97c344cfcd40d385847d4.
+- .tmp/a957-full-audit-r1/RESULT.json =
+  VERIFIED_REUSED_NORMAL_FULL420_DIAGNOSTIC_PRIOR396_PRESERVED. Fresh pinned26/
+  all420 audit on that exact pair:400 lowered, ALL prior396 preserved. New72/73/
+  74/77 Converter CLASS/FILE/PATH/URL initializer callbacks lower. Six actual Rust
+  functional bodies.16 planning, one metadata, three lowering frontiers remain.
+  Report SHA256 224a185eefc092d43d1a123f17b9a7a3faabb021a99a7096b2a9226277d64cf8.
+  This is diagnostic coverage, NOT full420 Rust compilation or behavioral acceptance.
+- .tmp/a957-public-parse-r2/RESULT.json =
+  VERIFIED_EXTERNAL_SELECTED_132_COMPONENT_11_ROWS_NOT_WHOLE_CLI. Fresh discovery/
+  generation/whole Rust crate execution preserve132 selected +288 explicit unbound,
+  same11 independent Java/Rust rows. stdout SHA256
+  18d02910a722c0b89c4da23f978cec33adcb769d5977e86913d7753c7a35d1c4.
+- .tmp/a957-native-wire-r1/RESULT.json =
+  VERIFIED_NATIVE_TWOARG_WIRE_IDENTICAL_NOT_CORPUS_PARITY. A951/current Java helpers
+  produce exactly equal121799336-byte two-argument wire on same pinned input/frame/
+  classpath. SHA256 3f1a7f5e1fe34d42c7a6cddcaf08d5013866a8e5556f7fbd2366808fba355deb.
+  This comparison uses a new work/classpath; do not compare SHA with earlier paths.
+  No fresh Numbers/RNG/CSV runtime pass is claimed. Native parsing policy test passes.
+
+All standalone Rust hosts RUST_MIN_STACK=8388608; assertions/overflow checks
+retained, incrementalfalse, JDK19, external javac/Java8MiB where recipe specifies;
+owned analyzer JVM actual default. Focused opt0; normal pair opt1. Sources/pins and
+generated production algorithms remain untouched. Maintained component-delivery
+runner executes the new fixture; README contains exact replay/counts. No runtime
+C/JNI behavior or caller-sensitive direct-API fence was relaxed.
+
+Preserved failures/recovery:focusedR1 test Arc argument compilation error, fixed;
+focusedR2 new contract found camelCase reference nodes were incorrectly compared
+to normalized call names, fixed to original Java spelling in R3. Other16 operation
+contracts/parity passed in R2 but are attributed to that historical epoch. Public
+parseR1 rejected wrong oracle name before execution; corrected FQN in R2. No failed
+epoch is promoted as delivery.
+
+NEXT: audit per-root source-reference dependency closure. Row347 Options.addOptions
+now plans, but audit binds each root separately and omits its already planned
+Source target346 addOptionGroup. Metadata's hard closure check correctly rejects
+that isolated set. Include actual dependency bodies in audit metadata/lowering
+closures, retain the check, and never mark missing algorithms as JDK/no-op bodies.
+The full selected component path already passes when actual targets are included.
+Other current gaps:capturing suppliers36/39/42/45/56/59; Converter NUMBER/OBJECT/DATE
+75/76/78 +Character382 executable lambda factories; array TYPE receipts167/367;
+stream lambda/result-use168; resources/finally304; protected continue/break368;
+lambda return receipt409; reference-fallback lowering31/166/389. Direct same-owner
+caller-sensitive forwarders still needed, separate from language references.
+Keep all26/every declaration/eager converter family and full acceptance gates.
+
+Goal ACTIVE/unfulfilled. No live jobs. Failed R1/R2 targets retired with
+.tmp/a957-target-retirement.json; verified focusedR3 cache retired only after
+normal execution with .tmp/a957-focused-target-retirement.json. Copied hosts,
+snapshots/reports remain; old target paths historical. KEEP CURRENT normalR1
+normal-target/deps and copied CLI/rlib/source/evidence, offline Cargo, pins/A663.
+About13GiB free; heavy builds serial,2GiB reserve. Agents account-limited.

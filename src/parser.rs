@@ -3037,6 +3037,9 @@ fn parse_method_reference_node(node: tree_sitter::Node, source: &str) -> Expr {
         .then(|| named_children(node).into_iter().next())
         .flatten()
         .filter(|node| {
+            if CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get) && node.kind()=="identifier" {
+                return true;
+            }
             !matches!(
                 node.kind(),
                 "identifier"
@@ -4705,6 +4708,17 @@ mod compound_parser_public_pipeline_contracts {
 
 #[cfg(test)]
 mod value_origin_policy_contracts {
+    #[test]
+    fn method_reference_simple_receivers_are_retained_only_in_jvm_policy() {
+        let source="class R {java.util.function.Function<String,String> f(String prefix){return prefix::concat;}}";
+        for (parsed,wanted) in [(parse_java_source(source),false),(parse_java_source_for_jvm(source),true)] {
+            let mut receivers=vec![];
+            crate::semantic_analysis::walk_program_exprs(&parsed.program,&mut |expr| {
+                if let Expr::MethodReference {receiver,..}=expr {receivers.push(receiver.is_some());}
+            });
+            assert_eq!(receivers,vec![wanted]);
+        }
+    }
     #[test]
     fn identical_conditionals_keep_native_equality_and_distinct_jvm_sites() {
         let source = "class P {String a(){return true?\"x\":\"y\";}String b(){return true?\"x\":\"y\";}}";

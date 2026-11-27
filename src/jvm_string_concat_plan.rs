@@ -11,7 +11,7 @@ impl StringConcatPlan {
 }
 fn member(owner: &str, name: &str, descriptor: &str, mode: InvocationMode) -> MemberKey {
     MemberKey { owner: ClassKey::platform(owner,"java.base"), name:name.into(),
-        descriptor:descriptor.into(), mode, source_declaration:None, public_interface:None }
+        descriptor:descriptor.into(), mode, source_declaration:None, public_interface:None, source_reference:None }
 }
 fn recipe() -> StringConcatPlan {
     StringConcatPlan { members: [

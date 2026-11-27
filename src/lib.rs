@@ -2,6 +2,8 @@ pub mod execution_world;
 mod jvm_class_metadata;
 mod jvm_cast_helpers;
 mod jvm_source_members;
+#[cfg(test)]
+mod jvm_reference_create_tests;
 mod jvm_definition_plan;
 mod jvm_binding_emit;
 mod jvm_callback_emit;

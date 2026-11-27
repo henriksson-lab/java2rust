@@ -61,6 +61,7 @@ pub(super) fn plan(input: &BodyInput<'_>, expression: &Expr) -> Result<Operation
         mode: InvocationMode::Static,
         source_declaration: None,
         public_interface: None,
+                source_reference: None,
     };
     let target_type = functional_reference_type(input, &selected, selected.target_graph())?;
     if !compatible_java(descriptor.result(), &target_type) {

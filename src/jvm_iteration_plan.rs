@@ -164,6 +164,7 @@ fn member(
         mode,
         source_declaration: None,
         public_interface,
+        source_reference: None,
     };
     key.validate_interface_receipt()?;
     Ok(key)
@@ -260,6 +261,7 @@ pub(super) fn plan<'a>(
             mode: InvocationMode::Static,
             source_declaration: None,
             public_interface: None,
+                source_reference: None,
         });
     }
     Ok(Some(IterationPlan {

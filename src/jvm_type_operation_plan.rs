@@ -97,6 +97,7 @@ pub(super) fn plan(input: &BodyInput<'_>, expression: &Expr) -> Result<Operation
         mode: InvocationMode::Static,
         source_declaration: None,
         public_interface: None,
+                source_reference: None,
     };
     Ok(match operation {
         HelperOperation::CheckCast => Operation::ReferenceCast {

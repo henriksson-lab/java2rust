@@ -1206,6 +1206,24 @@ pub(super) fn lower(
                     ctx.representations.project_world_slot(&RustSlotShape::conservative(target_type)),
                 ))
             }
+            Route::Planned(Operation::ReferenceCreate {factory,target_type})=> {
+                let index=plan.metadata().method_index(&factory)?;
+                let descriptor=crate::jvm_class_metadata::method_descriptor(factory.descriptor())?;
+                let mut names=CallNames::new(env);let mut statements=vec![];let mut arguments=vec![];
+                if let [parameter]=descriptor.parameters() {
+                    let Expr::MethodReference {receiver:Some(receiver),..}=expr else {
+                        return Err(Frontier::new("jvm_reference_factory","bound reference lost actual receiver"));
+                    };
+                    let name=names.fresh("__jvm_reference_receiver");
+                    statements.push(stage(name.clone(),lower_expr_with_refinements(receiver,env,ctx,refinements)));
+                    arguments.push(argument(RustExpr::Var(name),parameter)?);
+                } else if !descriptor.parameters().is_empty() {
+                    return Err(Frontier::new("jvm_reference_factory","unsupported capture ABI"));
+                }
+                let invocation=checked(indexed(plan,"methods",index),"invoke_static",vec![borrowed(RustExpr::ArrayLiteral(arguments))]);
+                Some((block(statements,unwrap_value(invocation,descriptor.result())?),
+                    ctx.representations.project_world_slot(&RustSlotShape::conservative(target_type))))
+            }
             Route::Planned(Operation::New(selected)) => Some(method_call(
                 plan,
                 expr,

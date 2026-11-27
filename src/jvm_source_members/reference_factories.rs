@@ -154,6 +154,15 @@ struct ReferenceDefinition {
 pub(crate) struct SourceReferenceKey {
     definition: Arc<ReferenceDefinition>,
 }
+impl PartialEq for SourceReferenceKey {
+    fn eq(&self,other:&Self)->bool {Arc::ptr_eq(&self.definition,&other.definition)}
+}
+impl Eq for SourceReferenceKey {}
+impl std::fmt::Debug for SourceReferenceKey {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+        f.debug_tuple("SourceReferenceFactory").field(&self.binary_name()).field(&self.name()).finish()
+    }
+}
 impl SourceReferenceKey {
     pub(crate) fn owner(&self) -> &OriginalDeclarationId {
         &self.definition.spec.owner

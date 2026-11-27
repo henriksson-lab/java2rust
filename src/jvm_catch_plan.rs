@@ -382,6 +382,7 @@ mod tests {
                     mode,
                     source_declaration: None,
                     public_interface: None,
+                source_reference: None,
                 },
                 receiver_role,
                 parameters: vec![],

@@ -20,10 +20,14 @@ struct LookupSpec {
 
 #[derive(Clone, Default)]
 pub(crate) struct SourceMemberPlan {
+    environment: Option<crate::original_java_authority::VerifiedOriginalEnvironment>,
     lookups: Vec<LookupSpec>,
     references: Vec<reference_factories::ReferenceSpec>,
 }
 impl SourceMemberPlan {
+    pub(crate) fn bind_environment(&mut self,environment:&crate::original_java_authority::VerifiedOriginalEnvironment) {
+        self.environment=Some(environment.clone());
+    }
     /// Called only after the scaffold has matched the genuine type declaration
     /// and bound its original syntax to the owned analyzer execution.
     pub(crate) fn add_lookup(
@@ -65,7 +69,8 @@ impl SourceMemberPlan {
             }
         }
         let references=reference_factories::authenticate(&self.references,classes)?;
-        Ok(SourceMemberCatalog { lookups,references })
+        if !references.is_empty() && self.environment.is_none(){return Err("Source factories lack owned execution".into());}
+        Ok(SourceMemberCatalog { lookups,references,environment:self.environment.clone() })
     }
 }
 
@@ -97,10 +102,22 @@ impl SourceLookupKey {
 
 #[derive(Clone, Default)]
 pub(crate) struct SourceMemberCatalog {
+    environment: Option<crate::original_java_authority::VerifiedOriginalEnvironment>,
     lookups: BTreeMap<String, SourceLookupKey>,
     references: Vec<SourceReferenceKey>,
 }
+impl std::fmt::Debug for SourceMemberCatalog {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+        f.debug_struct("SourceMemberCatalog").field("reference_count",&self.references.len()).finish()
+    }
+}
 impl SourceMemberCatalog {
+    pub(crate) fn validate_environment(&self,environment:&crate::original_java_authority::VerifiedOriginalEnvironment)->Result<(),String> {
+        if !self.environment.as_ref().is_some_and(|own|own.same_owned_execution(environment)) {
+            return Err("Source member catalog belongs to another owned execution".into());
+        }
+        Ok(())
+    }
     pub(crate) fn references(&self) -> &[SourceReferenceKey] { &self.references }
     pub(crate) fn lookup(&self, binary: &str) -> Option<&SourceLookupKey> { self.lookups.get(binary) }
 }
