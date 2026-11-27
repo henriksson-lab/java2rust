@@ -19,12 +19,14 @@ pub(crate) enum FunctionalReturnConversion { Identity, NullReference, ReferenceW
 pub(crate) struct VerifiedFunctionalReturnSite {
     span: Span,
     graph: Option<OriginalJavaTypeSelection>,
+    erased: Option<OriginalJavaTypeSelection>,
     descriptor: String,
     conversion: FunctionalReturnConversion,
 }
 impl VerifiedFunctionalReturnSite {
     pub(crate) fn operand_span(&self)->Span {self.span}
     pub(crate) fn actual_graph(&self)->Option<&OriginalJavaTypeSelection>{self.graph.as_ref()}
+    pub(crate) fn actual_erased_graph(&self)->Option<&OriginalJavaTypeSelection>{self.erased.as_ref()}
     pub(crate) fn actual_descriptor(&self)->&str{&self.descriptor}
     pub(crate) fn conversion(&self)->FunctionalReturnConversion{self.conversion}
 }
@@ -159,6 +161,7 @@ pub(super) struct OwnedFunctionalSelection {
     implementation: Option<VerifiedLambdaImplementation>,
     factory_sites: Vec<VerifiedFunctionalFactorySite>,
     field_identity: Option<FieldIdentityAnchor>,
+    method_parameters:Vec<VerifiedMethodTypeParameter>,
     positive: bool,
     frontier: String,
 }
@@ -166,6 +169,7 @@ pub(super) struct OwnedFunctionalSelection {
 pub(super) struct FunctionalEpoch {
     rows: Vec<OwnedFunctionalSelection>,
     classes: BTreeMap<String, Arc<[u8]>>,
+    parameters:Vec<VerifiedMethodTypeParameter>,
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VerifiedFunctionalSelection<'a> {
@@ -196,6 +200,7 @@ impl VerifiedFunctionalSelection<'_> {
     pub(crate) fn lexical_this(&self) -> bool {
         self.row.lexical_this
     }
+    pub(crate) fn erased_helper_type(&self,graph:&OriginalJavaTypeSelection)->Result<OriginalJavaTypeSelection,String>{method_type_parameters::erase(graph,&self.row.method_parameters)}
     pub(crate) fn target_graph(&self) -> &OriginalJavaTypeSelection {
         self.row.target_graph.as_ref().unwrap()
     }
@@ -326,9 +331,9 @@ fn flags(s: &str) -> Result<Vec<String>, String> {
 fn graph(s: &str) -> Result<OriginalJavaTypeSelection, String> {
     decode_original_type_selection(s).ok_or_else(|| "invalid functional TYPE graph".into())
 }
-fn graph_abi(g: &OriginalJavaTypeSelection, d: &str) -> Result<(), String> {
-    if executable_types::graph_descriptor(g).as_deref() != Some(d) {
-        return Err("functional TYPE graph/ABI disagreement".into());
+fn graph_abi(g: &OriginalJavaTypeSelection, d: &str, bindings:&[VerifiedMethodTypeParameter]) -> Result<(), String> {
+    if method_type_parameters::descriptor(g,bindings).as_deref() != Some(d) {
+        return Err(format!("functional TYPE graph/ABI disagreement: graph={g:?}, ABI={d}, method_binders={bindings:?}"));
     }
     Ok(())
 }
@@ -455,6 +460,7 @@ fn parameters(
     value: &str,
     text: &str,
     expected: &[(Span, String)],
+    bindings:&[VerifiedMethodTypeParameter],
 ) -> Result<Vec<VerifiedFunctionalParameter>, String> {
     let mut out = vec![];
     if !value.is_empty() {
@@ -479,7 +485,7 @@ fn parameters(
                 return Err("functional parameter index/span/symbol kind differs".into());
             }
             let graph = graph(&f[5])?;
-            graph_abi(&graph, &f[6])?;
+            graph_abi(&graph, &f[6],bindings)?;
             out.push(VerifiedFunctionalParameter {
                 index,
                 name: f[4].clone(),
@@ -519,28 +525,47 @@ fn return_operand_spans(text:&str,whole:Span,body:Span,kind:FunctionalBodyKind)-
     }
     let mut spans=vec![];walk(block,&mut spans)?;Ok(spans)
 }
-fn parse_return_adaptation(value:&str,text:&str,whole:Span,body:Span,kind:FunctionalBodyKind,target:&OriginalJavaTypeSelection,descriptor:&str)->Result<VerifiedFunctionalReturnAdaptation,String>{
+fn parse_return_adaptation(value:&str,text:&str,whole:Span,body:Span,kind:FunctionalBodyKind,target:&OriginalJavaTypeSelection,descriptor:&str,bindings:&[VerifiedMethodTypeParameter])->Result<VerifiedFunctionalReturnAdaptation,String>{
     let fields=value.split('\t').map(decode64).collect::<Result<Vec<_>,_>>()?;
-    if fields.len()!=5||fields[4]!="PUBLIC_JAVAC_LAMBDA_RETURN_V1"||graph(&fields[1])?!=*target||fields[2]!=descriptor{return Err("functional return target/proof differs".into())}
+    if fields.len()!=5||!matches!(fields[4].as_str(),"PUBLIC_JAVAC_LAMBDA_RETURN_V1"|"PUBLIC_JAVAC_LAMBDA_RETURN_AND_OPERAND_ERASURE_V2")||graph(&fields[1])?!=*target||fields[2]!=descriptor{return Err("functional return target/proof differs".into())}
+    let operand_erasure=fields[4]=="PUBLIC_JAVAC_LAMBDA_RETURN_AND_OPERAND_ERASURE_V2";
     if fields[0]=="VOID_DISCARD" {
-        if target!=&OriginalJavaTypeSelection::Void||descriptor!="V"||!fields[3].is_empty(){return Err("void return profile differs".into())}
+        if operand_erasure||target!=&OriginalJavaTypeSelection::Void||descriptor!="V"||!fields[3].is_empty(){return Err("void return profile differs".into())}
         return Ok(VerifiedFunctionalReturnAdaptation{target:target.clone(),descriptor:descriptor.into(),sites:vec![]})
     }
     if fields[0]!="REFERENCE_TRANSPORT"||!matches!(descriptor.as_bytes().first(),Some(b'L'|b'[')){return Err("return conversion needs independent reference assignment proof".into())}
     let spans=return_operand_spans(text,whole,body,kind)?;let mut sites=vec![];
     for line in fields[3].lines(){
         let f=line.split('\t').map(decode64).collect::<Result<Vec<_>,_>>()?;
-        if f.len()!=6{return Err("functional return tuple differs".into())}
+        if f.len()!=if operand_erasure{7}else{6}{return Err("functional return tuple differs".into())}
         let position=span(text,&f,0)?;
         if spans.get(sites.len())!=Some(&position){return Err("functional return operand inventory differs".into())}
         let conversion=match f[5].as_str(){"IDENTITY"=>FunctionalReturnConversion::Identity,"NULL_REFERENCE"=>FunctionalReturnConversion::NullReference,"REFERENCE_WIDEN"=>FunctionalReturnConversion::ReferenceWiden,_=>return Err("unsupported lambda return conversion".into())};
+        let mut erased=None;
         let actual=if conversion==FunctionalReturnConversion::NullReference{
+            if operand_erasure&&!f[6].is_empty(){return Err("null lambda operand has an erasure carrier".into())}
             if !matches!(f[3].as_str(),"NULL"|"NULL[<nulltype>]")||f[4]!="NULL"||!matches!(crate::parser::parse_expr(&text[position.start()..position.end()]),crate::java_ir::Expr::Literal(crate::java_ir::Literal::Null)){return Err("null lambda return proof differs".into())}None
         }else{
-            let actual=graph(&f[3])?;graph_abi(&actual,&f[4])?;
+            let actual=graph(&f[3])?;
+            if operand_erasure {
+                let carrier=graph(&f[6])?;
+                graph_abi(&carrier,&f[4],&[])?;
+                if let Some(derived)=method_type_parameters::descriptor(&actual,bindings) {
+                    if derived!=f[4]{return Err("lambda operand erasure differs from its actual graph/binder".into())}
+                }else if conversion!=FunctionalReturnConversion::ReferenceWiden {
+                    return Err("unnameable operand type needs its independently proved reference widening".into())
+                }
+                if let Some(binding)=bindings.iter().find(|b|b.selected()==&actual) {
+                    if binding.erased()!=&carrier{return Err("lambda operand erasure differs from its scoped method binder".into())}
+                }
+                erased=Some(carrier);
+            }else{
+                if executable_types::graph_descriptor(&actual).is_none(){return Err("legacy lambda return has no independent operand erasure".into())}
+                graph_abi(&actual,&f[4],&[])?;
+            }
             if !matches!(f[4].as_bytes().first(),Some(b'L'|b'['))||conversion==FunctionalReturnConversion::Identity&&actual!=*target{return Err("reference lambda return graph differs".into())}Some(actual)
         };
-        sites.push(VerifiedFunctionalReturnSite{span:position,graph:actual,descriptor:f[4].clone(),conversion});
+        sites.push(VerifiedFunctionalReturnSite{span:position,graph:actual,erased,descriptor:f[4].clone(),conversion});
     }
     if sites.len()!=spans.len(){return Err("functional return census incomplete".into())}
     Ok(VerifiedFunctionalReturnAdaptation{target:target.clone(),descriptor:descriptor.into(),sites})
@@ -550,6 +575,9 @@ fn parse_row(
     sources: &BTreeMap<PathBuf, String>,
     parsed: &mut BTreeMap<PathBuf, crate::parser::ParsedProgram>,
 ) -> Result<OwnedFunctionalSelection, String> {
+    parse_row_with_parameters(f,sources,parsed,&[])
+}
+fn parse_row_with_parameters(f:&[String],sources:&BTreeMap<PathBuf,String>,parsed:&mut BTreeMap<PathBuf,crate::parser::ParsedProgram>,all_parameters:&[VerifiedMethodTypeParameter])->Result<OwnedFunctionalSelection,String>{
     if !(f.len()==50 && f[45]=="PUBLIC_JAVAC_FUNCTIONAL_BODY_IDENTITY_V1"
         || f.len()==51 && f[45]=="PUBLIC_JAVAC_FUNCTIONAL_BODY_IDENTITY_AND_RETURN_V2"
         || f.len()==52 && f[45]=="PUBLIC_JAVAC_STATIC_FIELD_IDENTITY_V1") {
@@ -637,6 +665,7 @@ fn parse_row(
     if matching.next().is_some() {
         return Err("ambiguous original functional site".into());
     }
+    let method_parameters=all_parameters.iter().filter(|p|p.source()==source&&matches!(&context,Some(OriginalExecutableContext::NamedCallable(id))if p.declaration()==id)).cloned().collect::<Vec<_>>();
     let lexical_this = boolean(&f[33])?;
     let opaque = boolean(&f[49])?;
     let positive = match f[42].as_str() {
@@ -669,6 +698,7 @@ fn parse_row(
         implementation: None,
         factory_sites: vec![],
         field_identity: None,
+        method_parameters,
         positive,
         frontier: f[43].clone(),
     };
@@ -698,8 +728,9 @@ fn parse_row(
             "positive functional row lacks exact static noncapturing GEN body proof".into(),
         );
     }
+    let bindings=&row.method_parameters;
     let target = graph(&f[18])?;
-    graph_abi(&target, &f[19])?;
+    graph_abi(&target, &f[19],bindings)?;
     if !matches!(target, OriginalJavaTypeSelection::Declared { .. }) {
         return Err("positive functional target must be declared interface".into());
     }
@@ -744,11 +775,11 @@ fn parse_row(
         return Err("functional SAM parameter graph count differs".into());
     }
     for (g, d) in parameter_graphs.iter().zip(ground.parameters()) {
-        graph_abi(g, &d.descriptor())?;
+        graph_abi(g, &d.descriptor(),bindings)?;
     }
     let sam_result = graph(&f[28])?;
-    graph_abi(&sam_result, &ground.result().descriptor())?;
-    let params = parameters(&f[31], text, &parameter_spans)?;
+    graph_abi(&sam_result, &ground.result().descriptor(),bindings)?;
+    let params = parameters(&f[31], text, &parameter_spans,bindings)?;
     let generated: Vec<&str> = if f[40].is_empty() {
         vec![]
     } else {
@@ -802,7 +833,7 @@ fn parse_row(
     row.sam_owner = Some(sam);
     row.sam_parameters = parameter_graphs;
     if let Some(profile)=f.get(50).filter(|value|!value.is_empty()) {
-        row.return_adaptation=Some(parse_return_adaptation(profile,text,whole,body,body_kind,&sam_result,&ground.result().descriptor())?);
+        row.return_adaptation=Some(parse_return_adaptation(profile,text,whole,body,body_kind,&sam_result,&ground.result().descriptor(),bindings)?);
     }
     row.sam_result = Some(sam_result);
     if field_identity {
@@ -1012,6 +1043,7 @@ pub(super) fn parse_epoch(
     sources: &BTreeMap<PathBuf, String>,
     parsed: &mut BTreeMap<PathBuf, crate::parser::ParsedProgram>,
 ) -> Result<(String, FunctionalEpoch), String> {
+    let (tail,parameters)=method_type_parameters::parse_epoch(tail,sources,parsed)?;
     let mut rest = String::new();
     let mut rows = vec![];
     let mut classes = BTreeMap::new();
@@ -1029,7 +1061,7 @@ pub(super) fn parse_epoch(
             let f = c.map(decode64).collect::<Result<Vec<_>, _>>()?;
             match tag {
                 "FUNCTIONAL_SELECTION_V1" => {
-                    let row = parse_row(&f, sources, parsed)?;
+                    let row = parse_row_with_parameters(&f, sources, parsed,&parameters)?;
                     if !keys.insert((
                         row.source.clone(),
                         row.site.source_span().start(),
@@ -1113,9 +1145,13 @@ pub(super) fn parse_epoch(
     for row in &mut rows {
         validate_implementation(row, &classes)?;
     }
-    Ok((rest, FunctionalEpoch { rows, classes }))
+    Ok((rest, FunctionalEpoch { rows, classes,parameters }))
 }
 impl VerifiedOriginalEnvironment {
+    pub(crate) fn method_type_parameters(&self,source:&Path,declaration:&OriginalDeclarationId)->Result<Vec<VerifiedMethodTypeParameter>,String>{
+        self.validate_unchanged()?;
+        Ok(self.functional_selections.iter().flat_map(|epoch|epoch.parameters.iter()).filter(|p|p.source()==source&&p.declaration()==declaration).cloned().collect())
+    }
     pub(crate) fn has_functional_epoch(&self) -> bool {
         self.functional_selections.is_some()
     }

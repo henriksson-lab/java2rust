@@ -13,12 +13,13 @@ use crate::{
 };
 #[path = "jvm_functional_create_plan.rs"]
 mod functional_create_ops;
+#[path = "jvm_method_reference_type.rs"]
+mod method_reference_type;
 fn functional_reference_type(input: &BodyInput<'_>, selected: &crate::original_java_authority::VerifiedFunctionalSelection<'_>, graph: &crate::original_java_authority::OriginalJavaTypeSelection) -> Result<JavaType,Frontier> {
     if input.provenance.is_none() || selected.context()!=input.context || selected.source()!=input.unit {
         return Err(Frontier::new("jvm_functional_type","functional type has another lexical scope"));
     }
-    // Type variables/captures still require a separately proved scope/erasure contract.
-    field_ops::graph_type(graph,input.census)
+    method_reference_type::project(input,graph)
 }
 #[path = "jvm_functional_body.rs"]
 mod functional_body_ops;

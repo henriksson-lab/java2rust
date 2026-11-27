@@ -66,7 +66,7 @@ CORE[1:1]=[
     ('functional-body','jvm_operation_plan::functional_body_ops::contracts::'),
     ('functional-audit','jvm_callback_audit::functional_closure_contracts::'),
 ]
-CORE_MINIMUM.update({'catch-authority':2,'catch-plan':3,'functional-authority':5,'functional-factory':2,'functional-body':2,'functional-audit':2})
+CORE_MINIMUM.update({'catch-authority':2,'catch-plan':3,'functional-authority':6,'functional-factory':2,'functional-body':2,'functional-audit':2})
 CORE += [('callable-type-authority','original_java_authority::declared_callable_types::tests::'),
          ('boolean-consumer-plan','jvm_operation_plan::boolean_ops::tests::'),
          ('boolean-wrapper-field','jvm_operation_plan::field_ops::tests::boolean_wrapper_fact_requires_exact_bootstrap_declared_graph'),

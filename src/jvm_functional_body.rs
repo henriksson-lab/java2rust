@@ -154,7 +154,7 @@ pub(super) fn plan(input: &BodyInput<'_>) -> Result<Option<LambdaBodyScope>, Fro
         {
             return Err(fail("lambda parameter identity/ground descriptor mismatch"));
         }
-        let ty = field_ops::graph_type(original.selected_type(), input.census)?;
+        let ty = method_reference_type::project(input,original.selected_type())?;
         if !compatible_java(&grounded.parameters()[index], &ty)
             || current
                 .ty

@@ -28,6 +28,9 @@ struct Spec {
     context: OriginalExecutableContext,
     operation: u32,
     target: Ty,
+    rendered_target:Ty,
+    rendered_parameters:Vec<Ty>,
+    rendered_result:Ty,
     target_descriptor: String,
     factory_descriptor: String,
     sam_name: String,
@@ -168,7 +171,8 @@ impl FunctionalFactoryPlan {
                 return Err("functional selection is outside exact source unit census".into());
             }
             let mut dependencies = BTreeMap::new();
-            if render(selected.target_graph(), true, &originals, &mut dependencies).is_none() {
+            let rendered_target=selected.erased_helper_type(selected.target_graph())?;
+            if render(&rendered_target, true, &originals, &mut dependencies).is_none() {
                 continue;
             }
             let parameters = selected
@@ -176,14 +180,16 @@ impl FunctionalFactoryPlan {
                 .iter()
                 .map(|p| p.selected_type().clone())
                 .collect::<Vec<_>>();
-            if parameters
+            let rendered_parameters=parameters.iter().map(|g|selected.erased_helper_type(g)).collect::<Result<Vec<_>,_>>()?;
+            if rendered_parameters
                 .iter()
                 .any(|p| render(p, false, &originals, &mut dependencies).is_none())
             {
                 continue;
             }
             let result = selected.sam_result_graph().clone();
-            if sam.result().is_reference() && render(&result, false, &originals, &mut dependencies).is_none() {
+            let rendered_result=selected.erased_helper_type(&result)?;
+            if sam.result().is_reference() && render(&rendered_result, false, &originals, &mut dependencies).is_none() {
                 continue;
             }
             let operation = u32::try_from(
@@ -243,6 +249,7 @@ impl FunctionalFactoryPlan {
                 context: selected.context().clone(),
                 operation,
                 target: selected.target_graph().clone(),
+                rendered_target,rendered_parameters,rendered_result,
                 target_descriptor: selected.target_descriptor().into(),
                 factory_descriptor: format!("(){}", selected.target_descriptor()),
                 sam_name: selected.sam_name().into(),
@@ -262,10 +269,10 @@ impl FunctionalFactoryPlan {
             // Rendering was positively checked before the spec was admitted;
             // its stored source dependencies give exact canonical spellings.
             fn emit(g:&Ty,deps:&BTreeMap<String,String>)->String{let Ty::Declared{binary_name,arguments,..}=g else{unreachable!()};let n=deps.get(binary_name).unwrap_or(binary_name);if arguments.is_empty(){n.clone()}else{format!("{}<{}>",n,arguments.iter().map(|a|emit(a,deps)).collect::<Vec<_>>().join(","))}}
-            let target=emit(&spec.target,&spec.dependencies);let params=spec.parameters.iter().enumerate().map(|(i,p)|format!("{} p{i}",emit(p,&spec.dependencies))).collect::<Vec<_>>().join(",");let slots=(0..spec.parameters.len()).map(|i|format!("p{i}")).collect::<Vec<_>>().join(",");
+            let target=emit(&spec.rendered_target,&spec.dependencies);let params=spec.rendered_parameters.iter().enumerate().map(|(i,p)|format!("{} p{i}",emit(p,&spec.dependencies))).collect::<Vec<_>>().join(",");let slots=(0..spec.parameters.len()).map(|i|format!("p{i}")).collect::<Vec<_>>().join(",");
             let invocation=format!("{BRIDGE}.invoke({},null,new java.lang.Object[]{{{slots}}})",spec.operation);
             let body=if spec.result==Ty::Void {format!("{invocation};")}
-                else {format!("return ({}) {invocation};",emit(&spec.result,&spec.dependencies))};
+                else {format!("return ({}) {invocation};",emit(&spec.rendered_result,&spec.dependencies))};
             (PathBuf::from(format!("{}.java",spec.binary.replace('.',"/"))),format!("{package}public final class {name} {{ private {name}() {{}} public static {target} create() {{ return ({params}) -> {{ {body} }}; }} }}\n"))
         }).collect()
     }

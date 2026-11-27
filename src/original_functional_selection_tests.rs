@@ -362,3 +362,46 @@ public class BranchedIdentity {
     assert!(env.functional_inventory().unwrap().is_empty());
     assert!(env.functional_observations().iter().any(|s|s.frontier().starts_with("STATIC_FIELD_IDENTITY_JOIN_FRONTIER:")));
 }
+
+#[test]
+fn generic_supplier_preserves_original_binders_and_actual_erased_abis() {
+    let work=std::env::temp_dir().join(format!("jvm-generic-binders-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&work).unwrap();let source=work.join("GenericBinderProbe.java");
+    std::fs::write(&source,r#"import java.util.function.*;
+public class GenericBinderProbe {
+ static <T> Supplier<T> first(){return ()->null;}
+ static <T extends String> Supplier<T> bounded(){return ()->null;}
+ static <T> Supplier<T> other(){return ()->null;}
+ static <T> T use(Supplier<T> value){return value.get();}
+ public <T> T result(){return use(()->null);}
+ interface Converter<T,E extends Throwable>{T apply(String input)throws E;}
+ static final Converter<Object,ReflectiveOperationException> REFLECT=s->Class.forName(s).getDeclaredConstructor().newInstance();
+}"#).unwrap();
+    let env=VerifiedOriginalEnvironment::analyze_jvm(&OwnedOriginalAnalysisRequest{jdk_home:std::env::var_os("JAVA_HOME").map(PathBuf::from).unwrap_or_else(||"/usr/lib/jvm/java-19-openjdk-amd64".into()),source_files:vec![source],encoding:OriginalEncoding::Utf8,workspace:work.join("owned")}).unwrap();
+    let inventory=env.functional_inventory().unwrap();assert_eq!(inventory.len(),5);
+    let find=|name:&str|inventory.iter().find(|s|matches!(s.context(),OriginalExecutableContext::NamedCallable(id)if id.original_name()==name)).unwrap();
+    let reflected=inventory.iter().find(|s|matches!(s.context(),OriginalExecutableContext::FieldInitializer{field,..}if field.original_name()=="REFLECT")).unwrap();
+    let operand=&reflected.return_adaptation().unwrap().sites()[0];
+    assert_eq!(operand.actual_descriptor(),"Ljava/lang/Object;");
+    assert_eq!(executable_types::graph_descriptor(operand.actual_erased_graph().unwrap()).as_deref(),Some("Ljava/lang/Object;"));
+    assert!(matches!(operand.actual_graph(),Some(OriginalJavaTypeSelection::TypeVariable{identity})if identity.contains("captured wildcard")));
+    let first=find("first");let bounded=find("bounded");let other=find("other");
+    assert_eq!(first.grounded_descriptor(),"()Ljava/lang/Object;");assert_eq!(bounded.grounded_descriptor(),"()Ljava/lang/String;");
+    assert_ne!(first.result_graph(),other.result_graph(),"equal-spelled T in different methods is not the same binder");
+    assert!(matches!(first.result_graph(),OriginalJavaTypeSelection::TypeVariable{..}));
+    assert!(bounded.erased_helper_type(bounded.result_graph()).unwrap().is_jdk_string());
+    assert!(first.erased_helper_type(bounded.result_graph()).is_err());assert!(first.erased_helper_type(other.result_graph()).is_err());
+    assert!(first.erased_helper_type(operand.actual_graph().unwrap()).is_err(),"a captured return operand must not introduce a method T");
+    let (_,tail)=result_use::split_observations(&env.observations).unwrap();
+    let (remaining,bindings)=method_type_parameters::parse_epoch(tail,&env.sources,&mut BTreeMap::new()).unwrap();assert_eq!(bindings.len(),5);
+    assert!(!remaining.contains("METHOD_TYPE_PARAMETER_"));
+    let original=tail.lines().find(|line|line.starts_with("METHOD_TYPE_PARAMETER_V1\t")).unwrap();
+    let f=original.split('\t').skip(1).map(decode64).collect::<Result<Vec<_>,_>>().unwrap();
+    for axis in 0..6 {
+        let mut changed=f.clone();match axis {0=>changed[9]="1".into(),1=>changed[13]="U".into(),2=>changed[14]=changed[14].replace("#first(","#other("),3=>changed[16]="Ljava/lang/String;".into(),4=>changed[17]="FORGED_BINDER".into(),_=>changed[8]="Foreign".into()};
+        let altered=tail.replacen(original,record("METHOD_TYPE_PARAMETER_V1",&changed).trim_end(),1);
+        assert!(method_type_parameters::parse_epoch(&altered,&env.sources,&mut BTreeMap::new()).is_err(),"forged binder axis {axis}");
+    }
+    let omitted=tail.lines().filter(|l|!l.starts_with("METHOD_TYPE_PARAMETER_V1\t")).collect::<Vec<_>>().join("\n");
+    assert!(method_type_parameters::parse_epoch(&omitted,&env.sources,&mut BTreeMap::new()).is_err());
+}

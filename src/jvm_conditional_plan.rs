@@ -106,7 +106,10 @@ pub(super) fn plan(input: &BodyInput<'_>, expr: &Expr) -> Result<Operation, Fron
     if loses_enclosing_arguments(graph) {
         return Err(frontier("conditional result needs captured enclosing generic type projection"));
     }
-    let result = field_ops::graph_type(graph, input.census)
+    if method_reference_type::descriptor(input,graph)?!=*descriptor {
+        return Err(frontier("conditional erasure differs from the actual original method binder"));
+    }
+    let result = method_reference_type::project(input,graph)
         .map_err(|reason| frontier(reason.detail()))?;
     if !crate::execution_world::is_java_reference(&result)
         || !matches!(descriptor.as_bytes().first(), Some(b'L' | b'['))

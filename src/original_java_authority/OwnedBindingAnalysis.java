@@ -93,6 +93,29 @@ public final class OwnedBindingAnalysis {
         final Trees trees; final Elements elements; final Types types; final CompilationUnitTree unit;
         final String source; final SourcePositions positions;
         List<String[]> explicitTypeOperations;
+        List<String[]> methodTypeParameters;
+        @Override public Void visitTypeParameter(TypeParameterTree node,Void unused) {
+            TreePath parent=getCurrentPath().getParentPath();
+            if(methodTypeParameters!=null && parent!=null && parent.getLeaf() instanceof MethodTree
+                && trees.getElement(getCurrentPath()) instanceof TypeParameterElement) {
+                TypeParameterElement parameter=(TypeParameterElement)trees.getElement(getCurrentPath());
+                Element declaration=parameter.getGenericElement();
+                if(declaration instanceof ExecutableElement && declaration.getKind()==ElementKind.METHOD) {
+                    ExecutableElement method=(ExecutableElement)declaration;TypeElement owner=(TypeElement)method.getEnclosingElement();
+                    TreePath ownerPath=parent.getParentPath();
+                    if(ownerPath!=null && ownerPath.getLeaf() instanceof ClassTree && !unrepresentedOperatorOwner(owner)) {
+                        long ma=positions.getStartPosition(unit,parent.getLeaf()),mb=positions.getEndPosition(unit,parent.getLeaf());
+                        long oa=positions.getStartPosition(unit,ownerPath.getLeaf()),ob=positions.getEndPosition(unit,ownerPath.getLeaf());
+                        long pa=positions.getStartPosition(unit,node),pb=positions.getEndPosition(unit,node);
+                        TypeMirror erased=types.erasure(parameter.asType());
+                        methodTypeParameters.add(new String[]{unit.getSourceFile().toUri().toString(),Long.toString(ma),Long.toString(mb),source.substring((int)ma,(int)mb),method.getSimpleName().toString(),
+                            Long.toString(oa),Long.toString(ob),source.substring((int)oa,(int)ob),elements.getBinaryName(owner).toString(),Integer.toString(method.getTypeParameters().indexOf(parameter)),
+                            Long.toString(pa),Long.toString(pb),source.substring((int)pa,(int)pb),parameter.getSimpleName().toString(),describeTypeSelection(parameter.asType()),describeTypeSelection(erased),jvmTypeDescriptor(erased),"PUBLIC_JAVAC_METHOD_TYPE_PARAMETER_ERASURE_V1"});
+                    }
+                }
+            }
+            return super.visitTypeParameter(node,unused);
+        }
         Scan(Trees trees, Elements elements, Types types, CompilationUnitTree unit) throws IOException {
             this.trees=trees; this.elements=elements; this.types=types; this.unit=unit;
             source=unit.getSourceFile().getCharContent(true).toString(); positions=trees.getSourcePositions();
@@ -1330,6 +1353,16 @@ public final class OwnedBindingAnalysis {
                 &&e.getSimpleName().contentEquals(method.getSimpleName())&&scan.types.isSubsignature((ExecutableType)method.asType(),(ExecutableType)e.asType()))return true;
             return false;
         }
+        boolean methodVariables(TypeMirror type,Element method){
+            if(type.getKind()==TypeKind.TYPEVAR)return ((TypeVariable)type).asElement() instanceof TypeParameterElement
+                && ((TypeParameterElement)((TypeVariable)type).asElement()).getGenericElement()==method;
+            if(type.getKind()==TypeKind.ARRAY)return methodVariables(((ArrayType)type).getComponentType(),method);
+            if(type instanceof DeclaredType){DeclaredType declared=(DeclaredType)type;
+                if(declared.getEnclosingType().getKind()!=TypeKind.NONE&&!methodVariables(declared.getEnclosingType(),method))return false;
+                for(TypeMirror argument:declared.getTypeArguments())if(!methodVariables(argument,method))return false;return true;}
+            if(type.getKind()==TypeKind.WILDCARD)return false;
+            return true;
+        }
         void capture(CompilationUnitTree unit)throws IOException {
             new Scan(trees,task.getElements(),task.getTypes(),unit) {
                 void functional(Tree node,boolean lambda) {
@@ -1399,18 +1432,19 @@ public final class OwnedBindingAnalysis {
                     // observation can infer these from a physical Object result.
                     TypeMirror result=site.ground.getReturnType();
                     if(result.getKind()==TypeKind.VOID)r[50]=tuple("VOID_DISCARD",describeTypeSelection(result),"V","","PUBLIC_JAVAC_LAMBDA_RETURN_V1");
-                    else if(Set.of(TypeKind.DECLARED,TypeKind.ARRAY).contains(result.getKind())) {
+                    else if(Set.of(TypeKind.DECLARED,TypeKind.ARRAY,TypeKind.TYPEVAR).contains(result.getKind())) {
                         List<String> returns=new ArrayList<>();final boolean[] validReturn={true};
                         class ReturnFacts {
                             void add(ExpressionTree value,TreePath path) {
                                 if(value==null){validReturn[0]=false;return;}
                                 TypeMirror actual=trees.getTypeMirror(path);
-                                if(actual==null||!Set.of(TypeKind.DECLARED,TypeKind.ARRAY,TypeKind.NULL).contains(actual.getKind())||!types.isAssignable(actual,result)){validReturn[0]=false;return;}
+                                if(actual==null||!Set.of(TypeKind.DECLARED,TypeKind.ARRAY,TypeKind.TYPEVAR,TypeKind.NULL).contains(actual.getKind())||!types.isAssignable(actual,result)){validReturn[0]=false;return;}
                                 long ra=positions.getStartPosition(unit,value),rb=positions.getEndPosition(unit,value);
                                 if(ra<ba||rb<=ra||rb>bb){validReturn[0]=false;return;}
                                 String conversion=actual.getKind()==TypeKind.NULL?"NULL_REFERENCE":types.isSameType(actual,result)?"IDENTITY":"REFERENCE_WIDEN";
                                 if(!conversion.equals("NULL_REFERENCE")&&!types.isSubtype(actual,result)){validReturn[0]=false;return;}
-                                returns.add(tuple(Long.toString(ra),Long.toString(rb),source.substring((int)ra,(int)rb),describeTypeSelection(actual),jvmTypeDescriptor(actual),conversion));
+                                returns.add(tuple(Long.toString(ra),Long.toString(rb),source.substring((int)ra,(int)rb),describeTypeSelection(actual),jvmTypeDescriptor(actual),conversion,
+                                    actual.getKind()==TypeKind.NULL?"":describeTypeSelection(types.erasure(actual))));
                             }
                         }
                         ReturnFacts facts=new ReturnFacts();
@@ -1420,14 +1454,23 @@ public final class OwnedBindingAnalysis {
                             @Override public Void visitLambdaExpression(LambdaExpressionTree node,Void v){return null;}
                             @Override public Void visitClass(ClassTree node,Void v){return null;}
                         }.scan(bodyPath,null);
-                        if(validReturn[0])r[50]=tuple("REFERENCE_TRANSPORT",describeTypeSelection(result),jvmTypeDescriptor(result),String.join("\n",returns),"PUBLIC_JAVAC_LAMBDA_RETURN_V1");
+                        if(validReturn[0])r[50]=tuple("REFERENCE_TRANSPORT",describeTypeSelection(result),jvmTypeDescriptor(result),String.join("\n",returns),"PUBLIC_JAVAC_LAMBDA_RETURN_AND_OPERAND_ERASURE_V2");
                     }
 
                     if(c==null||site.owner==null||unrepresentedOperatorOwner(site.owner))unsupported(site,"UNREPRESENTED_FUNCTIONAL_CONTEXT");
                     else if(nested[0])unsupported(site,"NESTED_FUNCTIONAL_BODY_FRONTIER");
                     else if(!captures.isEmpty()||self[0])unsupported(site,"CAPTURING_LAMBDA_FRONTIER");
                     else if(!sam.getTypeParameters().isEmpty()||!sam.getModifiers().contains(Modifier.PUBLIC)||samOwner.getKind()!=ElementKind.INTERFACE||targetOwner.getKind()!=ElementKind.INTERFACE)unsupported(site,"SAM_PROFILE_FRONTIER");
-                    else {boolean genericGround=containsTypeVariable(site.ground.getReturnType());for(TypeMirror parameter:site.ground.getParameterTypes())genericGround|=containsTypeVariable(parameter);if(genericGround)unsupported(site,"GENERIC_GROUND_SAM_FRONTIER");}
+                    else {
+                        boolean genericGround=containsTypeVariable(target)||containsTypeVariable(site.ground.getReturnType());
+                        for(TypeMirror parameter:site.ground.getParameterTypes())genericGround|=containsTypeVariable(parameter);
+                        if(genericGround){
+                            Element method=null;for(TreePath p=getCurrentPath().getParentPath();p!=null;p=p.getParentPath())if(p.getLeaf() instanceof MethodTree){method=trees.getElement(p);break;}
+                            boolean permitted=c!=null&&c.kind.equals("METHOD")&&method!=null&&methodVariables(target,method)&&methodVariables(site.ground.getReturnType(),method);
+                            for(TypeMirror parameter:site.ground.getParameterTypes())permitted&=methodVariables(parameter,method);
+                            if(!permitted)unsupported(site,"GENERIC_GROUND_SAM_FRONTIER");
+                        }
+                    }
                 }
                 @Override public Void visitLambdaExpression(LambdaExpressionTree node,Void v){functional(node,true);return super.visitLambdaExpression(node,v);}
                 @Override public Void visitMemberReference(MemberReferenceTree node,Void v){functional(node,false);return super.visitMemberReference(node,v);}
@@ -1729,8 +1772,9 @@ public final class OwnedBindingAnalysis {
             record("CONSTRUCTOR_ARGUMENT_EPOCH_V1",Integer.toString(constructorArguments.size()),"0","PUBLIC_JAVAC_CHAIN_ARGUMENT_V1");
             List<String[]> typeOperations=new ArrayList<>();
             List<String[]> catchSelections=new ArrayList<>();
+            List<String[]> methodTypeParameters=new ArrayList<>();
             suppressRecords=true;
-            try{for(CompilationUnitTree unit:units){Scan scan=new Scan(trees,task.getElements(),task.getTypes(),unit);scan.explicitTypeOperations=typeOperations;scan.catchSelections=catchSelections;scan.scan(unit,null);}}
+            try{for(CompilationUnitTree unit:units){Scan scan=new Scan(trees,task.getElements(),task.getTypes(),unit);scan.explicitTypeOperations=typeOperations;scan.catchSelections=catchSelections;scan.methodTypeParameters=methodTypeParameters;scan.scan(unit,null);}}
             finally{suppressRecords=false;}
             Iterations iterations=new Iterations(task,trees,resultUses);resultUses.iterations=iterations;
             suppressRecords=true;try{for(CompilationUnitTree unit:units)iterations.capture(unit);}finally{suppressRecords=false;}
@@ -1742,6 +1786,8 @@ public final class OwnedBindingAnalysis {
             record("CATCH_EPOCH_V1",Integer.toString(catchSelections.size()),"0","PUBLIC_JAVAC_CATCH_EPOCH_V1");
             for(String[] operation:typeOperations)record("EXECUTABLE_TYPE_OPERATION_V1",operation);
             record("TYPE_OPERATION_EPOCH_V1",Integer.toString(typeOperations.size()),"0","PUBLIC_JAVAC_EXPLICIT_TYPE_OPERATION_V1");
+            for(String[] parameter:methodTypeParameters)record("METHOD_TYPE_PARAMETER_V1",parameter);
+            record("METHOD_TYPE_PARAMETER_EPOCH_V1",Integer.toString(methodTypeParameters.size()),"PUBLIC_JAVAC_METHOD_TYPE_PARAMETER_EPOCH_V1");
             for(String[] dependency:manager.dependencies.values())record("RESULT_USE_DEPENDENCY_V1",dependency);
             int generatedErrors=0;for(Diagnostic<? extends JavaFileObject> d:diagnostics.getDiagnostics())if(d.getKind()==Diagnostic.Kind.ERROR)generatedErrors++;
             for(Map.Entry<String,ByteArrayOutputStream> output:manager.generated.entrySet())record("RESULT_USE_CLASS_OUTPUT_V1",output.getKey(),sha(output.getValue().toByteArray()));

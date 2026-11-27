@@ -1,0 +1,120 @@
+A951 GENERIC SUPPLIERS VERIFIED — 2026-11-27 — full CLI UNFULFILLED
+
+Original method type parameters now have separate owned javac receipts: exact
+source/method/owner/binder spans, declaration index/name, logical TYPEVAR graph,
+and actual Types.erasure graph/descriptor. Their syntax census is checked. Current
+logical names are projected through that original declaration and parameter index
+into the canonical prepared method, whose scoped names may differ from source.
+Equal-spelled T in different methods cannot reuse a binder. Class/constructor
+binders and captured SAM variables remain outside this profile.
+
+Functional target/result/parameter graphs remain logical. Mechanical Java helper
+generation uses separately proved erased graphs; it never substitutes Object by
+spelling or discards T from the current Rust-facing logical signature. Existing
+GEN implementation identity, actual classbytes/LMF/Code, expected-definition,
+source scope, public-interface and callback closure gates remain. Conditional
+reference results use the same scoped projection and independently check actual
+physical erasure. No synthetic Source MethodDecl or OriginalCallSite is invented.
+
+Return adaptation also distinguishes destination, actual operand and operand
+carrier. The new nested V2 operand proof exports actual javac Types.erasure graphs
+at exact ordered original return sites. Captured reflective results can widen to
+Object through a genuine assignment proof without pretending that their capture
+is a method T. Known graph/binder erasures are cross-checked; unnameable operands
+need positive reference widening. Captures cannot become method-binder grants.
+Legacy six-field return packets retain their independent known-graph restrictions.
+Source algorithms stay Rust; Java factories perform mechanical ABI forwarding.
+
+Fresh normal R2 opt1/debug0/assertions+overflow producer pair:
+CLI 2063dcd608e5e7855d39b76b7dd64ee9a3f1274f095f15a385425c421a8d5efc
+regular-rlib beec2148d7f8533616f43679a6c33cc07fe9a9e2c423be1b3cdb773447d26903
+.tmp/a951-normal-r2/RESULT.json VERIFIED_FIXTURE_DELIVERY. Actual Cargo JSON,
+two-role dep-info, immutable source and copied producer evidence retained.
+Current tests/fixtures/jvm_generic_suppliers: entire All9 callback/four functional
+body Rust crate compiled, seven independent original-Java/generated-Rust rows byte
+equal. Covers nullable and String-bounded generic suppliers, generic conditional
+transport, actual String result, null supplier, creation laziness and a retained
+generic supplier whose Rust body mutates shared state exactly once per invocation.
+Generated JVM classpath excludes original Source/oracle classes. stdout SHA:
+d8f28a4ae105c88e026a81d7ea1c71b6d8ec6631ae2535c72a0792826d805197.
+Bundle SHA212bb36ee538d738cf0c4df8f49f19dfc4b9133061d52e1db6b0a3c51f14fe3e.
+Fresh replay is in tests/fixtures/jvm_generic_suppliers/README.txt.
+
+.tmp/a951-focused-r4/RESULT.json PASS_BOUNDED_CHECKPOINT:47 selected cases on
+fresh opt0/debug0 hosts, not fullsuite. Includes six genuine functional-authority
+cases, exact binder/erasure and captured reflective return negatives, helper/frame/
+functional closure, synthetic return consumers, conditional authority/recipes,
+metadata, Source public interfaces, result-use lowering, CLI contracts and actual
+callback execution. RUST_MIN_STACK=8388608. External javac/java use8MiB. Owned
+analyzer inside actual translator uses its recorded default stack, not an8MiB claim.
+
+.tmp/a951-full-audit-r2/RESULT.json:
+VERIFIED_REUSED_NORMAL_FULL420_DIAGNOSTIC_PRIOR393_PRESERVED.
+Exact26-source/420 original callback identities and physical callers retained.
+396 lower, ALL prior393 preserved;21 planning and three lowering frontiers remain.
+New original27 CommandLine.get,54 getParsedOptionValue(Option),57 overload on
+OptionGroup. Six functional definitions/five executable functional bodies.
+Report SHA75f7bcbfd9558ccbadf6cba583d65fddafcc6619354c763d7dfec6c62e83cf9b.
+This diagnostic does not compile/parity-check the whole420 Rust crate.
+
+.tmp/a951-public-parse-r1/RESULT.json:
+VERIFIED_EXTERNAL_SELECTED_132_COMPONENT_11_ROWS_NOT_WHOLE_CLI. Fresh complete
+discovery, selected whole Rust component compilation,132 selected/288 explicitly
+unbound methods and11 independent Java/Rust rows pass on current normal R2 pair.
+stdout18d02910a722c0b89c4da23f978cec33adcb769d5977e86913d7753c7a35d1c4.
+Replay using the maintained public-parse command in the preceding checkpoint,
+with a fresh successful current-source normal checkpoint and fresh workspace.
+This is preservation, not the full eager typed-converter endpoint.
+
+.tmp/a951-native-wire-r1/RESULT.json:
+VERIFIED_NATIVE_TWOARG_WIRE_IDENTICAL_NOT_CORPUS_PARITY. Frozen A950/A951 R2
+Java helpers on the same exact26-source frame produce121799336 identical bytes,
+SHA9dd243833ea36faf6c961d64256be52e96e5a8296b6b957212ef599121701384.
+No normalization. This is Native analysis-wire preservation, not fresh Numbers/
+RNG/CSV execution. Runtime implementation unchanged. Prior93/131 parity remains
+historical A947 evidence; it was not rerun here.
+
+All current checks above are terminal, final guards equal and children reaped.
+No pinned inputs or generated production bodies were edited. Full CLI remains
+UNFULFILLED: complete420 Rust compilation, all declaration/resource gates and
+behavior of the full eager converter/default family are not yet proved.
+
+Preserved diagnostic history and lesson
+R1 focused47 and normal tiny10/9/generic9/4/7 passed on an EARLIER candidate; full
+CLI audit R1 stopped in owned parsing with functional TYPE/ABI mismatch. The new
+profile had admitted an actual return capture from Converter.OBJECT's reflective
+newInstance chain without independently carrying its erasure. A protocol-only host
+on authenticated opt0 R2 library found graph #OTHER::<captured wildcard>, physical
+Object, no method binders. This was not a normal producer or translation pass.
+R2's extended instance-argument lambda regression passed; it did not reproduce the
+reflection capture. R3 retained one failed regression expectation: its minimal
+wildcard SAM actually had a concrete ground Object result, so expecting it to be
+captured was wrong. Other R3 cohorts passed; its receipt remains FAIL_PRESERVED.
+R4 uses the actual reflective return pattern, independent operand erasure and a
+passing protocol-only analysis on exact CLI inputs before normal R2 compilation.
+Initial invalid focused cohort argument was rejected before any workspace/build;
+its logs remain. None of these failures are relabelled as current passes.
+
+AGENTS.md now requires inspecting all newly eligible actual corpus operand types,
+including lexical versus captured variables, then authenticated protocol-only
+analysis before expensive normal builds/parity. This catches observation-boundary
+mistakes earlier without reducing provenance or semantic gates.
+
+Space/lifecycle
+A951 focused R1/R2 Cargo targets retired only after closure, with protected-source/
+log/copied-host receipts in .tmp/a951-preparation. Their original Cargo paths are
+unavailable; diagnostic R1 records that retirement. Current normal R2 Cargo target
+must stay for rlib deps. Keep copied producers, frozen sources, reports, offline
+Cargo cache, corpus pins and unpromoted A663 work. About25GiB free at last check;
+heavy builds serial,2GiB reserve. Agents remain account-limited; Root integrated
+this batch. No live source guards or verification jobs at this checkpoint.
+
+Next architectural batch should address the actual eager converter factory family:
+selected method-reference target/access/ABI facts and general public carrier
+proofs, with a genuine lexical caller/loader/access recipe for reflection. Captured
+default suppliers, Character boxing/arrays, protected completion and the remaining
+reference-lowering failures still need their own whole-path contracts. Re-audit
+actual generated failures at each new family. Do not bypass the17-entry/eight-field
+eager default initialization, insert one-entry maps or silently unbind child bodies.
+Read .tmp/a948-converter-architecture-review/PLAN.txt with the corrections in later
+checkpoints. Source algorithms must remain Rust. GoalACTIVE; A663 unpromoted.
