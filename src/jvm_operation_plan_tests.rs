@@ -21,14 +21,14 @@ fn exact_fragment_requires_actual_member_and_original_lexical_owner() {
     let owner = &parsed.program.types[0];
     let current = method(owner);
     let context=parsed.original_syntax.executable_contexts().iter().find(|c|matches!(c,OriginalExecutableContext::NamedCallable(id)if id.is_direct_method_of(owner_id(owner).unwrap()))).unwrap();
-    let (result, roots) = validate_fragment(owner, BodyFragment::Method(current), context, None).unwrap();
+    let (result, roots) = validate_fragment(owner, BodyFragment::Method(current), context, None, None).unwrap();
     assert_eq!(result, JavaType::Primitive(PrimitiveType::Int));
     assert_eq!(roots.len(), 1);
     let copied = current.clone();
-    assert!(validate_fragment(owner, BodyFragment::Method(&copied), context, None).is_err());
+    assert!(validate_fragment(owner, BodyFragment::Method(&copied), context, None, None).is_err());
     let mut other = parsed.program.types[1].clone();
     other.members.push(Member::Method(copied));
-    assert!(validate_fragment(&other, BodyFragment::Method(method(&other)), context, None).is_err());
+    assert!(validate_fragment(&other, BodyFragment::Method(method(&other)), context, None, None).is_err());
 }
 #[test]
 fn initializer_fragment_rejects_equal_but_foreign_rhs() {
@@ -44,7 +44,7 @@ fn initializer_fragment_rejects_equal_but_foreign_rhs() {
         .iter()
         .find(|c| matches!(c, OriginalExecutableContext::FieldInitializer { .. }))
         .unwrap();
-    assert!(validate_fragment(owner, BodyFragment::FieldRhs { field, value }, context, None).is_ok());
+    assert!(validate_fragment(owner, BodyFragment::FieldRhs { field, value }, context, None, None).is_ok());
     let copied = value.clone();
     assert!(
         validate_fragment(
@@ -54,6 +54,7 @@ fn initializer_fragment_rejects_equal_but_foreign_rhs() {
                 value: &copied
             },
             context,
+            None,
             None,
         )
         .is_err()
@@ -97,6 +98,7 @@ fn empty_metadata_has_no_unrequested_source_or_platform_members() {
         classes: vec![],
         original_units: vec![],
         helpers: crate::jvm_cast_helpers::CastHelperCatalog::empty(),
+        functional_helpers: crate::jvm_functional_helpers::FunctionalFactoryCatalog::empty(),
     };
     let metadata = MetadataPlan::for_bodies(&census, &[]).unwrap();
     assert!(
@@ -247,6 +249,7 @@ fn provenance_fixture_with_result_use(observe_result_use: bool) -> ProvenanceFix
                 module: String::new(),
                 source_owner: Some(origin),
                 compiler_helper: None,
+                functional_helper: None,
                 array_literal_lookup: None,
             },
             header: classfile::parse(&std::fs::read(classes.join("proof/Body.class")).unwrap())
@@ -255,6 +258,7 @@ fn provenance_fixture_with_result_use(observe_result_use: bool) -> ProvenanceFix
         }],
         original_units: vec![source_unit],
         helpers: crate::jvm_cast_helpers::CastHelperCatalog::empty(),
+        functional_helpers: crate::jvm_functional_helpers::FunctionalFactoryCatalog::empty(),
     };
     ProvenanceFixture {
         root,
@@ -472,7 +476,7 @@ fn nested_try_completion_is_a_statement_frontier_before_native_catches() {
     let method = method(owner);
     let context=method.original_type_context.as_ref().unwrap().executable_contexts().iter().find(|context|matches!(context,OriginalExecutableContext::NamedCallable(id)if id.matches_declaration_span(method.span))).unwrap();
     assert_eq!(
-        validate_fragment(owner, BodyFragment::Method(method), context, None)
+        validate_fragment(owner, BodyFragment::Method(method), context, None, None)
             .unwrap_err()
             .code(),
         "jvm_try_completion"

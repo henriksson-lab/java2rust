@@ -14,6 +14,7 @@ mod jvm_source_scaffold;
 #[cfg(test)]
 mod call_origin_contract_tests;
 pub mod jvm_component;
+mod jvm_functional_helpers;
 mod jvm_callback_audit;
 #[cfg(test)]
 mod jvm_callback_audit_tests;

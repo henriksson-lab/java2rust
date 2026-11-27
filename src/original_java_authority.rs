@@ -3,6 +3,8 @@
 #[path = "original_java_authority/callable_types.rs"]
 mod callable_types;
 mod functional_sites;
+mod functional_selection;
+pub(crate) use functional_selection::{VerifiedFunctionalSelection,VerifiedFunctionalParameter,VerifiedLambdaImplementation,FunctionalBodyKind,VerifiedFunctionalFactorySite};
 mod constructor_selection;
 mod constructor_argument_adaptation;
 mod executable_sites;
@@ -632,6 +634,7 @@ pub struct VerifiedOriginalEnvironment {
     field_selections:Vec<field_selection::OwnedFieldSelection>,
     conditional_selections:Vec<conditional_selection::OwnedConditionalSelection>,
     result_uses: Option<result_use::ResultUseEpoch>,
+    functional_selections: Option<functional_selection::FunctionalEpoch>,
     type_operations: Option<Vec<type_operations::OwnedTypeOperation>>,
     iterations:Option<iterations::IterationEpoch>,
     execution: OwnedAnalysisExecution,
@@ -1393,11 +1396,12 @@ impl VerifiedOriginalEnvironment {
         let (constructor_tail,constructor_argument_adaptations)=if jvm_result_use{let (tail,rows)=constructor_argument_adaptation::parse_epoch(result_use_tail,&sources,&mut constructor_units)?;(tail,Some(rows))}else{(String::new(),None)};
         let (iteration_tail,iterations)=if jvm_result_use{let (tail,epoch)=iterations::parse_epoch(&constructor_tail,&sources,&mut constructor_units)?;(tail,Some(epoch))}else{(String::new(),None)};
         let (result_tail,type_operations)=if jvm_result_use {let (tail,ops)=type_operations::parse_epoch(&iteration_tail,&sources,&mut constructor_units)?;(tail,Some(ops))}else{(String::new(),None)};
-        let result_uses=if jvm_result_use {Some(result_use::parse_epoch(&result_tail,&sources,&mut constructor_units)?)}else{None};
+        let (functional_tail,functional_selections)=if jvm_result_use {let (tail,epoch)=functional_selection::parse_epoch(&result_tail,&sources,&mut constructor_units)?;(tail,Some(epoch))}else{(String::new(),None)};
+        let result_uses=if jvm_result_use {Some(result_use::parse_epoch(&functional_tail,&sources,&mut constructor_units)?)}else{None};
         if let Some(epoch)=&result_uses {result_use::validate_dependency_epoch(legacy_observations,epoch)?;}
         let environment=Self {
             constructor_edges,constructor_argument_adaptations,executable_edges,executable_type_rows,invocation_adaptations,field_selections,conditional_selections,
-            result_uses,type_operations,iterations,
+            result_uses,functional_selections,type_operations,iterations,
             // Only completed, validated actual execution mints this witness.
             execution: OwnedAnalysisExecution(Arc::new(())),
             encoding: if plan.is_some() { OwnedEncodingPolicy::PerSourceV2 } else { OwnedEncodingPolicy::UniformV1(request.encoding) },
@@ -4083,7 +4087,7 @@ mod source_type_observation_index_contracts {
         // Query-only test data. No owned execution/context is minted or used.
         VerifiedOriginalEnvironment {
             constructor_edges: Vec::new(),constructor_argument_adaptations:None,executable_edges:Vec::new(),executable_type_rows:Vec::new(),invocation_adaptations:Vec::new(),field_selections:Vec::new(),conditional_selections:Vec::new(),
-            result_uses: None,type_operations:None,iterations:None,
+            result_uses: None,functional_selections:None,type_operations:None,iterations:None,
             execution: OwnedAnalysisExecution(Arc::new(())), encoding: OwnedEncodingPolicy::UniformV1(OriginalEncoding::Utf8),
             source_plan: None, observations: String::new(), input_bytes: BTreeMap::new(),
             sources: BTreeMap::from([(path.to_path_buf(), SOURCE.into())]), source_request_count: 1,

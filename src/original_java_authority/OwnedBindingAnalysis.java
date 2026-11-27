@@ -1271,6 +1271,119 @@ public final class OwnedBindingAnalysis {
             record("ITERATION_EPOCH_V1",Integer.toString(loops.size()),"0","PUBLIC_JAVAC_DERIVED_ITERATION_V1");}
     }
 
+    // JVM-only public-javac functional observations. Original bytes below are
+    // metadata evidence only, never executable Source scaffold assets.
+    static final class Functionals implements TaskListener {
+        final JavacTask task;final Trees trees;final ResultUses uses;final List<Site> sites=new ArrayList<>();
+        final Set<TypeElement> generated=Collections.newSetFromMap(new IdentityHashMap<>());
+        static final class Site {
+            Scan scan;CompilationUnitTree unit;Tree tree,body;TypeElement owner;String[] row;
+            List<VariableElement> parameters=new ArrayList<>();ExecutableType ground;int observations;
+        }
+        Functionals(JavacTask task,Trees trees,ResultUses uses){this.task=task;this.trees=trees;this.uses=uses;}
+        static String tuple(String...fields){StringJoiner out=new StringJoiner("\t");for(String f:fields)out.add(Base64.getEncoder().encodeToString(f.getBytes(StandardCharsets.UTF_8)));return out.toString();}
+        String origin(TypeElement type){return uses.sourceTargetFacts.containsKey(type)?"SOURCE":"CLASS";}
+        void unsupported(Site site,String reason){site.row[42]="UNSUPPORTED";site.row[43]=reason;site.row[46]="";}
+        boolean objectMethod(ExecutableElement method,Scan scan){
+            TypeElement object=scan.elements.getTypeElement("java.lang.Object");
+            for(Element e:object.getEnclosedElements())if(e instanceof ExecutableElement&&e.getModifiers().contains(Modifier.PUBLIC)&&!e.getModifiers().contains(Modifier.STATIC)
+                &&e.getSimpleName().contentEquals(method.getSimpleName())&&scan.types.isSubsignature((ExecutableType)method.asType(),(ExecutableType)e.asType()))return true;
+            return false;
+        }
+        void capture(CompilationUnitTree unit)throws IOException {
+            new Scan(trees,task.getElements(),task.getTypes(),unit) {
+                void functional(Tree node,boolean lambda) {
+                    Site site=new Site();site.scan=this;site.unit=unit;site.tree=node;site.body=lambda?((LambdaExpressionTree)node).getBody():node;
+                    String[] r=new String[50];Arrays.fill(r,"");site.row=r;r[0]=unit.getSourceFile().toUri().toString();r[10]=lambda?"LAMBDA":"METHOD_REFERENCE";
+                    long a=positions.getStartPosition(unit,node),b=positions.getEndPosition(unit,node),ba=positions.getStartPosition(unit,site.body),bb=positions.getEndPosition(unit,site.body);
+                    if(a<0||b<=a||b>source.length()||ba<a||bb<=ba||bb>b)throw new IllegalStateException("functional source span unavailable");
+                    r[11]=Long.toString(a);r[12]=Long.toString(b);r[13]=source.substring((int)a,(int)b);r[14]=Long.toString(ba);r[15]=Long.toString(bb);r[16]=source.substring((int)ba,(int)bb);
+                    r[17]=lambda?(((LambdaExpressionTree)node).getBody() instanceof BlockTree?"BLOCK":"EXPRESSION"):"REFERENCE";r[33]="false";r[41]="0";r[42]="UNSUPPORTED";r[43]=lambda?"MISSING_ORIGINAL_BODY_GENERATE_JOIN":"METHOD_REFERENCE_FRONTIER";r[45]="PUBLIC_JAVAC_FUNCTIONAL_BODY_IDENTITY_V1";r[49]="false";
+                    ExecutableContext c=executableContext(node);
+                    if(c!=null){r[1]=c.kind;r[2]=Long.toString(c.start);r[3]=Long.toString(c.end);r[4]=source.substring((int)c.start,(int)c.end);r[5]=c.name;r[6]=Long.toString(c.ownerStart);r[7]=Long.toString(c.ownerEnd);r[8]=source.substring((int)c.ownerStart,(int)c.ownerEnd);r[9]=elements.getBinaryName(c.owner).toString();}
+                    for(TreePath p=getCurrentPath();p!=null;p=p.getParentPath())if(p.getLeaf() instanceof ClassTree){Element e=trees.getElement(p);if(e instanceof TypeElement)site.owner=(TypeElement)e;break;}
+                    sites.add(site);
+                    TypeMirror target=trees.getTypeMirror(getCurrentPath());
+                    if(!(target instanceof DeclaredType)){unsupported(site,"NON_DECLARED_FUNCTIONAL_TARGET");return;}
+                    DeclaredType actual=(DeclaredType)target;TypeElement targetOwner=(TypeElement)actual.asElement();
+                    r[18]=describeTypeSelection(target);r[19]=jvmTypeDescriptor(target);r[20]=uses.target(target,this);r[47]=targetOwner.getKind().name();
+                    if(!elements.isFunctionalInterface(targetOwner)){unsupported(site,"NON_FUNCTIONAL_TARGET");return;}
+                    List<ExecutableElement> candidates=new ArrayList<>();
+                    for(Element e:elements.getAllMembers(targetOwner))if(e instanceof ExecutableElement&&e.getKind()==ElementKind.METHOD&&e.getModifiers().contains(Modifier.ABSTRACT)&&!e.getModifiers().contains(Modifier.STATIC)&&!objectMethod((ExecutableElement)e,this))candidates.add((ExecutableElement)e);
+                    if(candidates.size()!=1){unsupported(site,"NON_UNIQUE_PUBLIC_SAM");return;}
+                    ExecutableElement sam=candidates.get(0);TypeElement samOwner=(TypeElement)sam.getEnclosingElement();TypeMirror member=types.asMemberOf(actual,sam);
+                    if(!(member instanceof ExecutableType)){unsupported(site,"NON_EXECUTABLE_GROUND_SAM");return;}
+                    site.ground=(ExecutableType)member;
+                    r[21]=elements.getBinaryName(samOwner).toString();r[22]=elements.getModuleOf(samOwner).getQualifiedName().toString();r[23]=origin(samOwner);r[24]=sam.getSimpleName().toString();r[25]=descriptorOf((ExecutableType)types.erasure(sam.asType()));r[26]=descriptorOf(site.ground);
+                    List<String> graphs=new ArrayList<>();for(TypeMirror p:site.ground.getParameterTypes())graphs.add(describeTypeSelection(p));r[27]=String.join("\n",graphs);r[28]=describeTypeSelection(site.ground.getReturnType());r[29]=uses.target(samOwner.asType(),this);r[30]=modifiers(sam);r[48]=samOwner.getKind().name();
+                    if(!lambda)return;
+                    LambdaExpressionTree expression=(LambdaExpressionTree)node;List<String> params=new ArrayList<>();int index=0;
+                    for(VariableTree p:expression.getParameters()){
+                        TreePath path=new TreePath(getCurrentPath(),p);Element e=trees.getElement(path);long pa=positions.getStartPosition(unit,p),pb=positions.getEndPosition(unit,p);
+                        if(!(e instanceof VariableElement)||pa<a||pb<=pa||pb>b){unsupported(site,"UNREPRESENTED_LAMBDA_PARAMETER");return;}
+                        VariableElement variable=(VariableElement)e;site.parameters.add(variable);
+                        params.add(tuple(Integer.toString(index++),Long.toString(pa),Long.toString(pb),source.substring((int)pa,(int)pb),variable.getSimpleName().toString(),describeTypeSelection(variable.asType()),jvmTypeDescriptor(variable.asType()),variable.getKind().name(),modifiers(variable)));
+                    }
+                    r[31]=String.join("\n",params);
+                    TreePath bodyPath=new TreePath(getCurrentPath(),site.body);TypeMirror bodyType=trees.getTypeMirror(bodyPath);if(bodyType!=null){r[34]=describeTypeSelection(bodyType);if(bodyType.getKind()!=TypeKind.NONE)r[35]=jvmTypeDescriptor(bodyType);}
+                    final Set<Element> captures=Collections.newSetFromMap(new IdentityHashMap<>());final boolean[] self={false},nested={false};
+                    new TreePathScanner<Void,Void>(){
+                        @Override public Void visitClass(ClassTree n,Void v){nested[0]=true;return null;}
+                        @Override public Void visitLambdaExpression(LambdaExpressionTree n,Void v){nested[0]=true;return null;}
+                        @Override public Void visitIdentifier(IdentifierTree n,Void v){Element e=trees.getElement(getCurrentPath());if(n.getName().contentEquals("this")||n.getName().contentEquals("super"))self[0]=true;
+                            if(e!=null){if(e.getKind()==ElementKind.FIELD||e.getKind()==ElementKind.METHOD){if(!e.getModifiers().contains(Modifier.STATIC))self[0]=true;}
+                                if(Set.of(ElementKind.PARAMETER,ElementKind.LOCAL_VARIABLE,ElementKind.EXCEPTION_PARAMETER,ElementKind.RESOURCE_VARIABLE).contains(e.getKind())){
+                                    TreePath declaration=trees.getPath(e);long at=declaration==null?-1:positions.getStartPosition(declaration.getCompilationUnit(),declaration.getLeaf());
+                                    if(declaration==null||declaration.getCompilationUnit()!=unit||at<a||at>=b)captures.add(e);
+                                }}return super.visitIdentifier(n,v);}
+                    }.scan(bodyPath,null);
+                    List<Element> ordered=new ArrayList<>(captures);ordered.sort(Comparator.comparing(e->{TreePath p=trees.getPath(e);return p==null?"":p.getCompilationUnit().getSourceFile().toUri()+":"+String.format(Locale.ROOT,"%020d",positions.getStartPosition(p.getCompilationUnit(),p.getLeaf()));}));
+                    List<String> capRows=new ArrayList<>();index=0;
+                    for(Element e:ordered){TreePath p=trees.getPath(e);if(p==null){unsupported(site,"CAPTURE_DECLARATION_UNAVAILABLE");return;}CompilationUnitTree u=p.getCompilationUnit();long ca=positions.getStartPosition(u,p.getLeaf()),cb=positions.getEndPosition(u,p.getLeaf());String text;try{text=u.getSourceFile().getCharContent(true).toString();}catch(IOException error){throw new UncheckedIOException(error);}if(ca<0||cb<=ca||cb>text.length()){unsupported(site,"CAPTURE_SOURCE_UNAVAILABLE");return;}
+                        capRows.add(tuple(Integer.toString(index++),Long.toString(ca),Long.toString(cb),text.substring((int)ca,(int)cb),e.getSimpleName().toString(),describeTypeSelection(e.asType()),jvmTypeDescriptor(e.asType()),e.getKind().name(),modifiers(e),u.getSourceFile().toUri().toString()));}
+                    r[32]=String.join("\n",capRows);r[33]=Boolean.toString(self[0]);
+                    if(c==null||site.owner==null||unrepresentedOperatorOwner(site.owner))unsupported(site,"UNREPRESENTED_FUNCTIONAL_CONTEXT");
+                    else if(nested[0])unsupported(site,"NESTED_FUNCTIONAL_BODY_FRONTIER");
+                    else if(!captures.isEmpty()||self[0])unsupported(site,"CAPTURING_LAMBDA_FRONTIER");
+                    else if(!sam.getTypeParameters().isEmpty()||!sam.getModifiers().contains(Modifier.PUBLIC)||samOwner.getKind()!=ElementKind.INTERFACE||targetOwner.getKind()!=ElementKind.INTERFACE)unsupported(site,"SAM_PROFILE_FRONTIER");
+                    else {boolean genericGround=containsTypeVariable(site.ground.getReturnType());for(TypeMirror parameter:site.ground.getParameterTypes())genericGround|=containsTypeVariable(parameter);if(genericGround)unsupported(site,"GENERIC_GROUND_SAM_FRONTIER");}
+                }
+                @Override public Void visitLambdaExpression(LambdaExpressionTree node,Void v){functional(node,true);return super.visitLambdaExpression(node,v);}
+                @Override public Void visitMemberReference(MemberReferenceTree node,Void v){functional(node,false);return super.visitMemberReference(node,v);}
+            }.scan(unit,null);
+        }
+        @Override public void finished(TaskEvent event){}
+        @Override public void started(TaskEvent event){
+            if(event.getKind()!=TaskEvent.Kind.GENERATE)return;TypeElement owner=event.getTypeElement();ClassTree root=uses.roots.get(owner);CompilationUnitTree unit=uses.units.get(owner);if(root==null)return;
+            if(!generated.add(owner)){for(Site site:sites)if(site.owner==owner)unsupported(site,"REPEATED_FUNCTIONAL_CLASS_GENERATE");return;}
+            final boolean[] opaque={false};
+            new TreePathScanner<Void,Void>(){
+                ExecutableElement method;
+                @Override public Void visitClass(ClassTree node,Void v){return node==root?super.visitClass(node,v):null;}
+                @Override public Void visitMethod(MethodTree node,Void v){ExecutableElement old=method;Element e=trees.getElement(getCurrentPath());method=e instanceof ExecutableElement?(ExecutableElement)e:null;try{return super.visitMethod(node,v);}finally{method=old;}}
+                @Override public Void scan(Tree node,Void v){if(node==null)return null;if(!uses.publicGenerateExpression(node)){opaque[0]=true;return null;}
+                    for(Site site:sites)if(site.owner==owner&&site.body==node&&site.tree instanceof LambdaExpressionTree){site.observations++;String[] r=site.row;r[41]=Integer.toString(site.observations);r[44]=task.getElements().getBinaryName(owner).toString();
+                        if(method!=null){r[36]=task.getElements().getBinaryName((TypeElement)method.getEnclosingElement()).toString();r[37]=method.getSimpleName().toString();r[38]=site.scan.descriptorOf((ExecutableType)method.asType());r[39]=site.scan.modifiers(method);List<String> params=new ArrayList<>();for(VariableElement p:method.getParameters())params.add(site.scan.jvmTypeDescriptor(p.asType()));r[40]=String.join("\n",params);}
+                        if(site.observations!=1)unsupported(site,"REPEATED_FUNCTIONAL_BODY_IDENTITY");
+                        else if(!r[43].equals("MISSING_ORIGINAL_BODY_GENERATE_JOIN")){}
+                        else if(method==null||!method.getModifiers().contains(Modifier.STATIC)||method.getEnclosingElement()!=owner)unsupported(site,"NONSTATIC_OR_MISSING_IMPLEMENTATION");
+                        else {
+                            boolean positions=site.ground!=null&&site.parameters.size()==site.ground.getParameterTypes().size()&&method.getParameters().size()==site.parameters.size()&&r[38].equals(r[26]);
+                            for(int i=0;positions&&i<site.parameters.size();i++)positions=site.scan.types.isSameType(site.parameters.get(i).asType(),site.ground.getParameterTypes().get(i))&&site.scan.jvmTypeDescriptor(site.parameters.get(i).asType()).equals(site.scan.jvmTypeDescriptor(method.getParameters().get(i).asType()));
+                            if(!positions)unsupported(site,"FUNCTIONAL_PARAMETER_POSITION_FRONTIER");else{r[42]="POSITIVE";r[43]="";r[46]="PUBLIC_JAVAC_LAMBDA_PARAMETER_POSITION_V1";}
+                        }
+                    }return super.scan(node,v);}
+                @Override public Void visitOther(Tree node,Void v){opaque[0]=true;return null;}
+            }.scan(new TreePath(new TreePath(unit),root),null);
+            if(opaque[0])for(Site site:sites)if(site.owner==owner){site.row[49]="true";unsupported(site,"OPAQUE_FUNCTIONAL_GENERATE_SUBTREE");}
+        }
+        void emit(CaptureManager manager,int errors)throws Exception {
+            for(Site site:sites)record("FUNCTIONAL_SELECTION_V1",site.row);
+            for(Map.Entry<String,ByteArrayOutputStream> entry:manager.generated.entrySet()){byte[] bytes=entry.getValue().toByteArray();record("FUNCTIONAL_CLASS_BYTES_V1",entry.getKey(),sha(bytes),Base64.getEncoder().encodeToString(bytes));}
+            record("FUNCTIONAL_EPOCH_V1",Integer.toString(sites.size()),Integer.toString(manager.generated.size()),Integer.toString(errors),"PUBLIC_JAVAC_FUNCTIONAL_EPOCH_V1");
+        }
+    }
+
     // Prototype: public API only; receipts are additional, never legacy rows.
     static final class ResultUses implements TaskListener {
         final JavacTask task; final Trees trees; Iterations iterations;
@@ -1500,13 +1613,16 @@ public final class OwnedBindingAnalysis {
             finally{suppressRecords=false;}
             Iterations iterations=new Iterations(task,trees,resultUses);resultUses.iterations=iterations;
             suppressRecords=true;try{for(CompilationUnitTree unit:units)iterations.capture(unit);}finally{suppressRecords=false;}
-            task.addTaskListener(iterations);task.addTaskListener(resultUses);task.generate();
+            Functionals functionals=new Functionals(task,trees,resultUses);
+            suppressRecords=true;try{for(CompilationUnitTree unit:units)functionals.capture(unit);}finally{suppressRecords=false;}
+            task.addTaskListener(functionals);task.addTaskListener(iterations);task.addTaskListener(resultUses);task.generate();
             iterations.completeConsumers();resultUses.emit();iterations.emit();
             for(String[] operation:typeOperations)record("EXECUTABLE_TYPE_OPERATION_V1",operation);
             record("TYPE_OPERATION_EPOCH_V1",Integer.toString(typeOperations.size()),"0","PUBLIC_JAVAC_EXPLICIT_TYPE_OPERATION_V1");
             for(String[] dependency:manager.dependencies.values())record("RESULT_USE_DEPENDENCY_V1",dependency);
             int generatedErrors=0;for(Diagnostic<? extends JavaFileObject> d:diagnostics.getDiagnostics())if(d.getKind()==Diagnostic.Kind.ERROR)generatedErrors++;
             for(Map.Entry<String,ByteArrayOutputStream> output:manager.generated.entrySet())record("RESULT_USE_CLASS_OUTPUT_V1",output.getKey(),sha(output.getValue().toByteArray()));
+            functionals.emit(manager,generatedErrors);
             record("RESULT_USE_EPOCH_V1",Integer.toString(resultUses.calls.size()),Integer.toString(manager.generated.size()),Integer.toString(generatedErrors));
             if(generatedErrors!=0)System.exit(3);
         }

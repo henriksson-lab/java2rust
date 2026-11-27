@@ -1,3 +1,34 @@
+A945 STATIC CONSUMER VERIFIED — 2026-11-27 — full CLI UNFULFILLED
+Read docs/commons-cli-delivery-strategy.txt then
+ docs/commons-cli-static-consumer-checkpoint.txt . Real DEPRECATED_HANDLER Source
+lambda nowrunsRust throughauthenticatedmechanicalJVMfactory. Freshnormalpair
+.tmp/a945-normal-consumer-r1 cf034e5.../4b9c5d... All5+functional1/10rowsPASS.
+ActualuntouchedCLI104/316unbound+functional1: DEPR7PASS andold131/120prefixPASS
+onSAMEcomponent, exactsame-artifactlauncherrecovery (R1failedlibjvmsearchpath).
+Freshcomplete420diagnostic373lowered preservesALL372, exactoriginaltuples/callers;
+38planning+9loweringfrontiers remain. Onefunctionalbodyexplicit, other31original
+functionalobservationsNOTimplemented. FullAllcrate/parsing/acceptanceUNPROVED.
+NativeTWOARGownedwire byteidentical121799336B acrossA944/A945; notfreshNative
+Numbers/RNG/CSVparity. Newfocused8functionalcontracts+metadata15PASS; original
+R1hostOVERALLFAIL retaineddiagnostic-prefix issue, fixedproductioncode provedby
+freshnormalnegative/publicationchecks, NOT claimedfullhostrerun. PythonchecksPASS.
+AlljobsTERMINAL, allfinalguardsEqual/reapedtrue; noMainwriter/sourceguardsactive.
+KeepcurrentA945normal-target/copies/dep-info. Rootfree~2.9GiB; 2GiBreserve,
+compilationsserial, parallelreasoningproactive. A944normal-targetretired/copiedpair
+retained; R1regularlibdeps relocated retained-r1-regular-deps, oldCargo pathsretired.
+ActualCLI7fixturepromotedverbatim tests/fixtures/jvm_cli_deprecated_handler;
+maintained93runnerstill93only, doNOTpretend104supported. NewtinyAllrunner strict
+functionalmanifestchecks/--expected-functional-bodies. ScratchNOTstage/commit.
+Nextcoherentrealparsebatch actualclone256 +isNegativeNumber112 (NOT109) needs
+sealedcatch-site/typeauthority+JVMNormal/Returncompletion, checkedDtransport;
+Booleanquote119/120+provenStringconcat108/207. Plans .tmp/a946-catch-implementation-plan,
+.tmp/a946-double-implementation-plan, .tmp/a945-next-clone-try-review,
+.tmp/a945-next-parse-consumers. NoNativeThrowablefallback/fakeOriginalCallSite.
+Keepcaptures/methodrefs/postworldULE/reflectionlimits explicit. A663unpromoted.
+GoalACTIVE. Stage/commitcoherentverifiedbatchbeforefurthercodecampaign.
+
+----- Historical handover notes below -----
+
 A944 VERIFIED NORMAL CLI PIPELINE — 2026-11-27 — full CLI UNFULFILLED
 Read docs/commons-cli-delivery-strategy.txt then
 docs/commons-cli-normal-entry-checkpoint.txt. Publiccompletecallbackdiscovery +

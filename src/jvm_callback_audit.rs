@@ -81,12 +81,39 @@ pub struct AuditRow {
     pub action_index: Option<usize>,
     pub stages: BTreeMap<String, AuditStage>,
     pub callers: Vec<AuditCaller>,
+    pub functional_operations: Vec<u32>,
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct AuditSource {
     pub path: PathBuf,
     pub raw_sha256: String,
     pub encoding: String,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct AuditFunctionalDefinition {
+    pub source: PathBuf,
+    pub raw_sha256: String,
+    pub original_range: std::ops::Range<usize>,
+    pub site_identity: String,
+    pub body_operation: u32,
+    pub callers: Vec<AuditCaller>,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct AuditFunctionalBody {
+    pub root_callback: u32,
+    pub body_operation: u32,
+    pub definition_binary: String,
+    pub source: PathBuf,
+    pub raw_sha256: String,
+    pub original_range: std::ops::Range<usize>,
+    pub stages: BTreeMap<String, AuditStage>,
+}
+fn merge_stage(target: &mut AuditStage, child: AuditStage) {
+    if child.status != "ok" {
+        target.status = "frontier".into();
+        target.not_attempted_reason = None;
+        target.diagnostics.extend(child.diagnostics);
+    }
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct JvmAuditReport {
@@ -100,6 +127,8 @@ pub struct JvmAuditReport {
     pub definitions: BTreeMap<String, String>,
     /// Authenticated compiler definitions, distinct from original Source/bridge.
     pub mechanical_definitions: BTreeMap<String, String>,
+    pub functional_definitions: BTreeMap<String, Vec<AuditFunctionalDefinition>>,
+    pub functional_bodies: Vec<AuditFunctionalBody>,
     pub tools: BTreeMap<PathBuf, String>,
     pub metadata_dependencies: BTreeMap<PathBuf, String>,
     pub non_callback_frontiers: Vec<String>,
@@ -121,6 +150,27 @@ impl JvmAuditReport {
     }
 }
 
+fn functional_cycle(edges: &BTreeMap<u32, Vec<u32>>) -> bool {
+    fn visit(node: u32, edges: &BTreeMap<u32, Vec<u32>>, state: &mut BTreeMap<u32, u8>) -> bool {
+        match state.get(&node) {
+            Some(1) => return true,
+            Some(2) => return false,
+            _ => {}
+        }
+        state.insert(node, 1);
+        if edges
+            .get(&node)
+            .is_some_and(|children| children.iter().any(|child| visit(*child, edges, state)))
+        {
+            return true;
+        }
+        state.insert(node, 2);
+        false
+    }
+    let mut state = BTreeMap::new();
+    edges.keys().any(|node| visit(*node, edges, &mut state))
+}
+
 /// Analyze all original callbacks in one owned universe and one prepared context.
 /// Unsupported bodies retain explicit per-stage results; no placeholder plans or
 /// replacement algorithms are manufactured. Panics are not caught as frontiers.
@@ -135,6 +185,8 @@ pub fn audit(request: &JvmAuditRequest) -> JvmAuditReport {
         sources: vec![],
         definitions: BTreeMap::new(),
         mechanical_definitions: BTreeMap::new(),
+        functional_definitions: BTreeMap::new(),
+        functional_bodies: vec![],
         tools: BTreeMap::new(),
         metadata_dependencies: BTreeMap::new(),
         non_callback_frontiers: vec![],
@@ -163,6 +215,10 @@ pub fn audit(request: &JvmAuditRequest) -> JvmAuditReport {
             .rows
             .iter()
             .any(|row| row.stages.values().any(|stage| stage.status != "ok"))
+        || report
+            .functional_bodies
+            .iter()
+            .any(|body| body.stages.values().any(|stage| stage.status != "ok"))
     {
         "complete_with_frontiers"
     } else {
@@ -251,6 +307,7 @@ fn audit_inner(request: &JvmAuditRequest, report: &mut JvmAuditReport) -> Result
                 original_range: site.original_range(),
                 action_index: site.action_index(),
                 callers: vec![],
+                functional_operations: vec![],
                 stages: [
                     "caller_metadata",
                     "selection",
@@ -290,9 +347,58 @@ fn audit_inner(request: &JvmAuditRequest, report: &mut JvmAuditReport) -> Result
         .collect();
     if let Some(helper) = expected.cast_helpers().class_key() {
         helper.validate_in(&expected)?;
-        let hash = report.definitions.get(helper.binary_name())
+        let hash = report
+            .definitions
+            .get(helper.binary_name())
             .ok_or("authenticated helper is absent from the definition census")?;
-        report.mechanical_definitions.insert(helper.binary_name().to_owned(), hash.clone());
+        report
+            .mechanical_definitions
+            .insert(helper.binary_name().to_owned(), hash.clone());
+    }
+    let mut functional_operations = std::collections::BTreeSet::new();
+    for key in expected.functional_helpers().methods() {
+        if !functional_operations.insert(key.body_operation()) {
+            return Err("duplicate authenticated functional operation".into());
+        }
+        key.owner().validate_in(&expected)?;
+        let unit = units
+            .iter()
+            .find(|unit| unit.path() == key.source())
+            .ok_or("functional catalog has a foreign source")?;
+        if key.body_operation()
+            < u32::try_from(report.rows.len()).map_err(|_| "callback count overflow")?
+        {
+            return Err("functional body operation overlaps original callbacks".into());
+        }
+        let binary = key.owner().binary_name().to_owned();
+        let hash = report
+            .definitions
+            .get(&binary)
+            .ok_or("functional helper absent from expected definitions")?
+            .clone();
+        report.mechanical_definitions.insert(binary.clone(), hash);
+        report
+            .functional_definitions
+            .entry(binary)
+            .or_default()
+            .push(AuditFunctionalDefinition {
+                source: key.source().to_owned(),
+                raw_sha256: unit.raw_sha256(),
+                original_range: key.original_site().source_span().start()
+                    ..key.original_site().source_span().end(),
+                site_identity: format!("{:?}", key.original_site()),
+                body_operation: key.body_operation(),
+                callers: key
+                    .callers()
+                    .iter()
+                    .map(|caller| AuditCaller {
+                        binary_name: caller.caller_binary().into(),
+                        method_name: caller.method_name().into(),
+                        method_descriptor: caller.method_descriptor().into(),
+                        bci: caller.bci(),
+                    })
+                    .collect(),
+            });
     }
     report.tools = expected.tool_sha256().clone();
     report.metadata_dependencies = expected.dependency_sha256().clone();
@@ -445,43 +551,262 @@ fn inspect_expected(
             .timings_ms
             .insert("body_planning".into(), start.elapsed().as_millis());
         report.progress(request)?;
+        // Every root owns a metadata closure. Child plans borrow the unchanged
+        // original program and the root's stable lexical context, never a
+        // fabricated callable. All closures share ONE lowering session below.
+        let functional_planning_started = Instant::now();
+        let mut children = Vec::with_capacity(bodies.len());
+        let mut child_report_indices = Vec::with_capacity(bodies.len());
+        for (ordinal, body) in bodies.iter().enumerate() {
+            let mut plans = Vec::new();
+            let mut indices = Vec::new();
+            let Some(root) = body.as_ref() else {
+                children.push(plans);
+                child_report_indices.push(indices);
+                continue;
+            };
+            if !root.frontiers().is_empty() {
+                children.push(plans);
+                child_report_indices.push(indices);
+                continue;
+            }
+            let mut queue = root
+                .functional_creations().map_err(|e| format!("{}: {}", e.code(), e.detail()))?
+                .into_iter()
+                .map(|creation| {
+                    (
+                        creation.expression(),
+                        creation.site().clone(),
+                        creation.body_operation(),
+                        Vec::<u32>::new(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let mut seen = std::collections::BTreeMap::new();
+            let mut dependency_edges: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+            let mut position = 0;
+            while position < queue.len() {
+                let (lambda, site, operation, ancestors) = queue[position].clone();
+                position += 1;
+                if ancestors.contains(&operation) {
+                    merge_stage(
+                        report.rows[ordinal].stages.get_mut("planning").unwrap(),
+                        AuditStage::failed(
+                            "jvm_functional_cycle",
+                            "functional creation closure contains a cycle",
+                        ),
+                    );
+                    continue;
+                }
+                if let Some(previous) = seen.insert(operation, site.clone()) {
+                    if previous != site {
+                        return Err("functional operation aliases distinct original sites".into());
+                    }
+                    continue; // A repeated dependency uses the SAME body, not an omitted algorithm.
+                }
+                report.rows[ordinal].functional_operations.push(operation);
+                let (binary, definition) = report
+                    .functional_definitions
+                    .iter()
+                    .find_map(|(binary, entries)| {
+                        entries
+                            .iter()
+                            .find(|entry| entry.body_operation == operation)
+                            .map(|entry| (binary.clone(), entry.clone()))
+                    })
+                    .ok_or("creation body operation is absent from the authenticated catalog")?;
+                if definition.original_range
+                    != (site.source_span().start()..site.source_span().end())
+                {
+                    return Err("functional creation site differs from catalog evidence".into());
+                }
+                let index = report.functional_bodies.len();
+                report.functional_bodies.push(AuditFunctionalBody {
+                    root_callback: report.rows[ordinal].id,
+                    body_operation: operation,
+                    definition_binary: binary,
+                    source: definition.source,
+                    raw_sha256: definition.raw_sha256,
+                    original_range: definition.original_range,
+                    stages: ["planning", "metadata", "binding", "lowering"]
+                        .into_iter()
+                        .map(|phase| {
+                            (
+                                phase.into(),
+                                AuditStage::pending("functional body has not been planned"),
+                            )
+                        })
+                        .collect(),
+                });
+                let planned = BodyPlan::build(BodyInput {
+                    unit: root.unit(),
+                    environment: original,
+                    queries: Some(frame.queries),
+                    program: &frame.context.support_program,
+                    owner: root.owner(),
+                    fragment: crate::jvm_operation_plan::BodyFragment::LambdaBody { lambda },
+                    context: root.context(),
+                    world: frame.world,
+                    census: frame.census,
+                    provenance: Some(frame.provenance),
+                });
+                match planned {
+                    Ok(child) => {
+                        let mut stage = AuditStage::ok();
+                        for frontier in child.frontiers() {
+                            merge_stage(
+                                &mut stage,
+                                AuditStage::failed(frontier.code(), frontier.detail()),
+                            );
+                        }
+                        if stage.status == "ok" {
+                            let mut path = ancestors;
+                            path.push(operation);
+                            for creation in child.functional_creations().map_err(|e| format!("{}: {}", e.code(), e.detail()))? {
+                                dependency_edges
+                                    .entry(operation)
+                                    .or_default()
+                                    .push(creation.body_operation());
+                                queue.push((
+                                    creation.expression(),
+                                    creation.site().clone(),
+                                    creation.body_operation(),
+                                    path.clone(),
+                                ));
+                            }
+                        }
+                        report.functional_bodies[index]
+                            .stages
+                            .insert("planning".into(), stage.clone());
+                        merge_stage(
+                            report.rows[ordinal].stages.get_mut("planning").unwrap(),
+                            stage,
+                        );
+                        plans.push(child);
+                        indices.push(index);
+                    }
+                    Err(frontier) => {
+                        let stage = AuditStage::failed(frontier.code(), frontier.detail());
+                        report.functional_bodies[index]
+                            .stages
+                            .insert("planning".into(), stage.clone());
+                        merge_stage(
+                            report.rows[ordinal].stages.get_mut("planning").unwrap(),
+                            stage,
+                        );
+                    }
+                }
+            }
+            if functional_cycle(&dependency_edges) {
+                merge_stage(
+                    report.rows[ordinal].stages.get_mut("planning").unwrap(),
+                    AuditStage::failed(
+                        "jvm_functional_cycle",
+                        "functional creation dependency graph is cyclic",
+                    ),
+                );
+                for &index in &indices {
+                    merge_stage(
+                        report.functional_bodies[index]
+                            .stages
+                            .get_mut("planning")
+                            .unwrap(),
+                        AuditStage::failed(
+                            "jvm_functional_cycle",
+                            "functional body belongs to an unsupported cyclic closure",
+                        ),
+                    );
+                }
+            }
+            children.push(plans);
+            child_report_indices.push(indices);
+        }
+        report.timings_ms.insert(
+            "functional_body_planning".into(),
+            functional_planning_started.elapsed().as_millis(),
+        );
         let start = Instant::now();
         let metadata = bodies
             .iter()
-            .zip(&mut report.rows)
-            .map(|(body, row)| {
+            .enumerate()
+            .map(|(ordinal, body)| {
                 body.as_ref().and_then(|body| {
-                    match MetadataPlan::for_bodies(frame.census, &[body]) {
+                    if !report.rows[ordinal].functional_operations.is_empty()
+                        && report.rows[ordinal].stages["planning"].status != "ok"
+                    {
+                        report.rows[ordinal].stages.insert(
+                            "metadata".into(),
+                            AuditStage::pending("functional body planning failed"),
+                        );
+                        return None;
+                    }
+                    let closure = std::iter::once(body)
+                        .chain(children[ordinal].iter())
+                        .collect::<Vec<_>>();
+                    let stage;
+                    let value = match MetadataPlan::for_bodies(frame.census, &closure) {
                         Ok(metadata) => {
-                            row.stages.insert("metadata".into(), AuditStage::ok());
+                            stage = AuditStage::ok();
                             Some(metadata)
                         }
-                        Err(e) => {
-                            row.stages.insert(
-                                "metadata".into(),
-                                AuditStage::failed(e.code(), e.detail()),
-                            );
+                        Err(error) => {
+                            stage = AuditStage::failed(error.code(), error.detail());
                             None
                         }
+                    };
+                    report.rows[ordinal]
+                        .stages
+                        .insert("metadata".into(), stage.clone());
+                    for &index in &child_report_indices[ordinal] {
+                        report.functional_bodies[index]
+                            .stages
+                            .insert("metadata".into(), stage.clone());
                     }
+                    value
                 })
             })
             .collect::<Vec<_>>();
         let mut bound = Vec::new();
-        for ((body, metadata), row) in bodies.iter().zip(&metadata).zip(&mut report.rows) {
-            if let (Some(body), Some(metadata)) = (body, metadata) {
-                if !body.frontiers().is_empty() {
-                    continue;
-                }
+        let mut lowering_destinations = Vec::new();
+        for (ordinal, (body, metadata)) in bodies.iter().zip(&metadata).enumerate() {
+            let (Some(body), Some(metadata)) = (body, metadata) else {
+                continue;
+            };
+            if report.rows[ordinal].stages["planning"].status != "ok" {
+                continue;
+            }
+            let closure = std::iter::once((body, None)).chain(
+                children[ordinal]
+                    .iter()
+                    .zip(&child_report_indices[ordinal])
+                    .map(|(child, index)| (child, Some(*index))),
+            );
+            let mut pending = Vec::new();
+            let mut stage = AuditStage::ok();
+            for (body, destination) in closure {
                 match BoundBodyPlan::bind(body, metadata) {
-                    Ok(plan) => {
-                        row.stages.insert("binding".into(), AuditStage::ok());
-                        bound.push((row.id, plan));
+                    Ok(plan) => pending.push((plan, destination)),
+                    Err(error) => {
+                        merge_stage(&mut stage, AuditStage::failed(error.code(), error.detail()))
                     }
-                    Err(e) => {
-                        row.stages
-                            .insert("binding".into(), AuditStage::failed(e.code(), e.detail()));
-                    }
+                }
+            }
+            report.rows[ordinal]
+                .stages
+                .insert("binding".into(), stage.clone());
+            for &index in &child_report_indices[ordinal] {
+                report.functional_bodies[index]
+                    .stages
+                    .insert("binding".into(), stage.clone());
+            }
+            if stage.status == "ok" {
+                for (plan, destination) in pending {
+                    // Transport ordinals are diagnostics only; executable child
+                    // IDs remain the opaque catalog body_operation above.
+                    let diagnostic_id = u32::try_from(bound.len())
+                        .map_err(|_| "audit diagnostic ordinal overflow")?;
+                    bound.push((diagnostic_id, plan));
+                    lowering_destinations.push((ordinal, destination));
                 }
             }
         }
@@ -514,11 +839,9 @@ fn inspect_expected(
                 if !seen.insert(result.id) {
                     return Err("duplicate per-body lowering result".into());
                 }
-                let row = report
-                    .rows
-                    .iter_mut()
-                    .find(|r| r.id == result.id)
-                    .ok_or("unknown per-body lowering result")?;
+                let (root, destination) = *lowering_destinations
+                    .get(result.id as usize)
+                    .ok_or("unknown per-body lowering diagnostic ordinal")?;
                 let mut stage = match &result.lowered {
                     Ok(_) => AuditStage::ok(),
                     Err(e) => AuditStage::failed(e.code, e.detail.clone()),
@@ -531,7 +854,19 @@ fn inspect_expected(
                         ir_path: Some(issue.path),
                     });
                 }
-                row.stages.insert("lowering".into(), stage);
+                if let Some(index) = destination {
+                    report.functional_bodies[index]
+                        .stages
+                        .insert("lowering".into(), stage.clone());
+                }
+                let root_stage = report.rows[root]
+                    .stages
+                    .entry("lowering".into())
+                    .or_insert_with(AuditStage::ok);
+                if root_stage.status == "not_attempted" {
+                    *root_stage = AuditStage::ok();
+                }
+                merge_stage(root_stage, stage);
             }
             if lowered.global.diagnostics().has_errors() == false && seen.len() != bound.len() {
                 return Err("missing per-body lowering result without global blocker".into());
@@ -540,19 +875,19 @@ fn inspect_expected(
         report
             .timings_ms
             .insert("body_lowering".into(), start.elapsed().as_millis());
-        for row in &mut report.rows {
-            let failed = row
-                .stages
+        for stages in report.rows.iter_mut().map(|row| &mut row.stages).chain(
+            report
+                .functional_bodies
+                .iter_mut()
+                .map(|row| &mut row.stages),
+        ) {
+            let failed = stages
                 .iter()
                 .filter(|(_, s)| s.status == "frontier")
                 .map(|(k, _)| k.as_str())
                 .collect::<Vec<_>>()
                 .join(", ");
-            for stage in row
-                .stages
-                .values_mut()
-                .filter(|s| s.status == "not_attempted")
-            {
+            for stage in stages.values_mut().filter(|s| s.status == "not_attempted") {
                 stage.not_attempted_reason = Some(if failed.is_empty() {
                     "global preparation or lowering blocker".into()
                 } else {
@@ -563,4 +898,27 @@ fn inspect_expected(
         report.progress(request)?;
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod functional_closure_contracts {
+    use super::*;
+    #[test]
+    fn shared_child_is_not_a_cycle_but_backedge_through_shared_child_is() {
+        let mut edges = BTreeMap::from([(420, vec![421, 422]), (421, vec![423]), (422, vec![423])]);
+        assert!(!functional_cycle(&edges));
+        edges.insert(423, vec![422]);
+        assert!(functional_cycle(&edges));
+    }
+    #[test]
+    fn child_frontier_cannot_be_overwritten_by_later_clean_body() {
+        let mut stage = AuditStage::ok();
+        merge_stage(
+            &mut stage,
+            AuditStage::failed("actual_child", "unproved original operation"),
+        );
+        merge_stage(&mut stage, AuditStage::ok());
+        assert_eq!(stage.status, "frontier");
+        assert_eq!(stage.diagnostics.len(), 1);
+    }
 }

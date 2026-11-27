@@ -90,6 +90,21 @@ def production_census(pin):
 CLI_SOURCE_DEFINITIONS = frozenset(['java2rust.generated.SourceBridge', 'org.apache.commons.cli.AlreadySelectedException', 'org.apache.commons.cli.AmbiguousOptionException', 'org.apache.commons.cli.BasicParser', 'org.apache.commons.cli.Char', 'org.apache.commons.cli.CommandLine', 'org.apache.commons.cli.CommandLine$Builder', 'org.apache.commons.cli.CommandLineParser', 'org.apache.commons.cli.Converter', 'org.apache.commons.cli.DefaultParser', 'org.apache.commons.cli.DefaultParser$Builder', 'org.apache.commons.cli.DeprecatedAttributes', 'org.apache.commons.cli.DeprecatedAttributes$Builder', 'org.apache.commons.cli.GnuParser', 'org.apache.commons.cli.HelpFormatter', 'org.apache.commons.cli.HelpFormatter$Builder', 'org.apache.commons.cli.HelpFormatter$OptionComparator', 'org.apache.commons.cli.MissingArgumentException', 'org.apache.commons.cli.MissingOptionException', 'org.apache.commons.cli.Option', 'org.apache.commons.cli.Option$Builder', 'org.apache.commons.cli.OptionBuilder', 'org.apache.commons.cli.OptionGroup', 'org.apache.commons.cli.OptionValidator', 'org.apache.commons.cli.Options', 'org.apache.commons.cli.ParseException', 'org.apache.commons.cli.Parser', 'org.apache.commons.cli.PatternOptionBuilder', 'org.apache.commons.cli.PosixParser', 'org.apache.commons.cli.TypeHandler', 'org.apache.commons.cli.UnrecognizedOptionException', 'org.apache.commons.cli.Util'])
 
 
+def validate_stage(value):
+    state = value['status']
+    diagnostics = value.get('diagnostics')
+    reason = value.get('not_attempted_reason')
+    if state not in {'ok', 'frontier', 'not_attempted'} or not isinstance(diagnostics, list):
+        raise RuntimeError('unfinished/unknown audit stage or missing diagnostics')
+    if state == 'ok' and (diagnostics or reason is not None):
+        raise RuntimeError('ok audit stage retains diagnostics or pending reason')
+    if state == 'frontier' and (not diagnostics or reason is not None):
+        raise RuntimeError('frontier audit stage lacks diagnostics or retains pending reason')
+    if state == 'not_attempted' and (not isinstance(reason, str) or not reason.strip()):
+        raise RuntimeError('not-attempted audit stage lacks explicit blocker reason')
+    return state
+
+
 def validate_report(report, java_rows, exit_code):
     """A complete diagnostic is useful even with frontiers; no execution PASS."""
     status = report.get('status')
@@ -111,15 +126,58 @@ def validate_report(report, java_rows, exit_code):
         raise RuntimeError('audit original source/codec census mismatch')
     definitions = report.get('definitions', {})
     mechanical = report.get('mechanical_definitions', {})
+    functional = report.get('functional_definitions')
+    functional_bodies = report.get('functional_bodies')
+    if not isinstance(functional, dict) or not isinstance(functional_bodies, list):
+        raise RuntimeError('audit lacks explicit functional definition/body inventories')
     if (not isinstance(definitions, dict) or not isinstance(mechanical, dict)
-            or len(mechanical) > 1 or set(mechanical) & CLI_SOURCE_DEFINITIONS
+            or not set(functional).issubset(mechanical)
+            or len(set(mechanical) - set(functional)) > 1 or set(mechanical) & CLI_SOURCE_DEFINITIONS
             or set(definitions) != CLI_SOURCE_DEFINITIONS | set(mechanical)
             or any(definitions.get(name) != digest for name, digest in mechanical.items())
             or any(not isinstance(h, str) or re.fullmatch('[0-9a-f]{64}', h) is None for h in definitions.values())):
         raise RuntimeError('audit original/mechanical definition census mismatch')
+    functional_operations = {}
+    functional_tuples = set()
+    for binary, records in functional.items():
+        if not isinstance(records, list) or not records:
+            raise RuntimeError('functional definition lacks actual body evidence')
+        for record in records:
+            source = str(Path(record['source']).resolve())
+            operation = record['body_operation']
+            span = record['original_range']
+            if (source not in java_rows or record['raw_sha256'] != java_rows[source]
+                    or type(operation) is not int or operation < 420 or operation in functional_operations
+                    or not isinstance(record.get('site_identity'), str) or not record['site_identity']
+                    or set(span) != {'start', 'end'} or type(span['start']) is not int
+                    or type(span['end']) is not int or not 0 <= span['start'] < span['end']
+                    or not record.get('callers')):
+                raise RuntimeError('invalid or duplicated functional definition provenance')
+            for call in record['callers']:
+                key = (call['binary_name'], call['method_name'], call['method_descriptor'], call['bci'])
+                if (call['binary_name'] != binary or type(call['bci']) is not int
+                        or not 0 <= call['bci'] <= 65535 or key in functional_tuples):
+                    raise RuntimeError('invalid or duplicate authenticated functional caller')
+                functional_tuples.add(key)
+            functional_operations[operation] = (binary, record)
     rows = report.get('rows', [])
     if len(rows) != 420 or {r['id'] for r in rows} != set(range(420)):
         raise RuntimeError('audit must retain exactly all420 manifest IDs')
+    child_rows = {}
+    for child in functional_bodies:
+        root = child['root_callback']
+        operation = child['body_operation']
+        definition = functional_operations.get(operation)
+        if type(root) is not int or not 0 <= root < 420 or definition is None or (root, operation) in child_rows:
+            raise RuntimeError('unknown/duplicate functional body dependency')
+        binary, record = definition
+        if (child['definition_binary'] != binary
+                or any(child[name] != record[name] for name in ('source', 'raw_sha256', 'original_range'))
+                or set(child['stages']) != {'planning', 'metadata', 'binding', 'lowering'}):
+            raise RuntimeError('functional body differs from authenticated definition')
+        for value in child['stages'].values():
+            validate_stage(value)
+        child_rows[root, operation] = child
     tuples = set()
     stage_counts = {stage: {} for stage in sorted(STAGES)}
     for row in rows:
@@ -128,20 +186,29 @@ def validate_report(report, java_rows, exit_code):
                 or row['encoding'] != 'UTF-8' or set(row['stages']) != STAGES):
             raise RuntimeError('audit row source/stage census mismatch')
         for stage, value in row['stages'].items():
-            state = value['status']
-            if state not in {'ok', 'frontier', 'not_attempted'}:
-                raise RuntimeError('unfinished/unknown audit stage: ' + state)
-            diagnostics = value.get('diagnostics')
-            reason = value.get('not_attempted_reason')
-            if not isinstance(diagnostics, list):
-                raise RuntimeError('audit stage lacks explicit diagnostic inventory')
-            if state == 'ok' and (diagnostics or reason is not None):
-                raise RuntimeError('ok audit stage retains diagnostics or pending reason')
-            if state == 'frontier' and (not diagnostics or reason is not None):
-                raise RuntimeError('frontier audit stage lacks diagnostics or retains pending reason')
-            if state == 'not_attempted' and (not isinstance(reason, str) or not reason.strip()):
-                raise RuntimeError('not-attempted audit stage lacks explicit blocker reason')
+            state = validate_stage(value)
             stage_counts[stage][state] = stage_counts[stage].get(state, 0) + 1
+        operations = row.get('functional_operations', [])
+        if (not isinstance(operations, list) or len(set(operations)) != len(operations)
+                or any(type(op) is not int or op not in functional_operations for op in operations)):
+            raise RuntimeError('root functional closure inventory differs')
+        for operation in operations:
+            child = child_rows.get((row['id'], operation))
+            if child is None:
+                raise RuntimeError('root claims functional creation without child body evidence')
+            for phase, value in child['stages'].items():
+                if value['status'] != 'ok' and row['stages'][phase]['status'] == 'ok':
+                    raise RuntimeError('root ok conceals a functional body frontier')
+        # Consistency only, never an execution grant from source ranges. A clean
+        # root covering a catalog site cannot silently omit its dependency.
+        if row['stages']['planning']['status'] == 'ok':
+            outer = row.get('original_range')
+            for operation, (_, record) in functional_operations.items():
+                inner = record['original_range']
+                if (record['source'] == row['source'] and outer
+                        and outer['start'] <= inner['start'] and inner['end'] <= outer['end']
+                        and operation not in operations):
+                    raise RuntimeError('clean root omitted a contained functional creation')
         if row['stages']['caller_metadata']['status'] != 'ok' or not row['callers']:
             raise RuntimeError('incomplete original callback caller census')
         for call in row['callers']:
@@ -151,15 +218,21 @@ def validate_report(report, java_rows, exit_code):
             if key in tuples or not isinstance(call['bci'], int) or not 0 <= call['bci'] <= 65535:
                 raise RuntimeError('duplicate/invalid physical callback site')
             tuples.add(key)
+    if set(child_rows) != {(row['id'], op) for row in rows for op in row.get('functional_operations', [])}:
+        raise RuntimeError('orphan functional body evidence')
+    if tuples & functional_tuples:
+        raise RuntimeError('functional and original callback caller tuples overlap')
     if len(tuples) != 423:
         raise RuntimeError('audit must retain all423 physical callback sites')
     detected = bool(report.get('non_callback_frontiers')) or any(
-        s['status'] != 'ok' for r in rows for s in r['stages'].values())
+        s['status'] != 'ok' for r in rows for s in r['stages'].values()) or any(
+        s['status'] != 'ok' for child in functional_bodies for s in child['stages'].values())
     if detected != (status == 'complete_with_frontiers'):
         raise RuntimeError('audit summary conceals or invents detected frontiers')
     return {'diagnostic_status': status, 'sources': len(sources), 'callbacks': len(rows),
             'definitions': len(definitions), 'physical_callers': len(tuples),
             'metadata_dependencies': 0, 'stages': stage_counts,
+            'functional_definitions': len(functional), 'functional_bodies': len(functional_bodies),
             'timings_ms': report.get('timings_ms', {}), 'whole_cli_accepted': False,
             'rust_compilation': 'not_attempted', 'behavioral_parity': 'not_attempted'}
 

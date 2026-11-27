@@ -1147,6 +1147,19 @@ pub(super) fn lower(
                 refinements,
                 false,
             )?),
+            Route::Planned(Operation::FunctionalCreate { factory, target_type, .. }) => {
+                let index = plan.metadata().method_index(&factory)?;
+                let descriptor = crate::jvm_class_metadata::method_descriptor(factory.descriptor())?;
+                if !descriptor.parameters().is_empty() || !descriptor.result().is_reference() {
+                    return Err(Frontier::new("jvm_functional_factory", "factory ABI is not no-argument reference creation"));
+                }
+                let invocation = checked(indexed(plan, "methods", index), "invoke_static",
+                    vec![borrowed(RustExpr::ArrayLiteral(vec![]))]);
+                Some((
+                    unwrap_value(invocation, descriptor.result())?,
+                    ctx.representations.project_world_slot(&RustSlotShape::conservative(target_type)),
+                ))
+            }
             Route::Planned(Operation::New(selected)) => Some(method_call(
                 plan,
                 expr,

@@ -81,6 +81,12 @@ impl DefinitionPlan {
                 }
                 own.insert(dependency);
             }
+            for dependency in expected.functional_helpers().definition_dependencies(binary) {
+                if dependency == *binary || !expected.classes().contains_key(&dependency) {
+                    return Err("functional helper dependency is not an exact Source definition".into());
+                }
+                own.insert(dependency);
+            }
             dependencies.insert(binary.clone(), own);
             let path =
                 PathBuf::from("jvm-classes").join(format!("{}.class", binary.replace('.', "/")));

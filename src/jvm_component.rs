@@ -13,6 +13,7 @@ use crate::{
     },
 };
 use std::{path::PathBuf, sync::Arc};
+use sha2::Digest;
 
 #[derive(Debug, Clone)]
 pub struct Method {
@@ -217,6 +218,8 @@ pub(crate) struct SelectedCallbacks {
     pub(crate) rust: String,
     pub(crate) assets: std::collections::BTreeMap<PathBuf, Arc<[u8]>>,
     pub(crate) unbound_callbacks: Vec<u32>,
+    /// Separate from original scaffold IDs: algorithms of genuine functional sites.
+    pub(crate) functional_bodies: Vec<serde_json::Value>,
 }
 
 pub use crate::jvm_callback_audit::{JvmAuditReport, JvmAuditRequest, audit};
@@ -327,6 +330,9 @@ pub(crate) fn with_prepared_callbacks<T>(
         }
         if !original.has_constructor_argument_epoch() {
             return Err("jvm_constructor_argument_epoch_required: JVM callback bodies require owned constructor argument observations".into());
+        }
+        if !original.has_functional_epoch() {
+            return Err("jvm_functional_epoch_required: JVM callback bodies require owned functional-site observations".into());
         }
         // These decoded strings belong to the SAME immutable source/codec
         // plan already guarded by expected. Re-reading as UTF8 would change
@@ -447,10 +453,33 @@ pub(crate) fn compile_selected_callbacks(
                 .map_err(|e| format!("{}: {}", e.code(), e.detail()))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let mut functional_inputs = Vec::new();
+        let mut functional_ids = std::collections::BTreeSet::new();
+        for body in &bodies {
+            for creation in body.functional_creations().map_err(|e| format!("{}: {}", e.code(), e.detail()))? {
+                if functional_ids.insert(creation.body_operation()) {
+                    functional_inputs.push((body.unit().to_owned(), body.owner(), body.context().clone(),
+                        creation.expression(), creation.body_operation()));
+                }
+            }
+        }
+        let functional_bodies = functional_inputs.iter().map(|(unit, owner, scope, lambda, _)| {
+            let body = BodyPlan::build(BodyInput {
+                unit, environment: original, queries: Some(frame.queries),
+                program: &context.support_program, owner,
+                fragment: crate::jvm_operation_plan::BodyFragment::LambdaBody { lambda },
+                context: scope, world, census, provenance: Some(provenance),
+            }).map_err(|e| format!("{}: {}", e.code(), e.detail()))?;
+            if !body.functional_creations().map_err(|e| format!("{}: {}", e.code(), e.detail()))?.is_empty() {
+                return Err("nested functional creation needs a complete nested body closure".into());
+            }
+            Ok(body)
+        }).collect::<Result<Vec<_>, String>>()?;
+        let all_bodies = bodies.iter().chain(&functional_bodies).collect::<Vec<_>>();
         frame.mark("body_plans");
-        let metadata = MetadataPlan::for_bodies(census, &bodies.iter().collect::<Vec<_>>())
+        let metadata = MetadataPlan::for_bodies(census, &all_bodies)
             .map_err(|e| format!("{}: {}", e.code(), e.detail()))?;
-        let bound = bodies
+        let bound = all_bodies
             .iter()
             .map(|body| {
                 BoundBodyPlan::bind(body, &metadata)
@@ -482,14 +511,14 @@ pub(crate) fn compile_selected_callbacks(
             .map_err(|e| format!("{}: {}", e.code(), e.detail()))?;
         rust.push_str(&crate::emit::emit_file(lowered.file()));
         frame.mark("definition_binding_emission");
+        let callback_bodies = selected.iter().zip(&bodies)
+            .map(|(selected, body)| (selected.site.id(), body))
+            .chain(functional_inputs.iter().zip(&functional_bodies)
+                .map(|(input, body)| (input.4, body))).collect::<Vec<_>>();
         rust.push_str(
             &crate::jvm_callback_emit::emit(
                 &metadata,
-                &selected
-                    .iter()
-                    .zip(&bodies)
-                    .map(|(selected, body)| (selected.site.id(), body))
-                    .collect::<Vec<_>>(),
+                &callback_bodies,
                 expected,
             )
             .map_err(|e| format!("{}: {}", e.code(), e.detail()))?,
@@ -505,6 +534,13 @@ pub(crate) fn compile_selected_callbacks(
                 .filter(|site| !callback_ids.contains(&site.id()))
                 .map(|site| site.id())
                 .collect(),
+            functional_bodies: expected.functional_helpers().methods().iter().map(|method| {
+                let span = method.original_site().source_span();
+                serde_json::json!({"source":method.source(),"source_sha256":format!("{:x}",sha2::Sha256::digest(method.original_site().original_source().as_bytes())),
+                    "original_range":{"start":span.start(),"end":span.end()},
+                    "body_operation":method.body_operation(),"selected":functional_ids.contains(&method.body_operation()),
+                    "factory_class":method.owner().binary_name(),"factory_method":method.name(),"factory_descriptor":method.descriptor()})
+            }).collect(),
         })
     })
 }

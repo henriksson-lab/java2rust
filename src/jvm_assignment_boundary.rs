@@ -368,6 +368,10 @@ fn inventory_with_fields<'body>(
             // assignment destination manufactured from its formal slot.
             inventory.expression(value);
         }
+        BodyFragment::LambdaBody { .. } => {
+            // The admitted expression-void body has no Java assignment or
+            // return boundary. Its actual nested calls retain their own uses.
+        }
         BodyFragment::FieldRhs { field, value }
         | BodyFragment::ConstructorFinalRhs { field, value, .. }
         | BodyFragment::InitializerFinalRhs { field, value, .. } => {

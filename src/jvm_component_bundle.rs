@@ -512,6 +512,7 @@ pub fn compile_callbacks(request: &CallbackComponentRequest) -> Result<CallbackB
             "whole_cli_accepted":false,"rust_compilation":"not_attempted","behavioral_parity":"not_attempted",
             "sources":sources,"original_observations_sha256":original_observations_sha256,"owned_helper_source_sha256":digest(include_bytes!("original_java_authority/OwnedBindingAnalysis.java")),"header_sources":header_sources,"callbacks":callbacks,"selected_callbacks":selected_callbacks,"unbound_callbacks":unbound,
             "non_callback_frontiers":non_callback_frontiers,"definitions":definitions,
+            "functional_bodies":compiled.functional_bodies,
             "tools":expected.tool_sha256(),"metadata_dependencies":expected.dependency_sha256(),
             "header_javac_arguments":expected.javac_arguments().iter().map(|a|a.to_string_lossy().into_owned()).collect::<Vec<_>>(),
             "assets":asset_hashes,"component_sha256":digest(compiled.rust.as_bytes()),

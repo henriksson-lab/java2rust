@@ -33,17 +33,21 @@ def arguments(argv=None):
     p.add_argument('--oracle-class', default='DeliveryOracle')
     p.add_argument('--expected-callbacks', type=int, default=10)
     p.add_argument('--expected-rows', type=int, default=9)
+    p.add_argument('--expected-functional-bodies', type=int,
+                   help='optional exact nested functional-body census (zero is valid)')
     p.add_argument('--build-timeout', type=int, default=1200)
     p.add_argument('--component-timeout', type=int, default=1800)
     a = p.parse_args(argv)
     if min(a.build_timeout, a.component_timeout, a.expected_callbacks, a.expected_rows) < 1:
         p.error('timeouts and expected counts must be positive')
+    if a.expected_functional_bodies is not None and a.expected_functional_bodies < 0:
+        p.error('--expected-functional-bodies must be nonnegative')
     if a.producer_proof and not a.producer_checkpoint:
         p.error('--producer-proof requires --producer-checkpoint')
     return a
 
 
-def validate_bundle(path, primary, rows, callbacks):
+def validate_bundle(path, primary, rows, callbacks, expected_functional_bodies=None):
     manifest = json.loads(path.read_text())
     if (manifest.get('schema') != 1 or manifest.get('scope') != 'all_callbacks'
             or manifest.get('status') != 'generated_all_callbacks_not_execution_acceptance'
@@ -61,6 +65,32 @@ def validate_bundle(path, primary, rows, callbacks):
     actual = {str(Path(r['path']).resolve()): r['raw_sha256'] for r in manifest['sources']}
     if len(manifest['sources']) != len(expected) or actual != expected:
         raise RuntimeError('bundle source inputs differ from exact fixture Java census')
+    functional = manifest.get('functional_bodies')
+    if not isinstance(functional, list):
+        raise RuntimeError('bundle functional-body inventory is missing or malformed')
+    if expected_functional_bodies is not None and len(functional) != expected_functional_bodies:
+        raise RuntimeError('bundle functional-body count differs from expected fixture census')
+    operations = set()
+    callback_ids = {r['id'] for r in all_rows}
+    definitions = manifest.get('definitions')
+    if not isinstance(definitions, dict):
+        raise RuntimeError('bundle definition inventory is missing or malformed')
+    for body in functional:
+        if not isinstance(body, dict) or body.get('selected') is not True:
+            raise RuntimeError('All-callback bundle retains an unselected or malformed functional body')
+        operation = body.get('body_operation')
+        if (type(operation) is not int or operation < 0
+                or operation in operations or operation in callback_ids):
+            raise RuntimeError('bundle functional-body operation identity is invalid or duplicated')
+        operations.add(operation)
+        source = body.get('source')
+        if not isinstance(source, str) or str(Path(source).resolve()) not in expected:
+            raise RuntimeError('bundle functional-body source is outside exact fixture census')
+        for field in ('factory_class', 'factory_method', 'factory_descriptor'):
+            if not isinstance(body.get(field), str) or not body[field]:
+                raise RuntimeError('bundle functional-body factory identity is missing or malformed')
+        if body['factory_class'] not in definitions:
+            raise RuntimeError('bundle functional-body factory is absent from owned definitions')
     output = path.parent
     if support.sha(output / 'component.rs') != manifest['component_sha256']:
         raise RuntimeError('bundle component hash mismatch')
@@ -313,7 +343,7 @@ def main(argv=None):
         output = project / 'src'
         run('component', [result['roles']['cli']['path'], 'jvm-component', '--primary', primary,
                           '--jdk-home', jdk, '--workspace', work / 'analysis', '--out-dir', output], source, a.component_timeout)
-        manifest = validate_bundle(output / 'component-manifest.json', primary, java_rows, a.expected_callbacks)
+        manifest = validate_bundle(output / 'component-manifest.json', primary, java_rows, a.expected_callbacks, a.expected_functional_bodies)
         generated_rows = support.frozen_tree_rows(output)
         for p, digest in generated_rows.items():
             artifacts[str(output / p)] = digest
@@ -344,7 +374,7 @@ def main(argv=None):
         if expected != actual or len(expected.splitlines()) != a.expected_rows:
             raise RuntimeError('original/generated stdout or expected row count differs')
         result['parity'] = {'rows': a.expected_rows, 'stdout_sha256': support.sha_bytes(actual),
-                            'callbacks': a.expected_callbacks, 'bundle_manifest_sha256': support.sha(output / 'component-manifest.json')}
+                            'callbacks': a.expected_callbacks, 'functional_bodies': len(manifest['functional_bodies']), 'bundle_manifest_sha256': support.sha(output / 'component-manifest.json')}
         guard()
         completed = True
     except BaseException as exc:

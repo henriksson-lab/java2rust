@@ -58,6 +58,13 @@ CORE += [('native-negated-equality','lower::native_stream_consumer_contracts::ne
 CORE_MINIMUM['native-negated-equality']=1
 CORE += [('component-bundle','jvm_component::bundle::tests::')]
 CORE_MINIMUM['component-bundle']=4
+CORE[1:1]=[
+    ('functional-authority','original_java_authority::functional_selection::tests::'),
+    ('functional-factory','jvm_functional_helpers::tests::'),
+    ('functional-body','jvm_operation_plan::functional_body_ops::contracts::'),
+    ('functional-audit','jvm_callback_audit::functional_closure_contracts::'),
+]
+CORE_MINIMUM.update({'functional-authority':2,'functional-factory':2,'functional-body':2,'functional-audit':2})
 
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'
 PIN_SHA='9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1'

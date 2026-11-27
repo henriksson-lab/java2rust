@@ -70,6 +70,30 @@ fn emit_one_inner(
     }
     let (mut env, locals, method, constructor, statements, rhs, _is_static) =
         match plan.body().fragment() {
+            BodyFragment::LambdaBody { lambda } => {
+                let Expr::Lambda {
+                    body: LambdaBody::Expr(value),
+                    ..
+                } = lambda
+                else {
+                    return Err("unsupported JVM lambda body form".into());
+                };
+                let mut env = crate::expr_shape::shape_env_for_type(owner, ctx.signatures);
+                for parameter in plan.body().parameters() {
+                    let shape = ctx
+                        .representations
+                        .project_world_slot(&RustSlotShape::conservative(parameter.ty.clone()));
+                    env.insert_source_local_shape_with_access_name_java_type_and_binding(
+                        parameter.source_name.clone(),
+                        parameter.name.clone(),
+                        parameter.name.clone(),
+                        shape,
+                        parameter.ty.clone(),
+                        parameter.binding.clone(),
+                    );
+                }
+                (env, &[][..], None, None, None, Some(value.as_ref()), true)
+            }
             BodyFragment::Method(method) => {
                 let signature = ctx.signatures.required_method_signature(owner, method);
                 (
@@ -236,7 +260,20 @@ fn emit_one_inner(
             rust_parameter.name = format!("mut {}", rust_parameter.name);
         }
     }
-    let mut body = if let Some(statements) = statements {
+    let mut body = if matches!(plan.body().fragment(), BodyFragment::LambdaBody { .. }) {
+        // A void-compatible expression lambda executes its original call and
+        // discards its value. It is not an implicit value-returning method.
+        if result_shape.is_some() {
+            return Err("unsupported nonvoid JVM lambda body".into());
+        }
+        let value = lower_expr_with_refinements(
+            rhs.ok_or("lambda lacks expression body")?,
+            &env,
+            body_ctx,
+            &ExprRefinements::default(),
+        );
+        vec![RustStmt::Expr(value)]
+    } else if let Some(statements) = statements {
         lower_statements_with_refinements(
             statements,
             None,

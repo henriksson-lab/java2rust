@@ -219,6 +219,9 @@ pub(crate) struct ClassHeader {
     nest_members: Vec<String>,
     pool: Vec<Pool>,
     structural_nesting: bool,
+    own_nesting: bool,
+    major_version: u16,
+    bootstrap_methods: Vec<BootstrapEntry>,
 }
 impl ClassHeader {
     pub(crate) fn binary_name(&self) -> &str {
@@ -254,44 +257,83 @@ impl ClassHeader {
     /// Authenticate a deliberately tiny mechanical definition, not arbitrary
     /// SOURCE algorithms or unchecked constant-pool contents.
     pub(crate) fn validate_cast_helper(
-        &self, binary: &str, methods: &std::collections::BTreeMap<String, String>,
+        &self,
+        binary: &str,
+        methods: &std::collections::BTreeMap<String, String>,
     ) -> Result<(), String> {
-        let typed = methods.iter().map(|(name,target)| (
-            name.clone(), (crate::jvm_cast_helpers::HelperOperation::CheckCast, target.clone())
-        )).collect();
+        let typed = methods
+            .iter()
+            .map(|(name, target)| {
+                (
+                    name.clone(),
+                    (
+                        crate::jvm_cast_helpers::HelperOperation::CheckCast,
+                        target.clone(),
+                    ),
+                )
+            })
+            .collect();
         self.validate_type_helper(binary, &typed)
     }
     pub(crate) fn validate_type_helper(
-        &self, binary: &str,
-        methods: &std::collections::BTreeMap<String, (crate::jvm_cast_helpers::HelperOperation, String)>,
+        &self,
+        binary: &str,
+        methods: &std::collections::BTreeMap<
+            String,
+            (crate::jvm_cast_helpers::HelperOperation, String),
+        >,
     ) -> Result<(), String> {
-        if self.binary_name != binary || self.flags != 0x0031
+        if self.binary_name != binary
+            || self.flags != 0x0031
             || self.superclass.as_deref() != Some("java.lang.Object")
-            || !self.interfaces.is_empty() || !self.fields.is_empty()
-            || self.structural_nesting || self.nest_host.is_some() || !self.nest_members.is_empty()
-            || methods.is_empty() || self.methods.len() != methods.len() + 1
-        { return Err("cast helper is not an empty standalone final Object subclass".into()); }
+            || !self.interfaces.is_empty()
+            || !self.fields.is_empty()
+            || self.structural_nesting
+            || self.nest_host.is_some()
+            || !self.nest_members.is_empty()
+            || methods.is_empty()
+            || self.methods.len() != methods.len() + 1
+        {
+            return Err("cast helper is not an empty standalone final Object subclass".into());
+        }
         let mut constructor = false;
         let mut observed = std::collections::BTreeSet::new();
         for method in &self.methods {
-            let code = method.code.as_ref().ok_or("cast helper method has no Code")?;
+            let code = method
+                .code
+                .as_ref()
+                .ok_or("cast helper method has no Code")?;
             if code.max_stack != 1 || code.max_locals != 1 || code.exception_handlers != 0 {
                 return Err("cast helper method stack/locals/handlers differ".into());
             }
             if method.name == "<init>" {
-                if constructor || method.flags != 0x0002 || method.descriptor != "()V"
-                    || code.bytes.len() != 5 || code.bytes[0] != 0x2a
-                    || code.bytes[1] != 0xb7 || code.bytes[4] != 0xb1
-                { return Err("cast helper constructor is not trivial/private".into()); }
-                let index = u16::from_be_bytes([code.bytes[2],code.bytes[3]]);
-                let (tag, owner, name, descriptor) = pool_member(&self.pool,index)?;
-                if tag != 10 || owner != "java.lang.Object" || name != "<init>" || descriptor != "()V" {
+                if constructor
+                    || method.flags != 0x0002
+                    || method.descriptor != "()V"
+                    || code.bytes.len() != 5
+                    || code.bytes[0] != 0x2a
+                    || code.bytes[1] != 0xb7
+                    || code.bytes[4] != 0xb1
+                {
+                    return Err("cast helper constructor is not trivial/private".into());
+                }
+                let index = u16::from_be_bytes([code.bytes[2], code.bytes[3]]);
+                let (tag, owner, name, descriptor) = pool_member(&self.pool, index)?;
+                if tag != 10
+                    || owner != "java.lang.Object"
+                    || name != "<init>"
+                    || descriptor != "()V"
+                {
                     return Err("cast helper constructor does not invoke Object constructor".into());
                 }
                 constructor = true;
             } else {
-                if !observed.insert(method.name.as_str()) { return Err("duplicate mechanical type helper method".into()); }
-                let (operation,target) = methods.get(&method.name).ok_or("unregistered type helper method")?;
+                if !observed.insert(method.name.as_str()) {
+                    return Err("duplicate mechanical type helper method".into());
+                }
+                let (operation, target) = methods
+                    .get(&method.name)
+                    .ok_or("unregistered type helper method")?;
                 if method.flags != 0x0009 || method.descriptor != operation.descriptor() {
                     return Err("type helper flags/ABI differ from its exact operation".into());
                 }
@@ -299,20 +341,29 @@ impl ClassHeader {
                 // authenticated target still belongs to the original receipt;
                 // only this exact identity body is equivalent to that cast.
                 if *operation == crate::jvm_cast_helpers::HelperOperation::CheckCast
-                    && target == "Ljava/lang/Object;" && code.bytes == [0x2a, 0xb0]
+                    && target == "Ljava/lang/Object;"
+                    && code.bytes == [0x2a, 0xb0]
                 {
                     continue;
                 }
-                if code.bytes.len() != 5 || code.bytes[0] != 0x2a
-                    || code.bytes[1] != operation.opcode() || code.bytes[4] != operation.return_opcode()
-                { return Err("type helper opcode/return/ABI differs from its exact operation".into()); }
-                let index = u16::from_be_bytes([code.bytes[2],code.bytes[3]]);
-                if reference_class_descriptor(&self.pool,index)? != *target {
+                if code.bytes.len() != 5
+                    || code.bytes[0] != 0x2a
+                    || code.bytes[1] != operation.opcode()
+                    || code.bytes[4] != operation.return_opcode()
+                {
+                    return Err(
+                        "type helper opcode/return/ABI differs from its exact operation".into(),
+                    );
+                }
+                let index = u16::from_be_bytes([code.bytes[2], code.bytes[3]]);
+                if reference_class_descriptor(&self.pool, index)? != *target {
                     return Err("type helper Class operand differs from original receipt".into());
                 }
             }
         }
-        if !constructor { return Err("cast helper has no authenticated constructor".into()); }
+        if !constructor {
+            return Err("cast helper has no authenticated constructor".into());
+        }
         Ok(())
     }
     pub(crate) fn field(&self, name: &str) -> Result<&FieldHeader, String> {
@@ -360,9 +411,25 @@ enum Pool {
     Long(i64),
     Float(u32),
     Double(u64),
-    Member { tag: u8, owner: u16, name_type: u16 },
-    NameType { name: u16, descriptor: u16 },
-    Dynamic { name_type: u16 },
+    Member {
+        tag: u8,
+        owner: u16,
+        name_type: u16,
+    },
+    NameType {
+        name: u16,
+        descriptor: u16,
+    },
+    Dynamic {
+        tag: u8,
+        bootstrap: u16,
+        name_type: u16,
+    },
+    MethodHandle {
+        kind: u8,
+        reference: u16,
+    },
+    MethodType(u16),
     Other,
 }
 fn modified_utf8(bytes: &[u8]) -> Result<Vec<u16>, String> {
@@ -434,11 +501,13 @@ fn reference_class_descriptor(pool: &[Pool], index: u16) -> Result<String, Strin
     let Some(Pool::Class(name)) = pool.get(index as usize) else {
         return Err("CHECKCAST operand is not CONSTANT_Class".into());
     };
-    let text = utf(pool,*name)?;
-    let descriptor = if text.starts_with('[') { text } else {
-        format!("L{};", class(pool,index)?.replace('.',"/"))
+    let text = utf(pool, *name)?;
+    let descriptor = if text.starts_with('[') {
+        text
+    } else {
+        format!("L{};", class(pool, index)?.replace('.', "/"))
     };
-    if !matches!(field_descriptor(&descriptor)?,ValueType::Reference(_)) {
+    if !matches!(field_descriptor(&descriptor)?, ValueType::Reference(_)) {
         return Err("CHECKCAST target is not a reference descriptor".into());
     }
     Ok(descriptor)
@@ -508,7 +577,8 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ClassHeader, String> {
             }
             7 => Pool::Class(reader.u2()?),
             8 => Pool::String(reader.u2()?),
-            16 | 19 | 20 => {
+            16 => Pool::MethodType(reader.u2()?),
+            19 | 20 => {
                 reader.u2()?;
                 Pool::Other
             }
@@ -521,19 +591,20 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ClassHeader, String> {
                 name: reader.u2()?,
                 descriptor: reader.u2()?,
             },
-            17 | 18 => {
-                reader.u2()?;
-                Pool::Dynamic {
-                    name_type: reader.u2()?,
-                }
-            }
+            17 | 18 => Pool::Dynamic {
+                tag,
+                bootstrap: reader.u2()?,
+                name_type: reader.u2()?,
+            },
             15 => {
                 let kind = reader.u1()?;
                 if !(1..=9).contains(&kind) {
                     return Err("invalid method handle kind".into());
                 }
-                reader.u2()?;
-                Pool::Other
+                Pool::MethodHandle {
+                    kind,
+                    reference: reader.u2()?,
+                }
             }
             _ => return Err("unknown classfile pool tag".into()),
         };
@@ -710,13 +781,52 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ClassHeader, String> {
         });
     }
     let attrs = attributes(&mut reader, &pool)?;
+    // Merely mentioning MethodHandles.Lookup in InnerClasses does not nest a
+    // top-level lambda factory. Record only this class's own nesting identity.
+    // Malformed unused attributes remain unverified by the general census but
+    // cannot acquire the independent mechanical-helper profile.
+    let own_nesting = attrs.iter().any(|(name, data)| {
+        if name == "EnclosingMethod" { return true; }
+        if name != "InnerClasses" { return false; }
+        if data.len() < 2 { return true; }
+        let count = usize::from(u16::from_be_bytes([data[0], data[1]]));
+        if data.len() != 2 + count * 8 { return true; }
+        data[2..].chunks_exact(8).any(|entry| {
+            class(&pool, u16::from_be_bytes([entry[0], entry[1]]))
+                .map_or(true, |name| name == binary_name)
+        })
+    });
     let mut nest_host = None;
     let mut nest_members = vec![];
     let mut seen_members = false;
     let mut structural_nesting = false;
+    let mut bootstrap_methods = None;
     for (name, bytes) in attrs {
-        if matches!(name.as_str(), "InnerClasses" | "EnclosingMethod" | "NestHost" | "NestMembers") { structural_nesting = true; }
-        if name == "NestHost" {
+        if matches!(
+            name.as_str(),
+            "InnerClasses" | "EnclosingMethod" | "NestHost" | "NestMembers"
+        ) {
+            structural_nesting = true;
+        }
+        if name == "BootstrapMethods" {
+            if bootstrap_methods.is_some() {
+                return Err("duplicate BootstrapMethods".into());
+            }
+            let mut nested = Reader { bytes, at: 0 };
+            let mut entries = vec![];
+            for _ in 0..nested.u2()? {
+                let handle = nested.u2()?;
+                let mut arguments = vec![];
+                for _ in 0..nested.u2()? {
+                    arguments.push(nested.u2()?);
+                }
+                entries.push(BootstrapEntry { handle, arguments });
+            }
+            if nested.at != bytes.len() {
+                return Err("invalid BootstrapMethods length".into());
+            }
+            bootstrap_methods = Some(entries);
+        } else if name == "NestHost" {
             if nest_host.is_some() || bytes.len() != 2 {
                 return Err("invalid/duplicate NestHost".into());
             }
@@ -752,6 +862,9 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ClassHeader, String> {
         nest_members,
         pool,
         structural_nesting,
+        own_nesting,
+        major_version: version,
+        bootstrap_methods: bootstrap_methods.unwrap_or_default(),
     })
 }
 
@@ -1055,7 +1168,12 @@ impl ClassHeader {
                                 stack.push(StackValue::Two)
                             }
                             Some(
-                                Pool::String(_) | Pool::Class(_) | Pool::Float(_) | Pool::Other,
+                                Pool::String(_)
+                                | Pool::Class(_)
+                                | Pool::Float(_)
+                                | Pool::Other
+                                | Pool::MethodHandle { .. }
+                                | Pool::MethodType(_),
                             ) if op != 0x14 => stack.push(StackValue::One),
                             _ => return Err("unsupported/invalid ldc in callback wrapper".into()),
                         }
@@ -1260,3 +1378,371 @@ mod tests;
 #[cfg(test)]
 #[path = "jvm_cast_helper_metadata_tests.rs"]
 mod cast_helper_contracts;
+
+/// Structural constant-pool observations, never resolved JVM members or access.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MemberReferenceKind {
+    Field,
+    Method,
+    InterfaceMethod,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedMemberReference {
+    kind: MemberReferenceKind,
+    owner: String,
+    name: String,
+    descriptor: String,
+}
+impl ResolvedMemberReference {
+    pub(crate) fn kind(&self) -> MemberReferenceKind {
+        self.kind
+    }
+    pub(crate) fn owner(&self) -> &str {
+        &self.owner
+    }
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+    pub(crate) fn descriptor(&self) -> &str {
+        &self.descriptor
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedMethodHandle {
+    kind: u8,
+    member: ResolvedMemberReference,
+}
+impl ResolvedMethodHandle {
+    pub(crate) fn kind(&self) -> u8 {
+        self.kind
+    }
+    pub(crate) fn member(&self) -> &ResolvedMemberReference {
+        &self.member
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DynamicConstant {
+    name: String,
+    descriptor: String,
+    bootstrap_index: u16,
+}
+impl DynamicConstant {
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+    pub(crate) fn descriptor(&self) -> &str {
+        &self.descriptor
+    }
+    pub(crate) fn bootstrap_index(&self) -> u16 {
+        self.bootstrap_index
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BootstrapArgument {
+    Integer(i32),
+    Long(i64),
+    FloatBits(u32),
+    DoubleBits(u64),
+    String(Vec<u16>),
+    Class(String),
+    MethodType(String),
+    MethodHandle(ResolvedMethodHandle),
+    /// A symbolic leaf only. Its bootstrap is NOT executed or recursively
+    /// resolved; consumers requiring a fixed literal recipe must reject it.
+    Dynamic(DynamicConstant),
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedBootstrapMethod {
+    handle: ResolvedMethodHandle,
+    arguments: Vec<BootstrapArgument>,
+}
+impl ResolvedBootstrapMethod {
+    pub(crate) fn handle(&self) -> &ResolvedMethodHandle {
+        &self.handle
+    }
+    pub(crate) fn arguments(&self) -> &[BootstrapArgument] {
+        &self.arguments
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InvokeDynamic {
+    name: String,
+    descriptor: String,
+    bootstrap_index: u16,
+    bootstrap: ResolvedBootstrapMethod,
+}
+impl InvokeDynamic {
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+    pub(crate) fn descriptor(&self) -> &str {
+        &self.descriptor
+    }
+    pub(crate) fn bootstrap_index(&self) -> u16 {
+        self.bootstrap_index
+    }
+    pub(crate) fn bootstrap(&self) -> &ResolvedBootstrapMethod {
+        &self.bootstrap
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InvokeDynamicSite {
+    bci: u32,
+    pool_index: u16,
+    dynamic: InvokeDynamic,
+}
+impl InvokeDynamicSite {
+    pub(crate) fn bci(&self) -> u32 {
+        self.bci
+    }
+    pub(crate) fn pool_index(&self) -> u16 {
+        self.pool_index
+    }
+    pub(crate) fn dynamic(&self) -> &InvokeDynamic {
+        &self.dynamic
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BootstrapEntry {
+    handle: u16,
+    arguments: Vec<u16>,
+}
+
+fn consumed_name(name: &str, method: bool) -> Result<(), String> {
+    if name.is_empty()
+        || name.contains(['.', ';', '[', '/'])
+        || (method && name.contains(['<', '>']))
+    {
+        return Err("invalid consumed member/dynamic name".into());
+    }
+    Ok(())
+}
+fn consumed_method_descriptor(text: &str, receiver: bool) -> Result<MethodDescriptor, String> {
+    let descriptor = method_descriptor(text)?;
+    let slots = descriptor
+        .parameters()
+        .iter()
+        .map(|value| match value {
+            ValueType::Primitive(PrimitiveType::Long | PrimitiveType::Double) => 2usize,
+            _ => 1,
+        })
+        .sum::<usize>()
+        + usize::from(receiver);
+    if slots > 255 {
+        return Err("consumed method descriptor exceeds255slots".into());
+    }
+    Ok(descriptor)
+}
+impl ClassHeader {
+    pub(crate) fn bootstrap_method_count(&self) -> usize {
+        self.bootstrap_methods.len()
+    }
+    pub(crate) fn method_type(&self, index: u16) -> Result<String, String> {
+        if self.major_version < 51 {
+            return Err("MethodType requires classfile51".into());
+        }
+        let Some(Pool::MethodType(descriptor)) = self.pool.get(index as usize) else {
+            return Err("constant pool entry is not MethodType".into());
+        };
+        let text = utf(&self.pool, *descriptor)?;
+        consumed_method_descriptor(&text, false)?;
+        Ok(text)
+    }
+    pub(crate) fn method_handle(&self, index: u16) -> Result<ResolvedMethodHandle, String> {
+        if self.major_version < 51 {
+            return Err("MethodHandle requires classfile51".into());
+        }
+        let Some(Pool::MethodHandle { kind, reference }) = self.pool.get(index as usize) else {
+            return Err("constant pool entry is not MethodHandle".into());
+        };
+        let (tag, owner, name, descriptor) = pool_member(&self.pool, *reference)?;
+        let valid = match kind {
+            1..=4 => tag == 9,
+            5 | 8 => tag == 10,
+            6 | 7 => tag == 10 || (self.major_version >= 52 && tag == 11),
+            9 => tag == 11,
+            _ => false,
+        };
+        if !valid {
+            return Err("MethodHandle kind/member tag mismatch".into());
+        }
+        if *kind <= 4 {
+            consumed_name(&name, false)?;
+            field_descriptor(&descriptor)?;
+        } else {
+            let parsed = consumed_method_descriptor(&descriptor, *kind != 6)?;
+            if *kind == 8 {
+                if name != "<init>" || parsed.result() != &ValueType::Void {
+                    return Err("newInvokeSpecial handle requires void <init>".into());
+                }
+            } else {
+                consumed_name(&name, true)?;
+            }
+        }
+        Ok(ResolvedMethodHandle {
+            kind: *kind,
+            member: ResolvedMemberReference {
+                kind: match tag {
+                    9 => MemberReferenceKind::Field,
+                    10 => MemberReferenceKind::Method,
+                    11 => MemberReferenceKind::InterfaceMethod,
+                    _ => unreachable!(),
+                },
+                owner,
+                name,
+                descriptor,
+            },
+        })
+    }
+    fn dynamic_parts(&self, index: u16, invoke: bool) -> Result<DynamicConstant, String> {
+        let Some(Pool::Dynamic {
+            tag,
+            bootstrap,
+            name_type,
+        }) = self.pool.get(index as usize)
+        else {
+            return Err("constant pool entry is not Dynamic/InvokeDynamic".into());
+        };
+        if *tag != if invoke { 18 } else { 17 } {
+            return Err("Dynamic and InvokeDynamic are distinct pool tags".into());
+        }
+        if self.major_version < if invoke { 51 } else { 55 } {
+            return Err("dynamic pool tag requires newer classfile".into());
+        }
+        if self.bootstrap_methods.get(*bootstrap as usize).is_none() {
+            return Err("dynamic bootstrap index outside BootstrapMethods".into());
+        }
+        let Some(Pool::NameType { name, descriptor }) = self.pool.get(*name_type as usize) else {
+            return Err("dynamic NameAndType pool kind mismatch".into());
+        };
+        let name = utf(&self.pool, *name)?;
+        consumed_name(&name, invoke)?;
+        if name == "<init>" || name == "<clinit>" {
+            return Err("reserved dynamic name".into());
+        }
+        let descriptor = utf(&self.pool, *descriptor)?;
+        if invoke {
+            consumed_method_descriptor(&descriptor, false)?;
+        } else {
+            field_descriptor(&descriptor)?;
+        }
+        Ok(DynamicConstant {
+            name,
+            descriptor,
+            bootstrap_index: *bootstrap,
+        })
+    }
+    fn bootstrap_argument(&self, index: u16) -> Result<BootstrapArgument, String> {
+        Ok(match self.pool.get(index as usize) {
+            Some(Pool::Integer(v)) => BootstrapArgument::Integer(*v),
+            Some(Pool::Long(v)) => BootstrapArgument::Long(*v),
+            Some(Pool::Float(v)) => BootstrapArgument::FloatBits(*v),
+            Some(Pool::Double(v)) => BootstrapArgument::DoubleBits(*v),
+            Some(Pool::String(text)) => match self.pool.get(*text as usize) {
+                Some(Pool::Utf16(v)) => BootstrapArgument::String(v.clone()),
+                _ => return Err("bootstrap String lacks UTF8".into()),
+            },
+            Some(Pool::Class(_)) => {
+                BootstrapArgument::Class(reference_class_descriptor(&self.pool, index)?)
+            }
+            Some(Pool::MethodType(_)) => BootstrapArgument::MethodType(self.method_type(index)?),
+            Some(Pool::MethodHandle { .. }) => {
+                BootstrapArgument::MethodHandle(self.method_handle(index)?)
+            }
+            Some(Pool::Dynamic { tag: 17, .. }) => {
+                BootstrapArgument::Dynamic(self.dynamic_parts(index, false)?)
+            }
+            _ => return Err("unsupported/nonloadable bootstrap argument pool tag".into()),
+        })
+    }
+    pub(crate) fn bootstrap_method(&self, index: u16) -> Result<ResolvedBootstrapMethod, String> {
+        let entry = self
+            .bootstrap_methods
+            .get(index as usize)
+            .ok_or("bootstrap index outside BootstrapMethods")?;
+        let handle = self.method_handle(entry.handle)?;
+        if !matches!(handle.kind(), 6 | 8) {
+            return Err("bootstrap handle must be invokeStatic/newInvokeSpecial".into());
+        }
+        let arguments = entry
+            .arguments
+            .iter()
+            .map(|i| self.bootstrap_argument(*i))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ResolvedBootstrapMethod { handle, arguments })
+    }
+    pub(crate) fn invoke_dynamic(&self, index: u16) -> Result<InvokeDynamic, String> {
+        let parts = self.dynamic_parts(index, true)?;
+        Ok(InvokeDynamic {
+            name: parts.name,
+            descriptor: parts.descriptor,
+            bootstrap_index: parts.bootstrap_index,
+            bootstrap: self.bootstrap_method(parts.bootstrap_index)?,
+        })
+    }
+    pub(crate) fn invoke_dynamic_sites(
+        &self,
+        name: &str,
+        descriptor: &str,
+    ) -> Result<Vec<InvokeDynamicSite>, String> {
+        let matches = self
+            .methods
+            .iter()
+            .filter(|m| m.name() == name && m.descriptor() == descriptor)
+            .collect::<Vec<_>>();
+        let [method] = matches.as_slice() else {
+            return Err("expected one exact method for invokedynamic census".into());
+        };
+        let code = method.code().ok_or("invokedynamic census requires Code")?;
+        let mut sites = vec![];
+        for instruction in instructions(code.bytes())? {
+            if instruction.opcode != 0xba {
+                continue;
+            }
+            let bci = instruction.bci;
+            if code.bytes[bci + 3..bci + 5] != [0, 0] {
+                return Err("invokedynamic reserved bytes must be zero".into());
+            }
+            let pool_index = instruction_index(code.bytes(), &instruction);
+            sites.push(InvokeDynamicSite {
+                bci: bci as u32,
+                pool_index,
+                dynamic: self.invoke_dynamic(pool_index)?,
+            });
+        }
+        Ok(sites)
+    }
+}
+
+// Consumed mechanical-factory constants/code limits. These are structural
+// observations only; callers still authenticate complete expected recipes.
+impl MethodCode {
+    pub(crate) fn max_stack(&self) -> u16 { self.max_stack }
+    pub(crate) fn max_locals(&self) -> u16 { self.max_locals }
+    pub(crate) fn exception_handlers(&self) -> u16 { self.exception_handlers }
+}
+impl ClassHeader {
+    pub(crate) fn has_own_nesting(&self) -> bool { self.own_nesting }
+    pub(crate) fn integer_constant(&self, index: u16) -> Result<i32, String> {
+        match self.pool.get(index as usize) {
+            Some(Pool::Integer(value)) => Ok(*value),
+            _ => Err("consumed pool entry is not Integer".into()),
+        }
+    }
+    pub(crate) fn class_descriptor(&self, index: u16) -> Result<String, String> {
+        reference_class_descriptor(&self.pool, index)
+    }
+    pub(crate) fn member_reference(&self, index: u16) -> Result<ResolvedMemberReference, String> {
+        let (tag, owner, name, descriptor) = pool_member(&self.pool, index)?;
+        let kind = match tag {
+            9 => { field_descriptor(&descriptor)?; MemberReferenceKind::Field },
+            10 | 11 => {
+                method_descriptor(&descriptor)?;
+                if name != "<init>" { consumed_name(&name, true)?; }
+                if tag == 10 { MemberReferenceKind::Method } else { MemberReferenceKind::InterfaceMethod }
+            },
+            _ => return Err("consumed pool entry is not a member reference".into()),
+        };
+        Ok(ResolvedMemberReference { kind, owner, name, descriptor })
+    }
+}

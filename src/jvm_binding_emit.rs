@@ -69,6 +69,9 @@ pub(crate) fn emit(
         if let Some(helper) = key.compiler_helper() {
             helper.validate_in(definitions.expected())?;
         }
+        if let Some(helper) = key.functional_helper() {
+            helper.validate_in(definitions.expected())?;
+        }
         let binary = key.binary_name().ok_or_else(|| {
             Frontier::new(
                 "jvm_class_binding",
@@ -76,7 +79,7 @@ pub(crate) fn emit(
             )
         })?;
         let units = binary.encode_utf16().collect::<Vec<_>>();
-        if key.source_owner().is_some() || key.compiler_helper().is_some() {
+        if key.source_owner().is_some() || key.is_compiler_helper() {
             if !definitions.expected().classes().contains_key(&binary) {
                 return Err(Frontier::new(
                     "jvm_class_binding",
@@ -104,6 +107,15 @@ pub(crate) fn emit(
             helper.validate_in(definitions.expected())?;
             let operation = helper.method_operation(method.name(), method.descriptor())?;
             validate_operator_helper_abi(method.mode(), method.descriptor(), operation)?;
+        }
+        if let Some(helper) = method.owner().functional_helper() {
+            helper.validate_in(definitions.expected())?;
+            definitions.expected().functional_helpers().validate_member(
+                helper, method.name(), method.descriptor(),
+            )?;
+            if method.mode() != InvocationMode::Static {
+                return Err(Frontier::new("jvm_functional_factory", "factory must be static"));
+            }
         }
         let class = metadata.class_index(method.owner())?;
         let name = method.name().encode_utf16().collect::<Vec<_>>();

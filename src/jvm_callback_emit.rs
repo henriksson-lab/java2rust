@@ -402,15 +402,20 @@ impl<'e> CallerSiteCensus<'e> {
                 let id = u32::try_from(call.callback_id()).map_err(|_| {
                     Frontier::new("jvm_callback_manifest", "negative compiled callback ID")
                 })?;
-                calls
-                    .get_mut(&id)
-                    .ok_or_else(|| {
-                        Frontier::new(
-                            "jvm_callback_manifest",
-                            "compiled call has no original callback",
-                        )
-                    })?
-                    .insert(call);
+                if let Some(original) = calls.get_mut(&id) {
+                    original.insert(call);
+                } else {
+                    // A separate sealed catalog owns functional dispatch IDs.
+                    // These are not original declaration/callsite IDs.
+                    let mut matching = expected.functional_helpers().methods().into_iter()
+                        .filter(|method| method.body_operation() == id);
+                    let functional = matching.next().ok_or_else(|| Frontier::new(
+                        "jvm_callback_manifest", "compiled call has no original or functional body"))?;
+                    if matching.next().is_some() || !functional.callers().contains(&call) {
+                        return Err(Frontier::new("jvm_functional_caller", "functional caller differs from exact factory catalog"));
+                    }
+                    functional.owner().validate_in(expected)?;
+                }
             }
         }
         let rows = sites
@@ -612,6 +617,30 @@ fn caller_sites(
     let mut seen = BTreeSet::new();
     let mut result = BTreeSet::new();
     for (id, body) in callbacks {
+        if let BodyFragment::LambdaBody { lambda } = body.fragment() {
+            let crate::java_ir::Expr::Lambda { origin, .. } = lambda else {
+                return Err(Frontier::new("jvm_functional_caller", "functional body is not a lambda"));
+            };
+            let site = origin.original_site().ok_or_else(|| Frontier::new(
+                "jvm_functional_caller", "functional body lost original site"))?;
+            let mut matching = expected.functional_helpers().methods().into_iter().filter(|method| {
+                method.body_operation() == *id && method.original_site() == site
+                    && method.source() == body.unit() && method.context() == body.context()
+            });
+            let factory = matching.next().ok_or_else(|| Frontier::new(
+                "jvm_functional_caller", "functional body has no same-world factory"))?;
+            if matching.next().is_some() || !seen.insert(*id) || !body.matches_current()
+                || !body.frontiers().is_empty() || body.receiver_frame().requires_receiver()
+            {
+                return Err(Frontier::new("jvm_functional_caller", "duplicate, stale or unsupported functional body"));
+            }
+            factory.owner().validate_in(expected)?;
+            if factory.callers().is_empty() {
+                return Err(Frontier::new("jvm_functional_caller", "functional body has no actual compiled caller"));
+            }
+            result.extend(factory.callers().iter().cloned());
+            continue;
+        }
         let row = census.rows.get(id).ok_or_else(|| {
             Frontier::new(
                 "jvm_callback_manifest",

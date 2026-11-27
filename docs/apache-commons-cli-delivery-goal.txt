@@ -1,3 +1,14 @@
+Latest verified static Consumer checkpoint, 2026-11-27:
+Read docs/commons-cli-static-consumer-checkpoint.txt. FreshnormalAll5+functional1/
+10rowsPASS; actualCLI104+functional1/DEPR7 andold131rowsPASS viaexactartifact
+launcherrecovery. Freshfull420diagnostic373loweredpreservesall372. NativeTWOARG
+ownedwireidentical; notfreshNativecorpusparity. Source32functionalobservations
+remaininventoried, oneimplemented; fullCLIAllcompile/parsing/acceptanceUNPROVED.
+Nextcatchauthority/completion+clone/Dtransport+Booleanquote/concatforrealparser.
+GoalACTIVE; allfullscope/acceptance requirements belowremainUNCHANGED.
+
+----- Historical checkpoints below -----
+
 Latest verified normal CLI workflow, 2026-11-27:
 Read docs/commons-cli-normal-entry-checkpoint.txt. Normalproducer fresh420-site
 discovery +exact93selected/327unbound +131 independentJava/RustrowsPASS. External

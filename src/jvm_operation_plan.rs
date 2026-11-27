@@ -11,6 +11,10 @@ use crate::{
         VerifiedOriginalEnvironment,
     },
 };
+#[path = "jvm_functional_create_plan.rs"]
+mod functional_create_ops;
+#[path = "jvm_functional_body.rs"]
+mod functional_body_ops;
 #[path = "jvm_field_plan.rs"]
 mod field_ops;
 pub(crate) use field_ops::FieldPlan;
@@ -59,6 +63,7 @@ pub(crate) struct ClassKey {
     module: String,
     source_owner: Option<OriginalDeclarationId>,
     compiler_helper: Option<crate::jvm_cast_helpers::CastHelperClassKey>,
+    functional_helper: Option<crate::jvm_functional_helpers::FunctionalFactoryClassKey>,
     array_literal_lookup: Option<String>,
 }
 impl ClassKey {
@@ -74,8 +79,15 @@ impl ClassKey {
     pub(crate) fn compiler_helper(&self) -> Option<&crate::jvm_cast_helpers::CastHelperClassKey> {
         self.compiler_helper.as_ref()
     }
+    pub(crate) fn functional_helper(&self)->Option<&crate::jvm_functional_helpers::FunctionalFactoryClassKey> {
+        self.functional_helper.as_ref()
+    }
     pub(crate) fn is_compiler_helper(&self) -> bool {
-        self.compiler_helper.is_some()
+        self.compiler_helper.is_some() || self.functional_helper.is_some()
+    }
+    pub(crate) fn functional_only(key: &crate::jvm_functional_helpers::FunctionalFactoryClassKey)->Self {
+        Self {descriptor:format!("L{};",key.binary_name().replace('.',"/")),module:String::new(),
+            source_owner:None,compiler_helper:None,functional_helper:Some(key.clone()),array_literal_lookup:None}
     }
     fn compiler_only(key: &crate::jvm_cast_helpers::CastHelperClassKey) -> Self {
         Self {
@@ -83,6 +95,7 @@ impl ClassKey {
             module: String::new(),
             source_owner: None,
             compiler_helper: Some(key.clone()),
+            functional_helper: None,
             array_literal_lookup: None,
         }
     }
@@ -113,7 +126,7 @@ impl ClassKey {
         if expected!=descriptor || !matches!(classfile::field_descriptor(descriptor), Ok(ValueType::Reference(_))) {
             return Err(Frontier::new("jvm_class_literal_type", "array literal graph/descriptor mismatch"));
         }
-        Ok(Self { descriptor:expected, module:module.clone(),source_owner:None,compiler_helper:None,
+        Ok(Self { descriptor:expected, module:module.clone(),source_owner:None,compiler_helper:None,functional_helper:None,
             array_literal_lookup:Some(format!("{}L{};","[".repeat(rank),binary_name)) })
     }
     pub(crate) fn binary_name(&self) -> Option<String> {
@@ -127,7 +140,7 @@ impl ClassKey {
             "{}|{}|{}",
             if self.array_literal_lookup.is_some() {
                 "CLASS_LITERAL_ARRAY"
-            } else if self.compiler_helper.is_some() {
+            } else if self.is_compiler_helper() {
                 "COMPILER"
             } else if self.source_owner.is_some() {
                 "SOURCE"
@@ -144,6 +157,7 @@ impl ClassKey {
             module: module.into(),
             source_owner: None,
             compiler_helper: None,
+            functional_helper: None,
             array_literal_lookup: None,
         }
     }
@@ -275,8 +289,12 @@ pub(crate) struct MetadataCensus {
     classes: Vec<SourceClass>,
     original_units: Vec<crate::jvm_source_scaffold::SourceUnit>,
     helpers: crate::jvm_cast_helpers::CastHelperCatalog,
+    functional_helpers: crate::jvm_functional_helpers::FunctionalFactoryCatalog,
 }
 impl MetadataCensus {
+    pub(crate) fn functional_helpers(&self)->&crate::jvm_functional_helpers::FunctionalFactoryCatalog {
+        &self.functional_helpers
+    }
     pub(crate) fn from_expected_closure(
         closure: &ExpectedDefinitionClosure,
     ) -> Result<Self, Frontier> {
@@ -325,7 +343,8 @@ impl MetadataCensus {
                     module: String::new(),
                     source_owner: Some(original.clone()),
                     compiler_helper: None,
-            array_literal_lookup: None,
+                    functional_helper: None,
+                    array_literal_lookup: None,
                 };
                 let mut fields = vec![];
                 for member in &owner.members {
@@ -414,6 +433,7 @@ impl MetadataCensus {
             classes,
             original_units: closure.plan().original_units().to_vec(),
             helpers: closure.cast_helpers().clone(),
+            functional_helpers: closure.functional_helpers().clone(),
         })
     }
     pub(crate) fn source_classes(&self) -> impl Iterator<Item = (&ClassKey, &ClassHeader)> {
@@ -930,8 +950,21 @@ pub(crate) enum ReceiverFrame {
 impl ReceiverFrame {
     pub(crate) fn requires_receiver(self) -> bool { self == Self::Instance }
 }
+/// Lowering frame metadata, never a fabricated JavaIR declaration.
+#[derive(Debug, Clone)]
+pub(crate) struct BodyParameterView {
+    pub(crate) name: String,
+    pub(crate) source_name: String,
+    pub(crate) binding: Option<crate::binding_id::BindingId>,
+    pub(crate) ty: JavaType,
+}
+impl From<&Param> for BodyParameterView {
+    fn from(param: &Param)->Self { Self {name:param.name.clone(),source_name:param.source_name.clone(),
+        binding:param.binding.clone(),ty:param.ty.clone()} }
+}
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum BodyFragment<'a> {
+    LambdaBody { lambda: &'a Expr },
     Method(&'a MethodDecl),
     ConstructorArgument {
         constructor: &'a ConstructorDecl,
@@ -1119,6 +1152,7 @@ impl CallPlan {
 #[derive(Debug, Clone)]
 pub(crate) enum Operation {
     Name,
+    FunctionalCreate { factory: MemberKey, site: crate::original_java_authority::OriginalFunctionalSiteId, body_operation: u32, target_type: JavaType },
     This,
     Null,
     StringLiteral(Vec<u16>),
@@ -1142,6 +1176,20 @@ pub(crate) enum Operation {
     InstanceOf { helper: MemberKey },
     Conditional(ScalarConditionalPlan),
     ReferenceConditional(ConditionalPlan),
+}
+/// Borrowed creation entry from a current body, not a new execution receipt.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FunctionalCreationView<'plan,'body> {
+    expression: &'body Expr,
+    site: &'plan crate::original_java_authority::OriginalFunctionalSiteId,
+    factory: &'plan MemberKey,
+    body_operation: u32,
+}
+impl<'plan,'body> FunctionalCreationView<'plan,'body> {
+    pub(crate) fn expression(&self)->&'body Expr {self.expression}
+    pub(crate) fn site(&self)->&'plan crate::original_java_authority::OriginalFunctionalSiteId {self.site}
+    pub(crate) fn factory(&self)->&'plan MemberKey {self.factory}
+    pub(crate) fn body_operation(&self)->u32 {self.body_operation}
 }
 #[derive(Debug, Clone)]
 pub(crate) enum Route {
@@ -1198,6 +1246,8 @@ pub(crate) struct BodyPlan<'a> {
     expressions: Vec<ExpressionPlan<'a>>,
     iterations: Vec<IterationPlan<'a>>,
     constructor_argument: Option<constructor_argument_ops::ConstructorArgumentPlan>,
+    lambda_body: Option<functional_body_ops::LambdaBodyScope>,
+    parameters: Vec<BodyParameterView>,
     fields: Vec<(String, String, FieldKey)>,
     receiver_name: String,
     context_name: String,
@@ -1265,7 +1315,18 @@ impl<'a> BodyPlan<'a> {
             None => AlgorithmProvenance::Raw(raw_original.ok_or_else(|| Frontier::new("jvm_body_provenance", "exact raw parser image absent"))?),
         };
         let constructor_argument = constructor_argument_ops::plan(&input)?;
-        let (result, roots) = validate_fragment(input.owner, input.fragment, input.context, constructor_argument.as_ref())?;
+        let lambda_body = functional_body_ops::plan(&input)?;
+        let (result, roots) = validate_fragment(input.owner, input.fragment, input.context, constructor_argument.as_ref(), lambda_body.as_ref())?;
+        let parameters = if let Some(scope)=&lambda_body {scope.parameters().to_vec()} else {
+            let declared:&[Param]=match input.fragment {
+                BodyFragment::Method(method)=>&method.params,
+                BodyFragment::ConstructorArgument {constructor,..}
+                |BodyFragment::ConstructorStatements {constructor,..}
+                |BodyFragment::ConstructorFinalRhs {constructor,..}=>&constructor.params,
+                _=>&[],
+            };
+            declared.iter().map(BodyParameterView::from).collect()
+        };
         input
             .census
             .validate_callable_family(input.owner, input.fragment)?;
@@ -1372,6 +1433,10 @@ impl<'a> BodyPlan<'a> {
                 _ => {}
             }
         }
+        for parameter in &parameters {
+            identifiers.insert(parameter.name.clone());
+            identifiers.insert(parameter.source_name.clone());
+        }
         for expr in &expressions {
             if let Expr::Var(name, _) = expr {
                 identifiers.insert(name.clone());
@@ -1425,6 +1490,8 @@ impl<'a> BodyPlan<'a> {
             expressions: planned,
             iterations,
             constructor_argument,
+            lambda_body,
+            parameters,
             fields,
             receiver_name,
             context_name,
@@ -1454,6 +1521,7 @@ impl<'a> BodyPlan<'a> {
     }
     pub(crate) fn receiver_frame(&self) -> ReceiverFrame {
         match self.fragment {
+            BodyFragment::LambdaBody { .. } => ReceiverFrame::Static,
             BodyFragment::ConstructorArgument { .. } => ReceiverFrame::PreThis,
             BodyFragment::Method(method) if method.modifiers.contains(&Modifier::Static) => ReceiverFrame::Static,
             BodyFragment::FieldRhs { field, .. } if field.modifiers.contains(&Modifier::Static) => ReceiverFrame::Static,
@@ -1481,6 +1549,7 @@ impl<'a> BodyPlan<'a> {
             AlgorithmProvenance::Raw(original) => self.owner == original,
             AlgorithmProvenance::Prepared(proof) => self.program == &proof.expected,
         }) && self.owner == &self.owner_snapshot
+            && self.lambda_body.as_ref().is_none_or(|scope| matches!(self.fragment,BodyFragment::LambdaBody {lambda} if scope.matches_current(lambda)))
             && self.iterations.iter().all(IterationPlan::matches_current)
             && self
                 .expressions
@@ -1521,6 +1590,16 @@ impl<'a> BodyPlan<'a> {
         if !self.matches_current() {return Err(Frontier::new("jvm_stale_body","iteration body changed"));}
         self.iterations.iter().find(|plan|plan.is_statement(statement))
             .ok_or_else(||Frontier::new("jvm_foreign_iteration","statement has no exact current iteration plan"))
+    }
+    pub(crate) fn functional_creations(&self)->Result<Vec<FunctionalCreationView<'_,'a>>,Frontier> {
+        if !self.matches_current() {return Err(Frontier::new("jvm_stale_body","functional creation body changed"));}
+        if let Some(frontier)=self.frontiers.first() {return Err(frontier.clone());}
+        Ok(self.expressions.iter().filter_map(|entry| match &entry.route {
+            Route::Planned(Operation::FunctionalCreate {factory,site,body_operation,..})=>Some(FunctionalCreationView {
+                expression:entry.expression,site,factory,body_operation:*body_operation,
+            }),
+            _=>None,
+        }).collect())
     }
     pub(crate) fn own_field(&self, name: &str) -> Result<Option<&FieldKey>, Frontier> {
         own_field(&self.fields, name)
@@ -1845,6 +1924,7 @@ fn validate_fragment<'a>(
     fragment: BodyFragment<'a>,
     context: &OriginalExecutableContext,
     constructor_argument: Option<&constructor_argument_ops::ConstructorArgumentPlan>,
+    lambda_body: Option<&functional_body_ops::LambdaBodyScope>,
 ) -> Result<(JavaType, Vec<&'a Expr>), Frontier> {
     match fragment {
         BodyFragment::Method(method) => {
@@ -1874,6 +1954,13 @@ fn validate_fragment<'a>(
         }
     };
     let result = match fragment {
+        BodyFragment::LambdaBody {lambda} => {
+            let scope=lambda_body.ok_or_else(||Frontier::new("jvm_lambda_body","missing genuine lambda body scope"))?;
+            if !scope.matches_current(lambda) {return Err(Frontier::new("jvm_lambda_body","lambda scope differs"));}
+            let Expr::Lambda {body:LambdaBody::Expr(value),..}=lambda else {return Err(Frontier::new("jvm_lambda_body","unsupported lambda body"));};
+            roots.push(value.as_ref());
+            scope.result_type().clone()
+        }
         BodyFragment::Method(method) => {
             if !owner
                 .members
@@ -2578,6 +2665,7 @@ fn plan_expression(
             return Ok(Some(Operation::SelectedField(field)));
         }
         Ok(match expr {
+            Expr::Lambda {..}=>Some(functional_create_ops::plan(input,expr)?),
             Expr::Literal(Literal::Null) => Some(Operation::Null),
             Expr::Literal(Literal::String(value)) => {
                 Some(Operation::StringLiteral(value.encode_utf16().collect()))
@@ -2840,14 +2928,8 @@ pub(crate) fn abi_codec(ty: &JavaType, boxing: bool) -> Result<Option<Codec>, Fr
     }
 }
 impl BodyPlan<'_> {
-    pub(crate) fn parameters(&self) -> &[Param] {
-        match self.fragment {
-            BodyFragment::Method(method) => &method.params,
-            BodyFragment::ConstructorArgument { constructor, .. }
-            | BodyFragment::ConstructorStatements { constructor, .. }
-            | BodyFragment::ConstructorFinalRhs { constructor, .. } => &constructor.params,
-            _ => &[],
-        }
+    pub(crate) fn parameters(&self) -> &[BodyParameterView] {
+        &self.parameters
     }
 }
 #[derive(Debug)]
@@ -2935,6 +3017,18 @@ impl MetadataPlan {
                                 member(bridge.clone());
                             }
                         }
+                    }
+                    Route::Planned(Operation::FunctionalCreate {factory,..}) => {
+                        let class=factory.owner.functional_helper().ok_or_else(||Frontier::new(
+                            "jvm_functional_factory","factory lacks an opaque expected-definition key"))?;
+                        census.functional_helpers.validate_member(class,factory.name(),factory.descriptor())?;
+                        let descriptor=classfile::method_descriptor(factory.descriptor())?;
+                        if factory.mode!=InvocationMode::Static || factory.source_declaration.is_some()
+                            || factory.public_interface.is_some() || !descriptor.parameters().is_empty()
+                            || !matches!(descriptor.result(),ValueType::Reference(_)) {
+                            return Err(Frontier::new("jvm_functional_factory","factory metadata ABI disagrees"));
+                        }
+                        member(factory.clone());
                     }
                     Route::Planned(Operation::StringLiteral(_)) => {
                         member(codec_member(Codec::StringIntern))
@@ -3137,6 +3231,10 @@ impl<'a, 'body> BoundBodyPlan<'a, 'body> {
                 }
             }
             match &entry.route {
+                Route::Planned(Operation::FunctionalCreate {factory,..}) => {
+                    metadata.method_index(factory)?;
+                    metadata.class_index(factory.owner())?;
+                }
                 Route::Planned(Operation::ReferenceCast { helper: Some(helper) } | Operation::InstanceOf { helper }) => {
                     metadata.method_index(helper)?;
                 }

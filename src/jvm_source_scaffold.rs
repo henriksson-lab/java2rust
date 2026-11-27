@@ -159,6 +159,7 @@ impl GeneratedSource {
 pub(crate) struct ForwardingHeaderPlan {
     environment: Arc<VerifiedOriginalEnvironment>,
     cast_helpers: crate::jvm_cast_helpers::CastHelperPlan,
+    functional_helpers: crate::jvm_functional_helpers::FunctionalFactoryPlan,
     originals: Vec<SourceUnit>,
     sources: Vec<GeneratedSource>,
     callbacks: Vec<CallbackSite>,
@@ -1129,6 +1130,15 @@ pub(crate) fn plan(
             text: text.into(),
         });
     }
+    let functional_helpers = crate::jvm_functional_helpers::FunctionalFactoryPlan::build(
+        environment.clone(), units, rendered.callbacks.len(),
+    )?;
+    for (relative_path, text) in functional_helpers.generated_sources() {
+        if rendered.sources.iter().any(|source| source.relative_path == relative_path) {
+            return Err("functional helper path collides with generated source".into());
+        }
+        rendered.sources.push(GeneratedSource { relative_path, text: text.into() });
+    }
     environment.validate_unchanged()?;
     for unit in units {
         unit.validate()?;
@@ -1136,6 +1146,7 @@ pub(crate) fn plan(
     Ok(ForwardingHeaderPlan {
         environment,
         cast_helpers,
+        functional_helpers,
         originals: units.to_vec(),
         sources: rendered.sources,
         callbacks: rendered.callbacks,
@@ -1156,11 +1167,15 @@ pub(crate) struct ExpectedDefinitionClosure {
     plan: ForwardingHeaderPlan,
     classes: BTreeMap<String, Arc<[u8]>>,
     cast_helpers: crate::jvm_cast_helpers::CastHelperCatalog,
+    functional_helpers: crate::jvm_functional_helpers::FunctionalFactoryCatalog,
     tool_sha256: BTreeMap<PathBuf, String>,
     dependency_sha256: BTreeMap<PathBuf, String>,
     javac_arguments: Vec<std::ffi::OsString>,
 }
 impl ExpectedDefinitionClosure {
+    pub(crate) fn functional_helpers(&self) -> &crate::jvm_functional_helpers::FunctionalFactoryCatalog {
+        &self.functional_helpers
+    }
     pub(crate) fn cast_helpers(&self) -> &crate::jvm_cast_helpers::CastHelperCatalog {
         &self.cast_helpers
     }
@@ -1389,10 +1404,12 @@ pub(crate) fn compile_headers(
             return Err("scaffold compiler emitted no definitions".into());
         }
         let cast_helpers = plan.cast_helpers.authenticate(&classes)?;
+        let functional_helpers = plan.functional_helpers.authenticate(&classes)?;
         Ok(ExpectedDefinitionClosure {
             plan: plan.clone(),
             classes,
             cast_helpers,
+            functional_helpers,
             tool_sha256: before_tools.clone(),
             dependency_sha256: before_dependencies.clone(),
             javac_arguments: args,

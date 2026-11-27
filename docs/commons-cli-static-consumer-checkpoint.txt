@@ -1,0 +1,145 @@
+A945 AUTHENTICATED STATIC CONSUMER — 2026-11-27 — CLI GOAL UNFULFILLED
+
+Delivered behavior
+The real CommandLine.Builder.DEPRECATED_HANDLER field now creates a JVM Consumer
+whose original expression body runs as Rust. Its Option.toDeprecatedString call
+and the reentrant DeprecatedAttributes.toString callback remain production code.
+A mechanical javac LambdaMetafactory factory performs the erased-argument cast;
+its delegate contains only the authenticated SourceBridge operation transport.
+No original Java algorithms or patched generated bodies are used.
+
+The first activation tier is a genuine static-field, noncapturing, void-expression
+call lambda with grounded reference parameters and a public top-level java.base
+SAM. Planning uses the original borrowed Expr and exact original field context,
+not a fabricated MethodDecl, parameter Element or OriginalCallSite. Parameters
+join original positions/ground SAM ABI to the independently observed generated
+implementation ABI; distinct javac parameter Elements are not equated.
+
+Owned JVM analysis records all32 functional sites and31 original generated class
+outputs. Original body identity, actual BootstrapMethods implementation handle,
+raw/ground SAM descriptors and factory Code are cross-checked. Unsupported body
+joins, captures, method references, nonvoid/block bodies and other contexts stay
+explicit frontiers. Original class algorithms are metadata only, never runtime
+assets. The Native two-argument wire remains unchanged.
+
+Derived lambda operations have a separate catalog (CLI DEPR operation420); all420
+original callback identities remain unchanged. Binding, lowering, definition deps,
+caller permits and dispatch share the same authenticated environment/classes.
+The audit traverses child bodies and propagates their failures into parent stages;
+shared DAGs are allowed, cycles rejected. The All delivery runner now validates
+functional selected flags, unique operation IDs, source/factory membership and an
+optional exact --expected-functional-bodies count.
+
+Evidence: fresh normal pair and external generic fixture
+.tmp/a945-normal-consumer-r1/RESULT.json VERIFIED_FIXTURE_DELIVERY. Normal CLI and
+regular library built together from frozen source, opt1/debug0/assertions+overflow.
+CLI SHA cf034e5ef76bc5cf1b531c1c34de1cac23436d47f642f5deb2e3f745f774a992
+rlib SHA 4b9c5dbcb880906ce3226a856fee9ef8a9cf6f9ed952feb4f7deb12e2166ea20
+Actual dep-info retained. All5 original callbacks plus1 functional body compile
+and match independent original Java on10 rows: state mutation, retained SAM and
+exception identity, null NPE, wrong-type CCE before effects, failure/recovery and
+independent objects. Output SHA
+007e07c9f1e73760e97b067f0b31fdbe8959cbcb82a77febdb89a33cd1e6e0d3.
+Source/tool/dependency/artifact guards equal; all children reaped.
+Repeat with scripts/verify-jvm-component-delivery.py and fixture
+ tests/fixtures/jvm_functional_consumer
+ --expected-callbacks 5 --expected-functional-bodies 1 --expected-rows 10
+ --oracle-class functionalprobe.FunctionalConsumerOracle
+plus its required fresh workspace/root/cargo-home/JDK19 arguments. Use the pinned
+AR recipe and offline cache described in HANDOVER historical verification notes.
+
+Evidence: actual untouched CLI production component
+.tmp/a945-cli-depr-r1 freshly discovers420 sites and joins exact104 full-tuple
+requests, retaining316 unbound originals. One derived functional body is selected;
+the actual factory catalog has one entry. Both generated observer binaries compile
+against this SAME component. Independent javac compiles original26 and both oracles.
+Actual DEPR7 rows match: handler identity, plain/default-deprecated output, builder
+reset/snapshot, null and wrong erased argument, with System.out replaced AFTER SAM
+creation. The existing oracle/caller remain byte-identical and produce131 rows.
+
+R1 receipt is honestly FAIL_PRESERVED: its second observer launcher omitted
+LD_LIBRARY_PATH and exited127 before execution. No translator error was found.
+.tmp/a945-cli-depr-recovery-r1/RESULT.json
+VERIFIED_SAME_COMPONENT_DEPR7_AND_PRESERVATION131_LAUNCHER_RECOVERY authenticates
+and launches the SAME compiled observer with the correct JDK lib/server path;
+no regeneration/rebuild. Seven DEPR rows and131 preservation rows pass, guards
+are equal and children reaped. DEPR output SHA
+8ecb7e362b9e1457b2e7e0abf5566865d36401821f04311fbdbde4fcb49dcc75.
+Prior131 output SHA a06d7dcc60223a8d17669265439489a5bbb699db516059f993476baf60b51d8f
+Prior120 prefix SHA fc5a81374074698bdc8477c412661e95511bc3035aecdfbb45fdf4e88ebcdefa
+
+The reviewed thin caller/oracle/full104 demand data are retained verbatim under
+ tests/fixtures/jvm_cli_deprecated_handler . Its primary-relative demands must
+join fresh discovery by ALL identity fields; IDs are consistency only. The old
+maintained verify-commons-cli-component.py still enforces its93/131 contract;
+do not pass the104 fixture to it or claim it supports that mode. The actual104
+checkpoint used a scratch extension of that runner with two observer processes.
+Both observers require the selected JDK lib/server in LD_LIBRARY_PATH. Shipping
+a generalized production acceptance runner remains part of the full goal.
+
+Evidence: complete diagnostic and preservation
+.tmp/a945-full-audit-r1/RESULT.json
+VERIFIED_REUSED_NORMAL_FULL420_DIAGNOSTIC_PRIOR372_PRESERVED. Reuses the normal
+pair above, fresh audit/owned analysis, no new compiler build. All26 sources and
+all420 original identity/caller tuples preserved against authenticated A942 data.
+373 lower successfully, including ALL372 prior successes; gain is actual DEPR
+initializer10 plus its separately proven child body. Planning/binding382; remaining
+38 planning and9 lowering frontiers. The report validates one functional definition
+and one child body. It DOES NOT compile/execute the full420-body generated crate.
+Timing: prepare context201.062s, provenance46.571s, body planning36.202s, lowering
+23.616s; report total349.052s. Actual104 component generation294.0s, discovery32.9s,
+generated two-observer build15.0s. These are observations, not controlled benchmarks.
+
+.tmp/a945-native-wire-r1/RESULT.json
+VERIFIED_NATIVE_TWOARG_WIRE_IDENTICAL_NOT_CORPUS_PARITY. Independently compiles old
+A944 and new A945 helper sources, both authenticated to frozen producer snapshots,
+then runs the exact same framed26-source input in the Native TWOARG profile.
+Outputs byte-identical121799336 bytes, SHA
+131a4f729a706bc509267dc70a704f0b9b98afa8e84be8519adda1e7ffb19894.
+No FUNCTIONAL/RESULT_USE JVM-only tags;1163 BIND,1058 TYPE_BIND,400 FORMAL_BIND.
+This is shared Native-authority preservation evidence, not fresh Numbers/RNG/CSV
+translation or runtime parity. A945 changes otherwise concern the JVM component
+pipeline, not those Native delivery algorithms. All guards equal/children reaped.
+
+Focused checks and honest recovery boundaries
+.tmp/a945-focused-r1: fresh standalone host compiled; new authority2/factory2/
+body2/audit2 contracts and metadata15 passed, as did auditIR/component bundle/world/
+signature/basic callback cohorts. The overall receipt remains FAIL_PRESERVED:
+primitive negative diagnostics lost their error-code prefix in a new collector.
+Two production map_err sites now preserve code+detail. Fresh normal CLI verifies
+unprovedUnbox rejects with the restored jvm_operation_proof code. unprovedArray
+correctly fails the public typed-IR publication gate for jvm_reference_fallback.
+.tmp/a945-normal-negative-r1 retains a failed scratch assertion that omitted that
+public-boundary category; .tmp/a945-normal-negative-recovery-r1 reviews the same
+terminal jobs against the original internal test's compile_error allowance. No
+full corrected standalone host pass is claimed. Python audit16/checkpoint48,
+dep-info16 and new delivery-validator8 tests passed in their recorded runs.
+
+Scope, stack recipes and next work
+Full CLI compilation, actual parsing, all functional variants, complete overload/
+resource closure and full acceptance remain unproved. Original32 functional sites
+are inventoried; one executable helper does not cover the other31. Retained SAM
+calls after the scoped controller ends currently yield ULE; memory-safe tombstones
+do not establish Java's escaping lifetime semantics. Reflection/caller-sensitive
+platform equivalence is not established. No A663 or unrelated corpus promotion.
+
+Rust test/execution hosts use RUST_MIN_STACK=8388608. Explicit external original
+javac/java use8MiB; generated header javac uses-J-Xss8m. Owned analysis JVM/javac
+inside the authenticated producer use their existing defaults and clear JVM option
+environment variables. Do not claim the launcher overrides those defaults.
+
+Next real-parser batch: genuine catch-site/type authority and JVM catch-only
+Normal/Return completion for actual Option.clone256 and isNegativeNumber112,
+checked discarded Double transport, selected-field Boolean unboxing119/120 and
+proven dynamic String/String concat108/207. Historical109 is isArgument, NOT
+isNegativeNumber. Clone must use actual protected nonvirtual Object.clone and
+copy only the values container; no fieldwise replacement algorithm. Follow read-only
+plans .tmp/a946-catch-implementation-plan and .tmp/a946-double-implementation-plan,
+plus .tmp/a945-next-clone-try-review and .tmp/a945-next-parse-consumers. Audit new
+failure families before further expansion; do not remove the Native try veto alone.
+
+Disk: central heavy builds only. Closed old caches retired with authenticated
+copied producers/source/reports retained; receipts .tmp/a945-preparation/
+CACHE-CLEANUP*.json. R1 regular deps relocated under retained-r1-regular-deps before
+retirement; old Cargo paths are explicitly retired. A944 normal-target also retired,
+its copied pair/dep-info retained. Current normal A945 target remains available.

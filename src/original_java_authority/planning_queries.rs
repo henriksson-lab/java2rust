@@ -82,6 +82,15 @@ impl<'env> PlanningQueries<'env> {
     pub(crate) fn raw_unit(&self, path: &Path) -> Result<Arc<ParsedProgram>, String> {
         Ok(Arc::clone(&self.unit(path)?.parsed))
     }
+    pub(crate) fn functional_selection(
+        &self,
+        path: &Path,
+        context: &OriginalExecutableContext,
+        site: &OriginalFunctionalSiteId,
+    ) -> Result<Option<VerifiedFunctionalSelection<'_>>, String> {
+        let unit = self.unit(path)?;
+        self.environment.functional_selection_snapshot(path, context, site, &unit.parsed)
+    }
     /// Logical FIELD TYPE only. The current body/allocation consumer must join
     /// its own original declaration and controlled preparation independently.
     pub(crate) fn declared_field_type(
