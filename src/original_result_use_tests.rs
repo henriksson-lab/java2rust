@@ -135,11 +135,48 @@ fn owned_result_use_is_opt_in_and_keeps_no_check_casts_arrays_and_unboxing_front
         normalized_options(jvm_rows[0], &request.workspace),
     );
     assert_eq!(old_rows[1..].len(), 202);
-    assert_eq!(
-        old_rows[1..],
-        jvm_rows[1..],
-        "opt-in observations must preserve all remaining legacy rows byte exactly"
-    );
+    let selected_edges = jvm_rows
+        .iter()
+        .filter(|row| row.starts_with("EXECUTABLE_EDGE_V1\t"))
+        .map(|row| {
+            let edge = fields(row);
+            assert_eq!(edge.len(), 45);
+            assert_eq!(edge[10], "METHOD", "this fixture contains no NEW sites");
+            edge
+        })
+        .collect::<Vec<_>>();
+    for (legacy_row, jvm_row) in old_rows[1..].iter().zip(&jvm_rows[1..]) {
+        if legacy_row.starts_with("EXECUTABLE_ADAPTATION_V1\t") {
+            let legacy_fields = fields(legacy_row);
+            let jvm_fields = fields(jvm_row);
+            assert_eq!(legacy_fields.len(), 28);
+            assert_eq!(jvm_fields.len(), 29);
+            assert_eq!(jvm_fields[10], "METHOD");
+            // Exact source, executable context, site, name, owner and module.
+            // The selected signature is joined too; no same-name/arity lookup.
+            let matches = selected_edges
+                .iter()
+                .filter(|edge| {
+                    edge[..17] == jvm_fields[..17]
+                        && edge[18] == jvm_fields[17]
+                        && edge[38] == jvm_fields[18]
+                        && edge[39] == jvm_fields[19]
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(matches.len(), 1, "adaptation needs one exact selected edge");
+            assert_eq!(jvm_fields[28], matches[0][44]);
+            assert_eq!(jvm_fields[28], "SELECT_EXECUTABLE");
+            assert_eq!(legacy_fields, jvm_fields[..28]);
+            // Compare the original encoded protocol bytes, removing only the
+            // validated additive JVM provenance field.
+            assert_eq!(*legacy_row, jvm_row.rsplit_once('\t').unwrap().0);
+        } else {
+            assert_eq!(
+                legacy_row, jvm_row,
+                "every non-adaptation legacy row must remain byte identical"
+            );
+        }
+    }
     env.with_planning_queries(|queries| {
         let unit = queries.raw_unit(&f.source)?;
         for (method, kind, descriptor, origin, depth) in [

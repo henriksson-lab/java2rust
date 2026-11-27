@@ -242,6 +242,38 @@ public class CallbackOracle {
   matching("null-key-body",options,map,new String("absent"),nullStored);
   map.clear();matching("empty-null",options,map,null,new String[0]);
  }
+ @SuppressWarnings("unchecked") static java.util.Map<Object,Object> rawField(Object object,String name)throws Exception{java.lang.reflect.Field f=object.getClass().getDeclaredField(name);f.setAccessible(true);return(java.util.Map<Object,Object>)f.get(object);}
+ static Option groupOption(String opt,String longOpt){return Option.builder(opt).longOpt(longOpt).required(true).build();}
+ static boolean ordered(java.util.Collection<?> values,Object...expected){Object[] actual=values.toArray();if(actual.length!=expected.length)return false;for(int i=0;i<actual.length;i++)if(actual[i]!=expected[i])return false;return true;}
+ static String addGroup(Options options,OptionGroup group){try{return options.addOptionGroup(group)==options?"same":"wrong";}catch(Throwable error){return error.getClass().getName();}}
+ static void groupCases()throws Exception{
+  Options options=new Options();OptionGroup group=new OptionGroup();group.setRequired(true);Option a=groupOption("ga","long-a"),b=groupOption(null,"long\ud800");
+  java.util.Map<Object,Object> seed=rawField(group,"optionMap"),shorts=rawField(options,"shortOpts"),longs=rawField(options,"longOpts"),groups=rawField(options,"optionGroups");
+  java.lang.reflect.Field requiredField=Options.class.getDeclaredField("requiredOpts");requiredField.setAccessible(true);java.util.List<?> required=(java.util.List<?>)requiredField.get(options);
+  seed.put("unrelated1",a);seed.put("unrelated2",b);java.util.Collection<Option> live=group.getOptions();
+  System.out.println("group-required|"+addGroup(options,group)+"|"+group.isRequired()+":"+a.isRequired()+":"+b.isRequired()+"|"+(shorts.get("ga")==a)+":"+(shorts.get("long\ud800")==b)+":"+(longs.get("long-a")==a)+":"+(longs.get("long\ud800")==b)+":"+(groups.get("ga")==group)+":"+(groups.get("long\ud800")==group)+"|"+ordered(required,group));
+  System.out.println("group-repeat|"+addGroup(options,group)+"|"+ordered(required,group,group)+"|"+shorts.size()+":"+groups.size());
+  java.util.Collection<OptionGroup> gs=options.getOptionGroups(),gs2=options.getOptionGroups();java.util.Collection<Option> os=options.getOptions(),os2=options.getOptions();java.util.List<Option> hs=options.helpOptions(),hs2=options.helpOptions();
+  String readonly;try{os.add(a);readonly="bad";}catch(UnsupportedOperationException error){readonly=error.getClass().getName();}
+  System.out.println("group-copies|"+gs.size()+":"+gs.contains(group)+":"+(gs!=gs2)+"|"+ordered(os,a,b)+":"+(os!=os2)+"|"+ordered(hs,a,b)+":"+(hs!=hs2)+"|"+readonly);
+  hs.add(a);System.out.println("group-copy-mutable|"+ordered(hs,a,b,a)+"|"+shorts.size());
+  Option c=groupOption("gc",null);seed.put("third",c);System.out.println("group-live-view|"+ordered(live,a,b,c)+"|"+shorts.size()+"|"+ordered(os,a,b));
+  System.out.println("group-live-add|"+addGroup(options,group)+"|"+c.isRequired()+"|"+ordered(required,group,group,group)+"|"+ordered(options.getOptions(),a,b,c));
+  OptionGroup later=new OptionGroup();Option d=groupOption("gd",null);rawField(later,"optionMap").put("different",d);String laterResult=addGroup(options,later);
+  java.util.Collection<OptionGroup> current=options.getOptionGroups();System.out.println("group-snapshots|"+laterResult+"|"+gs.size()+":"+gs.contains(group)+":"+gs.contains(later)+"|"+current.size()+":"+current.contains(group)+":"+current.contains(later)+"|"+ordered(os,a,b)+":"+ordered(options.getOptions(),a,b,c,d)+":"+ordered(hs,a,b,a));
+  System.out.println("group-header-aliases|"+(shorts==rawField(options,"shortOpts"))+":"+(longs==rawField(options,"longOpts"))+":"+(groups==rawField(options,"optionGroups"))+":"+(required==requiredField.get(options))+":"+(seed==rawField(group,"optionMap")));
+  Options repeated=new Options();OptionGroup repeat=new OptionGroup();Option e=groupOption("ge",null);java.util.Map<Object,Object> repeatSeed=rawField(repeat,"optionMap");repeatSeed.put("one",e);repeatSeed.put("two",e);System.out.println("group-duplicate|"+addGroup(repeated,repeat)+"|"+e.isRequired()+"|"+ordered(repeated.getOptions(),e)+"|"+repeated.getOptionGroups().size());
+  for(boolean req:new boolean[]{true,false}){Options empty=new Options();OptionGroup eg=new OptionGroup();eg.setRequired(req);String result=addGroup(empty,eg);System.out.println("group-empty-"+req+"|"+result+"|"+((java.util.List<?>)requiredField.get(empty)).size()+":"+empty.getOptions().size());}
+  Options nullTarget=new Options();System.out.println("group-null|"+addGroup(nullTarget,null)+"|"+nullTarget.getOptions().size()+":"+((java.util.List<?>)requiredField.get(nullTarget)).size());
+  for(boolean dirty:new boolean[]{false,true}){Options partial=new Options();OptionGroup bad=new OptionGroup();bad.setRequired(true);Option first=groupOption("gp",null);java.util.Map<Object,Object> badSeed=rawField(bad,"optionMap");badSeed.put("first",first);badSeed.put("second",dirty?Integer.valueOf(7):null);String result=addGroup(partial,bad);System.out.println("group-partial-"+dirty+"|"+result+"|"+first.isRequired()+"|"+ordered(partial.getOptions(),first)+"|"+ordered((java.util.List<?>)requiredField.get(partial),bad)+"|"+(rawField(partial,"optionGroups").get("gp")==bad));}
+ }
+ static void requiredCases()throws Exception{
+  Options options=new Options();Option first=groupOption(new String("rk"),"old-long"),other=groupOption(new String("sk"),null),replacement=groupOption(new String("rk"),"new-long");
+  java.lang.reflect.Field f=Options.class.getDeclaredField("requiredOpts");f.setAccessible(true);java.util.List<?> required=(java.util.List<?>)f.get(options);java.util.Map<Object,Object> shorts=rawField(options,"shortOpts"),longs=rawField(options,"longOpts");
+  boolean same=options.addOption(first)==options;System.out.println("required-add-first|"+same+"|"+first.isRequired()+"|"+required.size()+":"+ordered(required,first.getKey())+"|"+(shorts.get("rk")==first)+":"+(longs.get("old-long")==first));
+  same=options.addOption(other)==options;System.out.println("required-add-other|"+same+"|"+first.isRequired()+":"+other.isRequired()+"|"+required.size()+":"+ordered(required,first.getKey(),other.getKey())+"|"+(shorts.get("rk")==first)+":"+(shorts.get("sk")==other));
+  same=options.addOption(replacement)==options;System.out.println("required-add-replace|"+same+"|"+first.isRequired()+":"+other.isRequired()+":"+replacement.isRequired()+"|"+required.size()+":"+ordered(required,other.getKey(),replacement.getKey())+"|"+(shorts.get("rk")==replacement)+":"+(shorts.get("sk")==other)+":"+(longs.get("old-long")==first)+":"+(longs.get("new-long")==replacement)+"|"+(first.getKey()!=replacement.getKey()));
+ }
  public static void main(String[] args)throws Exception{
   String[] inputs={null,"","?","@","-","a","7","a-b","a.b","\ud800","a\u0301","\u0301"};
   for(int i=0;i<inputs.length;i++)for(int mode=0;mode<3;mode++)emit("base"+i,mode,inputs[i],i%2==0);
@@ -254,6 +286,8 @@ public class CallbackOracle {
   builders();
   stateful();
   matchingCases();
+  groupCases();
+  requiredCases();
  }
 }
 "#;
@@ -417,6 +451,44 @@ fn matching_cases<'a>(vm:&'a Jvm,class:&JavaClass<'a>)->java2rust_jvm::Result<'a
  matching(vm,class,&options,&map,&list_class,"null-key-exact",None,&[None])?;let query=vm.new_string(&u("absent"))?;matching(vm,class,&options,&map,&list_class,"null-key-body",Some(&query),&[None])?;
  clear.invoke_interface(Some(&map),&[])?.into_void()?;matching(vm,class,&options,&map,&list_class,"empty-null",None,&[])?;Ok(())
 }
+fn raw_map<'a>(vm:&'a Jvm,class:&JavaClass<'a>,object:&JavaRef<'a>,name:&str)->java2rust_jvm::Result<'a,JavaRef<'a>>{Ok(vm.declared_field(class,&u(name),&u("Ljava/util/Map;"))?.get_reference(Some(object))?.expect("actual map"))}
+fn interface<'a>(vm:&'a Jvm,owner:&str,name:&str,desc:&str)->java2rust_jvm::Result<'a,Method<'a>>{method(vm,&vm.load_class(&u(owner),false)?,name,desc)?.prepare_public_interface()}
+fn collection_size<'a>(vm:&'a Jvm,object:&JavaRef<'a>)->java2rust_jvm::Result<'a,i32>{interface(vm,"java.util.Collection","size","()I")?.invoke_interface(Some(object),&[])?.into_int()}
+fn collection_has<'a>(vm:&'a Jvm,object:&JavaRef<'a>,value:&JavaRef<'a>)->java2rust_jvm::Result<'a,bool>{interface(vm,"java.util.Collection","contains","(Ljava/lang/Object;)Z")?.invoke_interface(Some(object),&[A::Reference(Some(value))])?.into_boolean()}
+fn ordered<'a>(vm:&'a Jvm,object:&JavaRef<'a>,expected:&[&JavaRef<'a>])->java2rust_jvm::Result<'a,bool>{let array=interface(vm,"java.util.Collection","toArray","()[Ljava/lang/Object;")?.invoke_interface(Some(object),&[])?.into_reference()?.expect("observer array");if vm.array_length(Some(&array))?!=expected.len() as i32{return Ok(false)}for(i,value)in expected.iter().enumerate(){if !vm.same(vm.object_array_get(Some(&array),i as i32)?.as_ref(),Some(value))?{return Ok(false)}}Ok(true)}
+fn group_option<'a>(vm:&'a Jvm,class:&JavaClass<'a>,opt:Option<&str>,long:Option<&[u16]>)->java2rust_jvm::Result<'a,JavaRef<'a>>{let opt=opt.map(|s|vm.new_string(&u(s))).transpose()?;let long=long.map(|s|vm.new_string(s)).transpose()?;let b=method(vm,class,"builder","(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;")?.invoke_static(&[A::Reference(opt.as_ref())])?.into_reference()?.expect("builder");let bc=vm.class_of(&b)?;method(vm,&bc,"longOpt","(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;")?.invoke_virtual(Some(&b),&[A::Reference(long.as_ref())])?.into_reference()?;method(vm,&bc,"required","(Z)Lorg/apache/commons/cli/Option$Builder;")?.invoke_virtual(Some(&b),&[A::Boolean(true)])?.into_reference()?;Ok(method(vm,&bc,"build","()Lorg/apache/commons/cli/Option;")?.invoke_virtual(Some(&b),&[])?.into_reference()?.expect("option"))}
+fn add_group<'a>(vm:&'a Jvm,class:&JavaClass<'a>,options:&JavaRef<'a>,group:Option<&JavaRef<'a>>)->java2rust_jvm::Result<'a,String>{match method(vm,class,"addOptionGroup","(Lorg/apache/commons/cli/OptionGroup;)Lorg/apache/commons/cli/Options;")?.invoke_virtual(Some(options),&[A::Reference(group)]){Ok(v)=>Ok(if vm.same(v.into_reference()?.as_ref(),Some(options))?{"same"}else{"wrong"}.into()),Err(Error::Java(e))=>Ok(String::from_utf16(&vm.class_name(&vm.class_of(&e)?)?).unwrap()),Err(e)=>Err(e)}}
+fn group_cases<'a>(vm:&'a Jvm,oc:&JavaClass<'a>,gc:&JavaClass<'a>,option:&JavaClass<'a>)->java2rust_jvm::Result<'a,()>{
+ let oc_new=vm.declared_constructor(oc,&u("()V"))?;let gc_new=vm.declared_constructor(gc,&u("()V"))?;let options=oc_new.begin_birth()?.finish(&[])?;let group=gc_new.begin_birth()?.finish(&[])?;let set=method(vm,gc,"setRequired","(Z)V")?;set.invoke_virtual(Some(&group),&[A::Boolean(true)])?.into_void()?;
+ let a=group_option(vm,option,Some("ga"),Some(&u("long-a")))?;let b=group_option(vm,option,None,Some(&[108,111,110,103,0xd800]))?;let seed=raw_map(vm,gc,&group,"optionMap")?;let shorts=raw_map(vm,oc,&options,"shortOpts")?;let longs=raw_map(vm,oc,&options,"longOpts")?;let groups=raw_map(vm,oc,&options,"optionGroups")?;let rf=vm.declared_field(oc,&u("requiredOpts"),&u("Ljava/util/List;"))?;let required=rf.get_reference(Some(&options))?.expect("required");
+ let put=interface(vm,"java.util.Map","put","(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")?;let get=interface(vm,"java.util.Map","get","(Ljava/lang/Object;)Ljava/lang/Object;")?;let size=interface(vm,"java.util.Map","size","()I")?;
+ for(k,v)in[("unrelated1",&a),("unrelated2",&b)]{put.invoke_interface(Some(&seed),&[A::Reference(Some(&vm.new_string(&u(k))?)),A::Reference(Some(v))])?.into_reference()?;}let live=getter_ref(vm,gc,&group,"getOptions","()Ljava/util/Collection;")?.unwrap();
+ let result=add_group(vm,oc,&options,Some(&group))?;let req=method(vm,option,"isRequired","()Z")?;let mut aliases=Vec::new();for(map,key,value)in[(&shorts,u("ga"),&a),(&shorts,vec![108,111,110,103,0xd800],&b),(&longs,u("long-a"),&a),(&longs,vec![108,111,110,103,0xd800],&b),(&groups,u("ga"),&group),(&groups,vec![108,111,110,103,0xd800],&group)]{aliases.push(vm.same(get.invoke_interface(Some(map),&[A::Reference(Some(&vm.new_string(&key)?))])?.into_reference()?.as_ref(),Some(value))?.to_string());}
+ println!("group-required|{result}|{}:{}:{}|{}|{}",method(vm,gc,"isRequired","()Z")?.invoke_virtual(Some(&group),&[])?.into_boolean()?,req.invoke_virtual(Some(&a),&[])?.into_boolean()?,req.invoke_virtual(Some(&b),&[])?.into_boolean()?,aliases.join(":"),ordered(vm,&required,&[&group])?);
+ let result=add_group(vm,oc,&options,Some(&group))?;println!("group-repeat|{result}|{}|{}:{}",ordered(vm,&required,&[&group,&group])?,size.invoke_interface(Some(&shorts),&[])?.into_int()?,size.invoke_interface(Some(&groups),&[])?.into_int()?);
+ let option_groups=method(vm,oc,"getOptionGroups","()Ljava/util/Collection;")?;let option_values=method(vm,oc,"getOptions","()Ljava/util/Collection;")?;let help=method(vm,oc,"helpOptions","()Ljava/util/List;")?;
+ let gs=option_groups.invoke_virtual(Some(&options),&[])?.into_reference()?.unwrap();let gs2=option_groups.invoke_virtual(Some(&options),&[])?.into_reference()?.unwrap();let os=option_values.invoke_virtual(Some(&options),&[])?.into_reference()?.unwrap();let os2=option_values.invoke_virtual(Some(&options),&[])?.into_reference()?.unwrap();let hs=help.invoke_virtual(Some(&options),&[])?.into_reference()?.unwrap();let hs2=help.invoke_virtual(Some(&options),&[])?.into_reference()?.unwrap();let add=interface(vm,"java.util.Collection","add","(Ljava/lang/Object;)Z")?;
+ let readonly=match add.invoke_interface(Some(&os),&[A::Reference(Some(&a))]){Ok(_)=>"bad".into(),Err(Error::Java(e))=>String::from_utf16(&vm.class_name(&vm.class_of(&e)?)?).unwrap(),Err(e)=>return Err(e)};
+ println!("group-copies|{}:{}:{}|{}:{}|{}:{}|{readonly}",collection_size(vm,&gs)?,collection_has(vm,&gs,&group)?,!vm.same(Some(&gs),Some(&gs2))?,ordered(vm,&os,&[&a,&b])?,!vm.same(Some(&os),Some(&os2))?,ordered(vm,&hs,&[&a,&b])?,!vm.same(Some(&hs),Some(&hs2))?);
+ add.invoke_interface(Some(&hs),&[A::Reference(Some(&a))])?.into_boolean()?;println!("group-copy-mutable|{}|{}",ordered(vm,&hs,&[&a,&b,&a])?,size.invoke_interface(Some(&shorts),&[])?.into_int()?);
+ let c=group_option(vm,option,Some("gc"),None)?;put.invoke_interface(Some(&seed),&[A::Reference(Some(&vm.new_string(&u("third"))?)),A::Reference(Some(&c))])?.into_reference()?;println!("group-live-view|{}|{}|{}",ordered(vm,&live,&[&a,&b,&c])?,size.invoke_interface(Some(&shorts),&[])?.into_int()?,ordered(vm,&os,&[&a,&b])?);
+ let result=add_group(vm,oc,&options,Some(&group))?;println!("group-live-add|{result}|{}|{}|{}",req.invoke_virtual(Some(&c),&[])?.into_boolean()?,ordered(vm,&required,&[&group,&group,&group])?,ordered(vm,option_values.invoke_virtual(Some(&options),&[])?.into_reference()?.as_ref().unwrap(),&[&a,&b,&c])?);
+ let later=gc_new.begin_birth()?.finish(&[])?;let d=group_option(vm,option,Some("gd"),None)?;put.invoke_interface(Some(&raw_map(vm,gc,&later,"optionMap")?),&[A::Reference(Some(&vm.new_string(&u("different"))?)),A::Reference(Some(&d))])?.into_reference()?;let result=add_group(vm,oc,&options,Some(&later))?;let current=option_groups.invoke_virtual(Some(&options),&[])?.into_reference()?.unwrap();
+ println!("group-snapshots|{result}|{}:{}:{}|{}:{}:{}|{}:{}:{}",collection_size(vm,&gs)?,collection_has(vm,&gs,&group)?,collection_has(vm,&gs,&later)?,collection_size(vm,&current)?,collection_has(vm,&current,&group)?,collection_has(vm,&current,&later)?,ordered(vm,&os,&[&a,&b])?,ordered(vm,option_values.invoke_virtual(Some(&options),&[])?.into_reference()?.as_ref().unwrap(),&[&a,&b,&c,&d])?,ordered(vm,&hs,&[&a,&b,&a])?);
+ println!("group-header-aliases|{}:{}:{}:{}:{}",vm.same(Some(&shorts),Some(&raw_map(vm,oc,&options,"shortOpts")?))?,vm.same(Some(&longs),Some(&raw_map(vm,oc,&options,"longOpts")?))?,vm.same(Some(&groups),Some(&raw_map(vm,oc,&options,"optionGroups")?))?,vm.same(Some(&required),rf.get_reference(Some(&options))?.as_ref())?,vm.same(Some(&seed),Some(&raw_map(vm,gc,&group,"optionMap")?))?);
+ let repeated=oc_new.begin_birth()?.finish(&[])?;let repeat=gc_new.begin_birth()?.finish(&[])?;let e=group_option(vm,option,Some("ge"),None)?;let repeat_seed=raw_map(vm,gc,&repeat,"optionMap")?;for key in ["one","two"]{put.invoke_interface(Some(&repeat_seed),&[A::Reference(Some(&vm.new_string(&u(key))?)),A::Reference(Some(&e))])?.into_reference()?;}let result=add_group(vm,oc,&repeated,Some(&repeat))?;println!("group-duplicate|{result}|{}|{}|{}",req.invoke_virtual(Some(&e),&[])?.into_boolean()?,ordered(vm,option_values.invoke_virtual(Some(&repeated),&[])?.into_reference()?.as_ref().unwrap(),&[&e])?,collection_size(vm,option_groups.invoke_virtual(Some(&repeated),&[])?.into_reference()?.as_ref().unwrap())?);
+ for required_flag in [true,false]{let empty=oc_new.begin_birth()?.finish(&[])?;let eg=gc_new.begin_birth()?.finish(&[])?;set.invoke_virtual(Some(&eg),&[A::Boolean(required_flag)])?.into_void()?;let result=add_group(vm,oc,&empty,Some(&eg))?;println!("group-empty-{required_flag}|{result}|{}:{}",collection_size(vm,rf.get_reference(Some(&empty))?.as_ref().unwrap())?,collection_size(vm,option_values.invoke_virtual(Some(&empty),&[])?.into_reference()?.as_ref().unwrap())?);}
+ let null_target=oc_new.begin_birth()?.finish(&[])?;let result=add_group(vm,oc,&null_target,None)?;println!("group-null|{result}|{}:{}",collection_size(vm,option_values.invoke_virtual(Some(&null_target),&[])?.into_reference()?.as_ref().unwrap())?,collection_size(vm,rf.get_reference(Some(&null_target))?.as_ref().unwrap())?);
+ for dirty in [false,true]{let partial=oc_new.begin_birth()?.finish(&[])?;let bad=gc_new.begin_birth()?.finish(&[])?;set.invoke_virtual(Some(&bad),&[A::Boolean(true)])?.into_void()?;let first=group_option(vm,option,Some("gp"),None)?;let bad_seed=raw_map(vm,gc,&bad,"optionMap")?;put.invoke_interface(Some(&bad_seed),&[A::Reference(Some(&vm.new_string(&u("first"))?)),A::Reference(Some(&first))])?.into_reference()?;let pollution=if dirty{let ic=vm.load_class(&u("java.lang.Integer"),false)?;method(vm,&ic,"valueOf","(I)Ljava/lang/Integer;")?.invoke_static(&[A::Int(7)])?.into_reference()?}else{None};put.invoke_interface(Some(&bad_seed),&[A::Reference(Some(&vm.new_string(&u("second"))?)),A::Reference(pollution.as_ref())])?.into_reference()?;let result=add_group(vm,oc,&partial,Some(&bad))?;println!("group-partial-{dirty}|{result}|{}|{}|{}|{}",req.invoke_virtual(Some(&first),&[])?.into_boolean()?,ordered(vm,option_values.invoke_virtual(Some(&partial),&[])?.into_reference()?.as_ref().unwrap(),&[&first])?,ordered(vm,rf.get_reference(Some(&partial))?.as_ref().unwrap(),&[&bad])?,vm.same(get.invoke_interface(Some(&raw_map(vm,oc,&partial,"optionGroups")?),&[A::Reference(Some(&vm.new_string(&u("gp"))?))])?.into_reference()?.as_ref(),Some(&bad))?);}
+ Ok(())
+}
+fn required_cases<'a>(vm:&'a Jvm,oc:&JavaClass<'a>,option:&JavaClass<'a>)->java2rust_jvm::Result<'a,()>{
+ let options=vm.declared_constructor(oc,&u("()V"))?.begin_birth()?.finish(&[])?;let first=group_option(vm,option,Some("rk"),Some(&u("old-long")))?;let other=group_option(vm,option,Some("sk"),None)?;let replacement=group_option(vm,option,Some("rk"),Some(&u("new-long")))?;
+ let required=vm.declared_field(oc,&u("requiredOpts"),&u("Ljava/util/List;"))?.get_reference(Some(&options))?.unwrap();let shorts=raw_map(vm,oc,&options,"shortOpts")?;let longs=raw_map(vm,oc,&options,"longOpts")?;let add=method(vm,oc,"addOption","(Lorg/apache/commons/cli/Option;)Lorg/apache/commons/cli/Options;")?;let req=method(vm,option,"isRequired","()Z")?;let key=method(vm,option,"getKey","()Ljava/lang/String;")?;let first_key=key.invoke_virtual(Some(&first),&[])?.into_reference()?.unwrap();let other_key=key.invoke_virtual(Some(&other),&[])?.into_reference()?.unwrap();let replacement_key=key.invoke_virtual(Some(&replacement),&[])?.into_reference()?.unwrap();let get=interface(vm,"java.util.Map","get","(Ljava/lang/Object;)Ljava/lang/Object;")?;
+ let same=vm.same(add.invoke_virtual(Some(&options),&[A::Reference(Some(&first))])?.into_reference()?.as_ref(),Some(&options))?;let s=get.invoke_interface(Some(&shorts),&[A::Reference(Some(&first_key))])?.into_reference()?;let l=get.invoke_interface(Some(&longs),&[A::Reference(Some(&vm.new_string(&u("old-long"))?))])?.into_reference()?;println!("required-add-first|{same}|{}|{}:{}|{}:{}",req.invoke_virtual(Some(&first),&[])?.into_boolean()?,collection_size(vm,&required)?,ordered(vm,&required,&[&first_key])?,vm.same(s.as_ref(),Some(&first))?,vm.same(l.as_ref(),Some(&first))?);
+ let same=vm.same(add.invoke_virtual(Some(&options),&[A::Reference(Some(&other))])?.into_reference()?.as_ref(),Some(&options))?;let s=get.invoke_interface(Some(&shorts),&[A::Reference(Some(&first_key))])?.into_reference()?;let t=get.invoke_interface(Some(&shorts),&[A::Reference(Some(&other_key))])?.into_reference()?;println!("required-add-other|{same}|{}:{}|{}:{}|{}:{}",req.invoke_virtual(Some(&first),&[])?.into_boolean()?,req.invoke_virtual(Some(&other),&[])?.into_boolean()?,collection_size(vm,&required)?,ordered(vm,&required,&[&first_key,&other_key])?,vm.same(s.as_ref(),Some(&first))?,vm.same(t.as_ref(),Some(&other))?);
+ let same=vm.same(add.invoke_virtual(Some(&options),&[A::Reference(Some(&replacement))])?.into_reference()?.as_ref(),Some(&options))?;let mut aliases=Vec::new();for(map,k,value)in[(&shorts,&replacement_key,&replacement),(&shorts,&other_key,&other),(&longs,&vm.new_string(&u("old-long"))?,&first),(&longs,&vm.new_string(&u("new-long"))?,&replacement)]{aliases.push(vm.same(get.invoke_interface(Some(map),&[A::Reference(Some(k))])?.into_reference()?.as_ref(),Some(value))?.to_string());}println!("required-add-replace|{same}|{}:{}:{}|{}:{}|{}|{}",req.invoke_virtual(Some(&first),&[])?.into_boolean()?,req.invoke_virtual(Some(&other),&[])?.into_boolean()?,req.invoke_virtual(Some(&replacement),&[])?.into_boolean()?,collection_size(vm,&required)?,ordered(vm,&required,&[&other_key,&replacement_key])?,aliases.join(":"),!vm.same(Some(&first_key),Some(&replacement_key))?);Ok(())
+}
 pub fn run(){let mut vm=Jvm::start("",true).unwrap();{let absent=vm.load_class(&u("org.apache.commons.cli.Option"),false);assert!(matches!(absent,Err(Error::Java(_))));}
  with_selected_jvm_callbacks(&vm,|context|{
   let option=context._definitions.classes.get("org.apache.commons.cli.Option").expect("exact SOURCE definition");let class=option.class();
@@ -437,6 +509,8 @@ pub fn run(){let mut vm=Jvm::start("",true).unwrap();{let absent=vm.load_class(&
   builders(&vm,class,&m,&desc,&long)?;
   stateful(&vm,class)?;
   matching_cases(&vm,context._definitions.classes.get("org.apache.commons.cli.Options").expect("exact Options").class())?;
+  group_cases(&vm,context._definitions.classes.get("org.apache.commons.cli.Options").unwrap().class(),context._definitions.classes.get("org.apache.commons.cli.OptionGroup").unwrap().class(),class)?;
+  required_cases(&vm,context._definitions.classes.get("org.apache.commons.cli.Options").unwrap().class(),class)?;
   Ok(())
  }).unwrap();vm.close().unwrap();}
 }
@@ -552,7 +626,29 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
             .unwrap()
             .lines()
             .count(),
-        96
+        113
+    );
+    let prior110 = baseline
+        .stdout
+        .split_inclusive(|byte| *byte == b'\n')
+        .take(110)
+        .flatten()
+        .copied()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        digest(&prior110),
+        "a019d313b50058e0c3a5027d3945e6a18049dea509e9ed87ff80eda5b6cc4dc6"
+    );
+    let prior96 = baseline
+        .stdout
+        .split_inclusive(|byte| *byte == b'\n')
+        .take(96)
+        .flatten()
+        .copied()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        digest(&prior96),
+        "923fad6a44d1174041a03af11206836c84a30317924d5c882c5bcdfb2a021040"
     );
     let prior_rows = baseline
         .stdout
@@ -779,6 +875,8 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
             "builder",
             "(Ljava/lang/String;)Lorg/apache/commons/cli/Option$Builder;",
         ),
+        ("getKey", "()Ljava/lang/String;"),
+        ("setRequired", "(Z)V"),
     ];
     let builder_methods = [
         ("toType", "(Ljava/lang/Class;)Ljava/lang/Class;"),
@@ -821,7 +919,25 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         ("search", "([CC)Z"),
         ("validate", "(Ljava/lang/String;)Ljava/lang/String;"),
     ];
-    let options_methods = [("getMatchingOptions", "(Ljava/lang/String;)Ljava/util/List;")];
+    let options_methods = [
+        ("getMatchingOptions", "(Ljava/lang/String;)Ljava/util/List;"),
+        (
+            "addOption",
+            "(Lorg/apache/commons/cli/Option;)Lorg/apache/commons/cli/Options;",
+        ),
+        (
+            "addOptionGroup",
+            "(Lorg/apache/commons/cli/OptionGroup;)Lorg/apache/commons/cli/Options;",
+        ),
+        ("getOptionGroups", "()Ljava/util/Collection;"),
+        ("getOptions", "()Ljava/util/Collection;"),
+        ("helpOptions", "()Ljava/util/List;"),
+    ];
+    let group_methods = [
+        ("getOptions", "()Ljava/util/Collection;"),
+        ("isRequired", "()Z"),
+        ("setRequired", "(Z)V"),
+    ];
     let util_methods = [
         ("isEmpty", "(Ljava/lang/String;)Z"),
         (
@@ -862,6 +978,7 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
                 "org.apache.commons.cli.Option$Builder" => &builder_methods,
                 "org.apache.commons.cli.OptionValidator" => &validator_methods,
                 "org.apache.commons.cli.Options" => &options_methods,
+                "org.apache.commons.cli.OptionGroup" => &group_methods,
                 "org.apache.commons.cli.Util" => &util_methods,
                 _ => continue,
             };
@@ -869,6 +986,7 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
             let builder = binary.ends_with(".Option$Builder");
             let options_owner = binary == "org.apache.commons.cli.Options";
             let util_owner = binary == "org.apache.commons.cli.Util";
+            let group_owner = binary == "org.apache.commons.cli.OptionGroup";
             let header =
                 crate::jvm_class_metadata::parse(expected.class_bytes(binary).unwrap()).unwrap();
             let type_unit = census.unit(unit_index).unwrap();
@@ -935,6 +1053,16 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
                                 ("org.apache.commons.cli.Option", "hasValueSeparator", "()Z") => {
                                     Some(0x0001)
                                 }
+                                (
+                                    "org.apache.commons.cli.Options",
+                                    "getOptionGroups",
+                                    "()Ljava/util/Collection;",
+                                )
+                                | (
+                                    "org.apache.commons.cli.Options",
+                                    "helpOptions",
+                                    "()Ljava/util/List;",
+                                ) => Some(0),
                                 _ => None,
                             };
                         if let Some(access) = stateful_access {
@@ -1016,6 +1144,11 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
                                 "requiredOpts" => "Ljava/util/List;",
                                 _ => continue,
                             }
+                        } else if group_owner {
+                            match id.original_name() {
+                                "optionMap" => "Ljava/util/Map;",
+                                _ => continue,
+                            }
                         } else if util_owner {
                             match id.original_name() {
                                 "EMPTY_STRING_ARRAY" => "[Ljava/lang/String;",
@@ -1064,6 +1197,10 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
     let expected_methods = [
         ("org.apache.commons.cli.Option", getters.as_slice()),
         ("org.apache.commons.cli.Options", options_methods.as_slice()),
+        (
+            "org.apache.commons.cli.OptionGroup",
+            group_methods.as_slice(),
+        ),
         ("org.apache.commons.cli.Util", util_methods.as_slice()),
         (
             "org.apache.commons.cli.Option$Builder",
@@ -1085,7 +1222,7 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         observed_methods, expected_methods,
         "exact selected original methods including overload descriptors"
     );
-    assert_eq!(observed_fields.len(), 14);
+    assert_eq!(observed_fields.len(), 15);
     assert_eq!(
         observed_ctors,
         ctor_descriptors.into_iter().map(str::to_owned).collect()
@@ -1097,7 +1234,7 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
             "duplicate original method declaration"
         );
     }
-    assert_eq!(field_ids.len(), 14);
+    assert_eq!(field_ids.len(), 15);
     assert_eq!(public_ctors.len(), 3);
     assert_eq!(private_ctors.len(), 2);
     let ids = plan
@@ -1115,8 +1252,8 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         .collect::<Vec<_>>();
     assert_eq!(
         ids.len(),
-        64,
-        "complete selected Builder/state/Options matching milestone"
+        75,
+        "complete selected Builder/state/Options matching/group/copy milestone"
     );
     assert_eq!(
         ids.iter().copied().collect::<BTreeSet<_>>().len(),
@@ -1197,18 +1334,19 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         .into_iter()
         .chain([252, 253, 255, 282, 285])
         .chain([338, 339, 340, 341, 349, 415, 417, 419])
+        .chain([264, 293, 322, 325, 327, 329, 342, 346, 352, 353, 358])
         .collect::<BTreeSet<_>>();
     assert_eq!(
         ids.iter().copied().collect::<BTreeSet<_>>(),
         expected_callbacks,
-        "only exact Options matching and Util initializer/method closure may join prior56"
+        "only exact group mutation and generic copy closure may join prior64"
     );
 
     let unbound=plan.callbacks().iter().filter(|s|!ids.contains(&s.id())).map(|s|serde_json::json!({"id":s.id(),"kind":format!("{:?}",s.kind()),"owner":s.owner().original_name(),"source":s.source(),"range":s.original_range()})).collect::<Vec<_>>();
     assert_eq!(
         unbound.len(),
-        356,
-        "exact eight additional SOURCE callbacks; no hidden unbound changes"
+        345,
+        "exact eleven additional SOURCE callbacks; no hidden unbound changes"
     );
     std::fs::write(work.join("SELECTION.json"),serde_json::to_vec_pretty(&serde_json::json!({"selected":ids,"declarations":selection_rows,"unbound":unbound,"private_builder_constructors":"exact original Option(Builder) and Builder(String) actions selected"})).unwrap()).unwrap();
     let component = jvm_component::compile_selected_callbacks(
@@ -1284,5 +1422,5 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         .map(|p| (p.clone(), hash(p)))
         .collect::<BTreeMap<_, _>>();
     assert_eq!(tools_before, tools_after);
-    std::fs::write(work.join("RESULT.json"),serde_json::to_vec_pretty(&serde_json::json!({"status":"PASS_SELECTED_ACTUAL_CLI_COMPONENT_PARITY_NOT_WHOLE_SOURCE_AUTHORITY","pin_before":before,"pin_after":after,"tools_before":tools_before,"tools_after":tools_after,"selected":ids,"unbound":unbound,"definition_classes":expected.classes().len(),"original_rows":96,"prior82_stdout_sha256":"9122a60b01c5672b57892dcf09d3af023044d410758f742089b58398902d68bb","external_target":target,"stdout_sha256":digest(&actual.stdout)})).unwrap()).unwrap();
+    std::fs::write(work.join("RESULT.json"),serde_json::to_vec_pretty(&serde_json::json!({"status":"PASS_SELECTED_ACTUAL_CLI_COMPONENT_PARITY_NOT_WHOLE_SOURCE_AUTHORITY","pin_before":before,"pin_after":after,"tools_before":tools_before,"tools_after":tools_after,"selected":ids,"unbound":unbound,"definition_classes":expected.classes().len(),"original_rows":113,"prior110_stdout_sha256":"a019d313b50058e0c3a5027d3945e6a18049dea509e9ed87ff80eda5b6cc4dc6","prior96_stdout_sha256":"923fad6a44d1174041a03af11206836c84a30317924d5c882c5bcdfb2a021040","prior82_stdout_sha256":"9122a60b01c5672b57892dcf09d3af023044d410758f742089b58398902d68bb","external_target":target,"stdout_sha256":digest(&actual.stdout)})).unwrap()).unwrap();
 }

@@ -302,7 +302,10 @@ pub(super) fn parse_observation(
     if f.len() != 45
         || f[42] != "ATTRIBUTED_TYPES_ONLY"
         || f[43] != "DECLARED_ERASURE"
-        || !matches!(f[44].as_str(), "SELECT_EXECUTABLE" | "DECLARED_ONLY")
+        || !matches!(
+            f[44].as_str(),
+            "SELECT_EXECUTABLE" | "DECLARED_ONLY" | "OWNER_MEMBER_EXECUTABLE_V1"
+        )
     {
         return Err("invalid executable observation schema/provenance".into());
     }
@@ -396,6 +399,21 @@ pub(super) fn parse_observation(
         && (f[14] != "<init>" || mode != InvocationMode::Constructor || !f[18].ends_with(")V"))
     {
         return Err("invalid constructor executable edge".into());
+    }
+    if f[10] == "NEW" && f[44] == "SELECT_EXECUTABLE" {
+        return Err("method-select instantiation provenance cannot authorize NEW".into());
+    }
+    if f[44] == "OWNER_MEMBER_EXECUTABLE_V1"
+        && (f[10] != "NEW"
+            || mode != InvocationMode::Constructor
+            || receiver_role != ReceiverRole::None
+            || receiver_span.is_some()
+            || !(f[32] == "TOP_LEVEL"
+                || f[32] == "MEMBER" && owner_modifiers.iter().any(|m| m == "STATIC"))
+            || f[39] != format!("L{};", f[15].replace('.', "/"))
+            || !f[38].ends_with(")V"))
+    {
+        return Err("owner-member constructor provenance is outside ordinary exact NEW".into());
     }
     if f[10] == "METHOD"
         && (f[14] == "<init>"
@@ -536,8 +554,13 @@ pub(super) fn parse_observation(
     })
 }
 impl VerifiedOriginalEnvironment {
-    pub(super) fn owns_executable_selection(&self, selected: VerifiedExecutableSelection<'_>) -> bool {
-        self.executable_edges.iter().any(|row| std::ptr::eq(row, selected.row))
+    pub(super) fn owns_executable_selection(
+        &self,
+        selected: VerifiedExecutableSelection<'_>,
+    ) -> bool {
+        self.executable_edges
+            .iter()
+            .any(|row| std::ptr::eq(row, selected.row))
     }
     fn executable_selection<'a>(
         &'a self,
@@ -608,7 +631,8 @@ impl VerifiedOriginalEnvironment {
         {
             return Ok(None);
         }
-        let result = self.executable_selection_snapshot(path, context, site.source_span(), "METHOD")?;
+        let result =
+            self.executable_selection_snapshot(path, context, site.source_span(), "METHOD")?;
         Ok(result.filter(|value| value.row.method_site.as_ref() == Some(site)))
     }
     pub(crate) fn constructor_new_selection_in_context(

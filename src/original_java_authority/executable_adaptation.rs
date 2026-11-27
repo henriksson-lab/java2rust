@@ -83,6 +83,7 @@ pub(super) struct OwnedInvocationAdaptation {
     module: String,
     declared: String,
     instantiated: String,
+    instantiation_provenance: Option<String>,
     result: String,
     mode: InvocationArity,
     fixed: usize,
@@ -292,7 +293,7 @@ pub(super) fn parse_observation(
     sources: &BTreeMap<PathBuf, String>,
     parsed: &mut BTreeMap<PathBuf, crate::parser::ParsedProgram>,
 ) -> Result<OwnedInvocationAdaptation, String> {
-    if f.len() != 28
+    if !matches!(f.len(), 28 | 29)
         || !matches!(
             f[1].as_str(),
             "METHOD"
@@ -312,6 +313,15 @@ pub(super) fn parse_observation(
         || f[10] == "METHOD" && f[14] == "<init>"
     {
         return Err("invalid invocation adaptation executable name/kind".into());
+    }
+    if f.len() == 29
+        && (!matches!(
+            f[28].as_str(),
+            "DECLARED_ONLY" | "SELECT_EXECUTABLE" | "OWNER_MEMBER_EXECUTABLE_V1"
+        ) || f[28] == "OWNER_MEMBER_EXECUTABLE_V1" && f[10] != "NEW"
+            || f[28] == "SELECT_EXECUTABLE" && f[10] == "NEW")
+    {
+        return Err("invalid invocation instantiation provenance".into());
     }
     let source = path(&f[0], sources)?;
     let text = &sources[&source];
@@ -449,6 +459,7 @@ pub(super) fn parse_observation(
         module: f[16].clone(),
         declared: f[17].clone(),
         instantiated: f[18].clone(),
+        instantiation_provenance: f.get(28).cloned(),
         result: f[19].clone(),
         mode,
         fixed,
@@ -495,6 +506,12 @@ impl VerifiedOriginalEnvironment {
             || row.instantiated != selected.instantiated_descriptor()
             || row.result != selected.invocation_result_descriptor()
             || row.argument_count != selected.argument_descriptors().len()
+            || row
+                .instantiation_provenance
+                .as_deref()
+                .is_some_and(|tag| tag != selected.instantiation_provenance())
+            || selected.instantiation_provenance() == "OWNER_MEMBER_EXECUTABLE_V1"
+                && row.instantiation_provenance.as_deref() != Some("OWNER_MEMBER_EXECUTABLE_V1")
         {
             return Err("invocation adaptation selected target/signature mismatch".into());
         }
@@ -625,3 +642,7 @@ class CapturePass {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "../original_generic_invocation_tests.rs"]
+mod generic_invocation_contracts;

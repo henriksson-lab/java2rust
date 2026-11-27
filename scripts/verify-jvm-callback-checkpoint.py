@@ -45,6 +45,11 @@ CORE_MINIMUM.update({'batch-world-context':2,'signature-world-boundary':2})
 ITERATION_CORE=[('iteration-authority','original_java_authority::iterations::tests::'),('iteration-syntax','jvm_operation_plan::iteration_ops::syntax_contracts::'),('field-array-component','jvm_operation_plan::field_array_component_tests::'),('iteration-parity','jvm_live_iteration_tests::')]
 CORE[1:1]=ITERATION_CORE
 CORE_MINIMUM.update(dict(zip([label for label,_ in ITERATION_CORE],[2,1,2,1])))
+GENERIC_CORE=[('generic-invocation-authority','original_java_authority::executable_adaptation::generic_invocation_contracts::'),('generic-adaptation-parity','jvm_generic_adaptation_tests::')]
+CORE[1:1]=GENERIC_CORE
+CORE_MINIMUM.update({'generic-invocation-authority':2,'generic-adaptation-parity':1})
+CORE[1:1]=[('statement-world-boundary','lower::jvm_statement_world_contracts::')]
+CORE_MINIMUM['statement-world-boundary']=3
 
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'
 PIN_SHA='9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1'
@@ -218,7 +223,7 @@ def main(argv=None):
                 result['skipped'].append({'gate':label,'reason':'focused contract selection','accepted':False});save()
         for label,prefix in ordered:
             passed=cohort(label,host,names,ignored,prefix,minimum=CORE_MINIMUM[label])
-            if label in {'owned-parser-preparation','planning-queries','planning-query-body','public-interface','public-interface-receipt','primitive-conditional-types','primitive-conditional-resolver','parameterized-arguments','conditional-recipes','batch-world-context','signature-world-boundary','type-operation-authority','type-operation-plan','iteration-authority','iteration-syntax','field-array-component'} and not passed:
+            if label in {'owned-parser-preparation','planning-queries','planning-query-body','public-interface','public-interface-receipt','primitive-conditional-types','primitive-conditional-resolver','parameterized-arguments','conditional-recipes','batch-world-context','signature-world-boundary','type-operation-authority','type-operation-plan','iteration-authority','iteration-syntax','field-array-component','generic-invocation-authority','statement-world-boundary'} and not passed:
                 result['skipped'].append({'gate':'remaining-contracts-and-runtime','reason':label+' prerequisite failed','accepted':False});save()
                 raise RuntimeError(label+' failed; repair shared pipeline before expensive component gates')
         basic=cohort('callback-parity',host,names,ignored,'jvm_component_callback_tests::',count=1)

@@ -1,0 +1,79 @@
+A940 VERIFIED BOUNDED CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
+
+General changes
+- JVM constructor selection uses public Types.asMemberOf only for the genuine
+  allocated declared owner, ordinary top-level/static-member constructors with
+  no constructor-declared type parameters, anonymous body or enclosing receiver.
+  Selection/adaptation join the exact source, context, edge, owner/module,
+  declared/instantiated descriptors and an explicit OWNER_MEMBER_EXECUTABLE_V1
+  provenance tag. Missing/swapped tags and method-only rows on new are rejected.
+- JVM reference invocation adaptation admits checked different-erasure subtype
+  widening and owner captures. Assignment/subtype checks remain mandatory;
+  raw unchecked conversions, unsupported constructor generics and source
+  interface conversions remain explicit frontiers. Native wire stays unchanged.
+- Discarded JVM expressions enter the total JVM expression planner before Native
+  collection intrinsics, no-op shortcuts and result propagation. Native live-map
+  promotion cannot mutate JVM representation state. Used and discarded results
+  preserve evaluation order, Java references and actual JVM exceptions.
+
+Fresh evidence (all source/tool/producer/pin bookends equal; children reaped)
+- .tmp/a940-focused-r2/RESULT.json: PASS_BOUNDED_CHECKPOINT, 46 selected test
+  executions including three statement-world boundary regressions, two generic
+  authority regressions, legacy Native parameterized arguments/result-use checks,
+  generic adaptation, live iteration, interface/assignment/primitive/world
+  contracts, basic callback parity, five runtime tests and seven runtime docs.
+  New generic fixture: 23 callbacks, 22 independent Java/Rust rows, old17 prefix
+  preserved; capture/subtyping, constructors, copies/views, retained aliases,
+  polluted-element CCE, ordered effects12 and null receiver/source failures.
+- .tmp/a940-full-cli-opt1-r2/RESULT.json: COMPLETE_PINNED_DIAGNOSTIC_NOT_ACCEPTANCE.
+  All26 sources, 116 pinned files, 420 callback identities/ranges/actions/callers
+  unchanged. 363 bodies lowered; all351 prior preserved. Added IDs
+  48,102,103,118,164,165,190,352,353,358,371,398. 57 remain: nine selection,
+  39 planning and nine lowering frontiers. 372 bind, 411 select, 420 caller
+  metadata. See SEMANTIC-DELTA.json. This does not compile the whole CLI crate.
+- .tmp/a940-actual-cli-r2/RESULT.json: PASS_SELECTED_ACTUAL_CLI_PARITY,
+  75 callbacks, 113 rows, 33 definitions, 345 unbound, 337.0s. Old96 byte prefix
+  preserved. Options/OptionGroup source algorithms exercise required groups,
+  required individual options, aliasing, mutation, collection copies and partial
+  errors. HashSet iteration order is not assumed. Original stdout SHA256
+  582319abef694f13103014d445b214ae0289e0d1235f8be3a80f72c825b4fd25.
+- Actual RUST_MIN_STACK=8388608, pinned JDK19; original Java/javac use8MB;
+  Rust producers opt1/debug0 with assertions and overflow checks enabled.
+  scripts/test_checkpoint_verifier.py: 48 tests PASS; cargo check --tests PASS.
+
+Authenticated fresh producers
+API: .tmp/a940-focused-r2/producer/root-libtest
+  a895c402a85412a2d36c874d391a7521b1f4c3e6d02569ef922f5c33fcd8cd39
+CLI: .tmp/a940-full-cli-opt1-r2/producer/new-java2rust
+  580ad6afa8092b757e26c7196b9b68b3bfb24671565493d2ef94b1ff29df4944
+regular rlib: same producer directory/libnew_java2rust.rlib
+  4732651da9b3e6f9547b6459424451820a00e0b91381f8032414cb01e072e5b0
+Actual Cargo targets remain under the respective frozen workspace directories.
+
+Failed first attempt is retained
+A940R1 generic parity exposed Native addAll emission in a discarded JVM call.
+Both R1 campaigns were interrupted130; their stale RUNNING RESULT records are
+incomplete, explicitly qualified by ABORT.json. Their producers are historical.
+The general statement-world fix and new actual parity cases above repair this;
+no generated production body or pinned input was patched.
+
+Next batch / limits
+Goal ACTIVE, all final delivery requirements unchanged. Whole generated CLI
+crate compilation/full behavioral acceptance unproved. No new broad Numbers,
+RNG or CSV claim; A663 remains unverified. Earlier SourceThrowable failures
+remain historical, not silently promoted. Native paths receive focused checks.
+
+Next recommendation: exact pre-this constructor-argument support, initially real
+AmbiguousOptionException callback6. Current measured dependencies5/7/8/413/414
+already lower. This is a cross-function contract change: sealed argument/index
+and chain conversion proof, borrowed constructor-argument BodyPlan, parameter
+transport, absent pre-this receiver (distinct from static), authenticated exact
+constructor/BCI and ordered conversion. No fake call/assignment provenance.
+Keep mutated parameter frames, hidden receivers and unsupported generics closed.
+Use a finite public API proof before implementing and independent pre-super
+ordering/throw/alias parity before claiming actual CLI support. Other eight
+constructor callbacks have separate dependencies; do not promise nine gains.
+Detailed read-only plans: .tmp/a940-next-batch-selection/PLAN.txt and
+.tmp/a941-prethis-implementation-map/PLAN.txt. Remaining lowering families now
+include six string-concat callbacks/seven operators, two nullable Boolean
+conditions and one opaque consumer. Re-audit before expanding scope.

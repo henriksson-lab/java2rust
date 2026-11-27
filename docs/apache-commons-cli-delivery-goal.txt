@@ -1,4 +1,13 @@
 Latest active checkpoint, 2026-11-27:
+docs/commons-cli-generic-invocations-checkpoint.txt records checked generic
+invocation adaptation and discarded JVM statement routing. Fresh full420 audit
+363lowered preservesALL351prior; actual75callback/113rowCLI and22rowgeneral
+genericparity PASS, focused/runtime checks PASS.57remain; wholeCLIcrate/full
+behavior acceptance UNPROVED. Goal ACTIVE; delivery requirements unchanged.
+
+----- Earlier checkpoints (historical where superseded) -----
+
+Latest active checkpoint, 2026-11-27:
 docs/commons-cli-live-iteration-checkpoint.txt records owned live iteration,
 implicit field-array TYPE authority and exact Object-identity helper validation.
 Fresh420 diagnostic351lowered preservesALL345prior; actual64callback/96rowCLI

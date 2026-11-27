@@ -21124,6 +21124,9 @@ fn promote_live_native_map_entries_in_expr(
     ctx: LowerCtx,
     out: &mut Vec<RustStmt>,
 ) {
+    if ctx.representations.world_plan().is_jvm() {
+        return;
+    }
     if let Some(map_name) = live_native_map_backing_name(expr, env, ctx) {
         promote_shared_native_map_local(map_name, env, out);
     }
@@ -22432,6 +22435,13 @@ fn lower_stmt(
             }
         }
         Stmt::Expr(expr) => {
+            if ctx.representations.world_plan().is_jvm() {
+                // The checked JVM backend owns invocation, completion and
+                // exceptions even when the Java result is discarded. Native
+                // statement intrinsics cannot consume a JVM reference header.
+                out.push(expr_stmt(lower_expr_with_refinements(expr, env, ctx, refinements)));
+                return;
+            }
             if source_null_assertion_call_expr_stmt_is_noop(expr, env, ctx) {
                 return;
             } else if let Some(stmt) =
@@ -158415,3 +158425,7 @@ mod completed_initialization_value_contracts;
 #[cfg(test)]
 #[path="lower_jvm_world_contract_tests.rs"]
 mod jvm_world_contracts;
+
+#[cfg(test)]
+#[path = "lower_jvm_statement_world_tests.rs"]
+mod jvm_statement_world_contracts;

@@ -1,3 +1,13 @@
+A940 VERIFIED ACTIVE CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
+Read docs/commons-cli-generic-invocations-checkpoint.txt first.
+Fresh full audit:363/420lowered, ALL351preserved,57remaining.
+Focused46 executions+actual75callback/113rowCLI parity PASS; guards/reaping PASS.
+No Root jobs remain live. A940R1 interrupted/incomplete; use R2 evidence only.
+Next: pre-this constructor-argument contract; read implementation map in checkpoint.
+Goal ACTIVE. WholeCLIcrate/fullacceptance still UNPROVED.
+
+----- Earlier checkpoint (historical where superseded) -----
+
 A939 VERIFIED ACTIVE CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
 Goal remains ACTIVE. Read docs/commons-cli-live-iteration-checkpoint.txt first.
 

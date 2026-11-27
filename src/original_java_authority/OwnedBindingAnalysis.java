@@ -19,6 +19,8 @@ public final class OwnedBindingAnalysis {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));
     }
     static boolean suppressRecords;
+    // Opt-in JVM execution facts do not change the legacy two-argument wire.
+    static boolean jvmExecutableProfile;
     static void record(String kind, String... fields) {
         if(suppressRecords)return;
         StringJoiner line = new StringJoiner("\t");
@@ -674,7 +676,18 @@ public final class OwnedBindingAnalysis {
             Tree receiver=null;String receiverRole="NONE",mode="CONSTRUCTOR",instantiation="DECLARED_ONLY";
             ExecutableType instantiated=(ExecutableType)target.asType();
             List<? extends ExpressionTree> args;
-            if(construction) {NewClassTree n=(NewClassTree)node;receiver=n.getEnclosingExpression();args=n.getArguments();}
+            if(construction) {NewClassTree n=(NewClassTree)node;receiver=n.getEnclosingExpression();args=n.getArguments();
+                TypeMirror allocated=trees.getTypeMirror(getCurrentPath());
+                boolean ordinaryOwner=targetOwner.getKind()==ElementKind.CLASS
+                    &&(targetOwner.getNestingKind()==NestingKind.TOP_LEVEL
+                        ||targetOwner.getNestingKind()==NestingKind.MEMBER&&targetOwner.getModifiers().contains(Modifier.STATIC));
+                if(jvmExecutableProfile&&n.getClassBody()==null&&receiver==null&&ordinaryOwner
+                    &&!unrepresentedOperatorOwner(targetOwner)&&target.getTypeParameters().isEmpty()
+                    &&allocated instanceof DeclaredType&&((DeclaredType)allocated).asElement().equals(targetOwner)) {
+                    TypeMirror member=types.asMemberOf((DeclaredType)allocated,target);
+                    if(member instanceof ExecutableType){instantiated=(ExecutableType)member;instantiation="OWNER_MEMBER_EXECUTABLE_V1";}
+                }
+            }
             else {
                 MethodInvocationTree n=(MethodInvocationTree)node;args=n.getArguments();Tree select=n.getMethodSelect();
                 if(select instanceof MemberSelectTree)receiver=((MemberSelectTree)select).getExpression();
@@ -736,14 +749,14 @@ public final class OwnedBindingAnalysis {
         }
         String argumentConversion(int index,TypeMirror actual,TypeMirror formal) {
             if(!types.isAssignable(actual,formal))return null;
-            // Permit only genuine checked same-erasure reference transport
-            // (including captured wildcards), or null. Assignability alone also
-            // admits unchecked raw conversions; erasure alone loses generics.
+            // JVM invocation transport admits checked full-type subtyping across
+            // erasures; legacy mode retains its original same-erasure tier.
+            // Assignability alone also permits unchecked raw conversions.
             if(!types.isSameType(actual,formal)&&formal.getKind()==TypeKind.DECLARED&&!((DeclaredType)formal).getTypeArguments().isEmpty()) {
                 boolean nullReference=actual.getKind()==TypeKind.NULL;
                 boolean sameHeaderSubtype=!nullReference&&!actual.getKind().isPrimitive()&&!formal.getKind().isPrimitive()
                     &&types.isSubtype(actual,formal)
-                    &&types.isSameType(types.erasure(actual),types.erasure(formal));
+                    &&(jvmExecutableProfile||types.isSameType(types.erasure(actual),types.erasure(formal)));
                 if(!nullReference&&!sameHeaderSubtype)return null;
             }
             String source=jvmTypeDescriptor(actual),target=jvmTypeDescriptor(formal),kind="",bo="",bm="",bn="",bd="",boxedDescriptor="";
@@ -781,7 +794,8 @@ public final class OwnedBindingAnalysis {
             List<? extends TypeMirror> formals=instantiated.getParameterTypes();List<TypeMirror> actuals=new ArrayList<>();
             for(ExpressionTree a:args)actuals.add(trees.getTypeMirror(new TreePath(getCurrentPath(),a)));
             String mode="FIXED",array="",component="",frontier="";int fixed=formals.size();TypeMirror tail=null;
-            if(construction&&(!selected.getTypeParameters().isEmpty()||formals.stream().anyMatch(this::containsTypeVariable)))frontier="constructor instantiation unavailable";
+            if(construction&&(!selected.getTypeParameters().isEmpty()
+                ||!instantiation.equals("OWNER_MEMBER_EXECUTABLE_V1")&&formals.stream().anyMatch(this::containsTypeVariable)))frontier="constructor instantiation unavailable";
             if(selected.isVarArgs()) {
                 if(formals.isEmpty()||formals.get(formals.size()-1).getKind()!=TypeKind.ARRAY)frontier="attributed varargs formal is not array";
                 else if(actuals.size()!=formals.size()||!types.isAssignable(actuals.get(actuals.size()-1),formals.get(formals.size()-1))) {
@@ -799,11 +813,13 @@ public final class OwnedBindingAnalysis {
             }
             long a=positions.getStartPosition(unit,node),b=positions.getEndPosition(unit,node);
             TypeElement owner=(TypeElement)selected.getEnclosingElement();
-            record("EXECUTABLE_ADAPTATION_V1",unit.getSourceFile().toUri().toString(),c.kind,Long.toString(c.start),Long.toString(c.end),source.substring((int)c.start,(int)c.end),c.name,
+            List<String> adaptationRow=new ArrayList<>(List.of(unit.getSourceFile().toUri().toString(),c.kind,Long.toString(c.start),Long.toString(c.end),source.substring((int)c.start,(int)c.end),c.name,
                 Long.toString(c.ownerStart),Long.toString(c.ownerEnd),source.substring((int)c.ownerStart,(int)c.ownerEnd),elements.getBinaryName(c.owner).toString(),construction?"NEW":"METHOD",
                 Long.toString(a),Long.toString(b),source.substring((int)a,(int)b),construction?"<init>":selected.getSimpleName().toString(),elements.getBinaryName(owner).toString(),elements.getModuleOf(owner).getQualifiedName().toString(),
                 descriptorOf((ExecutableType)types.erasure(selected.asType())),descriptorOf(instantiated),jvmTypeDescriptor(trees.getTypeMirror(getCurrentPath())),
-                frontier.isEmpty()?mode:"UNSUPPORTED",Integer.toString(fixed),array,component,Integer.toString(actuals.size()),"JLS_ATTRIBUTED_APPLICABILITY_V1",frontier,String.join("\n",conversions));
+                frontier.isEmpty()?mode:"UNSUPPORTED",Integer.toString(fixed),array,component,Integer.toString(actuals.size()),"JLS_ATTRIBUTED_APPLICABILITY_V1",frontier,String.join("\n",conversions)));
+            if(jvmExecutableProfile)adaptationRow.add(instantiation);
+            record("EXECUTABLE_ADAPTATION_V1",adaptationRow.toArray(new String[0]));
         }
         String initializerOwner(VariableElement declaration) {
             TreePath path=trees.getPath(declaration);
@@ -1327,6 +1343,7 @@ public final class OwnedBindingAnalysis {
     public static void main(String[] args) throws Exception {
         if(args.length!=2&&(args.length!=3||!args[2].equals("--jvm-result-use-v1")))throw new IOException("invalid owned analysis arguments");
         boolean resultUse=args.length==3;
+        jvmExecutableProfile=resultUse;
         boolean perSource=args[0].equals("--per-source-v2");
         String managerEncoding=perSource?"UTF-8":args[0];
         JavaCompiler compiler=ToolProvider.getSystemJavaCompiler();
