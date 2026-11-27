@@ -20,6 +20,8 @@ mod conditional_ops;
 mod type_operation_ops;
 #[path = "jvm_iteration_plan.rs"]
 mod iteration_ops;
+#[path = "jvm_constructor_argument_plan.rs"]
+mod constructor_argument_ops;
 pub(crate) use iteration_ops::IterationPlan;
 pub(crate) use conditional_ops::{ConditionalPlan, ScalarConditionalPlan};
 use sha2::{Digest, Sha256};
@@ -554,7 +556,8 @@ impl MetadataCensus {
                     ));
                 }
             }
-            BodyFragment::ConstructorStatements {
+            BodyFragment::ConstructorArgument { constructor: current, .. }
+            | BodyFragment::ConstructorStatements {
                 constructor: current,
                 ..
             }
@@ -918,9 +921,24 @@ fn validate_body_provenance<'a>(input: &BodyInput<'a>) -> Result<Option<&'a Type
     ))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReceiverFrame {
+    Instance,
+    Static,
+    PreThis,
+}
+impl ReceiverFrame {
+    pub(crate) fn requires_receiver(self) -> bool { self == Self::Instance }
+}
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum BodyFragment<'a> {
     Method(&'a MethodDecl),
+    ConstructorArgument {
+        constructor: &'a ConstructorDecl,
+        chain_kind: ConstructorInvocationKind,
+        argument_index: usize,
+        value: &'a Expr,
+    },
     ConstructorStatements {
         constructor: &'a ConstructorDecl,
         action_index: usize,
@@ -1179,6 +1197,7 @@ pub(crate) struct BodyPlan<'a> {
     result: JavaType,
     expressions: Vec<ExpressionPlan<'a>>,
     iterations: Vec<IterationPlan<'a>>,
+    constructor_argument: Option<constructor_argument_ops::ConstructorArgumentPlan>,
     fields: Vec<(String, String, FieldKey)>,
     receiver_name: String,
     context_name: String,
@@ -1245,7 +1264,8 @@ impl<'a> BodyPlan<'a> {
             Some(proof) => AlgorithmProvenance::Prepared(proof),
             None => AlgorithmProvenance::Raw(raw_original.ok_or_else(|| Frontier::new("jvm_body_provenance", "exact raw parser image absent"))?),
         };
-        let (result, roots) = validate_fragment(input.owner, input.fragment, input.context)?;
+        let constructor_argument = constructor_argument_ops::plan(&input)?;
+        let (result, roots) = validate_fragment(input.owner, input.fragment, input.context, constructor_argument.as_ref())?;
         input
             .census
             .validate_callable_family(input.owner, input.fragment)?;
@@ -1368,7 +1388,10 @@ impl<'a> BodyPlan<'a> {
         let context_name = fresh("__jvm_context");
         let mut planned = vec![];
         for expression in expressions {
-            let route = plan_expression(&input, expression, &fields);
+            let mut route = plan_expression(&input, expression, &fields);
+            if constructor_argument.is_some() {
+                if let Err(reason) = constructor_argument_ops::check_receiver(&route) { route = Route::Unsupported(reason); }
+            }
             planned.push(ExpressionPlan {
                 expression,
                 snapshot: expression.clone(),
@@ -1401,6 +1424,7 @@ impl<'a> BodyPlan<'a> {
             result,
             expressions: planned,
             iterations,
+            constructor_argument,
             fields,
             receiver_name,
             context_name,
@@ -1421,6 +1445,21 @@ impl<'a> BodyPlan<'a> {
     }
     pub(crate) fn result_type(&self) -> &JavaType {
         &self.result
+    }
+    pub(crate) fn constructor_argument_descriptor(&self) -> Option<&str> {
+        self.constructor_argument.as_ref().map(|recipe| recipe.declared_descriptor())
+    }
+    pub(crate) fn constructor_argument_conversion(&self) -> Option<&CallArgumentConversion> {
+        self.constructor_argument.as_ref().map(|recipe| recipe.conversion())
+    }
+    pub(crate) fn receiver_frame(&self) -> ReceiverFrame {
+        match self.fragment {
+            BodyFragment::ConstructorArgument { .. } => ReceiverFrame::PreThis,
+            BodyFragment::Method(method) if method.modifiers.contains(&Modifier::Static) => ReceiverFrame::Static,
+            BodyFragment::FieldRhs { field, .. } if field.modifiers.contains(&Modifier::Static) => ReceiverFrame::Static,
+            BodyFragment::StaticBlock { .. } => ReceiverFrame::Static,
+            _ => ReceiverFrame::Instance,
+        }
     }
     pub(crate) fn receiver_name(&self) -> &str {
         &self.receiver_name
@@ -1805,6 +1844,7 @@ fn validate_fragment<'a>(
     owner: &'a TypeDecl,
     fragment: BodyFragment<'a>,
     context: &OriginalExecutableContext,
+    constructor_argument: Option<&constructor_argument_ops::ConstructorArgumentPlan>,
 ) -> Result<(JavaType, Vec<&'a Expr>), Frontier> {
     match fragment {
         BodyFragment::Method(method) => {
@@ -1865,6 +1905,22 @@ fn validate_fragment<'a>(
             })?;
             statement_roots(&body.statements, &mut roots);
             method.return_type.clone()
+        }
+        BodyFragment::ConstructorArgument { constructor, chain_kind, argument_index, value } => {
+            let original = constructor.original_type_context.as_ref()
+                .and_then(|index| index.named_declaration_at(constructor.span, "constructor_declaration"))
+                .filter(|id| id.is_direct_constructor_of(origin))
+                .ok_or_else(|| Frontier::new("jvm_constructor_argument", "argument lacks exact constructor declaration"))?;
+            require_callable(original)?;
+            let phases = crate::constructor_plan::constructor_phases(owner, constructor)
+                .map_err(|error| Frontier::new("jvm_constructor_argument", format!("{error:?}")))?;
+            if !matches!(phases.chain, crate::constructor_plan::ConstructorChainEntry::Explicit { kind, args, .. }
+                if kind == chain_kind && args.get(argument_index).is_some_and(|actual| std::ptr::eq(actual, value))) {
+                return Err(Frontier::new("jvm_constructor_argument", "argument is not the exact indexed current constructor chain operand"));
+            }
+            let recipe = constructor_argument.ok_or_else(|| Frontier::new("jvm_constructor_argument", "missing genuine argument conversion plan"))?;
+            roots.push(value);
+            recipe.result_type().clone()
         }
         BodyFragment::ConstructorStatements {
             constructor,
@@ -2138,12 +2194,6 @@ fn plan_invocation_adaptation(
         .iter()
         .enumerate()
         .map(|(index, conversion)| {
-            let source = if conversion.source_descriptor() == "NULL" {
-                None
-            } else {
-                Some(classfile::field_descriptor(conversion.source_descriptor())?)
-            };
-            let target = classfile::field_descriptor(conversion.target_descriptor())?;
             let expected = if let Some(expansion) = &expanded {
                 if index >= expansion.fixed {
                     &expansion.element
@@ -2153,79 +2203,92 @@ fn plan_invocation_adaptation(
             } else {
                 &declared.parameters()[index]
             };
-            // Generic formal reference widening changes only the nominal descriptor;
-            // all references still retain the same actual JVM header.
-            if !target.supported()
-                || source.as_ref().is_some_and(|source| !source.supported())
-                || !(*expected == target || expected.is_reference() && target.is_reference())
-            {
-                return Err(Frontier::new(
-                    "jvm_argument_conversion",
-                    "unsupported conversion lane or declared formal mismatch",
-                ));
-            }
-            let bridge = conversion
-                .bridge()
-                .map(|bridge| {
-                    let descriptor = classfile::method_descriptor(bridge.descriptor())?;
-                    if !descriptor.parameters().iter().all(ValueType::supported)
-                        || !descriptor.result().supported()
-                    {
-                        return Err(Frontier::new(
-                            "jvm_argument_conversion",
-                            "boxing bridge needs unsupported JNI lane",
-                        ));
-                    }
-                    Ok(MemberKey {
-                        owner: ClassKey::platform(bridge.binary_owner(), bridge.module()),
-                        name: bridge.name().into(),
-                        descriptor: bridge.descriptor().into(),
-                        mode: if bridge.is_static() {
-                            InvocationMode::Static
-                        } else {
-                            InvocationMode::Virtual
-                        },
-                        source_declaration: None,
-                        public_interface: None,
-                    })
-                })
-                .transpose()?;
-            if conversion.kind() == ArgumentConversionKind::PrimitiveWiden
-                && !(source.as_ref() == Some(&ValueType::Primitive(PrimitiveType::Char))
-                    && target == ValueType::Primitive(PrimitiveType::Int))
-            {
-                return Err(Frontier::new(
-                    "jvm_argument_conversion",
-                    "primitive widening currently supports char to int only",
-                ));
-            }
-            if conversion.kind() == ArgumentConversionKind::UnboxWiden {
-                let result = classfile::method_descriptor(
-                    bridge
-                        .as_ref()
-                        .ok_or_else(|| {
-                            Frontier::new("jvm_argument_conversion", "missing unbox bridge")
-                        })?
-                        .descriptor(),
-                )?;
-                if result.result() != &ValueType::Primitive(PrimitiveType::Char)
-                    || target != ValueType::Primitive(PrimitiveType::Int)
-                {
-                    return Err(Frontier::new(
-                        "jvm_argument_conversion",
-                        "unbox widening currently supports Character to int only",
-                    ));
-                }
-            }
-            Ok(CallArgumentConversion {
-                kind: conversion.kind(),
-                source,
-                target,
-                bridge,
-            })
+            plan_argument_conversion(conversion, expected)
         })
         .collect::<Result<Vec<_>, Frontier>>()?;
     Ok((conversions, expanded))
+}
+fn plan_argument_conversion(
+    conversion: &crate::original_java_authority::ArgumentConversion,
+    expected: &ValueType,
+) -> Result<CallArgumentConversion, Frontier> {
+    let source = if conversion.source_descriptor() == "NULL" {
+        None
+    } else {
+        Some(classfile::field_descriptor(conversion.source_descriptor())?)
+    };
+    let target = classfile::field_descriptor(conversion.target_descriptor())?;
+    // Generic formal reference widening changes only the nominal descriptor;
+    // all references still retain the same actual JVM header.
+    if !target.supported()
+        || source.as_ref().is_some_and(|source| !source.supported())
+        || !(*expected == target || expected.is_reference() && target.is_reference())
+    {
+        return Err(Frontier::new(
+            "jvm_argument_conversion",
+            "unsupported conversion lane or declared formal mismatch",
+        ));
+    }
+    let bridge = conversion
+        .bridge()
+        .map(|bridge| {
+            let descriptor = classfile::method_descriptor(bridge.descriptor())?;
+            if !descriptor.parameters().iter().all(ValueType::supported)
+                || !descriptor.result().supported()
+            {
+                return Err(Frontier::new(
+                    "jvm_argument_conversion",
+                    "boxing bridge needs unsupported JNI lane",
+                ));
+            }
+            Ok(MemberKey {
+                owner: ClassKey::platform(bridge.binary_owner(), bridge.module()),
+                name: bridge.name().into(),
+                descriptor: bridge.descriptor().into(),
+                mode: if bridge.is_static() {
+                    InvocationMode::Static
+                } else {
+                    InvocationMode::Virtual
+                },
+                source_declaration: None,
+                public_interface: None,
+            })
+        })
+        .transpose()?;
+    if conversion.kind() == ArgumentConversionKind::PrimitiveWiden
+        && !(source.as_ref() == Some(&ValueType::Primitive(PrimitiveType::Char))
+            && target == ValueType::Primitive(PrimitiveType::Int))
+    {
+        return Err(Frontier::new(
+            "jvm_argument_conversion",
+            "primitive widening currently supports char to int only",
+        ));
+    }
+    if conversion.kind() == ArgumentConversionKind::UnboxWiden {
+        let result = classfile::method_descriptor(
+            bridge
+                .as_ref()
+                .ok_or_else(|| {
+                    Frontier::new("jvm_argument_conversion", "missing unbox bridge")
+                })?
+                .descriptor(),
+        )?;
+        if result.result() != &ValueType::Primitive(PrimitiveType::Char)
+            || target != ValueType::Primitive(PrimitiveType::Int)
+        {
+            return Err(Frontier::new(
+                "jvm_argument_conversion",
+                "unbox widening currently supports Character to int only",
+            ));
+        }
+    }
+    Ok(CallArgumentConversion {
+        kind: conversion.kind(),
+        source,
+        target,
+        bridge,
+    })
+
 }
 fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<CallPlan, Frontier> {
     let (selected, args, current, adaptation) = if let Expr::Call {
@@ -2780,7 +2843,8 @@ impl BodyPlan<'_> {
     pub(crate) fn parameters(&self) -> &[Param] {
         match self.fragment {
             BodyFragment::Method(method) => &method.params,
-            BodyFragment::ConstructorStatements { constructor, .. }
+            BodyFragment::ConstructorArgument { constructor, .. }
+            | BodyFragment::ConstructorStatements { constructor, .. }
             | BodyFragment::ConstructorFinalRhs { constructor, .. } => &constructor.params,
             _ => &[],
         }
@@ -2830,6 +2894,12 @@ impl MetadataPlan {
             }
             if let Some(codec) = abi_codec(body.result_type(), true)? {
                 member(codec_member(codec));
+            }
+            if let Some(conversion) = body.constructor_argument_conversion() {
+                if let Some(bridge) = conversion.bridge() {
+                    bridge.owner.require_declared_owner()?;
+                    member(bridge.clone());
+                }
             }
             for iteration in &body.iterations {
                 for key in iteration.members() {
@@ -3045,6 +3115,9 @@ impl<'a, 'body> BoundBodyPlan<'a, 'body> {
         }
         if let Some(frontier) = body.frontiers.first() {
             return Err(frontier.clone());
+        }
+        if let Some(bridge) = body.constructor_argument_conversion().and_then(CallArgumentConversion::bridge) {
+            metadata.method_index(bridge)?;
         }
         for iteration in &body.iterations {
             for key in iteration.members() { metadata.method_index(key)?; }

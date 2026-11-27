@@ -202,6 +202,39 @@ impl VerifiedOriginalEnvironment {
         if row.caller_owner.is_none() || row.target_origin == ConstructorTargetOrigin::SourceDeclared && row.target_declaration.is_none() { return Ok(None); }
         Ok(Some(VerifiedConstructorSelection { observation:row }))
     }
+    pub(super) fn constructor_chain_selection_snapshot(
+        &self,
+        unit: &Path,
+        caller: &OriginalDeclarationId,
+        kind: ConstructorEdgeKind,
+    ) -> Result<Option<VerifiedConstructorSelection<'_>>, String> {
+        if caller.kind != "constructor_declaration"
+            || !matches!(kind, ConstructorEdgeKind::This | ConstructorEdgeKind::Super)
+            || self
+                .sources
+                .get(unit)
+                .is_none_or(|source| source.as_str() != caller.unit.as_ref())
+        {
+            return Ok(None);
+        }
+        let mut rows = self.constructor_edges.iter().filter(|row| {
+            row.source == unit && row.caller.as_ref() == Some(caller) && row.kind == kind
+        });
+        let Some(row) = rows.next() else {
+            return Ok(None);
+        };
+        if rows.next().is_some() {
+            return Err("ambiguous original constructor chain".into());
+        }
+        if row.site.is_none()
+            || row.caller_owner.is_none()
+            || row.target_origin == ConstructorTargetOrigin::SourceDeclared
+                && row.target_declaration.is_none()
+        {
+            return Ok(None);
+        }
+        Ok(Some(VerifiedConstructorSelection { observation: row }))
+    }
     pub(crate) fn constructor_chain_selection(&self, unit: &Path, caller: &OriginalDeclarationId,
         kind: ConstructorEdgeKind) -> Result<Option<VerifiedConstructorSelection<'_>>, String> {
         if caller.kind != "constructor_declaration" || kind == ConstructorEdgeKind::New { return Ok(None); }

@@ -4,6 +4,7 @@
 mod callable_types;
 mod functional_sites;
 mod constructor_selection;
+mod constructor_argument_adaptation;
 mod executable_sites;
 mod executable_selection;
 mod executable_types;
@@ -32,6 +33,7 @@ pub(crate) use iterations::{VerifiedIteration,VerifiedIterationMember,IterationK
 pub(crate) use result_use::ResultUseTarget as ReferenceTypeTarget;
 pub use executable_sites::{ClassLiteralExprOrigin,CallExprOrigin,OriginalCallSiteId,OriginalExecutableContext,OriginalExecutableTypeSiteId};
 pub(crate) use executable_selection::{VerifiedExecutableSelection,InvocationMode,ReceiverRole};
+pub(crate) use constructor_argument_adaptation::VerifiedConstructorArgumentAdaptation;
 pub(crate) use constructor_selection::{ConstructorEdgeKind, ConstructorTargetOrigin, VerifiedConstructorSelection};
 pub use functional_sites::{FunctionalExprOrigin,FunctionalSiteKind,OriginalFunctionalSiteId};
 use std::collections::BTreeMap;
@@ -623,6 +625,7 @@ enum OwnedEncodingPolicy {
 #[derive(Clone, PartialEq, Eq)]
 pub struct VerifiedOriginalEnvironment {
     constructor_edges: Vec<constructor_selection::OwnedConstructorEdge>,
+    constructor_argument_adaptations:Option<Vec<constructor_argument_adaptation::OwnedConstructorArgumentAdaptation>>,
     executable_edges: Vec<executable_selection::OwnedExecutableEdge>,
     executable_type_rows:Vec<executable_types::OwnedExecutableType>,
     invocation_adaptations:Vec<executable_adaptation::OwnedInvocationAdaptation>,
@@ -1387,12 +1390,13 @@ impl VerifiedOriginalEnvironment {
             }
         }
         conditional_selection::validate_unique(&conditional_selections)?;
-        let (iteration_tail,iterations)=if jvm_result_use{let (tail,epoch)=iterations::parse_epoch(result_use_tail,&sources,&mut constructor_units)?;(tail,Some(epoch))}else{(String::new(),None)};
+        let (constructor_tail,constructor_argument_adaptations)=if jvm_result_use{let (tail,rows)=constructor_argument_adaptation::parse_epoch(result_use_tail,&sources,&mut constructor_units)?;(tail,Some(rows))}else{(String::new(),None)};
+        let (iteration_tail,iterations)=if jvm_result_use{let (tail,epoch)=iterations::parse_epoch(&constructor_tail,&sources,&mut constructor_units)?;(tail,Some(epoch))}else{(String::new(),None)};
         let (result_tail,type_operations)=if jvm_result_use {let (tail,ops)=type_operations::parse_epoch(&iteration_tail,&sources,&mut constructor_units)?;(tail,Some(ops))}else{(String::new(),None)};
         let result_uses=if jvm_result_use {Some(result_use::parse_epoch(&result_tail,&sources,&mut constructor_units)?)}else{None};
         if let Some(epoch)=&result_uses {result_use::validate_dependency_epoch(legacy_observations,epoch)?;}
         let environment=Self {
-            constructor_edges,executable_edges,executable_type_rows,invocation_adaptations,field_selections,conditional_selections,
+            constructor_edges,constructor_argument_adaptations,executable_edges,executable_type_rows,invocation_adaptations,field_selections,conditional_selections,
             result_uses,type_operations,iterations,
             // Only completed, validated actual execution mints this witness.
             execution: OwnedAnalysisExecution(Arc::new(())),
@@ -4077,7 +4081,7 @@ mod source_type_observation_index_contracts {
     fn environment(path: &Path, types: Vec<OwnedBinding>, formals: Vec<OwnedFormalBinding>) -> VerifiedOriginalEnvironment {
         // Query-only test data. No owned execution/context is minted or used.
         VerifiedOriginalEnvironment {
-            constructor_edges: Vec::new(),executable_edges:Vec::new(),executable_type_rows:Vec::new(),invocation_adaptations:Vec::new(),field_selections:Vec::new(),conditional_selections:Vec::new(),
+            constructor_edges: Vec::new(),constructor_argument_adaptations:None,executable_edges:Vec::new(),executable_type_rows:Vec::new(),invocation_adaptations:Vec::new(),field_selections:Vec::new(),conditional_selections:Vec::new(),
             result_uses: None,type_operations:None,iterations:None,
             execution: OwnedAnalysisExecution(Arc::new(())), encoding: OwnedEncodingPolicy::UniformV1(OriginalEncoding::Utf8),
             source_plan: None, observations: String::new(), input_bytes: BTreeMap::new(),

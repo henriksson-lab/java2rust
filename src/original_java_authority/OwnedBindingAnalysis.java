@@ -21,6 +21,7 @@ public final class OwnedBindingAnalysis {
     static boolean suppressRecords;
     // Opt-in JVM execution facts do not change the legacy two-argument wire.
     static boolean jvmExecutableProfile;
+    static final List<String[]> constructorArguments=new ArrayList<>();
     static void record(String kind, String... fields) {
         if(suppressRecords)return;
         StringJoiner line = new StringJoiner("\t");
@@ -387,6 +388,43 @@ public final class OwnedBindingAnalysis {
                 executableDescriptor(target),modifiers(target),modifiers(targetOwner),uri,ta,tb,slice,toa,tob,typeSlice,
                 elements.getPackageOf(callerOwner).getQualifiedName().toString(),elements.getModuleOf(callerOwner).getQualifiedName().toString(),
                 nestHost(callerOwner),nestHost(targetOwner),targetOwner.getNestingKind().name(),"DECLARED_ERASURE");
+            if(jvmExecutableProfile&&!suppressRecords&&originalSite&&caller.getReturnType()==null&&node instanceof MethodInvocationTree
+                &&(kind.equals("THIS")||kind.equals("SUPER")))
+                emitConstructorArguments(callerPath,(ExecutableElement)callerElement,callerOwner,(MethodInvocationTree)node,target,kind);
+        }
+        boolean constructorFrameReadonly(TreePath callerPath,ExecutableElement caller) {
+            Set<Element> parameters=Collections.newSetFromMap(new IdentityHashMap<>());parameters.addAll(caller.getParameters());final boolean[] readonly={true};
+            new TreePathScanner<Void,Void>() {
+                void assigned(ExpressionTree lhs){Element selected=trees.getElement(new TreePath(getCurrentPath(),lhs));if(parameters.contains(selected))readonly[0]=false;}
+                @Override public Void visitAssignment(AssignmentTree node,Void v){assigned(node.getVariable());return super.visitAssignment(node,v);}
+                @Override public Void visitCompoundAssignment(CompoundAssignmentTree node,Void v){assigned(node.getVariable());return super.visitCompoundAssignment(node,v);}
+                @Override public Void visitUnary(UnaryTree node,Void v){switch(node.getKind()){case PREFIX_INCREMENT:case POSTFIX_INCREMENT:case PREFIX_DECREMENT:case POSTFIX_DECREMENT:assigned(node.getExpression());default:break;}return super.visitUnary(node,v);}
+            }.scan(callerPath,null);return readonly[0];
+        }
+        void emitConstructorArguments(TreePath callerPath,ExecutableElement caller,TypeElement callerOwner,MethodInvocationTree call,ExecutableElement selected,String kind) {
+            MethodTree declaration=(MethodTree)callerPath.getLeaf();long ca=positions.getStartPosition(unit,declaration),cb=positions.getEndPosition(unit,declaration);
+            TreePath ownerPath=trees.getPath(callerOwner);long oa=positions.getStartPosition(unit,ownerPath.getLeaf()),ob=positions.getEndPosition(unit,ownerPath.getLeaf());
+            long sa=positions.getStartPosition(unit,call),sb=positions.getEndPosition(unit,call);TypeElement targetOwner=(TypeElement)selected.getEnclosingElement();
+            TypeMirror type=trees.getTypeMirror(new TreePath(getCurrentPath(),call.getMethodSelect()));ExecutableType instantiated=type instanceof ExecutableType?(ExecutableType)type:null;
+            boolean readonly=constructorFrameReadonly(callerPath,caller);String frontier="";
+            boolean ordinary=targetOwner.getKind()==ElementKind.CLASS&&(targetOwner.getNestingKind()==NestingKind.TOP_LEVEL||targetOwner.getNestingKind()==NestingKind.MEMBER&&targetOwner.getModifiers().contains(Modifier.STATIC));
+            boolean ordinaryCaller=callerOwner.getKind()==ElementKind.CLASS&&(callerOwner.getNestingKind()==NestingKind.TOP_LEVEL||callerOwner.getNestingKind()==NestingKind.MEMBER&&callerOwner.getModifiers().contains(Modifier.STATIC));
+            if(unrepresentedOperatorOwner(callerOwner)||unrepresentedOperatorOwner(targetOwner)||!ordinary||!ordinaryCaller)frontier="unrepresented/hidden constructor frame";
+            if(!call.getTypeArguments().isEmpty()||call.getMethodSelect() instanceof MemberSelectTree)frontier="qualified/generic constructor chain syntax unsupported";
+            if(instantiated==null)frontier="constructor method-select ExecutableType unavailable";
+            if(!readonly)frontier="constructor parameter rebinding needs a shared pre-this frame";
+            List<? extends TypeMirror> formals=instantiated==null?List.of():instantiated.getParameterTypes();
+            if(formals.size()!=call.getArguments().size())frontier="expanded constructor chain arguments unsupported";
+            for(int i=0;i<call.getArguments().size();i++) {
+                ExpressionTree argument=call.getArguments().get(i);long a=positions.getStartPosition(unit,argument),b=positions.getEndPosition(unit,argument);
+                TypeMirror actual=trees.getTypeMirror(new TreePath(getCurrentPath(),argument)),formal=i<formals.size()?formals.get(i):null;
+                String conversion=formal==null?null:argumentConversion(i,actual,formal),reason=frontier;
+                if(conversion==null&&reason.isEmpty())reason="unsupported constructor chain conversion at argument "+i;
+                constructorArguments.add(new String[]{unit.getSourceFile().toUri().toString(),Long.toString(ca),Long.toString(cb),source.substring((int)ca,(int)cb),elements.getBinaryName(callerOwner).toString(),
+                    Long.toString(oa),Long.toString(ob),source.substring((int)oa,(int)ob),kind,Long.toString(sa),Long.toString(sb),source.substring((int)sa,(int)sb),Integer.toString(i),Integer.toString(call.getArguments().size()),
+                    Long.toString(a),Long.toString(b),source.substring((int)a,(int)b),elements.getBinaryName(targetOwner).toString(),elements.getModuleOf(targetOwner).getQualifiedName().toString(),descriptorOf((ExecutableType)types.erasure(selected.asType())),
+                    instantiated==null?"":descriptorOf(instantiated),jvmTypeDescriptor(actual),formal==null?"":jvmTypeDescriptor(formal),conversion==null?"":conversion,Boolean.toString(readonly),instantiated==null?"UNAVAILABLE":"SELECT_EXECUTABLE_V1",reason,"PUBLIC_JAVAC_CHAIN_ARGUMENT_V1",Integer.toString(selected.getTypeParameters().size()),describeTypeSelection(actual),formal==null?"":describeTypeSelection(formal)});
+            }
         }
         String descriptorOf(ExecutableType type) {
             StringBuilder out=new StringBuilder("(");
@@ -1343,7 +1381,7 @@ public final class OwnedBindingAnalysis {
     public static void main(String[] args) throws Exception {
         if(args.length!=2&&(args.length!=3||!args[2].equals("--jvm-result-use-v1")))throw new IOException("invalid owned analysis arguments");
         boolean resultUse=args.length==3;
-        jvmExecutableProfile=resultUse;
+        jvmExecutableProfile=resultUse;constructorArguments.clear();
         boolean perSource=args[0].equals("--per-source-v2");
         String managerEncoding=perSource?"UTF-8":args[0];
         JavaCompiler compiler=ToolProvider.getSystemJavaCompiler();
@@ -1388,6 +1426,8 @@ public final class OwnedBindingAnalysis {
             record("SUMMARY",Integer.toString(units.size()),Integer.toString(manager.dependencies.size()),Integer.toString(errors));
             if(errors!=0)System.exit(2);
             if(!resultUse)return;
+            for(String[] argument:constructorArguments)record("CONSTRUCTOR_ARGUMENT_ADAPTATION_V1",argument);
+            record("CONSTRUCTOR_ARGUMENT_EPOCH_V1",Integer.toString(constructorArguments.size()),"0","PUBLIC_JAVAC_CHAIN_ARGUMENT_V1");
             List<String[]> typeOperations=new ArrayList<>();
             suppressRecords=true;
             try{for(CompilationUnitTree unit:units){Scan scan=new Scan(trees,task.getElements(),task.getTypes(),unit);scan.explicitTypeOperations=typeOperations;scan.scan(unit,null);}}

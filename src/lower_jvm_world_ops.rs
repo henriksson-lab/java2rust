@@ -316,7 +316,7 @@ fn selected_field_read(
     )?;
     Ok((block(prelude, value), shape))
 }
-fn converted_argument(
+pub(super) fn converted_argument(
     plan: &BoundBodyPlan<'_, '_>,
     conversion: &CallArgumentConversion,
     value: RustExpr,

@@ -262,6 +262,7 @@ fn select_site<'p, 'c>(
     parsed: &crate::parser::ParsedProgram,
     tree: &tree_sitter::Tree,
     site: &'c CallbackSite,
+    manifest: &crate::jvm_source_scaffold::ForwardingHeaderPlan,
 ) -> Result<SelectedCallback<'p, 'c>, Frontier> {
     let index = &parsed.original_syntax;
     let raw = one_owner(&parsed.program.types, site.owner())?;
@@ -270,12 +271,19 @@ fn select_site<'p, 'c>(
         return Err(fail("callback owner belongs to another original unit"));
     }
     if site.kind() == CallbackKind::ConstructorArgument {
-        return Err(Frontier::new(
-            "jvm_constructor_argument_fragment",
-            "requested dynamic this/super argument needs exact argument-index/pre-this frame plan",
-        ));
+        if manifest
+            .frontiers()
+            .contains(&crate::jvm_source_scaffold::Frontier::ConstructorArgumentState(site.id()))
+        {
+            return Err(Frontier::new(
+                "jvm_constructor_argument_fragment",
+                "requested dynamic this/super argument lacks a proved read-only chain adaptation",
+            ));
+        }
+    } else if site.argument_index().is_some() || site.chain_kind().is_some() {
+        return Err(fail("ordinary callback has constructor argument metadata"));
     }
-    if site.constructor_descriptor().is_some() {
+    if site.kind() != CallbackKind::ConstructorArgument && site.constructor_descriptor().is_some() {
         return Err(fail(
             "unexpected constructor-edge descriptor on ordinary callback",
         ));
@@ -612,7 +620,130 @@ fn select_site<'p, 'c>(
                 fragment
             }
         }
-        CallbackKind::ConstructorArgument => unreachable!(),
+        CallbackKind::ConstructorArgument => {
+            if site.action_index().is_some() {
+                return Err(fail("constructor argument is not a body action"));
+            }
+            let argument_index = site
+                .argument_index()
+                .ok_or_else(|| fail("constructor argument lacks original index"))?;
+            let chain_kind = site
+                .chain_kind()
+                .ok_or_else(|| fail("constructor argument lacks original chain kind"))?;
+            let descriptor = site
+                .constructor_descriptor()
+                .ok_or_else(|| fail("constructor argument lacks selected target ABI"))?;
+            let declared =
+                crate::jvm_class_metadata::method_descriptor(descriptor).map_err(fail)?;
+            if !matches!(
+                declared.result(),
+                crate::jvm_class_metadata::ValueType::Void
+            ) {
+                return Err(fail("constructor target descriptor has nonvoid result"));
+            }
+            let id = site
+                .declaration()
+                .filter(|id| id.is_direct_constructor_of(site.owner()))
+                .ok_or_else(|| fail("constructor argument lacks direct original constructor"))?;
+            let find_constructor = |owner: &'p TypeDecl| -> Result<&'p ConstructorDecl, Frontier> {
+                unique(
+                    owner.members.iter().filter_map(|member| match member {
+                        Member::Constructor(ctor)
+                            if callable_id(
+                                &ctor.original_type_context,
+                                ctor.span,
+                                "constructor_declaration",
+                            ) == Some(id) =>
+                        {
+                            Some(ctor)
+                        }
+                        _ => None,
+                    }),
+                    "exact constructor argument declaration",
+                )
+            };
+            // Raw parser data is owned by the selection cache, not the
+            // prepared-program lifetime. Keep its lookup independent.
+            let raw_ctor = unique(
+                raw.members.iter().filter_map(|member| match member {
+                    Member::Constructor(ctor)
+                        if callable_id(
+                            &ctor.original_type_context,
+                            ctor.span,
+                            "constructor_declaration",
+                        ) == Some(id) =>
+                    {
+                        Some(ctor)
+                    }
+                    _ => None,
+                }),
+                "original constructor argument declaration",
+            )?;
+            let ctor = find_constructor(current)?;
+            parameters(&raw_ctor.params, &ctor.params, site.parameter_names())?;
+            let original_phase = crate::constructor_plan::constructor_phases(raw, raw_ctor)
+                .map_err(|e| fail(format!("original constructor phases: {e:?}")))?;
+            let current_phase = crate::constructor_plan::constructor_phases(current, ctor)
+                .map_err(|e| fail(format!("prepared constructor phases: {e:?}")))?;
+            let (raw_args, args) = match (original_phase.chain, current_phase.chain) {
+                (
+                    crate::constructor_plan::ConstructorChainEntry::Explicit {
+                        kind: raw_kind,
+                        args: raw_args,
+                        ..
+                    },
+                    crate::constructor_plan::ConstructorChainEntry::Explicit { kind, args, .. },
+                ) if raw_kind == chain_kind
+                    && kind == chain_kind
+                    && raw_args.len() == args.len() =>
+                {
+                    (raw_args, args)
+                }
+                _ => {
+                    return Err(fail(
+                        "constructor argument does not belong to same first this/super chain",
+                    ));
+                }
+            };
+            if raw_args.len() != declared.parameters().len() || argument_index >= args.len() {
+                return Err(fail("constructor argument index/target arity differs"));
+            }
+            let node = node_at(root, raw_ctor.span, "constructor_declaration")?;
+            let body = node
+                .child_by_field_name("body")
+                .ok_or_else(|| fail("constructor has no original syntax body"))?;
+            let mut cursor = body.walk();
+            let invocation = body
+                .named_children(&mut cursor)
+                .find(|node| !matches!(node.kind(), "line_comment" | "block_comment"))
+                .filter(|node| node.kind() == "explicit_constructor_invocation")
+                .ok_or_else(|| fail("constructor argument lacks first original invocation"))?;
+            let syntax_args = invocation
+                .child_by_field_name("arguments")
+                .ok_or_else(|| fail("constructor invocation lacks original arguments"))?;
+            let mut cursor = syntax_args.walk();
+            let syntax_args = syntax_args
+                .named_children(&mut cursor)
+                .filter(|node| !matches!(node.kind(), "line_comment" | "block_comment"))
+                .collect::<Vec<_>>();
+            if syntax_args.len() != raw_args.len()
+                || syntax_args[argument_index].byte_range() != range
+            {
+                return Err(fail(
+                    "constructor argument range/index differs from original syntax",
+                ));
+            }
+            context_out = Some(context(
+                index,
+                |ctx| matches!(ctx,OriginalExecutableContext::NamedCallable(actual)if actual==id),
+            )?);
+            BodyFragment::ConstructorArgument {
+                constructor: ctor,
+                chain_kind,
+                argument_index,
+                value: &args[argument_index],
+            }
+        }
         _ => return Err(fail("unsupported callback kind/declaration combination")),
     };
     Ok(SelectedCallback {
@@ -703,7 +834,14 @@ impl<'p, 'c> SelectorSession<'p, 'c> {
         let site = &self.closure.plan().callbacks()[index];
         let cached = &self.originals[self.unit_indices[index]];
         let (parsed, tree) = cached.syntax.as_ref().map_err(Clone::clone)?;
-        select_site(self.program, cached.unit, parsed, tree, site)
+        select_site(
+            self.program,
+            cached.unit,
+            parsed,
+            tree,
+            site,
+            self.closure.plan(),
+        )
     }
     /// Original manifest order is preserved; one failed row cannot hide later
     /// rows. Store this complete vector before borrowing its owned contexts for

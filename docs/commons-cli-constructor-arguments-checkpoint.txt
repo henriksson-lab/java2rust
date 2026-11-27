@@ -1,0 +1,138 @@
+A941 VERIFIED BOUNDED CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
+
+General implementation
+- JVM-only owned constructor-argument epoch: genuine public-javac method-select
+  ExecutableType, exact original constructor/chain/index/argument spans and types,
+  selected owner/module/declaration, declared vs instantiated descriptors and
+  checked operand conversion. Inferred constructor type parameters are observed
+  from SELECT, not guessed from declared erasure or Types.asMemberOf.
+- Original parameter Element identity proves a conservative read-only whole
+  constructor frame. Parameter assignment/compound/incdec reject; array/object
+  mutation through retained references remains allowed. Local/anonymous owners,
+  nonstatic member callers/targets, qualified/explicit-generic chain syntax and
+  unsupported expanded/hidden layouts retain frontiers. Native protocol unchanged.
+- Scaffold retains original argument indices, including preceding pure operands,
+  and proves all chain operands before enabling dynamic callbacks. Selection
+  borrows the exact current constructor argument; it does not mint call IDs.
+- BodyPlan has a distinct PreThis receiver policy, genuine per-argument conversion
+  and current-body provenance. Raw child evaluation/completion happens once,
+  then conversion once. No uninitialized receiver enters Rust; static and genuine
+  other-object operations remain legal. Explicit/implicit this/super uses reject.
+- Callback dispatch requires absent pre-this receiver and authenticates exact
+  constructor declaration, argument index/kind, target descriptor and actual
+  compiled caller method/descriptor/BCI. Actual constructor invocation/final writes
+  remain on the JVM in declaration order. Nested stores have real assignment
+  inventory; the outer argument never gets a fabricated assignment/return grant.
+
+Fresh production evidence
+.tmp/a941-full-cli-opt1-r2/RESULT.json is terminal
+COMPLETE_PINNED_DIAGNOSTIC_NOT_ACCEPTANCE, all guards equal/children reaped.
+26 production sources, 116 pinned files, all420 exact identities/ranges/actions
+AND physical callers unchanged. All420 select. 379 plan/bind; 369 lower, all363
+prior preserved. Added IDs6,19,20,21,159,410. Remaining51 =41 planning+10 lowering
+frontiers. SEMANTIC-DELTA.json records the comparison. Whole CLI crate compilation
+and full behavioral acceptance remain UNPROVED.
+
+.tmp/a941-focused-r2/RESULT.json PASS_BOUNDED_CHECKPOINT:70 test executions,
+including authority2/selection2/plan2, independent14callback/13row constructor
+parity, old constructor actions, Native/generic/result-use/world/interface/
+assignment/primitive contracts,22row generic and17row iteration parity, basic
+callback parity, five runtime tests and seven runtime docs. All bookends equal
+and children reaped. New constructor parity proves two dynamic argument pairs,
+this/super ordering, initializer/final/body order, shared aliases and retained
+Throwable identity stopping construction at nine stages.
+
+Corrected-host attribution is explicit
+The first actual81callback test stopped BEFORE generation on one stale cfg(test)
+assertion: unbound345 (old75selected) instead of339 (new81selected). Only that
+literal and its explanation changed; oracle, caller, selection and production
+bytes stayed unchanged. Exact delta: .tmp/a941-preparation/CARDINALITY-DELTA.json.
+R2 normal compiler dep-info excludes this test file;531 actual compiled inputs
+are byte-identical. R2 production/full-audit and70 focused executions retain
+R2 producer attribution, not a fictitious rerun.
+.tmp/a941-focused-r5/RESULT.json PASS_BOUNDED_CHECKPOINT: corrected current host,
+9 executions (CLI audit4, preparation1, plan2, constructor parity1, basic parity1).
+Uses immutable R3 source snapshot with current bytes and a fresh R5 build target;
+runtime suite explicitly skipped here, with R2 results attributed separately.
+
+.tmp/a941-actual-cli-r5/RESULT.json PASS_SELECTED_ACTUAL_CLI_PARITY: fresh corrected
+host,81 callbacks,120 independent original-Java/generated-Rust rows,33 definitions,
+339 unbound,327.2s, all source/tool/producer/pin guards equal and children reaped.
+Retains exact old113-byte prefix. New actual AmbiguousOptionException closure
+5/6/7/8/413/414 executes message construction, ordered UTF16 strings, inherited
+option identity, matching collection identity and later mutation, empty/null
+options, null collection NPE, polluted Integer CCE and null element rendering.
+Original stdout SHA256:
+fc5a81374074698bdc8477c412661e95511bc3035aecdfbb45fdf4e88ebcdefa.
+The runner independently proves the finite cfg-test delta and all531 normal
+compiled input hashes; it does not broadly waive source equality.
+
+Producers
+Normal CLI .tmp/a941-full-cli-opt1-r2/producer/new-java2rust
+ c0d517429e9fb08515be3885e90729023e5f81eda5ef2883f71150e83f70a2cb
+Normal rlib same directory/libnew_java2rust.rlib
+ 31045e6ae670682ee25e3a9f9b29022634e6f491c2b3f7752dbf9da951c24df7
+R2 API .tmp/a941-focused-r2/producer/root-libtest
+ af330f799b394d4f4d06461c37415e08d2e0fc1e8d04a791fbf2de0dd8761788
+Corrected R5 API .tmp/a941-focused-r5/producer/root-libtest
+ 467c9b13665b336c561b7032321228859082e8837cd3f514f80549019d2043cd
+
+Recipes / preservation
+Actual RUST_MIN_STACK=8388608 for standalone hosts; independent Java oracles and
+javac use8MB. Frozen producers opt1/debug0 with assertions/overflow checks.
+Cargo check --tests PASS (R3,81s); current corrected test host also freshly built.
+Python checkpoint verifier48 tests PASS. Current source's maintained verifier
+has constructor-argument authority/selection/plan/parity cohorts and actual CLI
+support; fresh normal verification uses scripts/audit-commons-cli-jvm.py.
+Use pinned CLI checkout698b238276c0e22e97e4aec703a0b00201d29666 and the documented
+JDK19/offline Cargo cache. Both runners accept an explicit AR environment path.
+
+.tmp/a941-native-wire-preservation/RESULT.json: byte-identical Native/two-argument
+owned metadata on all26 pinned files plus controls, A940 vs current A941 helpers,
+with guarded class/source/tool/JDK/producer evidence. Compressed outputs retain
+raw SHA256 and streamed exact comparison. This is metadata preservation, not a
+new Numbers/RNG/CSV Rust behavior claim. Production changes enter JVM-only plans;
+Native parameterized/result-use and constructor preservation remain covered by
+focused checks. A663 is not promoted; prior unrelated failures remain historical.
+
+Preserved nonpasses / infrastructure recovery
+- R1 focused FAIL_PRESERVED after external /usr/bin/ar changed during verification;
+  full R1 interrupted130. No source fix or weakened tool gate. Fresh R2 uses a
+  pinned copy of current ar8061065559bcfbd4ee1fa2ce241f060ce2d8802120a103cf61d5137d21865c91
+  via existing AR override; .tmp/a941-tools/AR-PIN.json. R1 remains a nonpass.
+- Actual R2 stale-count assertion failure remains a nonpass. R3 corrected host
+  compiled, then runner hit2GiB free-space floor; R4 refused a reused build target
+  before commands. R5 uses a fresh target and passes; no freshness gate changed.
+- Obsolete FAILED Cargo caches A930R1-3, A931R1-2, A932R1-2 and failed A940/A941
+  caches retired with copied producer hashes preserved. Receipts under
+  .tmp/a941-preparation; original Cargo paths are retired, not future replay proof.
+  Sources/reports/copied producers and accepted A940R2 targets retained.
+- /tmp temporarily filled and sandbox startup failed; authorized cleanup removed
+  only obsolete translator incremental caches145,776,640bytes, excluding A939.
+  Final binaries/rlibs/producers untouched. TMP-INCREMENTAL-CLEANUP.json.
+
+Next / architectural assessment
+Goal ACTIVE, all full delivery gates unchanged. New visible constructor frontiers:
+0 is original vararg child results whose GEN consumer becomes a synthetic array;
+211 raw List→List<?> is a checked reifiable wildcard view (no javac unchecked
+warning), distinct from rejected raw List→List<String>/bounded wildcard cases;
+207 is existing string concatenation. Plans:
+.tmp/a941-new-family-review/PLAN.txt and raw-reference-classification/RESULT.json.
+Next bounded batches can combine exact consumer-unboxing, String/String concat
+and genuine reifiable-view/vararg-consumer receipts while retaining old negatives.
+.tmp/a941-nullable-boolean-use-review/PLAN.txt preserves separate field reads and
+lazy unboxing, using already-supported private DefaultParser constructor/null
+handler. .tmp/a941-next-concat-review/PLAN.txt requires constructive whole-expression
+constantness: a constant field alone does not make value-qualified concat constant.
+
+Functional callbacks are a substantial next architectural gate, not21 local fixes:
+.tmp/a942-functional-framework-review/PLAN.txt. Existing JVM references suffice,
+but grounded SAM/capture/adaptation proof, noninitializing Source invokeinterface,
+mechanical closure storage and authenticated synthetic callers are required.
+Captures must live in actual JVM fields/closures, not escaping Rust stack borrows.
+Empty-static nestmate factories avoid unwanted enclosing-class initialization.
+Scoped registration covers a world session; behavior after registration retirement
+needs an explicit world-lifetime design and may require durable ownership. Audit
+found32 apparent syntax sites (17 lambdas/15 references) behind21 first-failure
+callbacks; confirm via an owned census. Timebox public-javac/runtime entry probes
+before a repair campaign; no implementation or gain claim for this family yet.

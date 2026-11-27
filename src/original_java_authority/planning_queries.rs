@@ -147,6 +147,17 @@ impl<'env> PlanningQueries<'env> {
             .selected_invocation_adaptation_snapshot(path, selected, "METHOD")?;
         Ok(Some((selected, adaptation)))
     }
+    pub(crate) fn constructor_chain_argument(
+        &self,
+        path: &Path,
+        caller: &OriginalDeclarationId,
+        kind: ConstructorEdgeKind,
+        index: usize,
+    ) -> Result<Option<VerifiedConstructorArgumentAdaptation<'_>>, String> {
+        self.unit(path)?;
+        self.environment
+            .constructor_chain_argument_snapshot(path, caller, kind, index)
+    }
     pub(crate) fn result_use_for_selected(
         &self,
         path: &Path,

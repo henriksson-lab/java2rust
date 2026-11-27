@@ -1,3 +1,16 @@
+A941 VERIFIED ACTIVE CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
+Read docs/commons-cli-constructor-arguments-checkpoint.txt first.
+Freshfull369/420lowered,ALL363preserved;ALL420select,51remaining.
+Actual81callbacks/120rowsPASS; old113exactprefix. R2focus70PASS andcorrected
+R5host9PASS separatelyattributed; normal531inputsunchangedbyexactcfgtestfix.
+Allfinalsource/tool/producer/pinguardsEqual+childrenreaped. NoRootjobsremainlive.
+GoalACTIVE. WholegeneratedCLIcrate/fullbehavioracceptance UNPROVED.
+Nextconsumer/view/concatbatches mapped; functionalcallbacks needsubstantial
+callable/capture/lifetimeframework entrygate(.tmp/a942-functional-framework-review).
+NoA663promotion; nofreshbroadNumbers/RNG/CSVbehaviorclaim. Sourcepinsuntouched.
+
+----- Earlier checkpoint (historical where superseded) -----
+
 A940 VERIFIED ACTIVE CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
 Read docs/commons-cli-generic-invocations-checkpoint.txt first.
 Fresh full audit:363/420lowered, ALL351preserved,57remaining.

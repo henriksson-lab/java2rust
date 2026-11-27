@@ -318,6 +318,9 @@ pub(crate) fn with_prepared_callbacks<T>(
         if !original.has_iteration_epoch() {
             return Err("jvm_iteration_epoch_required: JVM callback bodies require owned derived iteration observations".into());
         }
+        if !original.has_constructor_argument_epoch() {
+            return Err("jvm_constructor_argument_epoch_required: JVM callback bodies require owned constructor argument observations".into());
+        }
         // These decoded strings belong to the SAME immutable source/codec
         // plan already guarded by expected. Re-reading as UTF8 would change
         // the input for a genuine non-UTF8 loaded original source universe.

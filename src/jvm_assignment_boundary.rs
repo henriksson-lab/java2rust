@@ -348,7 +348,8 @@ fn inventory_with_fields<'body>(
     inventory.scope.enter();
     let params: &[Param] = match fragment {
         BodyFragment::Method(method) => &method.params,
-        BodyFragment::ConstructorStatements { constructor, .. }
+        BodyFragment::ConstructorArgument { constructor, .. }
+        | BodyFragment::ConstructorStatements { constructor, .. }
         | BodyFragment::ConstructorFinalRhs { constructor, .. } => &constructor.params,
         _ => &[],
     };
@@ -361,6 +362,12 @@ fn inventory_with_fields<'body>(
         );
     }
     match fragment {
+        BodyFragment::ConstructorArgument { value, .. } => {
+            // Inventory only real nested stores. The outer constructor operand
+            // uses its distinct sealed invocation conversion, never a return or
+            // assignment destination manufactured from its formal slot.
+            inventory.expression(value);
+        }
         BodyFragment::FieldRhs { field, value }
         | BodyFragment::ConstructorFinalRhs { field, value, .. }
         | BodyFragment::InitializerFinalRhs { field, value, .. } => {

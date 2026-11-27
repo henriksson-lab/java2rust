@@ -90,6 +90,8 @@ pub(crate) struct CallbackSite {
     java_result_type: String,
     constructor_descriptor: Option<String>,
     action_index: Option<usize>,
+    argument_index: Option<usize>,
+    chain_kind: Option<java_ir::ConstructorInvocationKind>,
 }
 impl CallbackSite {
     pub(crate) fn id(&self) -> u32 {
@@ -118,6 +120,12 @@ impl CallbackSite {
     }
     pub(crate) fn action_index(&self) -> Option<usize> {
         self.action_index
+    }
+    pub(crate) fn argument_index(&self) -> Option<usize> {
+        self.argument_index
+    }
+    pub(crate) fn chain_kind(&self) -> Option<java_ir::ConstructorInvocationKind> {
+        self.chain_kind
     }
     pub(crate) fn constructor_descriptor(&self) -> Option<&str> {
         self.constructor_descriptor.as_deref()
@@ -399,6 +407,8 @@ impl<'a> Emitter<'a> {
             java_result_type: result.into(),
             constructor_descriptor: descriptor.map(str::to_string),
             action_index: None,
+            argument_index: None,
+            chain_kind: None,
         });
         self.frontiers.push(Frontier::UnboundCallback(id));
         Ok(format!(
@@ -698,7 +708,7 @@ impl<'a> Emitter<'a> {
         if kind != ConstructorEdgeKind::ImplicitSuper {
             let statement = children(body)
                 .into_iter()
-                .next()
+                .find(|n| !matches!(n.kind(), "line_comment" | "block_comment"))
                 .filter(|n| n.kind() == "explicit_constructor_invocation")
                 .ok_or("missing original this/super statement syntax")?;
             let args = field(statement, "arguments")?;
@@ -713,16 +723,79 @@ impl<'a> Emitter<'a> {
                     "qualified/generic constructor chain needs an explicit scaffold recipe".into(),
                 );
             }
-            let arguments = children(args);
-            let parameter_types =
-                descriptor_parameters(selected.declared_erasure_descriptor(), self.binary_names)?;
+            let arguments = children(args)
+                .into_iter()
+                .filter(|n| !matches!(n.kind(), "line_comment" | "block_comment"))
+                .collect::<Vec<_>>();
+            // A pre-this frame may be enabled only when EVERY original
+            // argument, including retained literal/parameter spelling, has a
+            // genuine same-chain applicability receipt. Missing/unsupported
+            // evidence leaves this metadata scaffold explicitly nonexecutable.
+            let mut chain_supported = true;
+            let mut instantiated = None;
+            for (argument_index, argument) in arguments.iter().enumerate() {
+                let receipt = environment.constructor_chain_argument(
+                    &self.unit.path,
+                    planned.original(),
+                    kind,
+                    argument_index,
+                )?;
+                let Some(receipt) = receipt else {
+                    chain_supported = false;
+                    continue;
+                };
+                let target = receipt.target();
+                let span = receipt.argument_span();
+                if receipt.caller() != planned.original()
+                    || receipt.chain_kind() != kind
+                    || receipt.argument_index() != argument_index
+                    || receipt.argument_count() != arguments.len()
+                    || span.start() != argument.start_byte()
+                    || span.end() != argument.end_byte()
+                    || Some(receipt.chain_span()) != selected.original_site()
+                    || target.kind() != selected.kind()
+                    || target.caller() != selected.caller()
+                    || target.target_binary_owner() != selected.target_binary_owner()
+                    || target.target_module() != selected.target_module()
+                    || target.target_origin() != selected.target_origin()
+                    || target.target_source_declaration() != selected.target_source_declaration()
+                    || target.target_source_owner() != selected.target_source_owner()
+                    || receipt.declared_erasure_descriptor()
+                        != selected.declared_erasure_descriptor()
+                {
+                    return Err(
+                        "constructor argument receipt differs from exact original chain/index"
+                            .into(),
+                    );
+                }
+                if let Some(previous) = instantiated.as_deref() {
+                    if previous != receipt.instantiated_descriptor() {
+                        return Err("constructor arguments disagree on instantiated target".into());
+                    }
+                } else {
+                    instantiated = Some(receipt.instantiated_descriptor().to_owned());
+                }
+                chain_supported &= receipt.frontier().is_none()
+                    && receipt.frame_readonly()
+                    && receipt.conversion().is_some();
+            }
+            let descriptor = if chain_supported {
+                instantiated
+                    .as_deref()
+                    .unwrap_or(selected.declared_erasure_descriptor())
+            } else {
+                selected.declared_erasure_descriptor()
+            };
+            let parameter_types = descriptor_parameters(descriptor, self.binary_names)?;
             if arguments.len() != parameter_types.len() {
                 return Err(
                     "constructor varargs/hidden argument layout requires explicit plan".into(),
                 );
             }
             let mut rendered = vec![];
-            for (argument, ty) in arguments.into_iter().zip(parameter_types) {
+            for (argument_index, (argument, ty)) in
+                arguments.into_iter().zip(parameter_types).enumerate()
+            {
                 let spelling = raw(&self.unit.source, argument)?;
                 let pure = matches!(
                     argument.kind(),
@@ -753,7 +826,16 @@ impl<'a> Emitter<'a> {
                         true,
                         Some(selected.declared_erasure_descriptor()),
                     )?;
-                    self.frontiers.push(Frontier::ConstructorArgumentState(id));
+                    let site = self.callbacks.last_mut().unwrap();
+                    site.argument_index = Some(argument_index);
+                    site.chain_kind = Some(if kind == ConstructorEdgeKind::This {
+                        java_ir::ConstructorInvocationKind::This
+                    } else {
+                        java_ir::ConstructorInvocationKind::Super
+                    });
+                    if !chain_supported {
+                        self.frontiers.push(Frontier::ConstructorArgumentState(id));
+                    }
                     rendered.push(value(&call, &ty, None)?);
                 }
             }
@@ -1035,10 +1117,17 @@ pub(crate) fn plan(
     let mut rendered = render(units, Some(&environment))?;
     let cast_helpers = crate::jvm_cast_helpers::CastHelperPlan::build(environment.clone(), units)?;
     if let Some((relative_path, text)) = cast_helpers.generated_source()? {
-        if rendered.sources.iter().any(|source| source.relative_path == relative_path) {
+        if rendered
+            .sources
+            .iter()
+            .any(|source| source.relative_path == relative_path)
+        {
             return Err("cast helper path collides with an original generated source".into());
         }
-        rendered.sources.push(GeneratedSource { relative_path, text: text.into() });
+        rendered.sources.push(GeneratedSource {
+            relative_path,
+            text: text.into(),
+        });
     }
     environment.validate_unchanged()?;
     for unit in units {
@@ -1072,7 +1161,9 @@ pub(crate) struct ExpectedDefinitionClosure {
     javac_arguments: Vec<std::ffi::OsString>,
 }
 impl ExpectedDefinitionClosure {
-    pub(crate) fn cast_helpers(&self) -> &crate::jvm_cast_helpers::CastHelperCatalog { &self.cast_helpers }
+    pub(crate) fn cast_helpers(&self) -> &crate::jvm_cast_helpers::CastHelperCatalog {
+        &self.cast_helpers
+    }
     pub(crate) fn plan(&self) -> &ForwardingHeaderPlan {
         &self.plan
     }
@@ -1329,5 +1420,9 @@ pub(crate) fn compile_headers(
 mod tests;
 
 #[cfg(test)]
-#[path="jvm_cast_helper_scaffold_tests.rs"]
+#[path = "jvm_cast_helper_scaffold_tests.rs"]
 mod cast_helper_scaffold_contracts;
+
+#[cfg(test)]
+#[path = "jvm_prethis_scaffold_selection_tests.rs"]
+mod prethis_scaffold_selection_contracts;

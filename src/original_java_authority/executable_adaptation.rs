@@ -147,7 +147,7 @@ fn boxed(s: &str) -> Option<(&'static str, &'static str)> {
         _ => return None,
     })
 }
-fn parse_conversion(value: &str, index: usize) -> Result<ArgumentConversion, String> {
+pub(super) fn parse_conversion(value: &str, index: usize) -> Result<ArgumentConversion, String> {
     let f = value.split('\t').collect::<Vec<_>>();
     if f.len() != 9
         || f[0].parse::<usize>().ok() != Some(index)
@@ -235,7 +235,7 @@ fn parse_conversion(value: &str, index: usize) -> Result<ArgumentConversion, Str
         bridge,
     })
 }
-fn parameters(desc: &str) -> Option<Vec<String>> {
+pub(super) fn parameters(desc: &str) -> Option<Vec<String>> {
     if !descriptor(desc, true, true) {
         return None;
     }

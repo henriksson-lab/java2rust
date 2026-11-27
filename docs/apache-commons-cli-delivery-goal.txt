@@ -1,4 +1,15 @@
 Latest active checkpoint, 2026-11-27:
+docs/commons-cli-constructor-arguments-checkpoint.txt records exact pre-this
+constructor argument authority, read-only frames and genuine conversion/caller
+plans. Fresh420 audit369lowered preservesALL363prior; all420select. Actual81/
+120rowCLI and14callback/13rowgeneralconstructorparity PASS. R2focus70 andcorrected
+R5host9 separatelyattributed;531normalcompiledinputsunchangedbycfgtestcounterfix.
+51remain; wholeCLIcrate/fullbehavioracceptance UNPROVED. GoalACTIVE; all delivery
+requirements unchanged. Functional callbackframework audit recorded beforecampaign.
+
+----- Earlier checkpoints (historical where superseded) -----
+
+Latest active checkpoint, 2026-11-27:
 docs/commons-cli-generic-invocations-checkpoint.txt records checked generic
 invocation adaptation and discarded JVM statement routing. Fresh full420 audit
 363lowered preservesALL351prior; actual75callback/113rowCLI and22rowgeneral

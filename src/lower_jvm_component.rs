@@ -69,7 +69,7 @@ fn emit_one_inner(
     if !contains(&ctx.program.types, owner) {
         return Err("JVM body owner belongs to another lowering program".into());
     }
-    let (mut env, locals, method, constructor, statements, rhs, is_static) =
+    let (mut env, locals, method, constructor, statements, rhs, _is_static) =
         match plan.body().fragment() {
             BodyFragment::Method(method) => {
                 let signature = ctx.signatures.required_method_signature(owner, method);
@@ -113,7 +113,10 @@ fn emit_one_inner(
                     false,
                 )
             }
-            BodyFragment::ConstructorFinalRhs {
+            BodyFragment::ConstructorArgument {
+                constructor, value, ..
+            }
+            | BodyFragment::ConstructorFinalRhs {
                 constructor, value, ..
             } => {
                 let signature = ctx
@@ -171,12 +174,13 @@ fn emit_one_inner(
                 true,
             ),
         };
+    let requires_receiver = plan.body().receiver_frame().requires_receiver();
     let result_shape = plan.body().return_shape(ctx.representations);
     let mut params = vec![RustParam {
         name: plan.body().context_name().into(),
         ty: RustType::Raw("&JvmContext<'world>".into()),
     }];
-    if !is_static {
+    if requires_receiver {
         params.push(RustParam {
             name: plan.body().receiver_name().into(),
             ty: RustType::Raw("Option<java2rust_jvm::JavaRef<'world>>".into()),
@@ -208,13 +212,13 @@ fn emit_one_inner(
         current_return_shape: result_shape.as_ref(),
         liveness: &liveness,
         result_propagation_mode: ResultPropagationMode::Propagate,
-        current_receiver: (!is_static).then_some(ReceiverPlan::Shared),
+        current_receiver: requires_receiver.then_some(ReceiverPlan::Shared),
         ..ctx
     };
     // Context/receiver headers remain immutable. Only exact callable binding
     // writes require mutable Rust parameter bindings; mutating an object field
     // or an array element does not reassign its Java reference parameter.
-    let parameter_offset = 1 + usize::from(!is_static);
+    let parameter_offset = 1 + usize::from(requires_receiver);
     for (parameter, rust_parameter) in plan
         .body()
         .parameters()
@@ -242,6 +246,16 @@ fn emit_one_inner(
             body_ctx,
             &ExprRefinements::default(),
         )
+    } else if let Some(conversion) = plan.body().constructor_argument_conversion() {
+        let value = lower_expr_with_refinements(
+            rhs.ok_or("JVM constructor argument lacks expression")?,
+            &env,
+            body_ctx,
+            &ExprRefinements::default(),
+        );
+        let value = super::jvm_world_ops::converted_argument(plan, conversion, value)
+            .map_err(|error| format!("{}: {}", error.code(), error.detail()))?;
+        vec![return_stmt(Some(value), true)]
     } else {
         let value = lower_expr_for_slot_with_refinements(
             rhs.ok_or("JVM RHS fragment lacks expression")?,
@@ -256,7 +270,7 @@ fn emit_one_inner(
         );
         vec![return_stmt(Some(value), true)]
     };
-    if !is_static {
+    if requires_receiver {
         let original = owner
             .source_names
             .as_ref()

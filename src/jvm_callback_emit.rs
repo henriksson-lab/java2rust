@@ -31,19 +31,10 @@ pub(crate) fn emit(
                 "duplicate, stale or unproved callback",
             ));
         }
-        let is_static = match body.fragment() {
-            BodyFragment::Method(method) => {
-                method.modifiers.contains(&crate::java_ir::Modifier::Static)
-            }
-            BodyFragment::FieldRhs { field, .. } => {
-                field.modifiers.contains(&crate::java_ir::Modifier::Static)
-            }
-            BodyFragment::StaticBlock { .. } => true,
-            _ => false,
-        };
-        out.push_str(&format!(" {id} => {{\n if slots.len() != {} || frame.receiver.is_some() == {is_static} {{ return Err(java2rust_jvm::Error::Host(java2rust_jvm::HostError {{ operation: \"callback arity/receiver\", code: -111 }})); }}\n",body.parameters().len()));
+        let requires_receiver = body.receiver_frame().requires_receiver();
+        out.push_str(&format!(" {id} => {{\n if slots.len() != {} || frame.receiver.is_some() != {requires_receiver} {{ return Err(java2rust_jvm::Error::Host(java2rust_jvm::HostError {{ operation: \"callback arity/receiver\", code: -111 }})); }}\n",body.parameters().len()));
         let mut args = vec!["self".to_owned()];
-        if !is_static {
+        if requires_receiver {
             args.push("frame.receiver".into());
         }
         for (index, param) in body.parameters().iter().enumerate() {
@@ -526,7 +517,9 @@ fn validate_selected_body(
                     if manifest.declaration()==Some(original));
         let constructor_body = matches!(
             body.fragment(),
-            BodyFragment::ConstructorStatements { .. } | BodyFragment::ConstructorFinalRhs { .. }
+            BodyFragment::ConstructorArgument { .. }
+                | BodyFragment::ConstructorStatements { .. }
+                | BodyFragment::ConstructorFinalRhs { .. }
         );
         let valid_method = match (manifest.kind(), body.fragment()) {
             (CallbackKind::MethodBody, BodyFragment::Method(_)) => {
@@ -534,6 +527,22 @@ fn validate_selected_body(
                     && manifest
                         .declaration()
                         .is_some_and(|decl| decl.original_name() == call.method_name())
+            }
+            (
+                CallbackKind::ConstructorArgument,
+                BodyFragment::ConstructorArgument {
+                    chain_kind,
+                    argument_index,
+                    ..
+                },
+            ) => {
+                same_declaration
+                    && call.method_name() == "<init>"
+                    && manifest.argument_index() == Some(argument_index)
+                    && manifest.chain_kind() == Some(chain_kind)
+                    && manifest.action_index().is_none()
+                    && body.constructor_argument_conversion().is_some()
+                    && manifest.constructor_descriptor() == body.constructor_argument_descriptor()
             }
             (CallbackKind::ConstructorStatements, BodyFragment::ConstructorStatements { .. })
             | (CallbackKind::ConstructorFinalRhs, BodyFragment::ConstructorFinalRhs { .. }) => {

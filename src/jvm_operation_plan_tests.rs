@@ -21,14 +21,14 @@ fn exact_fragment_requires_actual_member_and_original_lexical_owner() {
     let owner = &parsed.program.types[0];
     let current = method(owner);
     let context=parsed.original_syntax.executable_contexts().iter().find(|c|matches!(c,OriginalExecutableContext::NamedCallable(id)if id.is_direct_method_of(owner_id(owner).unwrap()))).unwrap();
-    let (result, roots) = validate_fragment(owner, BodyFragment::Method(current), context).unwrap();
+    let (result, roots) = validate_fragment(owner, BodyFragment::Method(current), context, None).unwrap();
     assert_eq!(result, JavaType::Primitive(PrimitiveType::Int));
     assert_eq!(roots.len(), 1);
     let copied = current.clone();
-    assert!(validate_fragment(owner, BodyFragment::Method(&copied), context).is_err());
+    assert!(validate_fragment(owner, BodyFragment::Method(&copied), context, None).is_err());
     let mut other = parsed.program.types[1].clone();
     other.members.push(Member::Method(copied));
-    assert!(validate_fragment(&other, BodyFragment::Method(method(&other)), context).is_err());
+    assert!(validate_fragment(&other, BodyFragment::Method(method(&other)), context, None).is_err());
 }
 #[test]
 fn initializer_fragment_rejects_equal_but_foreign_rhs() {
@@ -44,7 +44,7 @@ fn initializer_fragment_rejects_equal_but_foreign_rhs() {
         .iter()
         .find(|c| matches!(c, OriginalExecutableContext::FieldInitializer { .. }))
         .unwrap();
-    assert!(validate_fragment(owner, BodyFragment::FieldRhs { field, value }, context).is_ok());
+    assert!(validate_fragment(owner, BodyFragment::FieldRhs { field, value }, context, None).is_ok());
     let copied = value.clone();
     assert!(
         validate_fragment(
@@ -53,7 +53,8 @@ fn initializer_fragment_rejects_equal_but_foreign_rhs() {
                 field,
                 value: &copied
             },
-            context
+            context,
+            None,
         )
         .is_err()
     );
@@ -471,7 +472,7 @@ fn nested_try_completion_is_a_statement_frontier_before_native_catches() {
     let method = method(owner);
     let context=method.original_type_context.as_ref().unwrap().executable_contexts().iter().find(|context|matches!(context,OriginalExecutableContext::NamedCallable(id)if id.matches_declaration_span(method.span))).unwrap();
     assert_eq!(
-        validate_fragment(owner, BodyFragment::Method(method), context)
+        validate_fragment(owner, BodyFragment::Method(method), context, None)
             .unwrap_err()
             .code(),
         "jvm_try_completion"
