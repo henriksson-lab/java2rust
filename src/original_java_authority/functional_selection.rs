@@ -6,6 +6,8 @@ use executable_selection::{path, span};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+mod method_references;
+pub(crate) use method_references::VerifiedMethodReferenceSelection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FunctionalBodyKind {
@@ -164,6 +166,7 @@ pub(super) struct OwnedFunctionalSelection {
     method_parameters:Vec<VerifiedMethodTypeParameter>,
     positive: bool,
     frontier: String,
+    reference: Option<VerifiedMethodReferenceSelection>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FunctionalEpoch {
@@ -272,6 +275,9 @@ pub(crate) struct FunctionalObservation<'a> {
     row: &'a OwnedFunctionalSelection,
 }
 impl FunctionalObservation<'_> {
+    pub(crate) fn selected_reference(&self) -> Option<&VerifiedMethodReferenceSelection> {
+        self.row.reference.as_ref()
+    }
     pub(crate) fn source(&self) -> &Path {
         &self.row.source
     }
@@ -701,6 +707,7 @@ fn parse_row_with_parameters(f:&[String],sources:&BTreeMap<PathBuf,String>,parse
         method_parameters,
         positive,
         frontier: f[43].clone(),
+        reference: None,
     };
     if !positive {
         if row.frontier.is_empty() || !f[46].is_empty() {
@@ -1051,6 +1058,8 @@ pub(super) fn parse_epoch(
     let mut summary = false;
     let mut final_epoch = false;
     let mut keys = BTreeSet::new();
+    let mut references = vec![];
+    let mut reference_summary = None;
     for line in tail.split_inclusive('\n') {
         let mut c = line.trim_end_matches('\n').split('\t');
         let tag = c.next().unwrap_or("");
@@ -1060,6 +1069,10 @@ pub(super) fn parse_epoch(
             }
             let f = c.map(decode64).collect::<Result<Vec<_>, _>>()?;
             match tag {
+                "FUNCTIONAL_REFERENCE_SELECTION_V1" => references.push(f),
+                "FUNCTIONAL_REFERENCE_EPOCH_V1" => {
+                    if reference_summary.replace(f).is_some() { return Err("duplicate reference epoch".into()); }
+                }
                 "FUNCTIONAL_SELECTION_V1" => {
                     let row = parse_row_with_parameters(&f, sources, parsed,&parameters)?;
                     if !keys.insert((
@@ -1145,6 +1158,7 @@ pub(super) fn parse_epoch(
     for row in &mut rows {
         validate_implementation(row, &classes)?;
     }
+    method_references::attach(&mut rows, references, reference_summary, sources, parsed)?;
     Ok((rest, FunctionalEpoch { rows, classes,parameters }))
 }
 impl VerifiedOriginalEnvironment {

@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Authenticate a protocol-only javac reference census; never translation/parity."""
+import sys
+sys.dont_write_bytecode = True
+import argparse, base64, json, os, shutil, struct
+from pathlib import Path
+import checkpoint_support as support
+from checkpoint_process import run_child
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', type=Path, required=True)
+    parser.add_argument('--workspace', type=Path, required=True)
+    parser.add_argument('--jdk-home', type=Path, required=True)
+    parser.add_argument('--source-manifest', type=Path, required=True,
+                        help='Existing provenance report containing sources/path/raw_sha256/encoding')
+    args = parser.parse_args()
+    root, work, jdk = args.root.resolve(), args.workspace.absolute(), args.jdk_home.resolve()
+    if work.exists(): raise RuntimeError('fresh protocol workspace required')
+    work.mkdir()
+    for name in ('classes', 'empty', 'tmp'): (work / name).mkdir()
+    manifest = json.loads(args.source_manifest.read_text())
+    files = manifest['sources']
+    if not files or len({r['path'] for r in files}) != len(files): raise RuntimeError('invalid source census')
+    source = root / 'src/original_java_authority/OwnedBindingAnalysis.java'
+    frozen = work / source.name
+    shutil.copy2(source, frozen)
+    payload = bytearray(struct.pack('>II', 0x4a325332, len(files)))
+    for row in files:
+        path = Path(row['path']).resolve()
+        if support.sha(path) != row['raw_sha256']: raise RuntimeError('pinned input drift: ' + str(path))
+        for data in (str(path).encode(), row['encoding'].encode(), path.read_bytes()):
+            payload.extend(struct.pack('>I', len(data))); payload.extend(data)
+    request = work / 'request.bin'; request.write_bytes(payload)
+    protected = support.file_rows([source, frozen, request, args.source_manifest,
+        Path(__file__), root / 'scripts/checkpoint_support.py', root / 'scripts/checkpoint_process.py',
+        jdk / 'bin/java', jdk / 'bin/javac', jdk / 'lib/modules', jdk / 'release',
+        *[Path(r['path']) for r in files]])
+    env = {k:v for k,v in os.environ.items() if k not in
+           ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS', 'CLASSPATH')}
+    env.update(LANG='C.UTF-8', LC_ALL='C.UTF-8', TZ='UTC', TMPDIR=str(work / 'tmp'))
+    result = {'status':'RUNNING', 'scope':__doc__, 'protected':protected,
+              'commands':[], 'host_java_stack':'JDK default', 'external_javac_stack':'8MiB'}
+    save = lambda: support.atomic_json(work / 'RESULT.json', result)
+    save()
+    try:
+        for label, command in [
+            ('compile-collector', [str(jdk/'bin/javac'), '-J-Xss8m', '-proc:none', '-g:none',
+                '-encoding', 'UTF-8', '-classpath', str(work/'empty'), '-sourcepath', str(work/'empty'),
+                '-d', str(work/'classes'), str(frozen)]),
+            ('owned-packet', ['/bin/bash', '-c', 'exec "$1" -cp "$2" OwnedBindingAnalysis --per-source-v2 "$3" --jvm-result-use-v1 < "$4"',
+                'owned-protocol', str(jdk/'bin/java'), str(work/'classes'), str(work/'empty'), str(request)])]:
+            support.check_rows(protected, 'protocol inputs')
+            if shutil.disk_usage(work).free < 2*2**30: raise RuntimeError('2GiB reserve')
+            entry = {'label':label, 'command':command, 'environment':env}
+            result['commands'].append(entry); save()
+            entry['outcome'] = run_child(command, root, env, work/(label+'.stdout'), work/(label+'.stderr'), 240)
+            support.check_rows(protected, 'protocol inputs'); entry['guards_equal'] = True; save()
+            if not support.lifecycle_ok(entry['outcome']): raise RuntimeError(label+' failed')
+            if label=='compile-collector':
+                classes = support.frozen_tree_rows(work/'classes')
+                result['compiled_collector'] = classes
+                protected.update(support.file_rows([work/'classes'/p for p in classes]))
+        rows = []
+        for line in (work/'owned-packet.stdout').read_text().splitlines():
+            if line.startswith('FUNCTIONAL_REFERENCE_SELECTION_V1\t'):
+                fields=[base64.b64decode(v,validate=True).decode() for v in line.split('\t')[1:]]
+                if len(fields)!=26: raise RuntimeError('reference schema mismatch')
+                rows.append({'source':fields[0], 'expression':fields[3], 'qualifier_graph':fields[10],
+                    'qualifier_descriptor':fields[11], 'mode':fields[7], 'qualifier_element':fields[8],
+                    'member_name':fields[14], 'member_descriptor':fields[15], 'varargs':fields[17],
+                    'status':fields[24], 'frontier':fields[25]})
+        result.update(status='PASS_PROTOCOL_ONLY_NOT_TRANSLATION_OR_PARITY', references=rows,
+                      sources=len(files), selected=sum(r['status']=='SELECTED' for r in rows))
+    except BaseException as exc:
+        result.update(status='FAIL_PRESERVED', error=repr(exc)); raise
+    finally:
+        support.check_rows(protected, 'protocol inputs')
+        result.update(final_guards_equal=True, all_started_children_reaped=all(
+            'outcome' in c and support.lifecycle_ok({**c['outcome'],'exit_code':0}) for c in result['commands']))
+        save()
+    print(result['status'], 'references',len(rows),'selected',result['selected'])
+
+if __name__=='__main__': main()

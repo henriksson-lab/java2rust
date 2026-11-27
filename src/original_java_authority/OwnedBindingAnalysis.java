@@ -1340,12 +1340,48 @@ public final class OwnedBindingAnalysis {
         final JavacTask task;final Trees trees;final ResultUses uses;final List<Site> sites=new ArrayList<>();
         final Set<TypeElement> generated=Collections.newSetFromMap(new IdentityHashMap<>());
         static final class Site {
-            Scan scan;CompilationUnitTree unit;Tree tree,body;TypeElement owner;String[] row;
+            Scan scan;CompilationUnitTree unit;Tree tree,body;TypeElement owner;String[] row,reference;
             List<VariableElement> parameters=new ArrayList<>();ExecutableType ground;int observations;String fieldIdentity="";
         }
         Functionals(JavacTask task,Trees trees,ResultUses uses){this.task=task;this.trees=trees;this.uses=uses;}
         static String tuple(String...fields){StringJoiner out=new StringJoiner("\t");for(String f:fields)out.add(Base64.getEncoder().encodeToString(f.getBytes(StandardCharsets.UTF_8)));return out.toString();}
         String origin(TypeElement type){return uses.sourceTargetFacts.containsKey(type)?"SOURCE":"CLASS";}
+        // Materialize selected-member facts before GENERATE mutates the trees.
+        // A selection is metadata, not an executable factory/body receipt.
+        void reference(Site site,MemberReferenceTree node,TreePath current) {
+            Scan scan=site.scan;String[] r=new String[26];Arrays.fill(r,"");site.reference=r;
+            r[0]=site.row[0];r[1]=site.row[11];r[2]=site.row[12];r[3]=site.row[13];
+            Tree qualifier=node.getQualifierExpression();
+            long a=scan.positions.getStartPosition(site.unit,qualifier),b=scan.positions.getEndPosition(site.unit,qualifier);
+            if(a<0||b<=a||b>scan.source.length())throw new IllegalStateException("method reference qualifier position missing");
+            r[4]=Long.toString(a);r[5]=Long.toString(b);r[6]=scan.source.substring((int)a,(int)b);
+            r[7]=node.getMode().name();r[9]=qualifier.getKind().name();
+            r[23]="PUBLIC_JAVAC_ORIGINAL_METHOD_REFERENCE_SELECTION_V1";r[24]="UNSUPPORTED";r[25]="NON_EXECUTABLE_REFERENCE_TARGET";
+            Element selected=trees.getElement(current);
+            if(!(selected instanceof ExecutableElement))return;
+            ExecutableElement method=(ExecutableElement)selected;
+            if(!(method.getEnclosingElement() instanceof TypeElement)||site.owner==null)return;
+            TreePath qp=new TreePath(current,qualifier);Element qe=trees.getElement(qp);TypeMirror qt=trees.getTypeMirror(qp);
+            // javac models array constructors with a pseudo executable/owner
+            // outside the declared-type/module world. Keep a diagnostic, not
+            // an ordinary member receipt or a global analysis failure.
+            if(node.getMode()==MemberReferenceTree.ReferenceMode.NEW&&qt.getKind()==TypeKind.ARRAY){r[25]="ARRAY_CONSTRUCTOR_REFERENCE";return;}
+            r[8]=qe==null?"NONE":qe.getKind().name();r[10]=scan.describeTypeSelection(qt);r[11]=scan.jvmTypeDescriptor(qt);
+            r[12]=uses.target(method.getEnclosingElement().asType(),scan);
+            r[13]=method.getKind().name();r[14]=method.getSimpleName().toString();
+            r[15]=scan.descriptorOf((ExecutableType)scan.types.erasure(method.asType()));
+            r[16]=scan.modifiers(method);r[17]=Boolean.toString(method.isVarArgs());
+            TreePath declaration=trees.getPath(method);
+            if(declaration!=null&&uses.sourceTargetFacts.containsKey((TypeElement)method.getEnclosingElement())) {
+                CompilationUnitTree unit=declaration.getCompilationUnit();Tree tree=declaration.getLeaf();
+                long start=scan.positions.getStartPosition(unit,tree),end=scan.positions.getEndPosition(unit,tree);
+                if(start>=0&&end>start)try {
+                    String text=unit.getSourceFile().getCharContent(true).toString();
+                    r[18]=unit.getSourceFile().toUri().toString();r[19]=Long.toString(start);r[20]=Long.toString(end);r[21]=text.substring((int)start,(int)end);
+                }catch(IOException failure){throw new IllegalStateException(failure);}
+            }
+            r[22]=uses.target(site.owner.asType(),scan);r[24]="SELECTED";r[25]="";
+        }
         void unsupported(Site site,String reason){site.row[42]="UNSUPPORTED";site.row[43]=reason;site.row[46]="";}
         boolean objectMethod(ExecutableElement method,Scan scan){
             TypeElement object=scan.elements.getTypeElement("java.lang.Object");
@@ -1376,6 +1412,7 @@ public final class OwnedBindingAnalysis {
                     if(c!=null){r[1]=c.kind;r[2]=Long.toString(c.start);r[3]=Long.toString(c.end);r[4]=source.substring((int)c.start,(int)c.end);r[5]=c.name;r[6]=Long.toString(c.ownerStart);r[7]=Long.toString(c.ownerEnd);r[8]=source.substring((int)c.ownerStart,(int)c.ownerEnd);r[9]=elements.getBinaryName(c.owner).toString();}
                     for(TreePath p=getCurrentPath();p!=null;p=p.getParentPath())if(p.getLeaf() instanceof ClassTree){Element e=trees.getElement(p);if(e instanceof TypeElement)site.owner=(TypeElement)e;break;}
                     sites.add(site);
+                    if(!lambda)reference(site,(MemberReferenceTree)node,getCurrentPath());
                     TypeMirror target=trees.getTypeMirror(getCurrentPath());
                     if(!(target instanceof DeclaredType)){unsupported(site,"NON_DECLARED_FUNCTIONAL_TARGET");return;}
                     DeclaredType actual=(DeclaredType)target;TypeElement targetOwner=(TypeElement)actual.asElement();
@@ -1502,6 +1539,7 @@ public final class OwnedBindingAnalysis {
             if(opaque[0])for(Site site:sites)if(site.owner==owner){site.row[49]="true";unsupported(site,"OPAQUE_FUNCTIONAL_GENERATE_SUBTREE");}
         }
         void emit(CaptureManager manager,int errors)throws Exception {
+            int referenceCount=0,selectedReferenceCount=0;
             for(Site site:sites){
                 String[] row=site.row;
                 if(errors==0 && site.observations==0 && generated.contains(site.owner)
@@ -1514,7 +1552,9 @@ public final class OwnedBindingAnalysis {
                     row[45]="PUBLIC_JAVAC_STATIC_FIELD_IDENTITY_V1";row[46]="PUBLIC_JAVAC_ORIGINAL_PARAMETER_IDENTITY_V1";row[51]=site.fieldIdentity;
                 }
                 record("FUNCTIONAL_SELECTION_V1",row);
+                if(site.reference!=null){record("FUNCTIONAL_REFERENCE_SELECTION_V1",site.reference);referenceCount++;if(site.reference[24].equals("SELECTED"))selectedReferenceCount++;}
             }
+            record("FUNCTIONAL_REFERENCE_EPOCH_V1",Integer.toString(referenceCount),Integer.toString(selectedReferenceCount),Integer.toString(referenceCount-selectedReferenceCount),"PUBLIC_JAVAC_ORIGINAL_METHOD_REFERENCE_EPOCH_V1");
             for(Map.Entry<String,ByteArrayOutputStream> entry:manager.generated.entrySet()){byte[] bytes=entry.getValue().toByteArray();record("FUNCTIONAL_CLASS_BYTES_V1",entry.getKey(),sha(bytes),Base64.getEncoder().encodeToString(bytes));}
             record("FUNCTIONAL_EPOCH_V1",Integer.toString(sites.size()),Integer.toString(manager.generated.size()),Integer.toString(errors),"PUBLIC_JAVAC_FUNCTIONAL_EPOCH_V1");
         }

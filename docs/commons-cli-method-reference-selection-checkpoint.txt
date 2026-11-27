@@ -1,0 +1,67 @@
+A954 ORIGINAL METHOD-REFERENCE SELECTIONS — 2026-11-27 — CLI UNFULFILLED
+
+Owned javac now materializes selected method-reference member facts before
+GENERATE mutates trees. New JVM-only sidecars retain exact source/site/qualifier,
+reference mode, qualifier element/tree/type/erasure, selected owner/origin/module,
+kind/name/erased ABI/modifiers/varargs, actual Source declaration when present and
+lexical caller. Source methods/constructors use genuine declaration IDs, including
+the selected overload; no OriginalCallSite or original method is invented.
+
+A separate terminal census checks selected/unsupported totals against every
+original method-reference syntax site. Rust binds each frame to the exact parser
+site, qualifier child, member name, lexical Source owner and genuine direct Source
+declaration. Duplicate/omitted/malformed frames fail. Historical packets without
+sidecars retain no selected-reference grant. Metadata is NOT functional execution:
+existing METHOD_REFERENCE_FRONTIER rows and caller-sensitive fences remain intact.
+Original LMF target/varargs adaptation and source-owned factory/member execution
+are still outstanding, as are public carrier access facts and Source callbacks.
+
+Current evidence, all final guards equal and all started children reaped:
+- .tmp/a954-methodref-protocol-r2/RESULT.json:
+  PASS_PROTOCOL_ONLY_NOT_TRANSLATION_OR_PARITY. Fresh frozen Java collector,
+  exact26 source bytes authenticated against existing pin provenance; all15
+  references SELECTED. Includes Paths.get String/String[] varargs, unbound
+  Integer.compareTo and bound Source Options.addOptionGroup returning Options
+  into a void SAM. Qualifier census is declared erased classes, with no new
+  type-variable/capture operands. Ran BEFORE the corrected Rust build.
+- .tmp/a954-focused-r2/RESULT.json: PASS_BOUNDED_CHECKPOINT. Nineteen selected
+  tests: owned parser1, method references1, existing functional authority6,
+  source-member scaffold1, functional factories2, executable callback parity1,
+  CLI audit4 and component contracts3. New contract covers static/constructor/
+  unbound/bound/varargs references, exact Source overload/constructor identities,
+  array-constructor negative, completeness/forgery rejection and no execution
+  grant. Maintained verifier includes method-reference-authority, minimum1.
+  Root libtest SHA256 00fbb8013c6404849840b653bc4a9c7f9eca257a5bccd1c6ce5bea2ee9ed1a00
+  CLI libtest SHA256 803583c1fa1821bbf9ef3ecd939f0e9fff1aaa895d5803de36670ffa39cc4565
+- .tmp/a954-owned-diagnostic-r1/RESULT.json:
+  COMPLETED_PROTOCOL_DIAGNOSTIC_NOT_DELIVERY, probe_exit_code0. The same frozen
+  R2 opt0 regular rlib accepted the entire actual pinned26-source packet through
+  VerifiedOriginalEnvironment::analyze_jvm. Reused the established guarded small
+  diagnostic host recipe; this is not a normal translation or parity producer.
+  Regular rlib SHA256 2f62749053d3e50cad99998eea287ccb39aea34ecd79bda0372ebc475ab407c5
+
+RUST_MIN_STACK=8388608 for Rust hosts; opt0/debug0, assertions/overflow retained,
+incrementalfalse. JDK19, external javac -J-Xss8m, actual owned JVM default stack,
+UTC/C.UTF-8, Java option environment cleared. All five promoted compiler/test/
+runner files byte-equal the passing R2 snapshot. New maintained protocol runner:
+python3 scripts/verify-owned-method-reference-protocol.py --root "$ROOT" --workspace "$FRESH" --jdk-home "$JAVA_HOME" --source-manifest "$PINNED_PROVENANCE_REPORT"
+
+Preserved initial failure: A954 focusedR1 discovered that javac's array constructor
+pseudo executable has an owner with no module. Ordinary declared-member rendering
+crashed. The corrected producer keeps ARRAY_CONSTRUCTOR_REFERENCE explicitly
+unsupported; the new genuine array negative passes. No CLI references are removed.
+R1 existing contracts/parity passed, but its overall checkpoint failed; do not
+promote that epoch. Earlier pure-Java protocolR1 predates this correction.
+
+No fresh full CLI translation, full generated Rust crate, actual public132/11,
+runtime suite or Numbers/RNG/CSV execution. A951396/420 is historical diagnostic
+evidence only. Full CLI goal remains ACTIVE/unfulfilled. Keep the15-member census
+and full eager converter family in scope; next authenticate actual LMF joins and
+compiler-owned language factory/forwarder members through existing Source ClassKeys
+with per-member proofs and complete reachable Rust callbacks.
+
+All jobs terminal. Only failed R1 build-target retired, with copied-host hash checks
+and .tmp/a954-target-retirement.json. Keep R2 build-target/regular rlib dependencies
+for subsequent diagnostics, frozen snapshots, copied hosts, reports, A951normalR2,
+offline Cargo, corpus pins and A663. About21GiB free, heavy builds serial,2GiB
+reserve. Agents remain account-limited. A953 source-member catalog remains intact.

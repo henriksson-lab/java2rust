@@ -1,3 +1,26 @@
+A954 METHOD-REFERENCE SELECTIONS — 2026-11-27 — CLI UNFULFILLED
+Read docs/commons-cli-method-reference-selection-checkpoint.txt. Owned pre-GEN
+javac selected-member facts now bind exact reference/qualifier/owner/ABI/Source
+method identities with a complete separate terminal census. Metadata only; refs
+remain execution-frontier rows, caller-sensitive fences unchanged. New contract
+includes Source overloads, bound/unbound/varargs, forgery/completeness negatives
+and explicit unsupported array constructor; no fabricated original methods.
+Fresh corrected protocolR2: pinned26/all15 SELECTED. Frozen focusedR2:19 selected
+checks incl callback parity PASS. SAME R2 regular rlib accepts full actual CLI
+packet through owned Rust analysis API (diagnosticR1), not translation/parity.
+All final guards equal/reaped; five promoted code/runner files equal R2 snapshot.
+Initial focusedR1 array pseudo-owner module crash retained, corrected in R2.
+No new full CLI Rust/parity/runtime/Numbers/RNG/CSV pass. Latest A951396/420 is
+historical. Goal ACTIVE/unfulfilled. Next actual LMF/adaptation authentication,
+source-owned factory/member planning/binding, carrier facts and Rust callback
+closure; all15 refs/full eager converter family remain in scope. Read A952 design.
+No live jobs/guards. Failed A954R1 target retired with receipt; KEEP R2 target/
+regular rlib deps plus frozen sources/copied hosts/reports. About21GiB free;
+heavy builds serial,2GiB reserve. Preserve A951normalR2/offlineCargo/pins/A663.
+Agents account-limited. A953 source-member catalog retained.
+
+----- Historical checkpoints below -----
+
 A953 SOURCE MEMBER CATALOG — 2026-11-27 — CLI UNFULFILLED
 Read docs/commons-cli-source-member-checkpoint.txt. Source header rendering and
 compile_headers now retain an authenticated compiler-owned private original-lookup
