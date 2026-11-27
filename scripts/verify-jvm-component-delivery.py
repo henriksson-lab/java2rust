@@ -202,7 +202,6 @@ def main(argv=None):
                 raise RuntimeError('reuse requires a successful delivery-runner checkpoint')
             # Finite recipe/fixture waiver requires actual compiled-input exclusion.
             relative_fixture = fixture.relative_to(root) if fixture.is_relative_to(root) else None
-            dep_info.validate_source_delta(old_rows, rows, relative_fixture)
             archived_tools = dep_info.archived_tool_rows(
                 old_result['tools'], tool_rows, root, old / 'source', old_rows)
             old_roles = {name: old_result['roles'][name] for name in ('cli', 'regular-rlib')}
@@ -237,7 +236,10 @@ def main(argv=None):
                 proof_kind = 'explicit_current_supplement_not_historical_bookend'
             artifacts[str(proof_path)] = support.sha(proof_path)
             proof = json.loads(proof_path.read_text())
-            dep_info.recreate_proof(proof, old_roles, log, old / 'source', waiver_roots)
+            dep_info.recreate_proof(proof, old_roles, log, old / 'source', proof['waived_roots'])
+            additional_roots = waiver_roots + [str(root / p) for p in sorted(dep_info.RETRY_RECIPES)]
+            additional_exclusions = dep_info.validate_additional_exclusions(proof, additional_roots)
+            dep_info.validate_source_delta(old_rows, rows, relative_fixture)
             if not old_result.get('dep_info_proof'):
                 dep_info.validate_original_supplement(proof)
             for entry in proof['roles'].values():
@@ -252,9 +254,10 @@ def main(argv=None):
             artifacts.update(support.file_rows([old / 'RESULT.json', old / 'SOURCE-ROWS.json']))
             result['reused_compiled_input_proof'] = {
                 'path': str(proof_path), 'sha256': support.sha(proof_path), 'kind': proof_kind,
-                'waived_roots': sorted(set(waiver_roots)),
+                'waived_roots': proof['waived_roots'],
+                'additional_compiled_input_exclusions': additional_exclusions,
                 'archived_recipe_tool_rows': archived_tools,
-                'source_delta_policy': 'exact three reviewed recipes and fixture only; all excluded from actual compiled inputs',
+                'source_delta_policy': 'exact reviewed recipes and fixture only; all excluded from actual compiled inputs',
             }
             roles = [(name, old_result['roles'][name]['path'], record) for name, record in [('cli', old_cli), ('regular-rlib', old_lib)]]
             result['producer_epoch'] = {'kind': 'reused_normal_pair', 'checkpoint': str(old), 'fresh_main_compiler': False}

@@ -225,7 +225,7 @@ pub use crate::jvm_callback_audit::{JvmAuditReport, JvmAuditRequest, audit};
 mod bundle;
 pub use bundle::{
     CallbackBundle, CallbackComponentRequest, CallbackIdentity, CallbackSelection,
-    CallbackSelectionManifest, compile_callbacks,
+    CallbackSelectionManifest, CallbackManifestRequest, compile_callbacks, discover_callbacks,
 };
 
 /// Shared callback preparation is borrowed only for one closure invocation.

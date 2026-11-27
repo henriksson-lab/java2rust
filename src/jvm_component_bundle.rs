@@ -74,6 +74,16 @@ pub struct CallbackComponentRequest {
     pub selection: CallbackSelection,
 }
 
+/// Discover exact original callback requests without compiling headers or bodies.
+/// The returned identities are request data, never executable authority.
+#[derive(Debug, Clone)]
+pub struct CallbackManifestRequest {
+    pub source_inputs: Arc<LoadedSourcePlan>,
+    pub source_files: Vec<PathBuf>,
+    pub jdk_home: PathBuf,
+    pub workspace: PathBuf,
+}
+
 /// Immutable generated transport, not a Rust-compilation or parity verdict.
 /// Class assets are the compiler's authenticated expected definitions only.
 pub struct CallbackBundle {
@@ -270,36 +280,58 @@ fn choose(
     }
 }
 
-/// Compile through the existing selected SOURCE callback emitter exactly once.
-/// Selection requests never construct or replace an original compiler receipt.
-pub fn compile_callbacks(request: &CallbackComponentRequest) -> Result<CallbackBundle, String> {
-    request
-        .source_inputs
-        .validate_unchanged()
-        .map_err(|e| e.to_string())?;
-    let selected_units = request
-        .source_inputs
-        .select(&request.source_files)
-        .map_err(|e| e.to_string())?;
-    if selected_units.is_empty() {
-        return Err("callback component requires a nonempty original source census".into());
+struct CallbackManifestFrame<'a> {
+    original: &'a Arc<VerifiedOriginalEnvironment>,
+    plan: &'a scaffold::ForwardingHeaderPlan,
+    units: &'a [SourceUnit],
+    callbacks: &'a [CallbackIdentity],
+    protected: &'a [PathBuf],
+    workspace: &'a Path,
+}
+
+fn validate_census(callbacks: &[CallbackIdentity]) -> Result<(), String> {
+    let mut unique = BTreeSet::new();
+    for callback in callbacks {
+        let id = callback
+            .id
+            .ok_or("compiler callback manifest is missing ID")?;
+        if !unique.insert(id) {
+            return Err("duplicate compiler callback manifest ID".into());
+        }
     }
-    let mut protected = vec![request.jdk_home.canonicalize().map_err(|e| e.to_string())?];
-    for unit in request.source_inputs.units() {
-        protected.push(
-            unit.canonical_path()
-                .parent()
-                .ok_or("original source has no parent")?
-                .to_owned(),
-        );
-    }
-    protected.sort();
-    protected.dedup();
-    let workspace = fresh_location(&request.workspace, &protected)?;
-    create_private_directory(&workspace)?;
+    Ok(())
+}
+
+fn with_callback_manifest<T>(
+    request: &CallbackManifestRequest,
+    run: impl FnOnce(CallbackManifestFrame<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     let mut original_guard = None;
-    let mut expected_guard = None;
     let outcome = (|| {
+        request
+            .source_inputs
+            .validate_unchanged()
+            .map_err(|e| e.to_string())?;
+        let selected_units = request
+            .source_inputs
+            .select(&request.source_files)
+            .map_err(|e| e.to_string())?;
+        if selected_units.is_empty() {
+            return Err("callback manifest requires a nonempty original source census".into());
+        }
+        let mut protected = vec![request.jdk_home.canonicalize().map_err(|e| e.to_string())?];
+        for unit in request.source_inputs.units() {
+            protected.push(
+                unit.canonical_path()
+                    .parent()
+                    .ok_or("original source has no parent")?
+                    .to_owned(),
+            );
+        }
+        protected.sort();
+        protected.dedup();
+        let workspace = fresh_location(&request.workspace, &protected)?;
+        create_private_directory(&workspace)?;
         let original = Arc::new(VerifiedOriginalEnvironment::analyze_jvm_inputs(
             &request.jdk_home,
             &request.source_inputs,
@@ -318,12 +350,74 @@ pub fn compile_callbacks(request: &CallbackComponentRequest) -> Result<CallbackB
             .iter()
             .map(|site| identity(site, &units))
             .collect::<Result<Vec<_>, _>>()?;
+        validate_census(&callbacks)?;
+        run(CallbackManifestFrame {
+            original: &original,
+            plan: &plan,
+            units: &units,
+            callbacks: &callbacks,
+            protected: &protected,
+            workspace: &workspace,
+        })
+    })();
+    let mut failures = Vec::new();
+    if let Err(e) = request.source_inputs.validate_unchanged() {
+        failures.push(e.to_string());
+    }
+    if let Some(original) = original_guard {
+        if let Err(e) = original.validate_unchanged() {
+            failures.push(e);
+        }
+    }
+    finish_bookends(outcome, failures)
+}
+
+fn finish_bookends<T>(outcome: Result<T, String>, failures: Vec<String>) -> Result<T, String> {
+    if failures.is_empty() {
+        outcome
+    } else {
+        Err(match outcome {
+            Ok(_) => failures.join("\n"),
+            Err(e) => format!("{e}\n{}", failures.join("\n")),
+        })
+    }
+}
+
+/// Return the complete genuine callback census, even when some bodies or native
+/// declarations are unsupported. No headers, body plans or Rust are compiled.
+/// An empty census is valid discovery data; selecting an empty component is not.
+pub fn discover_callbacks(
+    request: &CallbackManifestRequest,
+) -> Result<CallbackSelectionManifest, String> {
+    with_callback_manifest(request, |frame| {
+        Ok(CallbackSelectionManifest {
+            schema: 1,
+            callbacks: frame.callbacks.to_vec(),
+        })
+    })
+}
+
+/// Compile through the existing selected SOURCE callback emitter exactly once.
+/// Selection requests never construct or replace an original compiler receipt.
+pub fn compile_callbacks(request: &CallbackComponentRequest) -> Result<CallbackBundle, String> {
+    let manifest_request = CallbackManifestRequest {
+        source_inputs: Arc::clone(&request.source_inputs),
+        source_files: request.source_files.clone(),
+        jdk_home: request.jdk_home.clone(),
+        workspace: request.workspace.clone(),
+    };
+    let mut expected_guard = None;
+    let outcome = with_callback_manifest(&manifest_request, |frame| {
+        let CallbackManifestFrame {
+            original,
+            plan,
+            units,
+            callbacks,
+            protected,
+            workspace,
+        } = frame;
         if callbacks.is_empty() {
             return Err("callback component has no original callbacks".into());
-        }
-        let mut unique = BTreeSet::new();
-        if callbacks.iter().any(|c| !unique.insert(c.id)) {
-            return Err("duplicate compiler callback manifest ID".into());
         }
         let non_callback_frontiers = plan
             .frontiers()
@@ -337,7 +431,7 @@ pub fn compile_callbacks(request: &CallbackComponentRequest) -> Result<CallbackB
                 "all-callback component has non-callback frontiers: {non_callback_frontiers:?}"
             ));
         }
-        let ids = choose(&request.selection, &callbacks)?;
+        let ids = choose(&request.selection, callbacks)?;
         let original_observations_sha256 = digest(original.observations().as_bytes());
         let header_sources = plan
             .sources()
@@ -350,7 +444,7 @@ pub fn compile_callbacks(request: &CallbackComponentRequest) -> Result<CallbackB
             })
             .collect::<BTreeMap<_, _>>();
         let expected = Arc::new(scaffold::compile_headers(
-            &plan,
+            plan,
             &scaffold::JavacRequest {
                 jdk_home: request.jdk_home.clone(),
                 workspace: workspace.join("headers"),
@@ -366,7 +460,7 @@ pub fn compile_callbacks(request: &CallbackComponentRequest) -> Result<CallbackB
                 canonical_owner: String::new(),
                 methods: vec![],
             },
-            original,
+            Arc::clone(original),
             Arc::clone(&expected),
             &ids,
         )?;
@@ -406,7 +500,7 @@ pub fn compile_callbacks(request: &CallbackComponentRequest) -> Result<CallbackB
             .iter()
             .map(|(name, bytes)| (name.clone(), digest(bytes)))
             .collect::<BTreeMap<_, _>>();
-        let sources = selected_units.iter().map(|unit| serde_json::json!({"path":unit.canonical_path(),"raw_sha256":unit.raw_sha256(),"encoding":unit.encoding().name()})).collect::<Vec<_>>();
+        let sources = units.iter().map(|unit| serde_json::json!({"path":unit.path(),"raw_sha256":unit.raw_sha256(),"encoding":unit.encoding().name()})).collect::<Vec<_>>();
         let selected_callbacks = callbacks
             .iter()
             .filter(|c| selected_ids.contains(&c.id.unwrap()))
@@ -428,19 +522,12 @@ pub fn compile_callbacks(request: &CallbackComponentRequest) -> Result<CallbackB
             rust: compiled.rust,
             assets: compiled.assets,
             manifest,
-            protected_roots: protected,
+            protected_roots: protected.to_vec(),
         })
-    })();
-    // Run every available bookend even when an earlier stage returned Err.
+    });
+    // Header tool/dependency bookends also run after compilation errors. Shared
+    // discovery has already performed every available source/original bookend.
     let mut failures = Vec::new();
-    if let Err(e) = request.source_inputs.validate_unchanged() {
-        failures.push(e.to_string());
-    }
-    if let Some(original) = original_guard {
-        if let Err(e) = original.validate_unchanged() {
-            failures.push(e);
-        }
-    }
     if let Some(expected) = expected_guard {
         if let Err(e) = expected.plan().validate_unchanged() {
             failures.push(e);
@@ -459,14 +546,7 @@ pub fn compile_callbacks(request: &CallbackComponentRequest) -> Result<CallbackB
             }
         }
     }
-    if failures.is_empty() {
-        outcome
-    } else {
-        Err(match outcome {
-            Ok(_) => failures.join("\n"),
-            Err(e) => format!("{e}\n{}", failures.join("\n")),
-        })
-    }
+    finish_bookends(outcome, failures)
 }
 
 #[cfg(test)]
@@ -608,5 +688,30 @@ mod tests {
             "existing output must not be overwritten"
         );
         fs::remove_dir_all(parent).unwrap();
+    }
+    #[test]
+    fn discovery_empty_census_is_valid_but_selected_component_still_requires_work() {
+        assert!(validate_census(&[]).is_ok());
+        assert!(
+            CallbackSelectionManifest {
+                schema: 1,
+                callbacks: vec![]
+            }
+            .validate()
+            .is_err()
+        );
+        let first = site();
+        let mut other = first.clone();
+        other.original_range = 40..50;
+        assert!(
+            validate_census(&[first.clone(), other]).is_err(),
+            "distinct sites must not share a compiler ID"
+        );
+        let mut missing = first;
+        missing.id = None;
+        assert!(validate_census(&[missing]).is_err());
+        let error = finish_bookends::<()>(Err("stage failed".into()), vec!["post drift".into()])
+            .unwrap_err();
+        assert!(error.contains("stage failed") && error.contains("post drift"));
     }
 }

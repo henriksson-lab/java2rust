@@ -145,6 +145,7 @@ class ReusePolicyContracts(unittest.TestCase):
         after = dict(before)
         after['scripts/verify-jvm-component-delivery.py'] = 'new recipe'
         after['scripts/jvm_component_dep_info.py'] = 'new helper'
+        after['scripts/verify-commons-cli-component.py'] = 'reviewed usage-exit recipe fix'
         after['tests/fixtures/delivery/caller.rs'] = 'new caller'
         h.validate_source_delta(before, after, 'tests/fixtures/delivery')
         for path in ['src/lib.rs','Cargo.toml','runtime/java-jvm/src/lib.rs','scripts/checkpoint_support.py', 'tests/fixtures/other/source.java']:
@@ -157,7 +158,7 @@ class ReusePolicyContracts(unittest.TestCase):
             (root/'scripts').mkdir()
             old = root/'snapshot'
             (old/'scripts').mkdir(parents=True)
-            recipe = 'scripts/verify-jvm-component-delivery.py'
+            recipe = 'scripts/verify-commons-cli-component.py'
             (root/recipe).write_text('current recipe')
             (old/recipe).write_text('old recipe')
             external = root/'rustc'
@@ -192,6 +193,39 @@ class ReusePolicyContracts(unittest.TestCase):
                 fixture.capture()
         finally:
             fixture.tearDown()
+
+    def test_new_recipe_exclusion_replays_old_roots_without_rewriting_them(self):
+        fixture = DepInfoContracts('test_retained_replay_after_target_retired_and_oracle_edited')
+        fixture.setUp()
+        try:
+            proof = fixture.capture()
+            original_roots = list(proof['waived_roots'])
+            extra = [fixture.source / p for p in h.RETRY_RECIPES]
+            fixture.replay(proof)
+            self.assertEqual(h.validate_additional_exclusions(proof, extra),
+                             sorted(str(p.resolve()) for p in extra))
+            self.assertEqual(proof['waived_roots'], original_roots)
+            fixture.replay(proof)
+        finally:
+            fixture.tearDown()
+
+    def test_new_recipe_embedded_in_either_old_role_is_not_waivable(self):
+        for role in ('cli', 'regular-rlib'):
+            with self.subTest(role=role):
+                fixture = DepInfoContracts('test_retained_replay_after_target_retired_and_oracle_edited')
+                fixture.setUp()
+                try:
+                    recipe = fixture.source / 'scripts/verify-commons-cli-component.py'
+                    recipe.parent.mkdir()
+                    recipe.write_text('embedded before new retry policy')
+                    source = Path(fixture.roles[role]['cargo_artifact']['target']['src_path'])
+                    fixture.write_info(role, [source, recipe])
+                    proof = fixture.capture()  # Original roots did not waive this recipe.
+                    fixture.replay(proof)
+                    with self.assertRaisesRegex(ValueError, 'normal compiled input'):
+                        h.validate_additional_exclusions(proof, [recipe])
+                finally:
+                    fixture.tearDown()
 
 
 if __name__ == '__main__':

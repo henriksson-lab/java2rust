@@ -201,10 +201,26 @@ def recreate_proof(proof, roles, cargo_log, source_root, waived_roots):
 
 
 RETRY_RECIPES = frozenset({
+    'scripts/verify-commons-cli-component.py',
     'scripts/verify-jvm-component-delivery.py',
     'scripts/jvm_component_dep_info.py',
     'scripts/test_jvm_component_dep_info.py',
 })
+
+
+def validate_additional_exclusions(proof, roots):
+    """After exact proof replay, independently exclude newly reviewed recipes.
+
+    Historical waiver roots are immutable. A newer retry policy must prove its
+    extra roots absent from BOTH actual compiled closures, not rewrite that proof.
+    """
+    require(set(proof['roles']) == {'cli', 'regular-rlib'}, 'exclusion role census differs')
+    requested = sorted(set(str(Path(p).resolve()) for p in roots))
+    for entry in proof['roles'].values():
+        dependencies = [Path(p).resolve() for p in entry['dependencies']]
+        require(all(not any(p == Path(r) or p.is_relative_to(Path(r)) for r in requested)
+                    for p in dependencies), 'new retry waiver is a normal compiled input')
+    return requested
 
 
 def validate_source_delta(old_rows, current_rows, fixture_relative):

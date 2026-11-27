@@ -26,6 +26,7 @@ fn main() -> ExitCode {
         );
         eprintln!("       new-java2rust jvm-audit --primary dir --jdk-home JDK19 --workspace fresh-directory --report report.json");
         eprintln!("       new-java2rust jvm-component --primary dir --jdk-home JDK19 --workspace fresh-directory --out-dir fresh-directory [--selection selection.json]");
+        eprintln!("       new-java2rust jvm-callbacks --primary dir --jdk-home JDK19 --workspace fresh-directory --out manifest.json");
         eprintln!("Java source options: --source-encoding <UTF-8|ISO-8859-1> (default UTF-8), or --source-encodings-manifest <file> (complete discovery codec map)");
         return ExitCode::from(2);
     };
@@ -44,6 +45,13 @@ fn main() -> ExitCode {
         return match run_jvm_component(&primary_path, jdk_home, workspace, &out_dir, selection.as_deref(), &source_policy) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => { eprintln!("jvm-component: {error}"); ExitCode::from(1) }
+        };
+    }
+
+    if let Args::JvmCallbacks { primary_path, jdk_home, workspace, out } = args {
+        return match run_jvm_callbacks(&primary_path, jdk_home, workspace, &out, &source_policy) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => { eprintln!("jvm-callbacks: {error}"); ExitCode::from(1) }
         };
     }
 
@@ -280,6 +288,12 @@ fn main() -> ExitCode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Args {
+    JvmCallbacks {
+        primary_path: String,
+        jdk_home: PathBuf,
+        workspace: PathBuf,
+        out: PathBuf,
+    },
     JvmComponent {
         primary_path: String,
         jdk_home: PathBuf,
@@ -545,6 +559,19 @@ fn run_jvm_component(
     bundle.write_to(out_dir)
 }
 
+fn run_jvm_callbacks(
+    primary: &str, jdk_home: PathBuf, workspace: PathBuf, out: &Path,
+    policy: &CliSourceInputPolicy,
+) -> Result<(), String> {
+    if fs::symlink_metadata(out).is_ok() { return Err("callback manifest output must be fresh".into()); }
+    let inputs = load_jvm_audit_inputs(primary, policy)?;
+    let request = new_java2rust::jvm_component::CallbackManifestRequest {
+        source_inputs: inputs.plan, source_files: inputs.compiled_paths, jdk_home, workspace,
+    };
+    let manifest = new_java2rust::jvm_component::discover_callbacks(&request)?;
+    write_jvm_audit_report(out, &manifest)
+}
+
 fn cached_emission_paths(primary_root: &str, selected: &[String], primary: &[new_java2rust::BatchSource]) -> Result<Vec<String>,String> {
     let mut paths = Vec::new();
     for selected in selected {
@@ -572,6 +599,24 @@ fn parse_args_inner(
     let mut context_dir_packages = Vec::new();
     let mut context_dirs_are_emitted = false;
     let mut args = args.peekable();
+    if args.peek().is_some_and(|arg| arg == "jvm-callbacks") {
+        args.next();
+        let (mut primary, mut jdk, mut workspace, mut out) = (None, None, None, None);
+        while let Some(flag) = args.next() {
+            let value = args.next()?;
+            if value.starts_with('-') { return None; }
+            match flag.as_str() {
+                "--primary" if primary.is_none() => primary = Some(value),
+                "--jdk-home" if jdk.is_none() => jdk = Some(PathBuf::from(value)),
+                "--workspace" if workspace.is_none() => workspace = Some(PathBuf::from(value)),
+                "--out" if out.is_none() => out = Some(PathBuf::from(value)),
+                "--source-encoding" if source_encoding.is_none() => *source_encoding = Some(SourceEncoding::from_name(&value)?),
+                "--source-encodings-manifest" if source_manifest.is_none() => *source_manifest = Some(PathBuf::from(value)),
+                _ => return None,
+            }
+        }
+        return Some(Args::JvmCallbacks { primary_path: primary?, jdk_home: jdk?, workspace: workspace?, out: out? });
+    }
     if args.peek().is_some_and(|arg| arg == "jvm-component") {
         args.next();
         let (mut primary, mut jdk, mut workspace, mut out_dir, mut selection) = (None, None, None, None, None);
@@ -4167,6 +4212,15 @@ mod jvm_component_cli_contracts {
             args.drain(at..at + 2);
             assert!(parse_args_with_source_inputs(args.into_iter()).is_none(), "{flag}");
         }
+        let discovery = ["jvm-callbacks", "--primary", "sources", "--jdk-home", "jdk", "--workspace", "work", "--out", "manifest.json"];
+        let (args, _) = parse_args_with_source_inputs(discovery.into_iter().map(str::to_owned)).unwrap();
+        assert_eq!(args, Args::JvmCallbacks { primary_path: "sources".into(), jdk_home: "jdk".into(), workspace: "work".into(), out: "manifest.json".into() });
+        for flag in ["--primary", "--jdk-home", "--workspace", "--out"] {
+            let mut args = discovery.into_iter().map(str::to_owned).collect::<Vec<_>>();
+            let at = args.iter().position(|arg| arg == flag).unwrap();
+            args.drain(at..at + 2);
+            assert!(parse_args_with_source_inputs(args.into_iter()).is_none(), "{flag}");
+        }
     }
     #[test]
     fn component_selection_is_explicit_and_preserves_codec_policy() {
@@ -4183,6 +4237,12 @@ mod jvm_component_cli_contracts {
         ] {
             assert!(parse_args_with_source_inputs(command(&extra).into_iter()).is_none(), "{extra:?}");
         }
+        for flag in ["--selection", "--primary-file", "--out"] {
+            assert!(parse_args_with_source_inputs([
+                "jvm-callbacks", "--primary", "sources", "--jdk-home", "jdk",
+                "--workspace", "work", "--out", "manifest.json", flag, "extra",
+            ].into_iter().map(str::to_owned)).is_none(), "{flag}");
+        }
     }
     #[test]
     fn invalid_selection_fails_before_compiler_workspace_or_output_creation() {
@@ -4197,6 +4257,12 @@ mod jvm_component_cli_contracts {
             assert!(!root.join("work").exists());
             assert!(!root.join("out").exists());
         }
+        let manifest = root.join("existing.json");
+        fs::write(&manifest, b"retained output").unwrap();
+        assert!(run_jvm_callbacks("absent-primary", root.join("absent-jdk"), root.join("work"),
+            &manifest, &CliSourceInputPolicy::Uniform(SourceEncoding::Utf8)).is_err());
+        assert_eq!(fs::read(&manifest).unwrap(), b"retained output");
+        assert!(!root.join("work").exists());
         fs::remove_dir_all(root).unwrap();
     }
 }

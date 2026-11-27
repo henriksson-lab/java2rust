@@ -1,0 +1,1741 @@
+{
+  "schema": 1,
+  "scope": "selected_diagnostic_demand_spec_not_execution_authority",
+  "source_base": "primary",
+  "corpus": {
+    "name": "Apache Commons CLI",
+    "version": "1.9.0",
+    "git_commit": "698b238276c0e22e97e4aec703a0b00201d29666",
+    "pin116_sha256": "9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1",
+    "sources": [
+      {
+        "source": "org/apache/commons/cli/AlreadySelectedException.java",
+        "raw_sha256": "45ecede06ff7222c60330d587fed5f06c2c576a579b368d214c6600c0adab01b",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/AmbiguousOptionException.java",
+        "raw_sha256": "70f35131600c7098ad0a76b3a3402dc70f571fe1e286a0fabac16e3d5dbfa19a",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/BasicParser.java",
+        "raw_sha256": "c7cb7a149762d9e8490c1071366e452b39f72cc7563ee86c2731aa59590caf72",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/Char.java",
+        "raw_sha256": "d1fc4320e775fcbc34637306ad918e3f827ac332754002f59915830bc8736c9b",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/CommandLine.java",
+        "raw_sha256": "ce2e5e88604a122db2ebe01f844ec15168ddc903c46dfcc89ae440f427cbb261",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/CommandLineParser.java",
+        "raw_sha256": "b6cf1ecb6ca1c671e54158f8d089b0797315fe9a484af0c49c06f487b798211c",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/Converter.java",
+        "raw_sha256": "cbc8ecd7b1f365cb07474f1cf84a80e92762d67e79d9b9289645679412fb727a",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/DefaultParser.java",
+        "raw_sha256": "370e06f753d80715bcf51be17460a78a77d05dd047932efed3ebc935190b9c35",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/DeprecatedAttributes.java",
+        "raw_sha256": "d391ff014773f41b5971189f6b814ee4567f537d82267c32bfb15c3d048c7383",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/GnuParser.java",
+        "raw_sha256": "994b3c9b6f8f35dee06b585b429294e72acae2103855038b3dacb996a31145bc",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/HelpFormatter.java",
+        "raw_sha256": "85424f9fe6cee3f42bdc34066ab83af2732ad980f965801d3ccc8e540d620f99",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/MissingArgumentException.java",
+        "raw_sha256": "9d0451ee10266f0c2e522845fe4eec4c46a7739604c8a8420d224c5948c214ee",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/MissingOptionException.java",
+        "raw_sha256": "bcbbf1f65700c581afee0247723c6c15837fd642069c82a12fb672cb1593c9be",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/Option.java",
+        "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/OptionBuilder.java",
+        "raw_sha256": "6884c09f7b93cebab9239d2f2a00f50084427fb414e2854097e50319d7bf01bd",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/OptionGroup.java",
+        "raw_sha256": "d59d77cc9e84fb2b297598292a50e0807b408d9dfae38d2bfa5b675a90ae422a",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/OptionValidator.java",
+        "raw_sha256": "a3338a0f999e55d203a281a8fcca6597afd888d750c7a759745fbb8bf322bd68",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/Options.java",
+        "raw_sha256": "0f973c6c5d8d8bfa27c10b3b8c64f09378a4ad13852594260a7fbaac4b01a986",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/ParseException.java",
+        "raw_sha256": "a66b696e81911aa8482e1ecbe4ba3e3ac2d1475a4a32214f352c99ec7ea7bf59",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/Parser.java",
+        "raw_sha256": "025dab1b4d10e8f56ed41ca970b6fb287c4a571f34ca59b690a9a7a148b9b6db",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/PatternOptionBuilder.java",
+        "raw_sha256": "b4ec2c929cb92c17de34f96869fb9b9cabf669b5d2c53f7f25a164d5e62855f9",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/PosixParser.java",
+        "raw_sha256": "2a8a5bc1c0c50ed04cd7eaeb7df5ea1269d38a235c3205e1f3853ef4f0a66907",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/TypeHandler.java",
+        "raw_sha256": "5aa4de967e6e88626bc63d9b1bce8d7eac793d74dcdb26980b1dd3d85875a8ff",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/UnrecognizedOptionException.java",
+        "raw_sha256": "d6a5b482b501dd89c6af41ca0ff71b2de98a6b0ee229a1d57977b7a36a2d0278",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/Util.java",
+        "raw_sha256": "8c22127d91bbbe1f888f7f75af83ee433803fb5ece5716468a38e093ae426f38",
+        "encoding": "UTF-8"
+      },
+      {
+        "source": "org/apache/commons/cli/package-info.java",
+        "raw_sha256": "8f706951a6286a908a567f06bf232bad27fd362bb6f2672f743a95682d744a6d",
+        "encoding": "UTF-8"
+      }
+    ]
+  },
+  "expected": {
+    "callbacks": 420,
+    "selected": 93,
+    "unbound": 327,
+    "original_rows": 131,
+    "original_stdout_sha256": "a06d7dcc60223a8d17669265439489a5bbb699db516059f993476baf60b51d8f",
+    "prior120_stdout_sha256": "fc5a81374074698bdc8477c412661e95511bc3035aecdfbb45fdf4e88ebcdefa"
+  },
+  "callbacks": [
+    {
+      "raw_sha256": "45ecede06ff7222c60330d587fed5f06c2c576a579b368d214c6600c0adab01b",
+      "encoding": "UTF-8",
+      "kind": "ConstructorArgument",
+      "original_owner_identity": "OriginalDeclarationId { range: (902, 2685), kind: \"class_declaration\", raw_name: \"AlreadySelectedException\", lexical_owners: [\"class_declaration:AlreadySelectedException@902\"], original_unit_bytes: 2686 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (1513, 1791), kind: \"constructor_declaration\", raw_name: \"AlreadySelectedException\", lexical_owners: [\"class_declaration:AlreadySelectedException@902\", \"constructor_declaration:AlreadySelectedException@1513\"], original_unit_bytes: 2686 }",
+      "original_range": {
+        "start": 1606,
+        "end": 1752
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/AlreadySelectedException.java",
+      "argument_index": 0,
+      "chain_kind": "This",
+      "constructor_descriptor": "(Ljava/lang/String;Lorg/apache/commons/cli/OptionGroup;Lorg/apache/commons/cli/Option;)V",
+      "id": 0
+    },
+    {
+      "raw_sha256": "45ecede06ff7222c60330d587fed5f06c2c576a579b368d214c6600c0adab01b",
+      "encoding": "UTF-8",
+      "kind": "ConstructorFinalRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (902, 2685), kind: \"class_declaration\", raw_name: \"AlreadySelectedException\", lexical_owners: [\"class_declaration:AlreadySelectedException@902\"], original_unit_bytes: 2686 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2055, 2245), kind: \"constructor_declaration\", raw_name: \"AlreadySelectedException\", lexical_owners: [\"class_declaration:AlreadySelectedException@902\", \"constructor_declaration:AlreadySelectedException@2055\"], original_unit_bytes: 2686 }",
+      "original_range": {
+        "start": 2156,
+        "end": 2245
+      },
+      "action_index": 0,
+      "source": "org/apache/commons/cli/AlreadySelectedException.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 1
+    },
+    {
+      "raw_sha256": "45ecede06ff7222c60330d587fed5f06c2c576a579b368d214c6600c0adab01b",
+      "encoding": "UTF-8",
+      "kind": "ConstructorFinalRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (902, 2685), kind: \"class_declaration\", raw_name: \"AlreadySelectedException\", lexical_owners: [\"class_declaration:AlreadySelectedException@902\"], original_unit_bytes: 2686 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2055, 2245), kind: \"constructor_declaration\", raw_name: \"AlreadySelectedException\", lexical_owners: [\"class_declaration:AlreadySelectedException@902\", \"constructor_declaration:AlreadySelectedException@2055\"], original_unit_bytes: 2686 }",
+      "original_range": {
+        "start": 2156,
+        "end": 2245
+      },
+      "action_index": 1,
+      "source": "org/apache/commons/cli/AlreadySelectedException.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 2
+    },
+    {
+      "raw_sha256": "45ecede06ff7222c60330d587fed5f06c2c576a579b368d214c6600c0adab01b",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (902, 2685), kind: \"class_declaration\", raw_name: \"AlreadySelectedException\", lexical_owners: [\"class_declaration:AlreadySelectedException@902\"], original_unit_bytes: 2686 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2406, 2462), kind: \"method_declaration\", raw_name: \"getOption\", lexical_owners: [\"class_declaration:AlreadySelectedException@902\", \"method_declaration:getOption@2406\"], original_unit_bytes: 2686 }",
+      "original_range": {
+        "start": 2432,
+        "end": 2462
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/AlreadySelectedException.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 3
+    },
+    {
+      "raw_sha256": "45ecede06ff7222c60330d587fed5f06c2c576a579b368d214c6600c0adab01b",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (902, 2685), kind: \"class_declaration\", raw_name: \"AlreadySelectedException\", lexical_owners: [\"class_declaration:AlreadySelectedException@902\"], original_unit_bytes: 2686 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2618, 2683), kind: \"method_declaration\", raw_name: \"getOptionGroup\", lexical_owners: [\"class_declaration:AlreadySelectedException@902\", \"method_declaration:getOptionGroup@2618\"], original_unit_bytes: 2686 }",
+      "original_range": {
+        "start": 2654,
+        "end": 2683
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/AlreadySelectedException.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 4
+    },
+    {
+      "raw_sha256": "70f35131600c7098ad0a76b3a3402dc70f571fe1e286a0fabac16e3d5dbfa19a",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (978, 2694), kind: \"class_declaration\", raw_name: \"AmbiguousOptionException\", lexical_owners: [\"class_declaration:AmbiguousOptionException@978\"], original_unit_bytes: 2695 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (1354, 1950), kind: \"method_declaration\", raw_name: \"createMessage\", lexical_owners: [\"class_declaration:AmbiguousOptionException@978\", \"method_declaration:createMessage@1354\"], original_unit_bytes: 2695 }",
+      "original_range": {
+        "start": 1453,
+        "end": 1950
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/AmbiguousOptionException.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 5
+    },
+    {
+      "raw_sha256": "70f35131600c7098ad0a76b3a3402dc70f571fe1e286a0fabac16e3d5dbfa19a",
+      "encoding": "UTF-8",
+      "kind": "ConstructorArgument",
+      "original_owner_identity": "OriginalDeclarationId { range: (978, 2694), kind: \"class_declaration\", raw_name: \"AmbiguousOptionException\", lexical_owners: [\"class_declaration:AmbiguousOptionException@978\"], original_unit_bytes: 2695 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2256, 2469), kind: \"constructor_declaration\", raw_name: \"AmbiguousOptionException\", lexical_owners: [\"class_declaration:AmbiguousOptionException@978\", \"constructor_declaration:AmbiguousOptionException@2256\"], original_unit_bytes: 2695 }",
+      "original_range": {
+        "start": 2367,
+        "end": 2405
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/AmbiguousOptionException.java",
+      "argument_index": 0,
+      "chain_kind": "Super",
+      "constructor_descriptor": "(Ljava/lang/String;Ljava/lang/String;)V",
+      "id": 6
+    },
+    {
+      "raw_sha256": "70f35131600c7098ad0a76b3a3402dc70f571fe1e286a0fabac16e3d5dbfa19a",
+      "encoding": "UTF-8",
+      "kind": "ConstructorFinalRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (978, 2694), kind: \"class_declaration\", raw_name: \"AmbiguousOptionException\", lexical_owners: [\"class_declaration:AmbiguousOptionException@978\"], original_unit_bytes: 2695 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2256, 2469), kind: \"constructor_declaration\", raw_name: \"AmbiguousOptionException\", lexical_owners: [\"class_declaration:AmbiguousOptionException@978\", \"constructor_declaration:AmbiguousOptionException@2256\"], original_unit_bytes: 2695 }",
+      "original_range": {
+        "start": 2351,
+        "end": 2469
+      },
+      "action_index": 0,
+      "source": "org/apache/commons/cli/AmbiguousOptionException.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 7
+    },
+    {
+      "raw_sha256": "70f35131600c7098ad0a76b3a3402dc70f571fe1e286a0fabac16e3d5dbfa19a",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (978, 2694), kind: \"class_declaration\", raw_name: \"AmbiguousOptionException\", lexical_owners: [\"class_declaration:AmbiguousOptionException@978\"], original_unit_bytes: 2695 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2606, 2692), kind: \"method_declaration\", raw_name: \"getMatchingOptions\", lexical_owners: [\"class_declaration:AmbiguousOptionException@978\", \"method_declaration:getMatchingOptions@2606\"], original_unit_bytes: 2695 }",
+      "original_range": {
+        "start": 2653,
+        "end": 2692
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/AmbiguousOptionException.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 8
+    },
+    {
+      "raw_sha256": "bcbbf1f65700c581afee0247723c6c15837fd642069c82a12fb672cb1593c9be",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (935, 2831), kind: \"class_declaration\", raw_name: \"MissingOptionException\", lexical_owners: [\"class_declaration:MissingOptionException@935\"], original_unit_bytes: 2832 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (1286, 1771), kind: \"method_declaration\", raw_name: \"createMessage\", lexical_owners: [\"class_declaration:MissingOptionException@935\", \"method_declaration:createMessage@1286\"], original_unit_bytes: 2832 }",
+      "original_range": {
+        "start": 1352,
+        "end": 1771
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/MissingOptionException.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 210
+    },
+    {
+      "raw_sha256": "bcbbf1f65700c581afee0247723c6c15837fd642069c82a12fb672cb1593c9be",
+      "encoding": "UTF-8",
+      "kind": "ConstructorArgument",
+      "original_owner_identity": "OriginalDeclarationId { range: (935, 2831), kind: \"class_declaration\", raw_name: \"MissingOptionException\", lexical_owners: [\"class_declaration:MissingOptionException@935\"], original_unit_bytes: 2832 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2071, 2226), kind: \"constructor_declaration\", raw_name: \"MissingOptionException\", lexical_owners: [\"class_declaration:MissingOptionException@935\", \"constructor_declaration:MissingOptionException@2071\"], original_unit_bytes: 2832 }",
+      "original_range": {
+        "start": 2143,
+        "end": 2172
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/MissingOptionException.java",
+      "argument_index": 0,
+      "chain_kind": "This",
+      "constructor_descriptor": "(Ljava/lang/String;)V",
+      "id": 211
+    },
+    {
+      "raw_sha256": "bcbbf1f65700c581afee0247723c6c15837fd642069c82a12fb672cb1593c9be",
+      "encoding": "UTF-8",
+      "kind": "ConstructorStatements",
+      "original_owner_identity": "OriginalDeclarationId { range: (935, 2831), kind: \"class_declaration\", raw_name: \"MissingOptionException\", lexical_owners: [\"class_declaration:MissingOptionException@935\"], original_unit_bytes: 2832 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2071, 2226), kind: \"constructor_declaration\", raw_name: \"MissingOptionException\", lexical_owners: [\"class_declaration:MissingOptionException@935\", \"constructor_declaration:MissingOptionException@2071\"], original_unit_bytes: 2832 }",
+      "original_range": {
+        "start": 2128,
+        "end": 2226
+      },
+      "action_index": 0,
+      "source": "org/apache/commons/cli/MissingOptionException.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 212
+    },
+    {
+      "raw_sha256": "bcbbf1f65700c581afee0247723c6c15837fd642069c82a12fb672cb1593c9be",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (935, 2831), kind: \"class_declaration\", raw_name: \"MissingOptionException\", lexical_owners: [\"class_declaration:MissingOptionException@935\"], original_unit_bytes: 2832 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2759, 2829), kind: \"method_declaration\", raw_name: \"getMissingOptions\", lexical_owners: [\"class_declaration:MissingOptionException@935\", \"method_declaration:getMissingOptions@2759\"], original_unit_bytes: 2832 }",
+      "original_range": {
+        "start": 2791,
+        "end": 2829
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/MissingOptionException.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 213
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2101, 2128), kind: \"variable_declarator\", raw_name: \"DEFAULT_TYPE\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 2116,
+        "end": 2128
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 214
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2364, 2482), kind: \"method_declaration\", raw_name: \"toType\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\", \"method_declaration:toType@2364\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 2416,
+        "end": 2482
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 215
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2571, 2595), kind: \"variable_declarator\", raw_name: \"argCount\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 2582,
+        "end": 2595
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 216
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (3531, 3550), kind: \"variable_declarator\", raw_name: \"type\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 3538,
+        "end": 3550
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 217
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "ConstructorStatements",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (3971, 4079), kind: \"constructor_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\", \"constructor_declaration:Builder@3971\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 4040,
+        "end": 4079
+      },
+      "action_index": 2,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 218
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (4307, 4424), kind: \"method_declaration\", raw_name: \"argName\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\", \"method_declaration:argName@4307\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 4352,
+        "end": 4424
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 219
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (4694, 4929), kind: \"method_declaration\", raw_name: \"build\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\", \"method_declaration:build@4694\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 4716,
+        "end": 4929
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 220
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (6217, 6343), kind: \"method_declaration\", raw_name: \"desc\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\", \"method_declaration:desc@6217\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 6263,
+        "end": 6343
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 224
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (7481, 7607), kind: \"method_declaration\", raw_name: \"longOpt\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\", \"method_declaration:longOpt@7481\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 7529,
+        "end": 7607
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 228
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (7809, 7931), kind: \"method_declaration\", raw_name: \"numberOfArgs\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\", \"method_declaration:numberOfArgs@7809\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 7857,
+        "end": 7931
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 229
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (8227, 8398), kind: \"method_declaration\", raw_name: \"option\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\", \"method_declaration:option@8227\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 8302,
+        "end": 8398
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 230
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (8632, 8870), kind: \"method_declaration\", raw_name: \"optionalArg\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\", \"method_declaration:optionalArg@8632\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 8686,
+        "end": 8870
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 231
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (9257, 9379), kind: \"method_declaration\", raw_name: \"required\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\", \"method_declaration:required@9257\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 9305,
+        "end": 9379
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 233
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (9597, 9706), kind: \"method_declaration\", raw_name: \"since\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\", \"method_declaration:since@9597\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 9638,
+        "end": 9706
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 234
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (9871, 9986), kind: \"method_declaration\", raw_name: \"type\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\", \"method_declaration:type@9871\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 9912,
+        "end": 9986
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 235
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1988, 11186), kind: \"class_declaration\", raw_name: \"Builder\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (11036, 11179), kind: \"method_declaration\", raw_name: \"valueSeparator\", lexical_owners: [\"class_declaration:Option@1653\", \"class_declaration:Builder@1988\", \"method_declaration:valueSeparator@11036\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 11093,
+        "end": 11179
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 237
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (11238, 11254), kind: \"variable_declarator\", raw_name: \"EMPTY_ARRAY\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 11252,
+        "end": 11254
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 238
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (12175, 12269), kind: \"method_declaration\", raw_name: \"builder\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:builder@12175\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 12226,
+        "end": 12269
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 240
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (12350, 12374), kind: \"variable_declarator\", raw_name: \"argCount\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 12361,
+        "end": 12374
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 241
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (13399, 13418), kind: \"variable_declarator\", raw_name: \"type\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 13406,
+        "end": 13418
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 242
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (13487, 13513), kind: \"variable_declarator\", raw_name: \"values\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 13496,
+        "end": 13513
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 243
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "ConstructorStatements",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (13750, 14313), kind: \"constructor_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\", \"constructor_declaration:Option@13750\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 13788,
+        "end": 14313
+      },
+      "action_index": 3,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 244
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "ConstructorFinalRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (13750, 14313), kind: \"constructor_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\", \"constructor_declaration:Option@13750\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 13788,
+        "end": 14313
+      },
+      "action_index": 4,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 245
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "ConstructorStatements",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (13750, 14313), kind: \"constructor_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\", \"constructor_declaration:Option@13750\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 13788,
+        "end": 14313
+      },
+      "action_index": 5,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 246
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "ConstructorFinalRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (13750, 14313), kind: \"constructor_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\", \"constructor_declaration:Option@13750\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 13788,
+        "end": 14313
+      },
+      "action_index": 6,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 247
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "ConstructorStatements",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (13750, 14313), kind: \"constructor_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\", \"constructor_declaration:Option@13750\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 13788,
+        "end": 14313
+      },
+      "action_index": 7,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 248
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "ConstructorFinalRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (15857, 16338), kind: \"constructor_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\", \"constructor_declaration:Option@15857\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 15997,
+        "end": 16338
+      },
+      "action_index": 3,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 249
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "ConstructorFinalRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (15857, 16338), kind: \"constructor_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\", \"constructor_declaration:Option@15857\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 15997,
+        "end": 16338
+      },
+      "action_index": 4,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 250
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "ConstructorStatements",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (15857, 16338), kind: \"constructor_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\", \"constructor_declaration:Option@15857\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 15997,
+        "end": 16338
+      },
+      "action_index": 5,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 251
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (16512, 16647), kind: \"method_declaration\", raw_name: \"acceptsArg\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:acceptsArg@16512\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 16533,
+        "end": 16647
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 252
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (16923, 17136), kind: \"method_declaration\", raw_name: \"add\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:add@16923\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 16960,
+        "end": 17136
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 253
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (18007, 18057), kind: \"method_declaration\", raw_name: \"clearValues\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:clearValues@18007\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 18026,
+        "end": 18057
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 255
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (19394, 19452), kind: \"method_declaration\", raw_name: \"getArgName\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:getArgName@19394\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 19421,
+        "end": 19452
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 258
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (19942, 19995), kind: \"method_declaration\", raw_name: \"getArgs\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:getArgs@19942\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 19963,
+        "end": 19995
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 259
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (20411, 20489), kind: \"method_declaration\", raw_name: \"getDeprecated\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:getDeprecated@20411\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 20455,
+        "end": 20489
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 261
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (20633, 20699), kind: \"method_declaration\", raw_name: \"getDescription\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:getDescription@20633\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 20664,
+        "end": 20699
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 262
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (21186, 21325), kind: \"method_declaration\", raw_name: \"getKey\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:getKey@21186\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 21209,
+        "end": 21325
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 264
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (21472, 21533), kind: \"method_declaration\", raw_name: \"getLongOpt\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:getLongOpt@21472\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 21499,
+        "end": 21533
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 265
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (21831, 21884), kind: \"method_declaration\", raw_name: \"getOpt\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:getOpt@21831\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 21854,
+        "end": 21884
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 266
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (22041, 22095), kind: \"method_declaration\", raw_name: \"getSince\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:getSince@22041\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 22066,
+        "end": 22095
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 267
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (22202, 22254), kind: \"method_declaration\", raw_name: \"getType\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:getType@22202\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 22226,
+        "end": 22254
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 268
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (23977, 24047), kind: \"method_declaration\", raw_name: \"getValueSeparator\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:getValueSeparator@23977\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 24009,
+        "end": 24047
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 273
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (24239, 24305), kind: \"method_declaration\", raw_name: \"getValuesList\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:getValuesList@24239\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 24275,
+        "end": 24305
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 274
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (24456, 24548), kind: \"method_declaration\", raw_name: \"hasArg\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:hasArg@24456\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 24480,
+        "end": 24548
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 275
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (24968, 25061), kind: \"method_declaration\", raw_name: \"hasArgs\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:hasArgs@24968\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 24993,
+        "end": 25061
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 277
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (25303, 25373), kind: \"method_declaration\", raw_name: \"hasLongOpt\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:hasLongOpt@25303\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 25331,
+        "end": 25373
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 279
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (25731, 25798), kind: \"method_declaration\", raw_name: \"hasOptionalArg\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:hasOptionalArg@25731\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 25763,
+        "end": 25798
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 281
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (25979, 26056), kind: \"method_declaration\", raw_name: \"hasValueSeparator\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:hasValueSeparator@25979\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 26014,
+        "end": 26056
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 282
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (26446, 26506), kind: \"method_declaration\", raw_name: \"isRequired\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:isRequired@26446\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 26474,
+        "end": 26506
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 284
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (26874, 27900), kind: \"method_declaration\", raw_name: \"processValue\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:processValue@26874\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 26912,
+        "end": 27900
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 285
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (29886, 29975), kind: \"method_declaration\", raw_name: \"setRequired\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:setRequired@29886\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 29934,
+        "end": 29975
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 293
+    },
+    {
+      "raw_sha256": "1a32013675877d43716a7a49d5d4c5ddc4e68aaab0a3d619b0f4938c2c3486f3",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1653, 32307), kind: \"class_declaration\", raw_name: \"Option\", lexical_owners: [\"class_declaration:Option@1653\"], original_unit_bytes: 32308 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (30816, 30926), kind: \"method_declaration\", raw_name: \"setValueSeparator\", lexical_owners: [\"class_declaration:Option@1653\", \"method_declaration:setValueSeparator@30816\"], original_unit_bytes: 32308 }",
+      "original_range": {
+        "start": 30873,
+        "end": 30926
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Option.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 296
+    },
+    {
+      "raw_sha256": "d59d77cc9e84fb2b297598292a50e0807b408d9dfae38d2bfa5b675a90ae422a",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1010, 5174), kind: \"class_declaration\", raw_name: \"OptionGroup\", lexical_owners: [\"class_declaration:OptionGroup@1010\"], original_unit_bytes: 5175 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (1217, 1250), kind: \"variable_declarator\", raw_name: \"optionMap\", lexical_owners: [\"class_declaration:OptionGroup@1010\"], original_unit_bytes: 5175 }",
+      "original_range": {
+        "start": 1229,
+        "end": 1250
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/OptionGroup.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 322
+    },
+    {
+      "raw_sha256": "d59d77cc9e84fb2b297598292a50e0807b408d9dfae38d2bfa5b675a90ae422a",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1010, 5174), kind: \"class_declaration\", raw_name: \"OptionGroup\", lexical_owners: [\"class_declaration:OptionGroup@1010\"], original_unit_bytes: 5175 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2252, 2385), kind: \"method_declaration\", raw_name: \"getOptions\", lexical_owners: [\"class_declaration:OptionGroup@1010\", \"method_declaration:getOptions@2252\"], original_unit_bytes: 5175 }",
+      "original_range": {
+        "start": 2291,
+        "end": 2385
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/OptionGroup.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 325
+    },
+    {
+      "raw_sha256": "d59d77cc9e84fb2b297598292a50e0807b408d9dfae38d2bfa5b675a90ae422a",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1010, 5174), kind: \"class_declaration\", raw_name: \"OptionGroup\", lexical_owners: [\"class_declaration:OptionGroup@1010\"], original_unit_bytes: 5175 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2568, 2628), kind: \"method_declaration\", raw_name: \"getSelected\", lexical_owners: [\"class_declaration:OptionGroup@1010\", \"method_declaration:getSelected@2568\"], original_unit_bytes: 5175 }",
+      "original_range": {
+        "start": 2596,
+        "end": 2628
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/OptionGroup.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 326
+    },
+    {
+      "raw_sha256": "d59d77cc9e84fb2b297598292a50e0807b408d9dfae38d2bfa5b675a90ae422a",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1010, 5174), kind: \"class_declaration\", raw_name: \"OptionGroup\", lexical_owners: [\"class_declaration:OptionGroup@1010\"], original_unit_bytes: 5175 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2762, 2822), kind: \"method_declaration\", raw_name: \"isRequired\", lexical_owners: [\"class_declaration:OptionGroup@1010\", \"method_declaration:isRequired@2762\"], original_unit_bytes: 5175 }",
+      "original_range": {
+        "start": 2790,
+        "end": 2822
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/OptionGroup.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 327
+    },
+    {
+      "raw_sha256": "d59d77cc9e84fb2b297598292a50e0807b408d9dfae38d2bfa5b675a90ae422a",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1010, 5174), kind: \"class_declaration\", raw_name: \"OptionGroup\", lexical_owners: [\"class_declaration:OptionGroup@1010\"], original_unit_bytes: 5175 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (3247, 3336), kind: \"method_declaration\", raw_name: \"setRequired\", lexical_owners: [\"class_declaration:OptionGroup@1010\", \"method_declaration:setRequired@3247\"], original_unit_bytes: 5175 }",
+      "original_range": {
+        "start": 3295,
+        "end": 3336
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/OptionGroup.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 329
+    },
+    {
+      "raw_sha256": "d59d77cc9e84fb2b297598292a50e0807b408d9dfae38d2bfa5b675a90ae422a",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1010, 5174), kind: \"class_declaration\", raw_name: \"OptionGroup\", lexical_owners: [\"class_declaration:OptionGroup@1010\"], original_unit_bytes: 5175 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (3648, 4199), kind: \"method_declaration\", raw_name: \"setSelected\", lexical_owners: [\"class_declaration:OptionGroup@1010\", \"method_declaration:setSelected@3648\"], original_unit_bytes: 5175 }",
+      "original_range": {
+        "start": 3725,
+        "end": 4199
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/OptionGroup.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 330
+    },
+    {
+      "raw_sha256": "d59d77cc9e84fb2b297598292a50e0807b408d9dfae38d2bfa5b675a90ae422a",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1010, 5174), kind: \"class_declaration\", raw_name: \"OptionGroup\", lexical_owners: [\"class_declaration:OptionGroup@1010\"], original_unit_bytes: 5175 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (4348, 5172), kind: \"method_declaration\", raw_name: \"toString\", lexical_owners: [\"class_declaration:OptionGroup@1010\", \"method_declaration:toString@4348\"], original_unit_bytes: 5175 }",
+      "original_range": {
+        "start": 4387,
+        "end": 5172
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/OptionGroup.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 331
+    },
+    {
+      "raw_sha256": "a3338a0f999e55d203a281a8fcca6597afd888d750c7a759745fbb8bf322bd68",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (859, 5671), kind: \"class_declaration\", raw_name: \"OptionValidator\", lexical_owners: [\"class_declaration:OptionValidator@859\"], original_unit_bytes: 5672 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (1083, 1119), kind: \"variable_declarator\", raw_name: \"ADDITIONAL_OPTION_CHARS\", lexical_owners: [\"class_declaration:OptionValidator@859\"], original_unit_bytes: 5672 }",
+      "original_range": {
+        "start": 1109,
+        "end": 1119
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/OptionValidator.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 332
+    },
+    {
+      "raw_sha256": "a3338a0f999e55d203a281a8fcca6597afd888d750c7a759745fbb8bf322bd68",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (859, 5671), kind: \"class_declaration\", raw_name: \"OptionValidator\", lexical_owners: [\"class_declaration:OptionValidator@859\"], original_unit_bytes: 5672 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (1255, 1284), kind: \"variable_declarator\", raw_name: \"ADDITIONAL_LONG_CHARS\", lexical_owners: [\"class_declaration:OptionValidator@859\"], original_unit_bytes: 5672 }",
+      "original_range": {
+        "start": 1279,
+        "end": 1284
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/OptionValidator.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 333
+    },
+    {
+      "raw_sha256": "a3338a0f999e55d203a281a8fcca6597afd888d750c7a759745fbb8bf322bd68",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (859, 5671), kind: \"class_declaration\", raw_name: \"OptionValidator\", lexical_owners: [\"class_declaration:OptionValidator@859\"], original_unit_bytes: 5672 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2030, 2172), kind: \"method_declaration\", raw_name: \"isValidChar\", lexical_owners: [\"class_declaration:OptionValidator@859\", \"method_declaration:isValidChar@2030\"], original_unit_bytes: 5672 }",
+      "original_range": {
+        "start": 2079,
+        "end": 2172
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/OptionValidator.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 334
+    },
+    {
+      "raw_sha256": "a3338a0f999e55d203a281a8fcca6597afd888d750c7a759745fbb8bf322bd68",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (859, 5671), kind: \"class_declaration\", raw_name: \"OptionValidator\", lexical_owners: [\"class_declaration:OptionValidator@859\"], original_unit_bytes: 5672 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2946, 3089), kind: \"method_declaration\", raw_name: \"isValidOpt\", lexical_owners: [\"class_declaration:OptionValidator@859\", \"method_declaration:isValidOpt@2946\"], original_unit_bytes: 5672 }",
+      "original_range": {
+        "start": 2994,
+        "end": 3089
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/OptionValidator.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 335
+    },
+    {
+      "raw_sha256": "a3338a0f999e55d203a281a8fcca6597afd888d750c7a759745fbb8bf322bd68",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (859, 5671), kind: \"class_declaration\", raw_name: \"OptionValidator\", lexical_owners: [\"class_declaration:OptionValidator@859\"], original_unit_bytes: 5672 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (3330, 3539), kind: \"method_declaration\", raw_name: \"search\", lexical_owners: [\"class_declaration:OptionValidator@859\", \"method_declaration:search@3330\"], original_unit_bytes: 5672 }",
+      "original_range": {
+        "start": 3394,
+        "end": 3539
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/OptionValidator.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 336
+    },
+    {
+      "raw_sha256": "a3338a0f999e55d203a281a8fcca6597afd888d750c7a759745fbb8bf322bd68",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (859, 5671), kind: \"class_declaration\", raw_name: \"OptionValidator\", lexical_owners: [\"class_declaration:OptionValidator@859\"], original_unit_bytes: 5672 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (4714, 5669), kind: \"method_declaration\", raw_name: \"validate\", lexical_owners: [\"class_declaration:OptionValidator@859\", \"method_declaration:validate@4714\"], original_unit_bytes: 5672 }",
+      "original_range": {
+        "start": 4790,
+        "end": 5669
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/OptionValidator.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 337
+    },
+    {
+      "raw_sha256": "0f973c6c5d8d8bfa27c10b3b8c64f09378a4ad13852594260a7fbaac4b01a986",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1459, 11652), kind: \"class_declaration\", raw_name: \"Options\", lexical_owners: [\"class_declaration:Options@1459\"], original_unit_bytes: 11653 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (1688, 1721), kind: \"variable_declarator\", raw_name: \"shortOpts\", lexical_owners: [\"class_declaration:Options@1459\"], original_unit_bytes: 11653 }",
+      "original_range": {
+        "start": 1700,
+        "end": 1721
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Options.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 338
+    },
+    {
+      "raw_sha256": "0f973c6c5d8d8bfa27c10b3b8c64f09378a4ad13852594260a7fbaac4b01a986",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1459, 11652), kind: \"class_declaration\", raw_name: \"Options\", lexical_owners: [\"class_declaration:Options@1459\"], original_unit_bytes: 11653 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (1812, 1844), kind: \"variable_declarator\", raw_name: \"longOpts\", lexical_owners: [\"class_declaration:Options@1459\"], original_unit_bytes: 11653 }",
+      "original_range": {
+        "start": 1823,
+        "end": 1844
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Options.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 339
+    },
+    {
+      "raw_sha256": "0f973c6c5d8d8bfa27c10b3b8c64f09378a4ad13852594260a7fbaac4b01a986",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1459, 11652), kind: \"class_declaration\", raw_name: \"Options\", lexical_owners: [\"class_declaration:Options@1459\"], original_unit_bytes: 11653 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2040, 2072), kind: \"variable_declarator\", raw_name: \"requiredOpts\", lexical_owners: [\"class_declaration:Options@1459\"], original_unit_bytes: 11653 }",
+      "original_range": {
+        "start": 2055,
+        "end": 2072
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Options.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 340
+    },
+    {
+      "raw_sha256": "0f973c6c5d8d8bfa27c10b3b8c64f09378a4ad13852594260a7fbaac4b01a986",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (1459, 11652), kind: \"class_declaration\", raw_name: \"Options\", lexical_owners: [\"class_declaration:Options@1459\"], original_unit_bytes: 11653 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2156, 2192), kind: \"variable_declarator\", raw_name: \"optionGroups\", lexical_owners: [\"class_declaration:Options@1459\"], original_unit_bytes: 11653 }",
+      "original_range": {
+        "start": 2171,
+        "end": 2192
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Options.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 341
+    },
+    {
+      "raw_sha256": "0f973c6c5d8d8bfa27c10b3b8c64f09378a4ad13852594260a7fbaac4b01a986",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1459, 11652), kind: \"class_declaration\", raw_name: \"Options\", lexical_owners: [\"class_declaration:Options@1459\"], original_unit_bytes: 11653 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2348, 2892), kind: \"method_declaration\", raw_name: \"addOption\", lexical_owners: [\"class_declaration:Options@1459\", \"method_declaration:addOption@2348\"], original_unit_bytes: 11653 }",
+      "original_range": {
+        "start": 2391,
+        "end": 2892
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Options.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 342
+    },
+    {
+      "raw_sha256": "0f973c6c5d8d8bfa27c10b3b8c64f09378a4ad13852594260a7fbaac4b01a986",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1459, 11652), kind: \"class_declaration\", raw_name: \"Options\", lexical_owners: [\"class_declaration:Options@1459\"], original_unit_bytes: 11653 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (4801, 5310), kind: \"method_declaration\", raw_name: \"addOptionGroup\", lexical_owners: [\"class_declaration:Options@1459\", \"method_declaration:addOptionGroup@4801\"], original_unit_bytes: 11653 }",
+      "original_range": {
+        "start": 4856,
+        "end": 5310
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Options.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 346
+    },
+    {
+      "raw_sha256": "0f973c6c5d8d8bfa27c10b3b8c64f09378a4ad13852594260a7fbaac4b01a986",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1459, 11652), kind: \"class_declaration\", raw_name: \"Options\", lexical_owners: [\"class_declaration:Options@1459\"], original_unit_bytes: 11653 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (7280, 7830), kind: \"method_declaration\", raw_name: \"getMatchingOptions\", lexical_owners: [\"class_declaration:Options@1459\", \"method_declaration:getMatchingOptions@7280\"], original_unit_bytes: 11653 }",
+      "original_range": {
+        "start": 7337,
+        "end": 7830
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Options.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 349
+    },
+    {
+      "raw_sha256": "0f973c6c5d8d8bfa27c10b3b8c64f09378a4ad13852594260a7fbaac4b01a986",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1459, 11652), kind: \"class_declaration\", raw_name: \"Options\", lexical_owners: [\"class_declaration:Options@1459\"], original_unit_bytes: 11653 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (8851, 9276), kind: \"method_declaration\", raw_name: \"getOptionGroups\", lexical_owners: [\"class_declaration:Options@1459\", \"method_declaration:getOptionGroups@8851\"], original_unit_bytes: 11653 }",
+      "original_range": {
+        "start": 8893,
+        "end": 9276
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Options.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 352
+    },
+    {
+      "raw_sha256": "0f973c6c5d8d8bfa27c10b3b8c64f09378a4ad13852594260a7fbaac4b01a986",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1459, 11652), kind: \"class_declaration\", raw_name: \"Options\", lexical_owners: [\"class_declaration:Options@1459\"], original_unit_bytes: 11653 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (9438, 9550), kind: \"method_declaration\", raw_name: \"getOptions\", lexical_owners: [\"class_declaration:Options@1459\", \"method_declaration:getOptions@9438\"], original_unit_bytes: 11653 }",
+      "original_range": {
+        "start": 9477,
+        "end": 9550
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Options.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 353
+    },
+    {
+      "raw_sha256": "0f973c6c5d8d8bfa27c10b3b8c64f09378a4ad13852594260a7fbaac4b01a986",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (1459, 11652), kind: \"class_declaration\", raw_name: \"Options\", lexical_owners: [\"class_declaration:Options@1459\"], original_unit_bytes: 11653 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (11138, 11224), kind: \"method_declaration\", raw_name: \"helpOptions\", lexical_owners: [\"class_declaration:Options@1459\", \"method_declaration:helpOptions@11138\"], original_unit_bytes: 11653 }",
+      "original_range": {
+        "start": 11165,
+        "end": 11224
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Options.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 358
+    },
+    {
+      "raw_sha256": "d6a5b482b501dd89c6af41ca0ff71b2de98a6b0ee229a1d57977b7a36a2d0278",
+      "encoding": "UTF-8",
+      "kind": "ConstructorFinalRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (887, 1974), kind: \"class_declaration\", raw_name: \"UnrecognizedOptionException\", lexical_owners: [\"class_declaration:UnrecognizedOptionException@887\"], original_unit_bytes: 1975 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (1659, 1798), kind: \"constructor_declaration\", raw_name: \"UnrecognizedOptionException\", lexical_owners: [\"class_declaration:UnrecognizedOptionException@887\", \"constructor_declaration:UnrecognizedOptionException@1659\"], original_unit_bytes: 1975 }",
+      "original_range": {
+        "start": 1737,
+        "end": 1798
+      },
+      "action_index": 0,
+      "source": "org/apache/commons/cli/UnrecognizedOptionException.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 413
+    },
+    {
+      "raw_sha256": "d6a5b482b501dd89c6af41ca0ff71b2de98a6b0ee229a1d57977b7a36a2d0278",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (887, 1974), kind: \"class_declaration\", raw_name: \"UnrecognizedOptionException\", lexical_owners: [\"class_declaration:UnrecognizedOptionException@887\"], original_unit_bytes: 1975 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (1916, 1972), kind: \"method_declaration\", raw_name: \"getOption\", lexical_owners: [\"class_declaration:UnrecognizedOptionException@887\", \"method_declaration:getOption@1916\"], original_unit_bytes: 1975 }",
+      "original_range": {
+        "start": 1942,
+        "end": 1972
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/UnrecognizedOptionException.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 414
+    },
+    {
+      "raw_sha256": "8c22127d91bbbe1f888f7f75af83ee433803fb5ece5716468a38e093ae426f38",
+      "encoding": "UTF-8",
+      "kind": "FieldInitializerRhs",
+      "original_owner_identity": "OriginalDeclarationId { range: (895, 2839), kind: \"class_declaration\", raw_name: \"Util\", lexical_owners: [\"class_declaration:Util@895\"], original_unit_bytes: 2840 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (1005, 1028), kind: \"variable_declarator\", raw_name: \"EMPTY_STRING_ARRAY\", lexical_owners: [\"class_declaration:Util@895\"], original_unit_bytes: 2840 }",
+      "original_range": {
+        "start": 1026,
+        "end": 1028
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Util.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 415
+    },
+    {
+      "raw_sha256": "8c22127d91bbbe1f888f7f75af83ee433803fb5ece5716468a38e093ae426f38",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (895, 2839), kind: \"class_declaration\", raw_name: \"Util\", lexical_owners: [\"class_declaration:Util@895\"], original_unit_bytes: 2840 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (1485, 1578), kind: \"method_declaration\", raw_name: \"isEmpty\", lexical_owners: [\"class_declaration:Util@895\", \"method_declaration:isEmpty@1485\"], original_unit_bytes: 2840 }",
+      "original_range": {
+        "start": 1526,
+        "end": 1578
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Util.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 417
+    },
+    {
+      "raw_sha256": "8c22127d91bbbe1f888f7f75af83ee433803fb5ece5716468a38e093ae426f38",
+      "encoding": "UTF-8",
+      "kind": "MethodBody",
+      "original_owner_identity": "OriginalDeclarationId { range: (895, 2839), kind: \"class_declaration\", raw_name: \"Util\", lexical_owners: [\"class_declaration:Util@895\"], original_unit_bytes: 2840 }",
+      "original_declaration_identity": "OriginalDeclarationId { range: (2479, 2785), kind: \"method_declaration\", raw_name: \"stripLeadingHyphens\", lexical_owners: [\"class_declaration:Util@895\", \"method_declaration:stripLeadingHyphens@2479\"], original_unit_bytes: 2840 }",
+      "original_range": {
+        "start": 2531,
+        "end": 2785
+      },
+      "action_index": null,
+      "source": "org/apache/commons/cli/Util.java",
+      "argument_index": null,
+      "chain_kind": null,
+      "constructor_descriptor": null,
+      "id": 419
+    }
+  ],
+  "provenance": {
+    "retained_full_audit_sha256": "7bde9faf50eb6978492e295e0c29316b37a8029daf0cecc264f2dbefd337de38",
+    "retained_selected_manifest_sha256": "a15b25ce986dbf6cd1bcae4875ee53af70ec9622261c2786cec012b5020d80ee",
+    "retained_selected_result_sha256": "fa1605f14c4a7146e7976064986b0d52776f453209e23d068ab75276afee61b4",
+    "constructor_argument_tuples": "Exact first original this/super argument range plus authenticated retained compiled header invokespecial descriptor; no fabricated OriginalIDs",
+    "role": "Demand specification only. Runner must match every field against a fresh complete callback manifest and copy fresh full identities. Historical ID is a consistency check only."
+  }
+}

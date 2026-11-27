@@ -1,3 +1,26 @@
+A944 VERIFIED NORMAL CLI PIPELINE — 2026-11-27 — full CLI UNFULFILLED
+Read docs/commons-cli-delivery-strategy.txt then
+docs/commons-cli-normal-entry-checkpoint.txt. Publiccompletecallbackdiscovery +
+externalverbatimCLIoracle/caller+checked93demandcontract implemented. Freshnormal
+420discovery→93selected/327unbound→131original/RustrowsPASS, old120prefixexact.
+Pair .tmp/a944-producer-r1 e64251bf.../83d1c4da...; oldtesthostNOTused.
+Fullcurrentcfgtesttypecheck+bin-only7maincontractsPASS onSAMEnormaltarget;16+48
+PythonPASS. NormalR1tiny10/9PASS. AllfinalguardsEqual/reapedtrue. AlljobsTERMINAL.
+NoWholeCLIAllcompile/fullacceptance; latestfull372/420remainsA942historical.
+RecipeR1invalidflag expected1vsactualcorrect2failedbeforediscovery; immutableFAIL
+kept. R2correctedrecipe reusesSAMEpairafteractualcompiled-inputexclusionproof.
+NextSTOPinfrastructureexpansion: coherentSAM/capturefeaturefirst, thencloneTry/
+quote/concat torealparse. SourceSAM10UNAVOIDABLEDefaultParser viaCommandLine.Builder
+staticDEPRECATED_HANDLER; privatector/nullhandlerdoesNOTavoid. Acceptedoptions
+unconditionallyclone256Try. Read .tmp/a944-parse-delivery-lookahead/PLAN.txt.
+Source32functionalentryplansolderA942stilldiagnostic. NoJavaalgo/adapters/no-op.
+Keepparallelreviews; centralbuildspacebudget. CurrentRoot~3.3GiB/tmp~0.5GiBvolatile.
+A943R1bootstrapnormal-targetheld, A944normal-targetneededforreusedbinchecksbut
+freshdep-infoproofretained. OtheroldcachesretiredwithreceiptsinA944preparation.
+NoA663promotion; nofreshbroadNumbers/RNG/CSV/runtimeclaim. GoalACTIVE.
+
+----- Historical handover notes below -----
+
 A943 VERIFIED NORMAL COMPILATION ENTRY — 2026-11-27 — full CLI UNFULFILLED
 Read docs/commons-cli-delivery-strategy.txt, then
 docs/jvm-component-delivery-checkpoint.txt. NormalCLI/publicownedcomponent path

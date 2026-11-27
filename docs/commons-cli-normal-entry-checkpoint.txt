@@ -1,0 +1,114 @@
+A944 VERIFIED NORMAL CLI PIPELINE — 2026-11-27 — full CLI UNFULFILLED
+
+What changed
+- Public jvm_component::discover_callbacks(CallbackManifestRequest) and the normal
+  jvm-callbacks command expose the complete genuine callback census without header
+  or body compilation. Shared owned setup still runs once per compilation and
+  retains all source/original/header postbookends, including ordinary errors.
+- Usage: new-java2rust jvm-callbacks --primary directory --jdk-home JDK19
+  --workspace fresh-directory --out fresh-manifest.json
+  The schema1 output is demand data, not executable authority. It contains every
+  exact source/digest/codec/kind/owner/declaration/range/action/argument/constructor
+  tuple. A nonempty source census may have zero callbacks; empty selected requests
+  remain rejected. Existing output is not overwritten.
+- The old CLI oracle and caller were extracted VERBATIM from raw Rust constants
+  into tests/fixtures/jvm_cli_callback_delivery. include_str preserves the old
+  harness; input guards cover fixture bytes before the first command and after
+  execution, including errors. The pinned Java corpus was not modified.
+- selection-contract.json records the full26-source byte census,116-file pin,
+  exact93 diagnostic demands and expected420/93/327/131 scope. Runtime selection
+  joins full identities against fresh discovery; IDs only check consistency.
+- scripts/verify-commons-cli-component.py reuses an authenticated normal pair,
+  discovers all420 fresh, compiles selected93 with327 exact unbound callbacks,
+  compiles the separate original Java oracle and generated Rust observer, and
+  compares131 rows plus the exact old120-row prefix. It references immutable
+  producer files rather than copying another419MiB pair. No libtest translator
+  or patched generated bodies are involved. Selected parity is not All delivery.
+
+Fresh producer and evidence
+.tmp/a944-producer-r1/RESULT.json VERIFIED_FIXTURE_DELIVERY:
+Normal CLI+regular library in one Cargo epoch, opt1/debug0/assertions+overflow,
+fresh10-callback/9-row All fixture parity. Build171.56s. All source/tool/dependency/
+artifact guards equal and children reaped. Actual dep-info is retained from the
+fresh build; no older bootstrap proof is needed.
+CLI: .tmp/a944-producer-r1/producer/new-java2rust
+SHA e64251bf471edc9b7b5d2dc054cda6b79a433084a0f81e2c0684a138740f438b
+rlib: .tmp/a944-producer-r1/producer/libnew_java2rust.rlib
+SHA 83d1c4dabd971e9770db28791affd5d89148ab247ee6f7bdb6596ecb5f0c65c5
+
+.tmp/a944-cli-r2/RESULT.json:
+VERIFIED_SELECTED_93_COMPONENT_131_ROWS_NOT_WHOLE_CLI. Same normal pair, fresh
+420-site discovery, fresh93 selected component,327 complement, independent
+original/generated131-row parity. Full26-source/116-file pin guards equal;
+all tool/source/runtime/producer/assets bookends equal and all children reaped.
+Original stdout SHA a06d7dcc60223a8d17669265439489a5bbb699db516059f993476baf60b51d8f
+Old120 prefix SHA fc5a81374074698bdc8477c412661e95511bc3035aecdfbb45fdf4e88ebcdefa
+Discovery34.20s, selected generation316.28s, javac1.42s, Rust build10.15s,
+execution0.32s. These are observed checkpoint times, not controlled benchmarks.
+Preparation is still the dominant cost; external oracle edits no longer require
+rebuilding the translator test host. Cached bundle reuse is NOT implemented yet.
+
+Extraction byte identity
+Oracle21222 bytes SHA efc654c37a24c0c317b226a5e8f0666ed67f73919550d3507439500ba6bf1f26
+Caller49825 bytes SHA e3056db747ddac327535075d77bad06450183eb59cafef88575f57714480e758
+.tmp/a944-cli-fixture-extraction/RESULT.json records exact extraction/census and
+constructor argument demand evidence. Fresh discovery/selection in R2 validates
+those demands against the genuine owned analysis; the demand file is no grant.
+
+Verification attribution and recipe recovery
+ActualR1 FAIL_PRESERVED: invalid flag correctly returned usage code2; the new
+runner expected1. It stopped BEFORE production discovery. The failed receipt and
+equal final guards/reaped children remain unchanged. Before retry, review also
+corrected the zero-source control to class Empty {}, which has zero callbacks in
+a genuine nonempty source universe. No production algorithm or compiler changed.
+R2 validates both controls and complete production discovery/parity as above.
+
+The fourth verification recipe (new actual CLI runner) is now an explicit finite
+source waiver. Both reuse consumers revalidate ORIGINAL recorded dep-info waiver
+roots, then independently prove ALL current recipe/fixture roots absent from BOTH
+compiled closures before allowing any source delta. Old tool recipe bytes are
+checked at old frozen copies and current recipes separately. This allowed the
+control fixes without a pointless core compiler rebuild or false fresh attribution.
+Pure dep-info tests16 PASS; checkpoint verifier48 PASS.
+
+.tmp/a944-main-check-r1/RESULT.json PASS_CHECK_AND_SEVEN_MAIN_CONTRACTS:
+Current frozen producer source cargo check --tests85.61s, then bin-only libtest
+build10.69s using the same normal target/dependencies; seven actual CLI parser
+contracts pass. Includes extraction-guard typechecking and new discovery option/
+no-clobber coverage. Source/copied-pair/tool guards equal, children reaped,
+RUST_MIN_STACK=8388608. A full core cfg(test) host was NOT rebuilt/run; the fourth
+pure bundle test is compiled but not claimed as executed in this batch. Normal
+empty discovery controls and actual420/93 production flow are primary behavior.
+Java/javac use8MiB; JNI checks enabled; generated classpath excludes original
+algorithm/oracle classes. Runtime/Numbers/RNG/CSV suites were not newly rerun by
+this orchestration batch; prior passes retain their original attribution.
+
+Next semantic delivery: real parsing
+Read .tmp/a944-parse-delivery-lookahead/PLAN.txt +EVIDENCE.json. SourceSAM creation
+is UNAVOIDABLE for every DefaultParser path: public constructors use
+CommandLine.Builder.DEPRECATED_HANDLER, and even the private constructor route
+reaches CommandLine.builder() during parse. The default Consumer is
+ o -> System.out.println(o.toDeprecatedString()).
+A null handler does not avoid class initialization. Any recognized option then
+unconditionally calls Option.clone256 (Try frontier). Ordinary quoting/errors
+also need Boolean119/120 and concat108/MissingArgument207; properties additionally
+need272 field-receiver work. Earlier private-constructor/null-handler avoids-SAM
+ideas are superseded by this concrete dependency audit.
+
+Implement a coherent SAM/capture/dispatch/lifetime slice with genuine source-body
+lowering and mechanical JVM factories, then clone/typed catch +quote/concat.
+Do not fake Consumer creation, inject a preconstructed CommandLine, retain Java
+algorithms in adapters, or label empty/--tail smoke as ordinary parse completion.
+Timebox the representative functional-object slice before expanding the family.
+
+Scope and disk
+Latest full lowering count is STILL A942372/420, not a newly run A944 full audit.
+Whole generated CLI crate/full behavior acceptance remains unproved. Full source,
+all declarations/overloads, resources/dependencies and final correctness gates
+remain required. Preserve A663 and other Commons backlog. Goal ACTIVE.
+Only one fresh normal compiler was built; no simultaneous core test-host build.
+Old closed A943/A940/A941 caches were retired with authenticated copied producers
+and immutable reports. A928 /tmp cache retirement explicitly records an already
+lost/overwritten historicalR2 producer; no unavailable epoch is called retained.
+Receipts are in .tmp/a944-preparation. /tmp space remains externally volatile;
+keep compilation coordinated and reserve headroom. All A944 jobs are terminal.

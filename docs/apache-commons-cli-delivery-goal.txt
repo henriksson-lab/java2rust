@@ -1,3 +1,12 @@
+Latest verified normal CLI workflow, 2026-11-27:
+Read docs/commons-cli-normal-entry-checkpoint.txt. Normalproducer fresh420-site
+discovery +exact93selected/327unbound +131 independentJava/RustrowsPASS. External
+oracle/callerbyteidentical; no translatorlibtest host needed. Fullcfgtesttypecheck
++7binCLItests+16/48PythonPASS. Latestfull372/420remainsA942, notfreshA944audit.
+NextsemanticbatchmustcoverSAMcreation/captures/dispatch/lifetime, thenTry/clone
+andquote/concatforrealparsing. PrivateDefaultParser ctor/nullhandler DOESNOTavoid
+CommandLine.Builder staticSourceSAM. Acceptance remainsfullCLI, goalACTIVE.
+
 Latest production-entry checkpoint, 2026-11-27:
 Read docs/jvm-component-delivery-checkpoint.txt. Normal CLI/publicowned callback
 compilation now passes All10callback/9row independent parity; changedexternaloracle
