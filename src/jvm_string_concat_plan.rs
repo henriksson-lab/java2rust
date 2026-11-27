@@ -21,19 +21,48 @@ fn recipe() -> StringConcatPlan {
         member("java.lang.String","<init>","(Ljava/lang/String;)V",InvocationMode::Constructor),
     ] }
 }
+enum Operand {
+    Constant(Vec<u16>),
+    Dynamic,
+}
 // A positive dynamic witness avoids treating unknown constant variables as
 // fresh dynamic strings. No descriptor or logical JavaType can mint this fact.
-fn operand(input:&BodyInput<'_>, entries:&[ExpressionPlan<'_>], expr:&Expr)
-    -> Result<Option<bool>,Frontier> {
+fn operand(input:&BodyInput<'_>, entries:&[ExpressionPlan<'_>], locals:&[(&Expr,&Stmt)], expr:&Expr)
+    -> Result<Option<Operand>,Frontier> {
     let Some(entry)=entries.iter().find(|entry|std::ptr::eq(entry.expression,expr)) else {return Ok(None)};
     match &entry.route {
-        Route::Planned(Operation::StringLiteral(_))=>return Ok(Some(false)),
-        Route::Planned(Operation::StringConcat(_))=>return Ok(Some(true)),
-        Route::Planned(Operation::Call(call)) if call.completed_string=>return Ok(Some(true)),
+        Route::Planned(Operation::StringLiteral(units))=>return Ok(Some(Operand::Constant(units.clone()))),
+        Route::Planned(Operation::StringConcat(_))=>return Ok(Some(Operand::Dynamic)),
+        Route::Planned(Operation::Call(call)) if call.completed_string=>return Ok(Some(Operand::Dynamic)),
         _=>{}
     }
     let Expr::Var(name,origin)=expr else {return Ok(None)};
     let Some(site)=origin.original_site().filter(|site|site.executable_context()==input.context) else {return Ok(None)};
+    let OriginalExecutableContext::NamedCallable(declaration)=input.context else {return Ok(None)};
+    let Some(queries)=input.queries else {return Ok(None)};
+    if let Some((_,local))=locals.iter().find(|(use_,_)|std::ptr::eq(*use_,expr)) {
+        let Stmt::VarDecl {original_span,source_name,is_final,initializer,..}=local else {return Ok(None)};
+        if source_name!=site.original_name() {return Ok(None);}
+        let Some(graph)=queries.declared_callable_local_type(input.unit,declaration,*original_span,source_name)? else {return Ok(None)};
+        if !graph.is_jdk_string() {return Ok(None);}
+        if !*is_final {return Ok(Some(Operand::Dynamic));}
+        // Final String constants retain their exact UTF16 units and interned
+        // result. Only an already-proved constant initializer can donate them.
+        if let Some(initializer)=initializer {
+            if let Some(entry)=entries.iter().find(|entry|std::ptr::eq(entry.expression,initializer)) {
+                match &entry.route {
+                    Route::Planned(Operation::StringLiteral(units))=>return Ok(Some(Operand::Constant(units.clone()))),
+                    Route::Planned(Operation::StringConcat(_))=>return Ok(Some(Operand::Dynamic)),
+                    _=>{}
+                }
+            }
+        }
+        // Calls, construction and null cannot be Java constant expressions.
+        // Other final initializers require their own constant/dynamic witness.
+        return Ok(matches!(initializer,Some(Expr::Call {..}|Expr::New {..}|Expr::Literal(Literal::Null)))
+            .then_some(Operand::Dynamic));
+
+    }
     let parameters:&[Param]=match input.fragment {
         BodyFragment::Method(method)=>&method.params,
         BodyFragment::ConstructorArgument {constructor,..}
@@ -47,19 +76,23 @@ fn operand(input:&BodyInput<'_>, entries:&[ExpressionPlan<'_>], expr:&Expr)
     // bodies are not visited by this expression inventory.
     let matches=parameters.iter().enumerate().filter(|(_,p)|p.binding.is_some() && p.name==*name).collect::<Vec<_>>();
     if matches.len()!=1 {return Ok(None)}
-    let OriginalExecutableContext::NamedCallable(declaration)=input.context else {return Ok(None)};
-    let Some(queries)=input.queries else {return Ok(None)};
     let graph=queries.declared_callable_parameter(input.unit,declaration,matches[0].0)?;
-    Ok(graph.filter(|selection|selection.selected().is_jdk_string() && selection.original().declaration().original_name()==site.original_name()).map(|_|true))
+    Ok(graph.filter(|selection|selection.selected().is_jdk_string() && selection.original().declaration().original_name()==site.original_name()).map(|_|Operand::Dynamic))
 }
 pub(super) fn classify(input:&BodyInput<'_>, entries:&mut [ExpressionPlan<'_>])->Result<(),Frontier> {
     // The caller has already validated whole canonical algorithm provenance.
     if input.provenance.is_none() {return Ok(())}
+    let locals=crate::jvm_assignment_boundary::local_reads(input.fragment);
     for index in (0..entries.len()).rev() {
         let Expr::Binary {op:BinaryOp::Add,left,right}=entries[index].expression else {continue};
         if matches!(entries[index].route,Route::Planned(Operation::StringLiteral(_))) {continue}
-        let (Some(left),Some(right))=(operand(input,entries,left)?,operand(input,entries,right)?) else {continue};
-        if left||right {entries[index].route=Route::Planned(Operation::StringConcat(recipe()))}
+        let (Some(left),Some(right))=(operand(input,entries,&locals,left)?,operand(input,entries,&locals,right)?) else {continue};
+        entries[index].route=Route::Planned(match (left,right) {
+            (Operand::Constant(mut left),Operand::Constant(right))=>{
+                left.extend(right);Operation::StringLiteral(left)
+            }
+            _=>Operation::StringConcat(recipe()),
+        });
     }
     Ok(())
 }
@@ -82,6 +115,16 @@ mod tests {
             public java.lang.String literal() { return "a" + "b"; }
             public java.lang.String get() { return "value"; }
             public java.lang.String call() { return "p:" + get(); }
+            public java.lang.String jdk(java.lang.String s) { return "p:" + s.trim(); }
+            public java.lang.String message() { return "p:" + new IllegalArgumentException("bad").getMessage(); }
+            public java.lang.String dynamicLocal(java.lang.String s) { java.lang.String text=s; return "p:"+text; }
+            public java.lang.String finalCall(java.lang.String s) { final java.lang.String text=s.trim(); return "p:"+text; }
+            public java.lang.String nullLocal() { final java.lang.String text=null; return "p:"+text; }
+            public java.lang.String fieldVsLocal() { { java.lang.String text="inside"; } return "p:"+text; }
+            private Object text;
+            public java.lang.String localObject() { Object s="text"; return "p:"+s; }
+            public java.lang.String finalSourceString() { final String s=new String(); return "p:"+s; }
+            public java.lang.String sameName(java.lang.String s) { { java.lang.String x=s; if(s==null) return "p:"+x; } Object x=new Object(); return "p:"+x; }
             public java.lang.String shadow(String s) { return "p:" + s; }
             public java.lang.String object(Object s) { return "p:" + s; }
             public java.lang.String collision(java.lang.String fooBar) { Object foo_bar = new Object(); return "p:" + foo_bar; }
@@ -94,14 +137,14 @@ mod tests {
         let report=audit(&request);
         assert!(report.global_diagnostics.is_empty(),"{report:#?}");
         assert!(report.final_inputs_unchanged);
-        for name in ["parameter","nested","literal","get","call"] {
+        for name in ["parameter","nested","literal","get","call","jdk","message","dynamicLocal","finalCall","nullLocal","local"] {
             let needle=format!("raw_name: {name:?}");
             let rows=report.rows.iter().filter(|row|row.original_declaration_identity.as_ref().is_some_and(|id|
                 id.contains("method_declaration")&&id.contains(&needle))).collect::<Vec<_>>();
             assert_eq!(rows.len(),1,"{name}: {report:#?}");
             assert!(rows[0].stages.values().all(|stage|stage.status=="ok"),"{name}: {report:#?}");
         }
-        for name in ["shadow","object","collision"] {
+        for name in ["shadow","object","collision","fieldVsLocal","localObject","finalSourceString","sameName"] {
             let needle=format!("raw_name: {name:?}");
             let rows=report.rows.iter().filter(|row|row.original_declaration_identity.as_ref().is_some_and(|id|
                 id.contains("method_declaration")&&id.contains(&needle))).collect::<Vec<_>>();

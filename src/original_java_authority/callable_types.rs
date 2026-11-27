@@ -198,6 +198,21 @@ pub(super) fn collect(environment:&VerifiedOriginalEnvironment,path:&Path,index:
 }
 fn string_demand(ty:&JavaType)->bool{match ty{JavaType::String=>true,JavaType::Named{name,args}=>matches!(name.as_str(),"String"|"java.lang.String")||args.iter().any(string_demand),JavaType::Array(t)|JavaType::Nullable(t)=>string_demand(t),JavaType::Wildcard(Some(WildcardBound::Extends(t)|WildcardBound::Super(t)))=>string_demand(t),JavaType::Intersection(ts)=>ts.iter().any(string_demand),_=>false}}
 impl CallableBodySelection {
+    pub(super) fn local_type(&self, declaration:&OriginalDeclarationId, span:crate::diagnostics::Span, source_name:&str)
+        -> Option<OriginalJavaTypeSelection> {
+        if &self.origin!=declaration {return None;}
+        let (_,_,body,_)=member_body(&self.original)?;
+        let mut candidates=Vec::new();
+        paths::sites(body,&mut |path,site| {
+            if let Site::Local(Stmt::VarDecl {original_span,source_name:name,..})=site {
+                if *original_span==span && name==source_name {
+                    candidates.extend(self.selected.types.iter().filter(|role|
+                        role.path==path && role.position==TypePosition::Local).map(|role|role.selected.clone()));
+                }
+            }
+        });
+        if candidates.len()==1 {candidates.pop()}else{None}
+    }
     pub(super) fn matches_original(&self,member:&Member)->bool{self.original==*member&&member_body(member).and_then(|(index,span,_,kind)|index.named_declaration_at(span,kind))==Some(&self.origin)}
     pub(super) fn bind(&self,current:&mut Member,names:&std::collections::HashMap<String,Option<String>>)->Option<Member>{
         if !self.matches_original(current){return None;}

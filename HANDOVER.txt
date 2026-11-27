@@ -1,3 +1,30 @@
+A959 ALL OBSERVED CONCAT FALLBACKS CLOSED — 2026-11-27 — CLI UNFULFILLED
+Read docs/commons-cli-reference-execution-checkpoint.txt (A959 first).
+JDK selected result-use String graph +exact lexical local BindingId/declaration/
+original TYPE graph now certify concat operands. Final constant locals preserve
+UTF16 units/interning; nonconstant locals/calls keep existing fresh String recipe.
+No Object conversion/native reference fallback/caller-sensitive fence loosening.
+FocusedR2 36 PASS. Fresh normalR2 All10/zero-functional/nine-row new fixture PASS,
+whole Rust crate/independent Java, including null/UTF16/identity/constant/side-effect/
+exception order. Existing concat All11/14 rows PASS. Fresh public132/11 PASS with
+288 explicit unbound. Fresh authenticated full420:404 lower, ALL prior401 retained;
+31/166/389 concat failures closed.16 planning frontiers remain; full420 Rust/full
+behavioral acceptance UNPROVED. Receipts guards equal/children reaped, no live jobs.
+R1 normal exposed final constant-local frontier, R2 fixed it with unchanged fixture;
+all failures preserved. Details/hashes/current producer in checkpoint.
+NEXT: exact per-site factory admission audit for75/76/78/382, not guessed JDK
+whitelists; Source lexical caller forwarding distinct requirement for OBJECT.
+Or audit array component TYPE167/367 path using existing callable observations to
+unlock real HelpFormatter coverage. Other captured/resource/protected/stream/
+return frontiers unchanged. No fresh Numbers/RNG/CSV/Native runtime claim.
+Current A959normalR2 target/deps/copiedpair MUST KEEP; offlineCargo/pins/A663/old
+producers preserved. FocusedR1/R2 targets retired with receipts/copies retained,
+~1.8GiB recovered. About8.4GiB free, heavy builds serial/2GiB reserve. Parallel
+reviews/read-only diagnostics share immutable producers, no duplicate builds.
+GoalACTIVE; stage/commit coherent compiling verified batches; keep full scope.
+
+----- Historical checkpoints below -----
+
 A958 AUDIT SOURCE DEPENDENCIES — 2026-11-27 — FULL CLI UNFULFILLED
 Read docs/commons-cli-reference-execution-checkpoint.txt (A958 first).
 Audit per-root closure now includes actual complete Source reference targets,

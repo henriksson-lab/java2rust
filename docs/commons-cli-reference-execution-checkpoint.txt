@@ -1,3 +1,122 @@
+A959 STRING CONCATENATION VALUES — 2026-11-27 — CLI UNFULFILLED
+
+Resolved the three actual A958 lowering failures without admitting references
+into native arithmetic. Selected calls retain their existing exact result-use
+logical graph as a String witness, including JDK getMessage/trim/valueOf results.
+Original named-callable local TYPE observations are cached in PlanningQueries;
+queries join exact original declaration, span, source name and local structural
+path. The existing lexical assignment inventory additionally records exact
+read-to-BindingId-to-declaration joins; source-name checks prevent normalized
+alias collisions. Missing/ambiguous bindings and shadowed Source String/Object
+operands remain unsupported. Existing assignment behavior is preserved.
+
+Non-final String locals are dynamic. Final String locals with proved constant
+String initializers retain exact UTF16 units and fold to the interned literal
+operation. Calls/construction/null and already-proved dynamic concat initializers
+provide positive nonconstant witnesses. Unknown final initializers decline; this
+is not general constant propagation or Object/primitive-to-String conversion.
+The existing StringBuilder append(String)/fresh String lowering is unchanged.
+
+CURRENT VERIFIED EVIDENCE (all final guards equal; all started children reaped):
+- .tmp/a959-focused-r2/RESULT.json PASS_BOUNDED_CHECKPOINT:36 tests. Expanded
+  concat proof1, assignment6, planning queries3, changed-body rejection1,
+  declared callable types3, lower13, owned parser1, callback parity1, CLI7.
+  Positives include JDK calls, dynamic/final-call/null locals and constant locals;
+  negatives include Source String, Object, normalized collisions and same-name
+  local/field or separate-scope uses. Standalone RUST_MIN_STACK=8388608.
+  Root host SHA256 14e2fb2dc065c4b66f4b2af4aa3c02f71feb4272fd31827386bb01afe01b0d27
+  CLI host SHA256 202511e0623443303c46c2ac407627ddee8689d3fe42c2887e1a15803be63c1e
+- .tmp/a959-normal-r2/RESULT.json VERIFIED_FIXTURE_DELIVERY. Fresh normal
+  opt1/debug0 CLI +regular rlib, actual CargoJSON/dual dep-info proof. New fixture
+  tests/fixtures/jvm_string_concat_values:all10 callbacks, zero functional bodies,
+  independent original javac and whole generated Rust crate, nine identical rows:
+  message=error:bad; local=a:x; null=left:null; utf16=91,55296,0,57343,93;
+  fresh=false; empty=false; constant=true; order=ab:12; exception=1:stop.
+  This proves lone surrogate/NUL preservation, dynamic identity versus final-local
+  constant interning, both operand side effects, and abrupt-left suppression.
+  Caller only invokes real Source endpoints/observes values, no Source algorithms.
+  CLI SHA256 2e705e3eb7cc08d5c5e4714d3a3264ad60627b4b645d0a83d56efb76cf04f90d
+  rlib SHA256 961cd8d6824588c500ec1c48106d0ebf7c3ea669b7259ef294005d02d1077fb6
+  stdout SHA256 14eb4263af7f557a9985d8dda6c26b0b8b4ca1d403bcfcaa95bd7264f6815fcc
+- .tmp/a959-concat-preservation-r1/RESULT.json VERIFIED_FIXTURE_DELIVERY on that
+  exact reused pair:existing jvm_string_concat fixture all11 callbacks/14 rows,
+  whole Rust crate and independent Java. Covers retained exception identity at
+  three stages, null throw, nested concat, repeated fresh headers, UTF16 and
+  constructor pre-super argument concatenation. stdout SHA256
+  2db901b038a30506f7f6d8bc170adc499799d4cb75154d91b2cd74eb244e6d95.
+- .tmp/a959-full-audit-r1/RESULT.json
+  VERIFIED_REUSED_NORMAL_FULL420_DIAGNOSTIC_PRIOR401_PRESERVED. Fresh pinned26/
+  all420 audit on authenticated pair:404 lower; ALL prior401 preserved, identical
+  original identity/caller tuples.31 getOptionObject,166 appendWrappedText and389
+  burstToken now lower.16 planning frontiers remain; no metadata/binding/lowering
+  frontier for any planned root. Six functional definitions/bodies;39 definitions/
+  423 physical callers. Full420 Rust compilation/parity NOT attempted or proved.
+  Report SHA256 fb84f5f091531814aaf9b4e7d58c9c6a92b827e8cb2a95c5eee36e230bb42341
+  Diagnostic replay .tmp/a959-full-audit-preparation/run.py; baseline A958401.
+  Audit322s, preparation225s/planning34s/lowering24s. Overlapped the independent
+  public-parser verification on immutable producer; not a serial performance claim.
+- .tmp/a959-public-parse-r1/RESULT.json
+  VERIFIED_EXTERNAL_SELECTED_132_COMPONENT_11_ROWS_NOT_WHOLE_CLI. Fresh current
+  discovery/generation/whole Rust crate execution,132 selected/288 explicit unbound,
+  all11 independent Java/Rust rows unchanged. stdout SHA256
+  18d02910a722c0b89c4da23f978cec33adcb769d5977e86913d7753c7a35d1c4.
+
+Normal fixture checks use maintained verify-jvm-component-delivery.py; public CLI
+uses maintained verify-commons-cli-component.py. JDK19; assertions/overflow checks
+retained. Focused opt0/debug0, normal opt1/debug0, incrementalfalse. External javac/
+Java stack8MiB per runners; owned analyzer actual default. Runtime/JNI/native
+emission algorithms, original helper Java bytes and original source pins unchanged.
+Planning cache is read-only. No fresh Numbers/RNG/CSV runtime or Native wire pass
+is claimed; A957 Native receipt is historical. Shared planning/assignment contracts
+plus original concat and public-parser parity are this batch's preservation gates.
+
+PRESERVED NON-PASSES:focusedR1 passed23 (before constant support) and same-host
+supplemental13 passed, both historical. Attempted maintained supplemental reuse of
+an existing build-target was rejected preflight (fresh/exclusive target rule), no
+child started; .tmp/a959-focused-extra-r1. Supplemental scratch runner then used
+copied authenticated host with source/tool/artifact guards and stack8MiB, no build.
+NormalR1 exposed the final constant-local frontier and failed component generation;
+no generated Rust/parity pass claimed. R2 added exact constant units/folding and
+positive local contract; UNCHANGED fixture then passed. Failed/current snapshots,
+logs and copied producers retained. No test expectation/fixture was weakened.
+
+NEXT / ARCHITECTURAL LOOKAHEAD
+Remaining actual IDs:captured suppliers36/39/42/45/56/59; Converter NUMBER/OBJECT/
+DATE75/76/78 and UNSUPPORTED382 executable factories; array TYPE167/367; stream168;
+resources/finally304; protected break/continue368; lambda return receipt409.
+The three observed concat lowering issues are closed; do not chase arithmetic.
+Source factory render build (jvm_functional_helpers.rs:render/build) has an explicit
+closed JDK carrier list, rejects enclosing/wildcard shapes, requires public top-level
+SAM and zero captures. Actual Converter generics include Number/NumberFormatException,
+Object/ReflectiveOperationException, Date/java.text.ParseException and
+UnsupportedOperationException. These are concrete admission filters to audit,
+not proof that removing them is sufficient. FIRST retain per-site admission reasons
+and exact selected SAM/parameter/result/throws graphs; then design positive actual
+JDK access/carrier evidence or a Source lexical bridge. Do not whitelist guessed
+public types, copy original lambda algorithms or promote unsupported captures.
+OBJECT additionally needs the separate direct same-owner caller-sensitive API
+forwarder contract before executing Constructor.newInstance; do not confuse it
+with the already verified language-reference adapter actor.
+
+Array TYPE167/367 is another coherent candidate: existing callable TYPE observations
+already include ArrayElement slots; inspect their whole raw/current path join and
+original component/class-key/allocation semantics before adding a plan. Closing
+167 enables further real HelpFormatter execution coverage. Continue choosing whole
+production paths and cheap admission tests before normal builds. Local graph cache
+currently materializes callable body selections per query epoch; if expanding it,
+keep unrelated query consumers free of unnecessary body cloning (lazy cache is an
+option). No broad Native performance claim has been measured.
+
+No live jobs. All compiler/fixture bytes verified before these checkpoint-only doc
+additions. Retired only focusedR1/R2 build-target caches after authenticating copied
+hosts, with .tmp/a959-focused-r1-target-retirement.json and R2 counterpart; recovered
+about1.8GiB. KEEP CURRENT A959normalR2 normal-target/deps/copiedpair/source/evidence,
+old frozen producers/offlineCargo/pins/A663. About8.4GiB free; heavy builds serial,
+2GiB reserve. Parallel read-only jobs share immutable producer and distinct small
+output workspaces. Existing agents remain account-limited. GoalACTIVE/unfulfilled.
+
+----- A958 historical checkpoint follows -----
+
 A958 SOURCE-REFERENCE AUDIT CLOSURE — 2026-11-27 — CLI UNFULFILLED
 
 Per-root audit metadata, binding and lowering now include the transitive set of

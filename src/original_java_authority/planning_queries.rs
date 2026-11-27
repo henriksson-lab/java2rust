@@ -7,6 +7,7 @@ struct RawUnit {
     parsed: Arc<ParsedProgram>,
     bindings: Result<Vec<VerifiedTypeUse>, String>,
     declared_fields: Result<declared_field_types::DeclaredFields, String>,
+    callable_bodies: Vec<callable_types::CallableBodySelection>,
     declared_callables: Result<declared_callable_types::DeclaredCallables, String>,
 }
 
@@ -52,6 +53,7 @@ impl<'env> PlanningQueries<'env> {
                 let bindings =
                     environment.bind_index_canonical_snapshot(path, &parsed.original_syntax);
                 let declared_fields = environment.declared_field_types_snapshot(path, &parsed);
+                let callable_bodies=callable_types::collect(environment,path,&parsed.original_syntax,&parsed.program);
                 let declared_callables =
                     environment.declared_callable_types_snapshot(path, &parsed);
                 (
@@ -60,6 +62,7 @@ impl<'env> PlanningQueries<'env> {
                         parsed,
                         bindings,
                         declared_fields,
+                        callable_bodies,
                         declared_callables,
                     },
                 )
@@ -122,6 +125,14 @@ impl<'env> PlanningQueries<'env> {
             return Err("ambiguous original declared callable TYPE".into());
         }
         Ok(selected)
+    }
+    pub(crate) fn declared_callable_local_type(
+        &self, path:&Path, declaration:&OriginalDeclarationId, span:Span, source_name:&str,
+    ) -> Result<Option<OriginalJavaTypeSelection>,String> {
+        let values=self.unit(path)?.callable_bodies.iter().filter_map(|body|
+            body.local_type(declaration,span,source_name)).collect::<Vec<_>>();
+        if values.len()>1 {return Err("ambiguous original local TYPE".into());}
+        Ok(values.into_iter().next())
     }
     pub(crate) fn declared_callable_parameter(
         &self,

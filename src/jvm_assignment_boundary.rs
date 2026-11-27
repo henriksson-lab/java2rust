@@ -92,6 +92,8 @@ impl Scope {
 }
 struct Inventory<'body, F, C> {
     sites: Vec<BoundarySite<'body>>,
+    reads: Vec<(&'body Expr, crate::binding_id::BindingId)>,
+    declarations: Vec<&'body Stmt>,
     scope: Scope,
     return_type: Option<JavaType>,
     field: F,
@@ -147,6 +149,11 @@ impl<
         }
     }
     fn expression(&mut self, expr: &'body Expr) {
+        if let Expr::Var(name, _) = expr {
+            if let Some(Some((binding, _))) = self.scope.lookup(name) {
+                self.reads.push((expr, binding.clone()));
+            }
+        }
         match expr {
             Expr::Binary { op, left, right } => {
                 if *op == BinaryOp::Assign {
@@ -232,6 +239,7 @@ impl<
                 ..
             } = statement
             {
+                self.declarations.push(statement);
                 self.scope.declare(name, source_name, ty, binding.as_ref());
             }
         }
@@ -252,6 +260,7 @@ impl<
                     initializer,
                     ..
                 } => {
+                    self.declarations.push(statement);
                     self.scope.declare(name, source_name, ty, binding.as_ref());
                     if let Some(value) = initializer {
                         if let Some(binding) = binding {
@@ -370,14 +379,16 @@ impl<
         }
     }
 }
-fn inventory_with_fields<'body>(
+fn inventory_complete<'body>(
     fragment: BodyFragment<'body>,
     field: impl Fn(&Expr) -> Option<&'body FieldDecl>,
     catch: impl Fn(&crate::java_ir::CatchClause) -> Option<(crate::binding_id::BindingId, JavaType)>,
     lambda_frame: Option<(&[crate::jvm_operation_plan::BodyParameterView], &JavaType)>,
-) -> Vec<BoundarySite<'body>> {
+) -> (Vec<BoundarySite<'body>>, Vec<(&'body Expr, &'body Stmt)>) {
     let mut inventory = Inventory {
         sites: vec![],
+        reads: vec![],
+        declarations: vec![],
         scope: Scope::default(),
         return_type: None,
         field,
@@ -452,7 +463,26 @@ fn inventory_with_fields<'body>(
         }
         BodyFragment::StaticBlock { block, .. } => inventory.block(&block.block.statements),
     }
-    inventory.sites
+    let reads = inventory.reads.into_iter().filter_map(|(expression, binding)| {
+        let mut declarations = inventory.declarations.iter().copied().filter(|statement|
+            matches!(statement, Stmt::VarDecl {binding:Some(actual),..} if *actual==binding));
+        let declaration = declarations.next()?;
+        declarations.next().is_none().then_some((expression, declaration))
+    }).collect();
+    (inventory.sites, reads)
+}
+fn inventory_with_fields<'body>(
+    fragment: BodyFragment<'body>,
+    field: impl Fn(&Expr) -> Option<&'body FieldDecl>,
+    catch: impl Fn(&crate::java_ir::CatchClause) -> Option<(crate::binding_id::BindingId, JavaType)>,
+    lambda_frame: Option<(&[crate::jvm_operation_plan::BodyParameterView], &JavaType)>,
+) -> Vec<BoundarySite<'body>> {
+    inventory_complete(fragment,field,catch,lambda_frame).0
+}
+/// Syntax-only exact lexical use/declaration joins. The consumer must separately
+/// prove original type and canonical body provenance; names alone grant nothing.
+pub(crate) fn local_reads(fragment: BodyFragment<'_>) -> Vec<(&Expr, &Stmt)> {
+    inventory_complete(fragment, |_|None, |_|None, None).1
 }
 #[cfg(test)]
 fn inventory(fragment: BodyFragment<'_>) -> Vec<BoundarySite<'_>> {

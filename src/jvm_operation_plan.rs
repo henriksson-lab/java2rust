@@ -2661,6 +2661,9 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
         {
             return Err(Frontier::new("jvm_invocation_result_cast", "result-use receipt differs from selected physical/logical result"));
         }
+        // Exact same-call original logical graph, including JDK results; an
+        // erased descriptor or current JavaType cannot mint String identity.
+        completed_string |= receipt.logical_type().is_jdk_string();
         completed_result = classfile::field_descriptor(receipt.logical_result_descriptor())?;
         if !matches!(completed_result, ValueType::Reference(_)) {
             return Err(Frontier::new("jvm_invocation_result_cast", "primitive/unboxing completion requires its own proof"));
