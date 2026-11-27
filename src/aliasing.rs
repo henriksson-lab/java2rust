@@ -1789,7 +1789,7 @@ fn visit_subexpressions(expr: &Expr, visit: &mut impl FnMut(&Expr)) {
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => {}
     }

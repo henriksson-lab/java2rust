@@ -80,9 +80,10 @@ fn owned_field_rhs_class_literal_requires_exact_field_and_genuine_type_site() {
         assert_eq!(selected.erasure_descriptor(), expected);
         assert_eq!(selected.original_site().executable_context(), context);
         let mut changed = field.clone();
-        changed.initializer = Some(Expr::ClassLiteral(crate::java_ir::JavaType::Primitive(
-            crate::java_ir::PrimitiveType::Int,
-        )));
+        changed.initializer = Some(Expr::ClassLiteral(
+            crate::java_ir::JavaType::Primitive(crate::java_ir::PrimitiveType::Int),
+            Default::default(),
+        ));
         assert!(
             env.field_rhs_class_literal_selection(&source, context, &changed)
                 .unwrap()
@@ -152,4 +153,174 @@ fn owned_field_rhs_class_literal_requires_exact_field_and_genuine_type_site() {
             .is_some()
     );
     std::fs::remove_dir_all(w).unwrap();
+}
+
+#[test]
+fn literal_origin_is_jvm_only_exact_and_sticky_across_foreign_reattachment() {
+    let source = "class P { Class<?> a=String.class; Class<?> b=String.class; }";
+    let native = crate::parser::parse_java_source(source);
+    let jvm = crate::parser::parse_java_source_for_jvm(source);
+    let origins = |parsed: &crate::parser::ParsedProgram| {
+        parsed.program.types[0]
+            .members
+            .iter()
+            .filter_map(|member| match member {
+                Member::Field(field) => match &field.initializer {
+                    Some(Expr::ClassLiteral(_, origin)) => Some(origin.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        origins(&native)
+            .iter()
+            .all(|origin| origin == &Default::default())
+    );
+    let captured = origins(&jvm);
+    assert_eq!(captured.len(), 2);
+    assert!(
+        captured
+            .iter()
+            .all(|origin| origin.original_site().is_some())
+    );
+    assert_ne!(captured[0].original_site(), captured[1].original_site());
+    let mut cloned = captured[0].clone();
+    cloned.attach(&jvm.original_syntax);
+    assert_eq!(cloned, captured[0]);
+    let foreign = crate::parser::parse_java_source_for_jvm(&source.replace("class P", "class Q"));
+    cloned.attach(&foreign.original_syntax);
+    assert!(cloned.original_site().is_none());
+    cloned.attach(&jvm.original_syntax);
+    assert!(
+        cloned.original_site().is_none(),
+        "foreign rebinding cannot be repaired into authority"
+    );
+    let mut synthetic = crate::original_java_authority::ClassLiteralExprOrigin::default();
+    synthetic.attach(&jvm.original_syntax);
+    assert!(synthetic.original_site().is_none());
+}
+
+#[test]
+fn owned_literal_queries_cover_exact_executable_sites_without_current_field_equality() {
+    const CONTEXTS: &str = r#"package owned;
+import java.util.Date;
+import java.net.URL;
+class String {}
+class LiteralContexts {
+ Class<?> date=Date.class;
+ Class<?> url=URL.class;
+ static Class<?> field;
+ LiteralContexts(){field=java.lang.String.class;}
+ Class<?> method(){return Date.class;}
+ Class<?> again(){return Date.class;}
+ {field=java.io.File[].class;}
+ static {field=String.class;}
+ void use(){java.util.Collections.singletonList(Date.class);}
+}
+"#;
+    let work = std::env::temp_dir().join(format!(
+        "literal-query-contexts-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&work).unwrap();
+    let source = work.join("LiteralContexts.java");
+    std::fs::write(&source, CONTEXTS).unwrap();
+    let env = VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+        jdk_home: std::env::var_os("JAVA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64")),
+        source_files: vec![source.clone()],
+        encoding: OriginalEncoding::Utf8,
+        workspace: work.join("analysis"),
+    })
+    .unwrap();
+    let parsed = crate::parser::parse_java_source_for_jvm(CONTEXTS);
+    assert!(!parsed.diagnostics.has_errors());
+    let sites = parsed.original_syntax.executable_type_sites();
+    assert_eq!(sites.len(), 8);
+    let spelling = |site: &OriginalExecutableTypeSiteId| {
+        &CONTEXTS[site.anchor_span().start()..site.anchor_span().end()]
+    };
+    env.with_planning_queries(|queries| {
+        for site in sites {
+            let context = site.executable_context();
+            let selected = queries
+                .class_literal_selection(&source, context, site)?
+                .unwrap();
+            let expected = match spelling(site) {
+                "Date.class" => "Ljava/util/Date;",
+                "URL.class" => "Ljava/net/URL;",
+                "java.lang.String.class" => "Ljava/lang/String;",
+                "String.class" => "Lowned/String;",
+                "java.io.File[].class" => "[Ljava/io/File;",
+                other => panic!("unexpected original literal {other}"),
+            };
+            assert_eq!(selected.erasure_descriptor(), expected);
+            assert_eq!(selected.original_site(), site);
+        }
+        assert!(
+            queries
+                .class_literal_selection(&source, sites[1].executable_context(), &sites[0])?
+                .is_none()
+        );
+        Ok(())
+    })
+    .unwrap();
+    let first = &sites[0];
+    assert!(
+        env.class_literal_selection(&source, first.executable_context(), first)
+            .unwrap()
+            .is_some()
+    );
+    let mut missing = env.clone();
+    missing
+        .executable_type_rows
+        .retain(|row| row.site.as_ref() != Some(first));
+    assert!(
+        missing
+            .class_literal_selection(&source, first.executable_context(), first)
+            .unwrap()
+            .is_none()
+    );
+    let mut duplicate = env.clone();
+    let row = duplicate
+        .executable_type_rows
+        .iter()
+        .find(|row| row.site.as_ref() == Some(first))
+        .unwrap()
+        .clone();
+    duplicate.executable_type_rows.push(row);
+    assert!(
+        duplicate
+            .class_literal_selection(&source, first.executable_context(), first)
+            .unwrap_err()
+            .contains("ambiguous")
+    );
+    let foreign = crate::parser::parse_java_source_for_jvm(
+        &CONTEXTS.replace("LiteralContexts", "ForeignContexts"),
+    );
+    let foreign_site = &foreign.original_syntax.executable_type_sites()[0];
+    assert!(
+        env.class_literal_selection(&source, foreign_site.executable_context(), foreign_site)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        env.class_literal_selection_snapshot(&source, first.executable_context(), first, &foreign)
+            .unwrap()
+            .is_none()
+    );
+    std::fs::write(&source, format!("{CONTEXTS}\n// changed")).unwrap();
+    assert!(
+        env.class_literal_selection(&source, first.executable_context(), first)
+            .unwrap_err()
+            .contains("stale")
+    );
+    std::fs::remove_dir_all(work).unwrap();
 }

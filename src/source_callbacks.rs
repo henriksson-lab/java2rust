@@ -1303,7 +1303,7 @@ fn scan_expr_for_callback_param(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -1536,7 +1536,7 @@ pub(crate) fn expr_references_callback_param(expr: &Expr, param_name: &str) -> b
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => false,
     }

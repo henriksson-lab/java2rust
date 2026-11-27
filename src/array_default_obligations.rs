@@ -277,7 +277,7 @@ fn collect_in_expr(expr: &Expr, names: &mut BTreeSet<String>) {
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => {}
     }

@@ -123,7 +123,55 @@ pub struct OriginalExecutableTypeSiteId {
     anchor: Span,
     written: Span,
 }
+/// Exact original class-literal syntax identity, never a current-body grant.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct ClassLiteralExprOrigin {
+    source_span: Option<Span>,
+    site: Option<OriginalExecutableTypeSiteId>,
+    attached: bool,
+}
+impl ClassLiteralExprOrigin {
+    pub(crate) fn parsed(span: Span) -> Self {
+        Self {
+            source_span: Some(span),
+            ..Self::default()
+        }
+    }
+    pub fn source_span(&self) -> Option<Span> {
+        self.source_span
+    }
+    pub fn original_site(&self) -> Option<&OriginalExecutableTypeSiteId> {
+        self.site
+            .as_ref()
+            .filter(|site| Some(site.anchor) == self.source_span)
+    }
+    pub(crate) fn attach(&mut self, index: &OriginalSyntaxIndex) {
+        let Some(span) = self.source_span else {
+            return;
+        };
+        let mut sites = index
+            .executable_type_sites
+            .iter()
+            .filter(|site| site.anchor == span);
+        let selected = if index.valid_syntax {
+            sites.next().filter(|_| sites.next().is_none()).cloned()
+        } else {
+            None
+        };
+        if self.attached {
+            if self.site != selected {
+                self.site = None;
+            }
+            return;
+        }
+        self.attached = true;
+        self.site = selected;
+    }
+}
 impl OriginalExecutableTypeSiteId {
+    pub fn original_source(&self) -> &str {
+        &self.unit
+    }
     pub fn executable_context(&self) -> &OriginalExecutableContext {
         &self.context
     }

@@ -1,0 +1,86 @@
+Apache Commons CLI class-literal checkpoint (A937, 2026-11-27)
+
+Goal ACTIVE and unfulfilled: deliver every declaration/path in all26 CLI1.9.0
+production sources at698b238276c0e22e97e4aec703a0b00201d29666. Other Commons/A663
+work remains backlog. This checkpoint is not complete CLI acceptance.
+
+Class-literal expressions now carry an opaque exact original executable type
+site in JVM parsing only. Native parsing retains absent origins. Existing type
+observations authorize exact source/context/whole/written sites; guarded queries
+reuse immutable raw parsing. General literal execution requires independently
+replayed canonical prepared-body provenance. The original strict direct-field
+raw query remains strict. Date/URL field normalization no longer needs equality
+between raw and canonically prepared FieldDecl values; copied-origin mutations
+are rejected before and after proof creation. Static-initializer transport keeps
+its original block context.
+
+JDK reference-array literals use a distinct literal-only Class key. It retains
+rank/module/exact descriptor and uses noninitializing system-loader Class.forName
+with dotted array lookup names, e.g.[Ljava.io.File;. It grants no member owner,
+constructor, conversion, varargs-component or allocation authority. Source.class
+keeps actual owned-definition identity. Primitive/void/Source-array literals stay
+explicit frontiers; none occur in the pinned production source scope. The runtime
+API/bridge implementation did not change.
+
+Fresh full diagnostic: .tmp/a937-full-cli-opt1-r1/RESULT.json and full-audit.json.
+All26 sources/116 pinned files/420 exact callback identities retained;33 definitions
+(original31+Bridge+authenticated result-cast helper). Selection411, planning and
+binding348, lowering337. All326 prior lowering successes retained,11 new successes.
+Remaining9 selection/63 planning/11 lower frontiers =83 callbacks not lowered.
+No jvm_class_literal_type diagnostic remains. Callback409 still needs functional
+expression support despite its class literals now being planned.
+Normal opt1/debug0 CLI827a24759348564163dd15d495e66a2d25cbf1e39c018cfe423ca17f41f2e0b9;
+regular rlib04b75e13f0d697c86746783b4202d9658f22e877db84b56be2df759c3751cd5d.
+Final audit guards equal and all started children reaped. Total705.872s overlapped
+other verification; timing is not a controlled performance comparison.
+
+Focused .tmp/a937-focused-r1/RESULT.json terminalPASS_BOUNDED_CHECKPOINT:
+6 focused cohorts/11 tests, plus4CLI argument contracts; genuine type authority4,
+prepared provenance1, key plan2, binder2, actual probe1 and parser preparation1.
+The new15-callback probe matches10 independent original-Java/generated-Rust rows
+exactly, with3 explicitly unsupported callbacks and corresponding negative compile
+queries. It covers Date/URL fields, repeated/different same-context literals,
+method/argument/store/File[] Class identity, Source/nested Source shadow identity,
+and target initialization marker0 through binding/literals then1 after active use.
+Probe stdout SHA0aba8b72d3d4279dec7de96f4d0df6e54e706b2c9c0b23887d021c5c0f9b2eb1.
+API opt1 SHA2293d3922eec384c7d2fef1010d8025af8d5b7ed7ee12f2b373f1a2ffa0627f3,
+assertions/overflow enabled. Existing26-row composition, all5 JVM runtime hosts
+and7 documentation tests passed. The fields host proves actual array/matrix lookup
+identity/component identity and no component initialization before its established
+active-constructor control. It does not claim Source-array compiler admission.
+
+Five Native preservation contracts passed with complete source/tool/host and
+embedded-CLI bookends: package-qualified parsing; a.Item/b.Item emission; Source
+shadow/known native interface kinds; Class map keys/arrays/null; owned-original
+Class identity through casts/Object storage/conditionals/escaping callbacks.
+Evidence .tmp/a937-native-preservation-r1/RESULT.json. The actual embedded normal
+CLI hash matches the independent full diagnostic producer. No broad Numbers/RNG/
+CSV corpus rerun is claimed. Mechanical tuple-arity visitor changes preserve
+Native absent-origin policy; original executable TYPE protocol is unchanged.
+
+Fresh selected CLI parity .tmp/a937-actual-cli-r1/RESULT.json terminalPASS:
+all56 selected callbacks match82 independent original-Java rows byte exactly;
+364callbacks remain explicitly unbound. Actual33definition census is retained.
+Stdout SHA9122a60b01c5672b57892dcf09d3af023044d410758f742089b58398902d68bb.
+Execution 627.462s on the already authenticated A937 API host, with all
+outer source/tool/producer/pin bookends equal and children reaped. No rebuild or
+source change occurred between focused verification and this fresh CLI execution.
+All JVM/libtest launches retain8MB stacks/checkJNI and empty original-class runtime
+classpath; maintained checkpoint helpers retain lifecycle/guard evidence. Python
+verifier46 passed. Initial compile found one missed integration-test tuple pattern;
+it was fixed, its layering anchor updated, and both integration targets compiled.
+
+Remaining acceptance: whole generated Rust crate compilation, all420 callbacks
+bound, and complete independent CLI parsing/groups/converters/help/errors/state
+parity are not proved. No exclusions, Java production-body edits, placeholder
+algorithm implementations or Source-algorithm Java adapters were introduced.
+
+Next coherent work: actual explicit casts/instanceof (9callbacks/13operations),
+checked generic widening and generic-owner constructor instantiation, certified
+enhanced-for derived iteration, pre-this constructor argument frames and Source
+functional/capture/session contracts. Plans under .tmp/a937-explicit-type-operations-fresh,
+.tmp/a937-checked-generic-conversion-plan and .tmp/a938-enhanced-for-review remain
+planning evidence, not passes. Public compiler observations for failed generic
+arguments and derived loop calls must be captured before admitting those rewrites.
+Do not infer generic owner types from raw destination fields: getRequiredOptions()
+returns List<?>; raw field storage does not establish the inferred construction.

@@ -8396,7 +8396,7 @@ fn lower_consumes_cast_and_instanceof_plans_without_rechecking_representation_fa
     let cast_instanceof_branch = expression_lowering
         .split("Expr::Cast { ty, expr } =>")
         .nth(1)
-        .and_then(|tail| tail.split("Expr::ClassLiteral(ty)").next())
+        .and_then(|tail| tail.split("Expr::ClassLiteral(ty, _)").next())
         .expect("cast and instanceof lowering branch should be present");
     let conversion_source = include_str!("../src/conversion_plan.rs");
     let lowering_source = include_str!("../src/conversion_lowering.rs")

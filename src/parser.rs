@@ -110,6 +110,11 @@ fn parsed_conditional_origin(span: Span) -> crate::original_java_authority::Cond
         crate::original_java_authority::ConditionalExprOrigin::parsed(span)
     } else { Default::default() }
 }
+fn parsed_class_literal_origin(span: Span) -> crate::original_java_authority::ClassLiteralExprOrigin {
+    if CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get) {
+        crate::original_java_authority::ClassLiteralExprOrigin::parsed(span)
+    } else { Default::default() }
+}
 /// Native parsing retains value-based name/member equality. Field-use identity
 /// is enabled explicitly by the JVM compiler and its independent source replay.
 pub fn parse_java_source(source: &str) -> ParsedProgram {
@@ -630,7 +635,7 @@ fn qualify_java_sql_expr(expr: &mut Expr, imported: &JavaSqlImports) {
             }
         }
         Expr::MethodReference { .. } => {}
-        Expr::ClassLiteral(ty) => qualify_java_sql_type(ty, imported),
+        Expr::ClassLiteral(ty, _) => qualify_java_sql_type(ty, imported),
     }
 }
 
@@ -2552,7 +2557,7 @@ fn parse_expr_node(node: tree_sitter::Node, source: &str) -> Expr {
         "instanceof_expression" => parse_instanceof_expr_node(node, source),
         "lambda_expression" => parse_lambda_node(node, source),
         "method_reference" => parse_method_reference_node(node, source),
-        "class_literal" => Expr::ClassLiteral(parse_class_literal_type_node(node, source)),
+        "class_literal" => Expr::ClassLiteral(parse_class_literal_type_node(node, source), parsed_class_literal_origin(span(node))),
         _ => unsupported_expr_node(
             node,
             &format!("unsupported expression node: {}", node.kind()),

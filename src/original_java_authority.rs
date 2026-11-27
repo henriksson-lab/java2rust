@@ -20,7 +20,7 @@ pub use field_selection::{ValueExprOrigin,OriginalFieldSiteId,FieldSiteKind};
 pub(crate) use field_selection::{VerifiedFieldSelection,FieldReceiverRole,FieldConstantValue};
 pub(crate) use executable_adaptation::{VerifiedInvocationAdaptation,InvocationArity,ArgumentConversionKind,ArgumentConversion,ConversionBridge};
 pub(crate) use executable_types::VerifiedExecutableTypeSelection;
-pub use executable_sites::{CallExprOrigin,OriginalCallSiteId,OriginalExecutableContext,OriginalExecutableTypeSiteId};
+pub use executable_sites::{ClassLiteralExprOrigin,CallExprOrigin,OriginalCallSiteId,OriginalExecutableContext,OriginalExecutableTypeSiteId};
 pub(crate) use executable_selection::{VerifiedExecutableSelection,InvocationMode,ReceiverRole};
 pub(crate) use constructor_selection::{ConstructorEdgeKind, ConstructorTargetOrigin, VerifiedConstructorSelection};
 pub use functional_sites::{FunctionalExprOrigin,FunctionalSiteKind,OriginalFunctionalSiteId};
@@ -512,7 +512,8 @@ mod attach_syntax {
                 },
                 Expr::Lambda{origin,body,..}=>{origin.attach(index,FunctionalSiteKind::Lambda);match body{LambdaBody::Expr(v)=>expr(v,index),LambdaBody::Block(b)=>block(b,index)}},
                 Expr::MethodReference{origin,receiver,..}=>{origin.attach(index,FunctionalSiteKind::MethodReference);if let Some(v)=receiver{expr(v,index);}},
-                Expr::Literal(_)|Expr::This|Expr::Super|Expr::ClassLiteral(_)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
+                Expr::ClassLiteral(_,origin)=>origin.attach(index),
+                Expr::Literal(_)|Expr::This|Expr::Super|Expr::Unsupported{..}|Expr::Raw(_)=>{},
             }
         }
         pub(super) fn stmt(value:&mut Stmt,index:&Arc<OriginalSyntaxIndex>){

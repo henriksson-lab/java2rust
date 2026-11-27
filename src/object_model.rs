@@ -1406,7 +1406,7 @@ fn expr_accesses_instance_field(expr: &Expr, field_names: &HashSet<String>) -> b
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => false,
     }

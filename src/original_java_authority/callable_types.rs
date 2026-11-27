@@ -49,7 +49,7 @@ fn expression_type<'a>(expr:&'a Expr,role:&str,index:usize)->Option<(&'a JavaTyp
         (Expr::InstanceOf{ty,..},"INSTANCEOF")=>Some((ty,TypePosition::InstanceOf,false)),
         (Expr::ArrayCreation{element_type,..},"ARRAY_ELEMENT")=>Some((element_type,TypePosition::ArrayElement,false)),
         (Expr::New{ty,infer_type_arguments,..},"NEW_WRITTEN")=>Some((ty,TypePosition::NewOwner,*infer_type_arguments)),
-        (Expr::ClassLiteral(ty),"CLASS_LITERAL")=>Some((ty,TypePosition::ClassLiteral,false)),
+        (Expr::ClassLiteral(ty, _),"CLASS_LITERAL")=>Some((ty,TypePosition::ClassLiteral,false)),
         (Expr::Call{type_args,..},"CALL_TYPE_ARGUMENT")=>Some((type_args.get(index)?,TypePosition::CallWitness(index),false)),
         // The current IR stores explicit method witnesses but not separate
         // constructor/reference witnesses. Their observations cannot borrow
@@ -226,7 +226,7 @@ impl CallableBodySelection {
                 let mut apply=|position:TypePosition,slot:&mut JavaType|if let Some((written,selected))=changes.get(&(path.clone(),position.clone())){
                     if slot!=written||!used.insert((path.clone(),position.clone())){good=false;}else{*slot=if mask{JavaType::Unknown("__CoveredOriginalCallableType".into())}else{selected.clone()};}
                 };
-                match expr{Expr::Cast{ty,..}=>apply(TypePosition::Cast,ty),Expr::InstanceOf{ty,..}=>apply(TypePosition::InstanceOf,ty),Expr::ArrayCreation{element_type,..}=>apply(TypePosition::ArrayElement,element_type),Expr::New{ty,..}=>apply(TypePosition::NewOwner,ty),Expr::ClassLiteral(ty)=>apply(TypePosition::ClassLiteral,ty),Expr::Call{type_args,..}=>for(i,t)in type_args.iter_mut().enumerate(){apply(TypePosition::CallWitness(i),t)},_=>{}}
+                match expr{Expr::Cast{ty,..}=>apply(TypePosition::Cast,ty),Expr::InstanceOf{ty,..}=>apply(TypePosition::InstanceOf,ty),Expr::ArrayCreation{element_type,..}=>apply(TypePosition::ArrayElement,element_type),Expr::New{ty,..}=>apply(TypePosition::NewOwner,ty),Expr::ClassLiteral(ty, _)=>apply(TypePosition::ClassLiteral,ty),Expr::Call{type_args,..}=>for(i,t)in type_args.iter_mut().enumerate(){apply(TypePosition::CallWitness(i),t)},_=>{}}
                 if let Some((original,owner))=qualifiers.get(&path){
                     if let Expr::MethodReference{receiver:None,target,..}=expr {
                         if original!=&Expr::Var(target.clone(), Default::default())||!used_q.insert(path.clone()){good=false;}

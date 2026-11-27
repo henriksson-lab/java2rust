@@ -1664,7 +1664,7 @@ fn collect_anonymous_constructor_target_names_for_expr(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -4852,7 +4852,7 @@ fn collect_expr_source_dependency_resolution_counts(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -5758,7 +5758,7 @@ fn external_pack_expr_type(
             resolved: Some(call),
             ..
         } => Some(call.return_type.clone()),
-        Expr::New { ty, .. } | Expr::Cast { ty, .. } | Expr::ClassLiteral(ty) => Some(ty.clone()),
+        Expr::New { ty, .. } | Expr::Cast { ty, .. } | Expr::ClassLiteral(ty, _) => Some(ty.clone()),
         Expr::ArrayAccess(array, _) => crate::types::sequence_element_type(
             &external_pack_expr_type(array, semantic_facts, env)?,
         ),
@@ -5827,7 +5827,7 @@ fn source_dependency_expr_type(
             resolved: Some(call),
             ..
         } => Some(call.return_type.clone()),
-        Expr::New { ty, .. } | Expr::Cast { ty, .. } | Expr::ClassLiteral(ty) => Some(ty.clone()),
+        Expr::New { ty, .. } | Expr::Cast { ty, .. } | Expr::ClassLiteral(ty, _) => Some(ty.clone()),
         Expr::ArrayAccess(array, _) => crate::types::sequence_element_type(
             &source_dependency_expr_type(array, source_type_fields, env)?,
         ),
@@ -7490,7 +7490,7 @@ fn collect_source_expr_type_names(expr: &Expr, names: &mut HashSet<String>) {
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }

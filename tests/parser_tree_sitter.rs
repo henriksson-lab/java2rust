@@ -511,7 +511,7 @@ class ClassLiteralPackageIdentity {
         })
         .unwrap();
     let body = method.body.as_ref().unwrap();
-    let Stmt::Return(Some(Expr::ClassLiteral(JavaType::Named { name, args }))) =
+    let Stmt::Return(Some(Expr::ClassLiteral(JavaType::Named { name, args }, _))) =
         &body.statements[0]
     else {
         panic!("expected package-qualified class literal");

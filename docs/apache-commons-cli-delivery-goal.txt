@@ -1,3 +1,13 @@
+Latest active checkpoint, 2026-11-27:
+docs/commons-cli-class-literal-checkpoint.txt records exact literal-site authority,
+noninitializing JDK array-Class tokens,10-row real component parity, five Native
+Class contracts, runtime5/docs7,26-row composition and fresh56callback/82-row CLI
+parity. Fresh420-site diagnostic preserves all326 prior lowered callbacks and adds
+11 (337lowered). Whole generated crate/full CLI acceptance stays UNPROVED.
+All delivery requirements below remain unchanged. Goal ACTIVE.
+
+----- Earlier checkpoints (historical where superseded) -----
+
 Latest active checkpoint, 2026-11-26:
 docs/commons-cli-planning-query-checkpoint.txt records guarded query caching,
 176fresh contract observations,26-row composition and56-callback/82-row parity.

@@ -711,7 +711,7 @@ fn expr_assigns_to_binding(expr: &Expr, binding_name: &str, binding_shadowed: bo
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => false,
     }

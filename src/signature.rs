@@ -20780,7 +20780,7 @@ fn expr_uses_field_as_native_collection_receiver(
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => false,
     }
@@ -21375,7 +21375,7 @@ fn expr_assigns_field(expr: &Expr, field_name: &str) -> bool {
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => false,
     }
@@ -22013,7 +22013,7 @@ fn expr_casts_param_through_closed_enum(
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Literal(_)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => false,
@@ -22946,7 +22946,7 @@ impl<'a> SourceReturnNullabilityContext<'a> {
                     )
                 }),
             Expr::New { ty, .. } | Expr::Cast { ty, .. } => Some(ty.clone()),
-            Expr::ClassLiteral(ty) => Some(crate::types::class_literal_type(ty)),
+            Expr::ClassLiteral(ty, _) => Some(crate::types::class_literal_type(ty)),
             Expr::ArrayAccess(array, _) => {
                 crate::types::sequence_element_type_after_optional(&self.java_type_for_expr(array)?)
             }
@@ -24085,7 +24085,7 @@ fn collect_binding_nullability_states_from_expr(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -25838,7 +25838,7 @@ fn collect_local_constraint_sets_from_expr(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => {}
     }
@@ -26414,7 +26414,7 @@ fn collect_local_plans_from_expr(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => {}
     }
@@ -39334,7 +39334,7 @@ fn collect_facade_mut_borrow_argument_names_from_expr(
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -39598,7 +39598,7 @@ fn collect_field_receiver_read_names_from_expr(expr: &Expr, read: &mut HashSet<S
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -39885,7 +39885,7 @@ fn collect_map_view_backing_receiver_mutated_names_from_expr(
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Literal(_)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
@@ -40046,7 +40046,7 @@ fn collect_field_receiver_mutated_names_from_expr(expr: &Expr, mutated: &mut Has
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -40348,7 +40348,7 @@ fn collect_array_element_mutated_names_from_expr(expr: &Expr, mutated: &mut Hash
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -40673,7 +40673,7 @@ fn collect_input_stream_read_buffer_argument_names_from_expr(
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -40939,7 +40939,7 @@ fn collect_mutated_local_names_from_expr(expr: &Expr, mutated: &mut HashSet<Stri
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }

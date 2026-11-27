@@ -782,7 +782,7 @@ fn expr_uses_broad_ioutils_facade(expr: &Expr) -> bool {
             args.iter().any(expr_uses_broad_ioutils_facade)
                 || body.iter().flatten().any(member_uses_broad_ioutils_facade)
         }
-        Expr::ClassLiteral(ty) => java_type_uses_broad_ioutils_facade(ty),
+        Expr::ClassLiteral(ty, _) => java_type_uses_broad_ioutils_facade(ty),
         Expr::MethodReference { target, .. } => is_broad_ioutils_type_name(target),
         Expr::Literal(_)
         | Expr::Var(_, _)

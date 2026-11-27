@@ -4663,7 +4663,7 @@ fn java_enum_payload_arg_value(arg: &Expr, field_ty: &JavaType, facts: &FactSet,
         (_, Expr::Literal(Literal::Float(value))) => Some(format!("{value}f32")),
         (_, Expr::Literal(Literal::Double(value))) => Some(format!("{value}f64")),
         (_, Expr::Literal(Literal::Char(value))) => Some(format!("{value:?}")),
-        (JavaType::Named { name, .. }, Expr::ClassLiteral(class_ty))
+        (JavaType::Named { name, .. }, Expr::ClassLiteral(class_ty, _))
             if crate::stdlib::canonical_external_receiver_type_key(name) == "Class" =>
         {
             let token_ty = java_enum_class_payload_token_type(field_ty, facts);

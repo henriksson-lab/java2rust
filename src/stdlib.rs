@@ -20581,7 +20581,7 @@ fn collect_expr_class_literal_token_types(
     token_types: &mut BTreeSet<String>,
 ) {
     match expr {
-        Expr::ClassLiteral(ty) => {
+        Expr::ClassLiteral(ty, _) => {
             let rust_type = class_literal_token_plan(ty, facts).rust_type().clone();
             token_types.insert(crate::emit::emit_type(&rust_type));
         }
@@ -21362,7 +21362,7 @@ fn expr_mentions_java_type(expr: &Expr, target_simple_name: &str) -> bool {
         Expr::MethodReference { target, .. } => {
             external_receiver_name_matches_simple(target, target_simple_name)
         }
-        Expr::ClassLiteral(ty) => java_type_mentions_simple_name(ty, target_simple_name),
+        Expr::ClassLiteral(ty, _) => java_type_mentions_simple_name(ty, target_simple_name),
         Expr::Unsupported { .. } => false,
     }
 }
@@ -24453,7 +24453,7 @@ fn collect_local_type_keys_from_expr(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -27606,7 +27606,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                     }
                 }
             }
-            Expr::ClassLiteral(ty) => self.add_declared_java_type(ty, local_types),
+            Expr::ClassLiteral(ty, _) => self.add_declared_java_type(ty, local_types),
             Expr::Literal(_)
             | Expr::Var(_, _)
             | Expr::This
@@ -33205,7 +33205,7 @@ fn collect_expr_imported_static_owner_calls(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -33808,7 +33808,7 @@ fn collect_expr_display_return_hints(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -35799,7 +35799,7 @@ fn collect_expr_constructor_arities(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -36079,7 +36079,7 @@ fn collect_expr_call_arities(expr: &Expr, calls: &mut BTreeMap<String, BTreeSet<
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -43492,7 +43492,7 @@ fn collect_external_static_string_constants_expr(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -44913,7 +44913,7 @@ fn expr_uses_java_platform_facades(expr: &Expr) -> bool {
                 args: Vec::new(),
             })
         }
-        Expr::ClassLiteral(_)
+        Expr::ClassLiteral(_, _)
         | Expr::Literal(_)
         | Expr::Var(_, _)
         | Expr::This
@@ -45286,7 +45286,7 @@ fn expr_contains_string_concat(expr: &Expr) -> bool {
                 || args.iter().any(expr_contains_string_concat)
                 || body.iter().flatten().any(member_contains_string_concat)
         }
-        Expr::ClassLiteral(_)
+        Expr::ClassLiteral(_, _)
         | Expr::Literal(_)
         | Expr::Var(_, _)
         | Expr::This
@@ -45586,7 +45586,7 @@ fn expr_uses_java_erased_object_runtime_support(expr: &Expr) -> bool {
                     .flatten()
                     .any(member_uses_java_erased_object_runtime_support)
         }
-        Expr::ClassLiteral(_)
+        Expr::ClassLiteral(_, _)
         | Expr::Literal(_)
         | Expr::Var(_, _)
         | Expr::This
@@ -45816,7 +45816,7 @@ fn expr_uses_java_string_format(expr: &Expr) -> bool {
                 || args.iter().any(expr_uses_java_string_format)
                 || body.iter().flatten().any(member_uses_java_string_format)
         }
-        Expr::ClassLiteral(_)
+        Expr::ClassLiteral(_, _)
         | Expr::Literal(_)
         | Expr::Var(_, _)
         | Expr::This
@@ -46111,7 +46111,7 @@ fn expr_uses_java_string_runtime_helpers(expr: &Expr) -> bool {
                     .flatten()
                     .any(member_uses_java_string_runtime_helpers)
         }
-        Expr::ClassLiteral(_)
+        Expr::ClassLiteral(_, _)
         | Expr::Literal(_)
         | Expr::Var(_, _)
         | Expr::This
@@ -46300,7 +46300,7 @@ fn expr_uses_java_string_split(expr: &Expr) -> bool {
                 || args.iter().any(expr_uses_java_string_split)
                 || body.iter().flatten().any(member_uses_java_string_split)
         }
-        Expr::ClassLiteral(_)
+        Expr::ClassLiteral(_, _)
         | Expr::Literal(_)
         | Expr::Var(_, _)
         | Expr::This
@@ -46413,7 +46413,7 @@ fn stmt_uses_java_class_tokens(stmt: &Stmt) -> bool {
 
 fn expr_uses_java_class_tokens(expr: &Expr) -> bool {
     match expr {
-        Expr::ClassLiteral(_) => true,
+        Expr::ClassLiteral(_, _) => true,
         Expr::Call {
             receiver,
             name,

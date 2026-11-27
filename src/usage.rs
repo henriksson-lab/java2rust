@@ -4269,7 +4269,7 @@ fn collect_call_graph_edges_from_expr(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -4924,7 +4924,7 @@ fn java_type_name_for_usage(java_ty: &JavaType) -> Option<&str> {
 fn expr_call_graph_type_name(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Cast { ty, .. } => Some(java_type_call_graph_name(ty)),
-        Expr::ClassLiteral(ty) => Some(java_type_call_graph_name(ty)),
+        Expr::ClassLiteral(ty, _) => Some(java_type_call_graph_name(ty)),
         Expr::Super => Some("super".to_string()),
         Expr::This => None,
         _ => None,
@@ -13438,7 +13438,7 @@ fn analyze_expr_with_context(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }

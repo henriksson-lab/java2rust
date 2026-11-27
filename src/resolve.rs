@@ -2880,7 +2880,7 @@ fn qualify_nested_expr_types(
                 }
             }
         }
-        Expr::ClassLiteral(ty) => qualify_nested_java_type(ty, direct_nested, captured_type_params),
+        Expr::ClassLiteral(ty, _) => qualify_nested_java_type(ty, direct_nested, captured_type_params),
         Expr::Literal(_)
         | Expr::Var(_, _)
         | Expr::This
@@ -4380,7 +4380,7 @@ impl ProgramSymbols {
             | Expr::This
             | Expr::Super
             | Expr::MethodReference { .. }
-            | Expr::ClassLiteral(_)
+            | Expr::ClassLiteral(_, _)
             | Expr::Raw(_)
             | Expr::Unsupported { .. } => {}
         }
@@ -8736,7 +8736,7 @@ fn infer_resolver_expr_type_with_facts(
             ..
         } => resolved.constructed_type.clone(),
         Expr::New { ty, .. } | Expr::Cast { ty, .. } => ty.clone(),
-        Expr::ClassLiteral(ty) => crate::types::class_literal_type(ty),
+        Expr::ClassLiteral(ty, _) => crate::types::class_literal_type(ty),
         other => infer_expr_type(other, env),
     }
 }

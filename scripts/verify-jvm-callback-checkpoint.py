@@ -33,6 +33,9 @@ CORE_MINIMUM.update({'planning-queries':3,'planning-query-body':1})
 RESULT_USE_CORE=[('result-use-authority','original_java_authority::result_use::tests::'),('cast-helper-metadata','jvm_class_metadata::cast_helper_contracts::'),('cast-helper-catalog','jvm_cast_helpers::tests::'),('cast-helper-scaffold','jvm_source_scaffold::cast_helper_scaffold_contracts::'),('result-use-binding','jvm_binding_emit::result_completion_tests::'),('result-use-lowering','lower::jvm_world_ops::result_completion_tests::'),('result-use-parity','jvm_result_use_component_tests::')]
 CORE += RESULT_USE_CORE
 CORE_MINIMUM.update(dict(zip([label for label,_ in RESULT_USE_CORE],[2,3,1,2,2,4,1])))
+LITERAL_CLASS_CORE=[('literal-class-provenance','jvm_operation_plan::class_literal_provenance_contracts::'),('literal-class-plan','jvm_operation_plan::literal_class_contracts::'),('literal-class-binding','jvm_binding_emit::literal_class_binding_tests::'),('literal-class-parity','jvm_class_literal_component_tests::')]
+CORE += LITERAL_CLASS_CORE
+CORE_MINIMUM.update({'literal-class-provenance':1,'literal-class-plan':2,'literal-class-binding':2,'literal-class-parity':1})
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'
 PIN_SHA='9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1'
 

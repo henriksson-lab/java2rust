@@ -475,7 +475,7 @@ fn collect_unsupported_outer_this_constructed_type_names_from_expr(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => {}
     }
@@ -728,7 +728,7 @@ fn collect_constructed_type_names_from_expr(expr: &Expr, names: &mut HashSet<Str
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => {}
     }

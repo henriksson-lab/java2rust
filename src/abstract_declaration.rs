@@ -451,7 +451,7 @@ impl ValueTypeUses {
                     }
                 }
             }
-            Expr::Cast { ty, .. } | Expr::InstanceOf { ty, .. } | Expr::ClassLiteral(ty) => {
+            Expr::Cast { ty, .. } | Expr::InstanceOf { ty, .. } | Expr::ClassLiteral(ty, _) => {
                 self.ty(ty)
             }
             Expr::ArrayCreation { element_type, .. } => self.ty(element_type),

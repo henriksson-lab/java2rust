@@ -3643,7 +3643,7 @@ fn argument_rebinds_local(expr: &Expr, local: &str) -> bool {
         // whereas a lambda or anonymous method body executes at another call.
         Expr::MethodReference { receiver, .. } => receiver.as_deref().is_some_and(child),
         Expr::Lambda { .. } | Expr::Literal(_) | Expr::Var(_, _) | Expr::This | Expr::Super
-        | Expr::ClassLiteral(_) | Expr::Unsupported { .. } | Expr::Raw(_) => false,
+        | Expr::ClassLiteral(_, _) | Expr::Unsupported { .. } | Expr::Raw(_) => false,
     }
 }
 
@@ -4029,7 +4029,7 @@ fn collect_anonymous_body_facts_from_expr(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -4470,7 +4470,7 @@ fn mark_captures_in_expr(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }

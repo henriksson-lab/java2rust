@@ -780,7 +780,7 @@ fn walk_expr(
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }

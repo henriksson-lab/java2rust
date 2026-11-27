@@ -170,7 +170,7 @@ fn support_with_hierarchy_queries(
     }
     for program in programs {
         crate::semantic_analysis::walk_program_exprs(program, &mut |expr| {
-            if let Expr::ClassLiteral(ty) = expr {
+            if let Expr::ClassLiteral(ty, _) = expr {
                 let mut names = BTreeSet::new();
                 literal_names(ty, &mut names);
                 native.extend(

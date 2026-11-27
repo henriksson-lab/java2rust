@@ -122,7 +122,7 @@ fn body_type_demands(program:&Program)->HashSet<String> {
             // still owns lexical lookup, access, reifiability and TYPE proof.
             if method=="new"{ty(&crate::parser::parse_hierarchy_type(target),out)}
         },
-        Expr::ClassLiteral(t)=>ty(t,out),
+        Expr::ClassLiteral(t, _)=>ty(t,out),
         Expr::Literal(_)|Expr::Var(_, _)|Expr::This|Expr::Super|Expr::Raw(_)|Expr::Unsupported{..}=>{},
     }}
     fn method(m:&MethodDecl,out:&mut HashSet<String>){ty(&m.return_type,out);for p in &m.params{ty(&p.ty,out)}for t in m.type_param_bounds.iter().flatten().chain(m.throws.iter()){ty(t,out)}if let Some(b)=&m.body{block(b,out)}}

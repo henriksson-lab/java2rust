@@ -510,7 +510,7 @@ fn expr_has_integer_div_rem_expr(expr: &Expr) -> bool {
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => false,
     }
@@ -635,7 +635,7 @@ fn expr_has_throwing_integer_div_rem_expr(expr: &Expr, env: &TypeEnv) -> bool {
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => false,
     }
@@ -1983,7 +1983,7 @@ fn expr_has_checked_native_arithmetic_call(expr: &Expr) -> bool {
         }
         Expr::Lambda { .. }
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_)
         | Expr::Literal(_)
@@ -4711,7 +4711,7 @@ fn expr_has_unhandled_direct_throw(expr: &Expr, facts: &FactSet, handled: &[Java
             .iter()
             .any(|expr| expr_has_unhandled_direct_throw(expr, facts, handled)),
         Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_)
         | Expr::Literal(_)
@@ -5052,7 +5052,7 @@ fn expr_has_nullable_receiver_deref(expr: &Expr, names: &HashSet<String>) -> boo
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => false,
     }

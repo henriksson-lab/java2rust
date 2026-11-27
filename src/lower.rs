@@ -2117,7 +2117,7 @@ fn collect_emittable_local_capture_types_from_expr(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -2476,7 +2476,7 @@ fn expr_uses_native_collections_sort_comparator(expr: &Expr) -> bool {
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => false,
     }
@@ -9889,7 +9889,7 @@ fn expr_uses_zero_arg_constructor_for_type(expr: &Expr, type_name: &str) -> bool
         // Emitting the otherwise implicit zero-argument constructor is cheap
         // and gives the reflective factory the same initialization path as a
         // direct Java `new T()` expression.
-        Expr::ClassLiteral(ty) => java_type_matches_name(ty, type_name),
+        Expr::ClassLiteral(ty, _) => java_type_matches_name(ty, type_name),
         Expr::Literal(_)
         | Expr::Var(_, _)
         | Expr::This
@@ -13401,7 +13401,7 @@ fn constructor_expr_needs_self_temporary(expr: &Expr, env: &ShapeEnv, ctx: Lower
         }
         Expr::Lambda { .. }
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => false,
     }
@@ -17107,7 +17107,7 @@ fn substitute_source_constructor_param_expr_vars_by_name_compat(
         | Expr::Super
         | Expr::Lambda { .. }
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => expr.clone(),
     }
@@ -21451,7 +21451,7 @@ fn row_alias_expr_uses_are_element_projections(expr: &Expr, alias: &str) -> bool
         Expr::Literal(_)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => true,
     }
@@ -24100,7 +24100,7 @@ fn lower_class_literal_for_class_slot(
     slot: &Slot,
     ctx: LowerCtx<'_>,
 ) -> Option<RustExpr> {
-    let Expr::ClassLiteral(ty) = expr else {
+    let Expr::ClassLiteral(ty, _) = expr else {
         return None;
     };
     let target_shape = slot_target_shape(slot)?;
@@ -24159,7 +24159,7 @@ fn lower_erased_class_literal_comparison(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    if matches!(left, Expr::ClassLiteral(_))
+    if matches!(left, Expr::ClassLiteral(_, _))
         && expr_compares_as_erased_class_token(right, right_shape)
     {
         let equality_plan = plan_equality_comparison_with_facts(left_shape, right_shape, ctx.facts);
@@ -24170,7 +24170,7 @@ fn lower_erased_class_literal_comparison(
             lower_expr_with_refinements(right, env, ctx, refinements),
         ));
     }
-    if matches!(right, Expr::ClassLiteral(_))
+    if matches!(right, Expr::ClassLiteral(_, _))
         && expr_compares_as_erased_class_token(left, left_shape)
     {
         let equality_plan = plan_equality_comparison_with_facts(left_shape, right_shape, ctx.facts);
@@ -24196,7 +24196,7 @@ fn lower_equality_operand_with_erased_class_context(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
-    if matches!(expr, Expr::ClassLiteral(_))
+    if matches!(expr, Expr::ClassLiteral(_, _))
         && expr_compares_as_erased_class_token(other, other_shape)
     {
         return lower_class_literal_for_erased_class_shape(expr, ctx)
@@ -24235,7 +24235,7 @@ fn lower_equality_operand_with_erased_class_context(
 }
 
 fn lower_class_literal_for_erased_class_shape(expr: &Expr, ctx: LowerCtx) -> Option<RustExpr> {
-    let Expr::ClassLiteral(ty) = expr else {
+    let Expr::ClassLiteral(ty, _) = expr else {
         return None;
     };
     Some(contextual_class_literal_token(ty, RustType::Unit, ctx))
@@ -33032,7 +33032,7 @@ fn collect_expr_assigned_names(expr: &Expr, names: &mut std::collections::HashSe
         | Expr::Literal(_)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -33351,7 +33351,7 @@ fn collect_expr_read_counts(expr: &Expr, counts: &mut HashMap<String, usize>) {
         | Expr::Literal(_)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -33685,7 +33685,7 @@ fn collect_expr_read_names(expr: &Expr, names: &mut std::collections::HashSet<St
         | Expr::Literal(_)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -35015,7 +35015,7 @@ fn expr_reads_self(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
             env,
         )
         .is_some_and(|receiver| expr_reads_self(&receiver, env, ctx)),
-        Expr::Literal(_) | Expr::ClassLiteral(_) | Expr::Raw(_) | Expr::Unsupported { .. } => false,
+        Expr::Literal(_) | Expr::ClassLiteral(_, _) | Expr::Raw(_) | Expr::Unsupported { .. } => false,
     }
 }
 
@@ -38964,7 +38964,7 @@ fn expr_contains_map_entry_set_value_call(expr: &Expr, entry_name: &str) -> bool
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => false,
     }
@@ -40865,7 +40865,7 @@ fn lower_expr_with_refinements_impl(
             }
             apply_instanceof(lowered, &plan)
         }
-        Expr::ClassLiteral(ty) => {
+        Expr::ClassLiteral(ty, _) => {
             if let JavaType::Named { name, .. } | JavaType::Unknown(name) = ty
                 && let Some(enum_name) =
                     ctx.representations
@@ -50845,7 +50845,7 @@ fn expr_has_assignment_order_side_effect(expr: &Expr) -> bool {
         }
         Expr::Lambda { .. }
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Literal(_)
         | Expr::Var(_, _)
         | Expr::This
@@ -60515,7 +60515,7 @@ fn expr_reads_local_name(expr: &Expr, name: &str) -> bool {
         Expr::Cast { expr, .. } | Expr::InstanceOf { expr, .. } => {
             expr_reads_local_name(expr, name)
         }
-        Expr::Lambda { .. } | Expr::MethodReference { .. } | Expr::ClassLiteral(_) => false,
+        Expr::Lambda { .. } | Expr::MethodReference { .. } | Expr::ClassLiteral(_, _) => false,
         Expr::Literal(_) | Expr::This | Expr::Super | Expr::Raw(_) | Expr::Unsupported { .. } => {
             false
         }
@@ -72594,7 +72594,7 @@ fn expr_requires_current_self_identity_handle(expr: &Expr) -> bool {
         }
         Expr::Literal(_)
         | Expr::Var(_, _)
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => false,
     }
@@ -73307,7 +73307,7 @@ fn expr_constructs_inner_with_outer_capture(expr: &Expr, outer_type: &str, ctx: 
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => false,
     }
@@ -92934,7 +92934,7 @@ fn bind_anonymous_counter_field_reads(expr: &Expr, field: &str) -> Option<Expr> 
             body: None,
             resolved: resolved.clone(),
         }),
-        Expr::ClassLiteral(_) | Expr::Raw(_) => Some(expr.clone()),
+        Expr::ClassLiteral(_, _) | Expr::Raw(_) => Some(expr.clone()),
         _ => None,
     }
 }
@@ -93078,7 +93078,7 @@ fn bind_anonymous_field_reads_in_scoped_block(
 fn anonymous_return_expr_mentions_super(expr: &Expr) -> bool {
     match expr {
         Expr::Super => true,
-        Expr::This | Expr::Literal(_) | Expr::Var(_, _) | Expr::ClassLiteral(_) | Expr::Raw(_)
+        Expr::This | Expr::Literal(_) | Expr::Var(_, _) | Expr::ClassLiteral(_, _) | Expr::Raw(_)
         | Expr::Unsupported { .. } | Expr::MethodReference { .. } => false,
         Expr::FieldAccess(receiver, _, _) | Expr::Unary { expr: receiver, .. }
         | Expr::Cast { expr: receiver, .. } | Expr::InstanceOf { expr: receiver, .. } => {
@@ -133744,7 +133744,7 @@ fn simple_loop_stmt_is_syntactically_non_throwing(stmt: &Stmt) -> bool {
 
 fn simple_loop_expr_is_syntactically_non_throwing(expr: &Expr) -> bool {
     match expr {
-        Expr::Literal(_) | Expr::Var(_, _) | Expr::This | Expr::Super | Expr::ClassLiteral(_) => true,
+        Expr::Literal(_) | Expr::Var(_, _) | Expr::This | Expr::Super | Expr::ClassLiteral(_, _) => true,
         Expr::Binary { left, right, .. } => {
             simple_loop_expr_is_syntactically_non_throwing(left)
                 && simple_loop_expr_is_syntactically_non_throwing(right)

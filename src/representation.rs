@@ -4177,7 +4177,7 @@ fn collect_anonymous_class_diagnostics_for_expr(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -6215,7 +6215,7 @@ fn stateful_anonymous_return_expr_has_super(expr: &Expr) -> bool {
         | Expr::Literal(_)
         | Expr::Var(_, _)
         | Expr::MethodReference { receiver: None, .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => false,
         Expr::FieldAccess(receiver, _, _)
@@ -6680,7 +6680,7 @@ fn collect_anonymous_erased_boundary_type_names_for_expr(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }

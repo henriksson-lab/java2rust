@@ -1170,7 +1170,7 @@ fn collect_expr_reference_identity_equality_diagnostics(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => {}
     }
@@ -1395,7 +1395,7 @@ fn expr_reads_name(expr: &Expr, name: &str) -> bool {
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => false,
     }

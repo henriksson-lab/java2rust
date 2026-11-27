@@ -112,7 +112,7 @@ impl Check<'_>{
                 self.ty(ty)&&self.expr(expr)
             },
             Expr::InstanceOf{ty,expr,..}=>!contains(ty,self.binder)&&self.expr(expr),
-            Expr::ClassLiteral(ty)=>!contains(ty,self.binder),
+            Expr::ClassLiteral(ty, _)=>!contains(ty,self.binder),
             Expr::Lambda{params,body,..}=>params.is_empty()&&match body{
                 LambdaBody::Expr(e)=>self.expr(e),LambdaBody::Block(b)=>self.block(b)},
             Expr::MethodReference{target,receiver,..}=>target!=self.binder

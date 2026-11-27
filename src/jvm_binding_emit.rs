@@ -7,7 +7,10 @@ use crate::{
 
 fn validate_result_helper_abi(mode: InvocationMode, descriptor: &str) -> Result<(), Frontier> {
     if mode != InvocationMode::Static || descriptor != "(Ljava/lang/Object;)Ljava/lang/Object;" {
-        return Err(Frontier::new("jvm_result_helper", "cast helper must retain its exact static Object-to-Object ABI"));
+        return Err(Frontier::new(
+            "jvm_result_helper",
+            "cast helper must retain its exact static Object-to-Object ABI",
+        ));
     }
     Ok(())
 }
@@ -16,6 +19,13 @@ fn validate_result_helper_abi(mode: InvocationMode, descriptor: &str) -> Result<
 fn owned_definition_binding(binary: &str) -> String {
     let asset = format!("jvm-classes/{}.class", binary.replace('.', "/"));
     format!(" let definition = definitions.classes.get({binary:?}).expect(\"compiler definition census\");\n if definition.bytes() != include_bytes!({asset:?}) {{ return Err(java2rust_jvm::Error::Host(java2rust_jvm::HostError {{ operation: \"owned definition bytes\", code: -110 }})); }}\n classes.push(definition.class().clone());\n")
+}
+/// Only sealed JDK array-literal keys reach this route. Array tokens never
+/// stand in for SOURCE definitions or member-owner/allocation capabilities.
+fn array_literal_binding(key: &crate::jvm_operation_plan::ClassKey) -> Option<String> {
+    let lookup = key.array_literal_lookup_name()?;
+    let units = lookup.encode_utf16().collect::<Vec<_>>();
+    Some(format!(" classes.push(vm.load_class(&{units:?}, false)?);\n if vm.class_name(classes.last().expect(\"just bound array Class\"))? != {units:?} {{ return Err(java2rust_jvm::Error::Host(java2rust_jvm::HostError {{ operation: \"selected array class name\", code: -110 }})); }}\n"))
 }
 /// Definitions are created inside the binder, so callers cannot substitute a
 /// same-named class from another loader for a selected SOURCE definition.
@@ -27,6 +37,10 @@ pub(crate) fn emit(
     let mut out = definitions.emit_metadata_loader();
     out.push_str("\nstruct JvmContext<'world> {\n vm: &'world java2rust_jvm::Jvm,\n _definitions: MetadataDefinitions<'world>,\n classes: Vec<java2rust_jvm::JavaClass<'world>>,\n fields: Vec<java2rust_jvm::Field<'world>>,\n methods: Vec<java2rust_jvm::Method<'world>>,\n constructors: Vec<java2rust_jvm::Constructor<'world>>,\n}\nfn bind_jvm_context<'world>(vm: &'world java2rust_jvm::Jvm) -> java2rust_jvm::Result<'world, JvmContext<'world>> {\n let definitions = define_metadata(vm)?;\n let mut classes = Vec::new();\n");
     for key in metadata.classes() {
+        if let Some(binding) = array_literal_binding(key) {
+            out.push_str(&binding);
+            continue;
+        }
         // Compiler helpers are expected definitions, never ambient platform names.
         // Validate before any binary-key lookup or class cache access.
         if let Some(helper) = key.compiler_helper() {
@@ -95,3 +109,7 @@ pub(crate) fn emit(
 #[cfg(test)]
 #[path = "jvm_binding_result_completion_tests.rs"]
 mod result_completion_tests;
+
+#[cfg(test)]
+#[path = "jvm_literal_class_binding_tests.rs"]
+mod literal_class_binding_tests;

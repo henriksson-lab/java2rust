@@ -2359,7 +2359,7 @@ fn expr_delegates_type_param_to_clone_requiring_method(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => false,
     }
@@ -2883,7 +2883,7 @@ fn expr_type_param_collection_bulk_copy_needs_clone(
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Unsupported { .. }
         | Expr::Raw(_) => false,
     }
@@ -12322,7 +12322,7 @@ fn constructor_expr_reads_self(expr: &Expr) -> bool {
         | Expr::Var(_, _)
         | Expr::Lambda { .. }
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => false,
     }
@@ -13766,7 +13766,7 @@ fn collect_mutable_array_target_params_in_expr(expr: &Expr, names: &mut HashSet<
         | Expr::Literal(_)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }

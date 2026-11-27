@@ -326,6 +326,55 @@ fn actual_jvm_fields_references_and_scoped_threads() {
         let metadata = vm
             .load_class(&units("FieldProbe$MetadataOnly"), false)
             .unwrap();
+        // Class.forName's array lookup spelling uses a dotted component
+        // binary name. Resolving the array Class must not initialize it.
+        let metadata_array_name = "[LFieldProbe$MetadataOnly;";
+        let metadata_array = vm.load_class(&units(metadata_array_name), false).unwrap();
+        let metadata_matrix_name = "[[LFieldProbe$MetadataOnly;";
+        let metadata_matrix = vm.load_class(&units(metadata_matrix_name), false).unwrap();
+        assert_eq!(
+            vm.class_name(&metadata_array).unwrap(),
+            units(metadata_array_name)
+        );
+        assert_eq!(
+            vm.class_name(&metadata_matrix).unwrap(),
+            units(metadata_matrix_name)
+        );
+        let repeated_array = vm.load_class(&units(metadata_array_name), false).unwrap();
+        assert!(vm
+            .same(
+                Some(metadata_array.as_reference()),
+                Some(repeated_array.as_reference())
+            )
+            .unwrap());
+        let class_class = vm.load_class(&units("java.lang.Class"), false).unwrap();
+        let component = vm
+            .declared_method(
+                &class_class,
+                &units("getComponentType"),
+                &units("()Ljava/lang/Class;"),
+            )
+            .unwrap();
+        let array_component = component
+            .invoke_virtual(Some(metadata_array.as_reference()), &[])
+            .unwrap()
+            .into_reference()
+            .unwrap()
+            .unwrap();
+        let matrix_component = component
+            .invoke_virtual(Some(metadata_matrix.as_reference()), &[])
+            .unwrap()
+            .into_reference()
+            .unwrap()
+            .unwrap();
+        assert!(vm
+            .same(Some(&array_component), Some(metadata.as_reference()))
+            .unwrap());
+        assert!(vm
+            .same(Some(&matrix_component), Some(metadata_array.as_reference()))
+            .unwrap());
+        vm.call_public_void_zero(&first, &units("assertMetadataUninitialized"))
+            .unwrap();
         let metadata_field = vm
             .declared_field(&metadata, &units("count"), &units("I"))
             .unwrap();

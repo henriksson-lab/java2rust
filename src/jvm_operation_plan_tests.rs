@@ -246,6 +246,7 @@ fn provenance_fixture_with_result_use(observe_result_use: bool) -> ProvenanceFix
                 module: String::new(),
                 source_owner: Some(origin),
                 compiler_helper: None,
+                array_literal_lookup: None,
             },
             header: classfile::parse(&std::fs::read(classes.join("proof/Body.class")).unwrap())
                 .unwrap(),

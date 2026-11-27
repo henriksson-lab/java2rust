@@ -635,7 +635,7 @@ pub enum Expr {
         /// consumers must not reconstruct this tree from `target` text.
         receiver: Option<Box<Expr>>,
     },
-    ClassLiteral(JavaType),
+    ClassLiteral(JavaType, crate::original_java_authority::ClassLiteralExprOrigin),
     Unsupported {
         reason: String,
         span: Span,
@@ -844,7 +844,7 @@ fn expr_mentions_this_or_super(expr: &Expr) -> bool {
         Expr::Literal(_)
         | Expr::Var(_, _)
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => false,
     }

@@ -25,7 +25,7 @@ fn expression_type<'a>(expr:&'a Expr,role:&str,index:usize)->Option<(&'a JavaTyp
         (Expr::InstanceOf{ty,..},"INSTANCEOF")=>Some((ty,TypePosition::InstanceOf,false)),
         (Expr::ArrayCreation{element_type,..},"ARRAY_ELEMENT")=>Some((element_type,TypePosition::ArrayElement,false)),
         (Expr::New{ty,infer_type_arguments,..},"NEW_WRITTEN")=>Some((ty,TypePosition::NewOwner,*infer_type_arguments)),
-        (Expr::ClassLiteral(ty),"CLASS_LITERAL")=>Some((ty,TypePosition::ClassLiteral,false)),
+        (Expr::ClassLiteral(ty, _),"CLASS_LITERAL")=>Some((ty,TypePosition::ClassLiteral,false)),
         (Expr::Call{type_args,..},"CALL_TYPE_ARGUMENT")=>Some((type_args.get(index)?,TypePosition::CallWitness(index),false)),
         // The current IR stores explicit method witnesses but not separate
         // constructor/reference witnesses. Their observations cannot borrow

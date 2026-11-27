@@ -22,6 +22,8 @@ mod jvm_component_callback_tests;
 #[cfg(test)]
 mod jvm_result_use_component_tests;
 #[cfg(test)]
+mod jvm_class_literal_component_tests;
+#[cfg(test)]
 mod jvm_cli_callback_tests;
 mod native_character_original_provider;
 mod native_file_input_stream_original_provider;
@@ -3064,7 +3066,7 @@ fn rewrite_type_name_in_expr(expr: &mut Expr, old_name: &str, new_name: &str) {
                 *target = new_name.to_string();
             }
         }
-        Expr::ClassLiteral(ty) => rewrite_type_name_in_java_type(ty, old_name, new_name),
+        Expr::ClassLiteral(ty, _) => rewrite_type_name_in_java_type(ty, old_name, new_name),
     }
 }
 
@@ -3559,7 +3561,7 @@ fn qualify_same_package_class_literals_in_expr(
                 qualify_same_package_class_literals_in_block(block, package, top_level_type_names);
             }
         },
-        Expr::ClassLiteral(ty) => {
+        Expr::ClassLiteral(ty, _) => {
             qualify_same_package_class_literal_type(ty, package, top_level_type_names);
         }
         Expr::Literal(_)

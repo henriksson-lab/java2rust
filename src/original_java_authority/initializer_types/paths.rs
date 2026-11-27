@@ -40,7 +40,7 @@ fn expression<'a>(value:&'a Expr,path:&BodyPath,visit:&mut impl FnMut(BodyPath,S
         Expr::Call{receiver,args,..}|Expr::New{qualifier:receiver,args,..}=>{if let Some(value)=receiver{expression(value,&child(path,10,0),visit);}for(i,value)in args.iter().enumerate(){expression(value,&child(path,13,i),visit);}},
         Expr::MethodReference{receiver,..}=>if let Some(value)=receiver{expression(value,&child(path,10,0),visit);},
         Expr::Switch{selector,cases}=>{expression(selector,&child(path,10,0),visit);for(i,case)in cases.iter().enumerate(){let case_path=child(path,14,i);for(j,label)in case.labels.iter().enumerate(){if let SwitchLabel::Expr(value)=label{expression(value,&child(&case_path,6,j),visit);}}expression(&case.value,&child(&case_path,10,0),visit);}},
-        Expr::Lambda{..}|Expr::Literal(_)|Expr::Var(_, _)|Expr::This|Expr::Super|Expr::ClassLiteral(_)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
+        Expr::Lambda{..}|Expr::Literal(_)|Expr::Var(_, _)|Expr::This|Expr::Super|Expr::ClassLiteral(_, _)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
     }
 }
-pub(super) fn role_expression(value:&Expr)->bool {matches!(value,Expr::Cast{..}|Expr::InstanceOf{..}|Expr::ArrayCreation{..}|Expr::ClassLiteral(_)|Expr::Call{..}|Expr::New{..}|Expr::FieldAccess(..)|Expr::MethodReference{..})}
+pub(super) fn role_expression(value:&Expr)->bool {matches!(value,Expr::Cast{..}|Expr::InstanceOf{..}|Expr::ArrayCreation{..}|Expr::ClassLiteral(_, _)|Expr::Call{..}|Expr::New{..}|Expr::FieldAccess(..)|Expr::MethodReference{..})}

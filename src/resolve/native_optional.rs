@@ -744,7 +744,7 @@ impl Walker<'_> {
                     self.expr(expr);
                 }
             }
-            Expr::ClassLiteral(ty) => self.ty(ty),
+            Expr::ClassLiteral(ty, _) => self.ty(ty),
             Expr::Literal(_)
             | Expr::Var(_, _)
             | Expr::This

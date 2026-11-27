@@ -100,7 +100,7 @@ fn expr_absent(expr: &Expr, binder: &str) -> bool {
             &&resolved.as_ref().is_none_or(|c|c.declaring_type!=binder&&ty_absent(&c.constructed_type,binder)
                 &&c.params.iter().all(|p|ty_absent(&p.ty,binder))&&coercions_absent(&c.arg_coercions,binder)),
         Expr::Cast{ty,expr} | Expr::InstanceOf{ty,expr,..} => ty_absent(ty,binder)&&e(expr),
-        Expr::ClassLiteral(ty) => ty_absent(ty,binder),
+        Expr::ClassLiteral(ty, _) => ty_absent(ty,binder),
         Expr::New{body:Some(_),..} | Expr::Lambda{..} | Expr::MethodReference{..}
         | Expr::Raw(_) | Expr::Unsupported{..} => false,
     }

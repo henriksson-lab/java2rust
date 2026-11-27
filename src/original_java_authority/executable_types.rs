@@ -207,6 +207,65 @@ fn original_field<'a>(types: &'a [TypeDecl], id: &OriginalDeclarationId) -> Opti
     Some(field)
 }
 impl VerifiedOriginalEnvironment {
+    /// Select only the genuine original literal site. Current/prepared expression
+    /// correspondence is separately required by the consuming body certificate.
+    pub(crate) fn class_literal_selection(
+        &self,
+        path_: &Path,
+        context: &OriginalExecutableContext,
+        site: &OriginalExecutableTypeSiteId,
+    ) -> Result<Option<VerifiedExecutableTypeSelection<'_>>, String> {
+        self.validate_unchanged()?;
+        let source = path_.canonicalize().map_err(|e| e.to_string())?;
+        let Some(text) = self.sources.get(&source).filter(|text| {
+            text.as_str() == context.original_source() && text.as_str() == site.original_source()
+        }) else {
+            return Ok(None);
+        };
+        let parsed = crate::parser::parse_java_source(text);
+        self.class_literal_selection_snapshot(&source, context, site, &parsed)
+    }
+    pub(super) fn class_literal_selection_snapshot(
+        &self,
+        source: &Path,
+        context: &OriginalExecutableContext,
+        site: &OriginalExecutableTypeSiteId,
+        parsed: &crate::parser::ParsedProgram,
+    ) -> Result<Option<VerifiedExecutableTypeSelection<'_>>, String> {
+        let Some(text) = self.sources.get(source) else {
+            return Ok(None);
+        };
+        if text.as_str() != context.original_source()
+            || text.as_str() != site.original_source()
+            || site.executable_context() != context
+            || !parsed.original_syntax.valid_syntax
+            || parsed.original_syntax.unit.as_ref() != text.as_str()
+            || parsed
+                .original_syntax
+                .executable_type_sites
+                .iter()
+                .filter(|candidate| *candidate == site)
+                .count()
+                != 1
+        {
+            return Ok(None);
+        }
+        let mut rows = self.executable_type_rows.iter().filter(|row| {
+            row.source.as_path() == source
+                && row.context.as_ref() == Some(context)
+                && row.site.as_ref() == Some(site)
+                && row.anchor == site.anchor_span()
+                && row.written == site.written_type_span()
+        });
+        let Some(row) = rows.next() else {
+            return Ok(None);
+        };
+        if rows.next().is_some() {
+            return Err("ambiguous original class literal site".into());
+        }
+        Ok(Some(VerifiedExecutableTypeSelection { row }))
+    }
+
     /// First bounded consumer: exact ORIGINAL field declaration and direct RHS
     /// class literal. Copied/transformed fields must prove their own producer
     /// correspondence; a sole matching observation never supplies that proof.
@@ -218,7 +277,11 @@ impl VerifiedOriginalEnvironment {
     ) -> Result<Option<VerifiedExecutableTypeSelection<'_>>, String> {
         self.validate_unchanged()?;
         let source = path_.canonicalize().map_err(|e| e.to_string())?;
-        let Some(text) = self.sources.get(&source).filter(|s| s.as_str() == context.original_source()) else {
+        let Some(text) = self
+            .sources
+            .get(&source)
+            .filter(|s| s.as_str() == context.original_source())
+        else {
             return Ok(None);
         };
         if !matches!(context, OriginalExecutableContext::FieldInitializer { .. }) {
@@ -247,7 +310,7 @@ impl VerifiedOriginalEnvironment {
         let Some(original) = original_field(&parsed.program.types, field) else {
             return Ok(None);
         };
-        if original != current || !matches!(&current.initializer, Some(Expr::ClassLiteral(_))) {
+        if original != current || !matches!(&current.initializer, Some(Expr::ClassLiteral(_, _))) {
             return Ok(None);
         }
         let mut rows = self.executable_type_rows.iter().filter(|row| {
@@ -262,7 +325,7 @@ impl VerifiedOriginalEnvironment {
         if rows.next().is_some() {
             return Err("ambiguous original field RHS class literal".into());
         }
-        let Some(Expr::ClassLiteral(ty)) = &current.initializer else {
+        let Some(Expr::ClassLiteral(ty, _)) = &current.initializer else {
             return Ok(None);
         };
         if !selected_type_matches_declared_shape(ty, &row.selected) {

@@ -118,7 +118,8 @@ impl<'env> PlanningQueries<'env> {
         selected: VerifiedExecutableSelection<'_>,
     ) -> Result<Option<VerifiedResultUse<'_>>, String> {
         self.unit(path)?;
-        self.environment.result_use_for_selected_snapshot(path, context, site, selected)
+        self.environment
+            .result_use_for_selected_snapshot(path, context, site, selected)
     }
     pub(crate) fn constructor_new_selection_and_adaptation_in_context(
         &self,
@@ -163,6 +164,16 @@ impl<'env> PlanningQueries<'env> {
         self.unit(path)?;
         self.environment
             .conditional_selection_snapshot(path, context, site)
+    }
+    pub(crate) fn class_literal_selection(
+        &self,
+        path: &Path,
+        context: &OriginalExecutableContext,
+        site: &OriginalExecutableTypeSiteId,
+    ) -> Result<Option<VerifiedExecutableTypeSelection<'_>>, String> {
+        let unit = self.unit(path)?;
+        self.environment
+            .class_literal_selection_snapshot(path, context, site, &unit.parsed)
     }
     pub(crate) fn field_rhs_class_literal_selection(
         &self,

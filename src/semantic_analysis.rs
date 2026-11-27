@@ -1032,7 +1032,7 @@ fn collect_expr_type_names(expr: &Expr, names: &mut HashSet<String>) {
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -2869,7 +2869,7 @@ fn walk_expr_with_condition_env(expr: &Expr, env: &TypeEnv, visit: &mut impl FnM
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -2958,7 +2958,7 @@ pub(crate) fn walk_expr_outside_lambdas(expr: &Expr, visit: &mut impl FnMut(&Exp
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -4039,7 +4039,7 @@ fn expr_return_nullability(expr: &Expr) -> NullabilityState {
         | Expr::New { .. }
         | Expr::ArrayCreation { .. }
         | Expr::ArrayInitializer(_)
-        | Expr::ClassLiteral(_) => NullabilityState::DefinitelyNonNull,
+        | Expr::ClassLiteral(_, _) => NullabilityState::DefinitelyNonNull,
         Expr::Ternary {
             then_expr,
             else_expr,
@@ -4372,7 +4372,7 @@ fn collect_thrown_exception_types_from_expr(
         | Expr::Var(_, _)
         | Expr::This
         | Expr::Super
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::MethodReference { .. }
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
@@ -5025,7 +5025,7 @@ fn collect_dispatch_requirement_facts_from_expr(expr: &Expr, facts: &mut FactSet
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
@@ -7778,7 +7778,7 @@ pub(crate) fn walk_expr(expr: &Expr, visit: &mut impl FnMut(&Expr)) {
         | Expr::This
         | Expr::Super
         | Expr::MethodReference { .. }
-        | Expr::ClassLiteral(_)
+        | Expr::ClassLiteral(_, _)
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }

@@ -75,7 +75,7 @@ impl<'a> OriginalInitializerTypeSelection<'a> {
                     Expr::InstanceOf{ty,..}=>apply(TypePosition::InstanceOf,ty),
                     Expr::ArrayCreation{element_type,..}=>apply(TypePosition::ArrayElement,element_type),
                     Expr::New{ty,..}=>apply(TypePosition::NewOwner,ty),
-                    Expr::ClassLiteral(ty)=>apply(TypePosition::ClassLiteral,ty),
+                    Expr::ClassLiteral(ty, _)=>apply(TypePosition::ClassLiteral,ty),
                     Expr::Call{type_args,..}=>for(i,ty)in type_args.iter_mut().enumerate(){apply(TypePosition::CallWitness(i),ty);},
                     _=>{},
                     }

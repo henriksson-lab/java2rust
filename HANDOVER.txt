@@ -1,3 +1,58 @@
+A937 VERIFIED ACTIVE CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
+Goal remains ACTIVE. Old pauses/candidate notes below are historical.
+Read docs/commons-cli-class-literal-checkpoint.txt first. Scope/pin unchanged.
+
+Exact class-literal origin now survives JVM-only parsing/preparation, using existing
+owned executable-TYPE observations and independently replayed canonical-body proof.
+Date/URL field normalization and arbitrary literal sites supported. JDK reference
+array Class tokens use noninitializing exact lookup and cannot authorize members,
+constructors, varargs components or allocation. Source.class identity preserved;
+primitive/void/Source-array literals remain explicit absent-production frontiers.
+Native parser keeps absent origins. Runtime implementation unchanged.
+
+Fresh .tmp/a937-full-cli-opt1-r1/RESULT.json terminal diagnostic NOT acceptance:
+26sources/pin116/420exactsites/33defs(original31+Bridge+casthelper). Selection411,
+planning/binding348,lowering337;ALL326priorlowered preserved+11. No class-literal
+diagnostic remains. Still9selection/63planning/11lowerfrontiers =83notlowered.
+Whole generated crate/full CLI behavioral acceptance UNPROVED.
+Normal CLI827a24759348564163dd15d495e66a2d25cbf1e39c018cfe423ca17f41f2e0b9;
+rlib04b75e13f0d697c86746783b4202d9658f22e877db84b56be2df759c3751cd5d.
+
+.tmp/a937-focused-r1 PASS_BOUNDED_CHECKPOINT: focused6cohorts11tests +4CLIargs;
+new15-callback/10-row Java/Rust-JVM parity with3negativeunsupportedcallbacks,
+preparedDate/URL/staticinitializer transport andcloned-site mutations rejected;
+existing26-rowcomposition/all5runtimehosts/docs7 PASS. APIopt1(debug0/assertions/
+overflowon)2293d3922eec384c7d2fef1010d8025af8d5b7ed7ee12f2b373f1a2ffa0627f3.
+NewprobeSHA0aba8b72d3d4279dec7de96f4d0df6e54e706b2c9c0b23887d021c5c0f9b2eb1.
+.tmp/a937-native-preservation-r1 PASS5exact NativeClass contracts: qualifiedparse/
+emission, Source shadow/kinds, Classmapkeys/arrays/null, original identity across
+Object/casts/conditionals/escapingcallbacks. Source/tools/actualembeddedCLI hashed.
+.tmp/a937-actual-cli-r1 PASS fresh56callbacks/82byte-exactrows,364unbound,33defs;
+SHA9122a60b01c5672b57892dcf09d3af023044d410758f742089b58398902d68bb.
+All terminal guards equal/reaped,8MB Rust/Java/checkJNI/empty original runtime CP.
+Broader Numbers/RNG/CSV execution not rerun; no such current-pass claim.
+
+ALL Root jobs13802/45233/20185/63238/29626 TERMINAL. No source guards/builds active.
+Do not poll old handles. Main includes verified A937; .tmp/a937-LIVE.txt earlier
+entries describe historical WIP. Preserve frozen sources/producer roles/evidence.
+
+Next bounded options: .tmp/a937-explicit-type-operations-fresh (9callbacks,
+10casts+3instanceof,5publiccheckedtargets); .tmp/a937-checked-generic-conversion-plan
+(checked different-erasure widening/generic-owner ctor public asMemberOf evidence;
+failed actual/formal graphs not retained; getRequiredOptions returnsList<?>).
+.tmp/a938-enhanced-for-review:6actualiteratorcontexts need certified derived loop
+metadata/elementcasts; existing JavaRef/runtime suffice, no representation redesign.
+Pre-this argumentframes and JDKfunctional-factories/Sourcecapture+session remain
+separate architectural batches. Measure genuine compiler relations before grants;
+never invent OriginalSite IDs for synthetic iteration/callers. Keep all420scope,
+privatehelpers/overloads/deps/resources and exact provenance/correctness gates.
+Use proactive parallel reviews; agents read-only while verification guards active.
+Commit coherent compiling verified batches, exclude tmp/pins/generated outputs.
+Other Commons and A663 remain backlog. Do not complete/pause without required proof
+or explicit user pause.
+
+----- Prior A936 checkpoint and earlier notes (historical) -----
+
 A936 VERIFIED ACTIVE CHECKPOINT — 2026-11-27 — full CLI goal UNFULFILLED
 The user resumed the goal. Older pause/candidate notes below are historical.
 Read docs/commons-cli-result-use-checkpoint.txt first. Pin/scope unchanged.

@@ -52,6 +52,7 @@ pub(crate) struct ClassKey {
     module: String,
     source_owner: Option<OriginalDeclarationId>,
     compiler_helper: Option<crate::jvm_cast_helpers::CastHelperClassKey>,
+    array_literal_lookup: Option<String>,
 }
 impl ClassKey {
     pub(crate) fn descriptor(&self) -> &str {
@@ -75,7 +76,38 @@ impl ClassKey {
             module: String::new(),
             source_owner: None,
             compiler_helper: Some(key.clone()),
+            array_literal_lookup: None,
         }
+    }
+    pub(crate) fn array_literal_lookup_name(&self) -> Option<&str> {
+        self.array_literal_lookup.as_deref()
+    }
+    fn require_declared_owner(&self) -> Result<(), Frontier> {
+        if self.array_literal_lookup.is_some() || self.binary_name().is_none() {
+            return Err(Frontier::new("jvm_class_role", "literal-only array Class cannot authorize a member owner or allocation component"));
+        }
+        Ok(())
+    }
+    pub(crate) fn from_jdk_array_literal_selection(
+        graph: &crate::original_java_authority::OriginalJavaTypeSelection,
+        descriptor: &str,
+    ) -> Result<Self, Frontier> {
+        use crate::original_java_authority::{OriginalJavaTypeSelection as T, OriginalSelectedTypeOrigin as O};
+        let mut component=graph; let mut rank=0;
+        while let T::Array(inner)=component { rank+=1; component=inner; }
+        let T::Declared { binary_name,module,origin:O::Class,enclosing:None,arguments }=component else {
+            return Err(Frontier::new("jvm_class_literal_type", "array literal requires an originally selected JDK declared component; Source/primitive arrays remain unsupported"));
+        };
+        if rank==0 || rank>255 || module.is_empty() || binary_name.is_empty() || !arguments.is_empty()
+            || binary_name.split('.').any(str::is_empty) || binary_name.contains(['[',';', '/']) {
+            return Err(Frontier::new("jvm_class_literal_type", "invalid array literal component or rank"));
+        }
+        let expected=format!("{}L{};", "[".repeat(rank), binary_name.replace('.',"/"));
+        if expected!=descriptor || !matches!(classfile::field_descriptor(descriptor), Ok(ValueType::Reference(_))) {
+            return Err(Frontier::new("jvm_class_literal_type", "array literal graph/descriptor mismatch"));
+        }
+        Ok(Self { descriptor:expected, module:module.clone(),source_owner:None,compiler_helper:None,
+            array_literal_lookup:Some(format!("{}L{};","[".repeat(rank),binary_name)) })
     }
     pub(crate) fn binary_name(&self) -> Option<String> {
         self.descriptor
@@ -86,7 +118,9 @@ impl ClassKey {
     pub(crate) fn sort_key(&self) -> String {
         format!(
             "{}|{}|{}",
-            if self.compiler_helper.is_some() {
+            if self.array_literal_lookup.is_some() {
+                "CLASS_LITERAL_ARRAY"
+            } else if self.compiler_helper.is_some() {
                 "COMPILER"
             } else if self.source_owner.is_some() {
                 "SOURCE"
@@ -103,6 +137,7 @@ impl ClassKey {
             module: module.into(),
             source_owner: None,
             compiler_helper: None,
+            array_literal_lookup: None,
         }
     }
 }
@@ -283,6 +318,7 @@ impl MetadataCensus {
                     module: String::new(),
                     source_owner: Some(original.clone()),
                     compiler_helper: None,
+            array_literal_lookup: None,
                 };
                 let mut fields = vec![];
                 for member in &owner.members {
@@ -2475,31 +2511,23 @@ fn plan_expression(
                     component: class,
                 })
             }
-            Expr::ClassLiteral(_) => {
-                let BodyFragment::FieldRhs { field, value } = input.fragment else {
-                    return Err(Frontier::new(
-                        "jvm_class_literal_type",
-                        "class literal requires exact direct original field RHS",
-                    ));
-                };
-                if !std::ptr::eq(value, expr) {
-                    return Err(Frontier::new(
-                        "jvm_class_literal_type",
-                        "class literal is outside direct field RHS",
-                    ));
-                }
-                let selection = if let Some(queries) = input.queries {
-                    queries.field_rhs_class_literal_selection(input.unit, input.context, field)?
+            Expr::ClassLiteral(_, origin) => {
+                let selection = if let Some(site)=origin.original_site() {
+                    if input.provenance.is_none() {
+                        return Err(Frontier::new("jvm_class_literal_type", "general literal site requires canonical prepared-body provenance"));
+                    }
+                    let queries=input.queries.ok_or_else(||Frontier::new("jvm_class_literal_type", "general literal site requires guarded original queries"))?;
+                    queries.class_literal_selection(input.unit,input.context,site)?
                 } else {
-                    input.environment.field_rhs_class_literal_selection(input.unit, input.context, field)?
+                    if input.provenance.is_some() { return Err(Frontier::new("jvm_class_literal_type", "prepared literal lost its original site")); }
+                    let BodyFragment::FieldRhs { field,value }=input.fragment else {
+                        return Err(Frontier::new("jvm_class_literal_type", "unprepared literal requires exact direct original field RHS"));
+                    };
+                    if !std::ptr::eq(value,expr) { return Err(Frontier::new("jvm_class_literal_type", "literal is outside direct field RHS")); }
+                    if let Some(queries)=input.queries { queries.field_rhs_class_literal_selection(input.unit,input.context,field)? }
+                    else { input.environment.field_rhs_class_literal_selection(input.unit,input.context,field)? }
                 };
-                let selected = selection
-                    .ok_or_else(|| {
-                        Frontier::new(
-                            "jvm_class_literal_type",
-                            "missing exact original executable TYPE receipt",
-                        )
-                    })?;
+                let selected=selection.ok_or_else(||Frontier::new("jvm_class_literal_type", "missing exact original executable TYPE receipt"))?;
                 let class = match selected.selected() {
                     crate::original_java_authority::OriginalJavaTypeSelection::Declared {
                         binary_name,
@@ -2529,10 +2557,12 @@ fn plan_expression(
                         }
                         row.key.clone()
                     }
+                    crate::original_java_authority::OriginalJavaTypeSelection::Array(_) =>
+                        ClassKey::from_jdk_array_literal_selection(selected.selected(),selected.erasure_descriptor())?,
                     _ => {
                         return Err(Frontier::new(
                             "jvm_class_literal_type",
-                            "primitive/array class binding remains explicit frontier",
+                            "primitive/void class binding remains explicit frontier",
                         ));
                     }
                 };
@@ -2734,6 +2764,7 @@ impl MetadataPlan {
             for entry in &body.expressions {
                 match &entry.route {
                     Route::Planned(Operation::Call(call) | Operation::New(call)) => {
+                        call.member.owner.require_declared_owner()?;
                         member(call.member.clone());
                         for helper in &call.reference_helpers {
                             let class = helper.owner.compiler_helper().ok_or_else(|| Frontier::new(
@@ -2744,6 +2775,7 @@ impl MetadataPlan {
                         }
                         for conversion in &call.conversions {
                             if let Some(bridge) = &conversion.bridge {
+                                bridge.owner.require_declared_owner()?;
                                 member(bridge.clone());
                             }
                         }
@@ -2753,6 +2785,7 @@ impl MetadataPlan {
                     }
                     Route::Planned(Operation::SelectedField(selected)) => {
                         let field = selected.key();
+                        field.owner.require_declared_owner()?;
                         if field.is_volatile() {
                             return Err(Frontier::new("jvm_volatile_field", "volatile field cannot bind without a checked ordering contract"));
                         }
@@ -2763,6 +2796,7 @@ impl MetadataPlan {
                         }
                     }
                     Route::Planned(Operation::Field(field)) => {
+                        field.owner.require_declared_owner()?;
                         if field.is_volatile() {
                             return Err(Frontier::new("jvm_volatile_field", "volatile field cannot bind without a checked ordering contract"));
                         }
@@ -2804,6 +2838,7 @@ impl MetadataPlan {
                         .as_ref()
                         .and_then(|expanded| expanded.component.as_ref())
                     {
+                        component.require_declared_owner()?;
                         classes.insert(component.sort_key(), component.clone());
                     }
                 }
@@ -2823,11 +2858,13 @@ impl MetadataPlan {
                     ..
                 }) = &entry.route
                 {
+                    class.require_declared_owner()?;
                     classes.insert(class.sort_key(), class.clone());
                 }
             }
         }
         for field in fields.values() {
+            field.owner.require_declared_owner()?;
             if !field.value_type()?.supported() {
                 return Err(Frontier::new(
                     "jvm_field_lane",
@@ -2835,6 +2872,9 @@ impl MetadataPlan {
                 ));
             }
             classes.insert(field.owner.sort_key(), field.owner.clone());
+        }
+        for member in methods.values().chain(constructors.values()) {
+            member.owner.require_declared_owner()?;
         }
         Ok(Self {
             classes: classes.into_values().collect(),
@@ -3045,3 +3085,11 @@ mod selected_field_namespace_contracts {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "jvm_literal_class_plan_tests.rs"]
+mod literal_class_contracts;
+
+#[cfg(test)]
+#[path = "jvm_class_literal_provenance_tests.rs"]
+mod class_literal_provenance_contracts;

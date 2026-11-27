@@ -38,6 +38,6 @@ fn expression(value:&mut Expr,path:&BodyPath,visit:&mut impl FnMut(BodyPath,Site
         Expr::Call{receiver,args,..}|Expr::New{qualifier:receiver,args,..}=>{if let Some(value)=receiver{expression(value,&child(path,10,0),visit);}for(i,value)in args.iter_mut().enumerate(){expression(value,&child(path,13,i),visit);}},
         Expr::MethodReference{receiver,..}=>if let Some(value)=receiver{expression(value,&child(path,10,0),visit);},
         Expr::Switch{selector,cases}=>{expression(selector,&child(path,10,0),visit);for(i,case)in cases.iter_mut().enumerate(){let case_path=child(path,14,i);for(j,label)in case.labels.iter_mut().enumerate(){if let SwitchLabel::Expr(value)=label{expression(value,&child(&case_path,6,j),visit);}}expression(&mut case.value,&child(&case_path,10,0),visit);}},
-        Expr::Lambda{..}|Expr::Literal(_)|Expr::Var(_, _)|Expr::This|Expr::Super|Expr::ClassLiteral(_)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
+        Expr::Lambda{..}|Expr::Literal(_)|Expr::Var(_, _)|Expr::This|Expr::Super|Expr::ClassLiteral(_, _)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
     }
 }

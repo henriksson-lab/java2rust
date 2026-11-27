@@ -324,7 +324,7 @@ pub(crate) fn visit_original_anonymous_scope_roots(member: &mut Member, visit: &
             Expr::New { qualifier, args, .. } => { if let Some(v) = qualifier { expression(v, visit); } for v in args { expression(v, visit); } },
             Expr::Lambda { body, .. } => match body { LambdaBody::Expr(v) => expression(v, visit), LambdaBody::Block(b) => block_roots(b, visit) },
             Expr::MethodReference { receiver, .. } => if let Some(v) = receiver { expression(v, visit); },
-            Expr::Literal(_) | Expr::Var(_, _) | Expr::This | Expr::Super | Expr::ClassLiteral(_) | Expr::Unsupported { .. } | Expr::Raw(_) => {},
+            Expr::Literal(_) | Expr::Var(_, _) | Expr::This | Expr::Super | Expr::ClassLiteral(_, _) | Expr::Unsupported { .. } | Expr::Raw(_) => {},
         }
     }
     fn statement(value: &mut Stmt, visit: &mut impl FnMut(&mut Expr)) {
@@ -1095,7 +1095,7 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &ValueScope<'_>
                 }
             }
         }
-        Expr::ClassLiteral(declared) => ty_in_scope(declared, substitutions, values),
+        Expr::ClassLiteral(declared, _) => ty_in_scope(declared, substitutions, values),
         Expr::Literal(_)
         | Expr::Var(_, _)
         | Expr::This

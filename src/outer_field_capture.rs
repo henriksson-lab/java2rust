@@ -117,7 +117,7 @@ impl Reads<'_> {
             | Expr::MethodReference { .. }
             | Expr::Raw(_)
             | Expr::Unsupported { .. } => false,
-            Expr::Literal(_) | Expr::ClassLiteral(_) => true,
+            Expr::Literal(_) | Expr::ClassLiteral(_, _) => true,
             Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
                 self.own.contains(&ident(field))
             }
@@ -671,7 +671,7 @@ pub(crate) fn analyze(program: &Program, captures: &mut CaptureFacts) {
             Expr::Cast { ty, .. }
             | Expr::InstanceOf { ty, .. }
             | Expr::New { ty, .. }
-            | Expr::ClassLiteral(ty) => observer_type(ty),
+            | Expr::ClassLiteral(ty, _) => observer_type(ty),
             Expr::Call {
                 resolved, receiver, ..
             } => {
