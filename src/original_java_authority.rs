@@ -8,6 +8,9 @@ mod executable_sites;
 mod executable_selection;
 mod executable_types;
 mod type_operations;
+mod iterations;
+mod iteration_sites;
+mod declared_field_types;
 mod type_operation_sites;
 mod executable_adaptation;
 mod field_selection;
@@ -24,6 +27,8 @@ pub(crate) use executable_adaptation::{VerifiedInvocationAdaptation,InvocationAr
 pub(crate) use executable_types::VerifiedExecutableTypeSelection;
 pub use type_operation_sites::{TypeOperationExprOrigin,TypeOperationKind,OriginalTypeOperationSiteId};
 pub(crate) use type_operations::{VerifiedTypeOperation,TypeOperationCompletion};
+pub use iteration_sites::{EnhancedForOrigin,OriginalEnhancedForSiteId};
+pub(crate) use iterations::{VerifiedIteration,VerifiedIterationMember,IterationKind,IterationMemberRole};
 pub(crate) use result_use::ResultUseTarget as ReferenceTypeTarget;
 pub use executable_sites::{ClassLiteralExprOrigin,CallExprOrigin,OriginalCallSiteId,OriginalExecutableContext,OriginalExecutableTypeSiteId};
 pub(crate) use executable_selection::{VerifiedExecutableSelection,InvocationMode,ReceiverRole};
@@ -232,6 +237,7 @@ pub struct OriginalSyntaxIndex {
     executable_new_sites:Vec<(OriginalExecutableContext,crate::diagnostics::Span)>,
     executable_type_sites:Vec<OriginalExecutableTypeSiteId>,
     type_operation_sites:Vec<OriginalTypeOperationSiteId>,
+    enhanced_for_sites:Vec<OriginalEnhancedForSiteId>,
     executable_contexts: Vec<OriginalExecutableContext>,
     initializers: Vec<OriginalInitializerId>,
     formals: Vec<OriginalFormalTypeUse>,
@@ -478,7 +484,7 @@ impl OriginalSyntaxIndex {
             functional_sites: Vec::new(),
             field_sites: Vec::new(),
             conditional_sites: Vec::new(),
-            call_sites:Vec::new(),executable_contexts:Vec::new(),executable_new_sites:Vec::new(),executable_type_sites:Vec::new(),type_operation_sites:Vec::new(),
+            call_sites:Vec::new(),executable_contexts:Vec::new(),executable_new_sites:Vec::new(),executable_type_sites:Vec::new(),type_operation_sites:Vec::new(),enhanced_for_sites:Vec::new(),
             initializers: Vec::new(),
             formals: Vec::new(),
             hierarchy_uses: Vec::new(),
@@ -490,6 +496,7 @@ impl OriginalSyntaxIndex {
         result.field_sites=field_selection::capture(root,&result);
         result.conditional_sites=conditional_selection::capture(root,&result);
         result.type_operation_sites=type_operation_sites::capture(root,&result);
+        result.enhanced_for_sites=iteration_sites::capture(root,&result);
         result
     }
 }
@@ -533,7 +540,7 @@ mod attach_syntax {
                 Stmt::If{condition,then_block,else_block}=>{expr(condition,index);block(then_block,index);if let Some(b)=else_block{block(b,index);}},
                 Stmt::While{condition,body,..}|Stmt::DoWhile{condition,body,..}=>{expr(condition,index);block(body,index);},
                 Stmt::For{init,condition,update,body,..}=>{for v in init{stmt(v,index);}if let Some(v)=condition{expr(v,index);}for v in update{expr(v,index);}block(body,index);},
-                Stmt::EnhancedFor{iterable,body,..}=>{expr(iterable,index);block(body,index);},
+                Stmt::EnhancedFor{origin,iterable,body,..}=>{origin.attach(index);expr(iterable,index);block(body,index);},
                 Stmt::Switch{selector,cases}=>{expr(selector,index);for case in cases{for label in &mut case.labels{if let SwitchLabel::Expr(v)=label{expr(v,index);}}for v in &mut case.statements{stmt(v,index);}}},
                 Stmt::Try{resources,body,catches,finally_block}=>{for v in resources{stmt(v,index);}block(body,index);for c in catches{block(&mut c.body,index);}if let Some(b)=finally_block{block(b,index);}},
                 Stmt::LocalType(t)=>walk(t,index),
@@ -623,6 +630,7 @@ pub struct VerifiedOriginalEnvironment {
     conditional_selections:Vec<conditional_selection::OwnedConditionalSelection>,
     result_uses: Option<result_use::ResultUseEpoch>,
     type_operations: Option<Vec<type_operations::OwnedTypeOperation>>,
+    iterations:Option<iterations::IterationEpoch>,
     execution: OwnedAnalysisExecution,
     encoding: OwnedEncodingPolicy,
     source_plan: Option<LoadedSourcePlan>,
@@ -1379,12 +1387,13 @@ impl VerifiedOriginalEnvironment {
             }
         }
         conditional_selection::validate_unique(&conditional_selections)?;
-        let (result_tail,type_operations)=if jvm_result_use {let (tail,ops)=type_operations::parse_epoch(result_use_tail,&sources,&mut constructor_units)?;(tail,Some(ops))}else{(String::new(),None)};
+        let (iteration_tail,iterations)=if jvm_result_use{let (tail,epoch)=iterations::parse_epoch(result_use_tail,&sources,&mut constructor_units)?;(tail,Some(epoch))}else{(String::new(),None)};
+        let (result_tail,type_operations)=if jvm_result_use {let (tail,ops)=type_operations::parse_epoch(&iteration_tail,&sources,&mut constructor_units)?;(tail,Some(ops))}else{(String::new(),None)};
         let result_uses=if jvm_result_use {Some(result_use::parse_epoch(&result_tail,&sources,&mut constructor_units)?)}else{None};
         if let Some(epoch)=&result_uses {result_use::validate_dependency_epoch(legacy_observations,epoch)?;}
         let environment=Self {
             constructor_edges,executable_edges,executable_type_rows,invocation_adaptations,field_selections,conditional_selections,
-            result_uses,type_operations,
+            result_uses,type_operations,iterations,
             // Only completed, validated actual execution mints this witness.
             execution: OwnedAnalysisExecution(Arc::new(())),
             encoding: if plan.is_some() { OwnedEncodingPolicy::PerSourceV2 } else { OwnedEncodingPolicy::UniformV1(request.encoding) },
@@ -1405,6 +1414,7 @@ impl VerifiedOriginalEnvironment {
             initializer_binders,callable_scopes,callable_types,callable_binders,
         };
         environment.validate_result_use_selections()?;
+        environment.validate_iteration_consumers()?;
         Ok(environment)
     }
     pub(crate) fn same_owned_execution(&self, other:&Self)->bool {self.execution==other.execution}
@@ -4068,7 +4078,7 @@ mod source_type_observation_index_contracts {
         // Query-only test data. No owned execution/context is minted or used.
         VerifiedOriginalEnvironment {
             constructor_edges: Vec::new(),executable_edges:Vec::new(),executable_type_rows:Vec::new(),invocation_adaptations:Vec::new(),field_selections:Vec::new(),conditional_selections:Vec::new(),
-            result_uses: None,type_operations:None,
+            result_uses: None,type_operations:None,iterations:None,
             execution: OwnedAnalysisExecution(Arc::new(())), encoding: OwnedEncodingPolicy::UniformV1(OriginalEncoding::Utf8),
             source_plan: None, observations: String::new(), input_bytes: BTreeMap::new(),
             sources: BTreeMap::from([(path.to_path_buf(), SOURCE.into())]), source_request_count: 1,

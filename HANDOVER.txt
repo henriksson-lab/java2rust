@@ -1,3 +1,57 @@
+A939 VERIFIED ACTIVE CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
+Goal remains ACTIVE. Read docs/commons-cli-live-iteration-checkpoint.txt first.
+
+Owned language-derived live enhanced-for support +exact iterable-consumer joins,
+actual element casts, BindingId/current-statement plans and JVM Iterator lowering.
+No snapshots/eager-nullcheck/fakeOriginalCallSite IDs. Implicit field array birth
+uses genuine declaration TYPE; Util415 now included. Exact javac Object cast
+identity2byte helper is checked separately from other casts/instanceof.
+
+Fresh full420: .tmp/a939-full-cli-opt1-r1 terminal diagnostic NOTacceptance,
+26sources/116pin/420EXACTsame identities/ranges/actions/callers/33defs.351lowered,
+ALL345priorpreserved+IDs32,33,70,346,349,415;69notlowered(9selection/51plan/9lower).
+NormalCLI7a8603042bdcbf45a298866f3a9f3214379c7cd52e6f23f2acd8705f2a0a1b7c,
+rlib03d5a43f06d31f6f23e5df03db00fe4a830a25a539fd614a7df011b0035fdf66.
+Paths .tmp/a939-full-cli-opt1-r1/producer; normalTarget/tmp/new-java2rust-a939-full-normal-target.
+
+Fresh actual .tmp/a939-actual-cli-r1 PASS64callbacks/96rows/33defs/356unbound,
+old82prefixexact, stdoutSHA923fad6a44d1174041a03af11206836c84a30317924d5c882c5bcdfb2a021040.
+ActualgetMatchingOptions+Utilstaticinit executed; identities/order/null/dirtykey/
+mutability/UTF16 verified againstoriginalJava,411.7s. Fresh17row/12callback general
+liveiteratorparityPASS. All finalsource/tool/producer/pinguards equal+childrenreaped.
+WholegeneratedCLIcrate/fullCLIbehavioralacceptance UNPROVED.
+
+IMPORTANT focusedattribution: .tmp/a939-focused-r4 is FAIL_PRESERVED, NOTPASS.
+It passed new+prior parity gates then hit stale explicitCast expectedfrontier;
+A938authenticatedoldhost reproducesexactFAIL. CorrectedONLYcfgtestassertion;
+exactnewfunctionPASSagainstfreshnormalrlib (.tmp/a939-public-interface-current).
+Normaldepinfoexcludeschangedcfgtestfile. .tmp/a939-focused-recovery-r1 PASS
+ATTRIBUTED_BOUNDARY_RECOVERY_CHECKPOINT runsremaininginterface/assignment/basic
+onunchangedR4host,34positiveexecutionscombined. Actual96recordsandguardsthis
+explicitattribution; oldFAILreceiptsimmutable. R4APIc02785f29dddae4b63194cba0c1a101dc450f1f8736e493522bc771faae8940b.
+Cargo check --testsPASS; Pythonverifier48PASS; cheapmetadata16PASS (notproducer).
+BroaderNumbers/RNG/CSV/runtime5/docs7 NOTnewlyrerun; targetedNative/JVMcontracts
+andpriorJVMparitiesPASS. PriorSourceThrowable/layeringlimitationsremain; A663notpromoted.
+
+ALL ROOT A939 JOBS TERMINAL: actual65944PASS; recovery90520PASS;
+full6893diagnosticCOMPLETE; focused59107FAIL(oldexpectation); earlierR1/R2/R3
+1449/80378/98679interrupted130 withABORT.json; doNOTpoll/restartoldhandles.
+NoRootsourceguards/buildsactive. A939scratchLIVEhistory .tmp/a939-LIVE.txt.
+
+Next: currentgeneric12 audit .tmp/a939-next-generics-review/PLAN.txt; publicJDK
+entryprobe .tmp/a939-generics-public-jdk metadataPASS28units(pin26+2scratch),
+bookends/reaping/8MB verified; verticalagentfinalAPIreport maystillbe pending
+(checkagentstatus, noRootMainbuild/emission). Try/SAMwholepathplansalsoavailable; lifetime/control
+redesignmustbeexplainedbeforeactivation. FutureSourceOptiongroupactualslice
+plan .tmp/a939-source-option-group-slice/PLAN.txt, draftsUNRUN,71or72callbacks.
+Preserveall351, untouchedpin/fullscope. Continueproactiveparallelreasoning,
+cheapcontractgatesbeforeexpensivecycles; commitcoherentverifiedcheckpoints.
+Cleanup removedONLYold/tmp/new-java2rust-a926-main-target/debug/incremental
+(~4.4GB); binaries/reportsretained. Currentnew/tmp targets mustnotbecleanedwhile
+usedbyauthenticatedproducerrole records. NoFullCLIcompletionclaim.
+
+----- Prior A938 checkpoint (historical) -----
+
 A938 VERIFIED ACTIVE CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
 Goal remains ACTIVE. Earlier pauses/checkpoints below are historical.
 Read docs/commons-cli-reference-operators-checkpoint.txt first.

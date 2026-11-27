@@ -115,6 +115,11 @@ fn parsed_class_literal_origin(span: Span) -> crate::original_java_authority::Cl
         crate::original_java_authority::ClassLiteralExprOrigin::parsed(span)
     } else { Default::default() }
 }
+fn parsed_enhanced_for_origin(span: Span) -> crate::original_java_authority::EnhancedForOrigin {
+    if CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get) {
+        crate::original_java_authority::EnhancedForOrigin::parsed(span)
+    } else { Default::default() }
+}
 fn parsed_type_operation_origin(span: Span, kind: crate::original_java_authority::TypeOperationKind) -> crate::original_java_authority::TypeOperationExprOrigin {
     if CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get) {
         crate::original_java_authority::TypeOperationExprOrigin::parsed(span, kind)
@@ -1794,6 +1799,7 @@ fn attach_label_to_stmt(label: String, stmt: Stmt) -> Stmt {
             label: Some(label),
         },
         Stmt::EnhancedFor {
+            origin,
             var_type,
             var_name,
             source_var_name,
@@ -1802,6 +1808,7 @@ fn attach_label_to_stmt(label: String, stmt: Stmt) -> Stmt {
             binding,
             ..
         } => Stmt::EnhancedFor {
+            origin,
             var_type,
             var_name,
             source_var_name,
@@ -2288,6 +2295,7 @@ fn parse_enhanced_for_node(
         .map(|name| type_with_declarator_array_dimensions(&base_var_type, text(node, source), name))
         .unwrap_or(base_var_type);
     Stmt::EnhancedFor {
+        origin: parsed_enhanced_for_origin(span(node)),
         var_type,
         var_name,
         source_var_name,

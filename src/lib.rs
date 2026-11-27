@@ -26,6 +26,8 @@ mod jvm_class_literal_component_tests;
 #[cfg(test)]
 mod jvm_type_operation_component_tests;
 #[cfg(test)]
+mod jvm_live_iteration_tests;
+#[cfg(test)]
 #[path = "batch_world_context_tests.rs"]
 mod batch_world_context_contracts;
 #[cfg(test)]

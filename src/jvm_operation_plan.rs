@@ -18,6 +18,9 @@ pub(crate) use field_ops::FieldPlan;
 mod conditional_ops;
 #[path = "jvm_type_operation_plan.rs"]
 mod type_operation_ops;
+#[path = "jvm_iteration_plan.rs"]
+mod iteration_ops;
+pub(crate) use iteration_ops::IterationPlan;
 pub(crate) use conditional_ops::{ConditionalPlan, ScalarConditionalPlan};
 use sha2::{Digest, Sha256};
 use std::{
@@ -585,6 +588,47 @@ impl MetadataCensus {
         }
         Ok(())
     }
+    /// The field header supplies its physical descriptor; only an independent
+    /// original declaration TYPE graph can identify a new platform component.
+    fn declared_field_component(&self, input:&BodyInput<'_>, current:&FieldDecl, field:&FieldKey) -> Result<ClassKey,Frontier> {
+        use crate::original_java_authority::{OriginalJavaTypeSelection as T,OriginalSelectedTypeOrigin as O};
+        if input.provenance.is_none() {
+            // Preserve the existing exact-raw SOURCE-only tier; it cannot mint
+            // a JDK component from a descriptor or a guessed Java spelling.
+            return self.component_class(field.descriptor.strip_prefix('[').ok_or_else(||Frontier::new("jvm_array_component","field is not an array"))?);
+        }
+        let queries=input.queries.ok_or_else(||Frontier::new("jvm_array_component","prepared field component needs guarded original TYPE queries"))?;
+        let source=self.source(owner_id(input.owner)?).ok_or_else(||Frontier::new("jvm_array_component","array field owner is outside expected definitions"))?;
+        let id=current.original_type_use.as_ref().map(|origin|origin.declaration()).ok_or_else(||Frontier::new("jvm_array_component","array field lost its declaration TYPE identity"))?;
+        let mut raw=source.fields.iter().filter(|(_,key)|key.original.as_ref()==Some(id));
+        let (original,expected)=raw.next().ok_or_else(||Frontier::new("jvm_array_component","original array field is absent"))?;
+        if raw.next().is_some() || expected!=field {
+            return Err(Frontier::new("jvm_array_component","array field header/origin disagrees"));
+        }
+        let selected=queries.declared_field_type(input.unit,original)?.ok_or_else(||Frontier::new("jvm_array_component","array field lacks genuine original declaration TYPE"))?;
+        if original.original_type_use.as_ref()!=Some(selected.original())
+            || selected.declared_type()!=&original.ty
+            || declared_array_field_descriptor(selected.selected()).as_deref()!=Some(field.descriptor.as_str()) {
+            return Err(Frontier::new("jvm_array_component","array field TYPE graph differs from exact classfile descriptor"));
+        }
+        let T::Array(component)=selected.selected() else{return Err(Frontier::new("jvm_array_component","declared field TYPE is not an array"));};
+        let class=match component.as_ref() {
+            T::Declared{binary_name,module,origin:O::Class,..} if !binary_name.is_empty() && !module.is_empty()=>ClassKey::platform(binary_name,module),
+            T::Declared{binary_name,module,origin:O::Source,..} if module.is_empty()=>{
+                let mut candidates=self.classes.iter().filter(|source|
+                    source.original_owner.source_names.as_ref().is_some_and(|names|
+                        &names.binary==binary_name && names.original_declaration.as_ref()==source.key.source_owner.as_ref()));
+                let source=candidates.next().ok_or_else(||Frontier::new("jvm_array_component","selected Source component has no original definition"))?;
+                if candidates.next().is_some(){return Err(Frontier::new("jvm_array_component","ambiguous original Source array component"));}
+                self.source(source.key.source_owner.as_ref().ok_or_else(||Frontier::new("jvm_array_component","Source component declaration is absent"))?).ok_or_else(||Frontier::new("jvm_array_component","Source component declaration cannot join expected census"))?.key.clone()
+            },
+            _=>return Err(Frontier::new("jvm_array_component","implicit array component needs a single originally selected declared class; nested/type-variable components remain unsupported")),
+        };
+        if field.descriptor.strip_prefix('[')!=Some(class.descriptor()) {
+            return Err(Frontier::new("jvm_array_component","selected component and field descriptor disagree"));
+        }
+        Ok(class)
+    }
     fn component_class(&self, descriptor: &str) -> Result<ClassKey, Frontier> {
         let mut rows = self
             .classes
@@ -603,6 +647,14 @@ impl MetadataCensus {
             "jvm_array_component",
             "reference array component needs an exact original TYPE/selected member Class receipt",
         ))
+    }
+}
+fn declared_array_field_descriptor(graph:&crate::original_java_authority::OriginalJavaTypeSelection)->Option<String> {
+    use crate::original_java_authority::OriginalJavaTypeSelection as T;
+    match graph {
+        T::Array(inner)=>Some(format!("[{}",declared_array_field_descriptor(inner)?)),
+        T::Declared{binary_name,..}=>Some(format!("L{};",binary_name.replace('.',"/"))),
+        _=>None,
     }
 }
 fn owner_id(owner: &TypeDecl) -> Result<&OriginalDeclarationId, Frontier> {
@@ -1126,6 +1178,7 @@ pub(crate) struct BodyPlan<'a> {
     context: OriginalExecutableContext,
     result: JavaType,
     expressions: Vec<ExpressionPlan<'a>>,
+    iterations: Vec<IterationPlan<'a>>,
     fields: Vec<(String, String, FieldKey)>,
     receiver_name: String,
     context_name: String,
@@ -1323,9 +1376,15 @@ impl<'a> BodyPlan<'a> {
             });
         }
         classify_field_namespaces(&mut planned);
-        let frontiers = planned.iter().filter_map(|entry| match &entry.route {
+        let mut frontiers: Vec<Frontier> = planned.iter().filter_map(|entry| match &entry.route {
             Route::Unsupported(reason) => Some(reason.clone()), _ => None,
         }).collect();
+        let mut iterations=vec![];
+        for statement in iteration_ops::collect(input.fragment) {
+            match iteration_ops::plan(&input,statement) {
+                Ok(Some(plan))=>iterations.push(plan), Ok(None)=>{}, Err(reason)=>frontiers.push(reason),
+            }
+        }
         if let Some(queries) = input.queries {
             queries.validate_environment(input.environment)?;
         } else {
@@ -1341,6 +1400,7 @@ impl<'a> BodyPlan<'a> {
             context: input.context.clone(),
             result,
             expressions: planned,
+            iterations,
             fields,
             receiver_name,
             context_name,
@@ -1382,6 +1442,7 @@ impl<'a> BodyPlan<'a> {
             AlgorithmProvenance::Raw(original) => self.owner == original,
             AlgorithmProvenance::Prepared(proof) => self.program == &proof.expected,
         }) && self.owner == &self.owner_snapshot
+            && self.iterations.iter().all(IterationPlan::matches_current)
             && self
                 .expressions
                 .iter()
@@ -1416,6 +1477,11 @@ impl<'a> BodyPlan<'a> {
                     "expression is outside exact current fragment",
                 ))
             })
+    }
+    pub(crate) fn iteration(&self, statement: &Stmt) -> Result<&IterationPlan<'a>,Frontier> {
+        if !self.matches_current() {return Err(Frontier::new("jvm_stale_body","iteration body changed"));}
+        self.iterations.iter().find(|plan|plan.is_statement(statement))
+            .ok_or_else(||Frontier::new("jvm_foreign_iteration","statement has no exact current iteration plan"))
     }
     pub(crate) fn own_field(&self, name: &str) -> Result<Option<&FieldKey>, Frontier> {
         own_field(&self.fields, name)
@@ -2500,7 +2566,7 @@ fn plan_expression(
                 })?;
                 let element = classfile::field_descriptor(component)?;
                 let class = if element.is_reference() {
-                    Some(input.census.component_class(component)?)
+                    Some(input.census.declared_field_component(input, field, &key)?)
                 } else {
                     None
                 };
@@ -2765,6 +2831,19 @@ impl MetadataPlan {
             if let Some(codec) = abi_codec(body.result_type(), true)? {
                 member(codec_member(codec));
             }
+            for iteration in &body.iterations {
+                for key in iteration.members() {
+                    key.owner.require_declared_owner()?;
+                    key.validate_interface_receipt()?;
+                    if let Some(class)=key.owner.compiler_helper() {
+                        census.helpers.validate_member(class,key.name(),key.descriptor())?;
+                        if class.method_operation(key.name(),key.descriptor())?!=crate::jvm_cast_helpers::HelperOperation::CheckCast {
+                            return Err(Frontier::new("jvm_iteration","element completion requires a checked cast helper"));
+                        }
+                    }
+                    member(key.clone());
+                }
+            }
             for entry in &body.expressions {
                 match &entry.route {
                     Route::Planned(Operation::Call(call) | Operation::New(call)) => {
@@ -2967,6 +3046,9 @@ impl<'a, 'body> BoundBodyPlan<'a, 'body> {
         if let Some(frontier) = body.frontiers.first() {
             return Err(frontier.clone());
         }
+        for iteration in &body.iterations {
+            for key in iteration.members() { metadata.method_index(key)?; }
+        }
         for entry in &body.expressions {
             if let Route::Planned(Operation::Call(call) | Operation::New(call)) = &entry.route {
                 for helper in call.reference_helpers() {
@@ -3002,6 +3084,9 @@ impl<'a, 'body> BoundBodyPlan<'a, 'body> {
             }
         }
         Ok(Self { body, metadata })
+    }
+    pub(crate) fn iteration(&self, statement:&Stmt) -> Result<&IterationPlan<'body>,Frontier> {
+        self.body.iteration(statement)
     }
     pub(crate) fn body(&self) -> &'a BodyPlan<'body> {
         self.body
@@ -3118,3 +3203,7 @@ mod literal_class_contracts;
 #[cfg(test)]
 #[path = "jvm_class_literal_provenance_tests.rs"]
 mod class_literal_provenance_contracts;
+
+#[cfg(test)]
+#[path="jvm_field_array_component_tests.rs"]
+mod field_array_component_tests;

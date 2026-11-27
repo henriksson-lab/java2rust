@@ -2,6 +2,8 @@
 mod jvm_component_emission;
 #[path = "lower_jvm_world_ops.rs"]
 mod jvm_world_ops;
+#[path = "lower_jvm_iteration.rs"]
+mod jvm_iteration;
 #[path = "lower_native_date.rs"]
 mod native_date;
 #[path = "lower_native_stream.rs"]
@@ -17212,6 +17214,7 @@ fn substitute_source_constructor_param_stmt_vars_by_name_compat(
             label: label.clone(),
         },
         Stmt::EnhancedFor {
+            origin,
             var_type,
             var_name,
             source_var_name,
@@ -17220,6 +17223,7 @@ fn substitute_source_constructor_param_stmt_vars_by_name_compat(
             label,
             binding,
         } => Stmt::EnhancedFor {
+            origin: origin.clone(),
             var_type: var_type.clone(),
             var_name: var_name.clone(),
             source_var_name: source_var_name.clone(),
@@ -22715,8 +22719,13 @@ fn lower_stmt(
             body,
             label,
             binding,
+            ..
         } => {
             let selected_label = selected_control_label(stmt, label.as_deref(), ctx);
+            if ctx.representations.world_plan().is_jvm()
+                && !matches!(crate::types::without_nullable(&infer_expr_shape_with_context(iterable,env,ctx.expr_shape_context()).java_ty), JavaType::Array(_)) {
+                out.push(jvm_iteration::lower(stmt,env,wrap_returns_in_ok,ctx,refinements,selected_label));
+            } else {
             out.push(lower_enhanced_for_stmt(
             var_type,
             var_name,
@@ -22729,7 +22738,7 @@ fn lower_stmt(
             ctx,
             refinements,
             selected_label,
-        )); }
+        )); } }
         Stmt::Switch { selector, cases } => {
             if let Some(label) = selected_control_label(stmt, None, ctx) {
                 let plan = plan_switch(selector, cases).with_break_label(label);
@@ -89463,6 +89472,7 @@ fn anonymous_source_class_local_statement_body(
                     iterable: Expr::Var(iterable, _),
                     body,
                     label,
+                    ..
                 } if matches!(var_type, JavaType::Primitive(_)) => {
                     let iterable = anonymous_source_class_binding_access_name(iterable, &local_env);
                     let assigned_here = assigned.contains(&crate::parser::to_snake_case(var_name));
@@ -90653,6 +90663,7 @@ fn lower_anonymous_interface_receiver_statement_block(
                 body,
                 label,
                 binding,
+                ..
             } if matches!(var_type, JavaType::Primitive(_))
                 && env.local_shape(iterable).is_some_and(|shape| {
                     matches!(&shape.java_ty, JavaType::Array(element)
@@ -137278,6 +137289,7 @@ class Child extends Base {}
         let mut loop_names = std::collections::HashSet::from(["self".to_string()]);
         collect_stmt_read_names(
             &[Stmt::EnhancedFor {
+                origin: Default::default(),
                 var_type: JavaType::String,
                 var_name: "self__".to_string(),
                 source_var_name: "self".to_string(),

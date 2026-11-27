@@ -33428,6 +33428,7 @@ class GuardFlow {
             modifiers: Vec::new(),
             body: Some(Block {
                 statements: vec![Stmt::EnhancedFor {
+                    origin: Default::default(),
                     var_type: JavaType::Unknown("Object".to_string()),
                     var_name: "item".to_string(),
                     source_var_name: "item".to_string(),
@@ -33471,6 +33472,7 @@ class GuardFlow {
             modifiers: Vec::new(),
             body: Some(Block {
                 statements: vec![Stmt::EnhancedFor {
+                    origin: Default::default(),
                     var_type: JavaType::Unknown("Object".to_string()),
                     var_name: "self__".to_string(),
                     source_var_name: "self".to_string(),
@@ -33593,6 +33595,7 @@ class GuardFlow {
             modifiers: Vec::new(),
             body: Some(Block {
                 statements: vec![Stmt::EnhancedFor {
+                    origin: Default::default(),
                     var_type: loop_ty.clone(),
                     var_name: "self__".to_string(),
                     source_var_name: "self".to_string(),
@@ -33746,6 +33749,7 @@ class GuardFlow {
         ));
         let block = Block {
             statements: vec![Stmt::EnhancedFor {
+                origin: Default::default(),
                 var_type: buffer_facade_type(),
                 var_name: "self__".to_string(),
                 source_var_name: "self".to_string(),

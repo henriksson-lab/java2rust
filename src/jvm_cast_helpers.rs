@@ -143,6 +143,11 @@ impl CastHelperPlan {
                 .ok_or("checked type operator has no reference target")?;
             candidates.push((operation, target.clone()));
         }
+        for row in environment.iteration_inventory()? {
+            for target in row.element_targets() {
+                candidates.push((HelperOperation::CheckCast, target.clone()));
+            }
+        }
         let mut identities: BTreeMap<String, ReferenceTypeTarget> = BTreeMap::new();
         let mut targets: BTreeMap<(HelperOperation, String), ReferenceTypeTarget> = BTreeMap::new();
         for (operation, target) in candidates {

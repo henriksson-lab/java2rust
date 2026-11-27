@@ -1119,9 +1119,85 @@ public final class OwnedBindingAnalysis {
             return super.visitNewClass(node,value);
         }
     }
+    // Original enhanced-for identity and actual javac lowering are separate
+    // from source MethodInvocationTree authority.
+    static final class Iterations implements TaskListener {
+        final JavacTask task;final Trees trees;final ResultUses uses;final List<Loop> loops=new ArrayList<>();
+        final Set<TypeElement> generated=Collections.newSetFromMap(new IdentityHashMap<>());
+        Iterations(JavacTask task,Trees trees,ResultUses uses){this.task=task;this.trees=trees;this.uses=uses;}
+        static final class Loop {
+            Scan scan;CompilationUnitTree unit;TypeElement owner;EnhancedForLoopTree original;ExpressionTree iterable;VariableElement variable,iterator;
+            TypeMirror iterableType;String[] row;ForLoopTree generated;List<Tree> generatedParents;MemberSelectTree select;
+            MethodInvocationTree rootCall;int observations;boolean bound;String reason="MISSING_GENERATE_OBSERVATION";
+            List<String> pre=new ArrayList<>(),elements=new ArrayList<>();String iteratorMember="",hasMember="",nextMember="";
+        }
+        String[] triple(Scan s,Tree tree){long a=s.positions.getStartPosition(s.unit,tree),b=s.positions.getEndPosition(s.unit,tree);if(a<0||b<a||b>s.source.length())return new String[]{"","",""};return new String[]{Long.toString(a),Long.toString(b),s.source.substring((int)a,(int)b)};}
+        void put(String[] row,int offset,String[] values){System.arraycopy(values,0,row,offset,values.length);}
+        List<DeclaredType> views(TypeMirror root,TypeElement target){List<TypeMirror> todo=new ArrayList<>(),seen=new ArrayList<>();List<DeclaredType> found=new ArrayList<>();todo.add(root);while(!todo.isEmpty()){TypeMirror t=todo.remove(0);if(seen.stream().anyMatch(s->task.getTypes().isSameType(s,t)))continue;if(seen.size()>256)throw new IllegalArgumentException("SUPERTYPE_BOUND");seen.add(t);if(t instanceof DeclaredType&&((DeclaredType)t).asElement().equals(target))found.add((DeclaredType)t);todo.addAll(task.getTypes().directSupertypes(t));}return found;}
+        void capture(CompilationUnitTree unit)throws IOException {
+            new Scan(trees,task.getElements(),task.getTypes(),unit){
+                @Override public Void visitEnhancedForLoop(EnhancedForLoopTree node,Void ignored){
+                    ExecutableContext c=executableContext(node);if(c==null)return super.visitEnhancedForLoop(node,ignored);
+                    Loop l=new Loop();l.scan=this;l.unit=unit;l.owner=c.owner;l.original=node;l.iterable=node.getExpression();
+                    Element variable=trees.getElement(new TreePath(getCurrentPath(),node.getVariable()));if(!(variable instanceof VariableElement))return super.visitEnhancedForLoop(node,ignored);l.variable=(VariableElement)variable;
+                    l.iterableType=trees.getTypeMirror(new TreePath(getCurrentPath(),l.iterable));String[] r=new String[46];Arrays.fill(r,"");l.row=r;
+                    r[0]=unit.getSourceFile().toUri().toString();r[1]=c.kind;put(r,2,new String[]{Long.toString(c.start),Long.toString(c.end),source.substring((int)c.start,(int)c.end)});r[5]=c.name;
+                    put(r,6,new String[]{Long.toString(c.ownerStart),Long.toString(c.ownerEnd),source.substring((int)c.ownerStart,(int)c.ownerEnd)});r[9]=elements.getBinaryName(c.owner).toString();
+                    put(r,10,triple(this,node));put(r,13,triple(this,l.iterable));put(r,16,triple(this,node.getVariable()));put(r,19,triple(this,node.getVariable().getType()));put(r,22,triple(this,node.getStatement()));r[25]=l.variable.getSimpleName().toString();
+                    r[26]=l.iterableType.getKind().name();r[27]=describeTypeSelection(l.iterableType);r[28]=jvmTypeDescriptor(l.iterableType);r[29]=l.variable.asType().getKind().name();r[30]=describeTypeSelection(l.variable.asType());r[31]=jvmTypeDescriptor(l.variable.asType());r[43]="PUBLIC_JAVAC_DERIVED_ITERATION_V1";
+                    ExpressionTree e=l.iterable;while(e instanceof ParenthesizedTree)e=((ParenthesizedTree)e).getExpression();if(e instanceof MethodInvocationTree){l.rootCall=(MethodInvocationTree)e;put(r,38,triple(this,e));}
+                    try{if(unrepresentedOperatorOwner(c.owner))throw new IllegalArgumentException("UNREPRESENTED_CALLER");if(r[19].isEmpty())throw new IllegalArgumentException("INFERRED_VARIABLE_TYPE_FRONTIER");
+                        if(l.iterableType.getKind()==TypeKind.ARRAY){r[41]="ARRAY_ROUTE";l.reason="";}
+                        else{List<DeclaredType> iterable=views(l.iterableType,elements.getTypeElement("java.lang.Iterable"));if(iterable.size()!=1)throw new IllegalArgumentException("ITERABLE_VIEW_NOT_UNIQUE");r[32]=describeTypeSelection(iterable.get(0));if(l.variable.asType().getKind().isPrimitive())throw new IllegalArgumentException("ELEMENT_UNBOXING_FRONTIER");}
+                    }catch(IllegalArgumentException unsupported){l.reason=unsupported.getMessage();r[41]="UNSUPPORTED";}
+                    loops.add(l);return super.visitEnhancedForLoop(node,ignored);
+                }
+            }.scan(unit,null);
+        }
+        List<Tree> plus(List<Tree> parents,Tree node){List<Tree> out=new ArrayList<>(parents);out.add(node);return out;}
+        TreePath path(Loop l,List<Tree> parents,Tree node){TreePath p=new TreePath(l.unit);for(Tree parent:parents)if(parent!=l.unit)p=new TreePath(p,parent);return new TreePath(p,node);}
+        String member(Loop l,MethodInvocationTree call,List<Tree> parents,TypeMirror receiver,String role,String name,String descriptor){
+            Element selected=trees.getElement(path(l,parents,call));if(!(selected instanceof ExecutableElement))throw new IllegalArgumentException("MISSING_DERIVED_MEMBER");ExecutableElement m=(ExecutableElement)selected;TypeElement owner=(TypeElement)m.getEnclosingElement();
+            if(!m.getSimpleName().contentEquals(name)||!l.scan.descriptorOf((ExecutableType)task.getTypes().erasure(m.asType())).equals(descriptor)||trees.getPath(owner)!=null||!task.getElements().getModuleOf(owner).getQualifiedName().contentEquals("java.base")||owner.getNestingKind()!=NestingKind.TOP_LEVEL||!owner.getModifiers().contains(Modifier.PUBLIC)||!m.getModifiers().contains(Modifier.PUBLIC)||m.getModifiers().contains(Modifier.STATIC))throw new IllegalArgumentException("DERIVED_MEMBER_PROFILE");
+            List<DeclaredType> view=views(receiver,owner);if(view.size()!=1)throw new IllegalArgumentException("DERIVED_MEMBER_VIEW");ExecutableType inst=(ExecutableType)task.getTypes().asMemberOf(view.get(0),m);
+            String[] f={role,task.getElements().getBinaryName(owner).toString(),"java.base","CLASS",name,descriptor,l.scan.descriptorOf(inst),"true","true",Boolean.toString(owner.getKind().isInterface()),"true","false","PUBLIC_JAVAC_DERIVED_MEMBER_V1"};StringJoiner out=new StringJoiner("\t");out.add("DERIVED_ITERATION_MEMBER_V1");for(String value:f)out.add(Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8)));return out.toString();
+        }
+        void join(Loop l,Tree node,List<Tree> parents){
+            l.observations++;Tree current=node;int at=parents.size()-1;l.pre.clear();
+            while(at>=0){Tree p=parents.get(at);if(p instanceof ParenthesizedTree&&((ParenthesizedTree)p).getExpression()==current){current=p;at--;continue;}if(p instanceof TypeCastTree&&!uses.originals.containsKey(p)&&((TypeCastTree)p).getExpression()==current){TypeCastTree cast=(TypeCastTree)p;l.pre.add(uses.target(trees.getTypeMirror(new TreePath(path(l,parents.subList(0,at),cast),cast.getType())),l.scan));current=p;at--;continue;}break;}
+            if(l.observations!=1||at<3||!(parents.get(at) instanceof MemberSelectTree)||!(parents.get(at-1) instanceof MethodInvocationTree)||!(parents.get(at-2) instanceof VariableTree)||!(parents.get(at-3) instanceof ForLoopTree))throw new IllegalArgumentException("ITERABLE_IDENTITY_JOIN");
+            MemberSelectTree select=(MemberSelectTree)parents.get(at);MethodInvocationTree call=(MethodInvocationTree)parents.get(at-1);VariableTree variable=(VariableTree)parents.get(at-2);ForLoopTree generated=(ForLoopTree)parents.get(at-3);
+            if(select.getExpression()!=current||call.getMethodSelect()!=select||!call.getArguments().isEmpty()||variable.getInitializer()!=call||!generated.getInitializer().contains(variable)||uses.originals.containsKey(select)||uses.originals.containsKey(call)||uses.originals.containsKey(generated))throw new IllegalArgumentException("ITERABLE_LOWERING_STRUCTURE");
+            if(!l.pre.isEmpty()&&l.rootCall==null)throw new IllegalArgumentException("NONCALL_ITERABLE_COMPLETION");
+            l.iteratorMember=member(l,call,parents.subList(0,at-1),l.iterableType,"ITERATOR","iterator","()Ljava/util/Iterator;");
+            Element it=trees.getElement(path(l,parents.subList(0,at-2),variable));if(!(it instanceof VariableElement))throw new IllegalArgumentException("ITERATOR_VARIABLE_MISSING");l.iterator=(VariableElement)it;l.generated=generated;l.generatedParents=new ArrayList<>(parents.subList(0,at-3));l.select=select;
+        }
+        void inspect(Loop l){final int[] has={0},next={0};new TreeScanner<Void,List<Tree>>(){
+            @Override public Void scan(Tree node,List<Tree> parents){if(node==null)return null;if(!uses.publicGenerateExpression(node))throw new IllegalArgumentException("NON_PUBLIC_GENERATE_SUBTREE");
+                if(node instanceof MethodInvocationTree&&((MethodInvocationTree)node).getMethodSelect() instanceof MemberSelectTree){MethodInvocationTree call=(MethodInvocationTree)node;MemberSelectTree select=(MemberSelectTree)call.getMethodSelect();Element receiver=trees.getElement(new TreePath(path(l,plus(parents,node),select),select.getExpression()));
+                    if(receiver==l.iterator){if(!call.getArguments().isEmpty())throw new IllegalArgumentException("PROTOCOL_ARGUMENTS");if(call==l.generated.getCondition()){has[0]++;l.hasMember=member(l,call,parents,l.iterator.asType(),"HAS_NEXT","hasNext","()Z");}
+                        else{List<String> tape=new ArrayList<>();Tree child=node;int i=parents.size()-1;for(;i>=0;i--){Tree p=parents.get(i);if(p instanceof ParenthesizedTree&&((ParenthesizedTree)p).getExpression()==child){child=p;continue;}if(p instanceof TypeCastTree&&((TypeCastTree)p).getExpression()==child&&!uses.originals.containsKey(p)){TypeCastTree cast=(TypeCastTree)p;tape.add(uses.target(trees.getTypeMirror(new TreePath(path(l,parents.subList(0,i),cast),cast.getType())),l.scan));child=p;continue;}break;}
+                            if(i<0||!(parents.get(i) instanceof VariableTree)||((VariableTree)parents.get(i)).getInitializer()!=child||trees.getElement(path(l,parents.subList(0,i),parents.get(i)))!=l.variable)throw new IllegalArgumentException("ELEMENT_VARIABLE_IDENTITY");next[0]++;l.bound=true;l.elements=tape;l.nextMember=member(l,call,parents,l.iterator.asType(),"NEXT","next","()Ljava/lang/Object;");}
+                    }}return super.scan(node,plus(parents,node));}
+        }.scan(l.generated,l.generatedParents);if(has[0]!=1||next[0]!=1)throw new IllegalArgumentException("PROTOCOL_IDENTITY_COUNT");}
+        @Override public void started(TaskEvent event){if(event.getKind()!=TaskEvent.Kind.GENERATE)return;TypeElement owner=event.getTypeElement();ClassTree root=uses.roots.get(owner);if(root==null)return;boolean repeated=!generated.add(owner);final boolean[] opaque={false};
+            new TreeScanner<Void,List<Tree>>(){@Override public Void visitClass(ClassTree node,List<Tree> parents){return node==root?super.visitClass(node,parents):null;}
+                @Override public Void scan(Tree node,List<Tree> parents){if(node==null)return null;if(!uses.publicGenerateExpression(node)){opaque[0]=true;return null;}for(Loop l:loops)if(l.owner==owner&&node==l.iterable&&!l.row[41].equals("ARRAY_ROUTE")&&!l.row[41].equals("UNSUPPORTED")){try{join(l,node,parents);inspect(l);l.reason="";}catch(IllegalArgumentException unsupported){l.reason=unsupported.getMessage();}}return super.scan(node,plus(parents,node));}
+            }.scan(root,List.of());for(Loop l:loops)if(l.owner==owner&&!l.row[41].equals("ARRAY_ROUTE")){if(repeated||opaque[0])l.reason=repeated?"REPEATED_CLASS_GENERATE":"NON_PUBLIC_GENERATE_SUBTREE";if(l.reason.isEmpty()&&l.observations==1&&l.bound)l.row[41]="POSITIVE";else l.row[41]="UNSUPPORTED";}}
+        @Override public void finished(TaskEvent event){}
+        Loop consumer(Tree call,Tree parent){for(Loop l:loops)if(l.rootCall==call&&l.select==parent&&l.row[41].equals("POSITIVE"))return l;return null;}
+        void completeConsumers(){for(Loop l:loops){ResultUses.Call call=l.rootCall==null?null:uses.calls.get(l.rootCall);
+            if(call!=null&&call.iterationConsumer==l&&(!l.row[41].equals("POSITIVE")||!call.status.startsWith("POSITIVE")||!call.tape.equals(String.join("\n",l.pre)))){
+                l.row[41]="UNSUPPORTED";l.reason="ITERABLE_COMPLETION_IDENTITY_FRONTIER";call.status="UNSUPPORTED";call.reason=l.reason;call.tape="";call.iterationConsumer=null;
+            }}}
+        void emit(){for(Loop l:loops){String[] r=l.row;r[33]=l.row[41].equals("POSITIVE")?l.iteratorMember:"";r[34]=l.row[41].equals("POSITIVE")?l.hasMember:"";r[35]=l.row[41].equals("POSITIVE")?l.nextMember:"";r[36]=l.row[41].equals("POSITIVE")?String.join("\n",l.elements):"";r[37]=l.row[41].equals("POSITIVE")?String.join("\n",l.pre):"";r[42]=l.reason;r[44]=Integer.toString(l.observations);r[45]=Boolean.toString(l.bound);record("EXECUTABLE_ITERATION_V1",r);
+                ResultUses.Call call=l.rootCall==null?null:uses.calls.get(l.rootCall);if(call!=null&&call.iterationConsumer==l&&call.status.startsWith("POSITIVE")&&r[41].equals("POSITIVE")){List<String> sidecar=new ArrayList<>(Arrays.asList(Arrays.copyOf(r,10)));sidecar.addAll(Arrays.asList(Arrays.copyOfRange(r,10,13)));sidecar.addAll(Arrays.asList(Arrays.copyOfRange(r,38,41)));sidecar.add("EXACT_ORIGINAL_ITERABLE_CALL_RECEIVER_V1");record("RESULT_USE_ITERATION_CONSUMER_V1",sidecar.toArray(new String[0]));}}
+            record("ITERATION_EPOCH_V1",Integer.toString(loops.size()),"0","PUBLIC_JAVAC_DERIVED_ITERATION_V1");}
+    }
+
     // Prototype: public API only; receipts are additional, never legacy rows.
     static final class ResultUses implements TaskListener {
-        final JavacTask task; final Trees trees;
+        final JavacTask task; final Trees trees; Iterations iterations;
         final IdentityHashMap<Tree,Boolean> originals=new IdentityHashMap<>();
         final IdentityHashMap<TypeElement,ClassTree> roots=new IdentityHashMap<>();
         final IdentityHashMap<TypeElement,CompilationUnitTree> units=new IdentityHashMap<>();
@@ -1132,7 +1208,7 @@ public final class OwnedBindingAnalysis {
         ResultUses(JavacTask task,Trees trees){this.task=task;this.trees=trees;}
         static final class Call {
             final CompilationUnitTree unit;final Scan scan;final TypeElement eventOwner;final String[] prefix;
-            final boolean reference; int observations;String status="UNSUPPORTED",reason="MISSING_GENERATE_OBSERVATION",tape="",event="";
+            Iterations.Loop iterationConsumer; final boolean reference; int observations;String status="UNSUPPORTED",reason="MISSING_GENERATE_OBSERVATION",tape="",event="";
             Call(CompilationUnitTree u,Scan s,TypeElement owner,String[] p,boolean ref){unit=u;scan=s;eventOwner=owner;prefix=p;reference=ref;}
         }
         void capture(CompilationUnitTree unit)throws IOException {
@@ -1228,7 +1304,7 @@ public final class OwnedBindingAnalysis {
                                     if(mirror==null||mirror.getKind().isPrimitive())throw new IllegalArgumentException("PRIMITIVE_COMPLETION_FRONTIER");
                                     tape.add(target(mirror,call.scan));continue;
                                 }
-                                if(!originals.containsKey(parent))throw new IllegalArgumentException("SYNTHETIC_CONSUMER_FRONTIER");
+                                if(!originals.containsKey(parent)){Iterations.Loop loop=iterations==null?null:iterations.consumer(node,parent);if(loop==null)throw new IllegalArgumentException("SYNTHETIC_CONSUMER_FRONTIER");call.iterationConsumer=loop;boundary=true;break;}
                                 boundary=true;break;
                             }
                             if(!boundary)throw new IllegalArgumentException("MISSING_ORIGINAL_CONSUMER");
@@ -1245,7 +1321,7 @@ public final class OwnedBindingAnalysis {
             }
         }
         @Override public void finished(TaskEvent event){}
-        void emit(){for(Call call:ordered){List<String> row=new ArrayList<>(Arrays.asList(call.prefix));row.addAll(List.of(call.event,call.status,call.reason,Integer.toString(call.observations),call.tape,"PUBLIC_JAVAC_STARTED_GENERATE_IDENTITY_V1"));record("EXECUTABLE_RESULT_USE_V1",row.toArray(new String[0]));}}
+        void emit(){for(Call call:ordered){List<String> row=new ArrayList<>(Arrays.asList(call.prefix));row.addAll(List.of(call.event,call.status,call.reason,Integer.toString(call.observations),call.tape,call.iterationConsumer!=null&&call.status.startsWith("POSITIVE")?"PUBLIC_JAVAC_STARTED_GENERATE_ITERATION_IDENTITY_V1":"PUBLIC_JAVAC_STARTED_GENERATE_IDENTITY_V1"));record("EXECUTABLE_RESULT_USE_V1",row.toArray(new String[0]));}}
     }
 
     public static void main(String[] args) throws Exception {
@@ -1299,8 +1375,10 @@ public final class OwnedBindingAnalysis {
             suppressRecords=true;
             try{for(CompilationUnitTree unit:units){Scan scan=new Scan(trees,task.getElements(),task.getTypes(),unit);scan.explicitTypeOperations=typeOperations;scan.scan(unit,null);}}
             finally{suppressRecords=false;}
-            task.addTaskListener(resultUses);task.generate();
-            resultUses.emit();
+            Iterations iterations=new Iterations(task,trees,resultUses);resultUses.iterations=iterations;
+            suppressRecords=true;try{for(CompilationUnitTree unit:units)iterations.capture(unit);}finally{suppressRecords=false;}
+            task.addTaskListener(iterations);task.addTaskListener(resultUses);task.generate();
+            iterations.completeConsumers();resultUses.emit();iterations.emit();
             for(String[] operation:typeOperations)record("EXECUTABLE_TYPE_OPERATION_V1",operation);
             record("TYPE_OPERATION_EPOCH_V1",Integer.toString(typeOperations.size()),"0","PUBLIC_JAVAC_EXPLICIT_TYPE_OPERATION_V1");
             for(String[] dependency:manager.dependencies.values())record("RESULT_USE_DEPENDENCY_V1",dependency);

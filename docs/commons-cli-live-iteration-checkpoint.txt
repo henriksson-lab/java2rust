@@ -1,0 +1,136 @@
+A939 VERIFIED BOUNDED CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
+
+Scope remains Apache Commons CLI1.9.0 at untouched commit
+698b238276c0e22e97e4aec703a0b00201d29666: all26production files, all420callback
+sites and the real dependency/resource closure. No pinned sources or generated
+production algorithms were patched. No final acceptance gate was relaxed.
+
+General changes
+- JVM-only EnhancedForOrigin/OriginalEnhancedForSiteId joins original context,
+  statement/iterable/variable/type/name/body spans. Default Native parsing leaves
+  the origin absent; reconstruction preserves it.
+- A separately versioned owned derived-iteration epoch authenticates the actual
+  public javac GENERATE translation: original iterable and variable identities,
+  generated iterator binding, three selected protocol members and ordered element
+  cast tape. These are language-derived edges, never invented OriginalCallSiteIds.
+  Retain actual public top-level java.base class/interface dispatch (ArrayList
+  VIRTUAL, List/Set/Iterable INTERFACE), not an assumed common declaration.
+- Exact original iterable-call consumer sidecars preserve genuine result checks
+  before iterator acquisition. CallPlan applies that tape once; next-element
+  checks have their own authority. Missing/duplicate/foreign observations fail
+  closed; genuine unsupported sites remain represented in the census.
+- Per-statement plans bind current pointer/snapshot/origin/BindingId and canonical
+  body proof. Metadata binds the real three methods and exact authenticated cast
+  helpers. Lowering evaluates iterable/iterator once, calls hasNext/next live,
+  checks then binds the element, and uses the shared labeled body/control path.
+  No Rust collection snapshot, extra fetch, eager null check or implicit close.
+- Implicit field array initializers reuse exact declaration TYPE_BIND graphs to
+  obtain genuine bootstrap/Source component Classes. Match the full classfile
+  descriptor, same original field and prepared body; do not guess from erasure.
+  This enables Util.EMPTY_STRING_ARRAY={} without omitting its initialization.
+- javac's Object-to-Object cast may be exact aload_0;areturn. Authenticate that
+  two-byte body only for CheckCast with target Ljava/lang/Object;, retaining all
+  class/flags/ABI/stack/locals/handler/catalog checks. Other types, Object[],
+  Source types named Object and instanceof Object retain the typed checked form.
+
+Fresh full-manifest evidence
+.tmp/a939-full-cli-opt1-r1/{RESULT,full-audit,SEMANTIC-DELTA}.json:
+  COMPLETE_PINNED_DIAGNOSTIC_NOT_ACCEPTANCE; final guards equal/children reaped.
+  26sources/116pinfiles/420exactsame identities,ranges,actionindices,callers;
+  33definitions(original31+Bridge+one mechanical helper),423physical callers.
+  Selection411ok/9frontier; planning+binding360; lowering351ok/9frontier with
+  60earlier-blocked. ALL345previously lowered preserved. Added32,33,70,346,349,415:
+  both getOptionProperties overloads, resolveOption, addOptionGroup,
+  getMatchingOptions and Util.EMPTY_STRING_ARRAY.69notlowered remain.
+  Normal Cargo CLI/regular-rlib pair, opt1/debug0/assertions+overflow checks:
+  CLI .tmp/a939-full-cli-opt1-r1/producer/new-java2rust
+    7a8603042bdcbf45a298866f3a9f3214379c7cd52e6f23f2acd8705f2a0a1b7c
+  rlib .tmp/a939-full-cli-opt1-r1/producer/libnew_java2rust.rlib
+    03d5a43f06d31f6f23e5df03db00fe4a830a25a539fd614a7df011b0035fdf66
+  Normal target /tmp/new-java2rust-a939-full-normal-target. Normal build339s,
+  audit616.7s; shared context378.6s and provenance72.6s dominate preparation.
+  Whole generated Rust crate compilation/full CLI behavioral acceptance UNPROVED.
+
+Fresh behavioral evidence
+.tmp/a939-actual-cli-r1/RESULT.json PASS_SELECTED_ACTUAL_CLI_PARITY:
+  64selected actual production callbacks/96independent original-Java/generated
+  Rust-JVM rows;33definitions,356explicitly unbound callbacks. All guards equal,
+  all children reaped;411.7s. Preserve prior82rows byteexact prefix. Add actual
+  getMatchingOptions closure338..341/349/415/417/419, including Util static init.
+  JNI/reflection only seed/observe real map data; production matching stays Rust.
+  Covers exact-query versus stored-key identity, prefix insertion order, hyphens,
+  UTF16, mutable prefix lists versus immutable singleton, dirty-key early exact
+  branch versus CCE, contextual null query/key behavior and unchanged source map.
+  stdout SHA923fad6a44d1174041a03af11206836c84a30317924d5c882c5bcdfb2a021040.
+
+.tmp/a939-focused-r4/iteration-parity.stdout and its fixture RESULT.json:
+  FRESH12callback/17row general live-iteration parity PASS, no unbound algorithm.
+  Includes once-only effects, empty/null iterable/null iterator/null next,
+  wrong String/Source element after next effects, original Throwable identity,
+  live nonstructural mutation/CME, early exit, actual Source aliases, nested
+  labels, colliding binding names and preserved array route. Runtime classpath
+  contains headers, not original Java Source algorithms. Rust stack8388608;
+  independent original javac/java recipe uses8MB and runtime checks JNI.
+
+Precise focused-checkpoint attribution (do not call R4 runner green)
+.tmp/a939-focused-r4/RESULT.json is FAIL_PRESERVED, final guards/reaping true.
+  13groups passed, including CLI argument tests, preparation, helper metadata6,
+  iteration authority/syntax, field-array proof, live parity, both world
+  boundaries, helper catalog and prior operator/result-use/class-literal parity.
+  It then hit a pre-existing stale test expecting explicitCast to be unsupported.
+.tmp/a939-public-interface-baseline/RESULT.json independently reproduces that
+  exact false expectation on authenticated historical A938 host848e9a...1fc.
+  Rust8MB/JDK19; old embedded owned-Java analysis retains its historical default
+  stack recipe. This is historical failure evidence, not a new pass.
+Only src/jvm_operation_plan_tests.rs was corrected: explicitCast now must pass
+  all stages. Unboxing/Source interface/private owner/nested JDK interface
+  rejection checks remain. No production code changed after the normal freeze;
+  its actual Rustc dep-info excludes this cfg(test)-only file.
+.tmp/a939-public-interface-current/RESULT.json PASS_EXACT_CURRENT_NORMAL_API_CONTRACT:
+  the exact corrected test function compiled/run against the authenticated fresh
+  regular rlib03d5a4..., preserving all interface/access negatives. Guards/reaping
+  true;27.42s. This is current normal-production API evidence, not a rebuilt
+  root-libtest claim.
+.tmp/a939-focused-recovery-r1/RESULT.json PASS_ATTRIBUTED_BOUNDARY_RECOVERY_CHECKPOINT:
+  requires the exact test-only delta, old positive groups, the corrected normal
+  API contract and production dep-info exclusion. Runs unchanged R4 host's
+  interface-receipt1, assignment6 and basic26row component1: all pass.
+  Guards/reaping true. Combined34positive executions, plus actual CLI parity1.
+  R4 API .tmp/a939-focused-r4/producer/root-libtest:
+    c02785f29dddae4b63194cba0c1a101dc450f1f8736e493522bc771faae8940b
+  Actual CLI records this attributed prerequisite and independently guards both
+  immutable source snapshots, normal pair, API, live test-only delta and pin.
+
+Other checks and limitations
+Cargo check --offline --locked --tests PASS2m08s; maintained Python verifier48
+  tests PASS. Cheap standalone production metadata module+verbatim dependency
+  declarations16tests PASS,8MB, .tmp/a939-metadata-cheap-r1/RESULT.json; this is
+  not a translator producer or whole-corpus proof. New declaration/span/foreign
+  field/descriptor/statement/body/binding and malformed epoch checks are covered.
+All13actual CLI loops have owned metadata:11Iterable+2array, no unsupported loop
+  rows. Current non-array primitive unboxing, Source-selected protocol-owner
+  profiles and noncall pre-iterator completion shapes remain explicit frontiers;
+  these are not excluded actual CLI paths. Raw helper facts grant no operations.
+Numbers/RNG/CSV and standalone runtime5/docs7 were not broadly rerun this batch.
+  Changes are JVM authority/backend plus absent-by-default Native syntax data;
+  targeted genuine Native/JVM world/signature contracts and prior JVM execution
+  families pass. A938's separately reproduced pre-existing SourceThrowable
+  compilation and old layering-source guard failures remain limitations, not
+  newly greened checks. A663 remains unverified backlog.
+Earlier interrupted R1/R2/R3 receipts remain failures/stale RUNNING records with
+  ABORT.json, never current passes. Bounded R3 thin-caller replay17rows passed
+  before fresh R4; final evidence above uses fresh R4 and current actual CLI.
+
+Next coherent work
+The current351/420 result leaves69blocked callbacks, not a completion percentage.
+Read-only plans under .tmp/a939-next-{generics,try,sam}-review distinguish actual
+  requirements from hypotheses. Generic12 splits owner-E constructor substitution
+  and checked reference widening; existing JVM header storage can express it.
+Try needs genuine catch authority/JVM Throwable matching/control completion and
+  BindingId live-out handling. SAMs require genuine selection, mechanical JVM
+  adapters, Rust callback algorithms and a measured escaping-world lifetime and
+  reflection/caller-sensitive policy. Explain substantial redesign before coding.
+Actual Source Option-group mutation slice is ready for a future test extension:
+  .tmp/a939-source-option-group-slice/PLAN.txt (71callbacks, or72using public group
+  setRequired). Drafts are UNRUN. It must retain exact Option/Group headers and
+  old96row prefix; do not claim its current lowering as behavioral acceptance.

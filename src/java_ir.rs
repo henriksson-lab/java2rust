@@ -328,6 +328,7 @@ pub enum Stmt {
         label: Option<String>,
     },
     EnhancedFor {
+        origin: crate::original_java_authority::EnhancedForOrigin,
         var_type: JavaType,
         var_name: String,
         source_var_name: String,

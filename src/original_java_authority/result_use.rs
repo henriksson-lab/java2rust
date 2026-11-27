@@ -64,10 +64,10 @@ impl ResultUseTarget {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct OwnedResultUse {
-    source: PathBuf,
-    context: Option<OriginalExecutableContext>,
-    site: Option<OriginalCallSiteId>,
-    span: Span,
+    pub(super) source: PathBuf,
+    pub(super) context: Option<OriginalExecutableContext>,
+    pub(super) site: Option<OriginalCallSiteId>,
+    pub(super) span: Span,
     name: String,
     declared: String,
     instantiated: String,
@@ -77,13 +77,14 @@ pub(super) struct OwnedResultUse {
     module: String,
     origin: String,
     mode: InvocationMode,
-    kind: Option<ResultUseKind>,
+    pub(super) kind: Option<ResultUseKind>,
     reason: String,
-    targets: Vec<ResultUseTarget>,
+    pub(super) targets: Vec<ResultUseTarget>,
+    pub(super) iteration_consumer: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ResultUseEpoch {
-    rows: Vec<OwnedResultUse>,
+    pub(super) rows: Vec<OwnedResultUse>,
     outputs: BTreeMap<String, String>,
     dependencies: Vec<Vec<String>>,
 }
@@ -280,7 +281,13 @@ fn parse_row(
     sources: &BTreeMap<PathBuf, String>,
     parsed: &mut BTreeMap<PathBuf, crate::parser::ParsedProgram>,
 ) -> Result<OwnedResultUse, String> {
-    if f.len() != 29 || f[28] != "PUBLIC_JAVAC_STARTED_GENERATE_IDENTITY_V1" {
+    if f.len() != 29
+        || !matches!(
+            f[28].as_str(),
+            "PUBLIC_JAVAC_STARTED_GENERATE_IDENTITY_V1"
+                | "PUBLIC_JAVAC_STARTED_GENERATE_ITERATION_IDENTITY_V1"
+        )
+    {
         return Err("invalid result-use schema/proof".into());
     }
     let source = path(&f[0], sources)?;
@@ -433,6 +440,7 @@ fn parse_row(
         kind,
         reason,
         targets,
+        iteration_consumer: f[28] == "PUBLIC_JAVAC_STARTED_GENERATE_ITERATION_IDENTITY_V1",
     })
 }
 

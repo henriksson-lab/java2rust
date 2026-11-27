@@ -39,9 +39,13 @@ CORE_MINIMUM.update({'literal-class-provenance':1,'literal-class-plan':2,'litera
 TYPE_OPERATION_CORE=[('type-operation-authority','original_java_authority::type_operations::tests::'),('type-operation-plan','jvm_operation_plan::type_operation_ops::tests::'),('type-operation-binding','jvm_binding_emit::type_operation_tests::'),('type-operation-lowering','lower::jvm_world_ops::type_operation_tests::'),('type-operation-parity','jvm_type_operation_component_tests::')]
 CORE += TYPE_OPERATION_CORE
 CORE_MINIMUM.update(dict(zip([label for label,_ in TYPE_OPERATION_CORE],[2,2,1,3,1])))
-CORE_MINIMUM['cast-helper-metadata']=5
+CORE_MINIMUM['cast-helper-metadata']=6
 CORE += [('batch-world-context','batch_world_context_contracts::'),('signature-world-boundary','signature::jvm_world_boundary_contracts::')]
 CORE_MINIMUM.update({'batch-world-context':2,'signature-world-boundary':2})
+ITERATION_CORE=[('iteration-authority','original_java_authority::iterations::tests::'),('iteration-syntax','jvm_operation_plan::iteration_ops::syntax_contracts::'),('field-array-component','jvm_operation_plan::field_array_component_tests::'),('iteration-parity','jvm_live_iteration_tests::')]
+CORE[1:1]=ITERATION_CORE
+CORE_MINIMUM.update(dict(zip([label for label,_ in ITERATION_CORE],[2,1,2,1])))
+
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'
 PIN_SHA='9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1'
 
@@ -214,7 +218,7 @@ def main(argv=None):
                 result['skipped'].append({'gate':label,'reason':'focused contract selection','accepted':False});save()
         for label,prefix in ordered:
             passed=cohort(label,host,names,ignored,prefix,minimum=CORE_MINIMUM[label])
-            if label in {'owned-parser-preparation','planning-queries','planning-query-body','public-interface','public-interface-receipt','primitive-conditional-types','primitive-conditional-resolver','parameterized-arguments','conditional-recipes','batch-world-context','signature-world-boundary','type-operation-authority','type-operation-plan'} and not passed:
+            if label in {'owned-parser-preparation','planning-queries','planning-query-body','public-interface','public-interface-receipt','primitive-conditional-types','primitive-conditional-resolver','parameterized-arguments','conditional-recipes','batch-world-context','signature-world-boundary','type-operation-authority','type-operation-plan','iteration-authority','iteration-syntax','field-array-component'} and not passed:
                 result['skipped'].append({'gate':'remaining-contracts-and-runtime','reason':label+' prerequisite failed','accepted':False});save()
                 raise RuntimeError(label+' failed; repair shared pipeline before expensive component gates')
         basic=cohort('callback-parity',host,names,ignored,'jvm_component_callback_tests::',count=1)

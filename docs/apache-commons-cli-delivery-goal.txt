@@ -1,4 +1,15 @@
 Latest active checkpoint, 2026-11-27:
+docs/commons-cli-live-iteration-checkpoint.txt records owned live iteration,
+implicit field-array TYPE authority and exact Object-identity helper validation.
+Fresh420 diagnostic351lowered preservesALL345prior; actual64callback/96rowCLI
+parity and17rowgeneraliterationparityPASS. Exactoldtestexpectation recovery is
+explicitly attributed (R4mainrunner itselfFAIL, correctednormalAPI+remaining
+contractsPASS); no source/behavioral gate weakened. WholeCLIcrate/fullbehavior
+acceptance UNPROVED; all delivery requirements below unchanged. Goal ACTIVE.
+
+----- Earlier checkpoints (historical where superseded) -----
+
+Latest active checkpoint, 2026-11-27:
 docs/commons-cli-reference-operators-checkpoint.txt records exact operator-site
 CAST/INSTANCEOF authority, typed5-byte helpers, upfront JVM world and public GEN
 boundary,18cohorts/19-row new parity and fresh56callback/82-row CLI parity.

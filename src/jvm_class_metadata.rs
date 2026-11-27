@@ -292,8 +292,18 @@ impl ClassHeader {
             } else {
                 if !observed.insert(method.name.as_str()) { return Err("duplicate mechanical type helper method".into()); }
                 let (operation,target) = methods.get(&method.name).ok_or("unregistered type helper method")?;
-                if method.flags != 0x0009 || method.descriptor != operation.descriptor()
-                    || code.bytes.len() != 5 || code.bytes[0] != 0x2a
+                if method.flags != 0x0009 || method.descriptor != operation.descriptor() {
+                    return Err("type helper flags/ABI differ from its exact operation".into());
+                }
+                // javac removes a cast to Object from an Object operand. The
+                // authenticated target still belongs to the original receipt;
+                // only this exact identity body is equivalent to that cast.
+                if *operation == crate::jvm_cast_helpers::HelperOperation::CheckCast
+                    && target == "Ljava/lang/Object;" && code.bytes == [0x2a, 0xb0]
+                {
+                    continue;
+                }
+                if code.bytes.len() != 5 || code.bytes[0] != 0x2a
                     || code.bytes[1] != operation.opcode() || code.bytes[4] != operation.return_opcode()
                 { return Err("type helper opcode/return/ABI differs from its exact operation".into()); }
                 let index = u16::from_be_bytes([code.bytes[2],code.bytes[3]]);

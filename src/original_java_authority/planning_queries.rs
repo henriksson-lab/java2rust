@@ -6,6 +6,7 @@ use crate::{diagnostics::Span, java_ir::FieldDecl, parser::ParsedProgram};
 struct RawUnit {
     parsed: Arc<ParsedProgram>,
     bindings: Result<Vec<VerifiedTypeUse>, String>,
+    declared_fields: Result<declared_field_types::DeclaredFields, String>,
 }
 
 /// Only with_planning_queries constructs this immutable query view. Row
@@ -49,7 +50,15 @@ impl<'env> PlanningQueries<'env> {
                 let parsed = Arc::new(crate::parser::parse_java_source(source));
                 let bindings =
                     environment.bind_index_canonical_snapshot(path, &parsed.original_syntax);
-                (path.clone(), RawUnit { parsed, bindings })
+                let declared_fields = environment.declared_field_types_snapshot(path, &parsed);
+                (
+                    path.clone(),
+                    RawUnit {
+                        parsed,
+                        bindings,
+                        declared_fields,
+                    },
+                )
             })
             .collect();
         Self { environment, raw }
@@ -72,6 +81,34 @@ impl<'env> PlanningQueries<'env> {
     }
     pub(crate) fn raw_unit(&self, path: &Path) -> Result<Arc<ParsedProgram>, String> {
         Ok(Arc::clone(&self.unit(path)?.parsed))
+    }
+    /// Logical FIELD TYPE only. The current body/allocation consumer must join
+    /// its own original declaration and controlled preparation independently.
+    pub(crate) fn declared_field_type(
+        &self,
+        path: &Path,
+        original: &FieldDecl,
+    ) -> Result<Option<VerifiedDeclaredTypeSelection>, String> {
+        let unit = self.unit(path)?;
+        let fields = unit.declared_fields.as_ref().map_err(Clone::clone)?;
+        let mut matches = fields.iter().filter(|(field, _)| field == original);
+        let Some((_, selected)) = matches.next() else {
+            return Ok(None);
+        };
+        if matches.next().is_some() {
+            return Err("ambiguous original declared field TYPE".into());
+        }
+        Ok(selected.clone())
+    }
+    pub(crate) fn iteration_selection(
+        &self,
+        path: &Path,
+        context: &OriginalExecutableContext,
+        site: &OriginalEnhancedForSiteId,
+    ) -> Result<Option<VerifiedIteration<'_>>, String> {
+        let unit = self.unit(path)?;
+        self.environment
+            .iteration_selection_snapshot(path, context, site, &unit.parsed)
     }
     pub(crate) fn bind_index(
         &self,

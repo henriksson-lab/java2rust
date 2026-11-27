@@ -1597,3 +1597,28 @@ mod result_completion_tests;
 #[cfg(test)]
 #[path = "lower_jvm_type_operation_tests.rs"]
 mod type_operation_tests;
+
+/// Emit a bound language-derived protocol member; the iteration plan owns its authority.
+pub(super) fn iteration_invoke(
+    plan:&BoundBodyPlan<'_, '_>, member:&jvm::MemberKey, receiver:RustExpr,
+) -> Result<RustExpr,Frontier> {
+    member.validate_interface_receipt()?;
+    let operation=match member.mode() {
+        InvocationMode::Interface=>"invoke_interface",
+        InvocationMode::Virtual=>"invoke_virtual",
+        _=>return Err(Frontier::new("jvm_iteration","protocol member must use instance dispatch")),
+    };
+    let signature=crate::jvm_class_metadata::method_descriptor(member.descriptor()).map_err(Frontier::from)?;
+    if !signature.parameters().is_empty() {return Err(Frontier::new("jvm_iteration","protocol member takes unexpected arguments"));}
+    unwrap_value(checked(indexed(plan,"methods",plan.metadata().method_index(member)?),operation,
+        vec![reference(receiver),borrowed(RustExpr::ArrayLiteral(vec![]))]), signature.result())
+}
+pub(super) fn iteration_complete(
+    plan:&BoundBodyPlan<'_, '_>, helpers:&[jvm::MemberKey], mut value:RustExpr, env:&ShapeEnv,
+) -> Result<RustExpr,Frontier> {
+    for helper in helpers {
+        let method=explicit_helper(plan,helper,HelperOperation::CheckCast)?;
+        value=explicit_reference_operation(value,Some((method,HelperOperation::CheckCast)),env)?;
+    }
+    Ok(value)
+}

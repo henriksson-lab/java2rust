@@ -5474,6 +5474,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
             false,
         )];
         let stmt = Stmt::EnhancedFor {
+            origin: Default::default(),
             var_type: java_ty.clone(),
             var_name: "item".to_string(),
             source_var_name: "item".to_string(),
@@ -5565,6 +5566,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
             false,
         )];
         let stmt = Stmt::EnhancedFor {
+            origin: Default::default(),
             var_type: java_ty,
             var_name: "item".to_string(),
             source_var_name: "item".to_string(),

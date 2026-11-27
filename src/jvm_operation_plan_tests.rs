@@ -839,7 +839,7 @@ public class InterfaceProbe {
         assert_eq!(found.len(), 1, "{name}: {report:#?}");
         found[0]
     };
-    for name in ["size", "add", "clear", "get"] {
+    for name in ["size", "add", "clear", "get", "explicitCast"] {
         assert!(
             row(name).stages.values().all(|stage| stage.status == "ok"),
             "{name}: {:#?}; {}",
@@ -848,7 +848,6 @@ public class InterfaceProbe {
         );
     }
     for (name, code) in [
-        ("explicitCast", "jvm_cast_type"),
         ("unbox", "jvm_operation_proof"),
         ("source", "jvm_public_interface"),
         ("hidden", "jvm_public_interface"),
