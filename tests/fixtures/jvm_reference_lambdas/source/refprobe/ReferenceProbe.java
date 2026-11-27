@@ -2,6 +2,8 @@ package refprobe;
 import java.util.function.Supplier;
 public class ReferenceProbe {
     public static int calls;
+    public static final ReferenceOp IDENTITY = value -> value;
+    public static Object identity(String value) { return IDENTITY.apply(value); }
     public static final ReferenceOp NORMAL = value -> {
         calls = calls + 1;
         if (value == null) return null;

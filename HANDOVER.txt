@@ -1,3 +1,20 @@
+A950 STATIC IDENTITY VERIFIED — 2026-11-27 — full CLI UNFULFILLED
+Read docs/commons-cli-static-identity-checkpoint.txt for current evidence.
+Original Converter.DEFAULT identity now has exact static-field/LMF/Code proof;
+no invented GEN observation. Fresh normal pairae5ee4/4c7c15: extended Source-SAM
+fixture All10/five functional bodies/nine Java vs whole-generated-Rust rows PASS.
+Focused42 PASS. Actual public CLI132selected/11rows parity rerun PASS;288unbound.
+Fresh full420 diagnostic393 lowered, ALL prior392 preserved;24 planning/three
+lowering frontiers. Full420 Rust crate and fullbehavioral acceptance UNPROVED.
+All jobs terminal/guards equal/children reaped. Keep A950 normal-target+deps and
+copiedpair/source/reports/offlineCargo/pins. Closed A949/A950 focused build caches
+retired with protected-evidence receipts. About34GiB free; heavy builds serial,
+read-only parallel reasoning authorized,2GiB reserve. Agents account-limited.
+Next generic-binder/erasure, methodref/capture and full eager converter closure;
+no one-entry bypass. A663 unpromoted. GoalACTIVE/unfulfilled.
+
+----- Historical checkpoints below -----
+
 A949 REFERENCE LAMBDAS VERIFIED — 2026-11-27 — full CLI UNFULFILLED
 Read docs/commons-cli-reference-lambda-checkpoint.txt for current evidence.
 Fresh normalR3 pair3004/a0fb; All10/9 baseline and new Source SAM/reference lambda

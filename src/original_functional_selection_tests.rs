@@ -296,7 +296,7 @@ public class ReturnProof {
     assert_eq!(find("TRIM").return_adaptation().unwrap().sites()[0].conversion(),FunctionalReturnConversion::Identity);
     assert!(find("THROWS").return_adaptation().unwrap().sites().is_empty());
     assert_eq!(find("NULL_VALUE").return_adaptation().unwrap().sites()[0].conversion(),FunctionalReturnConversion::NullReference);
-    assert!(env.functional_observations().iter().any(|s|s.original_site().original_expression()=="s -> s"&&!s.is_supported()),"return proof must not replace missing body/GEN identity");
+    assert_eq!(find("IDENTITY").implementation().flags() & 0x100f,0x100a,"identity needs the independent field-store/LMF/Code join");
     let row=rows(&env).into_iter().find(|f|f[5]=="RETURNS").unwrap();
     for change in 0..5 {
         let mut changed=row.clone();let mut profile=changed[50].split('\t').map(decode64).collect::<Result<Vec<_>,_>>().unwrap();
@@ -310,4 +310,55 @@ public class ReturnProof {
         changed[50]=profile.iter().map(|s|enc(s)).collect::<Vec<_>>().join("\t");
         assert!(parse_row(&changed,&env.sources,&mut BTreeMap::new()).is_err(),"forged return axis {change}");
     }
+}
+
+#[test]
+fn static_field_identity_joins_exact_parameter_store_factory_and_code() {
+    let work=std::env::temp_dir().join(format!("jvm-field-identity-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&work).unwrap();let source=work.join("FieldIdentityProbe.java");
+    std::fs::write(&source,r#"import java.util.function.*;
+public class FieldIdentityProbe {
+ static final Function<String,String> FIRST=s->s;
+ static final Function<String,String> TWIN=s->s;
+ static final BiFunction<String,String,String> SECOND=(left,right)->right;
+ static Function<String,String> mutable=s->s;
+ static Function<String,String> named(){return s->s;}
+}"#).unwrap();
+    let env=VerifiedOriginalEnvironment::analyze_jvm(&OwnedOriginalAnalysisRequest{jdk_home:std::env::var_os("JAVA_HOME").map(PathBuf::from).unwrap_or_else(||"/usr/lib/jvm/java-19-openjdk-amd64".into()),source_files:vec![source],encoding:OriginalEncoding::Utf8,workspace:work.join("owned")}).unwrap();
+    let inventory=env.functional_inventory().unwrap();assert_eq!(inventory.len(),3);
+    let packets=rows(&env);let packet=packets.iter().find(|f|f[5]=="SECOND").unwrap();
+    assert_eq!(packet[42],"FIELD_IDENTITY_CANDIDATE");assert_eq!(packet[41],"0");assert!(packet[37].is_empty(),"never invent a GEN method observation");
+    let (_,tail)=result_use::split_observations(&env.observations).unwrap();let (_,epoch)=parse_epoch(tail,&env.sources,&mut BTreeMap::new()).unwrap();
+    let second=epoch.rows.iter().find(|r|r.field_identity.as_ref().is_some_and(|a|a.name=="SECOND")).unwrap();
+    assert!(second.positive);assert_eq!(second.factory_sites.len(),1);assert_eq!(second.field_identity.as_ref().unwrap().parameter,1);
+    let mut forged=second.clone();forged.field_identity.as_mut().unwrap().parameter=0;
+    assert!(bind_field_identity(&mut forged,&epoch.classes).is_err(),"Code must return the proved original parameter, not another same-typed argument");
+    let mut forged=second.clone();forged.field_identity.as_mut().unwrap().name="mutable".into();
+    assert!(bind_field_identity(&mut forged,&epoch.classes).is_err(),"mutable field is not an anchor");
+    for axis in 0..7 {
+        let mut changed=packet.clone();
+        match axis {
+            0=>{let mut a=changed[51].split('\t').map(decode64).collect::<Result<Vec<_>,_>>().unwrap();a[0]="TWIN".into();changed[51]=a.iter().map(|s|enc(s)).collect::<Vec<_>>().join("\t");},
+            1=>{let mut a=changed[51].split('\t').map(decode64).collect::<Result<Vec<_>,_>>().unwrap();a[2]="0".into();changed[51]=a.iter().map(|s|enc(s)).collect::<Vec<_>>().join("\t");},
+            2=>changed[41]="1".into(),
+            3=>changed[37]="guessed_lambda_name".into(),
+            4=>changed.truncate(51),
+            5=>changed[45]="PUBLIC_JAVAC_FUNCTIONAL_BODY_IDENTITY_AND_RETURN_V2".into(),
+            _=>changed[42]="POSITIVE".into(),
+        }
+        assert!(parse_row(&changed,&env.sources,&mut BTreeMap::new()).is_err(),"forged field anchor axis {axis}");
+    }
+}
+#[test]
+fn static_field_identity_declines_unproved_control_flow() {
+    let work=std::env::temp_dir().join(format!("jvm-field-identity-branch-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&work).unwrap();let source=work.join("BranchedIdentity.java");
+    std::fs::write(&source,r#"import java.util.function.*;
+public class BranchedIdentity {
+ static final int SEED=System.nanoTime()>0?1:2;
+ static final Function<String,String> IDENTITY=s->s;
+}"#).unwrap();
+    let env=VerifiedOriginalEnvironment::analyze_jvm(&OwnedOriginalAnalysisRequest{jdk_home:std::env::var_os("JAVA_HOME").map(PathBuf::from).unwrap_or_else(||"/usr/lib/jvm/java-19-openjdk-amd64".into()),source_files:vec![source],encoding:OriginalEncoding::Utf8,workspace:work.join("owned")}).unwrap();
+    assert!(env.functional_inventory().unwrap().is_empty());
+    assert!(env.functional_observations().iter().any(|s|s.frontier().starts_with("STATIC_FIELD_IDENTITY_JOIN_FRONTIER:")));
 }

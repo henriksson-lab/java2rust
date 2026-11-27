@@ -90,6 +90,11 @@ mod probe_local {
                 .into_reference()?
                 .unwrap();
             println!("named={}", text(&vm, &named)?);
+            let identity = vm.new_string(&u("identity"))?;
+            let preserved = call(ctx, "identity", "(Ljava/lang/String;)Ljava/lang/Object;", &[A::Reference(Some(&identity))])?.into_reference()?;
+            println!("fieldIdentity={}", vm.same(preserved.as_ref(), Some(&identity))?);
+            let null = call(ctx, "identity", "(Ljava/lang/String;)Ljava/lang/Object;", &[A::Reference(None)])?.into_reference()?;
+            println!("fieldIdentityNull={}", null.is_none());
             let failure = vm.new_string(&u("failure"))?;
             let error = match call(
                 ctx,

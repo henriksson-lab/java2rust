@@ -1130,7 +1130,7 @@ impl ClassHeader {
             }
             if code.exception_handlers != 0
                 || decoded.iter().any(|i| {
-                    matches!(i.opcode,0x99..=0xab|0xc6..=0xc9)
+                    matches!(i.opcode,0x99..=0xab|0xc4|0xc6..=0xc9)
                         || i.opcode == 0xc4 && code.bytes[i.bci + 1] == 0xa9
                 })
             {
@@ -1495,6 +1495,18 @@ pub(crate) struct InvokeDynamicSite {
     pool_index: u16,
     dynamic: InvokeDynamic,
 }
+/// Exact decoded PUTSTATIC sites. A direct factory is reported only for a
+/// branch-free, handler-free method with an immediately preceding INVOKEDYNAMIC.
+/// This is classfile evidence, not an original-source identity grant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StaticFieldWriteSite {
+    member: ResolvedMemberReference,
+    direct_factory: Option<InvokeDynamicSite>,
+}
+impl StaticFieldWriteSite {
+    pub(crate) fn member(&self) -> &ResolvedMemberReference { &self.member }
+    pub(crate) fn direct_factory(&self) -> Option<&InvokeDynamicSite> { self.direct_factory.as_ref() }
+}
 impl InvokeDynamicSite {
     pub(crate) fn bci(&self) -> u32 {
         self.bci
@@ -1538,6 +1550,24 @@ fn consumed_method_descriptor(text: &str, receiver: bool) -> Result<MethodDescri
     Ok(descriptor)
 }
 impl ClassHeader {
+    pub(crate) fn static_field_write_sites(&self, name: &str, descriptor: &str) -> Result<Vec<StaticFieldWriteSite>, String> {
+        let methods = self.methods.iter().filter(|m|m.name()==name && m.descriptor()==descriptor).collect::<Vec<_>>();
+        let [method] = methods.as_slice() else { return Err("field-write census needs one exact method".into()) };
+        let code=method.code().ok_or("field-write census requires Code")?;
+        let decoded=instructions(code.bytes())?;
+        let straight=code.exception_handlers()==0 && decoded.iter().all(|i|!matches!(i.opcode,0x99..=0xab|0xc4|0xc6..=0xc9));
+        let dynamic=self.invoke_dynamic_sites(name,descriptor)?;
+        let mut sites=vec![];
+        for (index,instruction) in decoded.iter().enumerate().filter(|(_,i)|i.opcode==0xb3) {
+            let member=self.member_reference(instruction_index(code.bytes(),instruction))?;
+            if member.kind()!=MemberReferenceKind::Field {return Err("PUTSTATIC must select a field reference".into())}
+            let previous=index.checked_sub(1).and_then(|i|decoded.get(i));
+            let direct_factory=if straight {previous.filter(|i|i.opcode==0xba && i.bci+i.length==instruction.bci)
+                .and_then(|i|dynamic.iter().find(|site|site.bci()==i.bci as u32)).cloned()} else {None};
+            sites.push(StaticFieldWriteSite{member,direct_factory});
+        }
+        Ok(sites)
+    }
     pub(crate) fn bootstrap_method_count(&self) -> usize {
         self.bootstrap_methods.len()
     }

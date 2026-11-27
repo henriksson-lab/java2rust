@@ -1318,7 +1318,7 @@ public final class OwnedBindingAnalysis {
         final Set<TypeElement> generated=Collections.newSetFromMap(new IdentityHashMap<>());
         static final class Site {
             Scan scan;CompilationUnitTree unit;Tree tree,body;TypeElement owner;String[] row;
-            List<VariableElement> parameters=new ArrayList<>();ExecutableType ground;int observations;
+            List<VariableElement> parameters=new ArrayList<>();ExecutableType ground;int observations;String fieldIdentity="";
         }
         Functionals(JavacTask task,Trees trees,ResultUses uses){this.task=task;this.trees=trees;this.uses=uses;}
         static String tuple(String...fields){StringJoiner out=new StringJoiner("\t");for(String f:fields)out.add(Base64.getEncoder().encodeToString(f.getBytes(StandardCharsets.UTF_8)));return out.toString();}
@@ -1366,6 +1366,19 @@ public final class OwnedBindingAnalysis {
                     }
                     r[31]=String.join("\n",params);
                     TreePath bodyPath=new TreePath(getCurrentPath(),site.body);TypeMirror bodyType=trees.getTypeMirror(bodyPath);if(bodyType!=null){r[34]=describeTypeSelection(bodyType);if(bodyType.getKind()!=TypeKind.NONE)r[35]=jvmTypeDescriptor(bodyType);}
+                    // A distinct original-source proof, never a claimed GEN body
+                    // observation. Rust must independently join the exact final
+                    // field store to an LMF factory and authenticate identity Code.
+                    TreePath parent=getCurrentPath().getParentPath();
+                    if(site.body instanceof IdentifierTree && parent!=null && parent.getLeaf() instanceof VariableTree
+                        && ((VariableTree)parent.getLeaf()).getInitializer()==node) {
+                        Element field=trees.getElement(parent),returned=trees.getElement(bodyPath);
+                        if(field instanceof VariableElement && field.getKind()==ElementKind.FIELD
+                            && field.getEnclosingElement()==site.owner && field.getModifiers().containsAll(Set.of(Modifier.STATIC,Modifier.FINAL))) {
+                            for(int i=0;i<site.parameters.size();i++)if(returned==site.parameters.get(i))
+                                site.fieldIdentity=tuple(field.getSimpleName().toString(),jvmTypeDescriptor(field.asType()),Integer.toString(i),"PUBLIC_JAVAC_EXACT_FIELD_PARAMETER_IDENTITY_V1");
+                        }
+                    }
                     final Set<Element> captures=Collections.newSetFromMap(new IdentityHashMap<>());final boolean[] self={false},nested={false};
                     new TreePathScanner<Void,Void>(){
                         @Override public Void visitClass(ClassTree n,Void v){nested[0]=true;return null;}
@@ -1446,7 +1459,19 @@ public final class OwnedBindingAnalysis {
             if(opaque[0])for(Site site:sites)if(site.owner==owner){site.row[49]="true";unsupported(site,"OPAQUE_FUNCTIONAL_GENERATE_SUBTREE");}
         }
         void emit(CaptureManager manager,int errors)throws Exception {
-            for(Site site:sites)record("FUNCTIONAL_SELECTION_V1",site.row);
+            for(Site site:sites){
+                String[] row=site.row;
+                if(errors==0 && site.observations==0 && generated.contains(site.owner)
+                    && row[43].equals("MISSING_ORIGINAL_BODY_GENERATE_JOIN") && row[49].equals("false")
+                    && !site.fieldIdentity.isEmpty() && !row[50].isEmpty()) {
+                    row=Arrays.copyOf(row,52);row[42]="FIELD_IDENTITY_CANDIDATE";row[43]="";
+                    row[36]=site.scan.elements.getBinaryName(site.owner).toString();row[38]=row[26];
+                    List<String> params=new ArrayList<>();for(VariableElement parameter:site.parameters)params.add(site.scan.jvmTypeDescriptor(parameter.asType()));
+                    row[40]=String.join("\n",params);row[44]=row[36];
+                    row[45]="PUBLIC_JAVAC_STATIC_FIELD_IDENTITY_V1";row[46]="PUBLIC_JAVAC_ORIGINAL_PARAMETER_IDENTITY_V1";row[51]=site.fieldIdentity;
+                }
+                record("FUNCTIONAL_SELECTION_V1",row);
+            }
             for(Map.Entry<String,ByteArrayOutputStream> entry:manager.generated.entrySet()){byte[] bytes=entry.getValue().toByteArray();record("FUNCTIONAL_CLASS_BYTES_V1",entry.getKey(),sha(bytes),Base64.getEncoder().encodeToString(bytes));}
             record("FUNCTIONAL_EPOCH_V1",Integer.toString(sites.size()),Integer.toString(manager.generated.size()),Integer.toString(errors),"PUBLIC_JAVAC_FUNCTIONAL_EPOCH_V1");
         }

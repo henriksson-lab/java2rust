@@ -1,0 +1,84 @@
+A950 STATIC FIELD IDENTITY VERIFIED — 2026-11-27 — full CLI UNFULFILLED
+
+Converter.DEFAULT previously had MISSING_ORIGINAL_BODY_GENERATE_JOIN because
+javac replaces the original parameter identifier in GEN. The compiler now has a
+separate, bounded proof for direct static final field identity lambdas. Original
+javac records exact field ownership/type, direct initializer identity and the
+returned original parameter Element. A distinct52-field candidate packet claims
+ZERO GEN body observations and no implementation name. Rust validates original
+field/lambda/parameter syntax and return adaptation, then independently finds the
+unique actual class-local PUTSTATIC in a branch/handler-free class initializer,
+its immediately preceding invokedynamic and genuine LMF tuple. Exact private
+static synthetic implementation Code must return that same reference parameter
+(aloadN/areturn), with authenticated locals/stack/handler limits. Existing raw/
+grounded SAM ABI, output-class hash and implementation/factory checks remain.
+No generated lambda ordinal/name guessing; no invented OriginalCallSite/MethodDecl.
+Unknown flow, mutable fields and non-field identity lambdas remain frontiers.
+
+Fresh normal opt1/debug0 compiler, assertions and overflow checks enabled:
+CLI ae5ee472a5ad146d2c12386802a72af7d9ad7433f102250861ed60042835f60b
+regular-rlib 4c7c15d08198cc9b117bffaf5e3590fddbcf626f98b3215966d246285390623f
+.tmp/a950-normal-r1/RESULT.json VERIFIED_FIXTURE_DELIVERY.
+Actual Cargo JSON, two-role dep-info and frozen source evidence retained. Entire
+extended reference fixture Rust crate compiled: All10 production callbacks/five
+functional bodies, nine independent original-Java/generated-Rust observations
+byte equal. New rows exercise actual Source-interface identity lambda dispatch,
+object identity and null preservation; prior mutation/exception/reference rows
+remain. Empty generated runtime classpath excludes original Source/oracle classes.
+stdout SHA a61267dd7846cac0ef08223bb1c9827de71dcd6365a41bf7024b0292a48a7521.
+Replay the maintained runner using tests/fixtures/jvm_reference_lambdas/README.txt.
+
+.tmp/a950-focused-r1/RESULT.json PASS_BOUNDED_CHECKPOINT: fresh opt0/debug0
+hosts,42 selected cases (including five owned functional-authority tests), not
+fullsuite. Tests include genuine twin field identities, BiFunction second-parameter
+return, exact Code binding, forged field/parameter/schema/GEN claims, mutable
+fields and deliberately unproved branched class initialization. Prior helper,
+frame/audit, synthetic consumer, metadata, public-interface, result-use and actual
+callback parity tests pass on those same hosts. Rust RUST_MIN_STACK=8388608.
+External fixture javac/java8MiB. The owned analyzer launched inside the translator
+uses its recorded default stack; this is not an8MiB owned-helper claim.
+
+.tmp/a950-public-parse-r1/RESULT.json:
+VERIFIED_EXTERNAL_SELECTED_132_COMPONENT_11_ROWS_NOT_WHOLE_CLI. Fresh discovery
+matches the original420 identities,132 selected methods and one functional body;
+selected whole Rust component compiles and all11 original Java/Rust rows match.
+stdout18d02910a722c0b89c4da23f978cec33adcb769d5977e86913d7753c7a35d1c4.
+Includes parsing/errors/reuse/aliases/mutation/null arrays/Properties behavior.
+288 methods remain explicitly unbound in this bounded preservation fixture.
+It is not the typed-converter endpoint or full CLI acceptance. Maintained replay:
+python3 scripts/verify-commons-cli-component.py --root "$PWD" --workspace "$PWD/.tmp/cli-public-parse-fresh" --jdk-home "$JAVA_HOME" --cargo-home "$CARGO_HOME" --commons-cli-source "$CLI_PIN" --fixture "$PWD/tests/fixtures/jvm_cli_public_parse" --producer-checkpoint "$NORMAL_CHECKPOINT" --contract-profile external --oracle-class org.apache.commons.cli.PublicParseOracle
+Requires a successful fresh-normal checkpoint on exact compiled source; runner
+retains its finite recipe/fixture and actual dep-info source-exclusion rules.
+
+.tmp/a950-full-audit-r1/RESULT.json:
+VERIFIED_REUSED_NORMAL_FULL420_DIAGNOSTIC_PRIOR392_PRESERVED.
+Original26-source/420-callback census, exact identities and physical callers
+preserved.393 lower, all prior392 retained;24 planning and three lowering frontiers.
+New original71 Converter.DEFAULT and its authenticated functional body421 lower.
+Four functional definitions/three executable functional bodies. Full report SHA:
+bc41128a63f5d08a4b0ff31e44d01b34d211d60088dcd4bd3b4562fe3a3b31cd.
+This is diagnostic evidence, not compilation/parity of the full420 Rust crate.
+No pinned inputs or generated production bodies changed. Whole goal unfulfilled.
+
+All above jobs terminal, final guards equal and every started child reaped. The
+Java-only preflight is diagnostic and separately labeled, not a corpus Rust pass.
+No current-batch failure was suppressed/relabelled as a pass. Native/runtime
+implementation paths are unchanged in this JVM-only batch; no new Numbers/RNG/
+CSV/full runtime execution claim. A949 exact Native twoarg wire and A947 prior
+93/131 parity remain historical evidence, not rerun by A950.
+
+Closed A949 and A950 focused build caches retired after terminal verification;
+copied hosts/source/logs/receipts protected before/after. Old Cargo paths are now
+unavailable. Receipts .tmp/a950-preparation/CACHE-CLEANUP-a949-focused-r1.json and
+CACHE-CLEANUP-a950-focused-r1.json. Keep current A950 normal-target for regular
+rlib dependencies, copied producer/source/evidence, offlineCargo/pins/A663. About
+34GiB free at last check; serial heavy builds and2GiB reserve remain. Earlier agents
+still report account usage limits; Root integrated this batch centrally.
+
+Next coherent work: actual generic Supplier<T> null bodies need original binder
+and Types.erasure facts through helper ABI/current logical signatures; methodrefs
+need selected-target and receiver/adaptation proofs. Full eager converter table,
+escaping captures, platform carriers, reflection caller/loader/access, protected
+completion, array and reference-lowering frontiers remain. Re-read the full
+converter rewrite audit; do not bypass initialization with an isolated one-entry
+map or accept silent unbound dependencies. A663 unpromoted. GoalACTIVE.

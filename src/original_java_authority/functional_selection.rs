@@ -133,6 +133,8 @@ impl VerifiedFunctionalFactorySite {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+struct FieldIdentityAnchor { owner:String, name:String, descriptor:String, parameter:usize }
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct OwnedFunctionalSelection {
     source: PathBuf,
     context: Option<OriginalExecutableContext>,
@@ -156,6 +158,7 @@ pub(super) struct OwnedFunctionalSelection {
     return_adaptation: Option<VerifiedFunctionalReturnAdaptation>,
     implementation: Option<VerifiedLambdaImplementation>,
     factory_sites: Vec<VerifiedFunctionalFactorySite>,
+    field_identity: Option<FieldIdentityAnchor>,
     positive: bool,
     frontier: String,
 }
@@ -548,7 +551,8 @@ fn parse_row(
     parsed: &mut BTreeMap<PathBuf, crate::parser::ParsedProgram>,
 ) -> Result<OwnedFunctionalSelection, String> {
     if !(f.len()==50 && f[45]=="PUBLIC_JAVAC_FUNCTIONAL_BODY_IDENTITY_V1"
-        || f.len()==51 && f[45]=="PUBLIC_JAVAC_FUNCTIONAL_BODY_IDENTITY_AND_RETURN_V2") {
+        || f.len()==51 && f[45]=="PUBLIC_JAVAC_FUNCTIONAL_BODY_IDENTITY_AND_RETURN_V2"
+        || f.len()==52 && f[45]=="PUBLIC_JAVAC_STATIC_FIELD_IDENTITY_V1") {
         return Err("invalid functional observation schema/proof".into());
     }
     let source = path(&f[0], sources)?;
@@ -581,7 +585,8 @@ fn parse_row(
         return Err("functional body block classification differs".into());
     }
     let context = context(f, &source, text, parsed)?;
-    if f[42] == "POSITIVE" {
+    let field_identity=f[42]=="FIELD_IDENTITY_CANDIDATE";
+    if f[42] == "POSITIVE" || field_identity {
         let cs = span(text, f, 2)?;
         if cs.start() > whole.start() || whole.end() > cs.end() {
             return Err("functional site outside exact executable context".into());
@@ -636,6 +641,7 @@ fn parse_row(
     let opaque = boolean(&f[49])?;
     let positive = match f[42].as_str() {
         "POSITIVE" => true,
+        "FIELD_IDENTITY_CANDIDATE" if f.len()==52 => true,
         "UNSUPPORTED" => false,
         _ => return Err("invalid functional status".into()),
     };
@@ -662,6 +668,7 @@ fn parse_row(
         return_adaptation: None,
         implementation: None,
         factory_sites: vec![],
+        field_identity: None,
         positive,
         frontier: f[43].clone(),
     };
@@ -680,13 +687,12 @@ fn parse_row(
         || opaque
         || lexical_this
         || !f[32].is_empty()
-        || f[41] != "1"
-        || f[46] != "PUBLIC_JAVAC_LAMBDA_PARAMETER_POSITION_V1"
+        || if field_identity { f[41]!="0" || f[46]!="PUBLIC_JAVAC_ORIGINAL_PARAMETER_IDENTITY_V1" || !f[37].is_empty() || !f[39].is_empty() }
+           else { f[41]!="1" || f[46]!="PUBLIC_JAVAC_LAMBDA_PARAMETER_POSITION_V1" || f[37].is_empty() }
         || f[47] != "INTERFACE"
         || f[48] != "INTERFACE"
         || f[36] != f[9]
         || f[44] != f[36]
-        || f[37].is_empty()
     {
         return Err(
             "positive functional row lacks exact static noncapturing GEN body proof".into(),
@@ -760,7 +766,7 @@ fn parse_row(
         }
     }
     let imods = flags(&f[39])?;
-    if !imods.iter().any(|m| m == "STATIC") || !imods.iter().any(|m| m == "PRIVATE") {
+    if !field_identity && (!imods.iter().any(|m| m == "STATIC") || !imods.iter().any(|m| m == "PRIVATE")) {
         return Err("functional implementation not private static".into());
     }
     let absent_body = f[34].is_empty() || f[34] == "<none>";
@@ -799,9 +805,26 @@ fn parse_row(
         row.return_adaptation=Some(parse_return_adaptation(profile,text,whole,body,body_kind,&sam_result,&ground.result().descriptor())?);
     }
     row.sam_result = Some(sam_result);
+    if field_identity {
+        let anchor=f[51].split('\t').map(decode64).collect::<Result<Vec<_>,_>>()?;
+        if anchor.len()!=4 || anchor[3]!="PUBLIC_JAVAC_EXACT_FIELD_PARAMETER_IDENTITY_V1" || anchor[0]!=f[5] || anchor[1]!=row.target_descriptor
+            || f[1]!="FIELD_INITIALIZER" || span(text,f,2)?!=whole || body_kind!=FunctionalBodyKind::Expression {
+            return Err("static identity anchor differs from exact original field initializer".into())
+        }
+        let index=anchor[2].parse::<usize>().map_err(|_|"identity parameter index invalid")?;
+        let parameter=params.get(index).ok_or("identity parameter index absent")?;
+        let expression=crate::parser::parse_expr(&text[body.start()..body.end()]);
+        if !matches!(expression,crate::java_ir::Expr::Var(ref name,_) if name==parameter.name())
+            || params.iter().any(|p|!matches!(p.descriptor.as_bytes().first(),Some(b'L'|b'[')))
+            || !matches!(ground.result().descriptor().as_bytes().first(),Some(b'L'|b'['))
+            || row.return_adaptation.as_ref().is_none_or(|a|a.sites.len()!=1 || a.sites[0].span!=body || a.sites[0].graph.as_ref()!=Some(&parameter.graph)) {
+            return Err("static identity anchor lacks exact original reference parameter return".into())
+        }
+        row.field_identity=Some(FieldIdentityAnchor{owner:f[36].clone(),name:anchor[0].clone(),descriptor:anchor[1].clone(),parameter:index});
+    }
     row.parameters = params;
     row.body_graph = body_graph;
-    row.implementation = Some(VerifiedLambdaImplementation {
+    row.implementation = (!field_identity).then(||VerifiedLambdaImplementation {
         owner: f[36].clone(),
         name: f[37].clone(),
         descriptor: f[38].clone(),
@@ -851,12 +874,55 @@ fn decode_bytes(value: &str) -> Result<Vec<u8>, String> {
 fn sha(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
+fn bind_field_identity(row:&mut OwnedFunctionalSelection,classes:&BTreeMap<String,Arc<[u8]>>)->Result<(),String>{
+    let Some(anchor)=&row.field_identity else {return Ok(())};
+    let bytes=classes.get(&anchor.owner).ok_or("identity anchor owner class missing")?;
+    let header=classfile::parse(bytes)?;
+    let fields=header.fields().iter().filter(|f|f.name()==anchor.name && f.descriptor()==anchor.descriptor).collect::<Vec<_>>();
+    let [field]=fields.as_slice() else {return Err("identity anchor field absent/ambiguous".into())};
+    if field.flags() & 0x18 != 0x18 {return Err("identity anchor field is not static final".into())}
+    let mut stores=vec![];
+    for method in header.methods().iter().filter(|m|m.code().is_some()){
+        for site in header.static_field_write_sites(method.name(),method.descriptor())? {
+            let member=site.member();
+            if member.owner()==anchor.owner && member.name()==anchor.name && member.descriptor()==anchor.descriptor {
+                stores.push((method.name().to_owned(),method.descriptor().to_owned(),site));
+            }
+        }
+    }
+    let [(name,descriptor,store)]=stores.as_slice() else {return Err("identity field needs exactly one class-local write".into())};
+    if name!="<clinit>"||descriptor!="()V"{return Err("identity field write must be in exact class initializer".into())}
+    let factory=store.direct_factory().ok_or("identity field store lacks unambiguous direct factory flow")?;
+    let args=factory.dynamic().bootstrap().arguments();
+    let [classfile::BootstrapArgument::MethodType(_),classfile::BootstrapArgument::MethodHandle(target),classfile::BootstrapArgument::MethodType(_)]=args
+        else {return Err("identity field factory lacks an exact LMF implementation tuple".into())};
+    let member=target.member();
+    if target.kind()!=6 || member.owner()!=anchor.owner || member.descriptor()!=row.sam_instantiated {
+        return Err("identity field factory implementation owner/ABI differs".into())
+    }
+    let methods=header.methods().iter().filter(|m|m.name()==member.name()&&m.descriptor()==member.descriptor()).collect::<Vec<_>>();
+    let [method]=methods.as_slice() else {return Err("identity implementation absent/ambiguous".into())};
+    let code=method.code().ok_or("identity implementation has no Code")?;
+    let index=u8::try_from(anchor.parameter).map_err(|_|"identity parameter index exceeds local profile")?;
+    let expected=if index<4 {vec![0x2a+index,0xb0]}else{vec![0x19,index,0xb0]};
+    if code.bytes()!=expected || code.max_stack()!=1 || usize::from(code.max_locals())!=row.parameters.len() || code.exception_handlers()!=0 {
+        return Err("identity implementation is not exact selected reference-parameter return Code".into())
+    }
+    row.implementation=Some(VerifiedLambdaImplementation{owner:anchor.owner.clone(),name:member.name().into(),descriptor:member.descriptor().into(),
+        modifiers:vec!["PRIVATE".into(),"STATIC".into()],flags:0,class_sha256:String::new()});
+    Ok(())
+}
 fn validate_implementation(
     row: &mut OwnedFunctionalSelection,
     classes: &BTreeMap<String, Arc<[u8]>>,
 ) -> Result<(), String> {
     if !row.positive {
         return Ok(());
+    }
+    if let Err(reason)=bind_field_identity(row,classes) {
+        row.positive=false;
+        row.frontier=format!("STATIC_FIELD_IDENTITY_JOIN_FRONTIER: {reason}");
+        return Ok(())
     }
     let implementation = row.implementation.as_mut().unwrap();
     let bytes = classes

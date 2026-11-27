@@ -8,6 +8,9 @@ public class ReferenceLambdaOracle {
         System.out.println("null=" + (ReferenceProbe.invoke(null) == null) + ":" + ReferenceProbe.calls);
         System.out.println("supplier=" + (ReferenceProbe.nullable() == null));
         System.out.println("named=" + ReferenceProbe.named());
+        String identity = new String("identity");
+        System.out.println("fieldIdentity=" + (ReferenceProbe.identity(identity) == identity));
+        System.out.println("fieldIdentityNull=" + (ReferenceProbe.identity(null) == null));
         try { ReferenceProbe.fail("failure"); throw new AssertionError(); }
         catch (IllegalArgumentException error) { System.out.println("failure=" + error.getMessage() + ":" + ReferenceProbe.calls); }
     }
