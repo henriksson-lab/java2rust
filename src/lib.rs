@@ -32,6 +32,8 @@ mod jvm_generic_adaptation_tests;
 #[cfg(test)]
 mod jvm_constructor_argument_tests;
 #[cfg(test)]
+mod jvm_invocation_consumer_tests;
+#[cfg(test)]
 #[path = "batch_world_context_tests.rs"]
 mod batch_world_context_contracts;
 #[cfg(test)]

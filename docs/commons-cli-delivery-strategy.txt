@@ -1,0 +1,72 @@
+ACTIVE CLI DELIVERY STRATEGY — user-authorized revision, 2026-11-27
+
+Objective
+Deliver a complete, independently verified translation of untouched Apache
+Commons CLI 1.9.0 at 698b238276c0e22e97e4aec703a0b00201d29666. Cover all 26
+production Java files, every declaration/constructor/helper/overload/nested
+class, all 420 original callbacks, and actual dependency/resource closure.
+Other Commons libraries and unverified A663 work remain preserved backlog.
+
+Optimize for executable delivery
+The primary milestones are whole generated-crate compilation and independent
+original-Java/generated-Rust CLI behavior. Callback lowering counts locate gaps;
+they are diagnostics, not acceptance or the principal measure of progress.
+
+Work in complete semantic feature batches
+For each actual failure family, establish its Java contract and smallest correct
+whole-path representation: producers, storage, signatures, consumers, evaluation
+order, nulls, exceptions, aliasing and escaping lifetimes. Review concrete
+counterexamples in parallel before implementation. Implement shared mechanisms
+for complete features instead of accumulating expression-specific exceptions.
+Do not replace semantic authority with names, inferred Rust carrier shapes,
+fabricated call identities, source rewrites or generated-body patches.
+
+Immediate order
+1. Finish verification and commit the current invocation-consumer/equality batch.
+2. Expose a reusable normal-CLI/regular-library production component compilation
+   path through the existing analyzer, sealed plans and emitter. Reject typed IR
+   frontiers before declaring an executable bundle ready. Keep selected bundles
+   explicitly diagnostic; full delivery must reject every unbound production path.
+   Separate caller/oracle iteration from translator libtest-host rebuilding.
+3. Rank remaining families by the complete CLI behavior they unlock and shared
+   architectural scope. Use executable end-to-end slices to choose work. Nullable
+   Boolean consumers have a bounded whole-path plan; prioritize them only if they
+   unlock a meaningful delivery slice. Timebox a representative functional-object
+   slice covering SAM signatures, captures, adapters, dispatch and lifetime before
+   expanding lambda/method-reference support. Surface substantial redesign costs.
+
+Verification and iteration
+During development use small genuine Java/Rust differential fixtures with cases
+that distinguish correct rules from tempting shortcuts. Batch related changes.
+Run expensive frozen-source full-corpus and broad preservation checks at coherent
+checkpoints, new architectural boundaries, or unresolved interactions. Preserve
+provenance and correctness gates; avoid repeating builds because only an oracle
+or assertion changed. Check disk headroom before costly builds. Treat recovery
+artifacts and prior passes with explicit producer/source attribution.
+Use independent agents for contract review and architectural lookahead while the
+central implementation and frozen-source verification retain clear ownership.
+
+Unchanged final acceptance
+Exact source/dependency/resource census and provenance; independent original
+javac; fresh complete translation with zero generation/parse/unsupported/stub/
+invalid-pattern failures and no reachable placeholder or no-op implementations;
+compilation of the entire generated Rust crate; meaningful independent parity
+covering parsing, groups, builders, converters, help, errors, nulls, aliases,
+mutable state, relevant overloads and exposed platform behavior. Thin caller
+adapters cannot implement production algorithms. Verify affected accepted
+Numbers/RNG/CSV and translator/runtime contracts. Never present historical
+measurements or bounded callback parity as current whole-CLI acceptance.
+
+Commit coherent compiling verified changes, keep scratch/pins/generated outputs
+out of commits, and deliver a repeatable pinned preparation/translation/oracle/
+acceptance runner plus concise evidence and limitations. Mark the goal complete
+only when every final acceptance gate is proved.
+
+Parallel compilation and space
+Keep parallel reasoning/review proactive. Coordinate builds centrally; agents
+must not independently start producer or corpus compilations. Before overlapping
+builds, budget their combined projected artifacts, temporary JVM/component data
+and disk reserve on every affected volume. Share authenticated frozen producers
+where appropriate; use separate targets only when isolation is actually needed
+and sufficient space exists. Retire reproducible closed caches with retained
+producer/evidence checks before running out of space, rather than after a build.

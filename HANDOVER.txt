@@ -1,3 +1,21 @@
+A942 VERIFIED ACTIVE CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
+Read docs/commons-cli-delivery-strategy.txt FIRST, then
+docs/commons-cli-invocation-consumers-checkpoint.txt. User revised strategy toward
+whole-feature contracts, fast semantic checks and executable delivery; parallel
+review stays proactive, compilations require central combined disk budgeting.
+Fresh authenticated full audit372/420 (all369 prior preserved; gains0,107,211),
+all420 identities/callers unchanged;48callbackfrontiers plusnoncallback gaps.
+Actual93callbacks/131rows PASS; new16callback/23rowparity PASS,44focused+actual1
+fresh executions. Runtime5/docs7 separately attributed toA942focusedR1.
+Disk-floor stopped newmaintained runners AFTERcompile; explicit recovery receipts
+prove actual tests/audit on retained freshproducers, notfictitious runner passes.
+Alljobs terminal, guardsEqual, childrenreaped. GoalACTIVE/unfulfilled.
+Next: reusable normalCLIcomponent entry+IR publication gate, notanother long
+sequence ofindividualcallbackfixes. Plans .tmp/a942-production-component-entry.
+Nullable Boolean andfunctionalframework plans linkedincheckpoint. A663unpromoted.
+
+----- Historical handover notes below -----
+
 A941 VERIFIED ACTIVE CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
 Read docs/commons-cli-constructor-arguments-checkpoint.txt first.
 Freshfull369/420lowered,ALL363preserved;ALL420select,51remaining.

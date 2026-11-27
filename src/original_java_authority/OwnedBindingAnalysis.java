@@ -785,8 +785,29 @@ public final class OwnedBindingAnalysis {
             if(type.getKind()==TypeKind.WILDCARD){WildcardType w=(WildcardType)type;return w.getExtendsBound()!=null&&containsTypeVariable(w.getExtendsBound())||w.getSuperBound()!=null&&containsTypeVariable(w.getSuperBound());}
             return false;
         }
+        boolean plainDeclaredReference(TypeMirror type) {
+            if(!(type instanceof DeclaredType))return false;DeclaredType d=(DeclaredType)type;
+            if(d.getEnclosingType().getKind()!=TypeKind.NONE&&!plainDeclaredReference(d.getEnclosingType()))return false;
+            return d.getTypeArguments().stream().allMatch(this::plainDeclaredReference);
+        }
+        boolean reifiableDeclaredReference(TypeMirror type) {
+            if(!(type instanceof DeclaredType))return false;DeclaredType d=(DeclaredType)type;
+            if(d.getEnclosingType().getKind()!=TypeKind.NONE&&!reifiableDeclaredReference(d.getEnclosingType()))return false;
+            for(TypeMirror argument:d.getTypeArguments()) {
+                if(!(argument instanceof WildcardType))return false;WildcardType wildcard=(WildcardType)argument;
+                if(wildcard.getSuperBound()!=null)return false;TypeMirror upper=wildcard.getExtendsBound();
+                if(upper!=null) {
+                    if(!(upper instanceof DeclaredType))return false;TypeElement owner=(TypeElement)((DeclaredType)upper).asElement();
+                    if(!((DeclaredType)upper).getTypeArguments().isEmpty()||!elements.getBinaryName(owner).contentEquals("java.lang.Object")
+                        ||!elements.getModuleOf(owner).getQualifiedName().contentEquals("java.base")||trees.getPath(owner)!=null)return false;
+                }
+            }
+            return true;
+        }
         String argumentConversion(int index,TypeMirror actual,TypeMirror formal) {
             if(!types.isAssignable(actual,formal))return null;
+            boolean reifiableView=jvmExecutableProfile&&plainDeclaredReference(actual)&&reifiableDeclaredReference(formal)
+                &&!types.isSubtype(actual,formal)&&types.isSubtype(types.erasure(actual),types.erasure(formal));
             // JVM invocation transport admits checked full-type subtyping across
             // erasures; legacy mode retains its original same-erasure tier.
             // Assignability alone also permits unchecked raw conversions.
@@ -795,7 +816,7 @@ public final class OwnedBindingAnalysis {
                 boolean sameHeaderSubtype=!nullReference&&!actual.getKind().isPrimitive()&&!formal.getKind().isPrimitive()
                     &&types.isSubtype(actual,formal)
                     &&(jvmExecutableProfile||types.isSameType(types.erasure(actual),types.erasure(formal)));
-                if(!nullReference&&!sameHeaderSubtype)return null;
+                if(!nullReference&&!sameHeaderSubtype&&!reifiableView)return null;
             }
             String source=jvmTypeDescriptor(actual),target=jvmTypeDescriptor(formal),kind="",bo="",bm="",bn="",bd="",boxedDescriptor="";
             if(types.isSameType(actual,formal))kind="IDENTITY";
@@ -803,7 +824,7 @@ public final class OwnedBindingAnalysis {
             else if(actual.getKind().isPrimitive()&&formal.getKind().isPrimitive()) {
                 if(!primitiveWiden(actual.getKind(),formal.getKind()))return null;kind="PRIMITIVE_WIDEN";
             } else if(!actual.getKind().isPrimitive()&&!formal.getKind().isPrimitive()) {
-                if(!types.isSubtype(actual,formal))return null;kind="REFERENCE_WIDEN";
+                if(!types.isSubtype(actual,formal)&&!reifiableView)return null;kind=reifiableView?"REFERENCE_REIFIABLE_VIEW":"REFERENCE_WIDEN";
             } else if(actual.getKind().isPrimitive()) {
                 TypeElement boxed=types.boxedClass((PrimitiveType)actual);TypeMirror boxedType=boxed.asType();
                 if(!types.isAssignable(boxedType,formal))return null;
@@ -825,7 +846,8 @@ public final class OwnedBindingAnalysis {
                 kind=unboxed.getKind()==formal.getKind()?"UNBOX":"UNBOX_WIDEN";
                 bo=elements.getBinaryName(boxed).toString();bm=elements.getModuleOf(boxed).getQualifiedName().toString();
             }
-            return String.join("\t",Integer.toString(index),kind,source,target,bo,bm,bn,bd,boxedDescriptor);
+            String conversion=String.join("\t",Integer.toString(index),kind,source,target,bo,bm,bn,bd,boxedDescriptor);
+            return reifiableView?conversion+"\t"+describeTypeSelection(actual)+"\t"+describeTypeSelection(formal)+"\tJLS_ASSIGNABLE_REIFIABLE_ERASED_VIEW_V1":conversion;
         }
         void emitExecutableAdaptation(ExecutableContext c,Tree node,boolean construction,ExecutableElement selected,
                 ExecutableType instantiated,String instantiation,List<? extends ExpressionTree> args) {
@@ -1262,7 +1284,9 @@ public final class OwnedBindingAnalysis {
         ResultUses(JavacTask task,Trees trees){this.task=task;this.trees=trees;}
         static final class Call {
             final CompilationUnitTree unit;final Scan scan;final TypeElement eventOwner;final String[] prefix;
-            Iterations.Loop iterationConsumer; final boolean reference; int observations;String status="UNSUPPORTED",reason="MISSING_GENERATE_OBSERVATION",tape="",event="";
+            Iterations.Loop iterationConsumer; Call varargConsumer; int varargArgument=-1;
+            MethodInvocationTree node; List<ExpressionTree> originalArguments=List.of(); int expandedFixed=-1;String expandedArrayDescriptor="";NewArrayTree expandedArray;
+            final boolean reference; int observations;String status="UNSUPPORTED",reason="MISSING_GENERATE_OBSERVATION",tape="",event="";
             Call(CompilationUnitTree u,Scan s,TypeElement owner,String[] p,boolean ref){unit=u;scan=s;eventOwner=owner;prefix=p;reference=ref;}
         }
         void capture(CompilationUnitTree unit)throws IOException {
@@ -1289,6 +1313,14 @@ public final class OwnedBindingAnalysis {
                             descriptorOf((ExecutableType)types.erasure(method.asType())),chosen instanceof ExecutableType?descriptorOf((ExecutableType)chosen):"",jvmTypeDescriptor(actual),describeTypeSelection(actual),
                             lexical==null?"":elements.getBinaryName(lexical).toString(),elements.getBinaryName(targetOwner).toString(),elements.getModuleOf(targetOwner).getQualifiedName().toString(),trees.getPath(targetOwner)==null?"CLASS":"SOURCE",mode};
                         Call call=new Call(unit,this,lexical,prefix,jvmTypeDescriptor(actual).startsWith("L")||jvmTypeDescriptor(actual).startsWith("["));
+                        call.node=node;call.originalArguments=new ArrayList<>(node.getArguments());
+                        if(method.isVarArgs()&&chosen instanceof ExecutableType){List<? extends TypeMirror> formals=((ExecutableType)chosen).getParameterTypes();
+                            if(!formals.isEmpty()&&formals.get(formals.size()-1).getKind()==TypeKind.ARRAY){TypeMirror array=formals.get(formals.size()-1);List<? extends ExpressionTree> arguments=node.getArguments();
+                                if(arguments.size()!=formals.size()||!types.isAssignable(trees.getTypeMirror(new TreePath(getCurrentPath(),arguments.get(arguments.size()-1))),array)){
+                                    call.expandedFixed=formals.size()-1;call.expandedArrayDescriptor=jvmTypeDescriptor(array);
+                                }
+                            }
+                        }
                         calls.put(node,call);ordered.add(call);
                     }
                     return super.visitMethodInvocation(node,v);
@@ -1329,6 +1361,30 @@ public final class OwnedBindingAnalysis {
                 ||node instanceof SwitchExpressionTree||node instanceof TypeCastTree
                 ||node instanceof UnaryTree||node instanceof UnionTypeTree||node instanceof WildcardTree;
         }
+        Tree strippedVarargRoot(Tree node){while(true){if(node instanceof ParenthesizedTree){node=((ParenthesizedTree)node).getExpression();continue;}if(node instanceof TypeCastTree&&!originals.containsKey(node)){node=((TypeCastTree)node).getExpression();continue;}return node;}}
+        void observeExpandedArray(Call call,List<Tree> parents){
+            if(call.expandedFixed<0||call.eventOwner==null||call.scan.unrepresentedOperatorOwner(call.eventOwner))return;
+            List<? extends ExpressionTree> arguments=call.node.getArguments();
+            if(arguments.size()!=call.expandedFixed+1||!(arguments.get(call.expandedFixed) instanceof NewArrayTree))return;
+            NewArrayTree array=(NewArrayTree)arguments.get(call.expandedFixed);if(originals.containsKey(array)||array.getInitializers()==null
+                ||array.getInitializers().size()!=call.originalArguments.size()-call.expandedFixed)return;
+            TreePath path=new TreePath(call.unit);for(Tree parent:parents)if(parent!=call.unit)path=new TreePath(path,parent);path=new TreePath(path,call.node);
+            TypeMirror type=trees.getTypeMirror(new TreePath(path,array));if(type==null||type.getKind()!=TypeKind.ARRAY||!call.scan.jvmTypeDescriptor(type).equals(call.expandedArrayDescriptor))return;
+            for(int i=0;i<call.expandedFixed;i++)if(strippedVarargRoot(arguments.get(i))!=strippedVarargRoot(call.originalArguments.get(i)))return;
+            for(int i=call.expandedFixed;i<call.originalArguments.size();i++)if(strippedVarargRoot(array.getInitializers().get(i-call.expandedFixed))!=strippedVarargRoot(call.originalArguments.get(i)))return;
+            call.expandedArray=array;
+        }
+        Call varargConsumer(Call child,Tree parent){Call found=null;
+            if(!(parent instanceof NewArrayTree))return null;
+            for(Call outer:ordered)if(outer.expandedArray==parent&&outer.eventOwner==child.eventOwner){
+                for(int i=outer.expandedFixed;i<outer.originalArguments.size();i++){
+                    if(strippedVarargRoot(outer.originalArguments.get(i))==child.node
+                        &&strippedVarargRoot(outer.expandedArray.getInitializers().get(i-outer.expandedFixed))==child.node){
+                        if(found!=null)return null;found=outer;child.varargArgument=i;
+                    }
+                }
+            }return found;
+        }
         @Override public void started(TaskEvent event){if(event.getKind()!=TaskEvent.Kind.GENERATE)return;
             TypeElement owner=event.getTypeElement();ClassTree root=roots.get(owner);if(root==null)return;
             if(!generated.add(owner)){for(Call c:ordered)if(c.eventOwner==owner){c.status="UNSUPPORTED";c.reason="REPEATED_CLASS_GENERATE";}return;}
@@ -1341,6 +1397,7 @@ public final class OwnedBindingAnalysis {
                     Call call=calls.get(node);
                     if(call!=null && call.eventOwner==owner){
                         call.observations++;call.event=task.getElements().getBinaryName(owner).toString();
+                        if(call.observations==1)observeExpandedArray(call,parents);
                         try {
                             if(call.observations!=1)throw new IllegalArgumentException("REPEATED_CALL_IDENTITY");
                             if(!call.reference)throw new IllegalArgumentException("PRIMITIVE_RESULT_NOT_SUPPORTED");
@@ -1358,7 +1415,7 @@ public final class OwnedBindingAnalysis {
                                     if(mirror==null||mirror.getKind().isPrimitive())throw new IllegalArgumentException("PRIMITIVE_COMPLETION_FRONTIER");
                                     tape.add(target(mirror,call.scan));continue;
                                 }
-                                if(!originals.containsKey(parent)){Iterations.Loop loop=iterations==null?null:iterations.consumer(node,parent);if(loop==null)throw new IllegalArgumentException("SYNTHETIC_CONSUMER_FRONTIER");call.iterationConsumer=loop;boundary=true;break;}
+                                if(!originals.containsKey(parent)){Iterations.Loop loop=iterations==null?null:iterations.consumer(node,parent);Call outer=varargConsumer(call,parent);if(loop==null&&outer==null)throw new IllegalArgumentException("SYNTHETIC_CONSUMER_FRONTIER");if(loop!=null&&outer!=null)throw new IllegalArgumentException("AMBIGUOUS_DERIVED_CONSUMER");call.iterationConsumer=loop;call.varargConsumer=outer;boundary=true;break;}
                                 boundary=true;break;
                             }
                             if(!boundary)throw new IllegalArgumentException("MISSING_ORIGINAL_CONSUMER");
@@ -1375,7 +1432,16 @@ public final class OwnedBindingAnalysis {
             }
         }
         @Override public void finished(TaskEvent event){}
-        void emit(){for(Call call:ordered){List<String> row=new ArrayList<>(Arrays.asList(call.prefix));row.addAll(List.of(call.event,call.status,call.reason,Integer.toString(call.observations),call.tape,call.iterationConsumer!=null&&call.status.startsWith("POSITIVE")?"PUBLIC_JAVAC_STARTED_GENERATE_ITERATION_IDENTITY_V1":"PUBLIC_JAVAC_STARTED_GENERATE_IDENTITY_V1"));record("EXECUTABLE_RESULT_USE_V1",row.toArray(new String[0]));}}
+        void emit(){for(Call call:ordered){
+            if(call.status.startsWith("POSITIVE")&&call.varargConsumer!=null
+                &&(call.varargConsumer.observations!=1||call.varargConsumer.expandedArray==null)){
+                call.status="UNSUPPORTED";call.reason="VARARG_CONSUMER_IDENTITY_FRONTIER";call.tape="";call.varargConsumer=null;
+            }
+            List<String> row=new ArrayList<>(Arrays.asList(call.prefix));String proof="PUBLIC_JAVAC_STARTED_GENERATE_IDENTITY_V1";
+            if(call.status.startsWith("POSITIVE")){if(call.iterationConsumer!=null)proof="PUBLIC_JAVAC_STARTED_GENERATE_ITERATION_IDENTITY_V1";else if(call.varargConsumer!=null)proof="PUBLIC_JAVAC_STARTED_GENERATE_VARARG_IDENTITY_V1";}
+            row.addAll(List.of(call.event,call.status,call.reason,Integer.toString(call.observations),call.tape,proof));record("EXECUTABLE_RESULT_USE_V1",row.toArray(new String[0]));
+            if(call.status.startsWith("POSITIVE")&&call.varargConsumer!=null){Call outer=call.varargConsumer;List<String> sidecar=new ArrayList<>(Arrays.asList(call.prefix));sidecar.addAll(Arrays.asList(outer.prefix[10],outer.prefix[11],outer.prefix[12],Integer.toString(call.varargArgument),Integer.toString(outer.expandedFixed),outer.expandedArrayDescriptor,"EXACT_ORIGINAL_EXPANDED_METHOD_ARGUMENT_V1"));record("RESULT_USE_VARARG_CONSUMER_V1",sidecar.toArray(new String[0]));}
+        }}
     }
 
     public static void main(String[] args) throws Exception {

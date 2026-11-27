@@ -82724,6 +82724,12 @@ fn lower_java_equality_call_expr_for_op(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    // These shortcuts implement Native carrier equality. A JVM invocation,
+    // including one nested beneath logical negation or a slot conversion,
+    // must retain its selected dispatch and exception/evaluation contract.
+    if ctx.representations.world_plan().is_jvm() {
+        return None;
+    }
     if let Some(value)=native_stream::lower_equals_for_op(op,receiver,name,args,resolved,env,ctx) { return Some(value); }
     if java_objects_equals_static_call(receiver, name, args, resolved, env, ctx) {
         return Some(lower_java_equality_operands_for_op(

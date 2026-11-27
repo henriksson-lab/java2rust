@@ -1,3 +1,14 @@
+Current user-authorized strategy revision, 2026-11-27:
+Read docs/commons-cli-delivery-strategy.txt as the governing execution strategy.
+Full CLI acceptance scope below is unchanged. Prioritize complete semantic feature
+contracts, fast differential development and executable whole-crate delivery. Keep
+parallel reviews; coordinate compilations against combined disk requirements.
+Latest verified checkpoint: docs/commons-cli-invocation-consumers-checkpoint.txt.
+Fresh full audit372/420, all369 prior preserved; actual93callbacks/131rows PASS.
+Whole generated CLI compilation/full acceptance remain UNPROVED. Goal ACTIVE.
+
+----- Historical checkpoints below; superseded measurements are not current -----
+
 Latest active checkpoint, 2026-11-27:
 docs/commons-cli-constructor-arguments-checkpoint.txt records exact pre-this
 constructor argument authority, read-only frames and genuine conversion/caller

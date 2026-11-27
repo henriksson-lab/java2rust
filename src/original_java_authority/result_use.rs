@@ -3,6 +3,13 @@
 use super::*;
 use crate::diagnostics::Span;
 use executable_selection::{descriptor, path, span};
+#[path = "vararg_consumers.rs"]
+mod vararg_consumers;
+pub(super) fn validate_vararg_consumers(
+    environment: &VerifiedOriginalEnvironment,
+) -> Result<(), String> {
+    vararg_consumers::validate(environment)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ResultUseKind {
@@ -76,17 +83,23 @@ pub(super) struct OwnedResultUse {
     owner: String,
     module: String,
     origin: String,
+    expected_event_owner: String,
+    observed_event_owner: String,
+    observed_positive: bool,
+    observations: usize,
     mode: InvocationMode,
     pub(super) kind: Option<ResultUseKind>,
     reason: String,
     pub(super) targets: Vec<ResultUseTarget>,
     pub(super) iteration_consumer: bool,
+    vararg_consumer: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ResultUseEpoch {
     pub(super) rows: Vec<OwnedResultUse>,
     outputs: BTreeMap<String, String>,
     dependencies: Vec<Vec<String>>,
+    vararg_consumers: Vec<vararg_consumers::OwnedVarargConsumer>,
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VerifiedResultUse<'a> {
@@ -276,19 +289,22 @@ pub(super) fn parse_target(
     })
 }
 
-fn parse_row(
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResultUsePrefix {
+    source: PathBuf,
+    context: Option<OriginalExecutableContext>,
+    site: Option<OriginalCallSiteId>,
+    span: Span,
+    mode: InvocationMode,
+}
+/// Original invocation identity only; this never supplies completion evidence.
+fn parse_prefix(
     f: &[String],
     sources: &BTreeMap<PathBuf, String>,
     parsed: &mut BTreeMap<PathBuf, crate::parser::ParsedProgram>,
-) -> Result<OwnedResultUse, String> {
-    if f.len() != 29
-        || !matches!(
-            f[28].as_str(),
-            "PUBLIC_JAVAC_STARTED_GENERATE_IDENTITY_V1"
-                | "PUBLIC_JAVAC_STARTED_GENERATE_ITERATION_IDENTITY_V1"
-        )
-    {
-        return Err("invalid result-use schema/proof".into());
+) -> Result<ResultUsePrefix, String> {
+    if f.len() != 23 {
+        return Err("invalid result-use original invocation prefix".into());
     }
     let source = path(&f[0], sources)?;
     let text = &sources[&source];
@@ -369,6 +385,36 @@ fn parse_row(
     {
         return Err("result-use original invocation syntax contradicts its context/name".into());
     }
+    Ok(ResultUsePrefix {
+        source,
+        context,
+        site,
+        span: call_span,
+        mode,
+    })
+}
+fn parse_row(
+    f: &[String],
+    sources: &BTreeMap<PathBuf, String>,
+    parsed: &mut BTreeMap<PathBuf, crate::parser::ParsedProgram>,
+) -> Result<OwnedResultUse, String> {
+    if f.len() != 29
+        || !matches!(
+            f[28].as_str(),
+            "PUBLIC_JAVAC_STARTED_GENERATE_IDENTITY_V1"
+                | "PUBLIC_JAVAC_STARTED_GENERATE_ITERATION_IDENTITY_V1"
+                | "PUBLIC_JAVAC_STARTED_GENERATE_VARARG_IDENTITY_V1"
+        )
+    {
+        return Err("invalid result-use schema/proof".into());
+    }
+    let ResultUsePrefix {
+        source,
+        context,
+        site,
+        span: call_span,
+        mode,
+    } = parse_prefix(&f[..23], sources, parsed)?;
     let observations = f[26]
         .parse::<usize>()
         .map_err(|_| "invalid result-use observation count")?;
@@ -378,6 +424,7 @@ fn parse_row(
         "UNSUPPORTED" => None,
         _ => return Err("invalid result-use status".into()),
     };
+    let observed_positive = kind.is_some();
     let logical_graph = decode_original_type_selection(&f[17]);
     if kind.is_some()
         && (observations != 1
@@ -436,11 +483,16 @@ fn parse_row(
         owner: f[19].clone(),
         module: f[20].clone(),
         origin: f[21].clone(),
+        expected_event_owner: f[18].clone(),
+        observed_event_owner: f[23].clone(),
+        observed_positive,
+        observations,
         mode,
         kind,
         reason,
         targets,
         iteration_consumer: f[28] == "PUBLIC_JAVAC_STARTED_GENERATE_ITERATION_IDENTITY_V1",
+        vararg_consumer: f[28] == "PUBLIC_JAVAC_STARTED_GENERATE_VARARG_IDENTITY_V1",
     })
 }
 
@@ -463,6 +515,7 @@ pub(super) fn parse_epoch(
     let mut rows = vec![];
     let mut outputs = BTreeMap::new();
     let mut dependencies = vec![];
+    let mut vararg_consumers = vec![];
     let mut summary = None;
     let mut sites = std::collections::BTreeSet::new();
     let mut dependency_keys = std::collections::BTreeSet::new();
@@ -480,6 +533,16 @@ pub(super) fn parse_epoch(
                     return Err("duplicate result-use invocation".into());
                 }
                 rows.push(row);
+            }
+            "RESULT_USE_VARARG_CONSUMER_V1" => {
+                let row = vararg_consumers::parse(&f, sources, parsed)?;
+                if vararg_consumers
+                    .iter()
+                    .any(|old: &vararg_consumers::OwnedVarargConsumer| old.same_child(&row))
+                {
+                    return Err("duplicate vararg result consumer sidecar".into());
+                }
+                vararg_consumers.push(row);
             }
             "RESULT_USE_DEPENDENCY_V1" => {
                 if f.len() != 3
@@ -527,6 +590,7 @@ pub(super) fn parse_epoch(
         rows,
         outputs,
         dependencies,
+        vararg_consumers,
     })
 }
 pub(super) fn validate_dependency_epoch(

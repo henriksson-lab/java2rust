@@ -14,6 +14,7 @@ pub(crate) enum ArgumentConversionKind {
     Identity,
     NullReference,
     ReferenceWiden,
+    ReferenceReifiableView,
     PrimitiveWiden,
     Box,
     Unbox,
@@ -54,6 +55,41 @@ pub(crate) struct ArgumentConversion {
     source: String,
     target: String,
     bridge: Option<ConversionBridge>,
+    reifiable_view: Option<ReferenceReifiableView>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReferenceReifiableView {
+    actual: OriginalJavaTypeSelection,
+    formal: OriginalJavaTypeSelection,
+}
+impl ReferenceReifiableView {
+    pub(crate) fn actual_graph(&self) -> &OriginalJavaTypeSelection {
+        &self.actual
+    }
+    pub(crate) fn formal_graph(&self) -> &OriginalJavaTypeSelection {
+        &self.formal
+    }
+}
+fn plain_declared_reference(graph: &OriginalJavaTypeSelection) -> bool {
+    matches!(graph,OriginalJavaTypeSelection::Declared{enclosing,arguments,..}
+        if enclosing.as_deref().is_none_or(plain_declared_reference)&&arguments.iter().all(plain_declared_reference))
+}
+fn reifiable_declared_reference(graph: &OriginalJavaTypeSelection) -> bool {
+    let OriginalJavaTypeSelection::Declared {
+        enclosing,
+        arguments,
+        ..
+    } = graph
+    else {
+        return false;
+    };
+    if !enclosing
+        .as_deref()
+        .is_none_or(reifiable_declared_reference)
+    {
+        return false;
+    }
+    arguments.iter().all(|arg|matches!(arg,OriginalJavaTypeSelection::Wildcard{upper,lower:None}if upper.as_deref().is_none_or(|upper|matches!(upper,OriginalJavaTypeSelection::Declared{binary_name,module,origin:OriginalSelectedTypeOrigin::Class,enclosing:None,arguments}if binary_name=="java.lang.Object"&&module=="java.base"&&arguments.is_empty()))))
 }
 impl ArgumentConversion {
     pub(crate) fn argument_index(&self) -> usize {
@@ -67,6 +103,9 @@ impl ArgumentConversion {
     }
     pub(crate) fn target_descriptor(&self) -> &str {
         &self.target
+    }
+    pub(crate) fn reifiable_view(&self) -> Option<&ReferenceReifiableView> {
+        self.reifiable_view.as_ref()
     }
     pub(crate) fn bridge(&self) -> Option<&ConversionBridge> {
         self.bridge.as_ref()
@@ -149,7 +188,7 @@ fn boxed(s: &str) -> Option<(&'static str, &'static str)> {
 }
 pub(super) fn parse_conversion(value: &str, index: usize) -> Result<ArgumentConversion, String> {
     let f = value.split('\t').collect::<Vec<_>>();
-    if f.len() != 9
+    if !matches!(f.len(), 9 | 12)
         || f[0].parse::<usize>().ok() != Some(index)
         || f[2] != "NULL" && !descriptor(f[2], false, false)
         || !descriptor(f[3], false, false)
@@ -160,11 +199,34 @@ pub(super) fn parse_conversion(value: &str, index: usize) -> Result<ArgumentConv
         "IDENTITY" => ArgumentConversionKind::Identity,
         "NULL_REFERENCE" => ArgumentConversionKind::NullReference,
         "REFERENCE_WIDEN" => ArgumentConversionKind::ReferenceWiden,
+        "REFERENCE_REIFIABLE_VIEW" => ArgumentConversionKind::ReferenceReifiableView,
         "PRIMITIVE_WIDEN" => ArgumentConversionKind::PrimitiveWiden,
         "BOX" => ArgumentConversionKind::Box,
         "UNBOX" => ArgumentConversionKind::Unbox,
         "UNBOX_WIDEN" => ArgumentConversionKind::UnboxWiden,
         _ => return Err("invalid invocation conversion kind".into()),
+    };
+    let reifiable_view = if kind == ArgumentConversionKind::ReferenceReifiableView {
+        if f.len() != 12 || f[11] != "JLS_ASSIGNABLE_REIFIABLE_ERASED_VIEW_V1" {
+            return Err("reifiable reference view lacks exact graph proof".into());
+        }
+        let actual =
+            decode_original_type_selection(f[9]).ok_or("invalid reifiable view actual graph")?;
+        let formal =
+            decode_original_type_selection(f[10]).ok_or("invalid reifiable view formal graph")?;
+        if !plain_declared_reference(&actual)
+            || !reifiable_declared_reference(&formal)
+            || executable_types::graph_descriptor(&actual).as_deref() != Some(f[2])
+            || executable_types::graph_descriptor(&formal).as_deref() != Some(f[3])
+        {
+            return Err("reifiable reference view graph/profile/descriptor mismatch".into());
+        }
+        Some(ReferenceReifiableView { actual, formal })
+    } else {
+        if f.len() != 9 {
+            return Err("unexpected extended invocation conversion proof".into());
+        }
+        None
     };
     let bridge = if matches!(
         kind,
@@ -210,7 +272,7 @@ pub(super) fn parse_conversion(value: &str, index: usize) -> Result<ArgumentConv
             boxed_descriptor: f[8].into(),
         })
     } else {
-        if f[4..].iter().any(|s| !s.is_empty()) {
+        if f[4..9].iter().any(|s| !s.is_empty()) {
             return Err("nonboxing conversion has fabricated bridge".into());
         }
         None
@@ -218,7 +280,9 @@ pub(super) fn parse_conversion(value: &str, index: usize) -> Result<ArgumentConv
     let valid = match kind {
         ArgumentConversionKind::Identity => f[2] == f[3],
         ArgumentConversionKind::NullReference => f[2] == "NULL" && reference(f[3]),
-        ArgumentConversionKind::ReferenceWiden => reference(f[2]) && reference(f[3]),
+        ArgumentConversionKind::ReferenceWiden | ArgumentConversionKind::ReferenceReifiableView => {
+            reference(f[2]) && reference(f[3])
+        }
         ArgumentConversionKind::PrimitiveWiden => {
             boxed(f[2]).is_some() && boxed(f[3]).is_some() && f[2] != f[3] && widening(f[2], f[3])
         }
@@ -233,6 +297,7 @@ pub(super) fn parse_conversion(value: &str, index: usize) -> Result<ArgumentConv
         source: f[2].into(),
         target: f[3].into(),
         bridge,
+        reifiable_view,
     })
 }
 pub(super) fn parameters(desc: &str) -> Option<Vec<String>> {
@@ -646,3 +711,7 @@ class CapturePass {
 #[cfg(test)]
 #[path = "../original_generic_invocation_tests.rs"]
 mod generic_invocation_contracts;
+
+#[cfg(test)]
+#[path = "../original_reifiable_reference_view_tests.rs"]
+mod reifiable_reference_view_contracts;

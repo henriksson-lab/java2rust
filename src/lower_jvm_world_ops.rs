@@ -323,7 +323,7 @@ pub(super) fn converted_argument(
 ) -> Result<RustExpr, Frontier> {
     use ArgumentConversionKind as Kind;
     let value = match conversion.kind() {
-        Kind::Identity | Kind::NullReference | Kind::ReferenceWiden => value,
+        Kind::Identity | Kind::NullReference | Kind::ReferenceWiden | Kind::ReferenceReifiableView => value,
         Kind::PrimitiveWiden => RustExpr::Cast {
             expr: Box::new(call(value, "as_u16", vec![])),
             ty: "i32".into(),

@@ -1,0 +1,96 @@
+A942 VERIFIED BOUNDED CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
+
+Current strategy
+Read commons-cli-delivery-strategy.txt. User approved changing the development
+strategy: complete semantic features, fast differential examples, executable
+whole-crate milestones, reusable normal producer compilation, and timeboxed
+functional-object design. Parallel reasoning remains encouraged; compilation
+must be coordinated against combined disk requirements. Acceptance is unchanged.
+
+General fixes
+- JVM reifiable reference views preserve the same reference for checked raw
+  List/ArrayList to List<?>/Collection<?> conversions. Genuine javac assignability,
+  erased subtype and exact actual/formal graphs certify the view; typed bounds,
+  captures, arrays and unsupported enclosing owners retain their frontiers.
+- Distinct expanded-method-vararg consumer receipts connect original arguments
+  to actual GENERATE synthetic arrays. Exact argument/root/index, selected outer
+  adaptation, array/component layout, unique owner observation and positive child
+  completion are checked. No fabricated call IDs or return grants. Unsupported
+  graphs remain diagnostic; constructors/unsupported synthetic layouts stay closed.
+- Native equality shortcuts now decline every JVM entry, including negated and
+  slot-directed calls. Actual JVM dispatch retains receiver/argument order, null
+  checks and exceptions. This fixes generated OptionGroup.setSelected JavaRef
+  comparison and removes a DefaultParser.handleToken lowering frontier.
+
+Fresh evidence and attribution
+The A942-focused-r3 host and A942-full-cli-opt1-r2 normal pair compiled with opt1,
+no debug info, debug assertions and overflow checks. Both maintained runners then
+stopped on the2GiB disk floor BEFORE testing/audit. Their FAIL_PRESERVED receipts
+remain unchanged; successful compilation is not reported as runner acceptance.
+Old closed reproducible caches were retired with copied producers authenticated.
+
+.tmp/a942-normal-recovery-r1/RESULT.json:
+COMPLETE_PINNED_DIAGNOSTIC_RECOVERY_NOT_ACCEPTANCE. Authenticated existing normal
+pair, fresh complete audit, maintained validate_report, source/tool/producer/pin
+bookends equal and all children reaped. All26 production sources/116 pinned files,
+all420 callback identities/ranges/actions AND physical callers unchanged. All420
+select,381 plan/bind,372 lower. All369 prior successes preserved; gains0,107,211.
+Remaining48 callback frontiers =39 planning +9 lowering. This is diagnostic only;
+non-callback scaffold/initializer frontiers and whole-crate acceptance remain.
+SEMANTIC-DELTA.json records the exact comparison.
+
+Normal CLI .tmp/a942-full-cli-opt1-r2/producer/new-java2rust:
+85f2617d66e1b7e28753b56009e9ea1f59afaa0c27d7a7f1c2e361671056888b
+Regular rlib in the same directory:
+35c9940d0d36b6a0bd455c0051f2539e00f63e226e51de6d0984597b5462ca70
+Fresh host .tmp/a942-focused-r3/producer/root-libtest:
+033563b7121a65b22004f0a9b7430ab6c756b3b53654052f43c3e960664fe320
+Normal and host source manifests are exactly equal.
+
+.tmp/a942-focused-recovery-r1/RESULT.json:
+PASS_AUTHENTICATED_FOCUSED_AND_ACTUAL_CLI_RECOVERY,45 test executions, including
+44 focused executions and1 actual CLI test. Replays genuine test commands on the
+current authenticated host, uses maintained exact nonzero verdict/lifecycle checks,
+and checks frozen/live source, tools, producers and pin. All final bookends equal
+and children reaped. RUST_MIN_STACK=8388608; original Java/javac uses8MiB.
+New16-callback/23-row independent parity passes: vararg getter order/repetition,
+generic result cast/no-cast distinctions, live raw-view aliases, negated equals
+content versus identity, nulls, order12 and lazy skipping. Old constructor/generic/
+iteration/interface/assignment/world/basic contracts and Native negated equality
+also pass. Runtime5 tests/docs7 retain SEPARATE .tmp/a942-focused-r1 attribution;
+these were not rerun in recovery. Cargo check --tests and Python48 tests pass.
+
+Actual CLI93 callbacks/131 rows PASS in261.63s,33 definitions/327 unbound.
+Retains exact prior120-row prefix. Adds real OptionGroup selection, AlreadySelected
+errors, aliases/reset/nulls and MissingOption mixed String/Integer/null/OptionGroup
+message construction and live list mutation, including actual OptionGroup.toString.
+Thin callers invoke production callbacks; no algorithms substituted.
+
+Recovery provenance limitations are explicit:
+.tmp/a942-compiled-recovery/{run.py,REVIEW.txt,SUPPLEMENT.json}. Historical command
+inventory and base receipts were additionally hash-bookended after independent
+review; that supplement is not claimed as a start-time guard. The top-level
+recovery environment is mutable; SUPPLEMENT.json records the actual per-command
+cwd/environment (CLI source env added only for the actual test). No fabricated
+build replay, broad runtime rerun or full CLI acceptance is claimed.
+
+Earlier failed attempts
+ActualR1 stopped before generation on a stale cfg(test)339 versus327 assertion;
+the duplicate counters now derive from420 minus the exact selected set. ActualR2
+then found a REAL generated Rust E0369 from negated equals. Both failures and the
+exact test-only counter delta remain preserved. Actual recovery above proves the
+production fix; no generated bodies or original Java pins were patched.
+
+Next delivery work
+Implement the reusable normal producer component entry and typed IR publication
+gate: .tmp/a942-production-component-entry/{PLAN.txt,MINIMAL-BATCH.txt}. Reuse the
+existing sealed analyzer/scaffold/emitter; selected diagnostic mode remains
+explicit, all mode must reject incomplete production closure. Prove oracle-only
+iteration without rebuilding the translator libtest host. Nullable Boolean plan:
+.tmp/a942-nullable-followup/PLAN.txt. Functional-object design and actual public
+javac/runtime entry probes are diagnostic feasibility evidence only; capture,
+SAM adapters, initialization and session lifetime still need coherent delivery.
+
+No fresh broad Numbers/RNG/CSV acceptance claim; Native behavior is preserved by
+world gating and targeted tests. A663 remains unverified backlog. Goal ACTIVE.
+Commit source/docs/fixtures only; exclude .tmp, generated outputs and pinned inputs.

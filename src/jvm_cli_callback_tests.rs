@@ -289,6 +289,21 @@ public class CallbackOracle {
   try{new AmbiguousOptionException(option,dirty);throw new AssertionError();}catch(ClassCastException expected){System.out.println("ambiguous-dirty|err|"+expected.getClass().getName());}
   java.util.List<String> nulls=new java.util.ArrayList<>();nulls.add(null);nulls.add("x");System.out.println("ambiguous-null-element|"+hex(new AmbiguousOptionException(option,nulls).getMessage()));
  }
+ static void exceptionCases()throws Exception{
+  Option first=new Option(new String("one"),DESC),second=new Option(new String("two"),DESC);OptionGroup group=new OptionGroup();java.util.Map seed=rawField(group,"optionMap");seed.put(first.getKey(),first);seed.put(second.getKey(),second);
+  group.setSelected(first);group.setSelected(first);
+  try{group.setSelected(second);throw new AssertionError();}catch(AlreadySelectedException error){System.out.println("already-selected|"+hex(error.getMessage())+"|"+(error.getOptionGroup()==group)+":"+(error.getOption()==second)+":"+(group.getSelected()==first.getKey()));}
+  group.setSelected(null);boolean reset=group.getSelected()==null;group.setSelected(second);System.out.println("already-reset|"+reset+":"+(group.getSelected()==second.getKey()));
+  String detail=new String(new char[]{'d','\ud800'});AlreadySelectedException direct=new AlreadySelectedException(detail);System.out.println("already-message|"+hex(direct.getMessage())+"|"+(direct.getMessage()==detail)+":"+(direct.getOption()==null)+":"+(direct.getOptionGroup()==null));
+  try{new AlreadySelectedException(null,second);throw new AssertionError();}catch(NullPointerException expected){System.out.println("already-null-group|err|"+expected.getClass().getName());}
+  try{new AlreadySelectedException(group,null);throw new AssertionError();}catch(NullPointerException expected){System.out.println("already-null-option|err|"+expected.getClass().getName());}
+  java.util.List one=new java.util.ArrayList();one.add(new String(new char[]{'r','\ud800'}));MissingOptionException single=new MissingOptionException(one);System.out.println("missing-one|"+hex(single.getMessage())+"|"+(single.getMissingOptions()==one));
+  java.util.List mixed=new java.util.ArrayList();mixed.add("key");mixed.add(Integer.valueOf(7));mixed.add(null);mixed.add(group);MissingOptionException error=new MissingOptionException(mixed);String message=error.getMessage();System.out.println("missing-mixed|"+hex(message)+"|"+(error.getMissingOptions()==mixed));
+  mixed.add("later");System.out.println("missing-mutate|"+error.getMissingOptions().size()+"|"+(error.getMessage()==message)+"|"+hex(error.getMessage()));
+  try{new MissingOptionException((java.util.List)null);throw new AssertionError();}catch(NullPointerException expected){System.out.println("missing-null-list|err|"+expected.getClass().getName());}
+  MissingOptionException supplied=new MissingOptionException(detail);System.out.println("missing-message|"+hex(supplied.getMessage())+"|"+(supplied.getMessage()==detail)+":"+(supplied.getMissingOptions()==null));
+  System.out.println("missing-empty|"+hex(new MissingOptionException(new java.util.ArrayList()).getMessage()));
+ }
  public static void main(String[] args)throws Exception{
   String[] inputs={null,"","?","@","-","a","7","a-b","a.b","\ud800","a\u0301","\u0301"};
   for(int i=0;i<inputs.length;i++)for(int mode=0;mode<3;mode++)emit("base"+i,mode,inputs[i],i%2==0);
@@ -304,6 +319,7 @@ public class CallbackOracle {
   groupCases();
   requiredCases();
   ambiguousCases();
+  exceptionCases();
  }
 }
 "#;
@@ -533,6 +549,32 @@ fn ambiguous_cases<'a>(vm:&'a Jvm,class:&JavaClass<'a>,unrecognized:&JavaClass<'
  let x=vm.new_string(&u("x"))?;let nulls=observer_list(vm,&[None,Some(&x)])?;let null_element=ctor.begin_birth()?.finish(&[A::Reference(Some(&option)),A::Reference(Some(&nulls))])?;
  println!("ambiguous-null-element|{}",encoded(vm,get_message.invoke_virtual(Some(&null_element),&[])?.into_reference()?.as_ref())?);Ok(())
 }
+fn exception_cases<'a>(vm:&'a Jvm,option:&JavaClass<'a>,group_class:&JavaClass<'a>,already:&JavaClass<'a>,missing:&JavaClass<'a>)->java2rust_jvm::Result<'a,()>{
+ let option_ctor=vm.declared_constructor(option,&u("(Ljava/lang/String;Ljava/lang/String;)V"))?;let desc=vm.new_string(&[100,101,115,99,0xd800])?;let one=vm.new_string(&u("one"))?;let two=vm.new_string(&u("two"))?;
+ let first=option_ctor.begin_birth()?.finish(&[A::Reference(Some(&one)),A::Reference(Some(&desc))])?;let second=option_ctor.begin_birth()?.finish(&[A::Reference(Some(&two)),A::Reference(Some(&desc))])?;
+ let group=vm.declared_constructor(group_class,&u("()V"))?.begin_birth()?.finish(&[])?;let seed=raw_map(vm,group_class,&group,"optionMap")?;let put=interface(vm,"java.util.Map","put","(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")?;
+ let key=method(vm,option,"getKey","()Ljava/lang/String;")?;let first_key=key.invoke_virtual(Some(&first),&[])?.into_reference()?.unwrap();let second_key=key.invoke_virtual(Some(&second),&[])?.into_reference()?.unwrap();
+ for(k,value)in[(&first_key,&first),(&second_key,&second)]{put.invoke_interface(Some(&seed),&[A::Reference(Some(k)),A::Reference(Some(value))])?.into_reference()?;}
+ let selected=method(vm,group_class,"getSelected","()Ljava/lang/String;")?;let set=method(vm,group_class,"setSelected","(Lorg/apache/commons/cli/Option;)V")?;
+ set.invoke_virtual(Some(&group),&[A::Reference(Some(&first))])?.into_void()?;set.invoke_virtual(Some(&group),&[A::Reference(Some(&first))])?.into_void()?;
+ let throwable=vm.load_class(&u("java.lang.Throwable"),false)?;let message_getter=method(vm,&throwable,"getMessage","()Ljava/lang/String;")?;
+ let get_option=method(vm,already,"getOption","()Lorg/apache/commons/cli/Option;")?;let get_group=method(vm,already,"getOptionGroup","()Lorg/apache/commons/cli/OptionGroup;")?;
+ let thrown=match set.invoke_virtual(Some(&group),&[A::Reference(Some(&second))]){Err(Error::Java(error))=>error,Err(error)=>return Err(error),Ok(_)=>panic!("expected actualAlreadySelected")};assert_eq!(vm.class_name(&vm.class_of(&thrown)?)?,u("org.apache.commons.cli.AlreadySelectedException"));
+ println!("already-selected|{}|{}:{}:{}",encoded(vm,message_getter.invoke_virtual(Some(&thrown),&[])?.into_reference()?.as_ref())?,vm.same(get_group.invoke_virtual(Some(&thrown),&[])?.into_reference()?.as_ref(),Some(&group))?,vm.same(get_option.invoke_virtual(Some(&thrown),&[])?.into_reference()?.as_ref(),Some(&second))?,vm.same(selected.invoke_virtual(Some(&group),&[])?.into_reference()?.as_ref(),Some(&first_key))?);
+ set.invoke_virtual(Some(&group),&[A::Reference(None)])?.into_void()?;let reset=selected.invoke_virtual(Some(&group),&[])?.into_reference()?.is_none();set.invoke_virtual(Some(&group),&[A::Reference(Some(&second))])?.into_void()?;println!("already-reset|{reset}:{}",vm.same(selected.invoke_virtual(Some(&group),&[])?.into_reference()?.as_ref(),Some(&second_key))?);
+ let detail=vm.new_string(&[100,0xd800])?;let direct=vm.declared_constructor(already,&u("(Ljava/lang/String;)V"))?.begin_birth()?.finish(&[A::Reference(Some(&detail))])?;let actual=message_getter.invoke_virtual(Some(&direct),&[])?.into_reference()?;
+ println!("already-message|{}|{}:{}:{}",encoded(vm,actual.as_ref())?,vm.same(actual.as_ref(),Some(&detail))?,get_option.invoke_virtual(Some(&direct),&[])?.into_reference()?.is_none(),get_group.invoke_virtual(Some(&direct),&[])?.into_reference()?.is_none());
+ let ctor=vm.declared_constructor(already,&u("(Lorg/apache/commons/cli/OptionGroup;Lorg/apache/commons/cli/Option;)V"))?;
+ for(tag,g,o)in[("null-group",None,Some(&second)),("null-option",Some(&group),None)]{match ctor.begin_birth()?.finish(&[A::Reference(g),A::Reference(o)]){Err(Error::Java(error))=>{let actual=vm.class_name(&vm.class_of(&error)?)?;assert_eq!(actual,u("java.lang.NullPointerException"));println!("already-{tag}|err|{}",String::from_utf16(&actual).unwrap());},Err(error)=>return Err(error),Ok(_)=>panic!("expected originalctorNPE")}}
+ let ctor=vm.declared_constructor(missing,&u("(Ljava/util/List;)V"))?;let get_missing=method(vm,missing,"getMissingOptions","()Ljava/util/List;")?;
+ let r=vm.new_string(&[114,0xd800])?;let one=observer_list(vm,&[Some(&r)])?;let single=ctor.begin_birth()?.finish(&[A::Reference(Some(&one))])?;println!("missing-one|{}|{}",encoded(vm,message_getter.invoke_virtual(Some(&single),&[])?.into_reference()?.as_ref())?,vm.same(get_missing.invoke_virtual(Some(&single),&[])?.into_reference()?.as_ref(),Some(&one))?);
+ let key=vm.new_string(&u("key"))?;let integer=vm.load_class(&u("java.lang.Integer"),false)?;let seven=method(vm,&integer,"valueOf","(I)Ljava/lang/Integer;")?.invoke_static(&[A::Int(7)])?.into_reference()?.unwrap();let mixed=observer_list(vm,&[Some(&key),Some(&seven),None,Some(&group)])?;
+ let error=ctor.begin_birth()?.finish(&[A::Reference(Some(&mixed))])?;let message=message_getter.invoke_virtual(Some(&error),&[])?.into_reference()?;println!("missing-mixed|{}|{}",encoded(vm,message.as_ref())?,vm.same(get_missing.invoke_virtual(Some(&error),&[])?.into_reference()?.as_ref(),Some(&mixed))?);
+ let later=vm.new_string(&u("later"))?;interface(vm,"java.util.Collection","add","(Ljava/lang/Object;)Z")?.invoke_interface(Some(&mixed),&[A::Reference(Some(&later))])?.into_boolean()?;let actual=message_getter.invoke_virtual(Some(&error),&[])?.into_reference()?;let view=get_missing.invoke_virtual(Some(&error),&[])?.into_reference()?.unwrap();println!("missing-mutate|{}|{}|{}",collection_size(vm,&view)?,vm.same(actual.as_ref(),message.as_ref())?,encoded(vm,actual.as_ref())?);
+ match ctor.begin_birth()?.finish(&[A::Reference(None)]){Err(Error::Java(error))=>{let actual=vm.class_name(&vm.class_of(&error)?)?;assert_eq!(actual,u("java.lang.NullPointerException"));println!("missing-null-list|err|{}",String::from_utf16(&actual).unwrap());},Err(error)=>return Err(error),Ok(_)=>panic!("expected originalmissingNPE")}
+ let supplied=vm.declared_constructor(missing,&u("(Ljava/lang/String;)V"))?.begin_birth()?.finish(&[A::Reference(Some(&detail))])?;let actual=message_getter.invoke_virtual(Some(&supplied),&[])?.into_reference()?;println!("missing-message|{}|{}:{}",encoded(vm,actual.as_ref())?,vm.same(actual.as_ref(),Some(&detail))?,get_missing.invoke_virtual(Some(&supplied),&[])?.into_reference()?.is_none());
+ let empty=observer_list(vm,&[])?;let error=ctor.begin_birth()?.finish(&[A::Reference(Some(&empty))])?;println!("missing-empty|{}",encoded(vm,message_getter.invoke_virtual(Some(&error),&[])?.into_reference()?.as_ref())?);Ok(())
+}
 pub fn run(){let mut vm=Jvm::start("",true).unwrap();{let absent=vm.load_class(&u("org.apache.commons.cli.Option"),false);assert!(matches!(absent,Err(Error::Java(_))));}
  with_selected_jvm_callbacks(&vm,|context|{
   let option=context._definitions.classes.get("org.apache.commons.cli.Option").expect("exact SOURCE definition");let class=option.class();
@@ -556,6 +598,7 @@ pub fn run(){let mut vm=Jvm::start("",true).unwrap();{let absent=vm.load_class(&
   group_cases(&vm,context._definitions.classes.get("org.apache.commons.cli.Options").unwrap().class(),context._definitions.classes.get("org.apache.commons.cli.OptionGroup").unwrap().class(),class)?;
   required_cases(&vm,context._definitions.classes.get("org.apache.commons.cli.Options").unwrap().class(),class)?;
   ambiguous_cases(&vm,context._definitions.classes.get("org.apache.commons.cli.AmbiguousOptionException").unwrap().class(),context._definitions.classes.get("org.apache.commons.cli.UnrecognizedOptionException").unwrap().class())?;
+  exception_cases(&vm,class,context._definitions.classes.get("org.apache.commons.cli.OptionGroup").unwrap().class(),context._definitions.classes.get("org.apache.commons.cli.AlreadySelectedException").unwrap().class(),context._definitions.classes.get("org.apache.commons.cli.MissingOptionException").unwrap().class())?;
   Ok(())
  }).unwrap();vm.close().unwrap();}
 }
@@ -671,7 +714,19 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
             .unwrap()
             .lines()
             .count(),
-        120
+        131
+    );
+    let prior120 = baseline
+        .stdout
+        .split_inclusive(|byte| *byte == b'\n')
+        .take(120)
+        .flatten()
+        .copied()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        digest(&prior120),
+        "fc5a81374074698bdc8477c412661e95511bc3035aecdfbb45fdf4e88ebcdefa",
+        "prior120 rows remain byteexact prefix"
     );
     let prior113 = baseline
         .stdout
@@ -995,6 +1050,9 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         ("getOptions", "()Ljava/util/Collection;"),
         ("isRequired", "()Z"),
         ("setRequired", "(Z)V"),
+        ("getSelected", "()Ljava/lang/String;"),
+        ("setSelected", "(Lorg/apache/commons/cli/Option;)V"),
+        ("toString", "()Ljava/lang/String;"),
     ];
     let util_methods = [
         ("isEmpty", "(Ljava/lang/String;)Z"),
@@ -1011,6 +1069,14 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         ("getMatchingOptions", "()Ljava/util/Collection;"),
     ];
     let unrecognized_methods = [("getOption", "()Ljava/lang/String;")];
+    let already_methods = [
+        ("getOption", "()Lorg/apache/commons/cli/Option;"),
+        ("getOptionGroup", "()Lorg/apache/commons/cli/OptionGroup;"),
+    ];
+    let missing_methods = [
+        ("createMessage", "(Ljava/util/List;)Ljava/lang/String;"),
+        ("getMissingOptions", "()Ljava/util/List;"),
+    ];
     let ctor_descriptors = [
         "(Ljava/lang/String;ZLjava/lang/String;)V",
         "(Ljava/lang/String;Ljava/lang/String;)V",
@@ -1048,6 +1114,8 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
                 "org.apache.commons.cli.Util" => &util_methods,
                 "org.apache.commons.cli.AmbiguousOptionException" => &ambiguous_methods,
                 "org.apache.commons.cli.UnrecognizedOptionException" => &unrecognized_methods,
+                "org.apache.commons.cli.AlreadySelectedException" => &already_methods,
+                "org.apache.commons.cli.MissingOptionException" => &missing_methods,
                 _ => continue,
             };
             let validator = binary.ends_with(".OptionValidator");
@@ -1136,6 +1204,11 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
                                     "createMessage",
                                     "(Ljava/lang/String;Ljava/util/Collection;)Ljava/lang/String;",
                                 ) => Some(0x000a),
+                                (
+                                    "org.apache.commons.cli.MissingOptionException",
+                                    "createMessage",
+                                    "(Ljava/util/List;)Ljava/lang/String;",
+                                ) => Some(0x000a),
                                 _ => None,
                             };
                         if let Some(access) = stateful_access {
@@ -1164,7 +1237,9 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
                         if binary == "org.apache.commons.cli.Option"
                             || builder
                             || binary == "org.apache.commons.cli.AmbiguousOptionException"
-                            || binary == "org.apache.commons.cli.UnrecognizedOptionException" =>
+                            || binary == "org.apache.commons.cli.UnrecognizedOptionException"
+                            || binary == "org.apache.commons.cli.AlreadySelectedException"
+                            || binary == "org.apache.commons.cli.MissingOptionException" =>
                     {
                         let id = ctor
                             .original_type_context
@@ -1190,18 +1265,35 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
                             .collect::<Vec<_>>();
                         assert_eq!(compiled.len(), 1);
                         assert_eq!(compiled[0].flags() & 0x051f, flags(&ctor.modifiers));
-                        if binary == "org.apache.commons.cli.AmbiguousOptionException"
-                            || binary == "org.apache.commons.cli.UnrecognizedOptionException"
-                        {
-                            let expected = if binary.ends_with(".AmbiguousOptionException") {
-                                "(Ljava/lang/String;Ljava/util/Collection;)V"
-                            } else {
-                                "(Ljava/lang/String;Ljava/lang/String;)V"
-                            };
-                            if desc != expected {
+                        let exception_descriptors: Option<&[&str]> = match binary.as_str() {
+                            "org.apache.commons.cli.AmbiguousOptionException" => {
+                                Some(&["(Ljava/lang/String;Ljava/util/Collection;)V"])
+                            }
+                            "org.apache.commons.cli.UnrecognizedOptionException" => {
+                                Some(&["(Ljava/lang/String;Ljava/lang/String;)V"])
+                            }
+                            "org.apache.commons.cli.AlreadySelectedException" => Some(&[
+                                "(Lorg/apache/commons/cli/OptionGroup;Lorg/apache/commons/cli/Option;)V",
+                                "(Ljava/lang/String;)V",
+                                "(Ljava/lang/String;Lorg/apache/commons/cli/OptionGroup;Lorg/apache/commons/cli/Option;)V",
+                            ]),
+                            "org.apache.commons.cli.MissingOptionException" => {
+                                Some(&["(Ljava/util/List;)V", "(Ljava/lang/String;)V"])
+                            }
+                            _ => None,
+                        };
+                        if let Some(expected) = exception_descriptors {
+                            if !expected.contains(&desc.as_str()) {
                                 continue;
                             }
-                            assert!(ctor.modifiers.contains(&Modifier::Public));
+                            if binary == "org.apache.commons.cli.AlreadySelectedException"
+                                && desc
+                                    == "(Ljava/lang/String;Lorg/apache/commons/cli/OptionGroup;Lorg/apache/commons/cli/Option;)V"
+                            {
+                                assert!(ctor.modifiers.contains(&Modifier::Private));
+                            } else {
+                                assert!(ctor.modifiers.contains(&Modifier::Public));
+                            }
                             exception_ctors.push(id.clone());
                         } else if ctor.modifiers.contains(&Modifier::Public) {
                             assert!(!builder);
@@ -1300,6 +1392,14 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
             unrecognized_methods.as_slice(),
         ),
         (
+            "org.apache.commons.cli.AlreadySelectedException",
+            already_methods.as_slice(),
+        ),
+        (
+            "org.apache.commons.cli.MissingOptionException",
+            missing_methods.as_slice(),
+        ),
+        (
             "org.apache.commons.cli.Option$Builder",
             builder_methods.as_slice(),
         ),
@@ -1334,7 +1434,7 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
     assert_eq!(field_ids.len(), 15);
     assert_eq!(public_ctors.len(), 3);
     assert_eq!(private_ctors.len(), 2);
-    assert_eq!(exception_ctors.len(), 2);
+    assert_eq!(exception_ctors.len(), 7);
     let ids = plan
         .callbacks()
         .iter()
@@ -1353,7 +1453,7 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         .collect::<Vec<_>>();
     assert_eq!(
         ids.len(),
-        81,
+        93,
         "complete selected Builder/state/Options/exception-construction milestone"
     );
     assert_eq!(
@@ -1437,18 +1537,20 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         .chain([338, 339, 340, 341, 349, 415, 417, 419])
         .chain([264, 293, 322, 325, 327, 329, 342, 346, 352, 353, 358])
         .chain([5, 6, 7, 8, 413, 414])
+        .chain([0, 1, 2, 3, 4, 210, 211, 212, 213, 326, 330, 331])
         .collect::<BTreeSet<_>>();
     assert_eq!(
         ids.iter().copied().collect::<BTreeSet<_>>(),
         expected_callbacks,
-        "only exact exception construction closure may join prior75"
+        "only exact AlreadySelected/MissingOption closure may join prior81"
     );
 
     let unbound=plan.callbacks().iter().filter(|s|!ids.contains(&s.id())).map(|s|serde_json::json!({"id":s.id(),"kind":format!("{:?}",s.kind()),"owner":s.owner().original_name(),"source":s.source(),"range":s.original_range()})).collect::<Vec<_>>();
+    let expected_unbound = 420usize - expected_callbacks.len();
     assert_eq!(
         unbound.len(),
-        339,
-        "exact six additional exception-closure SOURCE callbacks; no hidden unbound changes"
+        expected_unbound,
+        "exact complement of the checked420 source census and selected original callback inventory"
     );
     std::fs::write(work.join("SELECTION.json"),serde_json::to_vec_pretty(&serde_json::json!({"selected":ids,"declarations":selection_rows,"unbound":unbound,"private_builder_constructors":"exact original Option(Builder) and Builder(String) actions selected"})).unwrap()).unwrap();
     let component = jvm_component::compile_selected_callbacks(
@@ -1464,6 +1566,7 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         &ids,
     )
     .unwrap_or_else(|e| compilation_error(&work, "selected-production", e));
+    assert_eq!(unbound.len(), expected_unbound, "checked original callback complement remains unchanged after generation");
     assert_eq!(component.unbound_callbacks.len(), unbound.len());
     let project = work.join("generated");
     std::fs::create_dir_all(project.join("src")).unwrap();
@@ -1524,5 +1627,5 @@ fn actual_commons_cli_public_option_constructors_and_validator_callbacks_match_o
         .map(|p| (p.clone(), hash(p)))
         .collect::<BTreeMap<_, _>>();
     assert_eq!(tools_before, tools_after);
-    std::fs::write(work.join("RESULT.json"),serde_json::to_vec_pretty(&serde_json::json!({"status":"PASS_SELECTED_ACTUAL_CLI_COMPONENT_PARITY_NOT_WHOLE_SOURCE_AUTHORITY","pin_before":before,"pin_after":after,"tools_before":tools_before,"tools_after":tools_after,"selected":ids,"unbound":unbound,"definition_classes":expected.classes().len(),"original_rows":120,"prior113_stdout_sha256":"582319abef694f13103014d445b214ae0289e0d1235f8be3a80f72c825b4fd25","prior110_stdout_sha256":"a019d313b50058e0c3a5027d3945e6a18049dea509e9ed87ff80eda5b6cc4dc6","prior96_stdout_sha256":"923fad6a44d1174041a03af11206836c84a30317924d5c882c5bcdfb2a021040","prior82_stdout_sha256":"9122a60b01c5672b57892dcf09d3af023044d410758f742089b58398902d68bb","external_target":target,"stdout_sha256":digest(&actual.stdout)})).unwrap()).unwrap();
+    std::fs::write(work.join("RESULT.json"),serde_json::to_vec_pretty(&serde_json::json!({"status":"PASS_SELECTED_ACTUAL_CLI_COMPONENT_PARITY_NOT_WHOLE_SOURCE_AUTHORITY","pin_before":before,"pin_after":after,"tools_before":tools_before,"tools_after":tools_after,"selected":ids,"unbound":unbound,"definition_classes":expected.classes().len(),"original_rows":131,"prior120_stdout_sha256":"fc5a81374074698bdc8477c412661e95511bc3035aecdfbb45fdf4e88ebcdefa","prior113_stdout_sha256":"582319abef694f13103014d445b214ae0289e0d1235f8be3a80f72c825b4fd25","prior110_stdout_sha256":"a019d313b50058e0c3a5027d3945e6a18049dea509e9ed87ff80eda5b6cc4dc6","prior96_stdout_sha256":"923fad6a44d1174041a03af11206836c84a30317924d5c882c5bcdfb2a021040","prior82_stdout_sha256":"9122a60b01c5672b57892dcf09d3af023044d410758f742089b58398902d68bb","external_target":target,"stdout_sha256":digest(&actual.stdout)})).unwrap()).unwrap();
 }

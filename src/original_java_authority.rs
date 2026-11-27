@@ -1419,6 +1419,7 @@ impl VerifiedOriginalEnvironment {
         };
         environment.validate_result_use_selections()?;
         environment.validate_iteration_consumers()?;
+        result_use::validate_vararg_consumers(&environment)?;
         Ok(environment)
     }
     pub(crate) fn same_owned_execution(&self, other:&Self)->bool {self.execution==other.execution}
