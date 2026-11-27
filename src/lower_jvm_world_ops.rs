@@ -1009,7 +1009,7 @@ pub(super) fn lower(
                 } else {
                     return Err(Frontier::new(
                         "jvm_reference_fallback",
-                        "a reference operation cannot delegate to native primitive lowering",
+                        format!("a reference operation cannot delegate to native primitive lowering; expression={expr:?}"),
                     ));
                 }
             }

@@ -151,3 +151,37 @@ pub(super) fn validate_closure(bodies: &[&BodyPlan<'_>]) -> Result<(), Frontier>
     }
     Ok(())
 }
+
+impl BodyPlan<'_> {
+    pub(crate) fn reference_source_targets(&self) -> Result<Vec<&OriginalDeclarationId>, Frontier> {
+        if !self.matches_current() {
+            return Err(fail("source dependency body changed"));
+        }
+        let mut targets = vec![];
+        for entry in &self.expressions {
+            let Route::Planned(Operation::ReferenceCreate { factory, .. }) = &entry.route else {
+                continue;
+            };
+            let key = factory
+                .source_reference
+                .as_ref()
+                .ok_or_else(|| fail("missing language member proof"))?;
+            if key.selection().owner().origin() == "SOURCE" {
+                let target = key
+                    .selection()
+                    .source_declaration()
+                    .ok_or_else(|| fail("Source target lacks original declaration"))?;
+                if !targets.contains(&target) {
+                    targets.push(target);
+                }
+            }
+        }
+        Ok(targets)
+    }
+    pub(crate) fn complete_method_for(&self, id: &OriginalDeclarationId) -> bool {
+        self.matches_current()
+            && self.frontiers().is_empty()
+            && matches!(self.fragment, BodyFragment::Method(_))
+            && matches!(&self.context,OriginalExecutableContext::NamedCallable(actual)if actual==id)
+    }
+}

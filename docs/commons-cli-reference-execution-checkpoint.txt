@@ -1,3 +1,92 @@
+A958 SOURCE-REFERENCE AUDIT CLOSURE — 2026-11-27 — CLI UNFULFILLED
+
+Per-root audit metadata, binding and lowering now include the transitive set of
+actual planned Source method-reference targets and their functional children.
+Selection uses exact OriginalDeclarationId and complete Method BodyPlan; a missing,
+ambiguous or unplanned target remains a frontier. Recursive registration visits
+one actual body once. The existing metadata hard guard remains unchanged.
+Dependency lowering failures contribute to the requesting root; repeated child
+results merge so a later clean result cannot erase a prior frontier.
+
+Current evidence, all final guards equal and all started children reaped:
+- .tmp/a958-focused-r1/RESULT.json PASS_BOUNDED_CHECKPOINT:28 tests. Two reference
+  contracts include full ten-callback fixture audit, omitted Source target
+  rejection and a recursive reference dependency. Audit/CLI contracts7, owned
+  parser1, functional audit2, primitive composition2, lower13, callback parity1.
+  Root host SHA256 234935087f06951ea5ffc8fa1d02673180f8fbaf0bb12c3776cf2bec4548c4bf
+  CLI host SHA256 5c783dcae925d39bad90efa226a5ef42c1261f600c249b519c95203fc43f8fdb
+- .tmp/a958-normal-r1/RESULT.json VERIFIED_FIXTURE_DELIVERY. Fresh normal opt1/
+  debug0 CLI and regular rlib with CargoJSON/dual dep-info proof. All10 original
+  method-reference fixture callbacks, zero Rust lambda bodies, whole generated
+  Rust crate and independent Java match9 rows. Source mutation and loader/null/
+  varargs behavior retained. Uses maintained verify-jvm-component-delivery.py.
+  CLI SHA256 1bfb7a16569bfd01495da3c3b3c5ff32fedd03693cf1bf1c1e6b7225d14918c5
+  rlib SHA256 e881cd3cdad1933411801b9fa419a1eec9e17b38d0fd4f67c3c20004889afd60
+- .tmp/a958-full-audit-r1/RESULT.json
+  VERIFIED_REUSED_NORMAL_FULL420_DIAGNOSTIC_PRIOR400_PRESERVED. Reused exact
+  authenticated normal pair, fresh pinned26/all420 discovery and original javac.
+  401 lower; ALL prior400 retained with identical original identity/caller tuples.
+  Row347 Options.addOptions now lowers with real target346 addOptionGroup in its
+  closure.16 planning frontiers, three lowering frontiers; no metadata frontier.
+  Six functional definitions/bodies;39 definitions/423 physical callers.
+  Report SHA256 00c9e78a17e4e3f95f6349f7f08b2fbbdfb766af153540df43bf4983ed929ffa
+  Audit303s; shared preparation209s, body planning34s, metadata/binding1.2s,
+  lowering21s. Full420 Rust compilation/parity NOT attempted or accepted.
+  Replay/provenance recipe .tmp/a958-full-audit-preparation/run.py is scratch,
+  derived from prior authenticated diagnostic; maintained CLI audit is unchanged.
+
+Standalone libtests RUST_MIN_STACK=8388608; focused opt0/debug0, normal opt1/debug0,
+assertions and overflow checks retained. JDK19; external tool stack settings as
+recorded by runners; owned analyzer JVM actual default. No source pin or generated
+production algorithm edited. This batch changes audit closure and diagnostic
+expression detail, not native translation/runtime algorithms. A957 public132/11
+and Native wire receipts remain HISTORICAL; no new Numbers/RNG/CSV runtime claim.
+
+ACTUAL FAILURE AUDIT / NEXT COHERENT BATCH
+All three remaining lowering fallbacks are String/String addition, now exposed
+with exact Expr in diagnostics (no weakening of primitive_only):
+31 CommandLine.getOptionObject: nested literal + String opt parameter + literal
+   + selected JDK ParseException.getMessage() result.
+166 HelpFormatter.appendWrappedText: local padding + render.substring(pos).trim().
+389 PosixParser.burstToken: literal "-" + local ch from String.valueOf(char).
+Existing jvm_string_concat_plan.rs and lower_jvm_string_concat.rs already provide
+a closed String/String recipe: stage operands once left-to-right, actual JDK
+StringBuilder append(String) (null/UTF16), toString and fresh String allocation.
+The planner only recognizes literals, completed Source String returns and original
+String parameters. It lacks positive JDK String result and dynamic lexical-local
+witnesses for these actual operands. This is a typed-proof extension across
+selection/planning, not permission to delegate references to native arithmetic.
+
+Minimal whole-path plan: retain authenticated original JDK result graph through
+selected call/result completion into completed_string; for local operands join
+exact use to stable BindingId and original declaration/type, preserving a positive
+nonconstant/dynamic witness through initialization/stores. Both padding (Source
+call initializer) and ch (JDK call initializer) are dynamic Strings. Do not infer
+java.lang.String from spelling/erased descriptor alone or admit Object conversion.
+Keep compile-time constant concatenations interned; final literal locals cannot
+be reclassified as fresh dynamic strings. Reuse the existing metadata recipe,
+nullable String storage and lowering consumer. Add focused regressions for JDK
+results, exact local identity/collisions/shadowed String, constants versus fresh
+identity, null/UTF16, side-effect/exception evaluation order. Then run meaningful
+Java/Rust fixture parity before another substantial full420 measurement. Verify
+whether existing declaration/result graphs suffice; explain a new transport gap
+before expanding into a larger framework campaign.
+
+Other frontiers remain as listed in A957:capturing suppliers; executable converter
+lambda factories and direct lexical caller-sensitive forwarding; explicit arrays;
+resources/finally; protected break/continue; stream result and lambda-return proofs.
+All26/every declaration/eager converters/full acceptance gates remain required.
+
+No live jobs. Current main source equals the tested compiler epoch before these
+checkpoint-only documentation additions. Focused build cache retired ONLY after
+verified normal execution; .tmp/a958-focused-target-retirement.json records965751597
+bytes removed. Copied hosts/source/logs/results preserved. KEEP current A958 normal
+pair/normal-target/deps, old verified producers, offline Cargo, pins and A663.
+About11.8GiB free. Heavy builds serial,2GiB reserve; parallel reviews may be read-only
+and share verified artifacts. Existing agents are account-limited. Goal ACTIVE.
+
+----- A957 historical checkpoint follows -----
+
 A957 METHOD-REFERENCE EXECUTION — 2026-11-27 — CLI UNFULFILLED
 
 Authenticated SourceReferenceKey members now flow through MetadataCensus,

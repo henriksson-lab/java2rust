@@ -243,6 +243,29 @@ fn outcome_workspace_owned(request: &JvmAuditRequest, report: &JvmAuditReport) -
     // The marker is established only after exclusive workspace creation.
     report.timings_ms.contains_key("workspace_created") && request.workspace.is_dir()
 }
+fn reference_root_closure(
+    root:usize,bodies:&[Option<BodyPlan<'_>>],children:&[Vec<BodyPlan<'_>>],report:&JvmAuditReport,
+)->Result<Vec<usize>,crate::jvm_operation_plan::Frontier> {
+    use crate::jvm_operation_plan::Frontier;
+    let mut roots=vec![root];let mut at=0;
+    while at<roots.len() {
+        let index=roots[at];at+=1;
+        let body=bodies[index].as_ref().ok_or_else(||Frontier::new("jvm_reference_dependency","original root body unavailable"))?;
+        for body in std::iter::once(body).chain(children[index].iter()) {
+            for target in body.reference_source_targets()? {
+                let candidates=bodies.iter().enumerate().filter(|(i,b)|report.rows[*i].stages["planning"].status=="ok"
+                    && b.as_ref().is_some_and(|b|b.complete_method_for(target))).map(|(i,_)|i).collect::<Vec<_>>();
+                let [dependency]=candidates.as_slice() else{return Err(Frontier::new("jvm_reference_dependency",
+                    format!("original Source target {} lacks one complete planned Rust body",target.original_name())))};
+                // Source call graphs may be recursive: registration needs a
+                // finite set of actual bodies, not repeated expansion.
+                if !roots.contains(dependency){roots.push(*dependency);}
+            }
+        }
+    }
+    Ok(roots)
+}
+
 fn audit_inner(request: &JvmAuditRequest, report: &mut JvmAuditReport) -> Result<(), String> {
     std::fs::create_dir(&request.workspace).map_err(|e| format!("fresh audit workspace: {e}"))?;
     report.timings_ms.insert("workspace_created".into(), 0);
@@ -725,6 +748,7 @@ fn inspect_expected(
             "functional_body_planning".into(),
             functional_planning_started.elapsed().as_millis(),
         );
+        let source_closures=bodies.iter().enumerate().map(|(i,b)|b.as_ref().map(|_|reference_root_closure(i,&bodies,&children,report))).collect::<Vec<_>>();
         let start = Instant::now();
         let metadata = bodies
             .iter()
@@ -740,9 +764,14 @@ fn inspect_expected(
                         );
                         return None;
                     }
-                    let closure = std::iter::once(body)
-                        .chain(children[ordinal].iter())
-                        .collect::<Vec<_>>();
+                    let roots=match source_closures[ordinal].as_ref().unwrap() {
+                        Ok(roots)=>roots,
+                        Err(error)=>{
+                            report.rows[ordinal].stages.insert("metadata".into(),AuditStage::failed(error.code(),error.detail()));
+                            return None;
+                        }
+                    };
+                    let closure=roots.iter().flat_map(|&i|std::iter::once(bodies[i].as_ref().unwrap()).chain(children[i].iter())).collect::<Vec<_>>();
                     let stage;
                     let value = match MetadataPlan::for_bodies(frame.census, &closure) {
                         Ok(metadata) => {
@@ -775,12 +804,9 @@ fn inspect_expected(
             if report.rows[ordinal].stages["planning"].status != "ok" {
                 continue;
             }
-            let closure = std::iter::once((body, None)).chain(
-                children[ordinal]
-                    .iter()
-                    .zip(&child_report_indices[ordinal])
-                    .map(|(child, index)| (child, Some(*index))),
-            );
+            let roots=source_closures[ordinal].as_ref().unwrap().as_ref().map_err(|e|format!("{}: {}",e.code(),e.detail()))?;
+            let closure=roots.iter().flat_map(|&i|std::iter::once((bodies[i].as_ref().unwrap(),None)).chain(
+                children[i].iter().zip(&child_report_indices[i]).map(|(child,index)|(child,Some(*index)))));
             let mut pending = Vec::new();
             let mut stage = AuditStage::ok();
             for (body, destination) in closure {
@@ -855,9 +881,9 @@ fn inspect_expected(
                     });
                 }
                 if let Some(index) = destination {
-                    report.functional_bodies[index]
-                        .stages
-                        .insert("lowering".into(), stage.clone());
+                    let child=report.functional_bodies[index].stages.entry("lowering".into()).or_insert_with(AuditStage::ok);
+                    if child.status=="not_attempted"{*child=AuditStage::ok();}
+                    merge_stage(child,stage.clone());
                 }
                 let root_stage = report.rows[root]
                     .stages

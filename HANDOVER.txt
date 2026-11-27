@@ -1,3 +1,24 @@
+A958 AUDIT SOURCE DEPENDENCIES — 2026-11-27 — FULL CLI UNFULFILLED
+Read docs/commons-cli-reference-execution-checkpoint.txt (A958 first).
+Audit per-root closure now includes actual complete Source reference targets,
+transitively plus functional children; exact declaration/body checks, recursion
+finite, hard missing-body guard retained. Focused28 PASS incl recursive audit,
+missing-target rejection and callback parity. Fresh normalR1 fixture10/0/9 PASS.
+Authenticated fresh full420 audit401 lower, ALL prior400 preserved; Options347
+now includes actual target346.16 planning/3lowering remain. Remaining3 lower
+failures VERIFIED all String/String concat:31 getMessage(),166 local padding +
+JDK trim result,389 literal +local ch. Existing closed String/String JDK recipe
+needs authenticated JDK result and exact dynamic-local type/constant witnesses;
+whole-path repair plan in checkpoint. No native-reference fallback loosening.
+Full CLI Rust/parity still UNPROVED; A957 public132/Native wire HISTORICAL.
+All receipts guards equal/children reaped. No live jobs. Retired focused build
+cache~0.9GiB with receipt; copied hosts/source/evidence retained. KEEP A958normalR1
+normal-target/deps, other verified producers/offlineCargo/pins/A663. ~11.8GiB free,
+heavy builds serial/2GiB reserve; parallel agents read-only, no duplicate builds.
+GoalACTIVE; stage/commit compiling verified batches, no scope reduction.
+
+----- Historical checkpoints below -----
+
 A957 REFERENCES EXECUTE — 2026-11-27 — FULL CLI UNFULFILLED
 Read docs/commons-cli-reference-execution-checkpoint.txt. SourceReferenceKey now
 binds per-member to existing Source ClassKey, has same-execution/catalog/ABI
