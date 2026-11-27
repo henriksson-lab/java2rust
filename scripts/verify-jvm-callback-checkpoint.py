@@ -77,6 +77,8 @@ CORE += [('caller-sensitive-plan','jvm_operation_plan::tests::caller_sensitive_j
 CORE_MINIMUM['caller-sensitive-plan']=1
 CORE += [('lambda-return-consumer','original_java_authority::result_use::lambda_return_consumers::tests::')]
 CORE_MINIMUM['lambda-return-consumer']=1
+CORE += [('source-member-scaffold','jvm_source_scaffold::source_member_scaffold_contracts::')]
+CORE_MINIMUM['source-member-scaffold']=1
 
 
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'

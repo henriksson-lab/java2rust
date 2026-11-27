@@ -228,6 +228,29 @@ pub(crate) struct ClassHeader {
     bootstrap_methods: Vec<BootstrapEntry>,
 }
 impl ClassHeader {
+    /// Exact compiler-owned original-lookup recipe. This does not license
+    /// calling other private methods in this Source definition.
+    pub(crate) fn validate_original_lookup(&self, name: &str) -> Result<(), String> {
+        let mut matching = self.methods.iter().filter(|m| m.name == name);
+        let method = matching.next().ok_or("compiler Source lookup member missing")?;
+        if matching.next().is_some()
+            || method.flags != 0x000a
+            || method.descriptor != crate::jvm_source_members::LOOKUP_DESCRIPTOR {
+            return Err("compiler Source lookup flags/ABI differ".into());
+        }
+        let code = method.code.as_ref().ok_or("compiler Source lookup Code missing")?;
+        if code.max_stack != 1 || code.max_locals != 0 || code.exception_handlers != 0
+            || code.bytes.len() != 4 || code.bytes[0] != 0xb8 || code.bytes[3] != 0xb0 {
+            return Err("compiler Source lookup is not the exact original-lookup recipe".into());
+        }
+        let index = u16::from_be_bytes([code.bytes[1], code.bytes[2]]);
+        let (tag, owner, target, descriptor) = pool_member(&self.pool, index)?;
+        if tag != 10 || owner != "java.lang.invoke.MethodHandles" || target != "lookup"
+            || descriptor != crate::jvm_source_members::LOOKUP_DESCRIPTOR {
+            return Err("compiler Source lookup target differs".into());
+        }
+        Ok(())
+    }
     pub(crate) fn binary_name(&self) -> &str {
         &self.binary_name
     }

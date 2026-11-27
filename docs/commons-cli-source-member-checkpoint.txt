@@ -1,0 +1,61 @@
+A953 SOURCE-OWNED MEMBER CATALOG — 2026-11-27 — CLI UNFULFILLED
+
+Implemented the first compiler-owned member recipe inside genuine Source header
+definitions: a private static original MethodHandles.lookup supplier. Header
+rendering adds it only to represented class/interface owners containing their own
+method-reference syntax; nested owners receive their own member. Anonymous/local
+class references do not silently grant their outer owner a lookup. Names avoid
+all existing spellings in the original unit. Original sources remain untouched.
+
+compile_headers authenticates the exact private/static ABI, max stack/locals,
+empty exception table, invokestatic/areturn Code and actual MethodHandles.lookup
+constant-pool target. ExpectedDefinitionClosure retains a separate member catalog.
+Opaque keys retain genuine original TYPE identities, exact class bytes and an
+Arc catalog nonce. Identical definitions from another compiled closure cannot
+impersonate a key. No original METHOD declaration/CallSite ID or duplicate Source
+ClassKey is created. Current caller-sensitive execution fences remain unchanged.
+
+This is infrastructure, not delivered method-reference execution. Keys are not
+yet integrated into MemberKey/binding/planning or invoked by production Rust.
+Selected member-reference facts, actual LMF/adaptation authentication, public
+carrier facts, bound Source callback closure and full eager converter execution
+remain outstanding. No fresh full CLI translation/compilation/parity is claimed.
+Latest full diagnostic remains the historical A951396/420; full goal ACTIVE.
+
+Verified/promoted source: .tmp/a953-focused-r1/source. All six promoted compiler,
+test and runner files were compared byte-for-byte against this passing snapshot
+after the unpromoted experiments below were reverted. Evidence:
+.tmp/a953-focused-r1/RESULT.json = PASS_BOUNDED_CHECKPOINT,
+final_guards_equal=true, all_started_children_reaped=true.
+Root libtest SHA256 d156971187fcded405e28f46449a09d879895c57f5ea6bb85a98448ffe327245
+CLI libtest SHA256 5d4ef064249373e6a53abf0289558eef1eaf841a3caf9d007fdfa00ef278865d
+Thirty selected tests passed: owned parser1, source member scaffold1, metadata15,
+cast scaffold2, caller-sensitive fence1, functional factories2, callback parity1,
+CLI audit4 and component contracts3. The new test covers class/interface/nested
+owners, an existing-name collision, an owner with no references, genuine owner
+IDs, foreign-catalog rejection, modified return Code and target spelling.
+The maintained verifier now includes source-member-scaffold with minimum1.
+RUST_MIN_STACK=8388608, opt0/debug0, assertions/overflow checks retained,
+incrementalfalse, JDK19, external javac -J-Xss8m, owned analyzer JVM default.
+Runtime suite, complete root suite, actual CLI and Numbers/RNG/CSV were not rerun.
+
+Preserved, unpromoted experiments:
+R2 rejected reuse of a non-fresh build target before compilation.
+R3 failed compilation due to a tree-sitter usize/u32 child-index mistake.
+R4 corrected that mistake and compiled, but its additional Unicode-closing-brace
+fixture failed at original analysis: "missing exact original functional site".
+This predates header insertion and is a separate parser/authority frontier; no
+Unicode support is claimed. R4 ordinary callback parity still passed. R3/R4 final
+guards equal and all children reaped. The insertion experiment and Unicode fixture
+were reverted completely to the passing R1 source rather than promoting a failed
+batch or expanding this CLI campaign to unrelated raw-syntax work.
+
+All jobs terminal. .tmp/a953-target-retirement.json records retirement of only
+R1/R3/R4 build-target directories after checking terminal results and retained
+copied-host hashes. Sources, reports, Cargo diagnostics and copied hosts remain;
+original Cargo artifact target paths in those reports are historical. About
+23GiB free; keep heavy compilations serial and a2GiB reserve. A951 normalR2,
+offline Cargo, corpus pins and A663 remain untouched. Agents account-limited.
+Next: connect authenticated selected method-reference authority and source-owned
+factory/member execution through the existing Source ClassKey, with per-member
+proofs and complete reachable callback closure. Read the A952 caller-scope design.

@@ -158,6 +158,7 @@ impl GeneratedSource {
 #[derive(Clone)]
 pub(crate) struct ForwardingHeaderPlan {
     environment: Arc<VerifiedOriginalEnvironment>,
+    source_members: crate::jvm_source_members::SourceMemberPlan,
     cast_helpers: crate::jvm_cast_helpers::CastHelperPlan,
     functional_helpers: crate::jvm_functional_helpers::FunctionalFactoryPlan,
     originals: Vec<SourceUnit>,
@@ -201,6 +202,7 @@ struct Edit {
     replacement: String,
 }
 struct Rendered {
+    source_members: crate::jvm_source_members::SourceMemberPlan,
     sources: Vec<GeneratedSource>,
     callbacks: Vec<CallbackSite>,
     frontiers: Vec<Frontier>,
@@ -210,6 +212,7 @@ struct Emitter<'a> {
     program: &'a java_ir::Program,
     environment: Option<&'a VerifiedOriginalEnvironment>,
     binary_names: &'a BTreeMap<String, String>,
+    source_members: &'a mut crate::jvm_source_members::SourceMemberPlan,
     edits: Vec<Edit>,
     callbacks: &'a mut Vec<CallbackSite>,
     frontiers: &'a mut Vec<Frontier>,
@@ -961,6 +964,24 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
+        // A method reference needs its genuine lexical lookup owner. Do not
+        // attribute a nested/anonymous/local class's references to this owner.
+        fn owns_reference(node: tree_sitter::Node<'_>) -> bool {
+            if node.kind() == "method_reference" { return true; }
+            if matches!(node.kind(), "class_declaration" | "interface_declaration"
+                | "enum_declaration" | "record_declaration" | "annotation_type_declaration"
+                | "class_body") { return false; }
+            children(node).into_iter().any(owns_reference)
+        }
+        let body = field(node, "body")?;
+        if self.environment.is_some() && children(body).into_iter().any(owns_reference) {
+            let names = owner.source_names.as_ref().ok_or("Source lookup owner names missing")?;
+            let replacement = self.source_members.add_lookup(
+                owner_id(owner)?.clone(), &names.binary, &self.unit.source,
+            )?;
+            let at = body.end_byte().checked_sub(1).ok_or("Source lookup body boundary missing")?;
+            self.edits.push(Edit { range: at..at, replacement });
+        }
         Ok(())
     }
 }
@@ -970,6 +991,7 @@ fn render(
     environment: Option<&VerifiedOriginalEnvironment>,
 ) -> Result<Rendered, String> {
     let mut sources = vec![];
+    let mut source_members = crate::jvm_source_members::SourceMemberPlan::default();
     let mut callbacks = vec![];
     let mut frontiers = vec![];
     let mut paths = BTreeSet::new();
@@ -1036,6 +1058,7 @@ fn render(
             program: &parsed.program,
             environment,
             binary_names: &binary_names,
+            source_members: &mut source_members,
             edits: vec![],
             callbacks: &mut callbacks,
             frontiers: &mut frontiers,
@@ -1098,6 +1121,7 @@ fn render(
         text: BRIDGE_SOURCE.into(),
     });
     Ok(Rendered {
+        source_members,
         sources,
         callbacks,
         frontiers,
@@ -1145,6 +1169,7 @@ pub(crate) fn plan(
     }
     Ok(ForwardingHeaderPlan {
         environment,
+        source_members: rendered.source_members,
         cast_helpers,
         functional_helpers,
         originals: units.to_vec(),
@@ -1166,6 +1191,7 @@ pub(crate) struct JavacRequest {
 pub(crate) struct ExpectedDefinitionClosure {
     plan: ForwardingHeaderPlan,
     classes: BTreeMap<String, Arc<[u8]>>,
+    source_members: crate::jvm_source_members::SourceMemberCatalog,
     cast_helpers: crate::jvm_cast_helpers::CastHelperCatalog,
     functional_helpers: crate::jvm_functional_helpers::FunctionalFactoryCatalog,
     tool_sha256: BTreeMap<PathBuf, String>,
@@ -1173,6 +1199,9 @@ pub(crate) struct ExpectedDefinitionClosure {
     javac_arguments: Vec<std::ffi::OsString>,
 }
 impl ExpectedDefinitionClosure {
+    pub(crate) fn source_members(&self) -> &crate::jvm_source_members::SourceMemberCatalog {
+        &self.source_members
+    }
     pub(crate) fn functional_helpers(&self) -> &crate::jvm_functional_helpers::FunctionalFactoryCatalog {
         &self.functional_helpers
     }
@@ -1405,9 +1434,11 @@ pub(crate) fn compile_headers(
         }
         let cast_helpers = plan.cast_helpers.authenticate(&classes)?;
         let functional_helpers = plan.functional_helpers.authenticate(&classes)?;
+        let source_members = plan.source_members.authenticate(&classes)?;
         Ok(ExpectedDefinitionClosure {
             plan: plan.clone(),
             classes,
+            source_members,
             cast_helpers,
             functional_helpers,
             tool_sha256: before_tools.clone(),
@@ -1439,6 +1470,10 @@ mod tests;
 #[cfg(test)]
 #[path = "jvm_cast_helper_scaffold_tests.rs"]
 mod cast_helper_scaffold_contracts;
+
+#[cfg(test)]
+#[path = "jvm_source_member_scaffold_tests.rs"]
+mod source_member_scaffold_contracts;
 
 #[cfg(test)]
 #[path = "jvm_prethis_scaffold_selection_tests.rs"]

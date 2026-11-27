@@ -1,3 +1,22 @@
+A953 SOURCE MEMBER CATALOG — 2026-11-27 — CLI UNFULFILLED
+Read docs/commons-cli-source-member-checkpoint.txt. Source header rendering and
+compile_headers now retain an authenticated compiler-owned private original-lookup
+member catalog for represented method-reference owners. Exact Code/CP/ABI/owner/
+bytes/catalog nonce checked; no invented original methods or duplicate ClassKeys.
+Production MemberKey/binding/reference execution remains UNWIRED; fences intact.
+Promoted six code/test/runner files byte-equal passing frozen A953R1 source:
+30 selected tests incl ordinary callback parity PASS; final guards equal/reaped.
+R2 target-reuse rejection, R3 index compile failure and R4 pre-header Unicode
+original-functional-site failure retained; experiments reverted exactly to R1.
+No fresh full CLI/runtime/Numbers/RNG/CSV pass; latest full A951396/420 historical.
+Full CLI goal ACTIVE/unfulfilled. Next selected method-ref/LMF/carrier authority
+and per-member Source execution/closure; follow A952 caller-scope design.
+No live jobs/guards. Retired only terminal A953 build-targets with receipt;
+copied hosts/frozen sources/reports retained. About23GiB free; heavy builds serial,
+2GiB reserve. Keep A951normalR2/offlineCargo/pins/A663. Agents account-limited.
+
+----- Historical checkpoints below -----
+
 A952 CALLER-SCOPE ARCHITECTURE GATE — 2026-11-27 — CLI UNFULFILLED
 Read docs/commons-cli-caller-scope-design.txt before method-reference repair.
 One new JNI-hosted JDK contract passes class+interface original lookup, restricted
