@@ -1,3 +1,31 @@
+A956 ALL15 COMPILED SOURCE FACTORIES — 2026-11-27 — CLI UNFULFILLED
+Read docs/commons-cli-source-reference-factories-checkpoint.txt. Source-owned
+private static language factories now render original SAM generics/checked E,
+zero/one receiver capture and exact original method-reference expression. Code/
+CP/SAM/selected target/varargs plus Source owner/site/world/catalog nonce auth.
+No Source algorithm copying, fake method IDs, duplicate ClassKey or fence change.
+Pinned26 fresh SAM census precedes build:all15 concrete/no method vars/captures.
+Frozen focusedR2:34 selected tests incl callback parity PASS; generated adapter
+runtime child-loader/Class.forName/errors/bound receiver/null checks PASS inside
+catalog test. SAME host corpusR2:all15 original joins +all15 complete Source-header
+factories compile/authenticate PASS. All guards equal/reaped; nine code/checker
+files equal R2. Full CLI Rust/parity NOT PROVED, A951396/420 historical. GoalACTIVE.
+NEXT: wire SourceReferenceKey through per-member Metadata/MemberKey/binder and
+compiled-language creation operation; retain existing Source ClassKey. JDK targets
+have real JDK bodies, Source Options.addOptionGroup requires real Rust callback
+closure. No dummy body_operation/child exclusion. Public carrier typing and direct
+same-owner caller-sensitive API forwarders remain separate gaps. Keep full eager
+Converter family and all acceptance gates; do not stop at compile-only factories.
+Final optional-target regression also PASS: unknown SAM keeps metadata, no
+fabricated Source factory. General field_ops::graph_type may already handle Rust
+carrier projection; inspect before adding permission profiles. Type-only versus
+bound MethodReference.receiver planning must preserve actual source/value proof.
+No live jobs. Retired superseded A955R2/A956R1 targets with receipts; KEEP current
+A956R2 target/deps, copied hosts/frozen sources/reports, A951normalR2/offlineCargo/
+pins/A663. About18GiB free; heavy builds serial,2GiB reserve. Agents account-limited.
+
+----- Historical checkpoints below -----
+
 A955 ALL15 ORIGINAL REFERENCE FACTORIES — 2026-11-27 — CLI UNFULFILLED
 Read docs/commons-cli-original-reference-factories-checkpoint.txt. Selected refs
 now bind actual original LMFs by genuine parent ABI or exact static field flow,

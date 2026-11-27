@@ -119,6 +119,25 @@ fn implementation(
     header: &classfile::ClassHeader,
     site: &classfile::InvokeDynamicSite,
 ) -> Result<bool, String> {
+    implementation_tuple(
+        reference,
+        header,
+        site,
+        &row.sam_name,
+        &row.sam_declared,
+        &row.sam_instantiated,
+        &row.target_descriptor,
+    )
+}
+fn implementation_tuple(
+    reference: &VerifiedMethodReferenceSelection,
+    header: &classfile::ClassHeader,
+    site: &classfile::InvokeDynamicSite,
+    sam_name: &str,
+    sam_raw: &str,
+    sam_ground: &str,
+    target_descriptor: &str,
+) -> Result<bool, String> {
     let dynamic = site.dynamic();
     let bootstrap = dynamic.bootstrap();
     let handle = bootstrap.handle();
@@ -127,7 +146,7 @@ fn implementation(
         || member.owner() != "java.lang.invoke.LambdaMetafactory"
         || member.name() != "metafactory"
         || member.descriptor() != LMF
-        || dynamic.name() != row.sam_name
+        || dynamic.name() != sam_name
     {
         return Err("factory is not the exact standard LMF/SAM name".into());
     }
@@ -139,7 +158,7 @@ fn implementation(
     else {
         return Err("factory lacks exact LMF tuple".into());
     };
-    if raw != &row.sam_declared || ground != &row.sam_instantiated {
+    if raw != sam_raw || ground != sam_ground {
         return Err("factory SAM raw/ground tuple differs".into());
     }
     let is_static = reference.modifiers.iter().any(|m| m == "STATIC");
@@ -152,7 +171,7 @@ fn implementation(
     } else {
         reference.qualifier_descriptor.clone()
     };
-    if dynamic.descriptor() != format!("({capture}){}", row.target_descriptor) {
+    if dynamic.descriptor() != format!("({capture}){target_descriptor}") {
         return Err("factory receiver capture/target descriptor differs".into());
     }
     if selected_member(reference, target.member()) {
@@ -344,6 +363,97 @@ pub(crate) fn bind_factories(
     Ok(())
 }
 
+pub(crate) fn validate_compiled_factory(
+    reference: &VerifiedMethodReferenceSelection,
+    header: &classfile::ClassHeader,
+    name: &str,
+    descriptor: &str,
+) -> Result<(), String> {
+    let original = reference
+        .factory()
+        .ok_or("compiled reference factory lacks original LMF proof")?;
+    if header.binary_name() != reference.lexical_owner.component_binary()
+        || descriptor != original.dynamic.descriptor()
+    {
+        return Err("compiled factory moved original lexical owner or capture/target ABI".into());
+    }
+    let methods = header
+        .methods()
+        .iter()
+        .filter(|m| m.name() == name)
+        .collect::<Vec<_>>();
+    let [method] = methods.as_slice() else {
+        return Err("compiled Source factory absent/ambiguous".into());
+    };
+    if method.flags() != 0x000a || method.descriptor() != descriptor {
+        return Err("compiled Source factory must be exact private static ABI".into());
+    }
+    let abi = classfile::method_descriptor(descriptor)?;
+    let count = abi.parameters().len();
+    let code = method.code().ok_or("compiled Source factory has no Code")?;
+    let bytes = code.bytes();
+    let start = match count {
+        0 if bytes.len() == 6 && code.max_stack() == 1 && code.max_locals() == 0 => 0,
+        1 if abi.parameters()[0].is_reference()
+            && bytes.len() == 12
+            && code.max_stack() == 2
+            && code.max_locals() == 1 =>
+        {
+            if bytes[..3] != [0x2a, 0x59, 0xb8] || bytes[5] != 0x57 {
+                return Err("bound factory receiver/null-check sequence differs".into());
+            }
+            let member = header.member_reference(u16::from_be_bytes([bytes[3], bytes[4]]))?;
+            if member.kind() != classfile::MemberReferenceKind::Method
+                || member.owner() != "java.util.Objects"
+                || member.name() != "requireNonNull"
+                || member.descriptor() != "(Ljava/lang/Object;)Ljava/lang/Object;"
+            {
+                return Err("bound factory null check differs from JDK requireNonNull".into());
+            }
+            6
+        }
+        _ => {
+            return Err(
+                "compiled Source factory is not the exact zero/one-capture language adapter".into(),
+            );
+        }
+    };
+    if code.exception_handlers() != 0
+        || bytes[start] != 0xba
+        || bytes[start + 3..start + 6] != [0, 0, 0xb0]
+    {
+        return Err("compiled Source factory contains unexpected Code/handlers".into());
+    }
+    let sites = header.invoke_dynamic_sites(name, descriptor)?;
+    let [site] = sites.as_slice() else {
+        return Err("compiled factory has no unique actual invokedynamic".into());
+    };
+    if site.bci() != start as u32 {
+        return Err("compiled factory invokedynamic moved".into());
+    }
+    let [
+        classfile::BootstrapArgument::MethodType(raw),
+        _,
+        classfile::BootstrapArgument::MethodType(ground),
+    ] = original.dynamic.bootstrap().arguments()
+    else {
+        return Err("original LMF tuple incomplete".into());
+    };
+    let adapter = implementation_tuple(
+        reference,
+        header,
+        site,
+        original.dynamic.name(),
+        raw,
+        ground,
+        &abi.result().descriptor(),
+    )?;
+    if adapter != original.empty_varargs_adapter {
+        return Err("compiled factory changed original varargs adaptation".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,13 +484,15 @@ mod tests {
             files.push(path);
         }
         let jdk = PathBuf::from(std::env::var_os("JAVA_HOME").expect("explicit JDK required"));
-        let env = VerifiedOriginalEnvironment::analyze_jvm(&OwnedOriginalAnalysisRequest {
-            jdk_home: jdk,
-            source_files: files,
-            encoding: OriginalEncoding::Utf8,
-            workspace: root.join("owned"),
-        })
-        .unwrap();
+        let env = Arc::new(
+            VerifiedOriginalEnvironment::analyze_jvm(&OwnedOriginalAnalysisRequest {
+                jdk_home: jdk,
+                source_files: files,
+                encoding: OriginalEncoding::Utf8,
+                workspace: root.join("owned"),
+            })
+            .unwrap(),
+        );
         let observations = env.functional_observations();
         let rows=observations.iter().filter(|o|o.original_site().kind()==FunctionalSiteKind::MethodReference).map(|o| {
             let reference=o.selected_reference();let factory=reference.and_then(|r|r.factory());
@@ -394,10 +506,42 @@ mod tests {
                 "original_class_sha256":factory.map(|f|f.class_sha256()),
                 "empty_varargs_adapter":factory.is_some_and(|f|f.uses_empty_varargs_adapter())})
         }).collect::<Vec<_>>();
+        let units = sources
+            .iter()
+            .map(|row| {
+                crate::jvm_source_scaffold::SourceUnit::read(
+                    row["path"].as_str().unwrap(),
+                    crate::source_input::SourceEncoding::Utf8,
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let headers = crate::jvm_source_scaffold::plan(env.clone(), &units).unwrap();
+        let compiled = crate::jvm_source_scaffold::compile_headers(
+            &headers,
+            &crate::jvm_source_scaffold::JavacRequest {
+                jdk_home: std::env::var_os("JAVA_HOME").unwrap().into(),
+                workspace: root.join("source-headers"),
+                classpath: vec![],
+            },
+        )
+        .unwrap();
+        let generated=compiled.source_members().references().iter().map(|key| {
+            key.validate_in(&compiled).unwrap();
+            serde_json::json!({"source":key.selection().source(),"expression":key.site().original_expression(),
+                "owner":key.binary_name(),"method":key.name(),"descriptor":key.descriptor(),
+                "original_target":key.selection().name(),"original_owner":key.selection().owner().component_binary()})
+        }).collect::<Vec<_>>();
         std::fs::write(root.join("reference-factories.json"),serde_json::to_vec_pretty(&serde_json::json!({
-            "scope":"original LMF joins only; not Source execution/translation/parity", "references":rows,
+            "scope":"original LMF and compiled Source language factories; not whole translation/parity", "references":rows,
+            "source_factory_count":generated.len(),"source_factories":generated,
         })).unwrap()).unwrap();
         assert_eq!(rows.len(), 15);
+        assert_eq!(
+            generated.len(),
+            15,
+            "every production method reference needs an authenticated compiled Source factory"
+        );
         assert!(
             rows.iter().all(|r| r["matched"] == true),
             "inspect reference-factories.json for unjoined production sites"

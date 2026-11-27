@@ -6,6 +6,8 @@ use crate::{
     original_java_authority::OriginalDeclarationId,
 };
 use std::{collections::BTreeMap, sync::Arc};
+mod reference_factories;
+pub(crate) use reference_factories::SourceReferenceKey;
 
 pub(crate) const LOOKUP_DESCRIPTOR: &str = "()Ljava/lang/invoke/MethodHandles$Lookup;";
 
@@ -19,6 +21,7 @@ struct LookupSpec {
 #[derive(Clone, Default)]
 pub(crate) struct SourceMemberPlan {
     lookups: Vec<LookupSpec>,
+    references: Vec<reference_factories::ReferenceSpec>,
 }
 impl SourceMemberPlan {
     /// Called only after the scaffold has matched the genuine type declaration
@@ -61,7 +64,8 @@ impl SourceMemberPlan {
                 return Err("ambiguous compiler Source member owner".into());
             }
         }
-        Ok(SourceMemberCatalog { lookups })
+        let references=reference_factories::authenticate(&self.references,classes)?;
+        Ok(SourceMemberCatalog { lookups,references })
     }
 }
 
@@ -94,7 +98,9 @@ impl SourceLookupKey {
 #[derive(Clone, Default)]
 pub(crate) struct SourceMemberCatalog {
     lookups: BTreeMap<String, SourceLookupKey>,
+    references: Vec<SourceReferenceKey>,
 }
 impl SourceMemberCatalog {
+    pub(crate) fn references(&self) -> &[SourceReferenceKey] { &self.references }
     pub(crate) fn lookup(&self, binary: &str) -> Option<&SourceLookupKey> { self.lookups.get(binary) }
 }

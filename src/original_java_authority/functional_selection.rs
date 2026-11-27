@@ -710,6 +710,13 @@ fn parse_row_with_parameters(f:&[String],sources:&BTreeMap<PathBuf,String>,parse
         reference: None,
     };
     if !positive {
+        if kind==FunctionalSiteKind::MethodReference && !f[18].is_empty() {
+            let target=graph(&f[18])?;
+            if executable_types::graph_descriptor(&target).as_deref()!=Some(row.target_descriptor.as_str()) {
+                return Err("reference SAM target graph/erasure differ".into());
+            }
+            row.target_graph=Some(target);
+        }
         if row.frontier.is_empty() || !f[46].is_empty() {
             return Err(
                 "unsupported functional row has no frontier or claims positive position proof"

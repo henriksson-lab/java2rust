@@ -976,9 +976,17 @@ impl<'a> Emitter<'a> {
         let body = field(node, "body")?;
         if self.environment.is_some() && children(body).into_iter().any(owns_reference) {
             let names = owner.source_names.as_ref().ok_or("Source lookup owner names missing")?;
-            let replacement = self.source_members.add_lookup(
+            let mut replacement = self.source_members.add_lookup(
                 owner_id(owner)?.clone(), &names.binary, &self.unit.source,
             )?;
+            for observation in self.environment.unwrap().functional_observations() {
+                if observation.source()!=self.unit.path() {continue;}
+                let Some(reference)=observation.selected_reference() else {continue};
+                if reference.lexical_owner().source_declaration()!=Some(owner_id(owner)?) {continue;}
+                if let Some(text)=self.source_members.add_reference(reference,owner_id(owner)?,&self.unit.source)? {
+                    replacement.push_str(&text);
+                }
+            }
             let at = body.end_byte().checked_sub(1).ok_or("Source lookup body boundary missing")?;
             self.edits.push(Edit { range: at..at, replacement });
         }

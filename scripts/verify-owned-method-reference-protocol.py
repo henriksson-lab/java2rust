@@ -64,7 +64,14 @@ def main():
                 result['compiled_collector'] = classes
                 protected.update(support.file_rows([work/'classes'/p for p in classes]))
         rows = []
+        sam_targets = []
         for line in (work/'owned-packet.stdout').read_text().splitlines():
+            if line.startswith('FUNCTIONAL_SELECTION_V1\t'):
+                f=[base64.b64decode(v,validate=True).decode() for v in line.split('\t')[1:]]
+                if f[10]=='METHOD_REFERENCE':
+                    sam_targets.append({'source':f[0],'expression':f[13],'target_graph':f[18],
+                        'target_descriptor':f[19],'sam_raw':f[25],'sam_ground':f[26],
+                        'sam_parameters':f[27],'sam_result':f[28]})
             if line.startswith(('FUNCTIONAL_REFERENCE_SELECTION_V1\t','FUNCTIONAL_REFERENCE_SELECTION_V2\t')):
                 fields=[base64.b64decode(v,validate=True).decode() for v in line.split('\t')[1:]]
                 if len(fields) not in (26,30): raise RuntimeError('reference schema mismatch')
@@ -76,7 +83,7 @@ def main():
                     'parent_descriptor':fields[27] if len(fields)==30 else None,
                     'parent_scope':fields[29] if len(fields)==30 else None})
         result.update(status='PASS_PROTOCOL_ONLY_NOT_TRANSLATION_OR_PARITY', references=rows,
-                      sources=len(files), selected=sum(r['status']=='SELECTED' for r in rows))
+                      sources=len(files), sam_targets=sam_targets, selected=sum(r['status']=='SELECTED' for r in rows))
         if args.cli_factories_checkpoint:
             result['status']='RUNNING'
             checkpoint=args.cli_factories_checkpoint.resolve()
@@ -107,8 +114,10 @@ def main():
             report=work/'rust-corpus/reference-factories.json'
             result['original_cli_factories']={'path':str(report),'sha256':support.sha(report),
                 'report':json.loads(report.read_text())}
+            if result['original_cli_factories']['report'].get('source_factory_count')!=15:
+                raise RuntimeError('checkpoint lacks all15 authenticated compiled Source factories')
             protected.update(support.file_rows([report]))
-            result['status']='PASS_PROTOCOL_AND_ORIGINAL_CLI_FACTORIES_NOT_TRANSLATION_OR_PARITY'
+            result['status']='PASS_PROTOCOL_AND_COMPILED_CLI_FACTORIES_NOT_TRANSLATION_OR_PARITY'
     except BaseException as exc:
         result.update(status='FAIL_PRESERVED', error=repr(exc)); raise
     finally:

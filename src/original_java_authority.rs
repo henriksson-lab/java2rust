@@ -10,6 +10,7 @@ mod functional_sites;
 mod functional_selection;
 mod method_type_parameters;
 pub(crate) use method_type_parameters::VerifiedMethodTypeParameter;
+pub(crate) use functional_selection::VerifiedMethodReferenceSelection;
 pub(crate) use functional_selection::{VerifiedFunctionalSelection,VerifiedFunctionalParameter,VerifiedLambdaImplementation,FunctionalBodyKind,VerifiedFunctionalFactorySite,VerifiedFunctionalReturnAdaptation,VerifiedFunctionalReturnSite,FunctionalReturnConversion};
 mod constructor_selection;
 mod constructor_argument_adaptation;

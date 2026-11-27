@@ -34,8 +34,13 @@ pub(crate) struct VerifiedMethodReferenceSelection {
     parent: Option<ReferenceParent>,
     factory: Option<VerifiedReferenceFactory>,
     factory_frontier: String,
+    target_type: Option<OriginalJavaTypeSelection>,
 }
 impl VerifiedMethodReferenceSelection {
+    pub(crate) fn target_type(&self) -> Option<&OriginalJavaTypeSelection> { self.target_type.as_ref() }
+    pub(crate) fn validate_compiled_factory(&self,header:&classfile::ClassHeader,name:&str,descriptor:&str)->Result<(),String> {
+        factories::validate_compiled_factory(self,header,name,descriptor)
+    }
     pub(crate) fn factory(&self) -> Option<&VerifiedReferenceFactory> {
         self.factory.as_ref()
     }
@@ -341,6 +346,7 @@ fn selected(
         parent,
         factory: None,
         factory_frontier: "UNVERIFIED_ORIGINAL_FACTORY".into(),
+        target_type: row.target_graph.clone(),
     }))
 }
 
@@ -605,6 +611,17 @@ public class ReferenceProbe {
             attach(&mut rows, frames, summary, &env.sources, &mut parsed)
         };
         check(frames.clone(), Some(summary.clone())).unwrap();
+        // A selected member may outlive an unsupported/unnameable SAM typing
+        // observation. Retain metadata; never manufacture a compilable target.
+        let mut opaque=epoch.rows.clone();
+        for row in &mut opaque {row.target_graph=None;row.reference=None;}
+        let mut parsed=env.sources.iter().map(|(p,s)|(p.clone(),crate::parser::parse_java_source(s))).collect();
+        attach(&mut opaque,frames.clone(),Some(summary.clone()),&env.sources,&mut parsed).unwrap();
+        bind_factories(&mut opaque,&epoch.classes).unwrap();
+        let reference=opaque.iter().filter_map(|r|r.reference.as_ref()).find(|r|r.factory().is_some()).unwrap();
+        assert!(reference.target_type().is_none());
+        assert!(crate::jvm_source_members::SourceMemberPlan::default().add_reference(reference,
+            reference.lexical_owner().source_declaration().unwrap(),reference.original_site().original_source()).unwrap().is_none());
         for (axis, value) in [
             (3, "different::expression"),
             (7, "NEW"),
