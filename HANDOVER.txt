@@ -1,3 +1,25 @@
+A952 CALLER-SCOPE ARCHITECTURE GATE — 2026-11-27 — CLI UNFULFILLED
+Read docs/commons-cli-caller-scope-design.txt before method-reference repair.
+One new JNI-hosted JDK contract passes class+interface original lookup, restricted
+lookup negatives, source child loader/init, nest/private access and actual LMF.
+Same-host replay has equal source/tool/host guards and children reaped. This is a
+runtime feasibility gate; production translator/runtime logic is unchanged.
+Latest CLI remains A951396/420, current public132/11 and generic9/4/7 parity.
+Full420 Rust/full behavioral acceptance UNPROVED; goalACTIVE. New work needs
+source-owned private compiler adapter members with separate opaque membership
+proofs, actual selected member-ref facts and carrier access facts. Keep direct
+caller-sensitive API actors distinct from hidden language-method-reference actors.
+Actual15 include unbound Integer::compareTo and bound SOURCEthis::addOptionGroup;
+no static/Ctor-only assumption, fakeSourceIDs or implicit child-body exclusion.
+Maintained focused runtime host list now runs caller_scope. Runtime test outputs
+in .tmp/a952-runtime-caller-r2; archived prototype failures are explained in design.
+No live jobs/guards. Heavy builds serial,2GiB reserve, about25GiB free. Preserve
+A951normalR2 deps/copiedpair/source/evidence/offlineCargo/pins/A663. Agents remain
+account-limited. Next: implement the coherent Source-owned adapter catalog and
+member-reference producer/binding/closure path; keep full eager family in scope.
+
+----- Historical checkpoints below -----
+
 A951 GENERIC SUPPLIERS VERIFIED — 2026-11-27 — full CLI UNFULFILLED
 Read docs/commons-cli-generic-supplier-checkpoint.txt for current proof/history.
 Original method binder/erasure receipts now preserve scoped logical T across

@@ -1,0 +1,99 @@
+A952 METHOD-REFERENCE CALLER SCOPE — verified architecture gate, 2026-11-27
+
+CLI delivery remains396/420 diagnostic methods from A951. This checkpoint adds
+one JNI-hosted JDK contract and a rewrite plan, not new translator support or a
+fresh corpus/Numbers/RNG/CSV pass. Full CLI goal remains active/unfulfilled.
+
+Verified JDK19 facts
+The new runtime/java-jvm/tests/caller_scope.rs contract compiles isolated test-data
+classes into a child URLClassLoader with platform-loader parent, then invokes the
+probe through the actual JNI runtime. It checks:
+- A same-loader helper cannot invoke a private constructor in another nest.
+- privateLookupIn on the source class can report full privilege yet still fail
+  caller-sensitive method lookup: the original lookup context is missing.
+- A lookup created by MethodHandles.lookup inside the real source owner can bind
+  Constructor.newInstance with that source nest's access and Class.forName with
+  its child loader. Handle lookup does not initialize the eventual class target;
+  actual invocation initializes it once; missing-class messages match.
+- An original lookup created in a SOURCE INTERFACE also supports Class.forName
+  and LambdaMetafactory linkage. This is required for Converter.CLASS.
+- Method references have hidden-lambda caller actors. Actual Java
+  Constructor::newInstance and raw source-scoped LMF both report the source-owner
+  lambda prefix on denied foreign-private access. A direct source forwarding
+  method reports the source class instead. Do not conflate these two contracts.
+  Hidden ordinals/addresses are implementation details; caller owner/loader/access
+  and the actual exception type remain observable requirements.
+
+One current contract passed in .tmp/a952-runtime-caller-r2/cargo.stdout, then the
+SAME actual standalone test host passed guarded replay in RESULT.json, terminal
+PASS_SAME_ARTIFACT_JDK_CALLER_SCOPE_NOT_TRANSLATOR_DELIVERY. Final protected runtime
+source/tools/host rows equal and every child reaped. RUST_MIN_STACK=8388608,
+external javac -J-Xss8m, Jvm::start(...,true) enables -Xcheck:jni, JDK19, opt0/debug0,
+incrementalfalse, clean Java option environment, UTC/C.UTF-8. No production runtime
+logic changed. The maintained verify-jvm-callback-checkpoint.py runtime host list
+now includes caller_scope, so the test stays in the established verification flow.
+Direct replay:
+JAVA2RUST_JVM_JDK="$JAVA_HOME" RUST_MIN_STACK=8388608 cargo test --manifest-path runtime/java-jvm/Cargo.toml --offline --locked --test caller_scope -- --test-threads=1
+Use the established offline Cargo/JDK environment and a separate small target.
+Earlier pure-Java probes R1..R4 are retained under .tmp/a952-caller-lookup-r*.
+R1's denied restricted lookup is real failure evidence. R3's direct-API versus
+method-reference actor difference is explained by R4's actual Java reference,
+not silently treated as a reference implementation bug. Runtime R1 sources before
+the interface extension are archived in source-before-interface; its older root
+source paths are historical. Current R2 is the class AND interface contract.
+
+Actual full method-reference census (syntax verified from owned CLI packet)
+Converter: Class::forName, File::new, Paths::get, URL::new.
+TypeHandler: FileInputStream/BigInteger/BigDecimal constructors; Long/Integer/
+Short/Byte/Double/Float parser references.
+HelpFormatter: Integer::compareTo (unbound receiver, two Integer SAM arguments,
+primitive I result).
+Options: this::addOptionGroup (bound SOURCE receiver, void SAM discarding the
+Options return). These last two must be in the design; all15 are not merely static
+JDK or constructor references. The current packet has no selected-member grant for
+these references. Their diagnostic presence is not execution authority.
+
+Required coherent implementation, not implemented by this checkpoint
+1. Export actual pre-GENERATE Trees.getElement selections for member references:
+original site/context, qualifier mode/type/span, member kind/owner/module/origin/
+modifiers/erased ABI, varargs/adaptation facts, and genuine SOURCE declaration IDs
+when present. Bind each to actual original LMF sites. Reuse static-final field
+store anchoring; named contexts need the genuine parent JVM signature and unique
+selected-target/SAM match. Validate Paths.get's actual varargs adapter Code; never
+infer lambda$ names/ordinals or invent OriginalCallSite/MethodDecl nodes.
+2. Add an authenticated catalog of compiler-owned PRIVATE STATIC source-header
+adapter/factory members. Caller-sensitive factories must have the original lexical
+owner. Source-private forwarding members serve direct platform calls; raw
+method-reference factories preserve the distinct language-reference caller actor.
+These are compiler-owned members with separate opaque keys, not original members.
+Verify expected source class bytes, exact member/Code recipe and catalog nonce.
+Source algorithms still execute in Rust. Re-emitting Target::member is a language
+adapter, and cannot license copying arbitrary Source lambda bodies into Java.
+3. Integrate through jvm_source_scaffold rendering and compile_headers,
+ExpectedDefinitionClosure authentication, operation planning and jvm_binding_emit.
+Use the existing genuine Source ClassKey plus a PER-MEMBER compiler-owned proof.
+Do not add duplicate class-census rows for the same source binary: graph_type
+requires a unique expected Source definition. Existing private declared JNI member
+lookup/invoke can execute these members; do not relax arbitrary Source access.
+Metadata binding must not invoke the source helper or initialize the source owner
+prematurely. Execute only at the original active-use point after correct argument
+and receiver evaluation. Keep the current caller-sensitive fence until such a
+positive authenticated execution recipe actually exists.
+4. Replace casual JDK carrier name expansion with actual public/access/exported
+carrier facts. Needed types include File/URL/Path/Number/Date/wrappers and checked
+exceptions. Preserve source identities, generic erasures and actual bootstrap
+loader ownership. Account for varargs, JVM boxing of primitive parser results,
+primitive compareTo return, bound this, receiver null/evaluation order and return
+discard. Existing lambda-only helper Spec/body_operation assumptions need an
+explicit compiled-language-adapter capability; no silent child-body bypass.
+5. SOURCE method-reference targets must link their actual Rust callback/reachable
+closure (Options.addOptionGroup), while JDK targets retain their real JDK bodies.
+Verify the whole eager17-entry/eight-field converter family before calling the
+ordinary typed endpoint supported. Keep captures, Character boxing/arrays,
+protected completion and remaining reference-lowering failures visible.
+
+This crosses producer facts, storage/signatures, header generation, member binding,
+closure manifests and consumers. Batch it coherently and timebox repair loops.
+Use the A951 operand-census/protocol preflight rule before expensive normal builds.
+The pinned Java sources and generated production bodies remain untouched. No goal
+scope change, pause or completion. Preserve A663 and current A951 normal R2 evidence.

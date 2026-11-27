@@ -265,9 +265,9 @@ def main(argv=None):
             env.update(CARGO_PROFILE_DEV_OPT_LEVEL='0',CARGO_PROFILE_TEST_OPT_LEVEL='0')
             env['CARGO_TARGET_DIR']=str(runtime)
             manifest=source/'runtime/java-jvm/Cargo.toml';cmd=[cargo,'test','--offline','--locked','--manifest-path',str(manifest),'--no-run','--message-format=json']
-            for name in ['authenticated_callbacks','callbacks','fields','platform','interfaces']:cmd+=['--test',name]
+            for name in ['authenticated_callbacks','callbacks','fields','platform','interfaces','caller_scope']:cmd+=['--test',name]
             run('runtime-build',cmd);records=support.cargo_records(work/'runtime-build.stdout')
-            for name in ['authenticated_callbacks','callbacks','fields','platform','interfaces']:
+            for name in ['authenticated_callbacks','callbacks','fields','platform','interfaces','caller_scope']:
                 record=support.cargo_role(records,manifest,name,['test'],True);executable=support.copy_artifact(record['executable'],work/'producer'/name,artifacts);result['roles'][name]={'path':executable,'sha256':artifacts[executable],'cargo_artifact':record};save();all_names,ignored_names=host_catalogue(name,executable);cohort('runtime-'+name,executable,all_names,ignored_names,'')
             entry=run('runtime-docs',[cargo,'test','--offline','--locked','--manifest-path',str(manifest),'--doc'],must_pass=False)
             text=(work/'runtime-docs.stdout').read_text();observed=support.observed_tests(text);entry['verdict']=support.verdict(text,[n for n,s in observed]);entry['verdict']['exact_nonzero_pass']&=len(observed)==a.expected_runtime_docs;save()
