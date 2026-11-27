@@ -1,3 +1,12 @@
+Latest production-entry checkpoint, 2026-11-27:
+Read docs/jvm-component-delivery-checkpoint.txt. Normal CLI/publicowned callback
+compilation now passes All10callback/9row independent parity; changedexternaloracle
+passes on SAMEauthenticatedcompiler pair and SAMEgeneratedcomponent/assets with
+NOtranslatorrebuild. StrictIRpublication+15focused contracts PASS. This establishes
+the production entry, NOT fullCLI acceptance. Latest CLI372/420+93/131 remainA942
+attribution. Next move the actual CLI oracle/caller onto this normal entry with
+complete selection discovery; preserve all final acceptance requirements.
+
 Current user-authorized strategy revision, 2026-11-27:
 Read docs/commons-cli-delivery-strategy.txt as the governing execution strategy.
 Full CLI acceptance scope below is unchanged. Prioritize complete semantic feature

@@ -1,3 +1,18 @@
+A943 VERIFIED NORMAL COMPILATION ENTRY — 2026-11-27 — full CLI UNFULFILLED
+Read docs/commons-cli-delivery-strategy.txt, then
+docs/jvm-component-delivery-checkpoint.txt. NormalCLI/publicownedcomponent path
+nowworks: All10callbacks/9rows parity, strictIRpublication guard, exactdiagnostic
+selection and provenancebundle. Focus15PASS; cargo checktestsPASS; Python48+14PASS.
+Actualexternaloracleassertionchanged andpassedR2 SAMEpair/source/component/assets
+NOtranslatorrebuild. FreshnormalR1 +R2explicitdep-info supplementattribution, all
+guardsEqual/reapedtrue. KeepR1normal-targetforbootstrap; copiedpairs419MiBeach.
+Noactivejobs/guards. GoalACTIVE; latestfullCLI372/420+actual93/131 remainA942,
+notnewA943fullclaims. NextrealCLIexternaloracle/caller+completeprecompilemanifest
+forselection+normal-entry93/131 validation, then sharedsemanticfeaturebatches.
+NoA663promotion. No broad runtime/Numbers/RNG/CSV rerun thisorchestrationbatch.
+
+----- Historical handover notes below -----
+
 A942 VERIFIED ACTIVE CHECKPOINT — 2026-11-27 — full CLI UNFULFILLED
 Read docs/commons-cli-delivery-strategy.txt FIRST, then
 docs/commons-cli-invocation-consumers-checkpoint.txt. User revised strategy toward

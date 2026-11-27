@@ -56,6 +56,8 @@ CORE[1:1]=[('invocation-view-authority','original_java_authority::executable_ada
 CORE_MINIMUM.update({'invocation-view-authority':2,'vararg-consumer-authority':2,'invocation-consumer-parity':1})
 CORE += [('native-negated-equality','lower::native_stream_consumer_contracts::negated_stream_equals_uses_original_dispatch_before_operator_shortcuts')]
 CORE_MINIMUM['native-negated-equality']=1
+CORE += [('component-bundle','jvm_component::bundle::tests::')]
+CORE_MINIMUM['component-bundle']=3
 
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'
 PIN_SHA='9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1'
@@ -220,6 +222,7 @@ def main(argv=None):
         cli_host=support.copy_artifact(cli_record['executable'],work/'producer/cli-libtest',artifacts);result['roles']['cli-libtest']={'path':cli_host,'sha256':artifacts[cli_host],'cargo_artifact':cli_record};save()
         cli_names,cli_ignored=host_catalogue('cli',cli_host)
         cohort('audit-cli-contracts',cli_host,cli_names,cli_ignored,'jvm_audit_cli_contracts::',count=4)
+        cohort('component-cli-contracts',cli_host,cli_names,cli_ignored,'jvm_component_cli_contracts::',count=3)
         selected_contracts=contract_labels(a.contract_cohort)
         ordered=ordered_contracts(a.contract_cohort)
         result['scope']['contract_cohorts']=[label for label,_ in ordered]

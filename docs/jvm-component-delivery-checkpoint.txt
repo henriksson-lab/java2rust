@@ -1,0 +1,102 @@
+A943 VERIFIED NORMAL COMPONENT ENTRY — 2026-11-27 — full CLI UNFULFILLED
+
+Purpose and implementation
+The normal CLI and public owned API now compile SOURCE callbacks through the
+existing analyzer, scaffold, sealed plans and emitter. The public entry is
+jvm_component::compile_callbacks(CallbackComponentRequest). It exposes no sealed
+compiler witnesses. The older primitive field-body API is preserved.
+
+Normal command:
+  new-java2rust jvm-component --primary source-directory --jdk-home JDK19 \
+    --workspace fresh-analysis-directory --out-dir fresh-output-directory
+The output parent must already exist. Output contains component.rs, authenticated
+jvm-classes assets and component-manifest.json. The ready manifest is written last,
+after output hashes are checked. Existing output is refused. Workspace/output
+cannot overlap loaded source parents or the selected JDK.
+
+Default All selects the entire fresh callback census, rejects native non-callback
+frontiers and requires no unbound callbacks. Every emitted function now passes the
+existing typed IR inspection before publication: compile errors, opaque body nodes
+and unsupported array representations reject emission. Diagnostic audit behavior
+is unchanged; deliberate shared runtime text and signature spelling are excluded
+from body inspection.
+
+--selection selection.json explicitly requests a selected diagnostic component:
+  {"schema":1,"callbacks":[ ... exact callback identities ... ]}
+Identities can be copied from a component manifest. Exact source path/digest/codec,
+kind, owner/declaration, original range and action/argument/constructor data must
+match the freshly analyzed census. Numeric IDs are optional consistency checks,
+never standalone authority. Omitted callbacks remain explicit runtime failures and
+are listed as the exact complement. Such a bundle never claims whole delivery.
+A convenient precompile manifest for real CLI inputs whose All compilation fails
+is followup work; existing audit lacks some constructor-argument identity fields.
+The manifest records sources, original observations/helper/header hashes, classes,
+tools, dependencies, Rust/assets hashes and explicit compilation/parity NOT ATTEMPTED.
+An emitted bundle is not a Rust-compilation or execution verdict.
+
+Fresh evidence
+.tmp/a943-delivery-r1/RESULT.json VERIFIED_FIXTURE_DELIVERY, final guards equal,
+all children reaped. Normal CLI + regular rlib authenticated in one Cargo epoch,
+opt1/debug0/assertions+overflow checks. Producer build170.03s; component15.46s;
+generated build2.67s; generated execution0.12s. This fixture is not a benchmark
+for the much larger CLI closure.
+CLI SHA256: 6f3236d073d223533507cbf354ce5be9506534dc641bd45c363c654cf9fb80db
+rlib SHA256:32d0e7e7ea5520d9ee7ce486ab616748bc4fb0a031ddd12d69f385bebb4f284d
+
+All10 callbacks/9 independent original-Java/generated-Rust rows pass. The two-file
+SOURCE fixture covers static reference initialization, instance initialization,
+constructor/final stores and order, aliases/nulls, mutation, retained Throwable
+identity and throw-null NPE. Original algorithms and oracle are absent from the
+generated JVM classpath; the thin caller uses actual fields/methods. Original Java
+and javac use8MiB stacks; Rust uses RUST_MIN_STACK=8388608; JNI checks enabled.
+A suspected reference-field-initializer frontier did NOT reproduce; fixture kept
+unchanged. Do not report this hypothesis as a failure or an implemented fix.
+
+.tmp/a943-focused-r1/RESULT.json PASS_BOUNDED_CHECKPOINT,15 executions:
+CLI audit4 +component CLI3, owned preparation1, bundle contracts3, strict body
+inspection3, basic actual callback parity1. All bookends equal/children reaped.
+Cargo check --tests passes; Python verifier48 and dep-info14 tests pass. Runtime
+suite and broad Numbers/RNG/CSV preservation were not newly run; runtime/backend
+semantics are unchanged by this orchestration/publication batch.
+
+Verified faster oracle iteration
+.tmp/a943-delivery-r2/RESULT.json VERIFIED_FIXTURE_DELIVERY. A new independent
+assertion in external DeliveryOracle.java passes with the SAME compiler pair,
+production sources, emitted component and class assets, and the same9-row stdout.
+There is NO normal-build command in R2. The current oracle assertion is retained.
+.tmp/a943-preparation/REUSE-DELTA.json records exact before/after hashes.
+
+Maintained runner: scripts/verify-jvm-component-delivery.py. A fresh run freezes
+sources/tools and the actual Cargo dependency trees, builds/authenticates a normal
+pair, emits the All bundle, compiles a separate original oracle and generated host,
+and compares exact stdout. --producer-checkpoint reuses a successful fresh normal
+checkpoint with explicit old compiler attribution, never a fresh compiler claim.
+Actual Cargo dep-info proves fixture and precisely reviewed recipe paths were NOT
+compiled inputs; both CLI533 and library532 inputs are authenticated. Missing,
+malformed or intersecting dependency evidence rejects reuse. Pure tests cover these
+negative contracts. New fresh receipts retain their dep-info proof for reuse.
+
+R1 predates this runner-proof addition. R2 uses explicit --producer-proof
+.tmp/a943-dep-info-review/ACTUAL-PROOF.json, an independently authenticated CURRENT
+supplement from R1's retained Cargo outputs, not a fictional historical bookend.
+Old recipe bytes are checked at frozen R1 copies, current recipe/tools separately;
+only the fixture and exact3 noncompiled recipe paths may differ. Old RESULT remains
+immutable. Keep R1 normal-target while this bootstrap path is needed: it checks
+original outputs as well as retained dep-info. Future fresh receipts have retained
+proofs and do not need this bootstrap. No further translator/core rebuild was
+needed because all actual compiled source inputs stayed unchanged.
+
+Disk and status
+Before overlap, old closed caches were authenticated/retired with retained copied
+producers: .tmp/a943-preparation/CACHE-CLEANUP.json. Peak capacity was budgeted for
+both fresh producers and component hosts with2GiB reserve. Reused pairs currently
+copy immutable419MiB producer directories; account for that cost in future runs.
+Avoid uncoordinated agent builds. All A943 jobs are terminal; no active guards.
+
+Latest full CLI diagnostic remains A942372/420, not a newly rerun A943 audit.
+Actual93/131 CLI parity remains A942 attribution. Whole CLI generated-crate/full
+behavior acceptance remains unproved; this fixture establishes the production
+entry, not completion. Next externalize the real CLI oracle/caller, expose complete
+selection discovery and verify its existing93/131 slice through the normal entry.
+Then prioritize shared semantic features and a bounded functional-object slice.
+Preserve unverified A663 and other Commons backlog. Goal ACTIVE.

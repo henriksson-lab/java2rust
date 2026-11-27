@@ -221,6 +221,13 @@ pub(crate) struct SelectedCallbacks {
 
 pub use crate::jvm_callback_audit::{JvmAuditReport, JvmAuditRequest, audit};
 
+#[path = "jvm_component_bundle.rs"]
+mod bundle;
+pub use bundle::{
+    CallbackBundle, CallbackComponentRequest, CallbackIdentity, CallbackSelection,
+    CallbackSelectionManifest, compile_callbacks,
+};
+
 /// Shared callback preparation is borrowed only for one closure invocation.
 /// It is neither a self-referential owner nor a new SOURCE execution receipt.
 pub(crate) struct PreparedCallbackFrame<'a> {

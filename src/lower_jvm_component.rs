@@ -23,9 +23,8 @@ pub(super) fn emit(plans: &[BoundBodyPlan<'_, '_>], ctx: LowerCtx) -> Result<Rus
         if !std::ptr::eq(metadata, plan.metadata()) {
             return Err("selected JVM bodies require one current metadata plan".into());
         }
-        file.items.push(RustItem::Function(
-            emit_one(plan, ordinal, ctx).map_err(|error| error.detail)?,
-        ));
+        let function = emit_one(plan, ordinal, ctx).map_err(|error| error.detail)?;
+        file.items.push(RustItem::Function(strict_body(function)?));
     }
     Ok(file)
 }
@@ -392,6 +391,19 @@ pub(super) fn audit(
         .collect())
 }
 
+/// Strict publication inspects only a selected function's typed body. Shared
+/// runtime text and signature spelling are not body IR and are not inspected.
+fn strict_body(function: RustFunction) -> Result<RustFunction, String> {
+    let issues = inspect_body(&function);
+    if !issues.is_empty() {
+        return Err(format!(
+            "selected JVM body {} contains unpublished lowering frontiers: {:?}",
+            function.name, issues
+        ));
+    }
+    Ok(function)
+}
+
 fn inspect_body(function: &RustFunction) -> Vec<JvmBodyIrIssue> {
     use crate::rust_ir::visit_mut::{self, VisitMut};
     struct Inspect {
@@ -520,29 +532,36 @@ mod audit_contracts {
             if arguments == &vec![RustExpr::Literal("\"first frontier\"".into())])
         );
         assert_eq!(issues, inspect_body(&original));
+        let rejected = strict_body(original).unwrap_err();
+        assert!(rejected.contains("jvm_lowered_compile_error"));
+        assert!(rejected.contains("first frontier"));
+        assert!(rejected.contains("second frontier"));
     }
 
     #[test]
     fn opaque_body_leaves_are_incomplete_even_without_compile_error() {
-        let issues = inspect_body(&function(vec![
+        let original = function(vec![
             RustStmt::Raw("opaque_statement();".into()),
             RustStmt::Return(Some(RustExpr::Block {
                 stmts: vec![],
                 tail: Some(Box::new(RustExpr::Raw("opaque_expression()".into()))),
             })),
-        ]));
+        ]);
+        let issues = inspect_body(&original);
         assert_eq!(issues.len(), 2);
         assert_eq!(issues[0].code, "jvm_opaque_lowered_statement");
         assert_eq!(issues[1].code, "jvm_opaque_lowered_expression");
+        let rejected = strict_body(original).unwrap_err();
+        assert!(rejected.contains("jvm_opaque_lowered_statement"));
+        assert!(rejected.contains("jvm_opaque_lowered_expression"));
     }
 
     #[test]
     fn raw_signature_and_literal_error_text_are_not_body_frontiers() {
-        assert!(
-            inspect_body(&function(vec![RustStmt::Expr(RustExpr::Literal(
-                "\"not an actual compile_error!() or raw body\"".into(),
-            ))]))
-            .is_empty()
-        );
+        let original = function(vec![RustStmt::Expr(RustExpr::Literal(
+            "\"not an actual compile_error!() or raw body\"".into(),
+        ))]);
+        assert!(inspect_body(&original).is_empty());
+        assert_eq!(strict_body(original.clone()).unwrap(), original);
     }
 }

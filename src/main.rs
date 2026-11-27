@@ -25,6 +25,7 @@ fn main() -> ExitCode {
             "       new-java2rust representation-cost <rust-file|src-directory|-> [--baseline path] [--weights file] [--sites]"
         );
         eprintln!("       new-java2rust jvm-audit --primary dir --jdk-home JDK19 --workspace fresh-directory --report report.json");
+        eprintln!("       new-java2rust jvm-component --primary dir --jdk-home JDK19 --workspace fresh-directory --out-dir fresh-directory [--selection selection.json]");
         eprintln!("Java source options: --source-encoding <UTF-8|ISO-8859-1> (default UTF-8), or --source-encodings-manifest <file> (complete discovery codec map)");
         return ExitCode::from(2);
     };
@@ -36,6 +37,13 @@ fn main() -> ExitCode {
             Ok(false) => ExitCode::SUCCESS,
             Ok(true) => ExitCode::from(1),
             Err(error) => { eprintln!("jvm-audit: {error}"); ExitCode::from(1) }
+        };
+    }
+
+    if let Args::JvmComponent { primary_path, jdk_home, workspace, out_dir, selection } = args {
+        return match run_jvm_component(&primary_path, jdk_home, workspace, &out_dir, selection.as_deref(), &source_policy) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => { eprintln!("jvm-component: {error}"); ExitCode::from(1) }
         };
     }
 
@@ -272,6 +280,13 @@ fn main() -> ExitCode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Args {
+    JvmComponent {
+        primary_path: String,
+        jdk_home: PathBuf,
+        workspace: PathBuf,
+        out_dir: PathBuf,
+        selection: Option<PathBuf>,
+    },
     JvmAudit {
         primary_path: String,
         jdk_home: PathBuf,
@@ -505,6 +520,31 @@ fn run_jvm_audit(
     Ok(report.has_frontiers())
 }
 
+fn run_jvm_component(
+    primary: &str, jdk_home: PathBuf, workspace: PathBuf, out_dir: &Path,
+    selection_path: Option<&Path>, policy: &CliSourceInputPolicy,
+) -> Result<(), String> {
+    use new_java2rust::jvm_component::{CallbackComponentRequest, CallbackSelection, CallbackSelectionManifest};
+    let selection = match selection_path {
+        None => CallbackSelection::All,
+        Some(path) => {
+            let manifest: CallbackSelectionManifest = serde_json::from_slice(
+                &fs::read(path).map_err(|error| format!("selection {}: {error}", path.display()))?,
+            ).map_err(|error| format!("selection {}: {error}", path.display()))?;
+            manifest.validate()?;
+            CallbackSelection::SelectedDiagnostic(manifest.callbacks)
+        }
+    };
+    let inputs = load_jvm_audit_inputs(primary, policy)?;
+    if out_dir.exists() { return Err("component output directory must be fresh".into()); }
+    let request = CallbackComponentRequest {
+        source_inputs: inputs.plan, source_files: inputs.compiled_paths,
+        jdk_home, workspace, selection,
+    };
+    let bundle = new_java2rust::jvm_component::compile_callbacks(&request)?;
+    bundle.write_to(out_dir)
+}
+
 fn cached_emission_paths(primary_root: &str, selected: &[String], primary: &[new_java2rust::BatchSource]) -> Result<Vec<String>,String> {
     let mut paths = Vec::new();
     for selected in selected {
@@ -532,6 +572,27 @@ fn parse_args_inner(
     let mut context_dir_packages = Vec::new();
     let mut context_dirs_are_emitted = false;
     let mut args = args.peekable();
+    if args.peek().is_some_and(|arg| arg == "jvm-component") {
+        args.next();
+        let (mut primary, mut jdk, mut workspace, mut out_dir, mut selection) = (None, None, None, None, None);
+        while let Some(flag) = args.next() {
+            let value = args.next()?;
+            if value.starts_with('-') { return None; }
+            match flag.as_str() {
+                "--primary" if primary.is_none() => primary = Some(value),
+                "--jdk-home" if jdk.is_none() => jdk = Some(PathBuf::from(value)),
+                "--workspace" if workspace.is_none() => workspace = Some(PathBuf::from(value)),
+                "--out-dir" if out_dir.is_none() => out_dir = Some(PathBuf::from(value)),
+                "--selection" if selection.is_none() => selection = Some(PathBuf::from(value)),
+                "--source-encoding" if source_encoding.is_none() => *source_encoding = Some(SourceEncoding::from_name(&value)?),
+                "--source-encodings-manifest" if source_manifest.is_none() => *source_manifest = Some(PathBuf::from(value)),
+                _ => return None,
+            }
+        }
+        return Some(Args::JvmComponent {
+            primary_path: primary?, jdk_home: jdk?, workspace: workspace?, out_dir: out_dir?, selection,
+        });
+    }
     if args.peek().is_some_and(|arg| arg == "jvm-audit") {
         args.next();
         let (mut primary, mut jdk, mut workspace, mut report) = (None, None, None, None);
@@ -4082,5 +4143,60 @@ mod jvm_audit_cli_contracts {
         let report: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert!(report["frontiers"].as_array().unwrap().is_empty());
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod jvm_component_cli_contracts {
+    use super::*;
+    fn command(extra: &[&str]) -> Vec<String> {
+        ["jvm-component", "--primary", "sources", "--jdk-home", "jdk", "--workspace", "work", "--out-dir", "out"]
+            .into_iter().chain(extra.iter().copied()).map(str::to_owned).collect()
+    }
+    #[test]
+    fn component_defaults_to_all_and_requires_complete_input_paths() {
+        let (args, policy) = parse_args_with_source_inputs(command(&[]).into_iter()).unwrap();
+        assert_eq!(args, Args::JvmComponent {
+            primary_path: "sources".into(), jdk_home: "jdk".into(), workspace: "work".into(),
+            out_dir: "out".into(), selection: None,
+        });
+        assert_eq!(policy, CliSourceInputPolicy::Uniform(SourceEncoding::Utf8));
+        for flag in ["--primary", "--jdk-home", "--workspace", "--out-dir"] {
+            let mut args = command(&[]);
+            let at = args.iter().position(|arg| arg == flag).unwrap();
+            args.drain(at..at + 2);
+            assert!(parse_args_with_source_inputs(args.into_iter()).is_none(), "{flag}");
+        }
+    }
+    #[test]
+    fn component_selection_is_explicit_and_preserves_codec_policy() {
+        let (args, policy) = parse_args_with_source_inputs(command(&[
+            "--selection", "selection.json", "--source-encoding", "ISO-8859-1",
+        ]).into_iter()).unwrap();
+        assert!(matches!(args, Args::JvmComponent { selection: Some(path), .. } if path == PathBuf::from("selection.json")));
+        assert_eq!(policy, CliSourceInputPolicy::Uniform(SourceEncoding::Iso8859_1));
+        for extra in [
+            vec!["--selected-ids", "0"], vec!["--primary-file", "One.java"],
+            vec!["--selection", "one.json", "--selection", "two.json"],
+            vec!["--source-encoding", "UTF-8", "--source-encodings-manifest", "codecs.json"],
+            vec!["--out-dir", "other"], vec!["--workspace", "other"], vec!["--selection"],
+        ] {
+            assert!(parse_args_with_source_inputs(command(&extra).into_iter()).is_none(), "{extra:?}");
+        }
+    }
+    #[test]
+    fn invalid_selection_fails_before_compiler_workspace_or_output_creation() {
+        let root = env::temp_dir().join(format!("jvm-component-cli-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&root).unwrap();
+        let selection = root.join("selection.json");
+        for text in ["{}", "{\"schema\":2,\"callbacks\":[]}", "{\"schema\":1,\"callbacks\":[],\"ids\":[0]}"] {
+            fs::write(&selection, text).unwrap();
+            assert!(run_jvm_component("absent-primary", root.join("absent-jdk"), root.join("work"),
+                &root.join("out"), Some(&selection), &CliSourceInputPolicy::Uniform(SourceEncoding::Utf8)).is_err());
+            assert!(!root.join("work").exists());
+            assert!(!root.join("out").exists());
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 }
