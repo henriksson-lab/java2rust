@@ -22,6 +22,12 @@ pub(crate) use field_ops::FieldPlan;
 mod conditional_ops;
 #[path = "jvm_type_operation_plan.rs"]
 mod type_operation_ops;
+#[path = "jvm_string_concat_plan.rs"]
+mod string_concat_ops;
+pub(crate) use string_concat_ops::StringConcatPlan;
+#[path = "jvm_boolean_demand.rs"]
+mod boolean_ops;
+pub(crate) use boolean_ops::BooleanDemandPlan;
 #[path = "jvm_catch_plan.rs"]
 mod catch_ops;
 pub(crate) use catch_ops::{CatchPlan, CatchHandlerPlan};
@@ -1030,6 +1036,7 @@ pub(crate) struct CallPlan {
     result: ValueType,
     raw_result: ValueType,
     reference_helpers: Vec<MemberKey>,
+    completed_string: bool,
     conversions: Vec<CallArgumentConversion>,
     expanded: Option<ExpandedArguments>,
 }
@@ -1159,6 +1166,7 @@ pub(crate) enum Operation {
     This,
     Null,
     StringLiteral(Vec<u16>),
+    StringConcat(StringConcatPlan),
     Field(FieldKey),
     SelectedField(FieldPlan),
     /// A subtree proved to be a TYPE/package qualifier of an exact selected
@@ -1221,11 +1229,11 @@ fn mark_namespace_subtree(entries: &mut [ExpressionPlan<'_>], receiver: &Expr) {
     }
 }
 fn classify_field_namespaces(entries: &mut [ExpressionPlan<'_>]) {
-    // Only an actual selected FIELD receipt can establish a namespace root.
-    // A same-spelled Var, unknown field, or VALUE qualifier grants no waiver.
+    // A selected FIELD receipt plus its exact prepared qualifier contract
+    // establishes a namespace root. VALUE/effectful qualifiers grant no waiver.
     let roots = entries.iter().filter_map(|entry| {
         let Route::Planned(Operation::SelectedField(field)) = &entry.route else { return None; };
-        if !namespace_field_role(field.receiver_role()) { return None; }
+        if !field.namespace_receiver() { return None; }
         let Expr::FieldAccess(receiver, _, _) = entry.expression else { return None; };
         Some(receiver.as_ref())
     }).collect::<Vec<_>>();
@@ -1266,6 +1274,7 @@ pub(crate) struct BodyPlan<'a> {
     expressions: Vec<ExpressionPlan<'a>>,
     iterations: Vec<IterationPlan<'a>>,
     catches: Vec<CatchPlan<'a>>,
+    boolean_demands: Vec<BooleanDemandPlan<'a>>,
     constructor_argument: Option<constructor_argument_ops::ConstructorArgumentPlan>,
     lambda_body: Option<functional_body_ops::LambdaBodyScope>,
     parameters: Vec<BodyParameterView>,
@@ -1487,6 +1496,7 @@ impl<'a> BodyPlan<'a> {
         }
         classify_field_namespaces(&mut planned);
         classify_special_receivers(&mut planned);
+        string_concat_ops::classify(&input, &mut planned)?;
         let mut frontiers: Vec<Frontier> = planned.iter().filter_map(|entry| match &entry.route {
             Route::Unsupported(reason) => Some(reason.clone()), _ => None,
         }).collect();
@@ -1507,7 +1517,7 @@ impl<'a> BodyPlan<'a> {
         } else {
             input.environment.validate_unchanged()?;
         }
-        Ok(Self {
+        let mut plan = Self {
             unit: input.unit.to_path_buf(),
             owner: input.owner,
             owner_snapshot: input.owner.clone(),
@@ -1519,6 +1529,7 @@ impl<'a> BodyPlan<'a> {
             expressions: planned,
             iterations,
             catches,
+            boolean_demands: Vec::new(),
             constructor_argument,
             lambda_body,
             parameters,
@@ -1526,7 +1537,13 @@ impl<'a> BodyPlan<'a> {
             receiver_name,
             context_name,
             frontiers,
-        })
+        };
+        if plan.frontiers.is_empty() { plan.boolean_demands = boolean_ops::build(&plan)?; }
+        Ok(plan)
+    }
+    pub(crate) fn boolean_unbox(&self, expression: &Expr) -> Option<&BooleanDemandPlan<'a>> {
+        if !self.matches_current() { return None; }
+        self.boolean_demands.iter().find(|demand| demand.is_expression(expression))
     }
     pub(crate) fn owner(&self) -> &'a TypeDecl {
         self.owner
@@ -2549,6 +2566,13 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
     let instantiated = classfile::method_descriptor(selected.instantiated_descriptor())?;
     let mut reference_helpers = Vec::new();
     let mut completed_result = descriptor.result().clone();
+    let mut completed_string = false;
+    if !is_new && descriptor.result().descriptor()=="Ljava/lang/String;" {
+        if let (Some(queries),Some(declaration))=(input.queries,selected.target_source_declaration()) {
+            completed_string=queries.declared_method_return_for_declaration(declaration)?
+                .is_some_and(|selection|selection.selected().is_jdk_string());
+        }
+    }
     // A secondary-bound CHECKCAST can be required even when the erased
     // declared and instantiated result descriptors are identical.
     let needs_result_use = !is_new
@@ -2582,6 +2606,10 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
             crate::original_java_authority::ResultUseKind::ReferenceTape => {
                 input.census.helpers.validate_environment(input.environment)?;
                 if receipt.targets().is_empty() { return Err(missing()); }
+                completed_string |= receipt.targets().iter().any(|target|
+                    target.component_binary()=="java.lang.String" && target.component_module()=="java.base"
+                    && target.origin()=="CLASS" && target.array_depth()==0
+                    && target.source_declaration().is_none());
                 for target in receipt.targets() {
                     let helper = input.census.helpers.method_for_target(target).ok_or_else(|| {
                         Frontier::new("jvm_cast_helper", "original result cast has no authenticated helper in this definition closure")
@@ -2655,6 +2683,7 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
         parameters: descriptor.parameters().to_vec(),
         raw_result: descriptor.result().clone(),
         reference_helpers,
+        completed_string,
         result: if is_new {
             ValueType::Reference(format!(
                 "L{};",
@@ -3040,8 +3069,12 @@ impl MetadataPlan {
                     member(key.clone());
                 }
             }
+            for demand in &body.boolean_demands { member(demand.member()); }
             for entry in &body.expressions {
                 match &entry.route {
+                    Route::Planned(Operation::StringConcat(concat)) => {
+                        for key in concat.members() { member(key.clone()); }
+                    }
                     Route::Planned(Operation::Call(call) | Operation::New(call)) => {
                         call.member.owner.require_declared_owner()?;
                         member(call.member.clone());
@@ -3269,7 +3302,14 @@ impl<'a, 'body> BoundBodyPlan<'a, 'body> {
         for iteration in &body.iterations {
             for key in iteration.members() { metadata.method_index(key)?; }
         }
+        for demand in &body.boolean_demands { metadata.method_index(&demand.member())?; }
         for entry in &body.expressions {
+            if let Route::Planned(Operation::StringConcat(concat)) = &entry.route {
+                for key in concat.members() {
+                    if key.mode==InvocationMode::Constructor {metadata.constructor_index(key)?;}
+                    else {metadata.method_index(key)?;}
+                }
+            }
             if let Route::Planned(Operation::Call(call) | Operation::New(call)) = &entry.route {
                 for helper in call.reference_helpers() {
                     metadata.method_index(helper)?;

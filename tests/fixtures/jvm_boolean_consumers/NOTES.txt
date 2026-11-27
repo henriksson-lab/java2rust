@@ -1,0 +1,12 @@
+Verified A947: All14 callbacks,15 matching independent Java/Rust rows.
+Receipt .tmp/a947-boolean-r2/RESULT.json; see docs/commons-cli-public-parse-checkpoint.txt.
+The preparation notes below describe the original, then-unverified design.
+
+A947 independent Boolean consumer fixture — UNVERIFIED INPUTS
+No Java/Rust compilation, translator emission or parity run has been performed for these bytes. The oracle is authoritative only after an independent original-JDK run. Planned rows:15. Callback count must be measured from genuine fresh discovery, not inferred here.
+
+Source requires unboxing only on exact selected java.base/java.lang.Boolean field reads in certified if/while/!/&&/|| demand positions. No Boolean-returning call, wrapper local/array, reference conditional arm or generic unboxing permission is requested. Observer setters seed real Boolean.TRUE/FALSE/null headers; Source methods never replace these with primitive data. Equality/null tests stay reference operations.
+
+The two independentReads holder() calls must remain independent. With initialTRUE and clearAt2 the first field read passes !=null; the second receiver call clears the same field and its unboxing throws NPE after receiverCalls2. With initialnull, RHS is skipped and calls1. NullHolder tests distinguish lazy skipped receiver from actual field NPE. Lazy effect method has primitive-Z result and exact retainedThrowable identity; no wrapper-return inference. Loop has a local ordinary break, no protected completion boundary.
+
+Use originalCP containing only compiled Source+Oracle in the independent Java process, generated Jvm.start emptyCP with Source classes absent and genuine All callbacks inside one with_selected_jvm_callbacks session. Thin Rust caller uses only current public JVM APIs. This fixture does not assert all implicit Boolean uses are supported, and does not replace the actual DefaultParser algorithms.

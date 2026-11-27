@@ -1,3 +1,28 @@
+A947 PUBLIC PARSING VERIFIED — 2026-11-27 — full CLI UNFULFILLED
+Read docs/commons-cli-public-parse-checkpoint.txt for evidence and replay commands.
+Current normal R2 pair d749718b.../3bb3421b...; All10/9 baseline PASS.
+Boolean All14/15 and String All11/14 independent Java/Rust parity PASS.
+Actual public CLI132 +functional1/11 rows PASS: parsing, errors, reuse, aliases,
+mutable state, stop behavior, null arrays and Properties;288 explicitly unbound.
+Prior93/131 parity rerun PASS unchanged, including exact prior120 prefix.
+Fresh full420 diagnostic389 lowered, ALL prior381 preserved;28 planning +3
+lowering-frontier rows remain. Exact original420 identities/callers preserved.
+Focused60 selected tests and Python23 PASS. Fullsuite/fullAll420 crate/fullgoal
+acceptance remain UNPROVED. GoalACTIVE. Runtime/JNI and Native branches unchanged;
+no new full Runtime/Numbers/RNG/CSV/DEPR7 parity claim. Preserve original R1 failures.
+All verification jobs TERMINAL, guards equal/children reaped; no source guard live.
+Keep current R2 normal-target for regular-library deps plus copied pair/source/
+reports/offlineCargo/pins. Closed caches retired with .tmp/a947-preparation receipts.
+Parallel reasoning authorized; heavy builds serial and2GiB disk reserve retained.
+Next typed converters require full eager default-table SAM/method-reference and
+Source interface closure, not isolated one-entry fixes. Read forthcoming
+.tmp/a948-converter-architecture-review/PLAN.txt before a new repair campaign.
+Performance plans: .tmp/a947-single-component-discovery-review/PLAN.txt and
+.tmp/a948-preparation-performance-review/PLAN.txt. Use existing profile flag on a
+required run; preserve independent provenance replay. A663 stays unpromoted.
+
+----- Historical checkpoints below -----
+
 A946 CATCH/CLONE VERIFIED — 2026-11-27 — full CLI UNFULFILLED
 Read docs/commons-cli-catch-clone-checkpoint.txt for current evidence.
 Fresh normal pair b80e2a/be58d1; All10/9 and catch All17/31 pass.

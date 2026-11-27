@@ -1,0 +1,111 @@
+A947 BOOLEAN/STRING + PUBLIC PARSE checkpoint — verified — 2026-11-27
+Full Commons CLI acceptance remains UNFULFILLED; goal ACTIVE.
+
+Current normal pair and bounded semantic evidence
+NormalR2 CLI d749718b9db5f6365fe48707bdad2a082c2b3716063a598ae1248b3d832837c9,
+regularrlib3bb3421b67c05b0d130e9042d980f09487389612c440d0a965ad1281e7012bd2,
+retained in .tmp/a947-normal-r2/producer; compiled source snapshot4086 rows.
+Normal delivery All10/9PASS. BooleanR2 All14/15PASS, stdout
+879c301e400c39f4600d7b20c541e5b8787128d0d7f4d67b6f6d728b6b9b5ec3;
+ConcatR2 All11/14PASS, stdout
+2db901b038a30506f7f6d8bc170adc499799d4cb75154d91b2cd74eb244e6d95.
+FocusedR1 selected60casesPASS (not fullsuite), guards equal/children reaped;
+Python verifier23PASS. BooleanR1 generated-build failure and ConcatR1 generation
+failure remain preserved pre-repair evidence, with their original equal guards.
+
+Compiler changes certify exact original Boolean-field demand, retain lazy RHS and
+independent null-test/unboxing reads, and complete JVM unary!/long logical chains.
+Dynamic proven String/String concat preserves order, null completion and fresh
+identity through checked JDK mechanics; original algorithms remain Rust. Cached
+callable TYPE facts now join the exact self-callable identity while preserving
+all other axes. Genuine static-import272 namespace proof and strict IR publication checks
+(four audit cases, including the new Native exception-carrier regression) are covered. Runtime/JNI and Native branches
+are unchanged by this batch: no new fullRuntime or Native wholecorpus parity claim.
+
+Verified public parsing milestone
+.tmp/a947-public-parse-r1/RESULT.json terminal
+VERIFIED_EXTERNAL_SELECTED_132_COMPONENT_11_ROWS_NOT_WHOLE_CLI.
+Fresh complete420 full-identity discovery, all26 untouched pinned sources,
+132 selected corecallbacks,1 separate functionalbody,288 explicit unbound.
+Generated Rust compiled and11 original/translated oracle rows matched byte-for-byte:
+18d02910a722c0b89c4da23f978cec33adcb769d5977e86913d7753c7a35d1c4.
+Bundle SHA835b71230f8cf4eecb24d2225333cd6e502396f839fcbc986e2e1c6dc2dc4bd5.
+Final guards equal and every child reaped. Uses real Source public parsing on JVM
+headers, not observer-built CommandLine state. The separate full26 original Java
+preflight remains .tmp/a947-public-oracle-r1; it is not itself Rust parity.
+Default fixed93/131 verifier behavior is retained; external expected counts/hash/
+oracle are explicit data. Producer reuse is backed by actual compiled-input .d
+proof and exact old/current recipe/fixture guards, not a fresh compiler claim.
+
+Fresh full420 diagnostic — NOT one complete compiled Rust library
+.tmp/a947-full-audit-r1/RESULT.json terminal
+VERIFIED_REUSED_NORMAL_FULL420_DIAGNOSTIC_PRIOR381_PRESERVED:
+389 lowered, all381 prior lowered retained;28 planning-frontier and3 lowering-
+frontier callbacks. All420 original identities/caller tuples preserved;1 actual
+functionalbody. Report SHA51bebfd490d754e97a405d01e3b5e66e0acee3ab713cb52b7c014a77e5ac6b31.
+373.287s diagnostic; report explicitly says wholeCLI=false, Rust compilation and
+behavioral parity not_attempted. Do not convert389 individually lowered bodies
+into all420 crate or full-library behavioral acceptance.
+
+Independently computed eight gains (exact current IDs, not name/arity authority):
+108 DefaultParser.handleUnknownToken;119/120 stripLeadingAndTrailingQuotesDefaultOff/On;
+189 HelpFormatter.printUsage;207 MissingArgumentException constructor argument;
+272 Option.getValues;369 Parser.processOption;390 PosixParser.flatten.
+
+Remaining contracts (31 callback frontier rows; not31 independent root causes)
+- Functional/capture/nonvoid/generic-SAM/method-reference/factory closure remains
+  across21 callback rows, including Converter DEFAULT/CLASS/FILE/PATH/NUMBER/
+  OBJECT/URL/DATE, captured CommandLine defaults, HelpFormatter formatting,
+  Options.addOptions, PatternOptionBuilder.UNSUPPORTED and TypeHandler map setup.
+  determineMaxSinceLength168 additionally has a synthetic result-use consumer
+  frontier; admitting a factory alone does not solve its complete body.
+- Source Converter interface invocation is independently blocked at CommandLine
+  getParsedOptionValue55 and TypeHandler.createValue404 by the current public
+  top-level java.base-only interface tier. Do not waive this via interface names.
+- Generic conditional TYPE27, explicit array creation167/367, finally304 and
+  cross-protected break/continue368 remain explicit contracts.
+- Lowering fallbacks remain31 CommandLine.getOptionObject,166 HelpFormatter
+  appendWrappedText,389 PosixParser.burstToken; exact IR fallback evidence is
+  recorded, not yet a verified minimal production repair.
+The single DEPR functionalbody does not implement the many other original SAM
+observations. Captures, generic/nonvoid bridges, reflection/caller-sensitive
+method references and general post-session escaping callback lifetime still need
+whole-path work. FINAL-DELTA.json retains all31 exact rows/codes and eight gains.
+
+Preservation on the same normal pair
+.tmp/a947-prior93-r1/RESULT.json is VERIFIED_SELECTED_93_COMPONENT_131_ROWS_NOT_WHOLE_CLI,
+with equal final guards and all children reaped. Its131 rows retain SHA
+ a06d7dcc60223a8d17669265439489a5bbb699db516059f993476baf60b51d8f;
+its exact prior120 prefix retains SHA
+ fc5a81374074698bdc8477c412661e95511bc3035aecdfbb45fdf4e88ebcdefa.
+This freshly exercises the unchanged fixed93 verifier profile. No new DEPR7,
+full Runtime or Numbers/RNG/CSV parity is claimed in this batch.
+
+Retention
+Keep current copied pair/source/reports/CargoJSON/.d proofs/offlineCargo/pin116.
+.tmp/a947-preparation/CACHE-CLEANUP-*.json records closed reproducible-cache
+retirements and honestly marks original Cargo paths unavailable; copied producer
+roles/evidence remain. No resurrection of retired target paths or deletion of
+A663/pinned inputs. Current normal pair/source are retained; its original Cargo target is still needed for the regular-library dependency closure.
+
+Repeatable public parsing verification
+First build a new authenticated normal pair from the checkout to test:
+python3 scripts/verify-jvm-component-delivery.py --root "$PWD" --workspace "$PWD/.tmp/cli-normal-fresh" --cargo-home "$CARGO_HOME" --jdk-home "$JAVA_HOME" --fixture "$PWD/tests/fixtures/jvm_component_delivery"
+Then use that terminal verified checkpoint:
+python3 scripts/verify-commons-cli-component.py --root "$PWD" --workspace "$PWD/.tmp/cli-public-parse-fresh" --cargo-home "$CARGO_HOME" --jdk-home "$JAVA_HOME" --commons-cli-source "$CLI_PIN" --fixture "$PWD/tests/fixtures/jvm_cli_public_parse" --producer-checkpoint "$PWD/.tmp/cli-normal-fresh" --contract-profile external
+CARGO_HOME must contain the established offline dependencies; JAVA_HOME must be
+JDK19 and CLI_PIN the exact untouched698b238276c0e22e97e4aec703a0b00201d29666 checkout.
+Use fresh output directories. The retained A947 R2 pair predates these final
+notes/fixture promotion; its exact source epoch and receipts remain authoritative.
+Changing documentation does not make a historical binary a fresh checkout build.
+
+Next work
+Read .tmp/a948-converter-architecture-review/PLAN.txt when available. A real typed
+converted-value lookup eagerly initializes the default converter table, so plan
+its full SAM/method-reference/interface dependency closure before coding. Remaining
+capture, reflection and callback lifetime requirements must stay explicit.
+For recurring verification cost, .tmp/a947-single-component-discovery-review/PLAN.txt
+shows how to validate fresh discovery from the SAME component invocation without
+duplicate owned analysis. .tmp/a948-preparation-performance-review/PLAN.txt recommends
+existing JAVA2RUST_JVM_COMPONENT_PROFILE=1 on the next required measurement before
+changing the196s preparation phase. Neither optimization was implemented here.

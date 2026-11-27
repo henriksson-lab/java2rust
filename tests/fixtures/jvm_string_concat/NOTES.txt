@@ -1,0 +1,12 @@
+Verified A947: All11 callbacks,14 matching independent Java/Rust rows.
+Receipt .tmp/a947-concat-r2/RESULT.json; see docs/commons-cli-public-parse-checkpoint.txt.
+The preparation notes below describe the original, then-unverified design.
+
+A947 independent String/String concat fixture — UNVERIFIED INPUTS
+No Java/Rust compilation, translator emission or parity run has been performed for these bytes. Planned original/generated rows:14; require independent original-JDK execution before accepting that count. Discover exact callback count fresh; do not guess it.
+
+Every dynamic Source + has original literal, named String parameter, completed proven concat child, or exact declared SOURCE String-result operand. No primitive/Object conversion or arbitrary JavaRef-to-String inference. Private left/right/next Source methods are real translated algorithms and must not be replaced by observers. ordered calls join(left(a)+right(b),next()) so markers123 prove left/right-before-next, and retained exceptions at1/2/3 prove suppression boundaries. Source failure=null atstage2 must actualNPE aftermarks12. No handwritten Source algorithm in Java adapters.
+
+Constant literal a+b must remain interned; dynamic repeated equal text and dynamic empty text must have fresh headers. Null operands append text null, not throw. UTF16 observation prints exact units includingNUL/lone-high/lone-low surrogates; no lossy UTF8 conversion. Grouped nested Add must retain its original tree. ConcatMessage tests named constructor-parameter concat BEFORE real super(String), using the existing authenticated pre-this argument fragment; JVM Throwable.getMessage only observes the result.
+
+Thin Rust observer uses actual fields/methods/constructors and exact String.equals for content; only oracle/observer formatting is handwritten. Generated JVMCP empty and Source absence checked. Pure String method recipes do not grant Object.toString, floating-point formatting, String fields/locals as operand proof, arbitrary JDK result-return proofs, lambda conversion, or all parser behavior.

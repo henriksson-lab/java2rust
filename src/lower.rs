@@ -40000,6 +40000,27 @@ fn lower_logical_chain(
             operands.push(operand);
         }
     }
+    if ctx.representations.world_plan().is_jvm() {
+        let mut lowered = Vec::with_capacity(operands.len());
+        for operand in operands {
+            let value = lower_expr_with_refinements(operand, env, ctx, refinements);
+            let ty = value.recorded_slot_shape().map(|shape| shape.java_ty.clone())
+                .unwrap_or_else(|| infer_expr_shape_with_context(operand, env, ctx.expr_shape_context()).java_ty);
+            if ty != JavaType::Primitive(PrimitiveType::Boolean) {
+                return Some(crate::unsupported::compile_error_expr(
+                    "JVM logical chain requires completed primitive boolean operands"));
+            }
+            lowered.push(value);
+        }
+        let mut lowered = lowered.into_iter();
+        let first = lowered.next()?;
+        // Each completed leaf keeps its JVM Try inside the original lazy RHS.
+        // No Native Result wrapper or second unboxing is introduced.
+        return Some(jvm_completed_primitive_value(
+            lowered.fold(first, |left, right| binary_expr(*op, left, right)),
+            PrimitiveType::Boolean,
+        ));
+    }
     let mut fallible = false;
     let mut lowered = operands.into_iter().map(|operand| {
         let needs_result = slot_expr_needs_result_propagation(operand, env, ctx);
@@ -54081,6 +54102,16 @@ fn lower_unary_expr_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if ctx.representations.world_plan().is_jvm() && op == UnaryOp::Not {
+        let value = lower_expr_with_refinements(expr, env, ctx, refinements);
+        let ty = value.recorded_slot_shape().map(|shape| shape.java_ty.clone())
+            .unwrap_or_else(|| infer_expr_shape_with_context(expr, env, ctx.expr_shape_context()).java_ty);
+        if ty != JavaType::Primitive(PrimitiveType::Boolean) {
+            return crate::unsupported::compile_error_expr(
+                "JVM boolean negation requires a completed primitive boolean operand");
+        }
+        return jvm_completed_primitive_value(lower_unary_expr(op, value), PrimitiveType::Boolean);
+    }
     if let Some(update) = enum_lowering::update(op, expr, env, ctx, refinements) {
         return update;
     }

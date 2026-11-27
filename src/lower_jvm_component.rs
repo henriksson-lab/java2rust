@@ -395,6 +395,7 @@ pub(crate) enum JvmBodyIrEvidence {
     OpaqueExpression(String),
     OpaqueStatement(String),
     UnsupportedArray(String),
+    NativeExceptionCarrier(RustExpr),
 }
 #[derive(Debug, Clone)]
 pub(crate) struct JvmBodyAuditResult {
@@ -450,6 +451,17 @@ fn strict_body(function: RustFunction) -> Result<RustFunction, String> {
     Ok(function)
 }
 
+fn native_exception_type(ty: &RustType) -> bool {
+    match ty {
+        RustType::Named(name) | RustType::Raw(name) => name == "JavaException",
+        RustType::Generic {base,args} => base == "JavaException" || args.iter().any(native_exception_type),
+        RustType::Vec(inner) | RustType::Array2(inner) | RustType::Slice(inner)
+        | RustType::Option(inner) | RustType::Ref {inner,..} => native_exception_type(inner),
+        RustType::Tuple(items) => items.iter().any(native_exception_type),
+        _ => false,
+    }
+}
+
 fn inspect_body(function: &RustFunction) -> Vec<JvmBodyIrIssue> {
     use crate::rust_ir::visit_mut::{self, VisitMut};
     struct Inspect {
@@ -489,6 +501,10 @@ fn inspect_body(function: &RustFunction) -> Vec<JvmBodyIrIssue> {
                         JvmBodyIrEvidence::CompileErrorArguments(args.clone()),
                     )
                 }
+                RustExpr::GenericPath { args, .. } if args.iter().any(native_exception_type) =>
+                    self.record("jvm_native_exception_carrier", JvmBodyIrEvidence::NativeExceptionCarrier(expr.clone())),
+                RustExpr::Path(path) if path.iter().any(|part| part == "JavaException") =>
+                    self.record("jvm_native_exception_carrier", JvmBodyIrEvidence::NativeExceptionCarrier(expr.clone())),
                 RustExpr::Raw(raw) => self.record(
                     "jvm_opaque_lowered_expression",
                     JvmBodyIrEvidence::OpaqueExpression(raw.clone()),
@@ -600,6 +616,20 @@ mod audit_contracts {
         let rejected = strict_body(original).unwrap_err();
         assert!(rejected.contains("jvm_opaque_lowered_statement"));
         assert!(rejected.contains("jvm_opaque_lowered_expression"));
+    }
+
+    #[test]
+    fn native_exception_turbofish_and_factory_are_rejected_before_publication() {
+        let original = function(vec![
+            RustStmt::Expr(crate::exception_lowering::java_exception_ok_path(RustType::Bool)),
+            RustStmt::Expr(RustExpr::Path(vec!["JavaException".into(), "new".into()])),
+        ]);
+        let issues = inspect_body(&original);
+        assert_eq!(issues.len(), 2);
+        assert!(issues.iter().all(|issue|issue.code=="jvm_native_exception_carrier"));
+        assert!(strict_body(original).unwrap_err().contains("jvm_native_exception_carrier"));
+        assert!(inspect_body(&function(vec![RustStmt::Expr(RustExpr::Literal(
+            "\"JavaException\"".into()))])).is_empty());
     }
 
     #[test]

@@ -10,6 +10,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -30,17 +31,123 @@ IDENTITY_FIELDS = {'source', 'raw_sha256', 'encoding', 'kind', 'original_owner_i
                    'argument_index', 'chain_kind', 'constructor_descriptor', 'id'}
 
 
+FIXED_EXPECTED = {'callbacks':420,'selected':93,'unbound':327,'original_rows':131,
+                  'original_stdout_sha256':EXPECTED131,'prior120_stdout_sha256':PREFIX120}
+
+def _positive_int(value):
+    return type(value) is int and value > 0
+
+
+def _digest(value):
+    return isinstance(value,str) and re.fullmatch(r'[0-9a-f]{64}',value) is not None
+
+
+def validate_contract(contract, profile='fixed93', oracle_override=None):
+    if (not isinstance(contract,dict) or contract.get('schema') != 1
+            or contract.get('scope') != 'selected_diagnostic_demand_spec_not_execution_authority'
+            or contract.get('source_base') != 'primary'):
+        raise RuntimeError('selection contract schema/scope/source base differs')
+    expected = contract.get('expected')
+    if profile == 'fixed93':
+        if expected != FIXED_EXPECTED:
+            raise RuntimeError('fixed93 contract/count/output differs')
+        selected = dict(expected)
+        selected.update(profile=profile,oracle_class=oracle_override if oracle_override is not None else 'org.apache.commons.cli.CallbackOracle',
+                        preserved_prefix={'rows':120,'sha256':PREFIX120})
+    elif profile == 'external':
+        if type(contract.get('schema')) is not int: raise RuntimeError('external schema must be integer1')
+        if set(contract) - {'schema','scope','source_base','corpus','callbacks','expected','provenance'}:
+            raise RuntimeError('unknown external contract field')
+        required = {'callbacks','selected','unbound','original_rows','original_stdout_sha256','oracle_class'}
+        if (not isinstance(expected,dict) or not required.issubset(expected)
+                or set(expected)-required-{'preserved_prefix'}):
+            raise RuntimeError('external expected contract schema differs')
+        if (type(expected['callbacks']) is not int or expected['callbacks'] != 420
+                or not _positive_int(expected['selected']) or expected['selected'] > 420
+                or type(expected['unbound']) is not int or expected['unbound'] != 420-expected['selected']
+                or not _positive_int(expected['original_rows']) or not _digest(expected['original_stdout_sha256'])):
+            raise RuntimeError('external count/full-output demand invalid')
+        name = expected['oracle_class']
+        if (not isinstance(name,str) or re.fullmatch(r'[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*',name) is None
+                or oracle_override is not None and oracle_override != name):
+            raise RuntimeError('external oracle class differs/invalid')
+        prefix = expected.get('preserved_prefix')
+        if 'preserved_prefix' in expected and (not isinstance(prefix,dict) or set(prefix) != {'rows','sha256'}
+                or not _positive_int(prefix['rows']) or prefix['rows'] > expected['original_rows']
+                or not _digest(prefix['sha256'])):
+            raise RuntimeError('external preserved prefix invalid')
+        selected = dict(expected)
+        selected.update(profile=profile,preserved_prefix=prefix)
+    else:
+        raise RuntimeError('unknown contract profile')
+    requests = contract.get('callbacks')
+    if not isinstance(requests,list) or len(requests) != selected['selected']:
+        raise RuntimeError('contract selected cardinality differs')
+    keys = set()
+    ids = set()
+    for row in requests:
+        key = site_key(row)
+        if key in keys:
+            raise RuntimeError('duplicate full-identity demand')
+        keys.add(key)
+        identity = row['id']
+        if identity is not None:
+            if type(identity) is not int or not 0 <= identity < 420 or identity in ids:
+                raise RuntimeError('invalid/duplicate callback ID consistency demand')
+            ids.add(identity)
+    return selected
+
+
+def validate_corpus_sources(contract,census,pin):
+    corpus=contract.get('corpus')
+    if (not isinstance(corpus,dict) or corpus.get('git_commit')!=audit.PIN_COMMIT
+            or corpus.get('pin116_sha256')!=audit.PIN_SHA or not isinstance(corpus.get('sources'),list)):
+        raise RuntimeError('selection corpus pin demand differs')
+    source_demands={}
+    for row in corpus['sources']:
+        relative=Path(row['source'])
+        if relative.is_absolute() or '..' in relative.parts or not relative.parts or row['encoding']!='UTF-8':
+            raise RuntimeError('unsafe source demand or unsupported codec')
+        key=str((pin/'src/main/java'/relative).resolve())
+        if key in source_demands: raise RuntimeError('duplicate source demand')
+        source_demands[key]=row['raw_sha256']
+    if len(corpus['sources'])!=26 or source_demands!=census['java_rows']:
+        raise RuntimeError('selection demand must authenticate all26 production source bytes')
+    return source_demands
+
+
+def validate_original_output(original, expected):
+    if (len(original.splitlines()) != expected['original_rows']
+            or support.sha_bytes(original) != expected['original_stdout_sha256']):
+        raise RuntimeError('original oracle row count/full-output hash differs')
+    prefix = expected.get('preserved_prefix')
+    if prefix is not None:
+        actual_prefix = b''.join(original.splitlines(keepends=True)[:prefix['rows']])
+        if support.sha_bytes(actual_prefix) != prefix['sha256']:
+            raise RuntimeError('original preserved prefix differs')
+    return {'rows':expected['original_rows'],'stdout_sha256':support.sha_bytes(original),
+            'preserved_prefix':prefix}
+
+
+def validate_parity(original, generated, expected):
+    evidence = validate_original_output(original,expected)
+    if original != generated:
+        raise RuntimeError('generated stdout differs from guarded original oracle')
+    return evidence
+
+
 def site_key(row):
     if set(row) != IDENTITY_FIELDS:
         raise RuntimeError('callback identity schema differs')
     return json.dumps({k: v for k, v in row.items() if k != 'id'}, sort_keys=True, separators=(',', ':'))
 
 
-def select_callbacks(discovered, demands):
+def select_callbacks(discovered, demands, expected_selected=93):
+    if not _positive_int(expected_selected) or expected_selected>420: raise RuntimeError("invalid selected count")
     if demands.get('schema') != 1 or set(demands) != {'schema', 'callbacks'}:
         raise RuntimeError('selection demands must be schema1 full callback identities')
     actual = discovered.get('callbacks', [])
-    if len(actual) != 420 or {r['id'] for r in actual} != set(range(420)):
+    if len(actual) != 420 or any(type(r.get('id')) is not int for r in actual) or {r['id'] for r in actual} != set(range(420)):
         raise RuntimeError('fresh discovery must retain all420 distinct IDs')
     by_site = {}
     for row in actual:
@@ -54,12 +161,13 @@ def select_callbacks(discovered, demands):
         if current is None or (request['id'] is not None and request['id'] != current['id']):
             raise RuntimeError('selection demand has no exact fresh callback match')
         selected.append(current)
-    if len(selected) != 93 or len({r['id'] for r in selected}) != 93:
-        raise RuntimeError('requires exactly93 distinct full-identity demands')
+    if len(selected) != expected_selected or len({r['id'] for r in selected}) != expected_selected:
+        raise RuntimeError('requires exact configured distinct full-identity demands')
     return {'schema': 1, 'callbacks': selected}
 
 
-def validate_component(path, discovery, selection):
+def validate_component(path, discovery, selection, expected_selected=93):
+    if not _positive_int(expected_selected) or expected_selected>420: raise RuntimeError("invalid selected count")
     value = json.loads(path.read_text())
     if (value.get('schema') != 1 or value.get('scope') != 'selected_diagnostic'
             or value.get('status') != 'generated_selected_diagnostic'
@@ -69,11 +177,11 @@ def validate_component(path, discovery, selection):
         raise RuntimeError('selected bundle manifest scope/census differs')
     chosen = {r['id']: r for r in selection['callbacks']}
     selected = value.get('selected_callbacks', [])
-    if len(selected) != 93 or {r['id']: r for r in selected} != chosen:
-        raise RuntimeError('bundle did not select exact93 requested identities')
+    if len(selected) != expected_selected or len(chosen)!=expected_selected or {r['id']: r for r in selected} != chosen:
+        raise RuntimeError('bundle did not select exact configured requested identities')
     remaining = [r for r in discovery['callbacks'] if r['id'] not in chosen]
-    if len(remaining) != 327 or value.get('unbound_callbacks') != remaining:
-        raise RuntimeError('unbound callbacks are not exact327 original complement')
+    if len(remaining) != 420-expected_selected or value.get('unbound_callbacks') != remaining:
+        raise RuntimeError('unbound callbacks are not exact original complement')
     output = path.parent
     if support.sha(output / 'component.rs') != value['component_sha256']:
         raise RuntimeError('component hash differs')
@@ -90,7 +198,8 @@ def arguments(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('root', 'workspace', 'cargo-home', 'jdk-home', 'commons-cli-source', 'fixture', 'producer-checkpoint'):
         p.add_argument('--' + name, type=Path, required=True)
-    p.add_argument('--oracle-class', default='org.apache.commons.cli.CallbackOracle')
+    p.add_argument('--oracle-class')
+    p.add_argument('--contract-profile',choices=('fixed93','external'),default='fixed93')
     p.add_argument('--timeout', type=int, default=1800)
     a = p.parse_args(argv)
     if a.timeout < 1:
@@ -107,7 +216,7 @@ def main(argv=None):
     work.mkdir(parents=True)
     result = {'schema': 1, 'runner': 'verify-commons-cli-component', 'status': 'RUNNING',
               'whole_cli_accepted': False, 'fresh_main_compiler': False, 'fresh_discovery': False,
-              'current_host_complete_contract_suite': False,
+              'current_host_complete_contract_suite': False, 'contract_profile':a.contract_profile,
               'commands': [], 'artifacts': {}, 'roles': {}}
     artifacts, commands = result['artifacts'], result['commands']
     save = lambda: support.atomic_json(work / 'RESULT.json', result)
@@ -127,6 +236,7 @@ def main(argv=None):
             raise RuntimeError('selected JDK19 required')
         fixture_rows = support.frozen_tree_rows(fixture)
         contract = json.loads((fixture / 'selection-contract.json').read_text())
+        expected_contract=validate_contract(contract,a.contract_profile,a.oracle_class)
         demands = {'schema': contract['schema'], 'callbacks': []}
         if contract.get('source_base') != 'primary':
             raise RuntimeError('selection contract requires primary-relative sources')
@@ -152,22 +262,7 @@ def main(argv=None):
                 or support.sha_bytes(json.dumps(pin_rows, sort_keys=True, separators=(',', ':')).encode()) != audit.PIN_SHA):
             raise RuntimeError('actual CLI pin commit/116rows/status/hash mismatch')
         census = audit.production_census(pin)
-        expected_contract = {'callbacks': 420, 'selected': 93, 'unbound': 327, 'original_rows': 131,
-                             'original_stdout_sha256': EXPECTED131, 'prior120_stdout_sha256': PREFIX120}
-        if (contract.get('schema') != 1
-                or contract.get('scope') != 'selected_diagnostic_demand_spec_not_execution_authority'
-                or contract.get('expected') != expected_contract
-                or contract['corpus'].get('git_commit') != audit.PIN_COMMIT
-                or contract['corpus'].get('pin116_sha256') != audit.PIN_SHA):
-            raise RuntimeError('selection corpus/count/output demand contract differs')
-        source_demands = {}
-        for row in contract['corpus']['sources']:
-            relative = Path(row['source'])
-            if relative.is_absolute() or '..' in relative.parts or row['encoding'] != 'UTF-8':
-                raise RuntimeError('unsafe source demand or unsupported codec')
-            source_demands[str((pin / 'src/main/java' / relative).resolve())] = row['raw_sha256']
-        if len(contract['corpus']['sources']) != 26 or source_demands != census['java_rows']:
-            raise RuntimeError('selection demand must authenticate all26 production source bytes')
+        validate_corpus_sources(contract,census,pin)
         support.atomic_json(work / 'PIN-ROWS.json', pin_rows)
         old_result = json.loads((old / 'RESULT.json').read_text())
         old_rows = support.validate_manifest(json.loads((old / 'SOURCE-ROWS.json').read_text()))
@@ -279,9 +374,19 @@ def main(argv=None):
             artifacts[role['path']] = role['sha256']
             result['roles'][name] = {**role, 'external_checkpoint_artifact': True}
         support.atomic_json(work / 'ROLES.json', result['roles'])
-        result.update(environment=dict(env), tools=tool_rows, fixture={'path': str(fixture), 'rows': fixture_rows},
+        result.update(environment=dict(env), tools=tool_rows, fixture={'path': str(fixture), 'rows': fixture_rows,'contract_sha256':support.sha(fixture/'selection-contract.json'),'expected':expected_contract},
                       producer={'checkpoint': str(old), 'kind': 'authenticated_normal_pair_reuse', 'compiled_input_proof': str(proof_path)},
                       production_census=census, source_snapshot=str(source))
+        expected_sources=census['java_rows']
+        inputs = [Path(p) for p in sorted(expected_sources)] + [fixture / 'oracle' / p for p in oracle_rows]
+        run('original-javac', [jdk / 'bin/javac', '-J-Xss8m', '-proc:none', '-encoding', 'UTF-8', '-g',
+                              '-classpath', work / 'empty-classpath', '-sourcepath', work / 'empty-sourcepath',
+                              '-d', work / 'original-classes', *inputs], source, 120)
+        artifacts.update({str(work / 'original-classes' / p): h for p, h in support.frozen_tree_rows(work / 'original-classes').items()})
+        run('original-java', [jdk / 'bin/java', '-Xss8m', '-Xcheck:jni', '-cp', work / 'original-classes', expected_contract['oracle_class']], source, 120)
+        original_stdout=(work/'original-java.stdout').read_bytes()
+        result['original_preflight']=validate_original_output(original_stdout,expected_contract)
+        save()
         discovery_path = work / 'callbacks.json'
         producer = result['roles']['cli']['path']
         run('invalid-flag', [producer, 'jvm-callbacks', '--invalid-delivery-flag'], source, 60, 2)
@@ -307,7 +412,7 @@ def main(argv=None):
         for row in discovery['callbacks']:
             if expected_sources.get(row['source']) != row['raw_sha256'] or row['encoding'] != 'UTF-8':
                 raise RuntimeError('discovered callback has foreign source/codec/hash')
-        selection = select_callbacks(discovery, demands)
+        selection = select_callbacks(discovery, demands,expected_contract['selected'])
         support.atomic_json(work / 'selection.json', selection)
         artifacts.update(support.file_rows([discovery_path, work / 'selection.json']))
         result['fresh_discovery'] = True
@@ -316,7 +421,7 @@ def main(argv=None):
         output = project / 'src'
         run('component', [producer, 'jvm-component', '--primary', pin / 'src/main/java', '--jdk-home', jdk,
                           '--workspace', work / 'component-analysis', '--selection', work / 'selection.json', '--out-dir', output], source, a.timeout)
-        bundle = validate_component(output / 'component-manifest.json', discovery, selection)
+        bundle = validate_component(output / 'component-manifest.json', discovery, selection,expected_contract['selected'])
         bundle_sources = {str(Path(row['path']).resolve()): row['raw_sha256'] for row in bundle['sources']}
         if len(bundle['sources']) != 26 or bundle_sources != expected_sources:
             raise RuntimeError('bundle full26 source census differs')
@@ -329,12 +434,6 @@ def main(argv=None):
         runtime = old / 'source/runtime/java-jvm'
         (project / 'Cargo.toml').write_text('[package]\nname="commons-cli-component-observer"\nversion="0.0.0"\nedition="2024"\n[dependencies]\njava2rust-jvm={path=' + json.dumps(str(runtime)) + '}\n')
         artifacts[str(project / 'Cargo.toml')] = support.sha(project / 'Cargo.toml')
-        inputs = [Path(p) for p in sorted(expected_sources)] + [fixture / 'oracle' / p for p in oracle_rows]
-        run('original-javac', [jdk / 'bin/javac', '-J-Xss8m', '-proc:none', '-encoding', 'UTF-8', '-g',
-                              '-classpath', work / 'empty-classpath', '-sourcepath', work / 'empty-sourcepath',
-                              '-d', work / 'original-classes', *inputs], source, 120)
-        artifacts.update({str(work / 'original-classes' / p): h for p, h in support.frozen_tree_rows(work / 'original-classes').items()})
-        run('original-java', [jdk / 'bin/java', '-Xss8m', '-Xcheck:jni', '-cp', work / 'original-classes', a.oracle_class], source, 120)
         run('generated-build', [selected['cargo'], 'build', '--offline', '--manifest-path', project / 'Cargo.toml', '--message-format=json'], project, a.timeout)
         host = support.cargo_role(support.cargo_records(work / 'generated-build.stdout'), project / 'Cargo.toml', 'commons-cli-component-observer', ['bin'], False, '1')
         if host['profile'].get('debug_assertions') is not True or host['profile'].get('overflow_checks') is not True:
@@ -342,13 +441,13 @@ def main(argv=None):
         executable = support.copy_artifact(host['executable'], work / 'producer/observer', artifacts)
         result['roles']['observer'] = {'path': executable, 'sha256': artifacts[executable], 'cargo_artifact': host}
         run('generated-java', [executable], project, 120)
-        expected, actual = [(work / (label + '.stdout')).read_bytes() for label in ('original-java', 'generated-java')]
-        prefix = b''.join(expected.splitlines(keepends=True)[:120])
-        if (expected != actual or len(expected.splitlines()) != 131
-                or support.sha_bytes(expected) != EXPECTED131 or support.sha_bytes(prefix) != PREFIX120):
-            raise RuntimeError('131row parity or exact prior120 prefix differs')
-        result['parity'] = {'rows': 131, 'selected': 93, 'unbound': 327, 'stdout_sha256': support.sha_bytes(actual),
-                            'prior120_stdout_sha256': support.sha_bytes(prefix), 'bundle_sha256': support.sha(output / 'component-manifest.json')}
+        expected=(work/'original-java.stdout').read_bytes()
+        actual=(work/'generated-java.stdout').read_bytes()
+        evidence=validate_parity(expected,actual,expected_contract)
+        result['parity']={**evidence,'selected':expected_contract['selected'],'unbound':expected_contract['unbound'],
+                          'contract_profile':a.contract_profile,'bundle_sha256':support.sha(output/'component-manifest.json')}
+        if a.contract_profile=='fixed93':
+            result['parity']['prior120_stdout_sha256']=PREFIX120
         guard()
         completed = True
     except BaseException as exc:
@@ -363,7 +462,10 @@ def main(argv=None):
                 result['final_guard_error'] = repr(exc)
         result['final_guards_equal'] = equal
         result['all_started_children_reaped'] = all(c['outcome'].get('direct_child_reaped') is True and all(x.get('terminal_reaped') is True for x in c['outcome'].get('cleanup', [])) for c in commands if c.get('outcome', {}).get('started'))
-        result['status'] = 'VERIFIED_SELECTED_93_COMPONENT_131_ROWS_NOT_WHOLE_CLI' if completed and exception is None and equal else 'FAIL_PRESERVED'
+        success=completed and exception is None and equal and result['all_started_children_reaped']
+        status=('VERIFIED_SELECTED_93_COMPONENT_131_ROWS_NOT_WHOLE_CLI' if a.contract_profile=='fixed93' else
+                f"VERIFIED_EXTERNAL_SELECTED_{expected_contract['selected']}_COMPONENT_{expected_contract['original_rows']}_ROWS_NOT_WHOLE_CLI") if success else 'FAIL_PRESERVED'
+        result['status']=status
         save()
         for sig, handler in previous.items():
             signal.signal(sig, handler)

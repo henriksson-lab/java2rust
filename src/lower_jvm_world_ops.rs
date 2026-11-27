@@ -1,6 +1,8 @@
 //! Total JVM reference-operation backend for the shared body lowerer.
 //! Root attaches this as a child module of lower.rs; no second statement grammar.
 use super::*;
+#[path = "lower_jvm_string_concat.rs"]
+mod string_concat;
 use crate::jvm_cast_helpers::HelperOperation;
 use crate::jvm_class_metadata::{ConstantValue, ValueType};
 use crate::jvm_operation_plan::{
@@ -889,6 +891,9 @@ fn expression_primitive(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> bool {
+    if plan.body().boolean_unbox(expr).is_some() {
+        return true;
+    }
     let declared_local = || {
         matches!(
             crate::types::without_nullable(
@@ -1130,14 +1135,46 @@ pub(super) fn lower(
                 ))
             }
             Route::Planned(Operation::Field(field)) => Some(field_read(plan, &field, ctx, env)?),
-            Route::Planned(Operation::SelectedField(field)) => Some(selected_field_read(
+            Route::Planned(Operation::StringConcat(selected)) => Some(string_concat::lower(
                 plan,
-                &field,
+                &selected,
                 expr,
                 env,
                 ctx,
                 refinements,
             )?),
+            Route::Planned(Operation::SelectedField(field)) => {
+                let (value, original_shape) =
+                    selected_field_read(plan, &field, expr, env, ctx, refinements)?;
+                if let Some(demand) = plan.body().boolean_unbox(expr) {
+                    if !field.is_bootstrap_boolean() || !demand.is_expression(expr) {
+                        return Err(Frontier::new(
+                            "jvm_boolean_demand",
+                            "field read differs from certified boolean consumer",
+                        ));
+                    }
+                    let index = plan.metadata().method_index(&demand.member())?;
+                    let mut names = CallNames::new(env);
+                    let name = names.fresh("__jvm_boolean_header");
+                    let result = unwrap_value(
+                        checked(
+                            indexed(plan, "methods", index),
+                            "invoke_virtual",
+                            vec![
+                                reference(RustExpr::Var(name.clone())),
+                                borrowed(RustExpr::ArrayLiteral(vec![])),
+                            ],
+                        ),
+                        &ValueType::Primitive(PrimitiveType::Boolean),
+                    )?;
+                    Some((
+                        block(vec![stage(name, value)], result),
+                        shape(&ValueType::Primitive(PrimitiveType::Boolean), ctx)?,
+                    ))
+                } else {
+                    Some((value, original_shape))
+                }
+            }
             Route::Planned(Operation::SpecialReceiver) => {
                 return Err(Frontier::new("jvm_super_value", "a special-call receiver cannot be evaluated as a Java value"));
             }

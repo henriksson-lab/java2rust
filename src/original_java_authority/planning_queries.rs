@@ -7,6 +7,7 @@ struct RawUnit {
     parsed: Arc<ParsedProgram>,
     bindings: Result<Vec<VerifiedTypeUse>, String>,
     declared_fields: Result<declared_field_types::DeclaredFields, String>,
+    declared_callables: Result<declared_callable_types::DeclaredCallables, String>,
 }
 
 /// Only with_planning_queries constructs this immutable query view. Row
@@ -51,12 +52,15 @@ impl<'env> PlanningQueries<'env> {
                 let bindings =
                     environment.bind_index_canonical_snapshot(path, &parsed.original_syntax);
                 let declared_fields = environment.declared_field_types_snapshot(path, &parsed);
+                let declared_callables =
+                    environment.declared_callable_types_snapshot(path, &parsed);
                 (
                     path.clone(),
                     RawUnit {
                         parsed,
                         bindings,
                         declared_fields,
+                        declared_callables,
                     },
                 )
             })
@@ -82,8 +86,15 @@ impl<'env> PlanningQueries<'env> {
     pub(crate) fn raw_unit(&self, path: &Path) -> Result<Arc<ParsedProgram>, String> {
         Ok(Arc::clone(&self.unit(path)?.parsed))
     }
-    pub(crate) fn catch_selection(&self,path:&Path,context:&OriginalExecutableContext,site:&OriginalCatchSiteId)->Result<Option<VerifiedCatchSelection<'_>>,String>{
-        let unit=self.unit(path)?;self.environment.catch_selection_snapshot(path,context,site,&unit.parsed)
+    pub(crate) fn catch_selection(
+        &self,
+        path: &Path,
+        context: &OriginalExecutableContext,
+        site: &OriginalCatchSiteId,
+    ) -> Result<Option<VerifiedCatchSelection<'_>>, String> {
+        let unit = self.unit(path)?;
+        self.environment
+            .catch_selection_snapshot(path, context, site, &unit.parsed)
     }
     pub(crate) fn functional_selection(
         &self,
@@ -92,7 +103,68 @@ impl<'env> PlanningQueries<'env> {
         site: &OriginalFunctionalSiteId,
     ) -> Result<Option<VerifiedFunctionalSelection<'_>>, String> {
         let unit = self.unit(path)?;
-        self.environment.functional_selection_snapshot(path, context, site, &unit.parsed)
+        self.environment
+            .functional_selection_snapshot(path, context, site, &unit.parsed)
+    }
+    /// Exact raw named callable declaration; no current body/use grant.
+    fn declared_callable(
+        &self,
+        path: &Path,
+        declaration: &OriginalDeclarationId,
+    ) -> Result<Option<&declared_callable_types::DeclaredCallable>, String> {
+        let unit = self.unit(path)?;
+        let records = unit.declared_callables.as_ref().map_err(Clone::clone)?;
+        let mut matches = records
+            .iter()
+            .filter(|record| &record.declaration == declaration);
+        let selected = matches.next();
+        if matches.next().is_some() {
+            return Err("ambiguous original declared callable TYPE".into());
+        }
+        Ok(selected)
+    }
+    pub(crate) fn declared_callable_parameter(
+        &self,
+        path: &Path,
+        declaration: &OriginalDeclarationId,
+        index: usize,
+    ) -> Result<Option<VerifiedDeclaredTypeSelection>, String> {
+        Ok(self
+            .declared_callable(path, declaration)?
+            .and_then(|record| record.parameters.get(index))
+            .and_then(Clone::clone))
+    }
+    pub(crate) fn declared_method_return(
+        &self,
+        path: &Path,
+        declaration: &OriginalDeclarationId,
+    ) -> Result<Option<VerifiedDeclaredTypeSelection>, String> {
+        Ok(self
+            .declared_callable(path, declaration)?
+            .filter(|record| record.method)
+            .and_then(|record| record.result.clone()))
+    }
+    pub(crate) fn declared_method_return_for_declaration(
+        &self,
+        declaration: &OriginalDeclarationId,
+    ) -> Result<Option<VerifiedDeclaredTypeSelection>, String> {
+        let mut records = Vec::new();
+        for unit in self.raw.values() {
+            // Exact source image is part of the sealed syntax identity, not a
+            // binary-name/path guess. Other units' unsupported states are local.
+            if unit.parsed.original_syntax.original_source_text()
+                != declaration.original_source_arc().as_ref()
+            {
+                continue;
+            }
+            records.extend(
+                unit.declared_callables
+                    .as_ref()
+                    .map_err(Clone::clone)?
+                    .iter(),
+            );
+        }
+        declared_callable_types::select_method_return(records, declaration)
     }
     /// Logical FIELD TYPE only. The current body/allocation consumer must join
     /// its own original declaration and controlled preparation independently.

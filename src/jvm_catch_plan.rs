@@ -388,6 +388,7 @@ mod tests {
                 result: ValueType::Reference("Ljava/lang/Object;".into()),
                 raw_result: ValueType::Reference("Ljava/lang/Object;".into()),
                 reference_helpers: vec![],
+                completed_string: false,
                 conversions: vec![],
                 expanded: None,
             }))

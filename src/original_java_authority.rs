@@ -18,6 +18,7 @@ mod type_operations;
 mod iterations;
 mod iteration_sites;
 mod declared_field_types;
+mod declared_callable_types;
 mod type_operation_sites;
 mod executable_adaptation;
 mod field_selection;

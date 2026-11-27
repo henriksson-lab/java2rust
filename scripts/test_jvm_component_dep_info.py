@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -227,6 +228,129 @@ class ReusePolicyContracts(unittest.TestCase):
                 finally:
                     fixture.tearDown()
 
+
+
+def bytes_sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class CommonsComponentContracts(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        path=Path(__file__).with_name('verify-commons-cli-component.py')
+        spec=importlib.util.spec_from_file_location('commons_component_contract_runner',path)
+        cls.runner=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.runner)
+
+    def row(self,index):
+        return {'source':'/pin/Probe.java','raw_sha256':'a'*64,'encoding':'UTF-8','kind':'MethodBody',
+                'original_owner_identity':'owner','original_declaration_identity':'method-'+str(index),
+                'original_range':{'start':index,'end':index+1},'action_index':None,
+                'argument_index':None,'chain_kind':None,'constructor_descriptor':None,'id':index}
+
+    def contract(self,selected=132,stdout=b'one\ntwo\n'):
+        return {'schema':1,'scope':'selected_diagnostic_demand_spec_not_execution_authority',
+                'source_base':'primary','corpus':{},'callbacks':[self.row(i) for i in range(selected)],
+                'expected':{'callbacks':420,'selected':selected,'unbound':420-selected,
+                            'original_rows':len(stdout.splitlines()),'original_stdout_sha256':bytes_sha(stdout),
+                            'oracle_class':'probe.Oracle'}}
+
+    def test_external_profile_flag_is_explicit_and_defaults_fixed93(self):
+        required=[]
+        for name in ('root','workspace','cargo-home','jdk-home','commons-cli-source','fixture','producer-checkpoint'):
+            required.extend(['--'+name,'unused'])
+        self.assertEqual(self.runner.arguments(required).contract_profile,'fixed93')
+        self.assertEqual(self.runner.arguments(required+['--contract-profile','external']).contract_profile,'external')
+
+    def test_fixed93_defaults_remain_exact_and_external_is_opt_in(self):
+        r=self.runner
+        c=self.contract(93);c['expected']=dict(r.FIXED_EXPECTED)
+        expected=r.validate_contract(c)
+        self.assertEqual(expected['selected'],93)
+        self.assertEqual(expected['original_rows'],131)
+        self.assertEqual(expected['preserved_prefix'],{'rows':120,'sha256':r.PREFIX120})
+        with self.assertRaises(RuntimeError):r.validate_contract(self.contract())
+        for key,value in [('selected',94),('original_stdout_sha256','0'*64),('prior120_stdout_sha256','1'*64)]:
+            bad=copy.deepcopy(c);bad['expected'][key]=value
+            with self.assertRaises(RuntimeError):r.validate_contract(bad)
+
+    def test_external_requires_independent_hash_counts_and_exact_oracle_class(self):
+        r=self.runner;c=self.contract();expected=r.validate_contract(c,'external')
+        self.assertEqual((expected['selected'],expected['unbound']),(132,288))
+        self.assertEqual(expected['oracle_class'],'probe.Oracle')
+        mutations=[('selected',True),('selected',0),('selected',421),('unbound',0),('original_rows',0),
+                   ('original_stdout_sha256','bad'),('oracle_class','-foreign'),('preserved_prefix',None),('unknown',1)]
+        for key,value in mutations:
+            bad=copy.deepcopy(c);bad['expected'][key]=value
+            with self.subTest(key=key,value=value),self.assertRaises(RuntimeError):r.validate_contract(bad,'external')
+        for key in ['original_stdout_sha256','oracle_class']:
+            bad=copy.deepcopy(c);del bad['expected'][key]
+            with self.assertRaises(RuntimeError):r.validate_contract(bad,'external')
+        with self.assertRaises(RuntimeError):r.validate_contract(c,'external','other.Oracle')
+        bad=copy.deepcopy(c);bad['unexpected']=1
+        with self.assertRaises(RuntimeError):r.validate_contract(bad,'external')
+
+    def test_fresh420_full_identity_join_and_duplicates_fail_closed(self):
+        r=self.runner;discovery={'schema':1,'callbacks':[self.row(i) for i in range(420)]}
+        demands={'schema':1,'callbacks':[self.row(i) for i in range(132)]}
+        selected=r.select_callbacks(discovery,demands,132)
+        self.assertEqual(len(selected['callbacks']),132)
+        with self.assertRaises(RuntimeError):r.select_callbacks(discovery,demands)
+        for key,value in [('raw_sha256','b'*64),('original_declaration_identity','foreign'),('source','/foreign')]:
+            bad=copy.deepcopy(demands);bad['callbacks'][0][key]=value
+            with self.subTest(key=key),self.assertRaises(RuntimeError):r.select_callbacks(discovery,bad,132)
+        bad=copy.deepcopy(demands);bad['callbacks'][1]=bad['callbacks'][0]
+        with self.assertRaises(RuntimeError):r.select_callbacks(discovery,bad,132)
+        bad=copy.deepcopy(discovery);bad['callbacks'].pop()
+        with self.assertRaises(RuntimeError):r.select_callbacks(bad,demands,132)
+        bad=self.contract();bad['callbacks'][0]['id']=True
+        with self.assertRaises(RuntimeError):r.validate_contract(bad,'external')
+
+    def test_corpus_contract_requires_all26_exact_pin_sources(self):
+        r=self.runner;pin=Path('/pin');sources=[{'source':f'p/C{i}.java','encoding':'UTF-8','raw_sha256':bytes_sha(str(i).encode())} for i in range(26)]
+        c=self.contract();c['corpus']={'git_commit':r.audit.PIN_COMMIT,'pin116_sha256':r.audit.PIN_SHA,'sources':sources}
+        census={'java_rows':{str((pin/'src/main/java'/row['source']).resolve()):row['raw_sha256'] for row in sources}}
+        self.assertEqual(r.validate_corpus_sources(c,census,pin),census['java_rows'])
+        for mutate in [lambda v:v['corpus']['sources'].pop(),lambda v:v['corpus']['sources'][0].update(raw_sha256='f'*64),
+                       lambda v:v['corpus']['sources'][0].update(encoding='UTF-16'),lambda v:v['corpus'].update(git_commit='foreign'),
+                       lambda v:v['corpus']['sources'][0].update(source='../foreign.java')]:
+            bad=copy.deepcopy(c);mutate(bad)
+            with self.assertRaises(RuntimeError):r.validate_corpus_sources(bad,census,pin)
+
+    def test_original_preflight_and_generated_parity_check_bytes_not_tautology(self):
+        r=self.runner;stdout=b'one\ntwo\n';c=self.contract(stdout=stdout)
+        expected=r.validate_contract(c,'external')
+        r.validate_original_output(stdout,expected);r.validate_parity(stdout,stdout,expected)
+        for changed in [b'one\nwrong\n',b'one\n',b'one\ntwo']:
+            with self.assertRaises(RuntimeError):r.validate_original_output(changed,expected)
+        with self.assertRaises(RuntimeError):r.validate_parity(stdout,b'changed\n',expected)
+        expected['preserved_prefix']={'rows':1,'sha256':bytes_sha(b'one\n')}
+        r.validate_original_output(stdout,expected)
+        expected['preserved_prefix']['sha256']='0'*64
+        with self.assertRaises(RuntimeError):r.validate_original_output(stdout,expected)
+        c['expected']['preserved_prefix']={'rows':3,'sha256':'a'*64}
+        with self.assertRaises(RuntimeError):r.validate_contract(c,'external')
+
+    def test_component_manifest_exact_selection_complement_scope_and_assets(self):
+        r=self.runner;discovery={'schema':1,'callbacks':[self.row(i) for i in range(420)]}
+        selection={'schema':1,'callbacks':discovery['callbacks'][:132]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/'component.rs').write_text('// generated');(root/'asset.class').write_bytes(b'class')
+            value={'schema':1,'scope':'selected_diagnostic','status':'generated_selected_diagnostic',
+                   'whole_cli_accepted':False,'final_inputs_unchanged':True,'callbacks':discovery['callbacks'],
+                   'selected_callbacks':selection['callbacks'],'unbound_callbacks':discovery['callbacks'][132:],
+                   'component_sha256':h.sha(root/'component.rs'),'assets':{'asset.class':h.sha(root/'asset.class')}}
+            path=root/'component-manifest.json'
+            def publish(v):path.write_text(json.dumps(v))
+            publish(value);r.validate_component(path,discovery,selection,132)
+            for mutate in [lambda v:v.update(whole_cli_accepted=True),lambda v:v['unbound_callbacks'].pop(),
+                           lambda v:v['selected_callbacks'].pop(),lambda v:v['callbacks'].pop(),
+                           lambda v:v.update(status='ready'),lambda v:v['assets'].update({'../asset.class':'a'*64})]:
+                bad=copy.deepcopy(value);mutate(bad);publish(bad)
+                with self.assertRaises(RuntimeError):r.validate_component(path,discovery,selection,132)
+            publish(value);(root/'asset.class').write_bytes(b'changed')
+            with self.assertRaises(RuntimeError):r.validate_component(path,discovery,selection,132)
 
 if __name__ == '__main__':
     unittest.main()

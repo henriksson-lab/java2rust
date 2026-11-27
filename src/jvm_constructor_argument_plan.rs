@@ -195,6 +195,7 @@ mod tests {
             result: value.clone(),
             raw_result: value,
             reference_helpers: vec![],
+            completed_string: false,
             conversions: vec![],
             expanded: None,
         }))

@@ -67,6 +67,13 @@ CORE[1:1]=[
     ('functional-audit','jvm_callback_audit::functional_closure_contracts::'),
 ]
 CORE_MINIMUM.update({'catch-authority':2,'catch-plan':3,'functional-authority':2,'functional-factory':2,'functional-body':2,'functional-audit':2})
+CORE += [('callable-type-authority','original_java_authority::declared_callable_types::tests::'),
+         ('boolean-consumer-plan','jvm_operation_plan::boolean_ops::tests::'),
+         ('boolean-wrapper-field','jvm_operation_plan::field_ops::tests::boolean_wrapper_fact_requires_exact_bootstrap_declared_graph'),
+         ('string-concat-plan','jvm_operation_plan::string_concat_ops::tests::')]
+CORE_MINIMUM.update({'callable-type-authority':3,'boolean-consumer-plan':2,'boolean-wrapper-field':1,'string-concat-plan':1})
+CORE_MINIMUM['audit-ir']=4
+
 
 PIN_COMMIT='698b238276c0e22e97e4aec703a0b00201d29666'
 PIN_SHA='9387a9189fe43bbacb538b0c626b7b1c68c09ec94ec0409dca3f138da5594fa1'
