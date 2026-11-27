@@ -90,13 +90,19 @@ impl Scope {
         self.0.iter().rev().find_map(|scope| scope.get(name))
     }
 }
-struct Inventory<'body, F> {
+struct Inventory<'body, F, C> {
     sites: Vec<BoundarySite<'body>>,
     scope: Scope,
     return_type: Option<&'body JavaType>,
     field: F,
+    catch: C,
 }
-impl<'body, F: Fn(&Expr) -> Option<&'body FieldDecl>> Inventory<'body, F> {
+impl<
+    'body,
+    F: Fn(&Expr) -> Option<&'body FieldDecl>,
+    C: Fn(&crate::java_ir::CatchClause) -> Option<(crate::binding_id::BindingId, JavaType)>,
+> Inventory<'body, F, C>
+{
     fn push(&mut self, value: &'body Expr, target: &JavaType, destination: Destination) {
         if java_reference(target) {
             self.sites.push(BoundarySite {
@@ -329,7 +335,36 @@ impl<'body, F: Fn(&Expr) -> Option<&'body FieldDecl>> Inventory<'body, F> {
                     }
                     self.scope.0.pop();
                 }
-                // Try is still a whole-body frontier. No catch/resource grants.
+                Stmt::Try {
+                    resources,
+                    body,
+                    catches,
+                    finally_block,
+                } if resources.is_empty() && finally_block.is_none() => {
+                    self.block(&body.statements);
+                    for clause in catches {
+                        self.scope.enter();
+                        if let Some((binding, ty)) = (self.catch)(clause) {
+                            self.scope.declare(
+                                &clause.name,
+                                &clause.source_name,
+                                &ty,
+                                Some(&binding),
+                            );
+                        } else {
+                            // Syntax-only inventories may shadow but cannot grant
+                            // a catch variable's unproved effective union type.
+                            self.scope.declare(
+                                &clause.name,
+                                &clause.source_name,
+                                &JavaType::Void,
+                                None,
+                            );
+                        }
+                        self.block(&clause.body.statements);
+                        self.scope.0.pop();
+                    }
+                }
                 _ => {}
             }
         }
@@ -338,12 +373,14 @@ impl<'body, F: Fn(&Expr) -> Option<&'body FieldDecl>> Inventory<'body, F> {
 fn inventory_with_fields<'body>(
     fragment: BodyFragment<'body>,
     field: impl Fn(&Expr) -> Option<&'body FieldDecl>,
+    catch: impl Fn(&crate::java_ir::CatchClause) -> Option<(crate::binding_id::BindingId, JavaType)>,
 ) -> Vec<BoundarySite<'body>> {
     let mut inventory = Inventory {
         sites: vec![],
         scope: Scope::default(),
         return_type: None,
         field,
+        catch,
     };
     inventory.scope.enter();
     let params: &[Param] = match fragment {
@@ -407,7 +444,7 @@ fn inventory_with_fields<'body>(
 }
 #[cfg(test)]
 fn inventory(fragment: BodyFragment<'_>) -> Vec<BoundarySite<'_>> {
-    inventory_with_fields(fragment, |_| None)
+    inventory_with_fields(fragment, |_| None, |_| None)
 }
 
 /// Unforgeable outside this module: construction needs the planner's opaque
@@ -418,10 +455,19 @@ pub(crate) struct AssignmentBoundaries<'plan, 'body> {
 }
 impl<'plan, 'body> AssignmentBoundaries<'plan, 'body> {
     pub(crate) fn conditional_arm<'witness>(
-        &'witness self, conditional: &'witness Expr, arm: &'witness Expr,
+        &'witness self,
+        conditional: &'witness Expr,
+        arm: &'witness Expr,
     ) -> Option<ReferenceConditionalArm<'witness, 'plan, 'body>> {
-        let target = self.certificate.reference_conditional_arm_target(conditional, arm)?;
-        Some(ReferenceConditionalArm { boundaries: self, conditional, arm, target })
+        let target = self
+            .certificate
+            .reference_conditional_arm_target(conditional, arm)?;
+        Some(ReferenceConditionalArm {
+            boundaries: self,
+            conditional,
+            arm,
+            target,
+        })
     }
     pub(crate) fn for_body(
         certificate: CertifiedCurrentBody<'plan, 'body>,
@@ -432,9 +478,11 @@ impl<'plan, 'body> AssignmentBoundaries<'plan, 'body> {
                 "certified current body changed",
             ));
         }
-        let sites = inventory_with_fields(certificate.fragment(), |target| {
-            certificate.source_field_target(target)
-        });
+        let sites = inventory_with_fields(
+            certificate.fragment(),
+            |target| certificate.source_field_target(target),
+            |clause| certificate.catch_parameter(clause),
+        );
         Ok(Self { certificate, sites })
     }
     /// `target` is a consumer query, never authority. The inventory supplies the
@@ -449,9 +497,11 @@ impl<'plan, 'body> AssignmentBoundaries<'plan, 'body> {
         }
         // Recompute lexical binding/field membership from the immutable current
         // fragment, rather than minting a destination from this consumer query.
-        let current = inventory_with_fields(self.certificate.fragment(), |target| {
-            self.certificate.source_field_target(target)
-        });
+        let current = inventory_with_fields(
+            self.certificate.fragment(),
+            |target| self.certificate.source_field_target(target),
+            |clause| self.certificate.catch_parameter(clause),
+        );
         let mut rows = self
             .sites
             .iter()
@@ -483,17 +533,23 @@ pub(crate) struct ReferenceConditionalArm<'witness, 'plan, 'body> {
 }
 impl ReferenceConditionalArm<'_, '_, '_> {
     pub(crate) fn transport(
-        &self, arm: &Expr, actual: &RustSlotShape, target: &RustSlotShape,
+        &self,
+        arm: &Expr,
+        actual: &RustSlotShape,
+        target: &RustSlotShape,
         value: crate::rust_ir::RustExpr,
     ) -> Result<crate::rust_ir::RustExpr, Frontier> {
-        let current = self.boundaries.certificate
+        let current = self
+            .boundaries
+            .certificate
             .reference_conditional_arm_target(self.conditional, arm);
         let null = matches!(arm, Expr::Literal(Literal::Null));
         if !std::ptr::eq(self.arm, arm)
             || current.as_ref() != Some(&self.target)
             || !same_target(&self.target, &target.java_ty)
             || !same_target(&self.target, target.nominal_java_type())
-            || !canonical_header(actual) || !canonical_header(target)
+            || !canonical_header(actual)
+            || !canonical_header(target)
             || !java_reference(&target.java_ty)
             || if null {
                 !matches!(&actual.java_ty, JavaType::Unknown(name) if name == "null")
@@ -502,15 +558,23 @@ impl ReferenceConditionalArm<'_, '_, '_> {
                 !java_reference(&actual.java_ty) || !java_reference(actual.nominal_java_type())
             }
         {
-            return Err(Frontier::new("jvm_conditional_boundary", "conditional arm/attributed result witness does not match exact current headers"));
+            return Err(Frontier::new(
+                "jvm_conditional_boundary",
+                "conditional arm/attributed result witness does not match exact current headers",
+            ));
         }
         if value.recorded_slot_shape() != Some(actual)
             || !crate::coercion::expr_is_result_propagated(&value)
         {
-            return Err(Frontier::new("jvm_conditional_completion", "conditional arm producer must complete its own JVM operation before transport"));
+            return Err(Frontier::new(
+                "jvm_conditional_completion",
+                "conditional arm producer must complete its own JVM operation before transport",
+            ));
         }
         Ok(crate::rust_ir::RustExpr::shaped_as(
-            crate::rust_ir::RustExprShape::ResultPropagated, Some(target.clone()), value,
+            crate::rust_ir::RustExprShape::ResultPropagated,
+            Some(target.clone()),
+            value,
         ))
     }
 }

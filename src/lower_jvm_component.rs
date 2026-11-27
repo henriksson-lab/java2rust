@@ -348,6 +348,15 @@ fn emit_one_inner(
     }
     if result_shape.is_none() {
         body.push(return_stmt(None, true));
+    } else if method.is_some() && plan.body().has_scoped_completion() {
+        // The zero-error original javac epoch and certified unchanged method
+        // prove that a nonvoid Java body cannot complete normally. Rust cannot
+        // infer that Continue is impossible across our protected IIFE boundary.
+        // Never fabricate a return value for this unreachable completion.
+        body.push(RustStmt::Expr(RustExpr::MacroCall {
+            macro_name: "unreachable".into(),
+            args: vec![RustExpr::Literal(format!("{:?}", "nonvoid Java method completed normally after checked completion lowering"))],
+        }));
     }
     let result = result_shape
         .as_ref()

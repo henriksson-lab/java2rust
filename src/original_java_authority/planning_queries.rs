@@ -82,6 +82,9 @@ impl<'env> PlanningQueries<'env> {
     pub(crate) fn raw_unit(&self, path: &Path) -> Result<Arc<ParsedProgram>, String> {
         Ok(Arc::clone(&self.unit(path)?.parsed))
     }
+    pub(crate) fn catch_selection(&self,path:&Path,context:&OriginalExecutableContext,site:&OriginalCatchSiteId)->Result<Option<VerifiedCatchSelection<'_>>,String>{
+        let unit=self.unit(path)?;self.environment.catch_selection_snapshot(path,context,site,&unit.parsed)
+    }
     pub(crate) fn functional_selection(
         &self,
         path: &Path,

@@ -334,6 +334,9 @@ pub(crate) fn with_prepared_callbacks<T>(
         if !original.has_functional_epoch() {
             return Err("jvm_functional_epoch_required: JVM callback bodies require owned functional-site observations".into());
         }
+        if !original.has_catch_epoch() {
+            return Err("jvm_catch_epoch_required: JVM callback bodies require owned catch-selector observations".into());
+        }
         // These decoded strings belong to the SAME immutable source/codec
         // plan already guarded by expected. Re-reading as UTF8 would change
         // the input for a genuine non-UTF8 loaded original source universe.

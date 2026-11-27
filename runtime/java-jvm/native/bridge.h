@@ -77,6 +77,9 @@ int32_t j2rjvm_define_class(j2rjvm_vm *vm,void *loader,const uint8_t *bytes,int3
 int32_t j2rjvm_check_receiver(j2rjvm_vm *vm,void *actual_class,void *nullable_object,void **error);
 int32_t j2rjvm_class_of(j2rjvm_vm *vm,void *object,void **result,void **error);
 int32_t j2rjvm_class_name(j2rjvm_vm *vm,void *klass,void **result,void **error);
+/* Type predicate only: any actual Class is allowed; never initializes it.
+ * Throwable must be a nonnull actual Throwable. No catch/access authority. */
+int32_t j2rjvm_throwable_is_instance(j2rjvm_vm *,void *,void *,int32_t *,void **);
 int32_t j2rjvm_throwable_message(j2rjvm_vm *vm,void *throwable,void **result,void **error);
 /* Fixture/runtime primitive: actual public getConstructor([]).newInstance([]).
  * This is not an executable SOURCE constructor receipt or an access grant.
@@ -100,10 +103,10 @@ int32_t j2rjvm_field_set_reference(j2rjvm_vm *vm,const j2rjvm_field_info *field,
 /* Finite checked platform mechanics. Metadata contains owning actual Class
  * globals; no IDs are acquired until an actual selected operation. */
 typedef struct j2rjvm_member j2rjvm_member;
-typedef union { int32_t i; uint8_t z; uint16_t c; void *reference; } j2rjvm_payload;
+typedef union { int32_t i; uint8_t z; uint16_t c; double d; void *reference; } j2rjvm_payload;
 typedef struct { int32_t kind; j2rjvm_payload payload; } j2rjvm_value;
 typedef struct { int32_t result_kind,arity,is_static,is_interface,is_abstract,is_private; } j2rjvm_member_shape;
-enum { J2RJVM_VALUE_VOID=0, J2RJVM_VIRTUAL=0, J2RJVM_NONVIRTUAL=1, J2RJVM_STATIC=2 };
+enum { J2RJVM_VALUE_DOUBLE=5, J2RJVM_VALUE_VOID=0, J2RJVM_VIRTUAL=0, J2RJVM_NONVIRTUAL=1, J2RJVM_STATIC=2 };
 int32_t j2rjvm_member_lookup(j2rjvm_vm *,void *,void *,void *,int32_t,j2rjvm_member **,j2rjvm_member_shape *,void **);
 int32_t j2rjvm_member_drop(j2rjvm_vm *,j2rjvm_member *);
 int32_t j2rjvm_member_call(j2rjvm_vm *,const j2rjvm_member *,int32_t,void *,const j2rjvm_value *,int32_t,j2rjvm_value *,void **);

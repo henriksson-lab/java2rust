@@ -1956,6 +1956,7 @@ fn parse_catch_clause(
         .map(|body| parse_block_like(body, source, diagnostics))
         .unwrap_or_default();
     CatchClause {
+        origin: if CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get) {crate::original_java_authority::CatchClauseOrigin::parsed(span(node))} else {Default::default()},
         types,
         name,
         source_name,

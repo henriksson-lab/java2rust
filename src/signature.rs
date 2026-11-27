@@ -30964,6 +30964,7 @@ class FormatLine extends CompoundLine {
                     statements: vec![Stmt::Return(Some(helper_call_expr()))],
                 },
                 catches: vec![crate::java_ir::CatchClause {
+            origin: Default::default(),
                     types: vec![JavaType::Unknown("Exception".to_string())],
                     name: "e".to_string(),
                     source_name: "e".to_string(),
@@ -31029,6 +31030,7 @@ class FormatLine extends CompoundLine {
                     statements: Vec::new(),
                 },
                 catches: vec![crate::java_ir::CatchClause {
+            origin: Default::default(),
                     types: vec![JavaType::Unknown("Exception".to_string())],
                     name: "value".to_string(),
                     source_name: "value".to_string(),

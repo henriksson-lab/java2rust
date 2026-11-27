@@ -1020,6 +1020,7 @@ mod tests {
             finally_block: None,
         };
         let catch = CatchClause {
+            origin: Default::default(),
             types: vec![crate::java_ir::JavaType::Named {
                 name: "Exception".to_string(),
                 args: Vec::new(),
@@ -1056,6 +1057,7 @@ mod tests {
                 statements: vec![Stmt::Return(Some(var("result")))],
             },
             catches: vec![CatchClause {
+            origin: Default::default(),
                 types: vec![crate::java_ir::JavaType::Named {
                     name: "RuntimeException".to_string(),
                     args: Vec::new(),

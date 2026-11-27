@@ -172,26 +172,15 @@ fn authenticated_boolean_calls_compose_lazily_without_native_result_inference() 
             })
             .unwrap()
             .id();
-        match jvm_component::compile_selected_callbacks(
-            &request,
-            Arc::clone(&original),
-            Arc::clone(&expected),
-            &[rejected],
-        ) {
-            Ok(negative) => assert!(
-                negative.rust.contains("compile_error!")
-                    && (negative.rust.contains("jvm_reference_fallback")
-                        || negative.rust.contains("jvm_unboxing_proof")),
-                "{}",
-                negative.rust
-            ),
-            Err(error) => assert!(
-                error.contains("jvm_call_current")
-                    || error.contains("jvm_unboxing_proof")
-                    || (error.contains("jvm_operation_proof")
-                        && error.contains("unsupported original result-use: SYNTHETIC_CONSUMER_FRONTIER")),
-                "{error}"
-            ),
+        let Err(error) = jvm_component::compile_selected_callbacks(
+            &request, Arc::clone(&original), Arc::clone(&expected), &[rejected],
+        ) else { panic!("{name} unexpectedly published an unsupported callback"); };
+        match name {
+            "unprovedUnbox" => assert!(error.contains("jvm_operation_proof: unsupported original result-use: SYNTHETIC_CONSUMER_FRONTIER"), "{error}"),
+            "unprovedArray" => assert!(error.contains("jvm_operation_body_component")
+                && error.contains("jvm_lowered_compile_error")
+                && error.contains("jvm_reference_fallback: a reference operation cannot delegate to native primitive lowering"), "{error}"),
+            _ => unreachable!(),
         }
     }
     std::fs::remove_dir_all(&root).unwrap();

@@ -315,10 +315,21 @@ def main(argv=None):
             build_log_sha = support.sha(work / 'normal-build.stdout')
             artifacts[str(work / 'normal-build.stdout')] = build_log_sha
         for name, path, record in roles:
-            dest = work / 'producer' / ('new-java2rust' if name == 'cli' else 'libnew_java2rust.rlib')
-            copied = support.copy_artifact(path, dest, artifacts)
-            result['roles'][name] = {'path': copied, 'sha256': artifacts[copied], 'cargo_artifact': record,
-                                     'cargo_json_sha256': build_log_sha}
+            if a.producer_checkpoint:
+                # Reuse the immutable, guarded copied artifact itself. Another
+                # 400+ MiB copy adds no evidence; old artifacts stay in every
+                # pre/post command guard and in the compiled-input proof.
+                retained = str(Path(path).resolve())
+                digest = old_result['roles'][name]['sha256']
+                if support.sha(retained) != digest:
+                    raise RuntimeError('reused producer artifact changed: ' + name)
+                artifacts[retained] = digest
+            else:
+                dest = work / 'producer' / ('new-java2rust' if name == 'cli' else 'libnew_java2rust.rlib')
+                retained = support.copy_artifact(path, dest, artifacts)
+            result['roles'][name] = {'path': retained, 'sha256': artifacts[retained], 'cargo_artifact': record,
+                                     'cargo_json_sha256': build_log_sha,
+                                     'external_checkpoint_artifact': bool(a.producer_checkpoint)}
         support.atomic_json(work / 'ROLES.json', result['roles'])
         if not a.producer_checkpoint:
             relative_fixture = fixture.relative_to(root) if fixture.is_relative_to(root) else None

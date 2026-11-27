@@ -22,6 +22,9 @@ pub(crate) use field_ops::FieldPlan;
 mod conditional_ops;
 #[path = "jvm_type_operation_plan.rs"]
 mod type_operation_ops;
+#[path = "jvm_catch_plan.rs"]
+mod catch_ops;
+pub(crate) use catch_ops::{CatchPlan, CatchHandlerPlan};
 #[path = "jvm_iteration_plan.rs"]
 mod iteration_ops;
 #[path = "jvm_constructor_argument_plan.rs"]
@@ -1161,6 +1164,7 @@ pub(crate) enum Operation {
     /// A subtree proved to be a TYPE/package qualifier of an exact selected
     /// field. It has no standalone value interpretation or Native fallback.
     NamespaceQualifier,
+    SpecialReceiver,
     ClassLiteral(ClassKey),
     Call(CallPlan),
     New(CallPlan),
@@ -1228,6 +1232,22 @@ fn classify_field_namespaces(entries: &mut [ExpressionPlan<'_>]) {
     for root in roots { mark_namespace_subtree(entries, root); }
 }
 
+fn classify_special_receivers(entries: &mut [ExpressionPlan<'_>]) {
+    // A proved special call consumes the actual header itself. Its exact plain
+    // `super` child is a receiver qualifier, never a standalone Java value.
+    let roots = entries.iter().filter_map(|entry| {
+        let Route::Planned(Operation::Call(call)) = &entry.route else { return None; };
+        if call.receiver_role != ReceiverRole::Super || call.member.mode != InvocationMode::Special { return None; }
+        let Expr::Call { receiver: Some(receiver), .. } = entry.expression else { return None; };
+        matches!(receiver.as_ref(), Expr::Super).then_some(receiver.as_ref())
+    }).collect::<Vec<_>>();
+    for entry in entries {
+        if roots.iter().any(|root| std::ptr::eq(*root, entry.expression)) {
+            entry.route = Route::Planned(Operation::SpecialReceiver);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum AlgorithmProvenance<'a> {
     Raw(&'a TypeDecl),
@@ -1245,6 +1265,7 @@ pub(crate) struct BodyPlan<'a> {
     result: JavaType,
     expressions: Vec<ExpressionPlan<'a>>,
     iterations: Vec<IterationPlan<'a>>,
+    catches: Vec<CatchPlan<'a>>,
     constructor_argument: Option<constructor_argument_ops::ConstructorArgumentPlan>,
     lambda_body: Option<functional_body_ops::LambdaBodyScope>,
     parameters: Vec<BodyParameterView>,
@@ -1403,6 +1424,7 @@ impl<'a> BodyPlan<'a> {
                         local_names(resources, out);
                         local_names(&body.statements, out);
                         for catch in catches {
+                            out.insert(catch.name.clone());
                             local_names(&catch.body.statements, out);
                         }
                         if let Some(block) = finally_block {
@@ -1464,6 +1486,7 @@ impl<'a> BodyPlan<'a> {
             });
         }
         classify_field_namespaces(&mut planned);
+        classify_special_receivers(&mut planned);
         let mut frontiers: Vec<Frontier> = planned.iter().filter_map(|entry| match &entry.route {
             Route::Unsupported(reason) => Some(reason.clone()), _ => None,
         }).collect();
@@ -1471,6 +1494,12 @@ impl<'a> BodyPlan<'a> {
         for statement in iteration_ops::collect(input.fragment) {
             match iteration_ops::plan(&input,statement) {
                 Ok(Some(plan))=>iterations.push(plan), Ok(None)=>{}, Err(reason)=>frontiers.push(reason),
+            }
+        }
+        let mut catches = Vec::new();
+        for statement in catch_ops::collect(input.fragment) {
+            match catch_ops::plan(&input, statement) {
+                Ok(plan) => catches.push(plan), Err(reason) => frontiers.push(reason),
             }
         }
         if let Some(queries) = input.queries {
@@ -1489,6 +1518,7 @@ impl<'a> BodyPlan<'a> {
             result,
             expressions: planned,
             iterations,
+            catches,
             constructor_argument,
             lambda_body,
             parameters,
@@ -1550,6 +1580,7 @@ impl<'a> BodyPlan<'a> {
             AlgorithmProvenance::Prepared(proof) => self.program == &proof.expected,
         }) && self.owner == &self.owner_snapshot
             && self.lambda_body.as_ref().is_none_or(|scope| matches!(self.fragment,BodyFragment::LambdaBody {lambda} if scope.matches_current(lambda)))
+            && self.catches.iter().all(CatchPlan::matches_current)
             && self.iterations.iter().all(IterationPlan::matches_current)
             && self
                 .expressions
@@ -1601,6 +1632,11 @@ impl<'a> BodyPlan<'a> {
             _=>None,
         }).collect())
     }
+    pub(crate) fn catch_plan(&self, statement: &Stmt) -> Result<&CatchPlan<'a>, Frontier> {
+        if !self.matches_current() { return Err(Frontier::new("jvm_stale_body", "catch body changed")); }
+        self.catches.iter().find(|plan| plan.is_statement(statement)).ok_or_else(|| Frontier::new("jvm_catch_completion", "statement has no exact bound catch plan"))
+    }
+    pub(crate) fn has_scoped_completion(&self) -> bool { !self.catches.is_empty() }
     pub(crate) fn own_field(&self, name: &str) -> Result<Option<&FieldKey>, Frontier> {
         own_field(&self.fields, name)
     }
@@ -1685,6 +1721,11 @@ impl<'plan, 'body> CertifiedCurrentBody<'plan, 'body> {
         collect(&self.body.program.types,original,&mut fields);
         (fields.len()==1).then(|| fields[0])
     }
+    pub(crate) fn catch_parameter(&self, clause: &CatchClause) -> Option<(crate::binding_id::BindingId, JavaType)> {
+        if !self.matches_current() { return None; }
+        self.body.catches.iter().flat_map(|plan| plan.handlers()).find(|handler| std::ptr::eq(handler.clause(), clause))
+            .map(|handler| (handler.binding().clone(), handler.logical_type().clone()))
+    }
     pub(crate) fn return_target(&self, expression: &Expr) -> Option<&'body JavaType> {
         if !self.matches_current() {
             return None;
@@ -1716,6 +1757,8 @@ impl<'plan, 'body> CertifiedCurrentBody<'plan, 'body> {
                 Stmt::Switch { cases, .. } => cases
                     .iter()
                     .any(|case| contains(&case.statements, expression)),
+                Stmt::Try { body, catches, .. } => contains(&body.statements, expression)
+                    || catches.iter().any(|clause| contains(&clause.body.statements, expression)),
                 _ => false,
             })
         }
@@ -1884,11 +1927,12 @@ fn collect_expression<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
 fn validate_statement_world(statements: &[Stmt]) -> Result<(), Frontier> {
     for statement in statements {
         match statement {
-            Stmt::Try { .. } => {
-                return Err(Frontier::new(
-                    "jvm_try_completion",
-                    "try/catch/finally completion still uses native Throwable carriers",
-                ));
+            Stmt::Try { resources, body, catches, finally_block } => {
+                if !resources.is_empty() || finally_block.is_some() || catches.is_empty() {
+                    return Err(Frontier::new("jvm_try_completion", "resources/finally need a complete JVM pending-completion contract"));
+                }
+                validate_statement_world(&body.statements)?;
+                for catch in catches { validate_statement_world(&catch.body.statements)?; }
             }
             Stmt::Block(block)
             | Stmt::LabeledBlock { body: block, .. }
@@ -2307,8 +2351,8 @@ fn plan_argument_conversion(
     let target = classfile::field_descriptor(conversion.target_descriptor())?;
     // Generic formal reference widening changes only the nominal descriptor;
     // all references still retain the same actual JVM header.
-    if !target.supported()
-        || source.as_ref().is_some_and(|source| !source.supported())
+    if !target.method_supported()
+        || source.as_ref().is_some_and(|source| !source.method_supported())
         || !(*expected == target || expected.is_reference() && target.is_reference())
     {
         return Err(Frontier::new(
@@ -2320,8 +2364,8 @@ fn plan_argument_conversion(
         .bridge()
         .map(|bridge| {
             let descriptor = classfile::method_descriptor(bridge.descriptor())?;
-            if !descriptor.parameters().iter().all(ValueType::supported)
-                || !descriptor.result().supported()
+            if !descriptor.parameters().iter().all(ValueType::method_supported)
+                || !descriptor.result().method_supported()
             {
                 return Err(Frontier::new(
                     "jvm_argument_conversion",
@@ -2566,7 +2610,7 @@ fn selected_call(input: &BodyInput<'_>, expr: &Expr, is_new: bool) -> Result<Cal
     })?;
     let (conversions, expanded) =
         plan_invocation_adaptation(input.census, &descriptor, adaptation, args.len())?;
-    if !descriptor.parameters().iter().all(ValueType::supported) || !descriptor.result().supported()
+    if !descriptor.parameters().iter().all(ValueType::method_supported) || !descriptor.result().method_supported()
     {
         return Err(Frontier::new(
             "jvm_value_lane",
@@ -3073,6 +3117,7 @@ impl MetadataPlan {
                     }
                     Route::Planned(Operation::Name) => {
                         if let Expr::Var(name, _) = entry.expression {
+                            if body.catches.iter().flat_map(|plan| plan.handlers()).any(|handler| handler.owns_name_at(entry.expression, name)) { continue; }
                             // Parameters are lexical throughout this exact body;
                             // a same-spelled own field is not read at these sites.
                             if body.parameters().iter().any(|parameter| parameter.name == *name || parameter.source_name == *name) { continue; }
@@ -3096,6 +3141,14 @@ impl MetadataPlan {
                 .source(owner_id(body.owner)?)
                 .ok_or_else(|| Frontier::new("jvm_owner_origin", "body owner absent"))?;
             classes.insert(source.key.sort_key(), source.key.clone());
+            for plan in &body.catches {
+                for handler in plan.handlers() {
+                    for class in handler.alternatives() {
+                        class.require_declared_owner()?;
+                        classes.insert(class.sort_key(), class.clone());
+                    }
+                }
+            }
             for entry in &body.expressions {
                 if let Route::Planned(Operation::Call(call) | Operation::New(call)) = &entry.route {
                     if let Some(component) = call

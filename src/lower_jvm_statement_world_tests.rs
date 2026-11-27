@@ -75,6 +75,7 @@ fn jvm_discarded_collection_calls_require_the_bound_operation_plan() {
         current_method: Some(&current.name),
         current_method_decl: Some(current),
         jvm_world_body: None,
+        jvm_completion_scope: false,
         ..base
     };
     let mut env = parameter_env(current, ctx);

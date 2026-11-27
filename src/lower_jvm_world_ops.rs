@@ -97,6 +97,7 @@ fn unwrap_value(value: RustExpr, kind: &ValueType) -> Result<RustExpr, Frontier>
     let method = match kind {
         ValueType::Void => "into_void",
         ValueType::Primitive(PrimitiveType::Int) => "into_int",
+        ValueType::Primitive(PrimitiveType::Double) => "into_double",
         ValueType::Primitive(PrimitiveType::Boolean) => "into_boolean",
         ValueType::Primitive(PrimitiveType::Char) => "into_char",
         ValueType::Reference(_) => "into_reference",
@@ -117,6 +118,7 @@ fn unwrap_value(value: RustExpr, kind: &ValueType) -> Result<RustExpr, Frontier>
 fn argument(value: RustExpr, kind: &ValueType) -> Result<RustExpr, Frontier> {
     let (name, value) = match kind {
         ValueType::Primitive(PrimitiveType::Int) => ("Int", value),
+        ValueType::Primitive(PrimitiveType::Double) => ("Double", value),
         ValueType::Primitive(PrimitiveType::Boolean) => ("Boolean", value),
         ValueType::Primitive(PrimitiveType::Char) => ("Char", call(value, "as_u16", vec![])),
         ValueType::Reference(_) => ("Reference", reference(value)),
@@ -502,6 +504,10 @@ fn method_call(
     {
         let name = names.fresh("__jvm_call_receiver");
         let value = if selected.receiver_role() == ReceiverRole::Super {
+            if selected.member().mode() != InvocationMode::Special
+                || !receiver_expr.is_some_and(|expr| matches!(plan.body().operation(expr), Route::Planned(Operation::SpecialReceiver))) {
+                return Err(Frontier::new("jvm_super_value", "super call lacks its exact special receiver qualifier"));
+            }
             copied(receiver(plan))
         } else {
             lower_expr_with_refinements(
@@ -1132,6 +1138,9 @@ pub(super) fn lower(
                 ctx,
                 refinements,
             )?),
+            Route::Planned(Operation::SpecialReceiver) => {
+                return Err(Frontier::new("jvm_super_value", "a special-call receiver cannot be evaluated as a Java value"));
+            }
             Route::Planned(Operation::NamespaceQualifier) => {
                 return Err(Frontier::new(
                     "jvm_namespace_value",

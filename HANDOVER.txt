@@ -1,3 +1,23 @@
+A946 CATCH/CLONE VERIFIED — 2026-11-27 — full CLI UNFULFILLED
+Read docs/commons-cli-catch-clone-checkpoint.txt for current evidence.
+Fresh normal pair b80e2a/be58d1; All10/9 and catch All17/31 pass.
+Actual CLI selected109 + functional1, observers10+7+131 pass;311 unbound.
+Fresh full420 diagnostic381 lowered, all prior373 preserved.29 planning and10
+lowering-frontier rows remain. Native TWOARG wire identical, not Native parity.
+Focused R3 selected65 and runtime7+docs7 pass. Retain failed first observer
+receipt: getType descriptor corrected only in thin caller on same component.
+No wholeAll420 Rust crate/full parsing/full acceptance pass. GoalACTIVE.
+Next real parse batch: Boolean consumer proofs and dynamic String concatenation;
+plans .tmp/a947-boolean-implementation-plan/PLAN.txt and
+.tmp/a947-concat-implementation-plan/PLAN.txt. Audit actual public parse closure.
+Captures/methodrefs/resources/finally/cross-Try transfers remain frontiers.
+No source guards or heavy jobs active at checkpoint. Keep retained producer pair,
+source snapshots, reports and offline Cargo home; prior cache retirement receipts
+identify removed targets. Use parallel reviews and serial compilations;2GiB floor.
+Promoted corrected fixtures only; scratch/producers/pins/generated bodies excluded.
+
+----- Historical checkpoints below -----
+
 A945 STATIC CONSUMER VERIFIED — 2026-11-27 — full CLI UNFULFILLED
 Read docs/commons-cli-delivery-strategy.txt then
  docs/commons-cli-static-consumer-checkpoint.txt . Real DEPRECATED_HANDLER Source

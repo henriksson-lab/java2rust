@@ -2,6 +2,8 @@
 mod jvm_component_emission;
 #[path = "lower_jvm_world_ops.rs"]
 mod jvm_world_ops;
+#[path = "lower_jvm_catch.rs"]
+mod jvm_catch;
 #[path = "lower_jvm_iteration.rs"]
 mod jvm_iteration;
 #[path = "lower_native_date.rs"]
@@ -387,6 +389,7 @@ struct InitializerLowerTypeScope<'a> {
 struct LowerCtx<'a> {
     jvm_receiver_body: Option<&'a crate::jvm_existing_receiver::BodyPlan<'a>>,
     jvm_world_body: Option<&'a crate::jvm_operation_plan::BoundBodyPlan<'a, 'a>>,
+    jvm_completion_scope: bool,
     control_completion: Option<&'a crate::control_completion_plan::ControlCompletionPlan<'a>>,
     constructor_virtual_view: Option<&'a str>,
     completion_boundary: Option<&'a Block>,
@@ -1143,6 +1146,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         current_type: None,
         jvm_receiver_body: None,
         jvm_world_body: None,
+        jvm_completion_scope: false,
         self_is_anonymous_adapter: false,
         anonymous_adapter_fields: None,
         anonymous_outer_captures: &[],
@@ -17281,6 +17285,7 @@ fn substitute_source_constructor_param_stmt_vars_by_name_compat(
             catches: catches
                 .iter()
                 .map(|catch| crate::java_ir::CatchClause {
+                    origin: catch.origin.clone(),
                     types: catch.types.clone(),
                     name: catch.name.clone(),
                     source_name: catch.source_name.clone(),
@@ -21549,7 +21554,13 @@ fn lower_jvm_local_declaration(
     }
     let access_name = env.binding_access_name(source_name).map(str::to_owned).unwrap_or_else(|| name.clone());
     local.set_name(access_name.clone());
-    let value = initializer.as_ref().map(|value| lower_expr_for_slot_with_refinements(value, env, Slot::Assignment(shape.clone()), ctx, refinements));
+    // Original javac's zero-error epoch and exact current-body proof establish
+    // definite assignment. This initial Rust storage is unobservable in Java;
+    // it lets a protected closure perform the first legal write to an outer
+    // local, including a final Java local assigned on alternate catch paths.
+    if initializer.is_none() { local.mark_binding_mutable(); }
+    let value = initializer.as_ref().map(|value| lower_expr_for_slot_with_refinements(value, env, Slot::Assignment(shape.clone()), ctx, refinements))
+        .or_else(|| Some(default_trait_expr()));
     out.push(local_let_stmt_with_facts_representations_and_type_annotation(&local, value, ctx.facts, ctx.representations, true));
     env.insert_source_local_shape_with_access_name_java_type_and_binding(source_name.clone(), name.clone(), access_name, shape, ty.clone(), Some(binding.clone()));
 }
@@ -21562,6 +21573,10 @@ fn lower_stmt(
     refinements: &ExprRefinements,
     out: &mut Vec<RustStmt>,
 ) {
+    if ctx.jvm_world_body.is_some() && matches!(stmt, Stmt::Try { .. }) {
+        out.push(jvm_catch::lower(stmt, env, ctx, refinements));
+        return;
+    }
     // Colon switch groups share a TYPE scope, while the current case lowerer
     // owns independent environments. Do not reinterpret a later local prefix.
     if let Stmt::Switch{cases,..}=stmt
@@ -30020,7 +30035,7 @@ fn lower_return_stmt_with_refinements(
             (Some(expr), Some(shape)) => Some(lower_expr_for_slot_with_refinements(expr, env, Slot::Return(shape), ctx, refinements)),
             _ => return RustStmt::Expr(crate::unsupported::compile_error_expr("JVM return does not match the selected callback result")),
         };
-        return return_stmt(value, true);
+        return return_stmt(if ctx.jvm_completion_scope { Some(jvm_catch::returned(value)) } else { value }, true);
     }
     // Java constructors have an implicit value result in the generated Rust
     // ABI.  A source `return;` completes construction with the current object;
@@ -140862,6 +140877,7 @@ class CallbackHolder {
             current_type: None,
             jvm_receiver_body: None,
         jvm_world_body: None,
+        jvm_completion_scope: false,
             self_is_anonymous_adapter: false,
             anonymous_adapter_fields: None,
             anonymous_outer_captures: &[],
@@ -146290,6 +146306,7 @@ class ResourceInitializerLiveness {
             resources: Vec::new(),
             body: Block::default(),
             catches: vec![CatchClause {
+                origin: Default::default(),
                 types: Vec::new(),
                 name: "ex".to_string(),
                 source_name: "ex".to_string(),
@@ -153455,6 +153472,7 @@ class NumericBox {
             current_type: None,
             jvm_receiver_body: None,
         jvm_world_body: None,
+        jvm_completion_scope: false,
             self_is_anonymous_adapter: false,
             anonymous_adapter_fields: None,
             anonymous_outer_captures: &[],

@@ -478,6 +478,17 @@ int32_t j2rjvm_class_name(j2rjvm_vm *vm,void *klass,void **result,void **error) 
  }if(!name){END(J2RJVM_HOST_RETAIN);
  }END(promote(e,name,result,error));
 }
+int32_t j2rjvm_throwable_is_instance(j2rjvm_vm *vm,void *klass,void *throwable,int32_t *result,void **error) {
+ if(!result)return J2RJVM_HOST_ARGUMENT;
+ *result=0;
+ START(vm,error);
+ TYPE(klass,"java/lang/Class");
+ TYPE(throwable,"java/lang/Throwable");
+ jboolean matches=(*e)->IsInstanceOf(e,throwable,klass);
+ CHECK();
+ *result=matches!=JNI_FALSE;
+ END(0);
+}
 int32_t j2rjvm_throwable_message(j2rjvm_vm *vm,void *throwable,void **result,void **error) {
  if(!result)return J2RJVM_HOST_ARGUMENT;
  *result=NULL;
@@ -1085,7 +1096,7 @@ static int32_t type_kind(JNIEnv *e,jobject type,int32_t *kind,void **error) {
  status=capture(e,error);
  (*e)->DeleteLocalRef(e,descriptor);
  if(status)return status;
- *kind=head=='V'?0:head=='I'?1:head=='Z'?2:head=='C'?3:(head=='L'||head=='[')?4:-1;
+ *kind=head=='V'?0:head=='I'?1:head=='Z'?2:head=='C'?3:head=='D'?J2RJVM_VALUE_DOUBLE:(head=='L'||head=='[')?4:-1;
  return *kind<0?-107:0;
 }
 static int32_t append_class_descriptor(JNIEnv *e,jobject type,jchar **buffer,size_t *count,void **error) {
@@ -1294,6 +1305,8 @@ static int32_t member_arguments(JNIEnv *e,const j2rjvm_member *m,const j2rjvm_va
  break;
   case 3:values[i].c=args[i].payload.c;
  break;
+  case J2RJVM_VALUE_DOUBLE:values[i].d=args[i].payload.d;
+ break;
   case 4:if(args[i].payload.reference&&!(*e)->IsInstanceOf(e,args[i].payload.reference,m->parameters[i])){int32_t status=capture(e,error);
  free(values);
  return status?status:J2RJVM_HOST_REFERENCE_TYPE;
@@ -1308,19 +1321,23 @@ static int32_t member_arguments(JNIEnv *e,const j2rjvm_member *m,const j2rjvm_va
 }
 /* A prepared public interface MethodHandle. The Rust owner retains member for
  * the entire lifetime of this immutable object; no SOURCE JNI IDs are used. */
+enum { INTERFACE_PRIMITIVE_LANES=4 };
+static int interface_primitive_lane(int32_t kind) {
+ switch(kind){case 1:return 0;case 2:return 1;case 3:return 2;case J2RJVM_VALUE_DOUBLE:return 3;default:return -1;}
+}
 struct j2rjvm_interface_callsite {
  j2rjvm_vm *vm;
  const j2rjvm_member *member;
  jobject handle;
- jclass method_handle,object,wrappers[3];
- jmethodID invoke,box[3],unbox[3];
+ jclass method_handle,object,wrappers[INTERFACE_PRIMITIVE_LANES];
+ jmethodID invoke,box[INTERFACE_PRIMITIVE_LANES],unbox[INTERFACE_PRIMITIVE_LANES];
 };
 static void interface_free(JNIEnv *e,j2rjvm_interface_callsite *site) {
  if(!site)return;
  if(site->handle)(*e)->DeleteGlobalRef(e,site->handle);
  if(site->method_handle)(*e)->DeleteGlobalRef(e,site->method_handle);
  if(site->object)(*e)->DeleteGlobalRef(e,site->object);
- for(int i=0;i<3;i++)if(site->wrappers[i])(*e)->DeleteGlobalRef(e,site->wrappers[i]);
+ for(int i=0;i<INTERFACE_PRIMITIVE_LANES;i++)if(site->wrappers[i])(*e)->DeleteGlobalRef(e,site->wrappers[i]);
  free(site);
 }
 static int32_t interface_bootstrap_class(JNIEnv *e,const char *name,jclass *result,void **error) {
@@ -1368,11 +1385,11 @@ int32_t j2rjvm_interface_prepare(j2rjvm_vm *vm,const j2rjvm_member *m,j2rjvm_int
  if(!status){handle=(*e)->CallObjectMethod(e,raw_handle,fixed);status=capture(e,error);if(!status&&!handle)status=J2RJVM_HOST_RETAIN;}
  if(!status)status=promote(e,handle,(void **)&site->handle,error);
  if(!status)status=interface_bootstrap_class(e,"java/lang/Object",&site->object,error);
- const char *wrappers[]={"java/lang/Integer","java/lang/Boolean","java/lang/Character"};
- const char *box_descriptors[]={"(I)Ljava/lang/Integer;","(Z)Ljava/lang/Boolean;","(C)Ljava/lang/Character;"};
- const char *unbox_names[]={"intValue","booleanValue","charValue"};
- const char *unbox_descriptors[]={"()I","()Z","()C"};
- for(int i=0;i<3&&!status;i++){
+ const char *wrappers[]={"java/lang/Integer","java/lang/Boolean","java/lang/Character","java/lang/Double"};
+ const char *box_descriptors[]={"(I)Ljava/lang/Integer;","(Z)Ljava/lang/Boolean;","(C)Ljava/lang/Character;","(D)Ljava/lang/Double;"};
+ const char *unbox_names[]={"intValue","booleanValue","charValue","doubleValue"};
+ const char *unbox_descriptors[]={"()I","()Z","()C","()D"};
+ for(int i=0;i<INTERFACE_PRIMITIVE_LANES&&!status;i++){
   status=interface_bootstrap_class(e,wrappers[i],&site->wrappers[i],error);
   if(!status)status=interface_bootstrap_method(e,site->wrappers[i],"valueOf",box_descriptors[i],1,&site->box[i],error);
   if(!status)status=interface_bootstrap_method(e,site->wrappers[i],unbox_names[i],unbox_descriptors[i],0,&site->unbox[i],error);
@@ -1417,7 +1434,8 @@ int32_t j2rjvm_interface_call(j2rjvm_vm *vm,const j2rjvm_member *m,const j2rjvm_
   jobject boxed=NULL;
   if(m->kinds[i]==4)boxed=values[i].l;
   else{
-   int lane=m->kinds[i]-1;
+   int lane=interface_primitive_lane(m->kinds[i]);
+   if(lane<0){status=-107;break;}
    boxed=(*e)->CallStaticObjectMethodA(e,site->wrappers[lane],site->box[lane],&values[i]);
    status=capture(e,error);
    if(!status&&!boxed)status=J2RJVM_HOST_RETAIN;
@@ -1436,12 +1454,13 @@ int32_t j2rjvm_interface_call(j2rjvm_vm *vm,const j2rjvm_member *m,const j2rjvm_
   if(returned&&!(*e)->IsInstanceOf(e,returned,m->result_type)){CHECK();END(J2RJVM_HOST_REFERENCE_TYPE);}
   status=promote(e,returned,&result->payload.reference,error);
  }else{
-  int lane=m->result_kind-1;
-  if(lane<0||lane>2){END(-107);}
+  int lane=interface_primitive_lane(m->result_kind);
+  if(lane<0){END(-107);}
   if(!returned||!(*e)->IsInstanceOf(e,returned,site->wrappers[lane])){CHECK();END(J2RJVM_HOST_REFERENCE_TYPE);}
   if(lane==0)result->payload.i=(*e)->CallIntMethod(e,returned,site->unbox[lane]);
   else if(lane==1)result->payload.z=(*e)->CallBooleanMethod(e,returned,site->unbox[lane]);
-  else result->payload.c=(*e)->CallCharMethod(e,returned,site->unbox[lane]);
+  else if(lane==2)result->payload.c=(*e)->CallCharMethod(e,returned,site->unbox[lane]);
+  else result->payload.d=(*e)->CallDoubleMethod(e,returned,site->unbox[lane]);
   status=capture(e,error);
  }
  END(status);
@@ -1511,6 +1530,8 @@ int32_t j2rjvm_member_call(j2rjvm_vm *vm,const j2rjvm_member *m,int32_t mode,voi
  case 2:CALL_VALUE(Boolean,z);
  break;
  case 3:CALL_VALUE(Char,c);
+ break;
+ case J2RJVM_VALUE_DOUBLE:CALL_VALUE(Double,d);
  break;
  case 4:if(mode==2)object=(*e)->CallStaticObjectMethodA(e,m->owner,id,values);
  else if(mode==1)object=(*e)->CallNonvirtualObjectMethodA(e,receiver,m->owner,id,values);

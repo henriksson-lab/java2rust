@@ -13,6 +13,7 @@ pub union Payload {
     pub i: i32,
     pub z: u8,
     pub c: u16,
+    pub d: f64,
     pub reference: Raw,
 }
 #[repr(C)]
@@ -42,6 +43,13 @@ pub struct Shape {
     pub is_private: i32,
 }
 unsafe extern "C" {
+    pub fn j2rjvm_throwable_is_instance(
+        vm: *mut Vm,
+        class: Raw,
+        throwable: Raw,
+        result: *mut i32,
+        error: *mut Raw,
+    ) -> i32;
     pub fn j2rjvm_member_lookup(
         vm: *mut Vm,
         owner: Raw,

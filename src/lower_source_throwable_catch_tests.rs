@@ -2,6 +2,7 @@ use super::*;
 
 fn catch(types: &[&str], name: &str) -> CatchClause {
     CatchClause {
+            origin: Default::default(),
         types: types
             .iter()
             .map(|ty| crate::parser::parse_hierarchy_type(ty))

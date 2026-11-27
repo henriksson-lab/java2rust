@@ -37,6 +37,10 @@ impl ValueType {
                 | Self::Reference(_)
         )
     }
+    /// Checked method transport is wider than fields, arrays and callback ABIs.
+    pub(crate) fn method_supported(&self) -> bool {
+        self.supported() || matches!(self, Self::Primitive(PrimitiveType::Double))
+    }
     pub(crate) fn is_reference(&self) -> bool {
         matches!(self, Self::Reference(_))
     }

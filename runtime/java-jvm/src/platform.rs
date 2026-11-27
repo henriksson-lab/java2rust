@@ -14,12 +14,14 @@ pub enum ValueKind {
     Boolean,
     Char,
     Reference,
+    Double,
 }
 #[derive(Debug, Clone, Copy)]
 pub enum JavaArgument<'a> {
     Int(i32),
     Boolean(bool),
     Char(u16),
+    Double(f64),
     Reference(Option<&'a JavaRef<'a>>),
 }
 impl JavaArgument<'_> {
@@ -37,6 +39,10 @@ impl JavaArgument<'_> {
                 kind: 3,
                 payload: ffi::Payload { c: value },
             },
+            Self::Double(value) => ffi::Value {
+                kind: 5,
+                payload: ffi::Payload { d: value },
+            },
             Self::Reference(value) => ffi::Value {
                 kind: 4,
                 payload: ffi::Payload {
@@ -52,6 +58,7 @@ pub enum JavaValue<'vm> {
     Int(i32),
     Boolean(bool),
     Char(u16),
+    Double(f64),
     Reference(Option<JavaRef<'vm>>),
 }
 fn mismatch<'vm, T>() -> Result<'vm, T> {
@@ -77,6 +84,13 @@ impl<'vm> JavaValue<'vm> {
     }
     pub fn into_char(self) -> Result<'vm, u16> {
         if let Self::Char(value) = self {
+            Ok(value)
+        } else {
+            mismatch()
+        }
+    }
+    pub fn into_double(self) -> Result<'vm, f64> {
+        if let Self::Double(value) = self {
             Ok(value)
         } else {
             mismatch()
@@ -113,6 +127,7 @@ fn kind(kind: i32) -> ValueKind {
         2 => ValueKind::Boolean,
         3 => ValueKind::Char,
         4 => ValueKind::Reference,
+        5 => ValueKind::Double,
         _ => unreachable!("checked native metadata"),
     }
 }
@@ -144,6 +159,7 @@ fn completion<'vm>(
             2 => JavaValue::Boolean(value.payload.z != 0),
             3 => JavaValue::Char(value.payload.c),
             4 => JavaValue::Reference(vm.adopt(value.payload.reference)),
+            5 => JavaValue::Double(value.payload.d),
             _ => return mismatch(),
         }
     })
@@ -209,6 +225,28 @@ impl std::fmt::Debug for Constructor<'_> {
     }
 }
 impl Jvm {
+    /// Test a retained, actual Throwable against any actual Class without
+    /// initializing the selector. This is a type predicate, not Java catch or
+    /// caller authority. A non-Throwable input is a host contract error.
+    pub fn throwable_is_instance<'vm>(
+        &'vm self,
+        class: &JavaClass<'vm>,
+        throwable: &JavaRef<'vm>,
+    ) -> Result<'vm, bool> {
+        let mut matches = 0;
+        let mut error = ptr::null_mut();
+        let status = unsafe {
+            ffi::j2rjvm_throwable_is_instance(
+                self.handle()?,
+                raw(Some(class.as_reference())),
+                raw(Some(throwable)),
+                &mut matches,
+                &mut error,
+            )
+        };
+        self.completion("Throwable instance predicate", status, error)?;
+        Ok(matches != 0)
+    }
     fn declared_member<'vm>(
         &'vm self,
         owner: &JavaClass<'vm>,
@@ -578,5 +616,52 @@ impl<'vm> Field<'vm> {
         self.vm.action("static field write", |vm, error| unsafe {
             ffi::j2rjvm_static_set(vm, &self.info, &value, error)
         })
+    }
+}
+
+#[cfg(test)]
+mod throwable_predicate_contracts {
+    use super::*;
+    fn u(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
+    }
+    #[test]
+    fn checked_predicate_rejects_forged_class_and_nonthrowable_without_replacing_header() {
+        let mut vm = Jvm::start("", true).unwrap();
+        {
+            let exception = vm
+                .load_class(&u("java.lang.IllegalStateException"), false)
+                .unwrap();
+            let actual = vm.new_public_zero(&exception).unwrap();
+            let retained = actual.clone();
+            let text = vm.new_string(&u("invalid typed header")).unwrap();
+            // Only this private test can construct a malformed Class token.
+            // The C boundary must check it BEFORE using IsInstanceOf's jclass.
+            let invalid_class = JavaClass(text.clone());
+            assert!(
+                matches!(vm.throwable_is_instance(&invalid_class,&actual),Err(Error::Host(error))if error.code==-4)
+            );
+            assert!(
+                matches!(vm.throwable_is_instance(&exception,&text),Err(Error::Host(error))if error.code==-4)
+            );
+            let object = vm.load_class(&u("java.lang.Object"), false).unwrap();
+            assert!(vm.throwable_is_instance(&object, &actual).unwrap());
+            assert!(vm.same(Some(&actual), Some(&retained)).unwrap());
+            let mut matches = 9;
+            let mut error = ptr::null_mut();
+            let status = unsafe {
+                ffi::j2rjvm_throwable_is_instance(
+                    vm.handle().unwrap(),
+                    ptr::null_mut(),
+                    raw(Some(&actual)),
+                    &mut matches,
+                    &mut error,
+                )
+            };
+            assert_eq!(status, -4);
+            assert_eq!(matches, 0);
+            assert!(error.is_null());
+        }
+        vm.close().unwrap();
     }
 }

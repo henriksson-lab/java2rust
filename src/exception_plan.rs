@@ -6981,6 +6981,7 @@ class CopySource { static byte[] run(byte[] input) { return Arrays.copyOf(input,
             (catches_null_pointer_exception, "NullPointerException"),
         ];
         let handler = |name: &str| CatchClause {
+            origin: Default::default(),
             types: vec![JavaType::Named {
                 name: name.to_string(),
                 args: vec![],

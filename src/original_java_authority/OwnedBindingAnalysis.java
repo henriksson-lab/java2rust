@@ -631,6 +631,46 @@ public final class OwnedBindingAnalysis {
                 row.add(Base64.getEncoder().encodeToString(field.getBytes(StandardCharsets.UTF_8)));
             return row.toString();
         }
+        List<String[]> catchSelections;
+        @Override public Void visitCatch(CatchTree node,Void value) {
+            if(catchSelections!=null)emitCatchSelection(node);
+            return super.visitCatch(node,value);
+        }
+        void emitCatchSelection(CatchTree node) {
+            ExecutableContext c=executableContext(node);if(c==null)return;
+            VariableTree variable=node.getParameter();Tree written=variable.getType();Tree body=node.getBlock();
+            long a=positions.getStartPosition(unit,node),b=positions.getEndPosition(unit,node);
+            long pa=positions.getStartPosition(unit,variable),pb=positions.getEndPosition(unit,variable);
+            long ba=positions.getStartPosition(unit,body),bb=positions.getEndPosition(unit,body);
+            if(a<c.start||b<=a||b>c.end||pa<a||pb<=pa||pb>b||ba<a||bb<=ba||bb>b)return;
+            TreePath vp=TreePath.getPath(unit,variable);Element parameter=vp==null?null:trees.getElement(vp);
+            String graph="",full="",desc="",targets="",writtenParts="",allThrowable="false",status="UNSUPPORTED",reason="catch parameter unavailable";
+            if(parameter!=null){full=describeTypeSelection(parameter.asType());}
+            try {
+                if(unrepresentedOperatorOwner(c.owner))throw new IllegalArgumentException("unrepresented catch caller");
+                if(source.substring((int)pa,(int)pb).contains("\\u"))throw new IllegalArgumentException("unicode-escaped catch parameter spelling requires explicit original name transport");
+                if(!(parameter instanceof VariableElement)||parameter.getKind()!=ElementKind.EXCEPTION_PARAMETER)throw new IllegalArgumentException("not an exception parameter");
+                TypeMirror erased=types.erasure(parameter.asType());graph=describeTypeSelection(erased);desc=jvmTypeDescriptor(erased);
+                List<? extends Tree> alternatives=written instanceof UnionTypeTree?((UnionTypeTree)written).getTypeAlternatives():List.of(written);
+                StringJoiner ts=new StringJoiner("\n"),ws=new StringJoiner("\n");
+                TypeElement throwable=elements.getTypeElement("java.lang.Throwable");
+                if(throwable==null||!elements.getModuleOf(throwable).getQualifiedName().contentEquals("java.base"))throw new IllegalArgumentException("bootstrap Throwable unavailable");
+                for(Tree alternative:alternatives){
+                    TreePath tp=TreePath.getPath(unit,alternative);TypeMirror actual=tp==null?null:trees.getTypeMirror(tp);
+                    if(actual==null||actual.getKind()!=TypeKind.DECLARED||!types.isSubtype(actual,throwable.asType()))throw new IllegalArgumentException("catch alternative is not an attributed Throwable subtype");
+                    long x=positions.getStartPosition(unit,alternative),y=positions.getEndPosition(unit,alternative);
+                    if(x<pa||y<=x||y>pb)throw new IllegalArgumentException("catch alternative span unavailable");
+                    ts.add(explicitReferenceTarget(actual));
+                    ws.add(Functionals.tuple(Long.toString(x),Long.toString(y),source.substring((int)x,(int)y)));
+                }
+                if(alternatives.isEmpty())throw new IllegalArgumentException("empty catch alternatives");
+                targets=ts.toString();writtenParts=ws.toString();allThrowable="true";status="POSITIVE";reason="";
+            }catch(IllegalArgumentException unsupported){reason=unsupported.getMessage()==null?unsupported.getClass().getName():unsupported.getMessage();targets="";writtenParts="";}
+            catchSelections.add(new String[]{unit.getSourceFile().toUri().toString(),c.kind,Long.toString(c.start),Long.toString(c.end),source.substring((int)c.start,(int)c.end),c.name,
+                Long.toString(c.ownerStart),Long.toString(c.ownerEnd),source.substring((int)c.ownerStart,(int)c.ownerEnd),elements.getBinaryName(c.owner).toString(),
+                Long.toString(a),Long.toString(b),source.substring((int)a,(int)b),Long.toString(pa),Long.toString(pb),source.substring((int)pa,(int)pb),Long.toString(ba),Long.toString(bb),source.substring((int)ba,(int)bb),
+                variable.getName().toString(),parameter==null?"":parameter.getKind().name(),graph,desc,targets,writtenParts,allThrowable,status,reason,"PUBLIC_JAVAC_CATCH_THROWABLE_V1",full});
+        }
         void emitTypeOperation(Tree whole,ExpressionTree operand,Tree written,String kind,boolean pattern) {
             if(explicitTypeOperations==null)return;
             ExecutableContext c=executableContext(whole);if(c==null)return;
@@ -1608,8 +1648,9 @@ public final class OwnedBindingAnalysis {
             for(String[] argument:constructorArguments)record("CONSTRUCTOR_ARGUMENT_ADAPTATION_V1",argument);
             record("CONSTRUCTOR_ARGUMENT_EPOCH_V1",Integer.toString(constructorArguments.size()),"0","PUBLIC_JAVAC_CHAIN_ARGUMENT_V1");
             List<String[]> typeOperations=new ArrayList<>();
+            List<String[]> catchSelections=new ArrayList<>();
             suppressRecords=true;
-            try{for(CompilationUnitTree unit:units){Scan scan=new Scan(trees,task.getElements(),task.getTypes(),unit);scan.explicitTypeOperations=typeOperations;scan.scan(unit,null);}}
+            try{for(CompilationUnitTree unit:units){Scan scan=new Scan(trees,task.getElements(),task.getTypes(),unit);scan.explicitTypeOperations=typeOperations;scan.catchSelections=catchSelections;scan.scan(unit,null);}}
             finally{suppressRecords=false;}
             Iterations iterations=new Iterations(task,trees,resultUses);resultUses.iterations=iterations;
             suppressRecords=true;try{for(CompilationUnitTree unit:units)iterations.capture(unit);}finally{suppressRecords=false;}
@@ -1617,6 +1658,8 @@ public final class OwnedBindingAnalysis {
             suppressRecords=true;try{for(CompilationUnitTree unit:units)functionals.capture(unit);}finally{suppressRecords=false;}
             task.addTaskListener(functionals);task.addTaskListener(iterations);task.addTaskListener(resultUses);task.generate();
             iterations.completeConsumers();resultUses.emit();iterations.emit();
+            for(String[] selectedCatch:catchSelections)record("CATCH_SELECTION_V1",selectedCatch);
+            record("CATCH_EPOCH_V1",Integer.toString(catchSelections.size()),"0","PUBLIC_JAVAC_CATCH_EPOCH_V1");
             for(String[] operation:typeOperations)record("EXECUTABLE_TYPE_OPERATION_V1",operation);
             record("TYPE_OPERATION_EPOCH_V1",Integer.toString(typeOperations.size()),"0","PUBLIC_JAVAC_EXPLICIT_TYPE_OPERATION_V1");
             for(String[] dependency:manager.dependencies.values())record("RESULT_USE_DEPENDENCY_V1",dependency);

@@ -378,6 +378,7 @@ pub enum SwitchLabel {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CatchClause {
+    pub origin: crate::original_java_authority::CatchClauseOrigin,
     pub types: Vec<JavaType>,
     pub name: String,
     pub source_name: String,
