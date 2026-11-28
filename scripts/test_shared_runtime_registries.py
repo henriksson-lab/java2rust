@@ -231,6 +231,51 @@ def registry(arm):
 
 
 class RuntimeRegistryTests(unittest.TestCase):
+    def test_positive_type_tests_and_downcasts_union_with_one_shared_type_key(self):
+        downcast = registry("A")
+        test = registry("B").replace(
+            "if let Some(value) = self.downcast_ref::<std::rc::Rc<LeafB>>()",
+            "if self.is::<std::rc::Rc<LeafB>>()",
+        ).replace("return value.java_reference_identity();", "return std::ptr::null();")
+        merged = merge([downcast, test, test])
+        self.assertEqual(merged, merge([test, downcast]))
+        self.assertEqual(merged.count("downcast_ref::<std::rc::Rc<LeafA>>"), 1)
+        self.assertEqual(merged.count("is::<std::rc::Rc<LeafB>>"), 1)
+        self.assertEqual(merge([merged, test]), merged)
+        # A type-test arm cannot silently replace a downcast arm for the same
+        # receiver and concrete type, even though their guard forms differ.
+        with self.assertRaises(ValueError):
+            merge([downcast, test.replace("LeafB", "LeafA")])
+
+    def test_type_test_registration_rejects_changed_body_or_fallback(self):
+        test = registry("A").replace(
+            "if let Some(value) = self.downcast_ref::<std::rc::Rc<LeafA>>()",
+            "if self.is::<std::rc::Rc<LeafA>>()",
+        ).replace("return value.java_reference_identity();", "return std::ptr::null();")
+        for changed in [test.replace("std::ptr::null()", "other()"),
+                        test.replace("unsupported identity", "changed fallback")]:
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                merge([test, changed])
+
+    def test_type_test_registration_requires_one_complete_positive_arm(self):
+        arm = "if let Some(value) = self.downcast_ref::<std::rc::Rc<LeafA>>() { return value.java_reference_identity(); }"
+        for replacement in [
+            "if self.is::<std::rc::Rc<LeafA>>() {\nreturn std::ptr::null();\n}",
+            "if self.is::<std::rc::Rc<LeafA>>() { return std::ptr::null();",
+            "if !self.is::<std::rc::Rc<LeafA>>() { return std::ptr::null(); }",
+            "if self.ready() { return std::ptr::null(); }",
+            "if self.is::<std::rc::Rc<LeafA>>() || self.is::<Other>() { return std::ptr::null(); }",
+            "if self.is::<std::rc::Rc<LeafA>>() { return std::ptr::null(); } touch();",
+        ]:
+            with self.subTest(replacement=replacement), self.assertRaises(ValueError):
+                merge([registry("A"), registry("A").replace(arm, replacement)])
+
+    def test_type_test_literal_braces_do_not_close_registration_early(self):
+        arm = "if let Some(value) = self.downcast_ref::<std::rc::Rc<LeafA>>() { return value.java_reference_identity(); }"
+        test = registry("A").replace(arm,
+            'if self.is::<std::rc::Rc<LeafA>>() { let text = r#"literal } {"#; return std::ptr::null(); }')
+        self.assertIn('r#"literal } {"#', merge([test, registry("B")]))
+
     def test_package_runner_does_not_fork_the_exception_carrier(self):
         runner = SCRIPT.with_name("translate-focused-package.sh").read_text()
         self.assertNotIn("pub struct JavaException {", runner)

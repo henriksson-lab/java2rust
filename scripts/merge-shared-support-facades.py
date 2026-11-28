@@ -6,6 +6,7 @@ from functools import cache
 from pathlib import Path
 
 from rust_item_utils import rust_type_alias_declaration_parts, rust_semicolon_assembly_lines, rust_type_alias_line_extents, rust_type_alias_item_end, attached_outer_item_start, compiler_owned_source_types, expand_inherent_impl_alias, has_associated_definitions, impl_target_name, split_rust_type_arguments, inherent_impl_target_name, is_dyn_trait_target, rust_delimiter_scan, top_level_macro_items
+from rust_item_utils import rust_code_mask_lines
 
 
 # Private helper types can be representation dependencies of a public support
@@ -1647,12 +1648,47 @@ def default_receiver_rank(method_name: str, method_text: str) -> int:
 
 
 def merge_additive_runtime_registries(variants: list[str]) -> str | None:
-    """Union explicitly registered, single-line runtime arms, never arbitrary bodies.
+    """Union explicitly registered, single-line typed arms, never arbitrary guards.
 
     A selected crate-wide impl must retain registrations discovered in every
     source module. Prefix/suffix equality protects the common ABI and fallback;
     incompatible producers fail visibly instead of dropping one registry.
     """
+    def registration_key(line):
+        guard = re.match(
+            r"\s*if (?:let Some\(\w+\) = (?P<downcast>\w+)\.downcast_ref|(?P<test>\w+)\.is)::<",
+            line,
+        )
+        if guard is None:
+            raise ValueError("additive runtime registrations require a positive typed downcast or is guard")
+        masked = next(rust_code_mask_lines([line]))
+        depth, type_end = 1, None
+        for index in range(guard.end(), len(masked)):
+            if masked[index] == '<':
+                depth += 1
+            elif masked[index] == '>' and masked[index - 1] != '-':
+                depth -= 1
+                if depth == 0:
+                    type_end = index
+                    break
+        tail = re.match(r"\s*\(\)\s*\{", masked[type_end + 1:]) if type_end is not None else None
+        if tail is None or not masked[guard.end():type_end].strip():
+            raise ValueError("additive runtime registrations require a complete typed guard")
+        opening = type_end + tail.end()
+        depth, closing = 0, None
+        for index in range(opening, len(masked)):
+            if masked[index] == '{':
+                depth += 1
+            elif masked[index] == '}':
+                depth -= 1
+                if depth == 0:
+                    closing = index
+                    break
+        delimiters, _ = rust_delimiter_scan(masked, (0, 0, 0))
+        if closing is None or masked[closing + 1:].strip() or delimiters != (0, 0, 0):
+            raise ValueError("additive runtime registrations must be complete single-line typed arms")
+        return (guard.group('downcast') or guard.group('test'),
+                re.sub(r"\s+", "", line[guard.end():type_end]))
     pattern = re.compile(
         r"(?m)^[ \t]*// java2rust: additive-registry-begin ([A-Za-z_][A-Za-z0-9_]*)\n"
         r"(.*?)"
@@ -1672,10 +1708,7 @@ def merge_additive_runtime_registries(variants: list[str]) -> str | None:
         for line in match.group(2).splitlines():
             if not line.strip():
                 continue
-            arm = re.match(r"\s*if let Some\(\w+\) = (\w+)\.downcast_ref::<(.+?)>\(\)\s*\{", line)
-            if arm is None or brace_delta(line) != 0:
-                raise ValueError("additive runtime registrations must be complete single-line downcast arms")
-            key = (arm.group(1), re.sub(r"\s+", "", arm.group(2)))
+            key = registration_key(line)
             if key in entries_by_type and entries_by_type[key] != line:
                 raise ValueError(f"incompatible additive runtime registration for {key[1]}")
             entries_by_type[key] = line
