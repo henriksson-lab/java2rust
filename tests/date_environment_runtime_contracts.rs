@@ -3,8 +3,9 @@ mod common;
 
 #[test]
 fn date_environment_retains_default_snapshots_and_releases_locks_before_property_reads() {
-    let rust=format!("mod java_process_locale {{\n{}\n}}\n{}\nmod java_date_boot {{\n{}\n}}",
+    let rust=format!("mod java_process_locale {{\n{}\n}}\nmod java_process_locale_linux {{\n{}\n}}\n{}\nmod java_date_boot {{\n{}\n}}",
         include_str!("../src/java_process_locale.rs"),
+        include_str!("../src/java_process_locale_linux.rs"),
         new_java2rust::RuntimeSupport::NativeDateEnvironment.emit_rust(),
         include_str!("../src/java_date_boot.rs"));
     let required=new_java2rust::runtime_assets::RuntimeBundle::required_by_rust(&rust)

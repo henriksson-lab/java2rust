@@ -1,3 +1,22 @@
+A971 NATIVE SOURCE ENTRY BOOTSTRAP — VERIFIED CHECKPOINT, GOAL ACTIVE
+Read docs/commons-cli-native-bootstrap-entry-checkpoint.txt, thenA970 below.
+Explicit native-process-launch linux-gnu64-utf8-classpath selects one retained
+configured bootstrap before SOURCE functions/class ensure/monitors/staticaccess.
+Raw interface defaults and enum entries carry typed guard demand too. Primitive
+bootstrap needs noDateassets; configured Date shares properties/defaults. Native
+locale discovery extracted withouttimezonechanges. Public System/Locale unproved.
+Fresh normalR2PASS8outer (6newbootstrap+Date state exact7nested+real Date converter),
+newgenerated tests exact1/1/1. Frozen4230/compiled558, guards/reapingtrue, actual8MiB.
+Producer /tmp/java2rust-process-a971-normal-r2/target/debug/new-java2rust,
+CLI6b74e1037bbf..., rlibe1e8c2eeb73a...; fullhashes/evidence/recipes in checkpoint.
+R1FAIL duplicate process owner in Date composition was generalassemblybug fixedR2.
+Old producers/hosts/failurecrate archivedverified; receipts .tmp/a971-process-bootstrap-space.
+New --source-template sharesONLYimmutableinputs, alwaysfreshproducer, retainsgates.
+Next joinactualURL world toinstalledprocess/capturedIP/Security state andregisterall
+births/providers/ABIs. Then compiled Class/constructor executionregistry: real
+identity/allocation/init/access/cause throughactualSAM/TypeHandler. NoJVMfallback.
+No new fullCLI pass; alloriginalscope/pins/A663/acceptedcorpora preserved.
+
 A970 NATIVE PROCESS PHASES / TTL POLICY — VERIFIED COMPONENT, GOAL ACTIVE
 Read docs/commons-cli-native-process-phases-checkpoint.txt, thenA969 below.
 Explicit caller-owned classpath bootstrap captures IP then shared GENERIC only;

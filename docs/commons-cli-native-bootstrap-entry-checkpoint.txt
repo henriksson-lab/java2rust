@@ -1,0 +1,121 @@
+NATIVE SOURCE ENTRY BOOTSTRAP — A971 — GOAL ACTIVE / NOT CLI ACCEPTANCE
+
+Implemented
+An explicit FactSet.native_process_launch_profile selects
+ LinuxGnu64Utf8Classpath
+or the text fact
+ native-process-launch linux-gnu64-utf8-classpath
+Default None adds no entry guards. Normal translation selects managed JavaString
+for this profile; direct lower APIs reject an unproved scalar-text carrier and
+JVM execution explicitly. This is deployment configuration, not Java binding or
+reflection authority. FactSet merges retain the selection across emitted units.
+
+Native callers install initial selected Java property values with
+ java_native_process_install_classpath_properties(Vec<(Vec<u16>, JavaString)>)
+before supported SOURCE entry. The supplied selected configuration declares its
+value/absence inputs; it does not infer Java -D settings from OS environment.
+Native GNU64 Locale discovery and SystemProps locale fills run at bootstrap,
+then capture IP ambiguity followed by shared GENERIC defaults. Category defaults,
+timezone, libnet, InetAddress and TTLs remain independent/lazy. The common Locale
+component has no Date resource dependency or global setlocale/tzset mutation.
+
+One retained installation and OnceLock bootstrap result are shared by the generated
+library. Missing installation is a native capability failure before class-state
+entry and can be followed by installation/retry. Installed configuration failures
+remain native errors; a second installation cannot replace the process. No Java
+initializer exception or fabricated original exception represents these failures.
+
+A typed guard pass covers SOURCE function/impl IR before runtime assembly:
+constructors, static methods, instance/synchronized methods, direct public class
+ensure and static accessors. The guard precedes class ensure and monitor/body
+work. Raw interface-default and enum producers add the same typed RuntimeNeed
+before rendering, covering paths invisible to the function-IR pass. Runtime
+recipes are assembled later and never recursively guard themselves.
+
+Shared component assembly reuses process support from both existing output items
+and deferred facades. Package assembly groups bootstrap-only modules without Date
+assets. Namespace validation also applies when Date supplies the process owner.
+Actual Date consumers retain installed properties/defaults and do not repeat
+native locale discovery. Unselected default-profile Date retains its prior path.
+Public System/Locale facades are NOT newly admitted; the old environment-writing
+System.setProperty is not this store and must not be used as ordering evidence.
+
+Verified evidence
+.tmp/a971-process-bootstrap-r2/RESULT.json:
+ PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE.
+Fresh ordinary cargo build --offline --locked --lib --bin new-java2rust,
+opt1/debug0/incremental0, passed in3m52s. All8 selected outer contracts pass:
+6 new bootstrap contracts, Date state with exact7 nested passes, and the unchanged
+actual translated Date-converter/package/error-path program. Three new generated
+hosts additionally require exact1/1/1 nested passes. Raw interface-only support
+compiles and retains guard demand without relying on a SOURCE class. Multi-file
+assembly/run shares one process before SOURCE static initializers. Missing and
+installed-failure cases, raw enums, constructors, direct ensure, monitor ordering,
+static accessors, configured Date sharing and no-Date primitive profile are covered.
+
+Frozen4230 files;558 compiled inputs authenticated by normal Cargo roles/dep-info.
+Actual RUST_MIN_STACK=8388608; final guards equal, every started child reaped.
+Producer: /tmp/java2rust-process-a971-normal-r2/target/debug/new-java2rust
+ CLI SHA256 6b74e1037bbff3f6284cbce1c1f888ef49006a6687607187aea73257ae159be5
+ regular rlib SHA256 e1e8c2eeb73ac20250aa4338099515426ca602874714ea3fa43b2c33d506595f
+Bootstrap host: /tmp/java2rust-process-a971-normal-r2/hosts/native_process_bootstrap_contracts
+ SHA256 de66cf1fe1337b283ff8bdbe00f10c5ba061cc49765f42c07dbfd81be0ed36df
+See RESULT.json for all roles/hosts/commands/environments and DEP-INFO-PROOF.json.
+This is not a full CLI generation/Rust/parity pass.
+
+R1 is FAIL_PRESERVED: normal compiler build passed,3/4 new contracts passed, but
+Date composition found duplicate process emission (existing output was missing
+from the ownership-presence check). R2 fixes that general assembly path, broadens
+namespace validation and adds raw-interface/configuration-error coverage. R1 was
+not promoted. Producer/host/generated-failure archives retain exact hashes and
+restoration commands in .tmp/a971-process-bootstrap-space/ receipts. A969 and
+A968R3 historical producers/hosts are likewise archived before retirement.
+
+Space-safe repeatable verification
+python3 -B scripts/verify-native-translator-contracts.py --cohort process-bootstrap \
+ --out FRESH_EVIDENCE --build-root FRESH_BUILD
+Optionally --source-template TERMINAL_CHECKPOINT shares byte-identical immutable
+source files and copies current deltas, while ALWAYS building fresh producers.
+It is incompatible with --reuse-producer. R2 links4227 immutable files and copies
+6,631,171 bytes; no links to live Root files. Full source/provenance/root bookends,
+compiled-dependency/artifact checks and the2GiB build reserve remain. Running
+checkpoints, symlinks and live-root aliases are rejected; preflight probes verify
+these boundaries. Current producer/target is retained; old archives are explicit
+historical evidence, not present executable paths or new passes.
+
+Preservation
+No Numbers/RNG/CSV production algorithms or pins changed. Entry guards are opt-in;
+unselected enum/interface prefixes remain empty. The affected default-profile
+Date producer and generated converter path passed. A970 isolated URL source scope
+is unchanged; its59runtime/2doc/39policy comparisons remain historical, not a new
+measurement. Do not rerun unrelated full corpora after each local adjustment.
+
+Next actual delivery work
+Bind the concrete native URL input/services to this installed process and separate
+Security property state. Use captured bootstrap IP/defaults when creating a URL
+service world later; do not rerun classpath bootstrap against mutated live inputs
+at first URL expression. Retain one world; keep libnet/InetAddress/TTL phases from
+A970. Register a producer-owned URL runtime bundle and join ALL legacy births,
+managed nullable String getters, provider/Object/SAM/TypeHandler and true Java
+Throwable/native capability channels. No partial provider admission.
+
+Known-class reflection remains a cross-function representation task, not a local
+forName substitution: plan executable class/constructor retention before solving
+storage/signatures, attach actual binary/loader/definition identity to Class
+headers, and call the ordinary initializer/constructor/canonical publication
+bridges. getConstructor is PUBLIC lookup, not getDeclaredConstructor. Preserve
+original caller access and synthetic enclosing parameters. Keep initializer errors
+outside the InvocationTargetException constructor-body wrapper; its message is
+null and target cause must retain exact identity. The native exception hierarchy
+and frontend/SAM/generic transport need this protocol. Allocation follows actual
+Class definition, never phantom T or Rust Default. Incomplete catalogues cannot
+prove absence; remove the old missing-name spelling heuristic when admitting it.
+
+Concrete target: TypeHandler.createObject for pinned emitted DefaultParser should
+share Class/static identity but allocate distinct genuine parsers. A later
+untranslated plugin class has no executable code/closure in the binary: report
+that missing native input explicitly. Known-class gaps remain implementation work,
+not reasons to require JVM execution. Other Commons remain backlog, A663 remains
+unverified/unpromoted, original CLI goal/pin/census scope unchanged. Full native
+CLI acceptance remains unfulfilled; latest full baseline is still A962 before
+A963's loading refusal patch.

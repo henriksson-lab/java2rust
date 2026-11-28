@@ -604,3 +604,13 @@ External field-nullability facts override constructor and method proofs. This
 allows corpus-level or user-provided knowledge to force Rust storage to direct
 `T`, `Option<T>`, or an unknown conservative shape through the same fact query
 used by signature planning.
+
+### Native launch profile
+
+`native-process-launch linux-gnu64-utf8-classpath` selects explicit native process
+bootstrap before SOURCE entry across a packet. It selects managed JavaString in
+normal translation. The native caller must install the selected initial property
+configuration before entering SOURCE code. This deployment setting grants no
+Java type-binding, public System/Locale, URL-provider or reflection authority.
+See `docs/commons-cli-native-bootstrap-entry-checkpoint.txt` for the API,
+verification scope and remaining integration work.

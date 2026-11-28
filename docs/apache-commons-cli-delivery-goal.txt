@@ -1,3 +1,14 @@
+A971 NATIVE SOURCE ENTRY BOOTSTRAP CHECKPOINT — GOAL ACTIVE
+Read docs/commons-cli-native-bootstrap-entry-checkpoint.txt. Explicit packet-wide
+launch profile now retains one native configuration/bootstrap before SOURCE entry,
+class initialization and monitor work; raw enum/default-interface paths included.
+Configured Date consumes shared state. Fresh normalR2PASS8outer, exactnewnested
+1/1/1 and Date7; actual8MiB,4230sources/558compiledinputs, guards/reapingtrue.
+Native process/date component ownership fixed from R1failure. Source-template
+freezes shareimmutablebytes, notproducers. ConcreteURL services/producer/provider
+bindings and executable reflection remain unfinished; no fullCLI acceptance.
+NoJVMfallback; originalgoal/pins/backlog preserved.
+
 A970 NATIVE PROCESS PHASE / CACHE POLICY CHECKPOINT — GOAL ACTIVE
 Read docs/commons-cli-native-process-phases-checkpoint.txt. Explicit native world
 now separates bootstrap IP/GENERIC, libnet, InetAddress and first-name TTL capture.

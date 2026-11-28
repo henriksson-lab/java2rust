@@ -8,8 +8,20 @@ use crate::fact_saturation::{
 use crate::java_ir::JavaType;
 use crate::slot_shape::TypeCapabilities;
 
+/// Explicit native deployment configuration, not Java binding or member
+/// authority. Selecting a launch profile does not prove an executable class
+/// registry, provider implementation, or arbitrary System-property absence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeProcessLaunchProfile {
+    LinuxGnu64Utf8Classpath,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FactSet {
+    /// Packet-wide native process bootstrap selection. None preserves the
+    /// existing embedding contract and never infers startup work from Date or
+    /// URL names. A selected profile must reach every emitted source unit.
+    pub native_process_launch_profile: Option<NativeProcessLaunchProfile>,
     /// Optional actual owned-Java binding universe. Public JSON cannot mint it.
     pub original_raw_collection_context: Option<crate::original_java_authority::VerifiedRawCollectionContext>,
     pub original_object_equals_context: Option<crate::original_java_authority::VerifiedObjectEqualsContext>,
@@ -99,6 +111,7 @@ pub struct FactSet {
 impl Default for FactSet {
     fn default() -> Self {
         Self {
+            native_process_launch_profile: None,
             original_raw_collection_context: None,
             original_object_equals_context: None,
             original_object_hash_context: None,
@@ -2634,6 +2647,11 @@ impl FactSet {
     }
 
     pub fn extend_from(&mut self, other: FactSet) {
+        // Default/library additions cannot erase explicit deployment setup.
+        // There is currently one supported profile, so two selected values
+        // necessarily agree; distinct future profiles need conflict handling.
+        self.native_process_launch_profile = self.native_process_launch_profile
+            .or(other.native_process_launch_profile);
         // Never union binding receipts from different original environments.
         // Plain stdlib/derived fact additions have no independent source
         // universe; public translation entries validate the complete inputs.
@@ -6522,3 +6540,35 @@ mod string_reader_facade_owner_contracts;
 #[cfg(test)]
 #[path = "facts_nullary_facade_lookup_tests.rs"]
 mod nullary_facade_lookup_contracts;
+
+#[cfg(test)]
+mod native_process_launch_profile_contracts {
+    use super::{FactSet, NativeProcessLaunchProfile};
+
+    #[test]
+    fn deployment_profile_survives_default_and_selected_fact_merges() {
+        let selected = Some(NativeProcessLaunchProfile::LinuxGnu64Utf8Classpath);
+        assert_eq!(FactSet::default().native_process_launch_profile, None);
+        for (left, right, expected) in [
+            (None, None, None),
+            (None, selected, selected),
+            (selected, None, selected),
+            (selected, selected, selected),
+        ] {
+            let mut facts = FactSet {
+                native_process_launch_profile: left,
+                ..FactSet::default()
+            };
+            facts.extend_from(FactSet {
+                native_process_launch_profile: right,
+                ..FactSet::default()
+            });
+            assert_eq!(facts.native_process_launch_profile, expected);
+            assert_eq!(facts.clone().native_process_launch_profile, expected);
+            assert!(facts.original_raw_collection_context.is_none());
+            assert!(facts.original_object_equals_context.is_none());
+            assert!(facts.original_object_hash_context.is_none());
+            assert!(facts.original_anonymous_class_context.is_none());
+        }
+    }
+}

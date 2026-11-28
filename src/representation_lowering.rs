@@ -190,6 +190,16 @@ fn type_emission_for_with_facts_and_exceptions(
             enum_name,
             variants,
         } => {
+            // Enum entry points are rendered directly as raw SOURCE items,
+            // so the later typed-function guard pass cannot see them. Render
+            // a typed guard here to preserve its runtime support dependency.
+            let bootstrap_prefix = if facts.native_process_launch_profile.is_some() {
+                let guard = RustStmt::Expr(crate::runtime_support::RuntimeNeeds::one(
+                    crate::runtime_support::RuntimeNeed::NativeProcess).preserve(
+                        crate::coercion::function_call_projection(
+                            RustExpr::path(["java_native_process_bootstrap"]), Vec::new())));
+                runtime_fragments.render_statements(&[guard], 0)
+            } else { String::new() };
             let java_enum_name = ty
                 .source_names
                 .as_ref()
@@ -219,16 +229,14 @@ fn type_emission_for_with_facts_and_exceptions(
                 crate::constructor_plan::enum_requires_instance_initialization(ty);
             let values_body = if runtime_initialized {
                 format!(
-                    "Self::__java_class_init(); if !Self::__java_values_ready() {{ std::panic::panic_any(JavaException::new(\"NullPointerException\", \"enum values not initialized\".to_string())); }} vec![{values}]"
+                    "{bootstrap_prefix}Self::__java_class_init(); if !Self::__java_values_ready() {{ std::panic::panic_any(JavaException::new(\"NullPointerException\", \"enum values not initialized\".to_string())); }} vec![{values}]"
                 )
             } else {
-                format!("vec![{values}]")
+                format!("{bootstrap_prefix}vec![{values}]")
             };
-            let class_init_prefix = if runtime_initialized {
+            let class_init_prefix = format!("{bootstrap_prefix}{}", if runtime_initialized {
                 "        Self::__java_class_init();\n"
-            } else {
-                ""
-            };
+            } else { "" });
             let name_arms = variants
                 .iter()
                 .zip(&labels)
@@ -243,7 +251,7 @@ fn type_emission_for_with_facts_and_exceptions(
                 .join("\n");
             let default_impl = variants.first().map_or_else(String::new, |variant| {
                 format!(
-                    "\n\nimpl Default for {rust_enum_name} {{\n    fn default() -> Self {{ Self::{variant} }}\n}}"
+                    "\n\nimpl Default for {rust_enum_name} {{\n    fn default() -> Self {{ {bootstrap_prefix}Self::{variant} }}\n}}"
                 )
             });
             let payload_accessors = java_enum_payload_accessor_methods(
@@ -277,7 +285,7 @@ fn type_emission_for_with_facts_and_exceptions(
         Err(JavaException::new("IllegalArgumentException", JavaString::from_payload(message)))
     }}
 
-    pub fn value_of<T: JavaTextView>(name: T) -> Self {{ Self::{checked_value_of}(name).unwrap_or_else(|error| std::panic::panic_any(error)) }}
+    pub fn value_of<T: JavaTextView>(name: T) -> Self {{ {bootstrap_prefix}Self::{checked_value_of}(name).unwrap_or_else(|error| std::panic::panic_any(error)) }}
 
     pub fn __java_value_of_nullable_result(name: Option<&JavaString>) -> Result<Self, JavaException> {{
 {class_init_prefix}        let name = name.ok_or_else(|| JavaException::new("NullPointerException", "Name is null".to_string()))?;
@@ -285,14 +293,14 @@ fn type_emission_for_with_facts_and_exceptions(
     }}
 
     #[allow(non_snake_case)]
-    pub fn valueOf<T: JavaTextView>(name: T) -> Self {{ Self::value_of(name) }}
+    pub fn valueOf<T: JavaTextView>(name: T) -> Self {{ {bootstrap_prefix}Self::value_of(name) }}
 
 "#,
                     prefix = format!("No enum constant {java_enum_name}.")
                 )
             } else {
                 format!(
-                    "    pub fn {checked_value_of}<T: AsRef<str>>(name: T) -> Result<Self, JavaException> {{\n{class_init_prefix}        match name.as_ref() {{\n{value_of_arms}\n            other => Err(JavaException::new(\"IllegalArgumentException\", format!(\"No enum constant {{}}.{{}}\", {java_enum_name:?}, other))),\n        }}\n    }}\n\n    pub fn value_of<T: AsRef<str>>(name: T) -> Self {{ Self::{checked_value_of}(name).unwrap_or_else(|error| std::panic::panic_any(error)) }}\n\n    pub fn __java_value_of_nullable_result(name: Option<&str>) -> Result<Self, JavaException> {{\n{class_init_prefix}        let name = name.ok_or_else(|| JavaException::new(\"NullPointerException\", \"Name is null\".to_string()))?;\n        Self::{checked_value_of}(name)\n    }}\n\n    #[allow(non_snake_case)]\n    pub fn valueOf<T: AsRef<str>>(name: T) -> Self {{ Self::value_of(name) }}\n\n"
+                    "    pub fn {checked_value_of}<T: AsRef<str>>(name: T) -> Result<Self, JavaException> {{\n{class_init_prefix}        match name.as_ref() {{\n{value_of_arms}\n            other => Err(JavaException::new(\"IllegalArgumentException\", format!(\"No enum constant {{}}.{{}}\", {java_enum_name:?}, other))),\n        }}\n    }}\n\n    pub fn value_of<T: AsRef<str>>(name: T) -> Self {{ {bootstrap_prefix}Self::{checked_value_of}(name).unwrap_or_else(|error| std::panic::panic_any(error)) }}\n\n    pub fn __java_value_of_nullable_result(name: Option<&str>) -> Result<Self, JavaException> {{\n{class_init_prefix}        let name = name.ok_or_else(|| JavaException::new(\"NullPointerException\", \"Name is null\".to_string()))?;\n        Self::{checked_value_of}(name)\n    }}\n\n    #[allow(non_snake_case)]\n    pub fn valueOf<T: AsRef<str>>(name: T) -> Self {{ {bootstrap_prefix}Self::value_of(name) }}\n\n"
                 )
             };
             let enum_compare_to = crate::stdlib::java_enum_compare_to_method();
@@ -365,7 +373,7 @@ fn type_emission_for_with_facts_and_exceptions(
                 "Ok(Some(java_enum_name_string(self.name())))".to_string()
             };
             let reflection_values = format!(
-                "{}{}Some(vec![{values}])",
+                "{bootstrap_prefix}{}{}Some(vec![{values}])",
                 if crate::class_initialization::requires_initialization(ty) {
                     "Self::__java_class_init(); "
                 } else {
@@ -382,7 +390,7 @@ fn type_emission_for_with_facts_and_exceptions(
 impl JavaSourceEnum for {rust_enum_name} {{
     fn java_enum_declaring_class_name() -> &'static str {{ {binary_name:?} }}
     fn java_enum_runtime_class_name(&self) -> &'static str {{ match self {{ {reference_class_arms} }} }}
-    fn java_enum_from_ordinal(ordinal: i32) -> Self {{ match ordinal {{ {reference_ordinal_arms} _ => panic!("invalid canonical source enum ordinal"), }} }}
+    fn java_enum_from_ordinal(ordinal: i32) -> Self {{ {bootstrap_prefix}match ordinal {{ {reference_ordinal_arms} _ => panic!("invalid canonical source enum ordinal"), }} }}
     fn java_enum_reflection_values() -> Option<Vec<Self>> {{ {reflection_values} }}
     fn java_enum_to_string_result(&self) -> Result<Option<JavaLogicalString>, JavaException> {{ {enum_display} }}
 }}
@@ -396,9 +404,9 @@ impl JavaSourceEnum for {rust_enum_name} {{
             );
             let enum_object_methods = format!(
                 r#"
-    pub fn get_declaring_class(&self) -> JavaClass<Self> {{ JavaClass::literal({binary_name:?}).with_enum_metadata::<Self>() }}
-    pub fn get_class(&self) -> JavaClass<Self> {{ match self {{ {runtime_class_arms} }} }}
-    pub fn hash_code(&self) -> i32 {{ JavaReferenceIdentity::java_reference_identity(self) as usize as i32 }}
+    pub fn get_declaring_class(&self) -> JavaClass<Self> {{ {bootstrap_prefix}JavaClass::literal({binary_name:?}).with_enum_metadata::<Self>() }}
+    pub fn get_class(&self) -> JavaClass<Self> {{ {bootstrap_prefix}match self {{ {runtime_class_arms} }} }}
+    pub fn hash_code(&self) -> i32 {{ {bootstrap_prefix}JavaReferenceIdentity::java_reference_identity(self) as usize as i32 }}
 "#
             );
             let enum_object_protocols = format!(
@@ -428,7 +436,7 @@ impl JavaObjectEquals for {rust_enum_name} {{
 "#
             );
             let enum_item = format!(
-                "#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]\npub enum {rust_enum_name} {{\n{variant_items}\n}}\n{default_impl}\n\nimpl {rust_enum_name} {{\n    pub fn values() -> Vec<Self> {{ {values_body} }}\n\n{enum_name_lookup}    pub fn name(&self) -> &'static str {{\n        match self {{\n{name_arms}\n        }}\n    }}\n\n    pub fn ordinal(&self) -> i32 {{\n        match self {{\n{ordinal_arms}\n        }}\n    }}\n\n{enum_compare_to}{payload_accessors}\n}}\n\nimpl std::fmt::Display for {rust_enum_name} {{\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        write!(f, \"{{}}\", self.name())\n    }}\n}}"
+                "#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]\npub enum {rust_enum_name} {{\n{variant_items}\n}}\n{default_impl}\n\nimpl {rust_enum_name} {{\n    pub fn values() -> Vec<Self> {{ {values_body} }}\n\n{enum_name_lookup}    pub fn name(&self) -> &'static str {{\n{bootstrap_prefix}        match self {{\n{name_arms}\n        }}\n    }}\n\n    pub fn ordinal(&self) -> i32 {{\n{bootstrap_prefix}        match self {{\n{ordinal_arms}\n        }}\n    }}\n\n{enum_compare_to}{payload_accessors}\n}}\n\nimpl std::fmt::Display for {rust_enum_name} {{\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        write!(f, \"{{}}\", self.name())\n    }}\n}}"
             );
             let enum_item = format!(
                 "{enum_item}\nimpl {rust_enum_name} {{\n{enum_object_methods}\n}}\n{enum_object_protocols}\n{source_enum_reference_impl}"

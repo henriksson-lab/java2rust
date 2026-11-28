@@ -1056,7 +1056,7 @@ spec=importlib.util.spec_from_file_location('native_date_facade_items',Path(sys.
 items=importlib.util.module_from_spec(spec);spec.loader.exec_module(items)
 text=Path(sys.argv[1]).read_text()
 modules=items.top_level_module_names_from_text(text)
-required={'java_process_locale','java_date_environment','java_date_boot','java_hybrid_calendar','java_fixed_date_context',
+required={'java_process_locale','java_process_locale_linux','java_native_process','java_date_environment','java_date_boot','java_hybrid_calendar','java_fixed_date_context',
           'java_fixed_date_parser','java_fixed_date_format','java_date_numeric','java_util_date_core'}
 if not required<=modules or 'pub use java_util_date_core::JavaUtilDate;' not in text:
     raise SystemExit('producer native Date component is incomplete')
@@ -1066,6 +1066,24 @@ names.update(item['name'] for item in items.parse_top_level_functions_from_text(
 names.update(item['name'] for item in items.parse_top_level_values_from_text(text))
 for name in sorted(names): print(name)
 PY_NATIVE_DATE_NAMES
+fi
+
+# Bootstrap-only units must share the same process owner without Date assets.
+if grep -R -q '^// java2rust-runtime-component: native-process$' "$generated_dir" && { [[ ! -f "$shared_support_types_path" ]] || ! grep -q '^JavaNativeProcessInstallation$' "$shared_support_types_path"; }; then
+  process_component="$out_dir/producer-runtime-native-process.rs"
+  focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" native-process "$process_component" >> "$shared_support_path" || exit 1
+  python3 - "$process_component" "$repo_root/scripts" >> "$shared_support_types_path" <<'PY_NATIVE_PROCESS_NAMES' || exit 1
+import sys,importlib.util
+from pathlib import Path
+sys.path.insert(0,sys.argv[2])
+spec=importlib.util.spec_from_file_location('process_facade_items',Path(sys.argv[2])/'merge-shared-support-facades.py')
+items=importlib.util.module_from_spec(spec);spec.loader.exec_module(items)
+text=Path(sys.argv[1]).read_text()
+names=items.declared_type_names_from_text(text)|items.top_level_module_names_from_text(text)
+names.update(item['name'] for item in items.parse_top_level_functions_from_text(text))
+names.update(item['name'] for item in items.parse_top_level_values_from_text(text))
+for name in sorted(names):print(name)
+PY_NATIVE_PROCESS_NAMES
 fi
 
 # This group includes a module/TLS owner, not just facade structs. Export its

@@ -96,6 +96,7 @@ pub enum RuntimeSupport {
     NativeFileReference,
     NativePath,
     NativePrintWriterCore,
+    NativeProcess,
     NativeDateEnvironment,
     NativeDate,
     ClassInitialization,
@@ -114,6 +115,7 @@ impl RuntimeSupport {
             "native-file-reference" => Some(Self::NativeFileReference),
             "native-path" => Some(Self::NativePath),
             "native-print-writer-core" => Some(Self::NativePrintWriterCore),
+            "native-process" => Some(Self::NativeProcess),
             "native-date-environment" => Some(Self::NativeDateEnvironment),
             "native-date" => Some(Self::NativeDate),
             "class-initialization" => Some(Self::ClassInitialization),
@@ -134,6 +136,7 @@ impl RuntimeSupport {
             Self::NativePath => stdlib::java_nio_path_runtime_support_item(),
             Self::NativePrintWriterCore => rust_ir::RustItem::Raw(format!(
                 "mod java_print_writer_core {{\n{}\n}}", include_str!("java_print_writer_core.rs"))),
+            Self::NativeProcess => stdlib::java_process_runtime_support_item(),
             Self::NativeDate => stdlib::java_date_runtime_support_item(),
             Self::ClassInitialization => rust_ir::RustItem::Raw(include_str!("java_class_initialization_state.rs").into()),
             Self::NativeDateEnvironment => rust_ir::RustItem::Raw(format!(
@@ -1469,7 +1472,7 @@ fn effective_external_facts_with_stdlib(
 ) -> FactSet {
     let mut effective = stdlib::rust_stdlib_signature_facts();
     effective.extend_from(external_facts.clone());
-    if effective.original_raw_collection_context.as_ref().is_some_and(|context|!context.declarations().is_empty()){
+    if effective.native_process_launch_profile.is_some() || effective.original_raw_collection_context.as_ref().is_some_and(|context|!context.declarations().is_empty()){
         effective.java_string_identity_representation=true;
     }
 

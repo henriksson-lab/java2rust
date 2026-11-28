@@ -1016,6 +1016,15 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
 
     let jvm_representations = representations.world_plan().is_jvm();
     let jvm_signatures = signatures.execution_world() == crate::execution_world::ExecutionWorld::Jvm;
+    if facts.native_process_launch_profile.is_some() && !facts.java_string_identity_representation {
+        diagnostics.error("native_process_launch_requires_managed_text", "native launch profile requires the managed JavaString representation");
+        return LoweredProgram::new(RustFile {items:vec![RustItem::Raw("compile_error!(\"native launch requires managed Java text\");".into())]},diagnostics);
+    }
+    if facts.native_process_launch_profile.is_some() && (jvm_representations || jvm_signatures) {
+        diagnostics.error("native_process_launch_requires_native_world", "native launch profile cannot select JVM execution");
+        return LoweredProgram::new(RustFile {items:vec![RustItem::Raw("compile_error!(\"native launch requires native execution\");".into())]},diagnostics);
+    }
+
     if (jvm_representations || jvm_signatures || jvm_operations.is_some())
         && !(jvm_representations && jvm_signatures && jvm_operations.is_some() && jvm_component.is_none()) {
         diagnostics.error("jvm_world_operations_unavailable", "JVM emission requires matching world plans and an explicitly bound callback body component");
@@ -1350,6 +1359,22 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     for message in std::mem::take(&mut *native_capability_refusals.borrow_mut()) {
         diagnostics.unsupported(crate::native_class_loading::CODE, message);
     }
+    if facts.native_process_launch_profile.is_some() {
+        // Only source-function IR is guarded. Runtime recipes are assembled
+        // afterward and must never recursively bootstrap their own machinery.
+        let guard = || RustStmt::Expr(crate::runtime_support::RuntimeNeeds::one(
+            crate::runtime_support::RuntimeNeed::NativeProcess).preserve(
+                function_call_projection(RustExpr::path(["java_native_process_bootstrap"]), Vec::new())));
+        for item in &mut user_file.items {
+            match item {
+                RustItem::Function(function) => function.body.insert(0,guard()),
+                RustItem::Impl(implementation) => {
+                    for function in &mut implementation.functions {function.body.insert(0,guard());}
+                }
+                _ => {},
+            }
+        }
+    }
     let mut support_file = RustFile { items: std::mem::take(&mut facade_support.items) };
     let mut runtime_needs = runtime_frame.collect(&user_file);
     runtime_needs.extend(&runtime_frame.collect(&support_file));
@@ -1625,6 +1650,14 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     }
     let facade_support_items = facade_support.items;
 
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeProcess) {
+        let recipe = crate::stdlib::java_process_runtime_support_item();
+        let mut existing = support_item_declared_type_names(&file.items);
+        existing.extend(support_item_declared_type_names(&facade_support_items));
+        if !existing.contains("JavaNativeProcessInstallation") {
+            file.items.push(recipe);
+        }
+    }
     if uses_native_properties {
         // These are dependencies of the selected fixed native kernel, even
         // constructor-only programs require the method signature types.
@@ -1795,7 +1828,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         &mut profile_phase_start,
         "runtime_and_constant_support",
     );
-    if typed_text_support {
+    if typed_text_support || declared_support_owners.contains("JavaNativeProcessInstallation") {
         let conflicts = crate::runtime_support::namespace_conflicts(&file, &user_file);
         if !conflicts.is_empty() {
             diagnostics.error("runtime_support_namespace_conflict", format!("selected text support conflicts with source declarations: {conflicts:?}"));
@@ -7045,6 +7078,14 @@ fn interface_default_trait_method_item(
         return_shape_for_body.as_ref(),
         wrap_returns_in_ok,
     );
+    // These SOURCE bodies become raw trait text before the file-level typed
+    // function guard pass. Retain the same typed support dependency while
+    // guarding all default/helper copies before their first source statement.
+    if ctx.facts.native_process_launch_profile.is_some() {
+        body.insert(0, RustStmt::Expr(crate::runtime_support::RuntimeNeeds::one(
+            crate::runtime_support::RuntimeNeed::NativeProcess).preserve(
+                function_call_projection(RustExpr::path(["java_native_process_bootstrap"]), Vec::new()))));
+    }
     let default_body = format!(
         "{} {{\n{}    }}",
         signature.trim_end_matches(';'),

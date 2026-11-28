@@ -1,10 +1,6 @@
 // Native Date / selected fixed-pattern formatter adapters. Only the checked
 // producer plan admits this constructor/parse path; arbitrary SDF patterns and
 // SOURCE subclasses do not acquire that authority.
-impl java_date_boot::JavaDateBootText for JavaString {
-    fn units(&self) -> &[u16] { self.units() }
-    fn from_units(units: Vec<u16>) -> Self { JavaString::from_units(units) }
-}
 struct JavaDateProcess {
     environment: std::sync::OnceLock<std::sync::Arc<java_date_environment::JavaDateEnvironment>>,
     source: std::sync::Arc<java_date_boot::JavaDateBootSource<JavaString>>,
@@ -14,12 +10,15 @@ struct JavaDateProcess {
 fn java_date_process() -> &'static JavaDateProcess {
     static PROCESS: std::sync::OnceLock<JavaDateProcess> = std::sync::OnceLock::new();
     PROCESS.get_or_init(|| {
-        let properties = java_date_boot::JavaDatePropertyStore::new();
         use java_date_boot::JavaDateNativeDiscovery;
         let discovery = std::sync::Arc::new(java_date_boot::JavaDateLinuxDiscovery);
-        let native = discovery.locale_inputs()
-            .unwrap_or_else(|error|panic!("unsupported native Java date boot configuration: {error:?}"));
-        properties.initialize_native_properties(&native);
+        let properties = java_native_process_properties_if_configured().unwrap_or_else(|| {
+            let properties = java_date_boot::JavaDatePropertyStore::new();
+            let native = discovery.locale_inputs().unwrap_or_else(|error|
+                panic!("unsupported native Java date boot configuration: {error:?}"));
+            properties.initialize_native_properties(&native);
+            properties
+        });
         let source = std::sync::Arc::new(java_date_boot::JavaDateBootSource::new(properties.clone(), discovery));
         let timezone = java_date_environment::JavaDateTimezoneDefaults::new(source.clone());
         JavaDateProcess { environment: std::sync::OnceLock::new(), source, timezone, properties }

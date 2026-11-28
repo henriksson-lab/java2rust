@@ -11471,12 +11471,23 @@ where T0: 'static, B: JavaNativeCollectionBacking<T0> + 'static,
 }"#
 }
 
-/// One default Unix Path implementation for unit and package runtime emission.
-/// It depends on the selected File string ABI and native exception helpers.
-pub(crate) fn java_date_runtime_support_item() -> crate::rust_ir::RustItem {
-    let mut text = String::from("// java2rust-runtime-bundle: java-text-case\n// java2rust-runtime-bundle: java-date\n");
+/// One retained native process implementation for unit and package emission.
+/// Its Locale inputs do not pull in Date resources or initialize network state.
+pub(crate) fn java_process_runtime_support_item() -> crate::rust_ir::RustItem {
+    let mut text = String::from("// java2rust-runtime-bundle: java-text-case\n// java2rust-runtime-component: native-process\n");
     for (name, source) in [
         ("java_process_locale", include_str!("java_process_locale.rs")),
+        ("java_process_locale_linux", include_str!("java_process_locale_linux.rs")),
+        ("java_native_process", include_str!("java_native_process.rs")),
+    ] {text.push_str(&format!("mod {name} {{\n{source}\n}}\n"));}
+    text.push_str(include_str!("java_native_process_global.rs"));
+    crate::rust_ir::RustItem::Raw(text)
+}
+
+pub(crate) fn java_date_runtime_support_item() -> crate::rust_ir::RustItem {
+    let mut text = crate::emit::emit_file(&crate::rust_ir::RustFile {items: vec![java_process_runtime_support_item()]});
+    text.push_str("// java2rust-runtime-bundle: java-date\n");
+    for (name, source) in [
         ("java_date_environment", include_str!("java_date_environment.rs")),
         ("java_date_boot", include_str!("java_date_boot.rs")),
         ("java_hybrid_calendar", include_str!("java_hybrid_calendar.rs")),

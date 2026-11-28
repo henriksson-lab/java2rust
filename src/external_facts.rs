@@ -49,6 +49,11 @@ pub fn parse_external_facts(source: &str) -> ExternalFactsParse {
         }
         let parts = line.split_whitespace().collect::<Vec<_>>();
         match parts.as_slice() {
+            ["native-process-launch", "linux-gnu64-utf8-classpath"] => {
+                facts.native_process_launch_profile=Some(crate::facts::NativeProcessLaunchProfile::LinuxGnu64Utf8Classpath);
+                facts.java_string_identity_representation=true;
+            }
+
             ["closed", type_name] => facts.closed_hierarchy_facts.push(ClosedHierarchyFact {
                 type_name: (*type_name).to_string(),
                 closed: true,

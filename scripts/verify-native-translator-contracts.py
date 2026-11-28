@@ -18,6 +18,11 @@ from jvm_component_dep_info import capture_proof, recreate_proof
 
 ROOT = Path(__file__).resolve().parents[1]
 COHORTS = {
+    'process-bootstrap': {
+        'native_process_bootstrap_contracts': None,
+        'date_environment_runtime_contracts': None,
+        'native_fixed_date_converter_contracts': None,
+    },
     'process-locale-state': {
         'date_environment_runtime_contracts': None,
     },
@@ -31,22 +36,123 @@ COHORTS = {
     },
 }
 
+def require_no_symlink_chain(path):
+    for candidate in (path, *path.parents):
+        if candidate.is_symlink():
+            raise RuntimeError('source template symlink: ' + str(candidate))
+
+def read_source_template(checkpoint):
+    checkpoint = checkpoint.absolute()
+    require_no_symlink_chain(checkpoint)
+    checkpoint = checkpoint.resolve()
+    paths = {name: checkpoint / name for name in ('RESULT.json', 'SOURCE-ROWS.json')}
+    for path in paths.values():
+        require_no_symlink_chain(path)
+    provenance = {str(path): sha(path) for path in paths.values()}
+    result = json.loads(paths['RESULT.json'].read_text())
+    manifest = json.loads(paths['SOURCE-ROWS.json'].read_text())
+    source = checkpoint / 'source'
+    status = result.get('status')
+    if (not isinstance(status, str) or not (status in ('PASS', 'FAIL') or status.startswith(('PASS_', 'FAIL_')))
+            or result.get('final_guards_equal') is not True
+            or result.get('all_started_children_reaped') is not True):
+        raise RuntimeError('source template needs terminal PASS/FAIL and equal guards/reaped children')
+    if result.get('source') != str(source):
+        raise RuntimeError('source template RESULT source differs from its exact checkpoint/source path')
+    require_no_symlink_chain(source)
+    check_frozen_tree(source, manifest)
+    for path, digest in provenance.items():
+        if sha(path) != digest:
+            raise RuntimeError('source template provenance changed: ' + path)
+    return dict(checkpoint=checkpoint, source=source, manifest=manifest, provenance=provenance)
+
+def source_template_plan(template, work):
+    paths = source_paths(ROOT)
+    manifest = relative_rows(ROOT, paths)
+    destination_parent = work.parent
+    while not destination_parent.exists():
+        destination_parent = destination_parent.parent
+    destination_device = destination_parent.stat().st_dev
+    linked = set()
+    copied_bytes = 0
+    for relative in paths:
+        current = ROOT / relative
+        require_no_symlink_chain(current)
+        original = template['source'] / relative
+        if template['manifest'].get(relative) == manifest[relative]:
+            if os.path.samefile(original, current):
+                raise RuntimeError('source template links to live root input: ' + relative)
+            if (original.stat().st_dev == destination_device
+                    and original.stat().st_mode & 0o7777 == current.stat().st_mode & 0o7777):
+                linked.add(relative)
+                continue
+        copied_bytes += current.stat().st_size
+    return manifest, linked, copied_bytes
+
+def guard_source_template(template, linked):
+    require_no_symlink_chain(template['source'])
+    for path, digest in template['provenance'].items():
+        require_no_symlink_chain(Path(path))
+        if sha(path) != digest:
+            raise RuntimeError('source template provenance changed: ' + path)
+    check_frozen_tree(template['source'], template['manifest'])
+    for relative in linked:
+        current = ROOT / relative
+        require_no_symlink_chain(current)
+        if os.path.samefile(template['source'] / relative, current):
+            raise RuntimeError('source template links to live root input: ' + relative)
+
+def freeze_from_source_template(template, source, manifest, linked, copied_bytes):
+    guard_source_template(template, linked)
+    if relative_rows(ROOT, source_paths(ROOT)) != manifest:
+        raise RuntimeError('root source changed before template freeze')
+    source.mkdir()
+    for relative in manifest:
+        destination = source / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if relative in linked:
+            # Link failure is explicit: silently copying a whole tree here could
+            # exceed the preflight budget for the selected delta-only freeze.
+            os.link(template['source'] / relative, destination)
+        else:
+            shutil.copy2(ROOT / relative, destination)
+    check_frozen_tree(source, manifest)
+    if relative_rows(ROOT, source_paths(ROOT)) != manifest:
+        raise RuntimeError('root source changed during template freeze')
+    guard_source_template(template, linked)
+    return dict(checkpoint=str(template['checkpoint']), source=str(template['source']),
+        provenance=dict(template['provenance']), linked_files=len(linked), copied_bytes=copied_bytes,
+        result_sha256=template['provenance'][str(template['checkpoint'] / 'RESULT.json')],
+        manifest_sha256=template['provenance'][str(template['checkpoint'] / 'SOURCE-ROWS.json')],
+        method='hardlink-identical-immutable-template-files-copy-current-deltas', producer_reused=False)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--build-root', type=Path, required=True)
     parser.add_argument('--cohort', choices=COHORTS, required=True)
     parser.add_argument('--reuse-producer', type=Path, help='Authenticated normal pair; only reviewed test/recipe changes permitted')
+    parser.add_argument('--source-template', type=Path, help='Guarded terminal checkpoint; link identical frozen sources but build a fresh normal producer')
     args = parser.parse_args()
     work = args.out.resolve(); build = args.build_root.resolve()
     if work.exists() or build.exists() or work == build or work.is_relative_to(build) or build.is_relative_to(work):
         parser.error('evidence and build directories must be distinct and fresh')
+    if args.source_template and args.reuse_producer:
+        parser.error('--source-template always builds fresh producers and cannot combine with --reuse-producer')
+    template = read_source_template(args.source_template) if args.source_template else None
+    template_manifest, template_linked, template_copied_bytes = source_template_plan(template, work) if template else (None, set(), 0)
     reserve = 2 * 1024**3
-    if shutil.disk_usage(ROOT).free < reserve + 180 * 1024**2 or shutil.disk_usage(build.parent).free < reserve + (400 if args.reuse_producer else 1100) * 1024**2:
+    source_budget = template_copied_bytes + 20 * 1024**2 if template else 180 * 1024**2
+    if shutil.disk_usage(ROOT).free < reserve + source_budget or shutil.disk_usage(build.parent).free < reserve + (400 if args.reuse_producer else 1100) * 1024**2:
         parser.error('insufficient space for frozen sources and one normal compilation with 2GiB reserve')
     work.mkdir(parents=True); build.mkdir(parents=True)
     for name in ('hosts', 'tmp'): (build / name).mkdir()
-    source = work / 'source'; manifest = freeze(ROOT, source)
+    source = work / 'source'
+    if template:
+        manifest = template_manifest
+        template_receipt = freeze_from_source_template(template, source, manifest, template_linked, template_copied_bytes)
+    else:
+        manifest = freeze(ROOT, source)
     atomic_json(work / 'SOURCE-ROWS.json', manifest)
     tc = Path('/home/mahogny/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin')
     tools = {str(tc / name): sha(tc / name) for name in ('cargo', 'rustc')}
@@ -61,13 +167,17 @@ def main():
     result = dict(status='RUNNING', whole_cli_accepted=False, cohort=args.cohort,
         source=str(source), build_root=str(build), tools=tools, environment=env,
         roles={}, hosts={}, commands=[])
+    if template:
+        result['source_template'] = template_receipt
     proof = None
-    proof_source = source; proof_log = work/'build.stdout'; old_manifest = None; provenance_inputs = {}
+    proof_source = source; proof_log = work/'build.stdout'; old_manifest = None
+    provenance_inputs = dict(template['provenance']) if template else {}
     dependency_dir=build/'target/debug/deps'
     def save(): atomic_json(work/'RESULT.json', result)
     def guard():
         check_frozen_tree(source, manifest)
         if relative_rows(ROOT, source_paths(ROOT)) != manifest: raise RuntimeError('root source changed')
+        if template: guard_source_template(template, template_linked)
         for path,digest in tools.items():
             if sha(path) != digest: raise RuntimeError('tool changed: '+path)
         for row in [*result['roles'].values(), *result['hosts'].values()]:
