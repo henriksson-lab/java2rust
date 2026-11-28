@@ -1983,6 +1983,15 @@ fn collect_external_api_effects_from_expr_with_env(
                         bound_receiver: true,
                     })
                     .unwrap_or_else(|| method_reference_receiver(target, method, env));
+                // A source-owned method reference has the same namespace
+                // precedence as an ordinary source call. Retain external
+                // inference for source types inheriting external members.
+                if receiver.type_key.as_deref().is_some_and(|owner| {
+                    program_contains_type_named(source_types, owner)
+                        && !external_superclasses.contains_key(owner)
+                }) {
+                    return;
+                }
                 let fixed = (!receiver.bound_receiver && !source_types.contains(target))
                     .then(|| crate::java_number_plan::native_floating_bits_member_with_env(
                         target, method, env, facts,

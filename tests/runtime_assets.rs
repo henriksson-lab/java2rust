@@ -474,3 +474,188 @@ if focused_prepare_runtime_assets "$2" "$translation_producer_sha256" java-chars
     );
     fs::remove_dir_all(base).unwrap();
 }
+
+#[test]
+fn url_bundle_contains_only_its_production_dependency_closure() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bundle = RuntimeBundle::JavaNetUrl;
+    let mut expected = BTreeSet::new();
+    for (package, data) in [
+        ("java-net-url", &["jdk19-url-characters.bin", "MANIFEST.json", "ADDRESS-PROFILE.json", "SOURCE-NOTICE"][..]),
+        ("java-text-case", &["jdk19-case.bin", "provenance.json", "SOURCE-NOTICE"][..]),
+    ] {
+        let core = root.join("runtime").join(package);
+        expected.extend(["Cargo.toml", "Cargo.lock", "README.md"].map(|name| format!("runtime/{package}/{name}")));
+        collect_files(root, &core.join("src"), &mut expected);
+        for name in data { expected.insert(format!("runtime/{package}/data/{name}")); }
+        if core.join("licenses").is_dir() {
+            collect_files(root, &core.join("licenses"), &mut expected);
+        }
+    }
+    expected.insert("src/java_text.rs".into());
+    let mut actual = BTreeSet::new();
+    for asset in bundle.files() {
+        let path = Path::new(asset.relative_path());
+        assert!(path.components().all(|part| matches!(part, Component::Normal(_))));
+        assert!(!path.components().any(|part| matches!(part.as_os_str().to_str(), Some("tests" | "fixtures" | "target" | "examples" | "scripts"))));
+        assert!(actual.insert(asset.relative_path().to_owned()));
+        assert_eq!(asset.bytes(), fs::read(root.join(path)).unwrap(), "{}", path.display());
+    }
+    assert_eq!(actual, expected);
+    assert_eq!(actual.len(), 28);
+    assert_eq!(RuntimeBundle::from_name("java-net-url"), Some(bundle));
+}
+
+#[test]
+fn url_requirements_export_one_owner_for_both_cargo_packages() {
+    let rust = "// java2rust-runtime-bundle: java-net-url\n// java2rust-runtime-bundle: java-net-url\n";
+    let required = RuntimeBundle::required_by_rust(rust).collect::<Vec<_>>();
+    assert_eq!(required, [RuntimeBundle::JavaTextCase, RuntimeBundle::JavaNetUrl]);
+    assert_eq!(RuntimeBundle::JavaTextCase.export_owner(&required), RuntimeBundle::JavaNetUrl);
+    assert_eq!(RuntimeBundle::JavaTextCase.export_owner(&[RuntimeBundle::JavaTextCase]), RuntimeBundle::JavaTextCase);
+    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let base = std::env::temp_dir().join(format!("java2rust-url-owners-{unique}"));
+    fs::create_dir(&base).unwrap();
+    let manifest = common::export_runtime_dependencies(&base,
+        &[RuntimeBundle::JavaTextCase, RuntimeBundle::JavaNetUrl, RuntimeBundle::JavaTextCase]);
+    assert_eq!(manifest.lines().count(), 2);
+    assert!(!base.join("java-runtime-java-text-case").exists());
+    let owner = base.join("java-runtime-java-net-url");
+    assert!(RuntimeBundle::JavaTextCase.cargo_path_at(&owner).join("Cargo.toml").is_file());
+    assert!(RuntimeBundle::JavaNetUrl.cargo_path_at(&owner).join("Cargo.toml").is_file());
+    for bundle in required {
+        assert!(manifest.contains(&format!("{} = {{ path = {:?} }}", bundle.cargo_package_name(), bundle.cargo_path_at(&owner))));
+    }
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn copied_producer_exports_self_contained_url_dependency_and_refuses_existing_destination() {
+    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let base = std::env::temp_dir().join(format!("java2rust-url-bundle-{unique}"));
+    fs::create_dir(&base).unwrap();
+    let producer = base.join("frozen-producer");
+    fs::copy(env!("CARGO_BIN_EXE_new-java2rust"), &producer).unwrap();
+    let destination = base.join("vendor");
+    let export = || Command::new(&producer).args(["emit-runtime-assets", "java-net-url"])
+        .arg(&destination).current_dir(&base).output().unwrap();
+    let result = export();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(String::from_utf8(result.stdout).unwrap().lines().filter(|line| line.starts_with("asset\t")).count(), RuntimeBundle::JavaNetUrl.files().len());
+    for asset in RuntimeBundle::JavaNetUrl.files() {
+        assert_eq!(asset.bytes(), fs::read(destination.join(asset.relative_path())).unwrap());
+    }
+    assert!(destination.join("runtime/java-net-url/../java-text-case/Cargo.toml").is_file());
+    assert!(!destination.join("runtime/java-net-url/tests").exists());
+    assert!(!destination.join("runtime/java-text-case/tests").exists());
+    // Exercise the maintained assembly loop with the copied producer and only
+    // a URL marker. Its direct text-case edge must use the same frozen export.
+    let script = include_str!("../scripts/translate-focused-package.sh");
+    let begin = script.find("runtime_has_net_url=false\n").unwrap();
+    let end = script[begin..].find("\nshared_support_path=").unwrap() + begin;
+    let assembly = format!(r#"set -euo pipefail
+source "$1/scripts/focused-provenance.sh"
+focused_record_translation_producer "$2" "$3/producer.tsv" copied-test test
+focused_load_translation_producer "$3/producer.tsv"
+out_dir="$3/assembly"
+crate_dir="$out_dir/generated-crate"
+generated_dir="$out_dir/units"
+mkdir -p "$crate_dir" "$generated_dir"
+printf '%s\n' '// java2rust-runtime-bundle: java-net-url' > "$generated_dir/Probe.rs"
+printf '%s\n' '[package]' 'name="url-assembly-probe"' 'version="0.0.0"' 'edition="2024"' '[dependencies]' > "$crate_dir/Cargo.toml"
+{}
+"#, &script[begin..end]);
+    let result = Command::new("bash").args(["-c", &assembly, "url-runtime-assembly"])
+        .arg(env!("CARGO_MANIFEST_DIR")).arg(&producer).arg(&base).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let assembled = base.join("assembly/generated-crate");
+    let manifest = fs::read_to_string(assembled.join("Cargo.toml")).unwrap();
+    assert!(manifest.contains("java-net-url-runtime = { path = \"java-runtime-java-net-url/runtime/java-net-url\" }"));
+    assert!(manifest.contains("java-text-case-runtime = { path = \"java-runtime-java-net-url/runtime/java-text-case\" }"));
+    assert!(!assembled.join("java-runtime-java-text-case").exists());
+    assert!(!assembled.join("java-runtime-java-date").exists());
+    let marker = destination.join("runtime/java-net-url/data/jdk19-url-characters.bin");
+    fs::write(&marker, b"retain existing bytes").unwrap();
+    assert!(!export().status.success());
+    assert_eq!(fs::read(marker).unwrap(), b"retain existing bytes");
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn portable_url_and_direct_case_dependency_compile_from_one_export_tree() {
+    common::cargo_verify_generated_modules_with_expected_tests("portable_native_url", vec![common::GeneratedCrateModule {
+        name: "url_consumer",
+        rust: "// java2rust-runtime-bundle: java-net-url\n".into(),
+        tests: r#"
+mod url_probe {
+    #[test]
+    fn exported_production_dependencies_parse_and_case_without_a_java_runtime() {
+        use java_net_url_runtime::{ClosedBuiltinHandlers, IpLiteralPolicy, JavaUrl};
+        let input = "HTTP://example.com:80/a?b#c".encode_utf16().collect::<Vec<_>>();
+        let url = JavaUrl::construct(Some(&input), &ClosedBuiltinHandlers, IpLiteralPolicy::Ascii).unwrap();
+        assert_eq!(url.parts().protocol(), "http".encode_utf16().collect::<Vec<_>>());
+        assert_eq!(url.parts().host(), "example.com".encode_utf16().collect::<Vec<_>>());
+        let uppercase_i = vec![73u16];
+        assert_eq!(java_text_case_runtime::convert(&uppercase_i, java_text_case_runtime::Direction::Lower, "tr").as_ref(), [305]);
+        assert!(url.same_reference(&url.clone()));
+    }
+}
+"#,
+    }], "2024", &[], 1);
+}
+
+#[test]
+fn exact_stdlib_functional_helper_compiles_and_runs_with_url_transitive_dependency() {
+    let regular = std::env::var_os("JAVA2RUST_TEST_REGULAR_RLIB")
+        .expect("maintained normal verifier must supply its authenticated regular rlib");
+    let dependencies = std::env::var_os("JAVA2RUST_TEST_DEPENDENCY_DIR")
+        .expect("maintained normal verifier must supply the matching dependency directory");
+    assert!(Path::new(&regular).is_file());
+    assert!(Path::new(&dependencies).is_dir());
+    let stdlib = include_str!("../src/stdlib.rs");
+    let begin = stdlib.find("    fn run_generated_functional_support(").unwrap();
+    let end = stdlib[begin..].find("\n    #[test]\n    fn generic_support_scope_full_source_extension_compiles()")
+        .unwrap() + begin;
+    let exact_helper = &stdlib[begin..end];
+    let payload = r#"// java2rust-runtime-bundle: java-net-url
+// java2rust-runtime-bundle: java-text-case
+fn main() {
+    use java_net_url_runtime::{ClosedBuiltinHandlers, IpLiteralPolicy, JavaUrl};
+    use java_text_case_runtime::locale::Locale;
+    let text = "HTTP://example.com/path".encode_utf16().collect::<Vec<_>>();
+    let url = JavaUrl::construct(Some(&text), &ClosedBuiltinHandlers, IpLiteralPolicy::Ascii).unwrap();
+    assert_eq!(url.parts().protocol(), "http".encode_utf16().collect::<Vec<_>>());
+    assert_eq!(url.parts().host(), "example.com".encode_utf16().collect::<Vec<_>>());
+    let defaults = java_text_case_runtime::locale_defaults::LocaleDefaults::new(Locale::US);
+    assert!(defaults.generic().java_identity_eq(&Locale::US));
+    assert_eq!(defaults.generic().language(), "en".encode_utf16().collect::<Vec<_>>());
+    assert!(url.same_reference(&url.clone()));
+}
+"#;
+    let host = format!("extern crate new_java2rust;\nmod runtime_assets {{ pub use new_java2rust::runtime_assets::*; }}\n{exact_helper}\nfn main() {{ run_generated_functional_support(\"exact_stdlib_url_dependency\", {payload:?}.to_owned()); }}\n");
+    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let base = std::env::temp_dir().join(format!("java2rust-exact-stdlib-runtime-helper-{unique}"));
+    fs::create_dir(&base).unwrap();
+    let source = base.join("host.rs");
+    let binary = base.join("host");
+    fs::write(&source, host).unwrap();
+    let mut compile = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
+    compile.arg("--edition=2024").arg("--crate-name=exact_stdlib_runtime_helper")
+        .arg(&source).arg("--extern")
+        .arg(format!("new_java2rust={}", Path::new(&regular).display()))
+        .arg("-L").arg(format!("dependency={}", Path::new(&dependencies).display()))
+        .args(["-C", "debuginfo=0", "-C", "debug-assertions=on", "-C", "overflow-checks=on"])
+        .arg("-o").arg(&binary);
+    fs::write(base.join("compile.command"), format!("{compile:?}\n")).unwrap();
+    let compiled = common::run_with_watchdog(&mut compile, common::generated_crate_verify_timeout());
+    fs::write(base.join("compile.stdout"), &compiled.stdout).unwrap();
+    fs::write(base.join("compile.stderr"), &compiled.stderr).unwrap();
+    assert!(compiled.status.is_some_and(|status| status.success()), "{}\nfixture: {}", compiled.stderr, base.display());
+    let mut run = Command::new(&binary);
+    run.current_dir(&base);
+    let output = common::run_with_watchdog(&mut run, common::generated_crate_verify_timeout());
+    fs::write(base.join("run.stdout"), &output.stdout).unwrap();
+    fs::write(base.join("run.stderr"), &output.stderr).unwrap();
+    assert!(output.status.is_some_and(|status| status.success()), "{}\nfixture: {}", output.stderr, base.display());
+    fs::remove_dir_all(base).unwrap();
+}

@@ -33,11 +33,8 @@ mod __java_reference_probe_entry {
         fs::write(dir.join("src/lib.rs"), &translated.rust).unwrap();
         fs::write(dir.join("src/main.rs"), observer_main(owner,"fixture")).unwrap();
         let mut manifest = format!("[package]\nname=\"native-string-reference-{nonce}\"\nversion=\"0.0.0\"\nedition=\"2024\"\n[lib]\nname=\"fixture\"\npath=\"src/lib.rs\"\n[dependencies]\n");
-        for bundle in new_java2rust::runtime_assets::RuntimeBundle::required_by_rust(&translated.rust) {
-            let target=dir.join(format!("java-runtime-{}",bundle.name()));
-            bundle.write_to(&target).unwrap();
-            manifest.push_str(&format!("{}={{path={:?}}}\n",bundle.cargo_package_name(),bundle.cargo_path_at(&target)));
-        }
+        let required = new_java2rust::runtime_assets::RuntimeBundle::required_by_rust(&translated.rust).collect::<Vec<_>>();
+        manifest.push_str(&common::export_runtime_dependencies(&dir, &required));
         fs::write(dir.join("Cargo.toml"),manifest).unwrap();
         let mut command=Command::new(env!("CARGO"));
         command.args(["run","--quiet","--offline","-j","2"])

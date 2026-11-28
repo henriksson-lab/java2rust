@@ -1005,28 +1005,62 @@ module_types_path="$out_dir/generated-module-types.tsv"
 type_counts_path="$out_dir/generated-type-counts.tsv"
 unique_types_path="$out_dir/generated-unique-types.tsv"
 source_types_path="$out_dir/generated-source-types.tsv"
-# Every declared runtime bundle belongs to this frozen producer. Keep capture
-# layouts separate: each exported tree has its own complete inventory.
-for runtime_kind in java-charset java-text-case java-date; do
+# Every declared runtime bundle belongs to this frozen producer. URL owns its
+# production text-case dependency at a sibling Cargo path; both direct links
+# must use that one exported tree rather than duplicate packages at new paths.
+runtime_has_net_url=false
+if grep -R -q '^// java2rust-runtime-bundle: java-net-url$' "$generated_dir"; then
+  runtime_has_net_url=true
+fi
+for runtime_kind in java-charset java-text-case java-date java-net-url; do
   if ! grep -R -q "^// java2rust-runtime-bundle: $runtime_kind$" "$generated_dir"; then
-    continue
+    if [[ "$runtime_kind" != java-text-case || "$runtime_has_net_url" != true ]]; then
+      continue
+    fi
+  fi
+  runtime_owner="$runtime_kind"
+  if [[ "$runtime_kind" == java-text-case && "$runtime_has_net_url" == true ]]; then
+    runtime_owner=java-net-url
   fi
   runtime_destination="$crate_dir/java-runtime"
-  if [[ "$runtime_kind" != "java-charset" ]]; then
-    runtime_destination="$crate_dir/java-runtime-$runtime_kind"
+  if [[ "$runtime_owner" != java-charset ]]; then
+    runtime_destination="$crate_dir/java-runtime-$runtime_owner"
   fi
-  runtime_cache="$out_dir/producer-runtime-$runtime_kind"
+  runtime_cache="$out_dir/producer-runtime-$runtime_owner"
   focused_prepare_runtime_assets "$translation_producer_binary" "$translation_producer_sha256" \
-    "$runtime_kind" "$runtime_cache" --copy-to "$runtime_destination" \
+    "$runtime_owner" "$runtime_cache" --copy-to "$runtime_destination" \
     > "$out_dir/producer-runtime-$runtime_kind-path.txt" || exit 1
-  python3 - "$runtime_cache/provenance.json" "$runtime_destination" "$crate_dir" <<'PY_RUNTIME_DEPENDENCY' || exit 1
+  python3 - "$runtime_cache/provenance.json" "$runtime_destination" "$crate_dir" "$runtime_kind" <<'PY_RUNTIME_DEPENDENCY' || exit 1
 import json,re,sys
 from pathlib import Path
 record=json.loads(Path(sys.argv[1]).read_text())
 package=record['cargo_package']; relative=Path(record['cargo_path'])
 if not re.fullmatch(r'[A-Za-z0-9_-]+',package) or relative.is_absolute() or '..' in relative.parts:
     raise SystemExit('invalid producer runtime Cargo descriptor')
-crate=Path(sys.argv[3]); path=(Path(sys.argv[2])/relative).relative_to(crate).as_posix()
+destination=Path(sys.argv[2]).resolve()
+if sys.argv[4] != record['kind']:
+    if (sys.argv[4],record['kind']) != ('java-text-case','java-net-url'):
+        raise SystemExit('unproved producer runtime dependency owner')
+    # This is the finite compiler-owned runtime manifest, not arbitrary TOML.
+    # Refuse other syntax rather than requiring Python 3.11 on supported hosts.
+    owner=(destination/relative/'Cargo.toml').read_text()
+    dependencies=re.search(r'(?ms)^\[dependencies\]\s*\n(.*?)(?=^\[|\Z)',owner)
+    dependency=re.findall(r'^java-text-case-runtime\s*=\s*\{\s*path\s*=\s*"([^"\n]+)"\s*\}\s*$',dependencies[1] if dependencies else '',re.M)
+    if len(dependency)!=1:
+        raise SystemExit('URL producer does not declare its native text-case dependency')
+    selected=(destination/relative/dependency[0]).resolve()
+    if not selected.is_relative_to(destination):
+        raise SystemExit('producer runtime dependency escapes exported tree')
+    relative=selected.relative_to(destination)
+    manifest=(selected/'Cargo.toml').read_text()
+    section=re.search(r'(?ms)^\[package\]\s*\n(.*?)(?=^\[|\Z)',manifest)
+    names=re.findall(r'^name\s*=\s*"([^"\n]+)"\s*$',section[1] if section else '',re.M)
+    if len(names)!=1:
+        raise SystemExit('invalid URL text-case dependency package descriptor')
+    package=names[0]
+    if package != 'java-text-case-runtime':
+        raise SystemExit('URL text-case dependency has another package identity')
+crate=Path(sys.argv[3]).resolve(); path=(destination/relative).relative_to(crate).as_posix()
 line=f'{package} = {{ path = "{path}" }}'
 manifest=crate/'Cargo.toml'; text=manifest.read_text()
 existing=[row for row in text.splitlines() if re.match(r'^'+re.escape(package)+r'\s*=',row)]
@@ -1040,6 +1074,24 @@ shared_support_path="$out_dir/generated-shared-support.rs"
 shared_support_types_path="$out_dir/generated-shared-support-types.tsv"
 shared_support_conflicts_path="$out_dir/generated-shared-support-conflicts.tsv"
 rm -f "$module_types_path" "$type_counts_path" "$unique_types_path" "$source_types_path" "$shared_support_path" "$shared_support_types_path" "$shared_support_conflicts_path"
+
+# One producer-owned native URL representation, including its private world.
+if grep -R -q '^// java2rust-runtime-component: native-url$' "$generated_dir"; then
+  url_component="$out_dir/producer-runtime-native-url.rs"
+  focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" native-url "$url_component" >> "$shared_support_path" || exit 1
+  python3 - "$url_component" "$repo_root/scripts" >> "$shared_support_types_path" <<'PY_NATIVE_URL_NAMES' || exit 1
+import sys,importlib.util
+from pathlib import Path
+sys.path.insert(0,sys.argv[2])
+spec=importlib.util.spec_from_file_location('url_facade_items',Path(sys.argv[2])/'merge-shared-support-facades.py')
+items=importlib.util.module_from_spec(spec);spec.loader.exec_module(items)
+text=Path(sys.argv[1]).read_text()
+names=items.declared_type_names_from_text(text)|items.top_level_module_names_from_text(text)
+names.update(item['name'] for item in items.parse_top_level_functions_from_text(text))
+names.update(item['name'] for item in items.parse_top_level_values_from_text(text))
+for name in sorted(names):print(name)
+PY_NATIVE_URL_NAMES
+fi
 
 # Native Date's private modules and reexported retained owner are one producer
 # component. Register the complete group before generic facade discovery, so
@@ -2647,7 +2699,7 @@ fi
 # The root JavaClass facade uses ClassLoader. Logical text traits, macros and
 # implementations are promoted from producer output by the shared merger;
 # maintaining scalar copies here forks their selected String representation.
-if grep -R -q 'ClassLoader' "$generated_dir"; then
+if grep -R -q 'ClassLoader' "$generated_dir" && { [[ ! -f "$shared_support_types_path" ]] || ! grep -q '^ClassLoader$' "$shared_support_types_path"; }; then
   cat >> "$shared_support_path" <<'RUST'
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct ClassLoader;
@@ -2851,6 +2903,9 @@ impl std::fmt::Display for URI {
     }
 }
 
+RUST
+  if ! grep -q '^JavaNetURL$' "$shared_support_types_path"; then
+    cat >> "$shared_support_path" <<'RUST'
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct JavaNetURL {
     value: String,
@@ -2874,6 +2929,9 @@ impl JavaNetURL {
     }
 }
 
+RUST
+  fi
+  cat >> "$shared_support_path" <<'RUST'
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct URLConnection;
 

@@ -3320,6 +3320,21 @@ impl FactSet {
             self,
         )
         .or_else(|| {
+            // For a null invocation, an applicable direct declaration owns
+            // both overload ambiguity and physical null transport. Neither
+            // failure may be retried against weaker owner aliases. Keep the
+            // existing non-null fallback, and null calls with no applicable
+            // direct declaration, unchanged.
+            if arg_types.iter().any(facade_null_operand)
+                && self.facade_abi_facts.iter().rev().any(|fact| {
+                    callable_key_header_directly_matches(&fact.key, key)
+                        && self.model_fact_applies_to_owner(key.owner_type(), fact.provenance)
+                        && builtin_facade_operation_owner_is_eligible(fact, key.owner_type())
+                        && facade_invocation_widening_cost(fact.key.params(), arg_types, self).is_some()
+                })
+            {
+                return None;
+            }
             if callable_key_simple_owner_alias_is_ambiguous(
                 self.facade_abi_facts.iter().map(|fact| &fact.key),
                 key,
@@ -4467,20 +4482,91 @@ fn find_facade_abi_for_call<'a>(
     arg_types: &[JavaType],
     model: &FactSet,
 ) -> Option<&'a FacadeAbiFact> {
-    facts
-        .filter_map(|fact| {
+    if !arg_types.iter().any(facade_null_operand) {
+        return facts.filter_map(|fact| {
             facade_invocation_widening_cost(fact.key.params(), arg_types, model)
                 .map(|cost| (fact, cost))
-        })
-        .max_by_key(|(fact, (phase, cost))| {
-            (
-                fact.provenance == FactProvenance::UserOverride,
-                std::cmp::Reverse(*phase),
-                callable_key_param_specificity(fact.key.params()),
-                std::cmp::Reverse(*cost),
-            )
-        })
-        .map(|(fact, _)| fact)
+        }).max_by_key(|(fact, (phase, cost))| (
+            fact.provenance == FactProvenance::UserOverride,
+            std::cmp::Reverse(*phase),
+            callable_key_param_specificity(fact.key.params()),
+            std::cmp::Reverse(*cost),
+        )).map(|(fact, _)| fact);
+    }
+    let candidates = facts.filter_map(|fact| {
+        facade_invocation_widening_cost(fact.key.params(), arg_types, model)
+            .map(|cost| (fact, cost))
+    }).collect::<Vec<_>>();
+    let rank = |(fact, (phase, _cost)): &(&FacadeAbiFact, (u8, usize))| (
+        fact.provenance == FactProvenance::UserOverride,
+        std::cmp::Reverse(*phase),
+        callable_key_param_specificity(fact.key.params()),
+    );
+    let best = candidates.iter().max_by_key(|candidate| rank(candidate))?;
+    let best_rank = rank(best);
+    let candidates = candidates.iter().filter(|candidate| rank(candidate) == best_rank)
+        .map(|candidate| candidate.0).collect::<Vec<_>>();
+    // A null value supplies no independent reference type. Accept one ABI
+    // only when its formals are at least as specific as every competing
+    // best-ranked ABI at every operand. Conversion cost cannot choose between
+    // crossed overloads with null and a nonnull argument. Equivalent alias rows retain
+    // the existing tie order; unrelated reference overloads remain unresolved.
+    let winner = candidates.iter().copied().filter(|candidate| candidates.iter().all(|other| {
+        candidate.key.params().iter().zip(other.key.params())
+            .all(|(left, right)| facade_null_formal_at_least_as_specific(left, right, model))
+    })).last()?;
+    // Applicability/ambiguity belongs to Java descriptors. Only after choosing
+    // the most-specific declaration may its Rust ABI be checked for an actual
+    // null transport. Dropping unrepresentable candidates earlier would turn
+    // ambiguous Java calls into arbitrary successful facade calls.
+    let represents_new_nulls = winner.key.params().iter().zip(arg_types).enumerate()
+        .all(|(index, (formal, actual))| !facade_null_operand(actual)
+            || type_pattern_matches_java_type(formal, actual)
+            || matches!(winner.args.get(index), Some(FacadeSlot::Optional(_))));
+    represents_new_nulls.then_some(winner)
+}
+
+fn facade_null_operand(actual: &JavaType) -> bool {
+    matches!(actual, JavaType::Unknown(name) if name == "null")
+}
+fn facade_null_reference_formal(ty: &JavaType) -> bool {
+    matches!(ty, JavaType::String | JavaType::Named { .. } | JavaType::Array(_))
+}
+fn facade_null_formal_at_least_as_specific(left: &TypePattern, right: &TypePattern, model: &FactSet) -> bool {
+    if left == right { return true; }
+    let formal = |pattern: &TypePattern| match pattern {
+        TypePattern::Exact(key) | TypePattern::Erased(key) => Some(crate::parser::parse_hierarchy_type(key.as_str())),
+        _ => None,
+    };
+    let (Some(left), Some(right)) = (formal(left), formal(right)) else { return false; };
+    if let (JavaType::Primitive(left), JavaType::Primitive(right)) = (&left, &right) {
+        return crate::types::primitive_widening_steps(*left, *right).is_some();
+    }
+    facade_null_reference_subtype(&left, &right, model)
+}
+fn facade_null_reference_subtype(left: &JavaType, right: &JavaType, model: &FactSet) -> bool {
+    if left == right { return true; }
+    if !facade_null_reference_formal(left) || !facade_null_reference_formal(right) { return false; }
+    // Object is a language superclass of every reference. Its builtin spelling
+    // must still be current: a SOURCE class called Object is not that root.
+    if let JavaType::Named { name, args } = right
+        && args.is_empty() && matches!(name.as_str(), "Object" | "java.lang.Object")
+        && model.model_fact_applies_to_owner(name, FactProvenance::BuiltinExternalModel)
+    { return true; }
+    if let JavaType::Array(left_element) = left {
+        if let JavaType::Array(right_element) = right {
+            // Primitive array elements are invariant; reference elements use
+            // ordinary array covariance, including nested primitive arrays.
+            return left_element == right_element
+                || facade_null_reference_subtype(left_element, right_element, model);
+        }
+        if let JavaType::Named { name, args } = right
+            && args.is_empty()
+            && matches!(name.as_str(), "Cloneable" | "java.lang.Cloneable" | "Serializable" | "java.io.Serializable")
+            && model.model_fact_applies_to_owner(name, FactProvenance::BuiltinExternalModel)
+        { return true; }
+    }
+    model.hierarchy_subtype_policy(left, right).reaches()
 }
 
 // Runtime ABI selection follows Java invocation conversions. Keep ordinary
@@ -4510,6 +4596,20 @@ fn facade_invocation_widening_cost(
         }
         let TypePattern::Exact(key) = pattern else { return None; };
         let formal = crate::parser::parse_hierarchy_type(key.as_str());
+        if facade_null_operand(actual) && facade_null_reference_formal(&formal) {
+            // Null is a strict reference invocation conversion, never an
+            // unboxing or primitive conversion. Formal specificity is checked
+            // jointly across applicable overloads by the caller.
+            return Some((phase, cost));
+        }
+        if arg_types.iter().any(facade_null_operand)
+            && facade_null_reference_subtype(crate::types::without_nullable(actual), &formal, facts)
+        {
+            // Mixed null/reference calls need every strictly applicable
+            // reference overload before most-specific selection. Preserve
+            // the existing no-null applicability/ranking path unchanged.
+            return Some((phase, cost));
+        }
         let unboxed = native_invocation_unboxed_primitive(actual, facts);
         // A known reference widening remains in Java's strict invocation
         // phase, ahead of primitive unboxing. Object is the least specific

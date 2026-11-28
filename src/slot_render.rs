@@ -1608,6 +1608,15 @@ pub fn slot_rust_type_policy_with_effective_facts(
         };
     }
     if optional_element_type(&shape.java_ty).is_none()
+        && facts.native_url_reference_carrier(&shape.java_ty) {
+        let ty = RustType::Named("JavaNetURL".into());
+        return match shape.ownership {
+            OwnershipShape::Owned | OwnershipShape::CopyValue => SlotRustTypePolicy::OwnedOrCopy { ty },
+            OwnershipShape::SharedBorrow => SlotRustTypePolicy::SharedBorrow { ty },
+            OwnershipShape::MutableBorrow => SlotRustTypePolicy::MutableBorrow { ty },
+        };
+    }
+    if optional_element_type(&shape.java_ty).is_none()
         && facts.native_print_writer_reference_carrier(&shape.java_ty) {
         let ty=RustType::Named("JavaIoPrintWriter".into());
         return match shape.ownership {
@@ -3773,7 +3782,7 @@ pub(crate) fn rust_type_for_java_generic_arg_with_effective_facts(
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
     let rendered = rust_type_for_java_generic_arg_unwrapped(ty, facts);
-    if facts.native_boxed_boolean(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty)) { return rendered; }
+    if facts.native_boxed_boolean(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || facts.native_url_reference_carrier(ty)) { return rendered; }
     let JavaType::Named { name, .. } = ty else {
         return rendered;
     };
@@ -3797,7 +3806,7 @@ fn rust_type_for_java_generic_arg_unwrapped(ty: &JavaType, facts: &EffectiveFact
         )));
     }
     if facts.native_sequence_reference_carrier(ty) || facts.native_matcher_reference_carrier(ty)
-        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty)) {
+        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || facts.native_url_reference_carrier(ty)) {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
     if let JavaType::Named { name, args } = ty
@@ -3879,7 +3888,7 @@ fn rust_type_for_optional_element_arg(ty: &JavaType, facts: &EffectiveFacts<'_>)
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
 
-    if facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty)) {
+    if facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || facts.native_url_reference_carrier(ty)) {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
 
@@ -4022,7 +4031,7 @@ pub(crate) fn rust_type_for_java_generic_arg_with_representations(
         ));
     }
     if facts.native_sequence_reference_carrier(ty) || facts.native_matcher_reference_carrier(ty)
-        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty)) {
+        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || facts.native_url_reference_carrier(ty)) {
         return rust_type_for_java_type_with_effective_facts_and_representations(ty, facts.clone(), representations);
     }
     if let Some(ty) =
@@ -4132,7 +4141,7 @@ fn rust_type_for_optional_element_arg_with_representations(
         return rust_type_for_java_type_with_effective_facts_and_representations(ty, *facts, representations);
     }
 
-    if facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty)) {
+    if facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || facts.native_url_reference_carrier(ty)) {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
 

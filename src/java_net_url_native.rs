@@ -514,6 +514,15 @@ impl<I: JavaUrlNativeProcessInputs> JavaUrlClasspathProcess<I> {
             IpLiteralPolicy::Ascii
         };
         let defaults = inputs.generic_defaults()?;
+        Ok(Self::from_captured_bootstrap(inputs, ip, defaults))
+    }
+    /// Retain an already completed classpath bootstrap. A lazily created URL
+    /// world must not recapture IP/defaults from later-mutated properties.
+    pub fn from_captured_bootstrap(
+        inputs: std::sync::Arc<I>,
+        ip: IpLiteralPolicy,
+        defaults: std::sync::Arc<java_text_case_runtime::locale_defaults::LocaleDefaults>,
+    ) -> Self {
         let state = std::sync::Arc::new(JavaUrlProcessState {
             inputs,
             ip,
@@ -528,7 +537,7 @@ impl<I: JavaUrlNativeProcessInputs> JavaUrlClasspathProcess<I> {
             read,
             ip,
         ));
-        Ok(Self { state, services })
+        Self { state, services }
     }
     pub fn services(&self) -> std::sync::Arc<JavaUrlProcessServices<I>> {
         self.services.clone()

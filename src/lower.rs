@@ -1381,6 +1381,11 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     if properties::signature_requires_runtime(ctx) {
         runtime_needs.extend(&crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeProperties));
     }
+    if facts.native_process_launch_profile.is_some() {
+        // The explicit profile also owns runtime-only class/URL declarations,
+        // including packets containing no callable SOURCE body.
+        runtime_needs.extend(&crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeProcess));
+    }
     let runtime_needs = runtime_needs.dependency_closure();
     let uses_native_properties = runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeProperties);
     runtime_frame.erase_metadata(&mut user_file);
@@ -1401,9 +1406,10 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     ]);
     // This is declaration-namespace validation, not demand discovery. The
     // dependency came exclusively from committed typed producers above.
-    let typed_text_recipe = typed_text_support.then(|| crate::stdlib::java_platform_facade_support_item_with_charset_text(
+    let typed_text_recipe = typed_text_support.then(|| crate::stdlib::java_platform_facade_support_item_with_profile(
         facts.java_string_identity_representation,
         find_context_type_decl_by_erased_name(ctx, "Charset").is_none(),
+        facts.native_process_launch_profile.is_some(),
     ));
     let typed_recipe_name_conflict = typed_text_recipe.as_ref().is_some_and(|recipe| {
         let runtime_names = support_item_declared_type_names(std::slice::from_ref(recipe));
@@ -1628,9 +1634,10 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     }
     record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_scalar_support");
     if uses_java_platform_facades {
-        file.items.push(typed_text_recipe.unwrap_or_else(|| crate::stdlib::java_platform_facade_support_item_with_charset_text(
+        file.items.push(typed_text_recipe.unwrap_or_else(|| crate::stdlib::java_platform_facade_support_item_with_profile(
             facts.java_string_identity_representation,
             find_context_type_decl_by_erased_name(ctx, "Charset").is_none(),
+            facts.native_process_launch_profile.is_some(),
         )));
         if facts.java_string_identity_representation {
             file.items.push(java_string_path_arg_support_item());
@@ -42937,22 +42944,28 @@ fn lower_new_expr_variant_with_staged_qualifier(
             }
             if let Some(native_url) = crate::native_url_constructor::selected(
                 expr, env.type_env(), ctx.facts,
-            ) {
-                let mut rust_args = lower_constructor_args_with_plan(
-                    args,
+            ) && !crate::stdlib::programs_declare_java_platform_facade_support_type(&[
+                ctx.program, ctx.support_local_type_program, ctx.source_summary_type_program,
+            ]) {
+                // URL(String) accepts the genuine nullable String header. All
+                // validation and exact Java causes belong to its native body,
+                // after ordinary Java argument evaluation, including SAM use.
+                let spec = lower_expr_for_slot(
+                    &args[0],
                     env,
-                    ArgumentLoweringPlan::Unshaped {
-                        arg_count: args.len(),
-                    },
+                    Slot::Assignment(RustSlotShape::for_storage(
+                        crate::types::optional_java_type(JavaType::String),
+                    )),
                     ctx,
                 );
-                let spec = rust_args
-                    .pop()
-                    .unwrap_or_else(|| RustExpr::Literal("String::new()".to_string()));
+                let spec = apply_result_propagation_policy_from_ctx(spec, &args[0], env, ctx);
                 return apply_result_value_policy_from_ctx(
                     function_call_projection(RustExpr::path([native_url.physical_owner(), "new_result"]), vec![spec]),
                     ctx,
                 );
+            }
+            if let Some(reason) = crate::native_url_constructor::unsupported_overload(expr, env.type_env(), ctx.facts) {
+                return crate::unsupported::compile_error_expr(reason);
             }
             let mut target = plan_new_target_for_args_with_facts(
                 ty,
@@ -98338,7 +98351,7 @@ fn erased_producer_result_projection(
         && let Some(path) = crate::external_original_reference_runtime::native_input_stream_cast_path(ctx.facts)
     { return format!("{path}(&__java_erased)"); }
     if let Some(recipe) = external_original_reference::cast_recipe(ty, env.type_env(), ctx)
-        && (recipe.is_default_native_file_input_stream() || recipe.is_default_native_unix_path() || recipe.is_default_native_date()) && recipe.physical_owner() == rust_type
+        && (recipe.is_default_native_file_input_stream() || recipe.is_default_native_unix_path() || recipe.is_default_native_date() || recipe.is_default_native_url()) && recipe.physical_owner() == rust_type
         && let Some(path) = crate::external_original_reference_runtime::checked_cast_path(recipe, ctx.facts)
     { return format!("{path}(&__java_erased)"); }
 

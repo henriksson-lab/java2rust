@@ -1,0 +1,126 @@
+A972 NATIVE URL PRODUCTION CHECKPOINT — CLI GOAL ACTIVE / UNFULFILLED
+
+Current evidence
+ .tmp/a972-url-production-r6/RESULT.json
+ PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE: fresh ordinary CLI and
+ regular-rlib build, 34 selected outer contracts across six maintained hosts.
+ Producer opt1/debug0/incremental0; actual RUST_MIN_STACK=8388608, assertions and
+ overflow checks enabled. 4241 frozen source rows / 579 unique compiled inputs.
+ All source/tool/artifact guards equal; all started children reaped.
+ CLI /tmp/java2rust-url-a972-normal-r6/target/debug/new-java2rust
+ SHA256 d1514dbbeedd8e079b8106bf69a4a1a820ad5b0be862dae9112ae85945238fc4
+ regular rlib /tmp/java2rust-url-a972-normal-r6/target/debug/libnew_java2rust.rlib
+ SHA256 b11bc565285bbc66cee69e21119a277d64a7aa9008e3742e9afebc3825d39823
+ Cargo artifact roles and dependency proof are retained with the report.
+
+Verified translation path
+ Explicit LinuxGnu64Utf8Classpath profile binds one real JavaNetURL owner to
+ URL(String), source constructor references, SOURCE SAMs, generic returns and
+ canonical Object erasure. Clone retains identity; construction creates identity.
+ Real managed UTF16 String fields/getter aliases and fresh external forms survive.
+ equals/hash are independently fallible JavaResult operations; typed/erased calls,
+ non-URL arguments, nulls, bound/unbound references, sameFile and class literals
+ use the same original owner. MalformedURLException carries real retained causes.
+ The whole untouched probe body runs after independent original javac/Java.
+ Generated native hosts explicitly clear PATH, invalidate JAVA_HOME and assert
+ the established 8MiB stack. No JVM execution backend is selected.
+ Package assembly includes a second production unit and shares one process/world.
+
+Process and producer ownership
+ Launch configuration uses
+ java_native_process_install_classpath_builtin_url_properties(system, security).
+ These complete selected raw property catalogues declare builtin handlers and
+ resolver, no custom factory/SPI/SecurityManager. The URL world reuses captured
+ bootstrap IP policy and the same retained GENERIC Locale owner; later native
+ network, InetAddress and first-name TTL phases retain their existing timing.
+ Both legacy URL producers are replaced within compiler-owned runtime templates.
+ Resource/ClassLoader/CodeSource fabricated births are refused, with explicit
+ missing native resource/origin-catalogue reasons. Pinned Java and emitted SOURCE
+ bodies are untouched. Source names without external parents retain diagnostic
+ precedence; this is not blanket proof of arbitrary inherited method references.
+
+Portable runtime
+ URL exports its complete production Cargo/TextCase closure as 28 assets,
+ including the shared src/java_text.rs kernel required by the unchanged resolver
+ path. Inventory follows literal Rust file edges. No oracle, fixture or build
+ output is exported. URL and direct TextCase consumers use one exported package
+ identity. Copied producer, focused package script, standalone Cargo consumer and
+ exact standard functional helper all compile/run through that tree.
+ Older per-bundle test loops without URL demands remain; this is not a migration
+ claim for every legacy test harness.
+
+General lookup correction and regression evidence
+ Null applies to exact reference facade formals in strict invocation selection.
+ Most-specific comparison covers all parameters, including mixed null/reference
+ and primitive arguments. Unrelated/crossed overloads remain unresolved. Physical
+ null transport is checked after declaration selection; a missing adapter cannot
+ select a broader overload. An applicable direct declaration's ambiguity or
+ failed transport is terminal before owner aliases. No-null behavior is preserved.
+ Fourteen public lookup contracts plus the real sameFile(null) emission test pass.
+ The R5 public-API baseline reproduced both alias escapes (12 pass / 2 fail):
+ /tmp/a972-null-alias-r5-baseline/RESULT.json. R6 passes those same regressions.
+
+Fresh kernel/resolver preservation
+ /tmp/a972-url-runtime-r2/RESULT.json
+ PASS_NATIVE_URL_COMPONENT_NOT_CLI_ACCEPTANCE: 59 runtime + 2 compile-fail doc
+ tests; 86 commands / 107 source rows, including fresh pinned JDK19 observations.
+ Native hosts run with PATH empty and JAVA_HOME invalid. Final guards equal,
+ all children reaped. R1 is preserved: the sandbox forced original policy1 where
+ host policy7 was required; R2 ran with authorized host socket access. It is an
+ environment recovery, not a relaxed expected result.
+ R6 also freshly preserves four provider Result/header contracts, one retained
+ header standalone contract, and six process/Date bootstrap contracts. No fresh
+ whole Numbers/RNG/CSV corpus pass is claimed.
+
+Failed and intermediate runs retained
+ R1: ordinary build passed; oracle fixture paths and Python tomllib dependency
+ blocked recipes. R2: actual export omitted java_text.rs; source-lookalike test
+ exposed a template end-of-file panic. R3: six real Rust errors in three families:
+ null borrowed argument, legacy duplicate Display dispatch, missing getClass.
+ R4 PASS22 and R5 PASS25 are earlier epochs; subsequent lookup review found real
+ null applicability/transport/alias gaps. R6 is the final combined PASS34.
+ All terminal runs retain equal guards and reaped children. The diagnostic R2
+ copy only added the missing export leaf and relocated Cargo paths; generated
+ SOURCE hashes match. It was compilation diagnosis, never acceptance evidence.
+
+Limitations and remaining CLI delivery
+ This finite binding proves URL(String), fields and Object operations. Other URL
+ constructor descriptors, connections/streams/URI and resource/loader operations
+ require native implementations and are refused. They are implementation/input
+ gaps, not inherently JVM-dependent constructs. Default profileNone retains old
+ unproved URL behavior and is not evidence for this declared native deployment.
+ Public System.setProperty still writes a separate legacy environment path;
+ public System/Locale mutation APIs are not proved joined to this process store.
+ Actual CLI production has no such setter/resource/connection calls in the audit.
+
+ All26 CLI production files and their original pin remain in scope. No new whole
+ CLI compilation/parity pass is claimed; A962 remains the historical full native
+ baseline. Class::forName and public getConstructor/newInstance need an executable
+ compiled-class catalogue, real initialization/allocation thunks and exact access,
+ abstractness, constructor/initializer error and retained Class identity semantics.
+ Existing metadata/spelling heuristics are untrusted; selected Source lookup paths
+ remain explicitly refused until executable authority exists. Arbitrary later
+ untranslated plugin code lacks native executable input and is unsupported for
+ that concrete reason. Included-class reflection is feasible native work.
+ Preserve A663 unverified work and accepted corpus pins/backlog.
+
+Next coherent architectural batch
+ Build the declared executable world before liveness/representation solving;
+ retain reflection-only constructors; join literal/lookup Class identity; invoke
+ ordinary solved native constructor/init paths through canonical Object headers.
+ Verify actual Converter/TypeHandler for compiled classes immediately, including
+ same-leaf binary names, reflective-only constructors, access/abstractness and
+ initializer versus constructor failures. A phantom Class<T> cannot choose the
+ dynamic factory. Then take a fresh full26 measurement and audit newly exposed
+ families. Reassess substantial redesign before expanding another repair campaign.
+
+Repeatable checks
+ python3 scripts/verify-native-translator-contracts.py --out NEW_EVIDENCE \
+   --build-root NEW_BUILD --cohort native-url-production \
+   --source-template .tmp/a972-url-production-r6
+ python3 scripts/verify-native-url-runtime.py --out NEW_COMPONENT_EVIDENCE \
+   --jdk-home /usr/lib/jvm/java-19-openjdk-amd64
+ Resolver oracles require actual host socket facilities. Do not relax policy
+ observations to obtain a sandbox pass. Source-template links immutable bytes;
+ producers are freshly built, not reused. Scratch/pins/generated outputs stay out
+ of commits. POST-DOC-CODE-EQUIVALENCE.json authenticates the final docs-only delta.

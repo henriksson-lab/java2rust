@@ -20,21 +20,43 @@ static JAVA_NATIVE_PROCESS_INSTALLATION: std::sync::OnceLock<JavaNativeProcessIn
 pub fn java_native_process_install_classpath_properties(
     initial: Vec<(Vec<u16>, JavaString)>,
 ) -> Result<(), java_process_locale::JavaProcessBootError> {
+    java_native_process_install_selected_properties(initial, None)
+}
+/// Declares one builtin URL handler/resolver deployment with no Java SPI,
+/// custom factory or SecurityManager. Both selected property catalogues are
+/// complete declarations, including absence, rather than environment guesses.
+pub fn java_native_process_install_classpath_builtin_url_properties(
+    initial: Vec<(Vec<u16>, JavaString)>,
+    security: Vec<(Vec<u16>, JavaString)>,
+) -> Result<(), java_process_locale::JavaProcessBootError> {
+    java_native_process_install_selected_properties(initial, Some(security))
+}
+fn java_native_process_install_selected_properties(
+    initial: Vec<(Vec<u16>, JavaString)>,
+    security: Option<Vec<(Vec<u16>, JavaString)>>,
+) -> Result<(), java_process_locale::JavaProcessBootError> {
     let properties = java_process_locale::JavaProcessProperties::new();
     for (key, value) in initial {
         properties.set(key, value);
     }
-    let installation = JavaNativeProcessInstallation {
-        process: java_native_process::JavaNativeProcess::new(properties),
+    let process = if let Some(entries) = security {
+        let security = java_process_locale::JavaProcessProperties::new();
+        for (key, value) in entries {
+            security.set(key, value);
+        }
+        java_native_process::JavaNativeProcess::with_builtin_url_security(properties, security)
+    } else {
+        java_native_process::JavaNativeProcess::new(properties)
     };
     JAVA_NATIVE_PROCESS_INSTALLATION
-        .set(installation)
+        .set(JavaNativeProcessInstallation { process })
         .map_err(|_| {
             java_process_locale::JavaProcessBootError::NativeDiscovery(
                 "native launch already configured",
             )
         })
 }
+
 pub fn java_native_process_bootstrap_result() -> Result<
     &'static java_native_process::JavaNativeProcessBootstrap,
     java_process_locale::JavaProcessBootError,

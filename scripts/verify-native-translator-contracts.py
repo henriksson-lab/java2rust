@@ -18,6 +18,19 @@ from jvm_component_dep_info import capture_proof, recreate_proof
 
 ROOT = Path(__file__).resolve().parents[1]
 COHORTS = {
+    'native-url-production': {
+        'external_original_reference_runtime_contracts': None,
+        'header_original_reference_contracts': ['original_header_original_reference_standalone'],
+        'facade_null_invocation_contracts': None,
+        'native_url_production_contracts': None,
+        'runtime_assets': ['url_bundle_contains_only_its_production_dependency_closure',
+            'url_requirements_export_one_owner_for_both_cargo_packages',
+            'copied_producer_exports_self_contained_url_dependency_and_refuses_existing_destination',
+            'portable_url_and_direct_case_dependency_compile_from_one_export_tree',
+            'exact_stdlib_functional_helper_compiles_and_runs_with_url_transitive_dependency',
+            'generated_consumer_admits_each_required_runtime_once'],
+        'native_process_bootstrap_contracts': None,
+    },
     'process-bootstrap': {
         'native_process_bootstrap_contracts': None,
         'date_environment_runtime_contracts': None,
@@ -211,7 +224,9 @@ def main():
             old_manifest=json.loads((old/'SOURCE-ROWS.json').read_text())
             allowed={'tests/common/mod.rs','tests/external_original_reference_runtime_contracts.rs',
                 'tests/date_environment_runtime_contracts.rs','scripts/verify-native-url-runtime.py',
-                'scripts/verify-native-translator-contracts.py'}
+                'scripts/verify-native-translator-contracts.py',
+                'scripts/translate-focused-package.sh','tests/native_url_production_contracts.rs',
+                'tests/fixtures/native_url/NativeUrlProductionProbe.java'}
             delta={rel for rel in set(old_manifest)|set(manifest) if old_manifest.get(rel)!=manifest.get(rel)}
             if not delta<=allowed:raise RuntimeError('producer reuse has unreviewed source changes: '+str(sorted(delta)))
             result['roles']=json.loads((old/'ROLES.json').read_text())
@@ -234,6 +249,8 @@ def main():
             proof=capture_proof(result['roles'],work/'build.stdout',source,[],work/'dep-info')
             atomic_json(work/'DEP-INFO-PROOF.json',proof);atomic_json(work/'ROLES.json',result['roles'])
         cli=result['roles']['cli']['path'];env.update({'CARGO_BIN_EXE_new-java2rust':cli,'CARGO_BIN_EXE_new_java2rust':cli})
+        env.update(JAVA2RUST_TEST_REGULAR_RLIB=result['roles']['regular-rlib']['path'],
+            JAVA2RUST_TEST_DEPENDENCY_DIR=str(dependency_dir))
         result['environment']=env
         for name, selection in COHORTS[args.cohort].items():
             host=build/'hosts'/name

@@ -33,7 +33,7 @@ fn lexical_owner(ty: &JavaType, env: &TypeEnv, facts: &FactSet) -> Option<String
         ||!owns(owner)||crate::call_plan::java_type_owner_is_parsed_source(owner,env,facts) {return None;}
     Some(owner.into())
 }
-fn current(owner: &str, facts: &FactSet) -> bool {
+pub(crate) fn current(owner: &str, facts: &FactSet) -> bool {
     let controls=|name:&str,p|controls(owner,name,p);
     if facts.external_library_packs.iter().any(|r|
         r.mode==crate::facts::ExternalLibraryMode::RustCrateMapping
@@ -86,6 +86,7 @@ pub(crate) fn selected(expr: &Expr, env: &TypeEnv, facts: &FactSet) -> Option<Na
     let written=origin.original_written_type().unwrap_or(ty);
     let owner=lexical_owner(written,env,facts)?;
     if !semantic_owner(ty,facts) {return None;}
+    crate::native_url_original_provider::selected(&owner, facts)?;
     if !current(&owner,facts)||args.len()!=1 {return None;}
     let ctor=facts.external_constructor_facts.iter().rev().find(|r|
         controls(&owner,&r.type_name,r.provenance)
@@ -101,7 +102,7 @@ pub(crate) fn selected(expr: &Expr, env: &TypeEnv, facts: &FactSet) -> Option<Na
     if !builtin(abi.provenance)||abi.key.kind()!=crate::facts::CallableKind::Method
         ||!abi.key.params().is_empty()||abi.rust_path!="JavaNetURL::get_file"
         ||abi.receiver!=ReceiverAbi::BorrowedSelf||!abi.args.is_empty()
-        ||abi.return_slot!=FacadeSlot::Owned||abi.result!=ResultAbi::Plain
+        ||abi.return_slot!=FacadeSlot::Optional(Box::new(FacadeSlot::Owned))||abi.result!=ResultAbi::Plain
         ||abi.borrow_source.is_some()||abi.borrowed_return_recovery.is_some() {return None;}
     let actual=crate::types::infer_expr_type(&args[0],env);
     if let Some(call)=resolved {
@@ -109,8 +110,27 @@ pub(crate) fn selected(expr: &Expr, env: &TypeEnv, facts: &FactSet) -> Option<Na
         if !call.invocation_is_consistent()||!semantic_owner(&JavaType::Named {name:call.declaring_type.clone(),args:vec![]},facts)
             ||call.params.len()!=1||call.params[0].is_varargs||!string_descriptor(&call.params[0].ty,facts) {return None;}
         if !string(&actual,env,facts)&&!matches!(&actual,JavaType::Unknown(n)if n=="null") {return None;}
-    } else if !string(&actual,env,facts) {return None;}
+    } else if !string(&actual,env,facts)&&!matches!(&actual,JavaType::Unknown(n)if n=="null") {return None;}
     Some(NativeUrlStringConstructor {_private:()})
+}
+
+/// A selected builtin URL owner cannot fall through to an unchecked nominal
+/// `new_*` facade for another overload. This is an implementation boundary,
+/// not a replacement-provider or SOURCE constructor restriction.
+pub(crate) fn unsupported_overload(expr: &Expr, env: &TypeEnv, facts: &FactSet) -> Option<&'static str> {
+    if !crate::call_plan::new_expression_is_plain(expr) { return None; }
+    let Expr::New {origin, ty, resolved, qualifier: None, infer_type_arguments: false, ..} = expr else { return None; };
+    let owner = lexical_owner(origin.original_written_type().unwrap_or(ty), env, facts)?;
+    if !semantic_owner(ty, facts) || !current(&owner, facts) { return None; }
+    crate::native_url_original_provider::selected(&owner, facts)?;
+    if let Some(call) = resolved {
+        if !call.invocation_is_consistent()
+            || !semantic_owner(&call.constructed_type, facts)
+            || !semantic_owner(&JavaType::Named {name: call.declaring_type.clone(), args: vec![]}, facts)
+        { return None; }
+    }
+    if selected(expr, env, facts).is_some() { return None; }
+    Some("native_url_constructor_overload_not_implemented: the selected native URL owner implements URL(String) only; another constructor descriptor requires its own parser/handler/evaluation contract")
 }
 #[cfg(test)]
 #[path="native_url_constructor_tests.rs"]

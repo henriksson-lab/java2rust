@@ -49,6 +49,30 @@ pub struct GeneratedCrateModule {
     pub tests: &'static str,
 }
 
+/// Export each producer-owned runtime tree once and link dependent bundles from
+/// that same tree, preserving Cargo package identity across dependency edges.
+pub(crate) fn export_runtime_dependencies(
+    crate_dir: &Path,
+    required: &[new_java2rust::runtime_assets::RuntimeBundle],
+) -> String {
+    let mut exported = Vec::new();
+    let mut linked = Vec::new();
+    let mut manifest = String::new();
+    for &bundle in required {
+        if linked.contains(&bundle) { continue; }
+        linked.push(bundle);
+        let owner = bundle.export_owner(required);
+        let destination = crate_dir.join(format!("java-runtime-{}", owner.name()));
+        if !exported.contains(&owner) {
+            owner.write_to(&destination).unwrap();
+            exported.push(owner);
+        }
+        manifest.push_str(&format!("{} = {{ path = {:?} }}\n",
+            bundle.cargo_package_name(), bundle.cargo_path_at(&destination)));
+    }
+    manifest
+}
+
 pub(crate) fn cargo_check_generated_modules(crate_name: &str, modules: Vec<GeneratedCrateModule>) {
     cargo_verify_generated_modules(crate_name, modules, "check");
 }
@@ -505,15 +529,7 @@ fn cargo_run_generated_modules_with_dependencies(
         for (name, path) in dependencies {
             dependency_manifest.push_str(&format!("{name} = {{ path = {:?} }}\n", path));
         }
-        for bundle in runtime_bundles {
-            let destination = crate_dir.join(format!("java-runtime-{}", bundle.name()));
-            bundle.write_to(&destination).unwrap();
-            dependency_manifest.push_str(&format!(
-                "{} = {{ path = {:?} }}\n",
-                bundle.cargo_package_name(),
-                bundle.cargo_path_at(&destination),
-            ));
-        }
+        dependency_manifest.push_str(&export_runtime_dependencies(&crate_dir, &runtime_bundles));
     }
     fs::write(
         crate_dir.join("Cargo.toml"),

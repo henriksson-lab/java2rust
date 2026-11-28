@@ -5,6 +5,7 @@ fn ty(name:&str)->JavaType {crate::parser::parse_hierarchy_type(name)}
 fn expr(owner:&str)->Expr {crate::parser::parse_expr(&format!("new {owner}(\"http://example.invalid/\")"))}
 fn facts()->FactSet {
     let mut f=crate::stdlib::rust_stdlib_signature_facts();f.java_string_identity_representation=true;
+    f.native_process_launch_profile=Some(crate::facts::NativeProcessLaunchProfile::LinuxGnu64Utf8Classpath);
     f.external_constructor_facts.retain(|r|!owns(&r.type_name));
     f.external_constructor_rust_result_facts.retain(|r|!owns(&r.type_name));
     f.facade_abi_facts.retain(|r|!owns(r.key.owner_type())||r.key.member_name()!="getFile");
@@ -13,6 +14,7 @@ fn facts()->FactSet {
         f.external_constructor_rust_result_facts.push(ExternalConstructorRustResultFact {type_name:owner.into(),arg_count:1,returns_result:true,provenance:FactProvenance::BuiltinExternalModel});
         f.facade_abi_facts.push(FacadeAbiFact {key:CallableKey::method(owner,"getFile",Staticness::Unknown,0),rust_path:"JavaNetURL::get_file".into(),receiver:ReceiverAbi::BorrowedSelf,args:vec![],return_slot:FacadeSlot::Owned,result:ResultAbi::Plain,borrow_source:None,borrowed_return_recovery:None,provenance:FactProvenance::BuiltinExternalModel});
     }
+    crate::native_url_original_provider::install_profile_abis(&mut f);
     f
 }
 fn resolved()->ResolvedConstructor {
@@ -30,14 +32,15 @@ fn native_url_constructor_requires_exact_positive_descriptor_result_and_backend(
     }
     for axis in 0..7 {
         let mut changed=f.clone();
+        let abi=changed.facade_abi_facts.iter_mut().rev().find(|row|row.key.owner_type()=="java.net.URL"&&row.key.member_name()=="getFile").unwrap();
         match axis {
             0=>changed.external_constructor_facts.last_mut().unwrap().arg_types=vec![ty("Object")],
             1=>changed.external_constructor_rust_result_facts.last_mut().unwrap().returns_result=false,
-            2=>changed.facade_abi_facts.last_mut().unwrap().rust_path="URL::get_file".into(),
-            3=>changed.facade_abi_facts.last_mut().unwrap().receiver=ReceiverAbi::OwnedSelf,
-            4=>changed.facade_abi_facts.last_mut().unwrap().result=ResultAbi::ResultWrapped,
-            5=>changed.facade_abi_facts.last_mut().unwrap().return_slot=FacadeSlot::Borrowed,
-            _=>changed.facade_abi_facts.last_mut().unwrap().provenance=FactProvenance::UserOverride,
+            2=>abi.rust_path="URL::get_file".into(),
+            3=>abi.receiver=ReceiverAbi::OwnedSelf,
+            4=>abi.result=ResultAbi::ResultWrapped,
+            5=>abi.return_slot=FacadeSlot::Borrowed,
+            _=>abi.provenance=FactProvenance::UserOverride,
         }
         assert!(selected(&expr("URL"),&env,&changed).is_none(),"axis {axis}");
     }
@@ -189,4 +192,21 @@ fn synthetic_constructor_without_written_origin_keeps_lexical_guard() {
     let mut e=expr("java.net.URL");let Expr::New{origin,..}=&mut e else{panic!("new")};*origin=crate::original_java_authority::NewExprOrigin::default();
     let mut env=TypeEnv::default();env.insert_type_param_declaration("java",None);
     assert!(selected(&e,&env,&facts()).is_none(),"synthetic FQN gains no prefix waiver");
+}
+
+#[test]
+fn native_url_null_and_unsupported_overload_are_profile_scoped() {
+    let f=facts();let env=TypeEnv::default();
+    let null=crate::parser::parse_expr("new java.net.URL(null)");
+    assert!(selected(&null,&env,&f).is_some());
+    assert!(unsupported_overload(&null,&env,&f).is_none());
+    let other=crate::parser::parse_expr("new java.net.URL(\"http\", \"host\", \"/\")");
+    assert!(selected(&other,&env,&f).is_none());
+    assert!(unsupported_overload(&other,&env,&f).is_some());
+    let mut absent=f.clone();absent.native_process_launch_profile=None;
+    assert!(unsupported_overload(&other,&env,&absent).is_none());
+    let parsed=crate::parser::parse_java_source("class URL{URL(String a,String b,String c){}}");
+    let mut source=f.clone();source.extend_from(crate::resolve::declaration_facts_from_program(&parsed.program));
+    let other=crate::parser::parse_expr("new URL(\"a\", \"b\", \"c\")");
+    assert!(unsupported_overload(&other,&env,&source).is_none());
 }

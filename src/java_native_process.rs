@@ -15,14 +15,31 @@ pub struct JavaNativeProcessBootstrap {
 /// misses grant no authority to implement public System property operations.
 pub struct JavaNativeProcess<T: JavaProcessText> {
     properties: JavaProcessProperties<T>,
+    builtin_url_security: Option<JavaProcessProperties<T>>,
     bootstrap: OnceLock<Result<JavaNativeProcessBootstrap, JavaProcessBootError>>,
 }
 impl<T: JavaProcessText> JavaNativeProcess<T> {
     pub fn new(properties: JavaProcessProperties<T>) -> Self {
         Self {
             properties,
+            builtin_url_security: None,
             bootstrap: OnceLock::new(),
         }
+    }
+    /// Explicit default-handler/no-Java-resolver-SPI/no-SecurityManager world.
+    /// The supplied Security catalogue is independent of System properties.
+    pub fn with_builtin_url_security(
+        properties: JavaProcessProperties<T>,
+        security: JavaProcessProperties<T>,
+    ) -> Self {
+        Self {
+            properties,
+            builtin_url_security: Some(security),
+            bootstrap: OnceLock::new(),
+        }
+    }
+    pub fn builtin_url_security(&self) -> Option<JavaProcessProperties<T>> {
+        self.builtin_url_security.clone()
     }
     pub fn properties(&self) -> JavaProcessProperties<T> {
         self.properties.clone()

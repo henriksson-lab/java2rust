@@ -10,6 +10,7 @@ pub enum RuntimeBundle {
     JavaCharset,
     JavaTextCase,
     JavaDate,
+    JavaNetUrl,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -32,13 +33,21 @@ impl RuntimeBundle {
     /// Dependencies declared by emitted runtime support. The marker is an
     /// artifact protocol; callers must export/link each returned bundle.
     pub fn required_by_rust(rust: &str) -> impl Iterator<Item = Self> + '_ {
-        [Self::JavaCharset, Self::JavaTextCase, Self::JavaDate]
-            .into_iter()
-            .filter(move |bundle| {
-                rust.lines().any(|line| {
-                    line.strip_prefix("// java2rust-runtime-bundle: ") == Some(bundle.name())
-                })
+        let marked = move |bundle: Self| {
+            rust.lines().any(|line| {
+                line.strip_prefix("// java2rust-runtime-bundle: ") == Some(bundle.name())
             })
+        };
+        [
+            Self::JavaCharset,
+            Self::JavaTextCase,
+            Self::JavaDate,
+            Self::JavaNetUrl,
+        ]
+        .into_iter()
+        .filter(move |&bundle| {
+            marked(bundle) || bundle == Self::JavaTextCase && marked(Self::JavaNetUrl)
+        })
     }
 
     pub fn name(self) -> &'static str {
@@ -46,6 +55,7 @@ impl RuntimeBundle {
             Self::JavaCharset => "java-charset",
             Self::JavaTextCase => "java-text-case",
             Self::JavaDate => "java-date",
+            Self::JavaNetUrl => "java-net-url",
         }
     }
 
@@ -54,6 +64,7 @@ impl RuntimeBundle {
             "java-charset" => Some(Self::JavaCharset),
             "java-text-case" => Some(Self::JavaTextCase),
             "java-date" => Some(Self::JavaDate),
+            "java-net-url" => Some(Self::JavaNetUrl),
             _ => None,
         }
     }
@@ -63,6 +74,7 @@ impl RuntimeBundle {
             Self::JavaCharset => "java-charset-runtime",
             Self::JavaTextCase => "java-text-case-runtime",
             Self::JavaDate => "java-date-runtime",
+            Self::JavaNetUrl => "java-net-url-runtime",
         }
     }
 
@@ -72,6 +84,7 @@ impl RuntimeBundle {
             Self::JavaCharset => "runtime/java-charset",
             Self::JavaTextCase => "runtime/java-text-case",
             Self::JavaDate => "runtime/java-date",
+            Self::JavaNetUrl => "runtime/java-net-url",
         }
     }
 
@@ -80,6 +93,20 @@ impl RuntimeBundle {
             Self::JavaCharset => crate::java_charset_assets::FILES,
             Self::JavaTextCase => crate::java_text_case_assets::FILES,
             Self::JavaDate => crate::java_date_assets::FILES,
+            Self::JavaNetUrl => crate::java_net_url_assets::FILES,
+        }
+    }
+
+    /// Owner of this bundle's files within a required runtime set. URL exports
+    /// its production text-case dependency at the manifest's sibling path.
+    /// Assemblers must export each distinct owner once and resolve each direct
+    /// dependency beneath that owner's destination, preventing duplicate Cargo
+    /// packages at different paths. A standalone text-case export is unchanged.
+    pub fn export_owner(self, required: &[Self]) -> Self {
+        if self == Self::JavaTextCase && required.contains(&Self::JavaNetUrl) {
+            Self::JavaNetUrl
+        } else {
+            self
         }
     }
 

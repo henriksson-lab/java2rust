@@ -1,3 +1,14 @@
+A972 NATIVE URL PRODUCTION CHECKPOINT — GOAL ACTIVE / UNFULFILLED
+Read docs/commons-cli-native-url-production-checkpoint.txt. Declared native process
+now binds actual URL(String), constructor SAM/generic/Object transport, real UTF16
+fields/identity/equals/hash/errors/getClass and a self-contained28asset export.
+Fresh R6 normal pair PASS34; actual8MiB,4241sources/579compiledinputs, guards/reaping
+true. Fresh URL component PASS59runtime+2doc /86commands; native hosts Java absent.
+All26CLI/pins unchanged; no new fullCLI pass. Next executable compiled-class and
+public constructor catalogue through real native allocation/init, then full scope
+measurement. Unknown later untranslated code remains unsupported with missing-code
+reason; known reflection and other missing APIs are native implementation work.
+
 A971 NATIVE SOURCE ENTRY BOOTSTRAP CHECKPOINT — GOAL ACTIVE
 Read docs/commons-cli-native-bootstrap-entry-checkpoint.txt. Explicit packet-wide
 launch profile now retains one native configuration/bootstrap before SOURCE entry,

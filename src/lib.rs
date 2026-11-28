@@ -79,6 +79,7 @@ mod native_jdk_string;
 mod java_charset_assets;
 mod java_text_case_assets;
 mod java_date_assets;
+mod java_net_url_assets;
 mod java_charset_emission;
 pub mod runtime_assets;
 
@@ -97,6 +98,7 @@ pub enum RuntimeSupport {
     NativePath,
     NativePrintWriterCore,
     NativeProcess,
+    NativeUrl,
     NativeDateEnvironment,
     NativeDate,
     ClassInitialization,
@@ -115,6 +117,7 @@ impl RuntimeSupport {
             "native-file-reference" => Some(Self::NativeFileReference),
             "native-path" => Some(Self::NativePath),
             "native-print-writer-core" => Some(Self::NativePrintWriterCore),
+            "native-url" => Some(Self::NativeUrl),
             "native-process" => Some(Self::NativeProcess),
             "native-date-environment" => Some(Self::NativeDateEnvironment),
             "native-date" => Some(Self::NativeDate),
@@ -136,6 +139,7 @@ impl RuntimeSupport {
             Self::NativePath => stdlib::java_nio_path_runtime_support_item(),
             Self::NativePrintWriterCore => rust_ir::RustItem::Raw(format!(
                 "mod java_print_writer_core {{\n{}\n}}", include_str!("java_print_writer_core.rs"))),
+            Self::NativeUrl => stdlib::java_native_url_runtime_support_item(),
             Self::NativeProcess => stdlib::java_process_runtime_support_item(),
             Self::NativeDate => stdlib::java_date_runtime_support_item(),
             Self::ClassInitialization => rust_ir::RustItem::Raw(include_str!("java_class_initialization_state.rs").into()),
@@ -1479,6 +1483,7 @@ fn effective_external_facts_with_stdlib(
     if let Some(summary_facts) = summary_facts {
         effective.extend_from(summary_facts);
     }
+    crate::native_url_original_provider::install_profile_abis(&mut effective);
     effective
 }
 
@@ -5077,3 +5082,5 @@ mod java_text_parse_exception_tests;
 
 #[cfg(test)]
 mod java_class_initialization_state_tests;
+
+pub(crate) mod native_url_original_provider;

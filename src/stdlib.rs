@@ -1,3 +1,6 @@
+#[path="native_url_runtime.rs"]
+mod native_url_runtime;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::effective_facts::EffectiveFacts;
@@ -9690,6 +9693,7 @@ impl<T> std::fmt::Display for JavaClass<T> {
     support.push_str(&crate::runtime_class::support(programs, facts));
     support = support.replace("__JAVA_CLASS_TEXT__", if facts.java_string_identity_representation { "JavaString" } else { "String" });
     support.push_str(classloader_shim);
+    if facts.native_process_launch_profile.is_some() {support=native_url_runtime::rewrite(support);}
     crate::rust_ir::RustItem::Raw(support)
 }
 
@@ -11531,6 +11535,10 @@ pub(crate) fn java_platform_facade_support_item() -> crate::rust_ir::RustItem {
 }
 
 pub(crate) fn java_platform_facade_support_item_with_charset_text(lossless: bool, charset_alias: bool) -> crate::rust_ir::RustItem {
+    java_platform_facade_support_item_with_profile(lossless,charset_alias,false)
+}
+pub(crate) fn java_native_url_runtime_support_item() -> crate::rust_ir::RustItem {native_url_runtime::support_item()}
+pub(crate) fn java_platform_facade_support_item_with_profile(lossless: bool, charset_alias: bool, native_url: bool) -> crate::rust_ir::RustItem {
     let mut text = [
         r#"#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct CharSequence {
@@ -17144,6 +17152,7 @@ pub mod logger {
     if let crate::rust_ir::RustItem::Raw(monitor) = java_monitor_support_item() {
         text.insert_str(0, &(monitor + "\n"));
     }
+    if native_url {text=native_url_runtime::rewrite(text);}
     crate::rust_ir::RustItem::Raw(text)
 }
 
@@ -18012,7 +18021,7 @@ impl JavaErasedOptionalDisplayElement for {ty} {{
         ""
     };
     let (anonymous_local_headers,anonymous_sync_headers)=source_anonymous_original_header_downcasts(source_downcast_programs,facts,representations);
-    let platform_to_string_downcasts = platform_erased_object_to_string_downcasts(programs);
+    let platform_to_string_downcasts = platform_erased_object_to_string_downcasts(programs, facts);
     let platform_checked_object_string_downcasts = if programs.iter().any(|program| program_mentions_java_type(program, "Appendable")) {
         ["Appendable", "__JavaSyncAppendable"].into_iter().flat_map(|carrier| {
             [carrier.to_string(), format!("&{carrier}"), format!("std::rc::Rc<{carrier}>"), format!("std::sync::Arc<{carrier}>")]
@@ -20699,9 +20708,17 @@ fn collect_expr_class_literal_token_types(
     }
 }
 
-fn platform_erased_object_to_string_downcasts(programs: &[&Program]) -> String {
+fn platform_erased_object_to_string_downcasts(programs: &[&Program], facts: &FactSet) -> String {
     let mut arms = BTreeSet::new();
+    let provider_owners = crate::external_original_reference_runtime::inventory_for_emission(facts, true)
+        .into_iter().map(|recipe| recipe.physical_owner()).collect::<BTreeSet<_>>();
     for platform_type in PLATFORM_ERASED_DISPLAY_TYPES {
+        let physical = if *platform_type == "URL" { "JavaNetURL" } else { platform_type };
+        if provider_owners.contains(physical) {
+            // The canonical provider owns Object text; a second Display path
+            // can lose logical UTF-16 text or require an unrelated facade ABI.
+            continue;
+        }
         if programs
             .iter()
             .any(|program| program_mentions_platform_erased_display_type(program, platform_type))
@@ -20935,8 +20952,8 @@ fn external_erased_object_to_string_downcasts(programs: &[&Program], facts: &Fac
             &JavaType::Named { name: external_type.into(), args: vec![] },
             &TypeEnv::default(),
             facts,
-        ).is_some_and(|recipe| recipe.is_default_native_date()) {
-            // The retained Date provider owns logical Object text. A second
+        ).is_some_and(|recipe| recipe.is_default_native_date() || recipe.is_default_native_url()) {
+            // Retained Date and URL providers own logical Object text. A second
             // nominal/Display registry would invent a Date facade and discard
             // its live timezone-dependent UTF-16 result.
             continue;
@@ -28012,6 +28029,10 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             &TypeEnv::default(),
             facts,
         ).is_some_and(|recipe| recipe.is_default_native_date());
+        let native_url_surface = crate::external_original_reference_provider::selected(
+            &JavaType::Named { name: "java.net.URL".into(), args: Vec::new() },
+            &TypeEnv::default(), facts,
+        ).is_some_and(|recipe| recipe.is_default_native_url());
         for fact in &facts.external_api_effect_facts {
             let rust_base_method = crate::parser::to_snake_case(&fact.method_name);
             let Some(arities) = used_calls.get(&rust_base_method) else {
@@ -28063,6 +28084,13 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             if native_date_surface
                 && fact.provenance == FactProvenance::BuiltinExternalModel
                 && matches!(receiver_type, "Date" | "java.util.Date")
+                && receiver_key == original_receiver_key
+            {
+                continue;
+            }
+            if native_url_surface
+                && fact.provenance == FactProvenance::BuiltinExternalModel
+                && matches!(receiver_type, "URL" | "java.net.URL")
                 && receiver_key == original_receiver_key
             {
                 continue;
@@ -50283,21 +50311,31 @@ fn main() {
         let source_path = scratch.join("probe.rs");
         let binary_path = scratch.join("probe");
         std::fs::write(&source_path, &source).expect("write unedited generated callback support regression");
-        let mut runtime_libraries = Vec::new();
-        for bundle in crate::runtime_assets::RuntimeBundle::required_by_rust(&source) {
+        let mut runtime_libraries: Vec<(String, std::path::PathBuf)> = Vec::new();
+        let required = crate::runtime_assets::RuntimeBundle::required_by_rust(&source).collect::<Vec<_>>();
+        let mut exported = Vec::new();
+        for bundle in &required {
             // The compiled producer supplies its own complete runtime assets.
             // Never link a similarly named checkout/cache library or omit a
             // required marker merely to make a standalone probe compile.
-            let export = scratch.join(format!("runtime-bundle-{}", bundle.name()));
-            bundle.write_to(&export).unwrap_or_else(|error| panic!(
-                "export {}: {error}; retained regression: {}", bundle.name(), scratch.display()));
+            let owner = bundle.export_owner(&required);
+            let export = scratch.join(format!("runtime-bundle-{}", owner.name()));
+            if !exported.contains(&owner) {
+                owner.write_to(&export).unwrap_or_else(|error| panic!(
+                    "export {}: {error}; retained regression: {}", owner.name(), scratch.display()));
+                exported.push(owner);
+            }
             let crate_name = bundle.cargo_package_name().replace('-', "_");
             let library = scratch.join(format!("lib{crate_name}.rlib"));
             let runtime_source = bundle.cargo_path_at(&export).join("src/lib.rs");
             let mut command = std::process::Command::new("rustc");
             command.args(["--edition=2024", "--crate-type=rlib", "--crate-name"])
                 .arg(&crate_name).args(["-C", "debuginfo=0", "-C", "debug-assertions=on", "-C", "overflow-checks=on"])
-                .arg(&runtime_source).arg("-o").arg(&library);
+                .arg(&runtime_source).arg("-o").arg(&library)
+                .arg("-L").arg(format!("dependency={}", scratch.display()));
+            for (dependency, path) in &runtime_libraries {
+                command.arg("--extern").arg(format!("{dependency}={}", path.display()));
+            }
             std::fs::write(scratch.join(format!("{}.command", bundle.name())), format!("{command:?}\n"))
                 .expect("retain runtime compiler command");
             let compiled = command.output().expect("compile producer-owned runtime bundle");
@@ -50308,7 +50346,8 @@ fn main() {
             runtime_libraries.push((crate_name, library));
         }
         let mut command = std::process::Command::new("rustc");
-        command.arg("--edition=2024").arg(&source_path).arg("-o").arg(&binary_path);
+        command.arg("--edition=2024").arg(&source_path).arg("-o").arg(&binary_path)
+            .arg("-L").arg(format!("dependency={}", scratch.display()));
         for (crate_name, library) in &runtime_libraries {
             command.arg("--extern").arg(format!("{crate_name}={}", library.display()));
         }

@@ -734,6 +734,7 @@ impl<'a> EffectiveFacts<'a> {
         if self.native_default_unix_path_reference_carrier(&ty) { return true; }
         if self.native_print_writer_reference_carrier(&ty) { return true; }
         if self.native_date_reference_carrier(&ty) { return true; }
+        if self.native_url_reference_carrier(&ty) { return true; }
         // The immutable File wrapper retains a real original Arc. Its finite
         // current provider receipt, not its spelling or arbitrary Rust Clone,
         // permits reference alias copies; lowering replays lexical slot proof.
@@ -784,6 +785,17 @@ impl<'a> EffectiveFacts<'a> {
             && crate::external_original_reference_provider::selected(
                 ty, &crate::types::TypeEnv::default(), self.facts,
             ).is_some_and(|recipe| recipe.is_default_native_date())
+    }
+
+    /// The selected URL retains its monitor, field Strings and service world
+    /// in its intrinsic Arc. Spelling alone never certifies a value facade.
+    pub(crate) fn native_url_reference_carrier(&self, java_ty: &JavaType) -> bool {
+        let ty = crate::types::without_nullable(java_ty);
+        matches!(ty, JavaType::Named { name, args } if args.is_empty()
+            && matches!(name.as_str(), "URL" | "java.net.URL"))
+            && crate::external_original_reference_provider::selected(
+                ty, &crate::types::TypeEnv::default(), self.facts,
+            ).is_some_and(|recipe| recipe.is_default_native_url())
     }
 
     /// The exact builtin PrintWriter owns its state intrinsically. A SOURCE
