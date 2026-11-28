@@ -287,6 +287,22 @@ UNIT_CONTRACTS['native-callback-inputs-completion'] = [
     'class_initialization::plan::tests::source_default_interface_after_native_consumer_keeps_order_and_own_initialization',
 ]
 
+UNIT_ONLY_COHORTS.add('native-string-materialization')
+COHORTS['native-string-materialization'] = {}
+UNIT_CONTRACTS['native-string-materialization'] = [
+    'lower::native_string_value_of_contracts::' + name for name in (
+        'selected_value_of_call_routes_nullable_message_through_header_transport',
+        'native_value_of_throwable_message_keeps_nullable_header_without_scalar_display',
+        'native_value_of_effectful_source_string_argument_is_completed_once',
+        'native_value_of_transport_distinguishes_header_and_nullable_loans',
+        'native_value_of_declines_foreign_nominal_backend_payload_and_binder',
+    )
+]
+COHORTS['native-string-materialization-runtime'] = {
+    'native_string_materialization_contracts': None,
+    'native_source_conversion_contracts': None,
+}
+
 UNIT_ONLY_COHORTS.add('native-source-conversion')
 COHORTS['native-source-conversion'] = {}
 UNIT_CONTRACTS['native-source-conversion'] = [

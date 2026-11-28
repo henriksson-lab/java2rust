@@ -19,6 +19,11 @@ mod native_path;
 mod native_stream_consumer_contracts;
 #[path = "lower_native_character.rs"]
 mod native_character;
+#[path = "lower_native_string_value_of.rs"]
+mod native_string_value_of;
+#[cfg(test)]
+#[path = "lower_native_string_value_of_contracts.rs"]
+mod native_string_value_of_contracts;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[path = "enum_lowering.rs"]
@@ -65941,6 +65946,9 @@ fn lower_string_value_of_arg_to_string(
         return RustExpr::shaped_as(RustExprShape::ResultPropagated,
             Some(value_shape(crate::types::optional_java_type(JavaType::String))),
             apply_result_value_policy_from_ctx(result, ctx));
+    }
+    if let Some(value) = native_string_value_of::lower(arg, env, ctx, refinements) {
+        return value;
     }
     if ctx.facts.java_string_identity_representation {
         let shape = physical_call_value_shape(arg, env, ctx);

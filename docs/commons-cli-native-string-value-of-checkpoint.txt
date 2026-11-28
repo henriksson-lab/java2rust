@@ -1,0 +1,56 @@
+A1001 NATIVE STRING VALUEOF VERIFIED — CLI GOAL ACTIVE / UNFULFILLED
+
+Actual failure addressed
+The previous full CLI baseline's public observer String.valueOf(t.getMessage())
+sent Option<JavaExceptionText> (the native JavaUtf16String header) through a legacy
+AsRef<str>/to_string display conversion. That failed compilation and could not
+preserve original String identity or arbitrary Java UTF-16 code units.
+
+General repair
+The selected native String.valueOf call now accepts a positively selected default
+native String argument through its actual physical slot. Required/nullable owning
+headers, carrier loans and nullable payload loans remain distinct. SOURCE owners,
+type binders, replacement backends and incompatible layouts decline this route.
+The argument is evaluated and its Result completed once, then shared-loaned;
+typed Clone retains the existing String header, while null interns "null".
+The result publishes a full required String slot and completed value shape.
+No scalar text roundtrip, generated body patch, pinned input change or JVM fallback.
+
+Verified evidence
+.tmp/a1000-string-units-r1: PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE;
+five exact compiler contracts passed, including actual selected-call routing,
+message headers, checked SOURCE getter completion, transport matrix and negatives.
+.tmp/a1001-string-runtime-r1: PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE;
+fresh normal CLI/regular-rlib build, new original/native String probe and both
+previous source numeric/captured-callback conversion cases passed (three outer
+test cases across two test hosts). Actual RUST_MIN_STACK=8388608 in both verifiers;
+final_guards_equal and all_started_children_reaped true in both results.
+Native callers clear PATH and set an unavailable JAVA_HOME before production run.
+The new probe checks original header identity, unpaired high/low surrogate code
+units, null conversion, exception-message headers, one evaluation per argument
+and the checked argument exception path. Independent original Java also passed.
+
+Authenticated normal producer roles
+/tmp/java2rust-a1001-string-runtime-r1/target/debug/new-java2rust
+727d832e3932004bc4ec691295410336de11a91cdfc48c3b083c0fd8e209ad05
+/tmp/java2rust-a1001-string-runtime-r1/target/debug/libnew_java2rust.rlib
+65b3d0caadf766f0c1281558712e5822465591fcbbf6119d68971fced3e2e135
+Full role/dep-info/source provenance is retained in the verifier checkpoint.
+
+Remaining scope and next work
+No fresh whole CLI compilation/parity or broad Numbers/RNG/CSV pass is claimed.
+Latest full baseline remains the historical pre-repair 28-error measurement.
+String search still needs coherent receiver header snapshots and Java evaluation
+order; merely widening the old unqualified-String borrow predicate is insufficient.
+Scratch .tmp/a1000-string-search-staging-plan.txt and independently original-passed
+.tmp/a1001-search-probe/NativeStringSearchProbe.java record the next repair.
+The fused stream renderer also has a direct lower-level valueOf route without
+original/physical argument proof; .tmp/a1001-valueof-residual-audit.txt records
+that architectural path, not a new emitted failure or a passing implementation.
+Collection.stream birth loses its physical nullable child in callback selection;
+see .tmp/a1001-stream-birth-receipt-plan.txt for a shared producer-owned receipt.
+Imported callback mismatch and static-import first-rejection diagnostics remain
+unexecuted plans. Platform/equality, final body admission mapping, full parity and
+appropriate preservation gates remain. All26 original sources and original pin,
+native-only policy and explicit unsupported-reason rule are unchanged.
+The pre-existing unverified array candidate stays outside this checkpoint.
