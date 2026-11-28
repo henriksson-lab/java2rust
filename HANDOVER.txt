@@ -1,3 +1,23 @@
+A965 — NATIVE URL OBJECT KERNEL VERIFIED / CLI ACTIVE, UNFULFILLED
+Read docs/commons-cli-native-url-constructor-checkpoint.txt top. New Object kernel
+adds real ordered all8-handler equals/sameFile/hash, shared reentrant monitor,
+address/hash caches and explicit native service contracts; no provider admission.
+Fresh .tmp/a965-native-url-object-r1/RESULT.json PASS component-only:25runtime+
+2compilefail;32original Object cases/192 scalar results incl helpful NPE messages;
+402 constructor observations and98 successful alias vectors preserved. Actual8MiB
+stack, Java unavailable to both nativehosts, all47source/tool/artifact guards equal,
+children reaped. Library d5befeb4, constructorhost a85403c8, Objecthost e60e794c.
+Current test resolver/text world is explicitly bounded, NOT actual deployment DNS/
+Unicode/default-locale acceptance. Bind a proved native service world to owner;
+implement actual services + retained JavaString bridge + shared header monitor.
+Then migrate both stdlib URL definitions AND shell fallback/all resource births,
+complete provider/direct-header/nullableABI/SAM/TypeHandler; no partial admission.
+wait/notify and genuine throwable/header conversion remain unfinished. Existing
+root monitor auto-Send guard concern is static review only, not repaired/verified.
+Class executable registry still missing; no JVM shortcut. LastfullCLI A962FAIL4.
+Existing root producer unchanged, no broad corpus rerun. A663/pins/evidence safe.
+All A965 verification jobs terminal. ~2.5GiB free; preserve2GiB/one heavybuild.
+
 A964 — NATIVE URL CONSTRUCTOR CORE VERIFIED / CLI GOAL ACTIVE, UNFULFILLED
 Read docs/commons-cli-native-url-constructor-checkpoint.txt, then A963 note.
 New runtime/java-net-url is NONINTEGRATED. Fresh frozenR4 verification at

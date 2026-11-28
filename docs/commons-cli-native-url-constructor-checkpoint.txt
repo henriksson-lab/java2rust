@@ -1,3 +1,65 @@
+A965 — NATIVE URL OBJECT-OPERATION KERNEL VERIFIED — CLI UNFULFILLED
+2026-11-28. Supersedes the component-status paragraph of A964 below, not its
+historical evidence. No JVM/JNI/Java production fallback or provider admission.
+
+Implemented in runtime/java-net-url/src/object.rs:
+- Ordered base equals/sameFile/hash and File/FTP/JAR overrides. No identity
+  shortcut; effective per-owner ports, default-locale unresolved host lowercase,
+  first-bang JAR operation split and superclass inner comparison are preserved.
+- Arc owner now retains immutable Parts, a reentrant logical monitor and short-
+  access mutable cache. Successful addresses retained; failures retried; hash
+  sentinel is exactly -1. Resolver callbacks run with logical monitor ownership
+  and WITHOUT Rust state/cache mutexes. Guards are thread-bound. Reentrant outer
+  successful assignments overwrite inner ones; failed lookups preserve inner
+  cache effects. Hash assignment occurs only after successful completion.
+- Native Address byte equality and Java signed-byte/wrapping hash arithmetic.
+  Resolver must canonicalize IPv4-mapped IPv6 to V4; scope is not value identity.
+- UrlServices requires actual native handler/IP world, resolver and exact text
+  operations. Address/UnknownHost/SecurityDenied differ from service Err. Missing
+  capability never becomes a fake DNS failure. JAR null-file error retains the
+  exact hash/left/right site and pinned helpful-NPE message for a future genuine
+  throwable adapter. The kernel does not itself manufacture Java object headers.
+
+Authoritative fresh frozen evidence:
+ .tmp/a965-native-url-object-r1/RESULT.json
+ PASS_NATIVE_URL_COMPONENT_NOT_CLI_ACCEPTANCE
+47 current/frozen source rows match. All tool/artifact/source guards equal; every
+started child reaped. Actual RUST_MIN_STACK=8388608. Both native hosts executed
+with PATH empty and JAVA_HOME unavailable; local dependency closure unchanged.
+25 runtime contracts (10 constructor +15 Object) and2 compile-fail contracts PASS.
+Fresh independent original observations:402 constructor cases,201 getter outcomes
+with98 successful node vectors,32 Object-operation cases/192 scalar observations.
+Object errors compare both original class and helpful message. Original host
+resolution is pinned to an explicit hosts file; native test services implement
+that bounded world and numeric addresses, rejecting unproved inputs. These are
+NOT real deployment DNS, full Unicode case or default-locale service acceptance.
+Character properties regenerated; golden fixtures absent from regular library.
+Regular rlib d5befeb493a39506c25f9c67f16e3d67485b757d9305290156e8505c8f209f7e
+Constructor host a85403c8728ef4e7f2dda9fcbd51a7a4f5d2a7d26f2a70892244e6d9c5af8383
+Object host e60e794c1cff0ea429066b93f3c76ce3bf570e8f901704403b35728327282b1f
+Normal producer/translator src and all pinned Java production sources unchanged.
+No full CLI or broad Numbers/RNG/CSV rerun justified at this isolated boundary.
+Replay: python3 -B scripts/verify-native-url-runtime.py --out .tmp/url-fresh
+A964 result remains a historical constructor-only pass, not relabeled.
+
+Independent static reviews found a useful NPE-site distinction, now covered by
+fresh originals; added reentrant inner/outer assignment, callback-panic cross-
+thread reacquisition, competing hasher/cache reuse, FTP resolution ordering and
+JAR reconstruction capability-boundary contracts. Prelim unguarded originals
+in .tmp/a965-url-original are experiments; frozen R1 supplies current proof.
+
+Next integration remains mandatory: bind one proved native service world to the
+production owner; supply real native resolver/Character/default-locale services;
+materialize JavaString headers once per node; join same URL monitor to genuine
+Object synchronization (wait/notify still unfinished). Existing emitted monitor
+has a static auto-Send guard concern, recorded by review; no root fix/pass claimed.
+Migrate all three legacy URL definitions/birth routes, then complete provider,
+finite direct-header admission, nullable UTF16/SAM/generic/TypeHandler consumers.
+Do not register this component partially or give old string wrappers headers.
+Known-class executable reflection remains feasible but unfinished. Only arbitrary
+untranslated later Java code is an explained open-world unsupported boundary.
+Latest full CLI remains A962 FAIL4, before A963 diagnostics. Goal ACTIVE.
+
 A964 — NATIVE URL CONSTRUCTOR COMPONENT VERIFIED — CLI GOAL UNFULFILLED
 2026-11-28. Native Rust only; no JVM/JNI/Java-process production fallback.
 

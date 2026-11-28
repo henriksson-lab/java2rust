@@ -17,7 +17,10 @@
     "absolute-inputs.tsv": "1f6e9edba9421974293001215a10bea6eb0446f6e429542334abab0bf89ff06a",
     "absolute-expected.tsv": "d5b72c79d8dc375ad9677347294698b17b646282153a65a00190f0b1b53bd48f",
     "absolute-ambiguous-expected.tsv": "4b4da67459dbcb2d995ae35df01ca341fb2cc66e2f2e7f840aa926e65c12fea9",
-    "getter-identities.tsv": "5c9c90575aa2a0a4fbc24b03fcb633c5dcacd54ea63376513368d44fef53bdef"
+    "getter-identities.tsv": "5c9c90575aa2a0a4fbc24b03fcb633c5dcacd54ea63376513368d44fef53bdef",
+    "object-inputs.tsv": "dfb92ade808025029e1195b6885e1d2eab2a0502c981bbf6a02b3626f45cd721",
+    "object-expected.tsv": "9dd59e7bc455e75c00a3e9063b5d776b8feb25ca71b5d844e493a97b9a13cc71",
+    "object-hosts.txt": "20ab8be3dac336f38859835c2aa773d37302e3e955a86ffc735fa47dc39216e9"
   },
   "scope": "independent original observations, not implementation lookup data; no CLI acceptance",
   "getter_identity_oracle": {
@@ -32,5 +35,22 @@
       "fresh external form"
     ],
     "input_java_string_header_identity": "original-only observation; native bridge not implemented"
+  },
+  "object_oracle": {
+    "source": "tests/fixtures/native_url/UrlObjectOracle.java",
+    "source_sha256": "73972a43f80f89fa63f396783afba6d4d0738372bbf26787afe73e961072f334",
+    "cases": 32,
+    "observations_per_case": [
+      "equals(right)",
+      "sameFile(right)",
+      "left.hashCode",
+      "right.hashCode",
+      "equals(self)",
+      "equals(null)"
+    ],
+    "errors": "actual original exception class and message",
+    "hosts_file": "object-hosts.txt",
+    "locale": "ROOT",
+    "scope": "bounded explicit host-file/numeric resolver world; no platform resolver/Unicode service/bridge verification"
   }
 }

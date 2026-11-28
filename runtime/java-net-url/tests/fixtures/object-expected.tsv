@@ -1,0 +1,32 @@
+http-user	true	true	2133921515	2133921515	true	false
+ftp-user	false	true	2130809738	2130809738	true	false
+http-default-port	true	true	2133921515	2133921515	true	false
+https-default-port	true	true	-2064641863	-2064641863	true	false
+ftp-default-port	true	true	2130809738	2130809738	true	false
+wrong-port	false	false	2133921516	2133921515	true	false
+fragment	false	true	2133921635	2133921636	true	false
+empty-fragment	false	true	2133921515	2133921515	true	false
+file-localhost	true	true	3144589	2133851022	true	false
+file-host-case	true	true	-1208341239	2133851022	true	false
+host-alias	true	true	2133921515	2133921515	true	false
+host-distinct	false	false	2133921515	2133921516	true	false
+unknown-case	true	true	152395430	152395430	true	false
+unknown-distinct	false	false	152395430	-706479059	true	false
+empty-path	false	false	2133919961	2133920008	true	false
+query	false	false	2135415421	2135415422	true	false
+jrt	true	true	-2111289717	-2111289717	true	false
+jmod	false	false	347994372	347994373	true	false
+mailto	true	true	-174061119	-174061119	true	false
+jar-fragment	false	true	1439875149	1439875149	true	false
+jar-ftp-user	true	true	-727426998	-727426998	true	false
+jar-inner-default	true	true	-724315221	-724315221	true	false
+jar-entry	false	false	1439875149	1439875150	true	false
+jar-first-bang	true	true	1443483241	1443483241	true	false
+jar-null-self	ERROR:java.lang.NullPointerException:Cannot invoke "String.indexOf(String)" because "file1" is null	ERROR:java.lang.NullPointerException:Cannot invoke "String.indexOf(String)" because "file1" is null	ERROR:java.lang.NullPointerException:Cannot invoke "String.indexOf(String)" because "file" is null	ERROR:java.lang.NullPointerException:Cannot invoke "String.indexOf(String)" because "file" is null	ERROR:java.lang.NullPointerException:Cannot invoke "String.indexOf(String)" because "file1" is null	false
+jar-null-fragment	false	ERROR:java.lang.NullPointerException:Cannot invoke "String.indexOf(String)" because "file1" is null	ERROR:java.lang.NullPointerException:Cannot invoke "String.indexOf(String)" because "file" is null	ERROR:java.lang.NullPointerException:Cannot invoke "String.indexOf(String)" because "file" is null	ERROR:java.lang.NullPointerException:Cannot invoke "String.indexOf(String)" because "file1" is null	false
+ipv6	true	true	540122017	540122017	true	false
+ipv6-distinct	false	false	3215083	3215084	true	false
+protocol	false	false	2133921515	-2064641863	true	false
+unicode-file	true	true	59484845	59484845	true	false
+jar-file-base	false	false	1439875149	-724385714	true	false
+jar-null-right	false	ERROR:java.lang.NullPointerException:Cannot invoke "String.indexOf(String)" because "file2" is null	1439875149	ERROR:java.lang.NullPointerException:Cannot invoke "String.indexOf(String)" because "file" is null	true	false

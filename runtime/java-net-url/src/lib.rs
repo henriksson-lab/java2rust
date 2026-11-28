@@ -2,9 +2,12 @@
 //!
 //! This component does not select Java process-global factories/providers and is
 //! not yet admitted as a translator original-reference provider. In particular,
-//! Java equality/hash/DNS and connection operations are not supplied here.
+//! Object operations require explicit native resolver/text services; connection
+//! operations and production provider admission remain unfinished.
 mod ip;
+mod object;
 mod parser;
+pub use object::{Address, JarNullSite, ObjectError, Resolution, UrlServices};
 
 use std::sync::Arc;
 pub type Text = Vec<u16>;
@@ -316,8 +319,8 @@ impl Parts {
 }
 
 /// Clone retains the allocation, while every successful construction is fresh.
-/// There is deliberately no Default, value Eq or Hash until those Java contracts
-/// have been implemented; payload equality must never stand in for URL.equals.
+/// There is deliberately no Default, payload Eq or Hash. Java operations require
+/// explicit native services; payload equality must never stand in for URL.equals.
 ///
 /// ```compile_fail
 /// let counterfeit = java_net_url_runtime::JavaUrl::default();
@@ -328,7 +331,7 @@ impl Parts {
 /// ```
 #[derive(Clone, Debug)]
 pub struct JavaUrl {
-    state: Arc<Parts>,
+    state: Arc<object::Owner>,
 }
 impl JavaUrl {
     pub fn construct(
@@ -338,11 +341,11 @@ impl JavaUrl {
     ) -> Result<Self, UrlError> {
         let parts = parser::parse(spec, handlers, ip_policy)?;
         Ok(Self {
-            state: Arc::new(parts),
+            state: Arc::new(object::Owner::new(parts)),
         })
     }
     pub fn parts(&self) -> &Parts {
-        &self.state
+        &self.state.parts
     }
     pub fn same_reference(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.state, &other.state)

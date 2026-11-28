@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the isolated Native URL constructor component against pinned JDK19.
+"""Verify the isolated Native URL constructor/Object-operation component against pinned JDK19.
 
 This is not translator integration, generic Object-operation admission, or full
 Commons CLI acceptance. Handler selection and IP policy are explicit inputs.
@@ -83,7 +83,7 @@ def main():
     native_environment = dict(environment, PATH='', JAVA_HOME='/__native_url_no_jvm__',
                               CLASSPATH='', LD_LIBRARY_PATH='')
     result = dict(status='RUNNING', whole_cli_accepted=False,
-                  scope='Native URL constructor/owner component only; no provider/translator admission',
+                  scope='Native URL constructor/owner and Object kernel; explicit native services, no provider/translator admission',
                   source=str(source), tools=tools, environment=environment,
                   native_test_environment=native_environment, roles={}, commands=[])
     classes = work / 'original-classes'
@@ -117,7 +117,7 @@ def main():
     try:
         java_sources = [source / 'tests/fixtures/native_url' / name
                         for name in ('UrlParserOracle.java', 'UrlCharacterProfile.java',
-                                     'UrlGetterIdentityOracle.java')]
+                                     'UrlGetterIdentityOracle.java', 'UrlObjectOracle.java')]
         run('original-javac', [str(jdk / 'bin/javac'), '-J-Xss8m', '-encoding', 'UTF-8',
                                '-d', str(classes), *map(str, java_sources)])
         for path in classes.rglob('*.class'):
@@ -146,6 +146,19 @@ def main():
         getter_fixture = source / 'runtime/java-net-url/tests/fixtures/getter-identities.tsv'
         if (work / 'original-getter-identities.stdout').read_bytes() != getter_fixture.read_bytes():
             raise RuntimeError('fresh original getter identities differ')
+        object_inputs = source / 'runtime/java-net-url/tests/fixtures/object-inputs.tsv'
+        object_ids = [row.split('\t')[0] for row in object_inputs.read_text().splitlines()]
+        if len(object_ids) != 32 or len(set(object_ids)) != len(object_ids):
+            raise RuntimeError('Object operation case census changed')
+        run('original-object-operations', [str(jdk / 'bin/java'), '-Xss8m',
+                '-Djdk.net.hosts.file=' + str(source / 'runtime/java-net-url/tests/fixtures/object-hosts.txt'),
+                '-Djava.net.preferIPv4Stack=false', '-Djava.net.preferIPv6Addresses=false',
+                '-cp', str(classes), 'UrlObjectOracle', str(object_inputs)])
+        object_fixture = source / 'runtime/java-net-url/tests/fixtures/object-expected.tsv'
+        if (work / 'original-object-operations.stdout').read_bytes() != object_fixture.read_bytes():
+            raise RuntimeError('fresh original Object operations differ')
+        if [row.split('\t')[0] for row in object_fixture.read_text().splitlines()] != object_ids:
+            raise RuntimeError('original Object observation census differs')
         run('original-properties', [str(jdk / 'bin/java'), '-Xss8m', '-cp', str(classes),
                                     'UrlCharacterProfile'])
         properties = source / 'runtime/java-net-url/data/jdk19-url-characters.bin'
@@ -157,20 +170,23 @@ def main():
         cargo = [str(toolchain / 'cargo'), '--manifest-path', str(cargo_manifest)]
         # Cargo's subcommand precedes manifest options.
         run('native-build', [cargo[0], 'test', *cargo[1:], '--offline', '--locked',
-                             '--test', 'constructor', '--no-run', '--message-format=json'], timeout=600)
+                             '--test', 'constructor', '--test', 'object', '--no-run', '--message-format=json'], timeout=600)
         records = cargo_records(work / 'native-build.stdout')
         if {Path(r['manifest_path']).relative_to(source).as_posix() for r in records} != {
                 'runtime/java-net-url/Cargo.toml', 'runtime/java-text-case/Cargo.toml'}:
             raise RuntimeError('unexpected native component dependency closure')
-        for role, kind, test in [('regular-rlib', ['lib'], False), ('test-host', ['test'], True)]:
+        for role, kind, test, name in [('regular-rlib', ['lib'], False, 'java_net_url_runtime'),
+                                      ('test-host', ['test'], True, 'constructor'),
+                                      ('object-host', ['test'], True, 'object')]:
             choices = [r for r in records if Path(r['manifest_path']) == cargo_manifest
-                       and r['target']['kind'] == kind and r['profile']['test'] is test]
+                       and r['target']['kind'] == kind and r['profile']['test'] is test
+                       and r['target']['name'] == name]
             if len(choices) != 1:
                 raise RuntimeError('missing or ambiguous Cargo artifact: ' + role)
             record = choices[0]
             if record['profile']['opt_level'] != '0' or record['profile']['debuginfo'] != 0:
                 raise RuntimeError('unexpected component build profile')
-            path = (record['executable'] if role == 'test-host' else
+            path = (record['executable'] if role != 'regular-rlib' else
                     next(p for p in record['filenames'] if p.endswith('.rlib')))
             artifacts[path] = sha(path)
             result['roles'][role] = dict(path=path, sha256=artifacts[path], cargo_artifact=record,
@@ -197,24 +213,30 @@ def main():
             shutil.copy2(depinfo, dest)
             artifacts[str(dest)] = sha(dest)
         atomic_json(work / 'DEPENDENCIES.json', dependencies)
-        host = result['roles']['test-host']['path']
-        run('native-list', [host, '--list'], native_environment)
-        names = catalogue((work / 'native-list.stdout').read_text())
-        if len(names) != 10:
-            raise RuntimeError('native constructor contract census changed')
-        entry = run('native-contracts', [host, '--exact', *names, '--nocapture', '--test-threads=1'],
-                    native_environment)
-        entry['verdict'] = verdict((work / 'native-contracts.stdout').read_text(), names)
-        if not entry['verdict']['exact_nonzero_pass']:
-            raise RuntimeError('native constructor contracts failed')
+        cohorts = {}
+        for role, cohort in [('test-host', 'constructor'), ('object-host', 'object')]:
+            host = result['roles'][role]['path']
+            run('native-' + cohort + '-list', [host, '--list'], native_environment)
+            names = catalogue((work / ('native-' + cohort + '-list.stdout')).read_text())
+            if len(names) != {'constructor': 10, 'object': 15}[cohort]:
+                raise RuntimeError('native ' + cohort + ' contract census changed')
+            entry = run('native-' + cohort + '-contracts',
+                        [host, '--exact', *names, '--nocapture', '--test-threads=1'], native_environment)
+            entry['verdict'] = verdict((work / ('native-' + cohort + '-contracts.stdout')).read_text(), names)
+            if not entry['verdict']['exact_nonzero_pass']:
+                raise RuntimeError('native ' + cohort + ' contracts failed')
+            cohorts[cohort] = names
         run('native-doc-contracts', [cargo[0], 'test', *cargo[1:], '--offline', '--locked', '--doc',
                                      '--', '--test-threads=1'], timeout=600)
         doc = (work / 'native-doc-contracts.stdout').read_text()
         if '2 passed; 0 failed;' not in doc:
             raise RuntimeError('missing compile-fail API contracts')
-        result.update(status='PASS_NATIVE_URL_CONSTRUCTOR_COMPONENT_NOT_CLI_ACCEPTANCE',
+        result.update(status='PASS_NATIVE_URL_COMPONENT_NOT_CLI_ACCEPTANCE',
                       original_rows_per_profile=len(case_ids), original_profiles=2,
-                      native_contracts=len(names), compile_fail_contracts=2,
+                      native_contracts=sum(map(len, cohorts.values())), compile_fail_contracts=2,
+                      native_contract_cohorts=cohorts, original_object_cases=len(object_ids),
+                      original_object_scalar_observations=6 * len(object_ids),
+                      platform_resolver_and_unicode_services_verified=False,
                       native_field_node_checked_cases=len(case_ids),
                       native_field_node_success_vectors=sum(row.split('\t')[1] == 'OK'
                           for row in getter_fixture.read_text().splitlines()),
@@ -234,7 +256,7 @@ def main():
         save()
     print(json.dumps({k: result.get(k) for k in ('status', 'error', 'final_guards_equal',
                                                 'all_started_children_reaped')}, indent=2))
-    return 0 if result['status'] == 'PASS_NATIVE_URL_CONSTRUCTOR_COMPONENT_NOT_CLI_ACCEPTANCE' else 1
+    return 0 if result['status'] == 'PASS_NATIVE_URL_COMPONENT_NOT_CLI_ACCEPTANCE' else 1
 
 
 if __name__ == '__main__':
