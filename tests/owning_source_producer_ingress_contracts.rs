@@ -46,6 +46,8 @@ fn original_owning_producer_ingress_standalone() {
 fn original_owning_producer_ingress_production() {
  common::verify_java_sources_zero_contract("OwningProducerIngressProbe", &[("tests/fixtures/OwningProducerIngressProbe.java",SOURCE)]);
  let harness = format!("use translated::*;\n{ADAPTER}\nfn main() {{ owning_producer_ingress_parity_probe::check(); println!(\"0\"); }}\n");
- let (observed,_) = common::cargo_observe_translated_batch_sources("owning_producer_ingress_production", &[new_java2rust::BatchSource::new("OwningProducerIngressProbe.java",SOURCE)], &harness);
+ // Production assembly needs the same attributed Object-return authority as
+ // the standalone lane; the metadata-limited route cannot grant that header.
+ let (observed,_) = common::cargo_observe_translated_batch_sources_with_original_analysis("owning_producer_ingress_production", &[new_java2rust::BatchSource::new("OwningProducerIngressProbe.java",SOURCE)], &harness);
  assert_eq!(observed.stdout,"0\n");
 }

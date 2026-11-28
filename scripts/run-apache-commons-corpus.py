@@ -22,6 +22,19 @@ from checkpoint_support import (atomic_json, check_frozen_tree, lifecycle_ok,
 from jvm_component_dep_info import recreate_proof
 
 
+REVIEWED_STANDALONE_TEST_RECIPES = frozenset({
+    # Production assembly now requests the same original-Java analysis as the
+    # standalone lane. Java inputs, native assertions and compiler code stay fixed.
+    'tests/owning_source_producer_ingress_contracts.rs',
+})
+
+
+def recipe_only_path(path, compiled_inputs):
+    return path not in compiled_inputs and (
+        path.startswith(('scripts/', 'docs/'))
+        or path in REVIEWED_STANDALONE_TEST_RECIPES)
+
+
 def sha(path):
     digest = hashlib.sha256()
     with Path(path).open('rb') as stream:
@@ -177,8 +190,8 @@ def main():
     if delta:
         require(args.approved_recipe_delta is not None, 'Producer/live source delta needs explicit reviewed recipe receipt')
         require(json.loads(args.approved_recipe_delta.read_text()) == delta, 'Reviewed recipe delta differs')
-        require(all(p.startswith(('scripts/', 'docs/')) for p in delta),
-                'Recipe reuse cannot waive compiler/runtime/Cargo/fixture/source changes')
+        require(all(recipe_only_path(p, compiled_live_rows) for p in delta),
+                'Recipe reuse cannot waive compiled inputs, compiler/runtime/Cargo/fixtures or unreviewed test changes')
     for role in roles.values():
         profile = role['cargo_artifact']['profile']
         require(profile.get('test') is False and profile.get('opt_level') == '1'

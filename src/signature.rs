@@ -2568,6 +2568,15 @@ fn solve_signatures_and_provider_storage_impl(
         solved.plan.native_contracts.source_throwable_owners = throwable_owners.clone();
         let inventory = &solved.plan.native_contracts;
         let mut grew = std::mem::take(&mut reflection_storage_pending);
+        for result in &inventory.source_producer_result_domains {
+            // Provisional selected bodies request their genuine owner/result
+            // headers before physical publication. This is demand, not proof.
+            for owner in [&result.callback_owner.name,&result.provider.name] {
+                let current=requirements.entry(owner.clone()).or_default();
+                let next=current.join(crate::storage_strategy::StoragePlacement::new(true,false,result.placement.sync()));
+                grew|=next!=*current;*current=next;
+            }
+        }
         for proof in &throwable_owners {
             let current = requirements.entry(proof.owner().to_owned()).or_default();
             let next = current.join(crate::storage_strategy::StoragePlacement::new(true, false, true));
@@ -3087,6 +3096,7 @@ fn collect_signature_constraints_with_optional_representations(
     seed_verified_raw_collection_declarations(program,facts,&mut constraints);
     array_factory_demands::seed(program,facts,&mut constraints);
     install_verified_erased_positions(program,facts,&mut constraints);
+    seed_native_string_object_local_headers(program, usage, facts, &mut constraints);
     install_raw_schema_stored_child_paths(program, facts, &mut constraints);
     propagate_raw_schema_stored_child_domains(&mut constraints, None);
     seed_native_spliterator_overrides(program, facts, usage, &mut constraints);
@@ -3323,6 +3333,8 @@ fn install_source_generic_allocation_edges_with_representations(
     constraints.source_producer_allocation_coordinates = Arc::new(representations
         .map(|reps|source_producer_allocation::Coordinates::collect(program,&slots,facts,reps))
         .unwrap_or_default());
+    let producer_coordinates=Arc::clone(&constraints.source_producer_allocation_coordinates);
+    producer_coordinates.seed_result_return_ownership(constraints);
     let source_identities = crate::resolve::source_type_identity_aliases(program);
     constraints.source_reference_domains = Arc::new(slots.iter().filter_map(|slot| {
         let source_ty = match &slot.ty {
@@ -15019,6 +15031,7 @@ fn native_contract_inventory(
             }
         }
     }
+    constraints.source_producer_allocation_coordinates.publish(constraints,&mut inventory,program,facts,representations);
     inventory
         .requirements
         .sort_by_cached_key(|requirement| format!("{requirement:?}"));
@@ -44128,6 +44141,179 @@ fn install_verified_erased_positions(program:&Program,facts:&FactSet,state:&mut 
     }}
 }
 
+/// A positive complete-ingress slice for local native Object storage. This is
+/// producer evidence, not an original TYPE-read receipt: do not add its nodes
+/// to verified_erased_positions or infer completeness from storage-flow edges.
+/// Reassignment is deliberately outside this first slice, even when another
+/// known edge/initializer would by itself be a canonical producer.
+fn seed_native_string_object_local_headers(
+    program: &Program, usage: &UsageFacts, facts: &FactSet,
+    state: &mut SignatureConstraintState,
+) {
+    let effective = EffectiveFacts::new(facts);
+    if !facts.java_string_identity_representation
+        || crate::native_jdk_string::owner(&JavaType::String, &effective).is_none()
+        || ["String", "java.lang.String", "Object", "java.lang.Object"].into_iter().any(|owner|
+            crate::native_jdk_string::replacement_backend_selected(owner, &effective))
+        || ["Object", "java.lang.Object"].into_iter().any(|owner|
+            effective.external_rust_crate_mapping_pack_for_type(owner).is_some()
+                || effective.external_crate_rust_type_name_for(owner).is_some())
+    { return; }
+    fn object(ty: &JavaType, scope: &[String], facts: &FactSet) -> bool {
+        matches!(crate::types::without_nullable(ty), JavaType::Named { name, args }
+            if args.is_empty() && matches!(name.as_str(), "Object" | "java.lang.Object")
+                && !scope.iter().any(|binder| binder == name || binder == name.split('.').next().unwrap_or(name))
+                && EffectiveFacts::new(facts).native_erased_object_carrier(ty)
+                && EffectiveFacts::new(facts).native_shared_reference_carrier(ty))
+    }
+    fn locals(
+        body: &Block, sets: &mut [LocalConstraintSet], used: &MethodUsageFacts,
+        scope: &[String], facts: &FactSet, params: &[Param],
+    ) {
+        // UsageFacts is not a lease on the current body. Independently census
+        // current writes before using its exact-ID alias edges. Names here only
+        // reject candidates; a name can never provide positive binding proof.
+        let mut writes = HashSet::new();
+        let mut opaque = false;
+        crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| match stmt {
+            Stmt::Assign { target: Expr::Var(name, _), .. } => { writes.insert(name.clone()); },
+            Stmt::LocalType(_) | Stmt::Unsupported(_) => opaque = true,
+            _ => {},
+        });
+        crate::semantic_analysis::walk_block_exprs(body, &mut |expr| match expr {
+            Expr::Binary { op: BinaryOp::Assign | BinaryOp::CompoundAssign(_), left, .. } => {
+                if let Expr::Var(name, _) = left.as_ref() { writes.insert(name.clone()); }
+            },
+            Expr::Unary { op: UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec, expr } => {
+                if let Expr::Var(name, _) = expr.as_ref() { writes.insert(name.clone()); }
+            },
+            // Nested callable/local-type bodies need a separate scope/write
+            // certificate. Do not let opaque or unwalked bodies hide stores.
+            Expr::Lambda { .. } | Expr::New { body: Some(_), .. }
+            | Expr::Raw(_) | Expr::Unsupported { .. } => opaque = true,
+            _ => {},
+        });
+        if opaque { return; }
+        let top_level = body.statements.iter().enumerate().filter_map(|(index, stmt)| {
+            if let Stmt::VarDecl { binding: Some(id), .. } = stmt { Some((id.clone(), index)) } else { None }
+        }).collect::<HashMap<_, _>>();
+        let mut current_names = HashMap::<String, usize>::new();
+        let mut declarations = HashMap::new();
+        let mut duplicates = HashSet::new();
+        crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+            if let Stmt::VarDecl { name, source_name, .. } = stmt {
+                // Count even unbound declarations: missing IDs cannot hide a
+                // current shadow from an otherwise exact old usage edge.
+                *current_names.entry(source_name.clone()).or_default() += 1;
+                if name != source_name { *current_names.entry(name.clone()).or_default() += 1; }
+            }
+            if let Stmt::VarDecl { ty, name, source_name, initializer, binding: Some(binding), .. } = stmt {
+                if declarations.insert(binding.clone(), (ty.clone(), source_name.clone(), name.clone(), initializer.clone())).is_some() {
+                    duplicates.insert(binding.clone());
+                }
+            }
+        });
+        for binding in duplicates { declarations.remove(&binding); }
+        let effective = EffectiveFacts::new(facts);
+        let mut accepted = HashSet::new();
+        // Exact single-write alias edges are obtained from the analyzed live
+        // declaration identities. Names only cross-check the current operand;
+        // they never select a binding or stand in for a missing BindingId.
+        let binding_facts = used.all_binding_facts();
+        loop {
+            let mut grew = false;
+            for (binding, (ty, source_name, name, initializer)) in &declarations {
+                // This first slice covers direct declarations only. Current
+                // nesting/catch/lambda shadowing cannot borrow a stale edge.
+                if binding.name() != source_name.as_str()
+                    || [source_name, name].into_iter().any(|name| current_names.get(name) != Some(&1))
+                    || !top_level.contains_key(binding)
+                    || [source_name.as_str(), name.as_str(), binding.name()].into_iter().any(|name|
+                        writes.contains(name) || params.iter().any(|param| param.name == name || param.source_name == name))
+                { continue; }
+                if accepted.contains(binding) { continue; }
+                let Some(set) = sets.iter().find(|set| &set.binding == binding) else { continue; };
+                let Some(binding_use) = used.binding_facts_for_declaration_id(binding) else { continue; };
+                if binding_use.binding() != Some(binding)
+                    || binding_use.uses().contains(&BindingUse::Mutated)
+                    || crate::types::without_nullable(&set.java_ty) != crate::types::without_nullable(ty)
+                    || crate::types::without_nullable(binding_use.java_ty()) != crate::types::without_nullable(ty)
+                { continue; }
+                let native_object = object(ty, scope, facts);
+                let native_string = !java_type_name(ty).is_some_and(|name| scope.iter().any(|binder|
+                    binder == name || binder == name.split('.').next().unwrap_or(name)))
+                    && crate::native_jdk_string::owner(crate::types::without_nullable(ty), &effective).is_some();
+                if !native_object && !native_string { continue; }
+                let proved = match initializer {
+                    Some(Expr::Literal(Literal::String(_) | Literal::StringUtf16(_) | Literal::Null)) => true,
+                    Some(Expr::Var(written, _)) => {
+                        let mut sources = binding_facts.iter().filter(|source|
+                            source.binding().is_some_and(|id| accepted.contains(id)
+                                && top_level.get(id).zip(top_level.get(binding)).is_some_and(|(from, to)| from < to)
+                                && declarations.get(id).is_some_and(|(_, source_name, name, _)|
+                                    source_name == written || name == written))
+                                && source.name() == written.as_str()
+                                && source.uses().iter().any(|use_site| matches!(use_site,
+                                    BindingUse::AssignedToLocal { local_binding: Some(target), .. } if target == binding)));
+                        let first = sources.next();
+                        // Reject a same-name ambiguity in the current frame,
+                        // even if legacy usage normalization retained one edge.
+                        let unique_name = current_names.get(written) == Some(&1);
+                        first.is_some() && sources.next().is_none() && unique_name
+                    },
+                    // No arbitrary call/new/parameter is accepted merely from
+                    // declared String/Object type or an incomplete value graph.
+                    _ => false,
+                };
+                if proved { accepted.insert(binding.clone()); grew = true; }
+            }
+            if !grew { break; }
+        }
+        for set in sets {
+            if accepted.contains(&set.binding) && object(&set.java_ty, scope, facts) {
+                push_unique_signature_constraints(&mut set.constraints, &[
+                    SignatureConstraint::RequiredCanonicalErasedHeaderAt(Vec::new()),
+                    SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                ]);
+            }
+        }
+    }
+    fn walk(
+        owner: &TypeDecl, outer: &[String], usage: &UsageFacts, facts: &FactSet,
+        state: &mut SignatureConstraintState,
+    ) {
+        let mut owner_scope = outer.to_vec();
+        owner_scope.extend(owner.type_params.iter().cloned());
+        for member in &owner.members {
+            match member {
+                Member::Method(method) => {
+                    let key = MethodKey::source_method(owner, method);
+                    let mut matches = usage.method_entries().filter(|(candidate, _)| MethodKey::from_usage_key(candidate) == key);
+                    let Some((_, used)) = matches.next() else { continue; };
+                    if matches.next().is_some() { continue; }
+                    if let (Some(body), Some(set)) = (&method.body, state.methods.get_mut(&key)) {
+                        let mut scope = owner_scope.clone(); scope.extend(method.type_params.iter().cloned());
+                        locals(body, &mut set.locals, used, &scope, facts, &method.params);
+                    }
+                },
+                Member::Constructor(ctor) => {
+                    let key = ConstructorKey::source_constructor(owner, ctor);
+                    let mut matches = usage.constructor_entries().filter(|(candidate, _)| ConstructorKey::from_usage_key(candidate) == key);
+                    let Some((_, used)) = matches.next() else { continue; };
+                    if matches.next().is_some() { continue; }
+                    if let (Some(body), Some(set)) = (&ctor.body, state.constructors.get_mut(&key)) {
+                        let mut scope = owner_scope.clone(); scope.extend(ctor.type_params.iter().cloned());
+                        locals(body, &mut set.locals, used, &scope, facts, &ctor.params);
+                    }
+                },
+                Member::Type(child) => walk(child, &owner_scope, usage, facts, state),
+                _ => {},
+            }
+        }
+    }
+    for owner in &program.types { walk(owner, &[], usage, facts, state); }
+}
+
 fn canonical_header_paths(requirements:&[SignatureConstraint])->Vec<Vec<usize>>{
     let mut paths=Vec::new();for requirement in requirements{match requirement{
         SignatureConstraint::RequiredRawCollectionSchema{..}=>paths.push(vec![0]),
@@ -46051,5 +46237,171 @@ mod late_empty_child_physical_slot_tests {
             "changed child-only nullable storage must invalidate late replay");
         assert!(crate::flattened_state_base::late_empty_header_receipt(child, &program, &facts, &changed).is_none(),
             "changed child-only nonnullable storage cannot mint a fresh receipt either");
+    }
+}
+
+#[cfg(test)]
+mod native_string_object_local_header_tests {
+    use super::*;
+
+    fn prepared(source: &str, override_facts: Option<FactSet>) -> (Program, crate::semantic_analysis::SemanticFacts) {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.java_string_identity_representation = true;
+        facts.extend_from(resolved.facts);
+        if let Some(overrides) = override_facts { facts.extend_from(overrides); }
+        let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &facts, &FactSet::default());
+        (resolved.program, semantic)
+    }
+    fn locals(state: &SignatureConstraintState) -> Vec<(&BindingId, bool)> {
+        let mut rows = state.methods.values().flat_map(|method| &method.locals).map(|local|
+            (&local.binding, local.constraints.contains(&SignatureConstraint::RequiredCanonicalErasedHeaderAt(vec![]))))
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|(binding, _)| (*binding).clone()); rows
+    }
+    fn marked(state: &SignatureConstraintState, name: &str) -> bool {
+        // Binding IDs use the parser's expression namespace, which preserves
+        // Java type/constant spellings and normalizes ordinary camelCase locals.
+        let expression_name = crate::parser::expression_identifier_name(name);
+        let rows = locals(state).into_iter().filter(|(binding, _)| binding.name() == expression_name).collect::<Vec<_>>();
+        assert_eq!(rows.len(), 1, "exact current local {name}: {rows:?}"); rows[0].1
+    }
+    #[test]
+    fn immutable_literal_null_and_single_write_aliases_earn_local_headers() {
+        let (program, semantic) = prepared("class Probe { static void run() { String text=\"value\"; Object value=text; Object alias=value; Object absent=null; Object absentAlias=absent; } }", None);
+        let state = collect_signature_constraints(&program, &semantic.usage, &semantic.facts);
+        assert!(!marked(&state, "text"), "native String itself does not become Object storage");
+        for name in ["value", "alias", "absent", "absentAlias"] { assert!(marked(&state, name), "{name}"); }
+        assert!(state.verified_erased_positions.is_empty(), "a producer proof is not an owned javac TYPE observation");
+    }
+    #[test]
+    fn mutation_unknown_factory_and_parameters_do_not_supply_complete_ingress() {
+        let (program, semantic) = prepared("class Probe { static Object unknown(Object value) { return value; } static void run(Object parameter) { Object changed=\"value\"; changed=parameter; Object factory=unknown(parameter); Object alias=changed; Object uninitialized; uninitialized=\"later\"; } }", None);
+        let state = collect_signature_constraints(&program, &semantic.usage, &semantic.facts);
+        for name in ["changed", "factory", "alias", "uninitialized"] { assert!(!marked(&state, name), "{name}"); }
+        assert!(state.methods.values().flat_map(|method| &method.params).all(|requirements|
+            !requirements.contains(&SignatureConstraint::RequiredCanonicalErasedHeaderAt(vec![]))));
+    }
+    #[test]
+    fn shadowed_binding_identity_cannot_lend_another_local_ingress() {
+        let (program, semantic) = prepared("class Probe { static void run(Object input) { { Object value=\"known\"; Object good=value; } { Object value=input; Object bad=value; } } }", None);
+        let state = collect_signature_constraints(&program, &semantic.usage, &semantic.facts);
+        let same_name = locals(&state).into_iter().filter(|(binding, _)| binding.name() == "value").collect::<Vec<_>>();
+        assert_eq!(same_name.len(), 2);
+        assert_eq!(same_name.iter().filter(|(_, marked)| *marked).count(), 0, "nested declarations are outside the bounded direct-local slice");
+        assert!(!marked(&state, "bad"));
+        assert!(!marked(&state, "good"), "ambiguous names remain outside the bounded alias cross-check");
+    }
+    #[test]
+    fn stale_usage_cannot_hide_current_body_writes_or_opaque_scopes() {
+        let prefix = "class Probe { static void run(Object parameter) { Object value=\"known\"; Object alias=value; ";
+        let (program, semantic) = prepared(&format!("{prefix} }} }}"), None);
+        for tail in [
+            "value=parameter;",
+            "Object sink=(value=parameter);",
+            "if ((value=parameter)==null) {}",
+            "for (; false; value=parameter) {}",
+            "do {} while ((value=parameter)==null);",
+            "try {} finally { value=parameter; }",
+            "Runnable callback=()->{};",
+            "class Nested {}",
+            "Object nested=new Object() {};",
+        ] {
+            let (changed, _) = prepared(&format!("{prefix}{tail} }} }}"), None);
+            // Retain the original analyzed declaration IDs and usage; append
+            // only the new current statement, without reanalyzing that body.
+            let mut current = program.clone();
+            let Member::Method(method) = &mut current.types[0].members[0] else { panic!("method"); };
+            let Member::Method(changed_method) = &changed.types[0].members[0] else { panic!("method"); };
+            method.body.as_mut().unwrap().statements.push(changed_method.body.as_ref().unwrap().statements.last().unwrap().clone());
+            let state = collect_signature_constraints(&current, &semantic.usage, &semantic.facts);
+            assert!(!marked(&state, "value"), "stale no-Mutated fact accepted {tail}");
+            assert!(!marked(&state, "alias"), "stale alias edge accepted {tail}");
+        }
+        for hidden in [Stmt::Unsupported("unknown store".into()), Stmt::Expr(Expr::Raw("value = parameter".into()))] {
+            let mut current = program.clone();
+            let Member::Method(method) = &mut current.types[0].members[0] else { panic!("method"); };
+            method.body.as_mut().unwrap().statements.push(hidden);
+            let state = collect_signature_constraints(&current, &semantic.usage, &semantic.facts);
+            assert!(!marked(&state, "value"));
+            assert!(!marked(&state, "alias"));
+        }
+    }
+    #[test]
+    fn stale_usage_cannot_move_an_alias_into_a_new_scope() {
+        let (mut program, semantic) = prepared("class Probe { static void run() { Object value=\"known\"; Object alias=value; } }", None);
+        let Member::Method(method) = &mut program.types[0].members[0] else { panic!("method"); };
+        let body = method.body.as_mut().unwrap();
+        let alias = body.statements.pop().unwrap();
+        body.statements.push(Stmt::Block(Block { statements: vec![alias] }));
+        let state = collect_signature_constraints(&program, &semantic.usage, &semantic.facts);
+        assert!(marked(&state, "value"));
+        assert!(!marked(&state, "alias"));
+    }
+    #[test]
+    fn stale_alias_edge_cannot_follow_a_renamed_current_declaration() {
+        let (mut program, semantic) = prepared("class Probe { static void run(Object parameter) { Object value=\"known\"; Object unknown=parameter; Object alias=value; } }", None);
+        let Member::Method(method) = &mut program.types[0].members[0] else { panic!("method"); };
+        for statement in &mut method.body.as_mut().unwrap().statements {
+            if let Stmt::VarDecl { name, source_name, .. } = statement {
+                if source_name == "value" { *source_name = "renamed".into(); *name = "renamed".into(); }
+                else if source_name == "unknown" { *source_name = "value".into(); *name = "value".into(); }
+            }
+        }
+        let state = collect_signature_constraints(&program, &semantic.usage, &semantic.facts);
+        assert!(!marked(&state, "alias"), "old exact-ID edge cannot authorize the current different value operand");
+    }
+    #[test]
+    fn unbound_current_declaration_cannot_hide_a_duplicate_local_name() {
+        let (mut program, semantic) = prepared("class Probe { static void run(Object parameter) { Object value=\"known\"; Object alias=value; } }", None);
+        let Member::Method(method) = &mut program.types[0].members[0] else { panic!("method"); };
+        let body = method.body.as_mut().unwrap();
+        let mut duplicate = body.statements[0].clone();
+        let Stmt::VarDecl { binding, initializer, .. } = &mut duplicate else { panic!("local"); };
+        *binding = None;
+        *initializer = Some(Expr::Var("parameter".into(), Default::default()));
+        body.statements.insert(1, duplicate);
+        let state = collect_signature_constraints(&program, &semantic.usage, &semantic.facts);
+        assert!(locals(&state).iter().filter(|(binding, _)| binding.name() == "value").all(|(_, marked)| !marked));
+        assert!(!marked(&state, "alias"));
+    }
+    #[test]
+    fn source_binder_custom_mapping_and_missing_usage_cannot_mint_native_object_layout() {
+        for source in [
+            "class Object {} class Probe { static void run() { Object value=null; } }",
+            "class Probe { static <Object> void run() { Object value=null; } }",
+        ] {
+            let (program, semantic) = prepared(source, None);
+            let state = collect_signature_constraints(&program, &semantic.usage, &semantic.facts);
+            assert!(!marked(&state, "value"), "{source}");
+        }
+        let source = "class Probe { static void run() { Object value=\"known\"; } }";
+        for owner in ["Object", "java.lang.Object"] {
+            let mut overrides = FactSet::default();
+            overrides.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: owner.into(), rust_type_name: "JavaErasedValue".into(), reference_identity_method: None,
+                provenance: FactProvenance::UserOverride,
+            });
+            let (program, semantic) = prepared(source, Some(overrides));
+            let state = collect_signature_constraints(&program, &semantic.usage, &semantic.facts);
+            assert!(!marked(&state, "value"), "custom {owner} mapping is not default producer authority");
+        }
+        for owner in ["Object", "java.lang.Object"] {
+            let mut overrides = FactSet::default();
+            overrides.hierarchy_overrides.push(HierarchyOverride {
+                type_name: owner.into(),
+                strategy: HierarchyStrategy::DynTrait { trait_name: "ForeignObject".into() },
+                provenance: FactProvenance::ExternalLibraryPack,
+            });
+            let (program, semantic) = prepared(source, Some(overrides));
+            let state = collect_signature_constraints(&program, &semantic.usage, &semantic.facts);
+            assert!(!marked(&state, "value"), "custom {owner} hierarchy is not native producer authority");
+        }
+        let (program, semantic) = prepared(source, None);
+        let state = collect_signature_constraints(&program, &UsageFacts::default(), &semantic.facts);
+        assert!(!marked(&state, "value"), "absent current BindingId usage cannot prove no writes");
     }
 }

@@ -36,7 +36,7 @@ fn erased_array_producers_retain_the_original_owner_through_fields_and_returns()
 #[test] fn original_array_owner_is_preserved() {
     use std::rc::Rc;
     use std::cell::RefCell;
-    let values = Rc::new(RefCell::new(vec![Some(JavaString::from("before")), None]));
+    let values = java_register_local_array_class(Rc::new(RefCell::new(vec![Some(JavaString::from("before")), None])), "[Ljava.lang.String;");
     let local = ErasedStorageContracts::erase(Some(&values)).unwrap();
     let direct = ErasedStorageContracts::direct(&values);
     let owner = ErasedStorageContracts::new(values.clone());
@@ -56,7 +56,7 @@ fn erased_array_producers_retain_the_original_owner_through_fields_and_returns()
     assert!(java_erased_any_equals(local.as_ref(), direct.as_ref()));
     assert_eq!(java_erased_any_hash_code_result(local.as_ref()).unwrap(), java_erased_any_hash_code_result(direct.as_ref()).unwrap());
     assert!(ErasedStorageContracts::absent().is_none());
-    let ints = Rc::new(RefCell::new(vec![1, 2]));
+    let ints = java_register_local_array_class(Rc::new(RefCell::new(vec![1, 2])), "[I");
     let primitive = ErasedStorageContracts::primitive(&ints);
     ints.borrow_mut()[0] = 7;
     let recovered = primitive.downcast_ref::<JavaErasedValue>().unwrap()
@@ -69,7 +69,7 @@ fn erased_array_producers_retain_the_original_owner_through_fields_and_returns()
     let shared_again = ErasedStorageContracts::synchronized_value().unwrap();
     assert!(java_erased_any_equals(shared.as_ref(), shared_again.as_ref()));
     assert_eq!(java_erased_any_class(shared.as_ref()).get_name(), "[Ljava.lang.String;");
-    let recovered = shared.downcast_ref::<JavaErasedValue>().unwrap()
+    let recovered = shared.local_view()
         .downcast_clone::<std::sync::Arc<std::sync::Mutex<Vec<Option<JavaString>>>>>();
     assert_eq!(recovered.lock().unwrap()[0].as_ref().unwrap().units(), JavaString::from("shared").units());
     let checked = ErasedStorageContracts::checked(false).unwrap();
@@ -131,10 +131,22 @@ fn erased_array_producers_retain_the_original_owner_through_fields_and_returns()
     assert_eq!(java_erased_any_class(copy.as_ref()).get_name(), "[Ljava.lang.String;");
 }
 
-fn reference_view(value: &dyn std::any::Any) -> JavaReferenceArrayView {
-    value.downcast_ref::<JavaErasedValue>().unwrap().reference_array_projection()
-        .try_cast().expect("classified reference array").unwrap()
+mod csv_erased_storage_probe {
+    use super::*;
+
+    pub(super) fn reference_view(value: &dyn std::any::Any) -> JavaReferenceArrayView {
+        // The synchronized carrier retains its owner and lazy capabilities in
+        // this local view; its Any loan is not a boxed JavaErasedValue.
+        let synchronized = value.downcast_ref::<JavaSyncErasedReference>()
+            .map(JavaSyncErasedReference::local_view);
+        let erased = synchronized.as_ref()
+            .or_else(|| value.downcast_ref::<JavaErasedValue>())
+            .expect("original erased reference header");
+        erased.reference_array_projection()
+            .try_cast().expect("classified reference array").unwrap()
+    }
 }
+use csv_erased_storage_probe::reference_view;
 
 #[test] fn erased_array_operations_retain_owner_and_check_stores_before_mutation() {
     use std::rc::Rc;
@@ -181,7 +193,7 @@ fn reference_view(value: &dyn std::any::Any) -> JavaReferenceArrayView {
     let shared = ErasedStorageContracts::synchronized_value().unwrap();
     let shared_view = reference_view(shared.as_ref());
     shared_view.set_result(0, Some(Box::new(JavaString::from("shared-change")))).unwrap();
-    let owner = shared.downcast_ref::<JavaErasedValue>().unwrap()
+    let owner = shared.local_view()
         .downcast_clone::<std::sync::Arc<std::sync::Mutex<Vec<Option<JavaString>>>>>();
     assert_eq!(shared_view.java_reference_identity(), std::sync::Arc::as_ptr(&owner).cast());
     assert_eq!(owner.lock().unwrap()[0].as_ref().unwrap().units(), JavaString::from("shared-change").units());
@@ -248,7 +260,7 @@ fn reference_view(value: &dyn std::any::Any) -> JavaReferenceArrayView {
 
     ErasedStorageContracts::initialize_shared();
     let erased = ErasedStorageContracts::synchronized_value().unwrap();
-    let owner = erased.downcast_ref::<JavaErasedValue>().unwrap()
+    let owner = erased.local_view()
         .downcast_clone::<std::sync::Arc<std::sync::Mutex<Vec<Option<JavaString>>>>>();
     let encode_owner = owner.clone();
     let decode_owner = owner.clone();

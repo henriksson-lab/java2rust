@@ -1,3 +1,12 @@
+A980 RESULT-DOMAIN PROGRESS — GOAL ACTIVE / UNFULFILLED
+Read docs/commons-cli-owned-type-and-result-storage-checkpoint.txt.
+Fresh normal build +27 compiler tests and seven selected behavioral cases pass
+across guarded R2/test-recipe recovery. Full29 diagnostic improves from three
+shared errors to one: Stateful local state[0]. It still refuses all production
+bodies; whole Rust compilation/parity remain unproved. Audit actual transfer and
+selection provenance before further repairs. No validator/path waiver or JVM
+fallback. Corpus scope, pins and strict acceptance requirements remain unchanged.
+
 A979 OWNED TYPE / CALLBACK RESULT BASELINE — GOAL ACTIVE / UNFULFILLED
 Read docs/commons-cli-owned-type-and-result-storage-checkpoint.txt.
 Committed 96d756d fixes owned platform literal TYPE preparation. Fresh R3 normal

@@ -1,3 +1,37 @@
+A980 SELECTED RESULT-DOMAIN CHECKPOINT — GOAL ACTIVE, UNFULFILLED
+
+The native-reference batch has a fresh normal build and 27 passing compiler
+contracts. The seven selected behavioral cases pass across the guarded R2 run
+and its test-recipe recovery, on the same authenticated producer pair.
+R2 itself remains FAIL_PRESERVED: the old owning-producer production lane omitted
+original analysis and hit two strict bridge refusals. Historical R3 reproduces
+that failure. Changing only the lane to the existing original-analysis helper
+makes both owning-producer lanes pass; no bridge/assertion/fixture was weakened.
+Evidence: .tmp/a979-source-result-r2, .tmp/a979-owning-runtime-r1 and
+/tmp/java2rust-a979-owning-historical-r3. All terminal guards/reaping pass.
+The behavioral cases cover source callback and returned-object identity, raw
+versus checked results, null, exception identity, native String aliases, existing
+generic object equality, all four CSV native tests and both owning-producer lanes.
+cli: /tmp/java2rust-a979-source-result-r2/target/debug/new-java2rust
+SHA256 264f2a3483ffc039c698199d49fa9f49ca09e2e0699fda3a2d2f0ae9807fe71d
+regular-rlib: /tmp/java2rust-a979-source-result-r2/target/debug/libnew_java2rust.rlib
+SHA256 63d91ff1cab30ff9e4fc98480375159e2c5cd39b414ccf3cf4211e74282d222e
+
+The next complete 29-source diagnostic is terminal FAIL_DIAGNOSTIC_NOT_ACCEPTANCE:
+/tmp/java2rust-a979-cli-native-baseline-r2/RESULT.json, guards/reaping true.
+Original javac and all preparation phases pass. The two Converter wildcard-result
+position errors are removed. One global error remains: local Stateful state[0]
+in CliGenericConverterOracle.main. Every output still refuses body emission at
+that structural path error, and whole Rust checking fails. Source selection and
+exact requirement-transfer provenance need another audit; the validator remains
+strict. No full CLI generation or parity pass is claimed.
+The independent typed-array operation-cast diagnostic remains an uncommitted
+candidate for later general work. Its observations and assertions are preserved;
+there are no explicit array casts in the pinned CLI production source. Accepted
+array owner ingress is covered by the focused compiler and CSV contracts.
+
+--- Earlier bounded TYPE checkpoint and baseline evidence ---
+
 A979 OWNED TYPE / RESULT STORAGE CHECKPOINT — GOAL ACTIVE, UNFULFILLED
 
 Committed checkpoint

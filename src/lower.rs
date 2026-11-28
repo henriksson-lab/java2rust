@@ -21948,6 +21948,9 @@ fn lower_stmt(
                     if let Expr::Var(source_name, _) = expr
                         && context_param_is_declared_java_object(local_plan.java_ty())
                         && matches!(local_plan.shape().dispatch, DispatchShape::ErasedObject)
+                        && !crate::erased_reference_storage::canonical_header_slot(
+                            &local_plan.shape(), ctx.facts,
+                        )
                         && env.local_type(source_name).is_some_and(|ty| {
                             crate::native_jdk_string::owner(ty, &crate::effective_facts::EffectiveFacts::new(ctx.facts)).is_some()
                         })
@@ -21956,10 +21959,10 @@ fn lower_stmt(
                             .is_some_and(|shape| shape.optional_element_type().is_none())
                         && MoveUseContext::new(ctx).has_later_read(source_name)
                     {
-                        // An erased Object slot owns its payload. Clone the
-                        // String content, or the JavaString Arc handle when
-                        // identity representation is enabled, if Java reads
-                        // the original binding after this assignment.
+                        // A legacy boxed Object slot owns its payload. Copy
+                        // the String content or JavaString header when the
+                        // original binding remains live. Canonical destinations
+                        // use the explicit solved-slot boundary below.
                         return erased_object_box_projection(
                             receiver_method_call_projection_exact(
                                 lower_expr_with_refinements(expr, env, ctx, refinements),
@@ -95542,6 +95545,193 @@ fn lower_plain_object_birth_for_slot(expr:&Expr,env:&ShapeEnv,slot:&Slot,ctx:Low
     Some(apply_expr_to_slot_via_plan(value,produced,slot,ctx.facts))
 }
 
+/// A retained array already has an original owner. This receipt proves the
+/// physical header and its exact erasure route; Array syntax or Rust Clone
+/// alone cannot turn a borrowed Vec/row into that owner.
+struct RetainedArrayElementErasurePlan<'a> {
+    operand: &'a Expr,
+    actual: RustSlotShape,
+    target: RustSlotShape,
+    route: RetainedArrayElementErasureRoute,
+}
+
+enum RetainedArrayElementErasureRoute {
+    TypedOwner(crate::conversion_plan::ShapeCoercionPlan),
+    OperationView {
+        completion: crate::conversion_plan::ShapeCoercionPlan,
+    },
+}
+
+fn retained_array_header_loan_matches(actual: &RustType, owned: &RustType) -> bool {
+    actual == owned
+        || matches!(actual, RustType::Ref { inner, .. } if inner.as_ref() == owned)
+        || matches!((actual, owned), (RustType::Option(a), RustType::Option(b))
+            if retained_array_header_loan_matches(a, b))
+}
+
+fn retained_array_element_erasure_for_shapes<'a>(
+    operand: &'a Expr, actual: &RustSlotShape, target: &RustSlotShape, ctx: LowerCtx,
+) -> Option<RetainedArrayElementErasurePlan<'a>> {
+    if ctx.representations.world_plan().is_jvm()
+        || target.ownership != OwnershipShape::Owned
+        || !matches!(target.view, ViewShape::Native | ViewShape::ErasedObjectView)
+        || !native_object_erasure_uses_default_backend(&target.java_ty, ctx)
+        || native_string_array_type_is_in_scope_parameter(&target.java_ty, ctx)
+        || target.nominal_java_ty.as_ref().is_some_and(|ty|
+            !native_object_erasure_uses_default_backend(ty, ctx)
+                || native_string_array_type_is_in_scope_parameter(ty, ctx))
+        || (actual.optional_element_type().is_some() && target.optional_element_type().is_none())
+        || (target.native_allocation.sync() && !actual.native_allocation.sync())
+    { return None; }
+    let base = actual.optional_element_type().unwrap_or_else(|| actual.java_ty.clone());
+    if !matches!(base, JavaType::Array(_)) || actual.dispatch != DispatchShape::Concrete {
+        return None;
+    }
+    let render = |shape: &RustSlotShape|
+        rust_type_for_slot_with_facts_and_representations(shape, ctx.facts, ctx.representations);
+    // The existing array helpers publish these precise carriers. A canonical
+    // local JEV destination needs its own typed publication receipt; do not
+    // force its dispatch through the legacy boxed-Object boundary.
+    let expected_target = if target.native_allocation.sync() {
+        RustType::Named("JavaSyncErasedReference".into())
+    } else { crate::slot_render::erased_object_rust_type() };
+    let expected_target = if target.optional_element_type().is_some() {
+        RustType::Option(Box::new(expected_target))
+    } else { expected_target };
+    if render(target) != expected_target { return None; }
+    let mut owned = actual.clone();
+    owned.ownership = OwnershipShape::Owned;
+    owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let physical = render(actual);
+    let owning = render(&owned);
+    // Native array allocation rendering wraps the actual Rc/Arc before its
+    // borrow, including source formals with the default Payload role. The role
+    // label is not evidence of a Vec loan here; require the exact header loan.
+    if !retained_array_header_loan_matches(&physical, &owning) { return None; }
+    let route = if actual.view == ViewShape::ReferenceArray {
+        let expected = RustType::Named(if actual.native_allocation.sync() {
+            "JavaSyncReferenceArrayView"
+        } else { "JavaReferenceArrayView" }.into());
+        let expected = if actual.optional_element_type().is_some() {
+            RustType::Option(Box::new(expected))
+        } else { expected };
+        if owning != expected { return None; }
+        let mut produced = projected_storage_shape_for_java_type(
+            ctx.representations, crate::parser::parse_type("java.lang.Object"));
+        if target.native_allocation.sync() {
+            produced.native_allocation = crate::storage_strategy::StoragePlacement::new(true, false, true);
+        }
+        if actual.optional_element_type().is_some() {
+            produced.java_ty = crate::types::optional_java_type(produced.java_ty);
+        }
+        let completion = crate::conversion_plan::shape_coercion_plan_with_facts(&produced, target, ctx.facts);
+        if !completion.unsupported_diagnostics().is_empty() { return None; }
+        RetainedArrayElementErasureRoute::OperationView { completion }
+    } else {
+        if actual.view != ViewShape::Native || !actual.native_allocation.shared() {
+            return None;
+        }
+        let mut payload = owned.clone();
+        payload.java_ty = base;
+        payload.native_allocation = Default::default();
+        let payload_rust = render(&payload);
+        if !matches!(payload_rust, RustType::Vec(_)) { return None; }
+        let owning_payload = match &owning { RustType::Option(inner) => inner.as_ref(), ty => ty };
+        if emit::emit_type(owning_payload)
+            != actual.native_allocation.wrap(emit::emit_type(&payload_rust))
+        { return None; }
+        let coercion = crate::conversion_plan::shape_coercion_plan_with_facts(&owned, target, ctx.facts);
+        fn array_route(plan: &crate::conversion_plan::ShapeCoercionPlan) -> Option<crate::conversion_plan::ErasedArrayAdapter> {
+            use crate::conversion_plan::{DispatchCoercionPolicy as D, OptionalShapeCoercionPolicy as O};
+            if !plan.unsupported_diagnostics().is_empty() { return None; }
+            match plan.optional() {
+                O::Wrap { element_plan, .. } | O::MapElement { element_plan, .. } => array_route(element_plan),
+                O::Unwrap { .. } => None,
+                O::NoChange if matches!(plan.actual().java_ty, JavaType::Array(_))
+                    && plan.actual().native_allocation.shared()
+                    && matches!(plan.dispatch(), D::EraseObject | D::EraseSynchronizedObject) =>
+                    Some(plan.erased_array_adapter()),
+                _ => None,
+            }
+        }
+        let adapter = array_route(&coercion)?;
+        if matches!(adapter, crate::conversion_plan::ErasedArrayAdapter::FinalReference
+            | crate::conversion_plan::ErasedArrayAdapter::ErasedObject)
+            && !actual.native_allocation.interior_mutable()
+        { return None; }
+        if adapter == crate::conversion_plan::ErasedArrayAdapter::FinalReference {
+            let child = crate::shape_projection::native_collection_stored_child_shape(
+                &owned, 0, ctx.facts, ctx.representations)?;
+            if !native_string_erasure_actual_header_supported(&child, ctx, false)
+                && !crate::effective_facts::EffectiveFacts::new(ctx.facts).native_boxed_character(&child.java_ty)
+            { return None; }
+        }
+        RetainedArrayElementErasureRoute::TypedOwner(coercion)
+    };
+    Some(RetainedArrayElementErasurePlan { operand, actual: actual.clone(), target: target.clone(), route })
+}
+
+fn retained_array_element_erasure_plan<'a>(
+    expr: &'a Expr, target: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<RetainedArrayElementErasurePlan<'a>> {
+    let operand = native_platform_object_upcast_operand(expr, env, ctx);
+    // Fresh allocations require a birth recipe. A dense row loans a payload;
+    // neither is evidence for an already available original array header.
+    if matches!(operand, Expr::ArrayCreation { .. } | Expr::ArrayInitializer(_))
+        || dense_array_row_target(operand, env, ctx).is_some()
+    { return None; }
+    retained_array_element_erasure_for_shapes(
+        operand, &native_array_call_target_shape(operand, env, ctx), target, ctx)
+}
+
+fn complete_retained_array_element_erasure(
+    receipt: RetainedArrayElementErasurePlan<'_>, env: &ShapeEnv,
+    ctx: LowerCtx, refinements: &ExprRefinements,
+) -> RustExpr {
+    let value = apply_result_propagation_policy_from_ctx(
+        lower_expr_with_refinements(receipt.operand, env, ctx, refinements),
+        receipt.operand, env, ctx);
+    let completion = if crate::coercion::expr_is_result_propagated(&value) {
+        Some(RustExprShape::ResultPropagated)
+    } else if crate::coercion::rust_expr_is_result_panic_recovered(&value) {
+        Some(RustExprShape::ResultPanicRecovered)
+    } else { None };
+    let value = clone_native_allocation_reference_for_evaluation(value, &receipt.actual);
+    let value = match receipt.route {
+        RetainedArrayElementErasureRoute::TypedOwner(coercion) =>
+            crate::coercion::apply_shape_coercion_plan(value, &coercion),
+        RetainedArrayElementErasureRoute::OperationView { completion } => {
+            let helper = if receipt.target.native_allocation.sync() {
+                "java_erase_sync_reference_array_view"
+            } else { "java_erase_reference_array_view" };
+            let erased = if receipt.actual.optional_element_type().is_some() {
+                receiver_method_call_projection_exact(value, "map", vec![RustExpr::path([helper])])
+            } else { function_call_projection(RustExpr::path([helper]), vec![value]) };
+            let erased = if receipt.target.native_allocation.sync() {
+                let result = if receipt.actual.optional_element_type().is_some() {
+                    receiver_method_call_projection_exact(erased, "transpose", vec![])
+                } else { erased };
+                apply_result_value_policy_from_ctx(result, ctx)
+            } else { erased };
+            crate::coercion::apply_shape_coercion_plan(erased, &completion)
+        },
+    };
+    let marker = if crate::coercion::expr_is_result_propagated(&value) {
+        RustExprShape::ResultPropagated
+    } else if crate::coercion::rust_expr_is_result_panic_recovered(&value) {
+        RustExprShape::ResultPanicRecovered
+    } else { completion.unwrap_or(RustExprShape::SlotAdapted) };
+    RustExpr::shaped_as(marker, Some(receipt.target), value)
+}
+
+fn lower_retained_array_element_erasure(
+    expr: &Expr, target: &RustSlotShape, env: &ShapeEnv,
+    ctx: LowerCtx, refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let receipt = retained_array_element_erasure_plan(expr, target, env, ctx)?;
+    Some(complete_retained_array_element_erasure(receipt, env, ctx, refinements))
+}
+
 fn fresh_reference_array_element_has_owning_recipe(
     expr:&Expr,target:&RustSlotShape,env:&ShapeEnv,ctx:LowerCtx,
 )->bool {
@@ -95551,6 +95741,7 @@ fn fresh_reference_array_element_has_owning_recipe(
     if native_string_array_element_erasure_plan(expr,target,env,ctx).is_some(){return true;}
     if native_numeric_array_element_birth_plan(expr,target,env,ctx).is_some(){return true;}
     if source_reference_array_element_plan(expr,target,env,ctx).is_some(){return true;}
+    if retained_array_element_erasure_plan(expr,target,env,ctx).is_some(){return true;}
     let actual=physical_call_value_shape(expr,env,ctx);
     if crate::erased_reference_storage::canonical_header_slot(&actual,ctx.facts){
         return !target.native_allocation.sync() || actual.native_allocation.sync();
@@ -106003,48 +106194,8 @@ fn lower_retained_array_erasure_for_slot(
     if !matches!(ty, JavaType::Array(_)) {
         return None;
     }
-    if actual.view == ViewShape::ReferenceArray {
-        let value = clone_native_allocation_reference_for_evaluation(
-            lower_expr_with_refinements(expr, env, ctx, refinements),
-            &actual,
-        );
-        let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
-        let mut produced = projected_storage_shape_for_java_type(
-            ctx.representations,
-            crate::parser::parse_type("java.lang.Object"),
-        );
-        let helper = if target.native_allocation.sync() {
-            produced.native_allocation = crate::storage_strategy::StoragePlacement::new(true, false, true);
-            "java_erase_sync_reference_array_view"
-        } else {
-            "java_erase_reference_array_view"
-        };
-        let erased = if actual.optional_element_type().is_some() {
-            produced.java_ty = crate::types::optional_java_type(produced.java_ty);
-            receiver_method_call_projection_exact(
-                value,
-                "map",
-                vec![RustExpr::path([helper])],
-            )
-        } else {
-            function_call_projection(
-                RustExpr::path([helper]),
-                vec![value],
-            )
-        };
-        let erased = if target.native_allocation.sync() {
-            let result = if actual.optional_element_type().is_some() {
-                receiver_method_call_projection_exact(erased, "transpose", vec![])
-            } else {
-                erased
-            };
-            apply_result_value_policy_from_ctx(result, ctx)
-        } else {
-            erased
-        };
-        return Some(apply_expr_to_slot_via_plan(
-            erased, produced, slot, ctx.facts,
-        ));
+    if actual.view == ViewShape::ReferenceArray || actual.native_allocation.shared() {
+        return lower_retained_array_element_erasure(expr, target, env, ctx, refinements);
     }
     if !actual.native_allocation.shared() {
         if !matches!(expr, Expr::ArrayCreation { .. }) && fresh_primitive.is_none() {
@@ -106078,21 +106229,7 @@ fn lower_retained_array_erasure_for_slot(
         );
         return Some(apply_expr_to_slot_via_plan(value, actual, slot, ctx.facts));
     }
-    // Physical field and call-result qualifiers survive erasure. Capture the
-    // owner before nullable conversion; never borrow or clone the Vec payload.
-    let mut value = lower_expr_with_refinements(expr, env, ctx, refinements);
-    let propagated = slot_expr_needs_result_propagation(expr, env, ctx);
-    if propagated {
-        value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
-    }
-    value = clone_native_allocation_reference_for_evaluation(value, &actual);
-    actual.ownership = OwnershipShape::Owned;
-    let value = apply_expr_to_slot_via_plan(value, actual, slot, ctx.facts);
-    Some(if propagated {
-        RustExpr::shaped(RustExprShape::ResultPropagated, value)
-    } else {
-        value
-    })
+    None
 }
 
 fn erased_collection_reference_copy_operation(
@@ -107522,7 +107659,9 @@ fn lower_array_expr_for_slot(
                     );
                     let payload = lower_native_string_array_element_erasure(
                         child,&payload_shape,env,ctx,refinements,
-                    ).or_else(|| lower_native_numeric_array_element_birth(
+                    ).or_else(|| lower_retained_array_element_erasure(
+                        child,&payload_shape,env,ctx,refinements,
+                    )).or_else(|| lower_native_numeric_array_element_birth(
                         child,&payload_shape,env,ctx,refinements,
                     )).or_else(|| lower_source_reference_array_element(
                         child, &payload_shape, env, ctx, refinements,
@@ -107551,6 +107690,8 @@ fn lower_array_expr_for_slot(
                 }
             }
             let lowered = if let Some(value)=lower_native_string_array_element_erasure(
+                child,&element_shape,env,ctx,refinements,
+            ) { value } else if let Some(value)=lower_retained_array_element_erasure(
                 child,&element_shape,env,ctx,refinements,
             ) { value } else if let Some(value)=lower_native_numeric_array_element_birth(
                 child,&element_shape,env,ctx,refinements,
@@ -138197,6 +138338,149 @@ class Child extends Base {}
         }
     }
 
+
+    mod retained_array_element_contracts {
+        use super::*;
+
+        fn array_header(sync: bool, nullable: bool) -> RustSlotShape {
+            let mut actual = RustSlotShape::for_storage(JavaType::Array(Box::new(JavaType::String)));
+            if nullable { actual.java_ty = crate::types::nullable_java_type(actual.java_ty); }
+            actual.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, sync);
+            actual.ownership = OwnershipShape::SharedBorrow;
+            actual.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            actual
+        }
+
+        #[test]
+        fn retained_array_element_receipt_replays_real_owner_and_nullable_header_loans() {
+            let ctx = native_string_array_test_ctx();
+            let operand = Expr::Var("values".into(), Default::default());
+            for sync in [false, true] {
+                for nullable in [false, true] {
+                    let actual = array_header(sync, nullable);
+                    let mut formal = actual.clone();
+                    formal.borrow_target = crate::slot_shape::BorrowTarget::Payload;
+                    assert_eq!(rust_type_for_slot_with_facts_and_representations(&formal, ctx.facts, ctx.representations),
+                        rust_type_for_slot_with_facts_and_representations(&actual, ctx.facts, ctx.representations),
+                        "retained native array formals lend the same header with either role label");
+                    assert!(retained_array_element_erasure_for_shapes(&operand, &formal,
+                        &native_string_array_test_target(nullable, sync), ctx).is_some(),
+                        "default-role source formal still has a proved physical header loan");
+                    let mut env = ShapeEnv::new();
+                    env.insert_local_shape("values", actual.clone());
+                    for target_sync in [false, true] {
+                        let target = native_string_array_test_target(nullable, target_sync);
+                        let receipt = retained_array_element_erasure_for_shapes(&operand, &actual, &target, ctx);
+                        if target_sync && !sync {
+                            assert!(receipt.is_none(), "a local array owner cannot become synchronized");
+                            continue;
+                        }
+                        let receipt = receipt.expect("exact existing Rc/Arc header loan");
+                        let output = complete_retained_array_element_erasure(receipt, &env, ctx, &ExprRefinements::default());
+                        assert_eq!(output.recorded_slot_shape(), Some(&target));
+                        let text = emit_expr(&output);
+                        assert!(text.contains(if target_sync { "java_erase_sync_final_reference_array" }
+                            else if sync { "java_erase_shared_final_reference_array" }
+                            else { "java_erase_local_final_reference_array" }), "{text}");
+                        assert!(!text.contains(".to_vec(") && !text.contains(".borrow(")
+                            && !text.contains("Rc::new(") && !text.contains("Arc::new("), "copy only the original header: {text}");
+                        if nullable {
+                            assert!(text.contains(".map("), "null maps without a receiver dereference: {text}");
+                            assert!(!text.contains("expect("), "null is a valid stored element: {text}");
+                        }
+                    }
+                }
+            }
+            let mut view = RustSlotShape::for_storage(crate::parser::parse_type("java.lang.Object[]"));
+            view.view = ViewShape::ReferenceArray;
+            view.ownership = OwnershipShape::SharedBorrow;
+            view.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            let target = native_string_array_test_target(false, false);
+            assert!(retained_array_element_erasure_for_shapes(&operand, &view, &target, ctx).is_some(),
+                "the actual owning operation view erases its original array, not its implementation allocation");
+        }
+
+        #[test]
+        fn retained_array_element_receipt_rejects_payload_views_domains_and_unproved_object_targets() {
+            let ctx = native_string_array_test_ctx();
+            let operand = Expr::Var("values".into(), Default::default());
+            let actual = array_header(false, false);
+            let target = native_string_array_test_target(false, false);
+            assert!(retained_array_element_erasure_for_shapes(&operand, &actual, &target, ctx).is_some());
+            let mut missing_owner = actual.clone(); missing_owner.native_allocation = Default::default();
+            let mut payload = actual.clone();
+            payload.borrow_target = crate::slot_shape::BorrowTarget::Payload;
+            payload.native_allocation = Default::default();
+            assert_ne!(rust_type_for_slot_with_facts_and_representations(&payload, ctx.facts, ctx.representations),
+                rust_type_for_slot_with_facts_and_representations(&actual, ctx.facts, ctx.representations),
+                "the rejected payload really lacks the original allocation header");
+            let mut slice = actual.clone(); slice.view = ViewShape::Slice;
+            for wrong in [&missing_owner, &payload, &slice] {
+                assert!(retained_array_element_erasure_for_shapes(&operand, wrong, &target, ctx).is_none(), "{wrong:?}");
+            }
+            let mut canonical = target.clone(); canonical.erased_reference_storage.require_canonical_at(&[]);
+            assert!(retained_array_element_erasure_for_shapes(&operand, &actual, &canonical, ctx).is_none(),
+                "no invented typed-array to canonical-local-header recipe");
+            let nullable = array_header(false, true);
+            assert!(retained_array_element_erasure_for_shapes(&operand, &nullable, &target, ctx).is_none(),
+                "a nullable initializer requires the actual nullable stored child");
+            let mut foreign = target.clone(); foreign.java_ty = crate::parser::parse_type("q.Object");
+            assert!(retained_array_element_erasure_for_shapes(&operand, &actual, &foreign, ctx).is_none());
+            let mut facts = ctx.facts.clone();
+            facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: "java.lang.Object".into(), rust_type_name: "CustomObject".into(),
+                reference_identity_method: None, provenance: crate::facts::FactProvenance::UserOverride,
+            });
+            let replaced = lower_test_ctx_with_facts(facts);
+            assert!(retained_array_element_erasure_for_shapes(&operand, &actual, &target, replaced).is_none());
+            let parsed = crate::parser::parse_java_source("class Scope { <Object> void test() {} }");
+            let method = parsed.program.types[0].members.iter().find_map(|m| if let Member::Method(m) = m { Some(m) } else { None }).unwrap();
+            let scoped = LowerCtx { current_method_decl: Some(method), ..ctx };
+            let mut lexical = target.clone(); lexical.java_ty = crate::parser::parse_type("Object");
+            assert!(retained_array_element_erasure_for_shapes(&operand, &actual, &lexical, scoped).is_none());
+            let mut source_facts = ctx.facts.clone();
+            source_facts.type_capability_overrides.push(crate::facts::TypeCapabilityOverride {
+                type_name: "Object".into(), copy: None, clone: None, string_like: None,
+                sequence_like: None, implements: vec![], extends: None, final_type: None,
+                object_safe_trait: None, provenance: crate::facts::FactProvenance::ParsedSource,
+            });
+            assert!(retained_array_element_erasure_for_shapes(&operand, &actual, &lexical,
+                lower_test_ctx_with_facts(source_facts)).is_none(), "Source Object cannot borrow the platform erasure recipe");
+            let mut env = ShapeEnv::new(); env.insert_local_shape("values", actual);
+            assert!(retained_array_element_erasure_plan(&crate::parser::parse_expr("new String[1]"), &target, &env, ctx).is_none(),
+                "fresh arrays need their own birth producer, never a borrowed-owner shortcut");
+        }
+
+        #[test]
+        fn retained_array_initializer_uses_the_shared_receipt_and_orders_fallible_producer_once() {
+            let source = r#"class ArrayEffectProbe {
+                static String[] make(boolean fail) throws Exception {
+                    if (fail) throw new Exception("producer");
+                    return new String[]{"value"};
+                }
+                static String later(){ return "later"; }
+                static Object[] ordered(boolean fail) throws Exception {
+                    return new Object[]{make(fail),later(),null};
+                }
+                static Object[] direct(String[] values) { return new Object[]{values,"text",null}; }
+            }"#;
+            let translated = crate::translate_source(source);
+            assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+            let owner = translated.rust.split("impl ArrayEffectProbe {").nth(1).expect("actual Source owner");
+            let ordered = owner.split("pub fn ordered").nth(1).expect("actual Source ordered method")
+                .split("\n    pub fn ").next().unwrap();
+            assert!(!ordered.contains("compile_error!"), "{ordered}");
+            assert_eq!(ordered.matches("ArrayEffectProbe::make(").count(), 1, "{ordered}");
+            assert_eq!(ordered.matches("ArrayEffectProbe::later(").count(), 1, "{ordered}");
+            assert!(ordered.find("ArrayEffectProbe::make(").unwrap() < ordered.find("ArrayEffectProbe::later(").unwrap(), "{ordered}");
+            assert!(ordered.contains("ArrayEffectProbe::make(fail)?"), "the actual Result must finish before later operands: {ordered}");
+            assert!(ordered.contains("java_erase_local_final_reference_array"), "{ordered}");
+            let direct = owner.split("pub fn direct").nth(1).expect("actual Source direct method")
+                .split("\n    pub fn ").next().unwrap();
+            assert!(!direct.contains("compile_error!") && direct.contains("java_erase_local_final_reference_array"), "{direct}");
+        }
+    }
+
     fn with_source_array_element_test(source: &str, check: impl FnOnce(&Expr, &RustSlotShape, &ShapeEnv, LowerCtx)) {
         let parsed=crate::parser::parse_java_source(source);
         let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
@@ -158644,7 +158928,12 @@ mod initializer_native_string_erasure_contracts {
             let translated = crate::translate_source(&source);
             assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
             let body = source_run(&translated.rust);
-            assert!(body.contains("Box::new(text.clone())"), "the erased slot retains the same native header without consuming a live binding: {body}");
+            assert!(body.contains("JavaErasedValue::from_java_string_with_object_equals("),
+                "the solved canonical destination retains the native String header: {body}");
+            assert!(body.contains("Clone::clone(&text)"),
+                "a later Java read requires a copy of the existing header: {body}");
+            assert!(!body.contains("Box::new(text.clone())"),
+                "canonical local storage cannot receive the legacy boxed carrier: {body}");
         }
         let mut facts=crate::facts::FactSet::default();
         let effective=crate::effective_facts::EffectiveFacts::new(&facts);

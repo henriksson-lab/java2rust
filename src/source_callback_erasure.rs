@@ -78,6 +78,87 @@ impl SourceProducerDeclaration {
     }
 }
 
+/// The selected invocation result carrier, not a field in the callback object.
+/// A complete explicit instantiation is required by this first projection.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SourceProducerResultHeader {
+    declaration: SourceProducerDeclaration,
+    root: JavaType,
+    scope: Vec<String>,
+}
+
+/// Immutable selected declaration identity, separate from the mutable inventory
+/// endpoint. Equal return types never select another overload or owner.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SelectedProducerResult {
+    owner: TypeDecl,
+    method: MethodDecl,
+}
+fn source_method_backend_replaced(owner:&str,method:&MethodDecl,facts:&crate::facts::FactSet)->bool {
+    use crate::facts::FactProvenance;
+    let replacement=|provenance|matches!(provenance,FactProvenance::UserOverride|FactProvenance::ExternalLibraryPack);
+    let args=method.params.iter().map(|param|param.ty.clone()).collect::<Vec<_>>();
+    facts.facade_abi_for_external_call(owner,&method.name,args.len(),&args).is_some_and(|fact|replacement(fact.provenance))
+        || facts.external_rust_result_for_receiver(Some(owner),&method.name,Some(args.len())).is_some_and(|fact|replacement(fact.provenance))
+        || facts.external_rust_return_type_for_receiver(Some(owner),&method.name,Some(args.len())).is_some_and(|fact|replacement(fact.provenance))
+        || facts.external_crate_api_mapping_for_receiver(owner,&method.name,Some(args.len())).is_some_and(|fact|replacement(fact.provenance))
+}
+impl SelectedProducerResult {
+    pub(crate) fn capture(owner:&TypeDecl,method:&MethodDecl,program:&Program,
+        facts:&crate::facts::FactSet,reps:&crate::representation::RepresentationPlan,
+    )->Option<Self>{
+        if method.body.is_none() || !owner.type_params.is_empty() || !method.type_params.is_empty()
+            || source_method_backend_replaced(&owner.name,method,facts)
+            || reps.current_source_owner_in_program(&owner.name,facts,program)!=Some(owner.name.as_str())
+            || !owner.members.iter().any(|member|matches!(member,Member::Method(actual)if actual==method))
+            || method.original_type_context.as_ref()?.named_declaration_at(method.span,"method_declaration").is_none()
+        {return None;}
+        Some(Self{owner:owner.clone(),method:method.clone()})
+    }
+    pub(crate) fn key(&self)->crate::signature::MethodKey{crate::signature::MethodKey::source_method(&self.owner,&self.method)}
+    pub(crate) fn return_type(&self)->&JavaType{&self.method.return_type}
+    pub(crate) fn current(&self,facts:&crate::facts::FactSet,reps:&crate::representation::RepresentationPlan)->bool{
+        reps.matches_current_source_identity(&self.owner,facts)
+            && !source_method_backend_replaced(&self.owner.name,&self.method,facts)
+    }
+}
+impl SourceProducerResultHeader {
+    pub(crate) fn capture(root: &JavaType, scope: &[String], program: &Program,
+        facts: &crate::facts::FactSet, reps: &crate::representation::RepresentationPlan,
+    ) -> Option<Self> {
+        if reps.world_plan().is_jvm() { return None; }
+        let JavaType::Named { name, args } = crate::types::without_nullable(root) else { return None; };
+        if scope.iter().any(|binder| binder == name || binder == name.split('.').next().unwrap_or(name)) { return None; }
+        let owner = reps.current_source_owner_in_program(name, facts, program)?;
+        let interface = crate::inherited_members::find_type_decl_for_owner_context(program, "", owner)?;
+        let declaration = reps.source_producer_declaration(interface, program, facts)?;
+        if args.len() != declaration.declaration().type_params.len() || args.is_empty() { return None; }
+        let receipt = Self { declaration: declaration.clone(), root: root.clone(), scope: scope.to_vec() };
+        receipt.matches(root, &[receipt.ordinal()], facts, reps).then_some(receipt)
+    }
+    pub(crate) fn ordinal(&self) -> usize { self.declaration.result_ordinal() }
+    pub(crate) fn owner(&self) -> &str { &self.declaration.declaration().name }
+    pub(crate) fn matches(&self, root: &JavaType, path: &[usize], facts: &crate::facts::FactSet,
+        reps: &crate::representation::RepresentationPlan,
+    ) -> bool {
+        let canonical=|ty:&JavaType| {
+            let ty=crate::types::without_nullable(ty);
+            reps.current_source_java_type(ty,facts).unwrap_or_else(||ty.clone())
+        };
+        if reps.world_plan().is_jvm() || canonical(&self.root)!=canonical(root)
+            || path != [self.ordinal()] { return false; }
+        let JavaType::Named { name, args } = crate::types::without_nullable(root) else { return false; };
+        if self.scope.iter().any(|binder| binder == name || binder == name.split('.').next().unwrap_or(name))
+            || args.len() != self.declaration.declaration().type_params.len()
+            || reps.source_producer_declaration_for_name(name, facts) != Some(&self.declaration)
+            || source_method_backend_replaced(&self.declaration.declaration().name,self.declaration.method(),facts)
+        { return false; }
+        crate::slot_render::rust_type_for_source_generic_argument(name, self.ordinal(), &args[self.ordinal()],
+            &crate::effective_facts::EffectiveFacts::new(facts), reps)
+            == crate::rust_ir::RustType::Named("JavaErasedValue".into())
+    }
+}
+
 /// A fixed-input, generic-result SAM can erase its output without accepting
 /// arbitrary values for a hidden input parameter. Dependent inputs/defaults
 /// and value-bearing exception parameters need richer protocols.

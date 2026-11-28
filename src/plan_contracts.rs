@@ -40,8 +40,26 @@ pub(crate) struct SourceObjectQueryHeaderRequirement {
     pub physical: StoragePlacement,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// All selected concrete implementations of a demanded producer result must
+/// retain their actual returned SOURCE owner. This is a universal dispatch
+/// obligation, not an alias/capture edge between arbitrary local instances.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SourceProducerResultDomain {
+    pub result_header: NativeSlotKey,
+    pub result: NativeSlotKey,
+    pub callback_owner: crate::java_ir::TypeDecl,
+    pub provider: crate::java_ir::TypeDecl,
+    pub result_java_type: crate::java_ir::JavaType,
+    pub selection: crate::source_callback_erasure::SelectedProducerResult,
+    pub placement: StoragePlacement,
+    pub callback_header: Option<crate::representation_lowering::CanonicalSourceHeaderImpl>,
+    pub provider_header: Option<crate::representation_lowering::CanonicalSourceHeaderImpl>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct NativeContractInventory {
+    pub source_producer_result_headers: Vec<(SignatureDependencyNode, crate::source_callback_erasure::SourceProducerResultHeader)>,
+    pub source_producer_result_domains: Vec<SourceProducerResultDomain>,
     /// Sealed original TYPE ancestry, kept separate from final owning header
     /// and native transfer permissions. A demand never proves Send by itself.
     pub source_throwable_owners: Vec<crate::source_throwable_authority::SourceThrowableAncestryProof>,
@@ -288,6 +306,42 @@ fn satisfies(selected: StoragePlacement, required: StoragePlacement) -> bool {
     selected.join(required) == selected
 }
 
+fn source_producer_result_header_matches(view:&ResolvedNativeContracts<'_>,slot:&NativeSlotKey,
+    shape:&RustSlotShape, required:StoragePlacement,
+) -> bool {
+    if required.interior_mutable() || required.sync() {return false;}
+    let Some(reps)=view.representations else{return false;};
+    view.signatures.native_contract_inventory().source_producer_result_headers.iter().any(|(node,receipt)|
+        node==&slot.node && receipt.matches(&shape.java_ty,&slot.path,view.facts,reps)
+            && shape.nominal_java_ty.as_ref().is_none_or(|nominal|receipt.matches(nominal,&slot.path,view.facts,reps)))
+}
+
+fn source_producer_result_domain_matches(view:&ResolvedNativeContracts<'_>,domain:&SourceProducerResultDomain) -> bool {
+    let Some(reps)=view.representations else{return false;};
+    let SlotResolution::Resolved(header)=view.signatures.native_contract_shape(&domain.result_header.node) else{return false;};
+    let SlotResolution::Resolved(result)=view.signatures.native_contract_shape(&domain.result.node) else{return false;};
+    if !domain.result.path.is_empty()
+        || domain.result.node!=(SignatureDependencyNode::MethodReturn{method:domain.selection.key()})
+        || !domain.selection.current(view.facts,reps)
+        || &domain.result_java_type!=domain.selection.return_type()
+        || !source_producer_result_header_matches(view,&domain.result_header,header,domain.placement)
+        || result.ownership!=crate::slot_shape::OwnershipShape::Owned
+        || crate::types::without_nullable(&result.java_ty)!=crate::types::without_nullable(&domain.result_java_type)
+    {return false;}
+    for (decl,selected) in [(&domain.callback_owner,&domain.callback_header),(&domain.provider,&domain.provider_header)] {
+        let Some(selected)=selected else{return false;};
+        let physical=crate::storage_strategy::effective_storage_placement(view.facts.storage_placement_for(&decl.name),reps.storage_placement_for(&decl.name));
+        if !reps.matches_current_source_identity(decl,view.facts)
+            || selected.java_owner!=decl.name || selected.placement!=physical
+            || !satisfies(StoragePlacement::new(physical.shared(),false,physical.sync()),domain.placement)
+        {return false;}
+    }
+    let Some(provider)=domain.provider_header.as_ref() else{return false;};
+    let actual=crate::slot_render::rust_type_for_slot_with_facts_and_representations(result,view.facts,reps);
+    let expected=if result.optional_element_type().is_some(){format!("Option<{}>",provider.physical_header)}else{provider.physical_header.clone()};
+    crate::emit::emit_type(&actual)==expected
+}
+
 impl<'a> ResolvedNativeContracts<'a> {
     pub(crate) fn new(signatures: &'a SignaturePlan, facts: &'a FactSet) -> Self {
         Self { signatures, facts, representations: None }
@@ -335,6 +389,13 @@ impl<'a> ResolvedNativeContracts<'a> {
             });
             if !valid{diagnostic(&mut report,parent,Some(result),"properties_result","native_contract_properties_result_domain",
                 "synchronized stored Object result requires the actual Properties owner domain before allocation");}
+        }
+        for domain in &inventory.source_producer_result_domains {
+            if !source_producer_result_domain_matches(self,domain) {
+                diagnostic(&mut report,&domain.result,Some(&domain.result_header),"source_producer_result_domain",
+                    "native_contract_source_producer_result_domain",
+                    "selected source producer result requires its solved original callback and returned-owner headers");
+            }
         }
         for required in &inventory.requirements {
             let Some(shape) = resolve(
@@ -434,7 +495,10 @@ impl<'a> ResolvedNativeContracts<'a> {
                             && inventory.source_protocol_providers.iter().any(|provider|
                                 provider.slot == required.slot && provider.type_name == query.type_name)
                             && satisfies(StoragePlacement::new(query.physical.shared(), false, query.physical.sync()), required_domain));
-                if !satisfies(placement_at(shape, &required.slot.path), required.placement) && !retained_evidence && !map_header_evidence && !list_header_evidence && !array_header_evidence && !properties_header_evidence && !query_header_evidence {
+                let producer_result_evidence=inventory.source_producer_result_domains.iter().any(|domain|
+                    domain.result==required.slot && source_producer_result_domain_matches(self,domain)
+                        && satisfies(domain.placement,required_domain));
+                if !satisfies(placement_at(shape, &required.slot.path), required.placement) && !retained_evidence && !map_header_evidence && !list_header_evidence && !array_header_evidence && !properties_header_evidence && !query_header_evidence && !producer_result_evidence {
                     diagnostic(&mut report, &required.slot, None, "source_protocol_provider",
                         "native_contract_missing_requirement", "source provider slot lacks accumulated domain evidence");
                 } else if !all_producers_satisfy {
@@ -445,6 +509,9 @@ impl<'a> ResolvedNativeContracts<'a> {
                     report.coverage.checked += 1;
                     report.checked_nodes.insert(required.slot.node.clone());
                 }
+            } else if source_producer_result_header_matches(self,&required.slot,shape,required.placement) {
+                report.coverage.checked+=1;
+                report.checked_nodes.insert(required.slot.node.clone());
             } else if crate::native_class_header::crosses_phantom_marker(
                 &shape.java_ty,&required.slot.path,self.facts,
             ) {
@@ -838,6 +905,7 @@ fn diagnostic(
             | "native_contract_generic_obligation"
             | "native_contract_properties_defaults_domain"
             | "native_contract_properties_result_domain"
+            | "native_contract_source_producer_result_domain"
     ) {
         report.invalid_nodes.insert(source.node.clone());
         if let Some(target) = target {
