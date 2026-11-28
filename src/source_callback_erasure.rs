@@ -129,8 +129,7 @@ impl SourceProducerResultHeader {
         if reps.world_plan().is_jvm() { return None; }
         let JavaType::Named { name, args } = crate::types::without_nullable(root) else { return None; };
         if scope.iter().any(|binder| binder == name || binder == name.split('.').next().unwrap_or(name)) { return None; }
-        let owner = reps.current_source_owner_in_program(name, facts, program)?;
-        let interface = crate::inherited_members::find_type_decl_for_owner_context(program, "", owner)?;
+        let interface = reps.current_source_declaration_in_program(name, facts, program)?;
         let declaration = reps.source_producer_declaration(interface, program, facts)?;
         if args.len() != declaration.declaration().type_params.len() || args.is_empty() { return None; }
         let receipt = Self { declaration: declaration.clone(), root: root.clone(), scope: scope.to_vec() };

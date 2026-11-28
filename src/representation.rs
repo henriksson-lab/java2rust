@@ -2740,6 +2740,18 @@ impl RepresentationPlan {
         (declarations.next().is_none() && declaration.compiler_anonymous_origin.is_none()
             && declaration.source_names.as_ref() == Some(identity)).then_some(owner)
     }
+
+    /// Retrieve an already selected current SOURCE identity. This is not Java
+    /// name/access resolution: aggregate batch packages cannot change the
+    /// original unit's selected declaration after the prepared lease succeeds.
+    pub(crate) fn current_source_declaration_in_program<'a>(
+        &self,alias:&str,facts:&FactSet,current:&'a Program,
+    )->Option<&'a TypeDecl>{
+        let owner=self.current_source_owner_in_program(alias,facts,current)?;
+        let mut declarations=all_types(current).into_iter().filter(|declaration|declaration.name==owner);
+        let declaration=declarations.next()?;
+        declarations.next().is_none().then_some(declaration)
+    }
     pub(crate) fn same_current_source_owner_in_program(
         &self, left: &str, right: &str, facts: &FactSet, current: &Program,
     ) -> bool {

@@ -8999,6 +8999,64 @@ fn call_result_storage_edges(
 #[path = "signature_source_producer_allocation.rs"]
 mod source_producer_allocation;
 
+#[cfg(test)]
+struct SourceAllocationTrace {
+    local:String,
+    path:Vec<usize>,
+    class_leaf:String,
+    inserted:HashSet<String>,
+}
+#[cfg(test)]
+std::thread_local! {
+    static SOURCE_ALLOCATION_TRACE:std::cell::RefCell<Option<SourceAllocationTrace>>=const{std::cell::RefCell::new(None)};
+}
+#[cfg(test)]
+fn with_source_allocation_trace<T>(local:&str,path:&[usize],class_leaf:&str,run:impl FnOnce()->T)->T {
+    struct Restore(Option<SourceAllocationTrace>);
+    impl Drop for Restore {fn drop(&mut self){SOURCE_ALLOCATION_TRACE.with(|state|*state.borrow_mut()=self.0.take());}}
+    let _restore=Restore(SOURCE_ALLOCATION_TRACE.with(|state|state.replace(Some(SourceAllocationTrace{
+        local:local.into(),path:path.to_vec(),class_leaf:class_leaf.into(),inserted:HashSet::new(),
+    }))));
+    run()
+}
+#[cfg(test)]
+fn source_allocation_trace_matches(node:&SignatureDependencyNode,path:&[usize])->bool {
+    SOURCE_ALLOCATION_TRACE.with(|state|state.borrow().as_ref().is_some_and(|trace|
+        trace.path==path && matches!(node,SignatureDependencyNode::MethodLocal{name,..}if name==&trace.local)))
+}
+#[cfg(test)]
+fn source_allocation_trace_class(class:&str)->bool {
+    SOURCE_ALLOCATION_TRACE.with(|state|state.borrow().as_ref().is_some_and(|trace|
+        class.rsplit(['.','$']).next()==Some(trace.class_leaf.as_str())))
+}
+#[cfg(test)]
+fn trace_source_allocation_insert(node:&SignatureDependencyNode,requirement:&SignatureConstraint) {
+    let SignatureConstraint::RequiredNestedNativeAllocation{path,..}=requirement else{return;};
+    if !source_allocation_trace_matches(node,path){return;}
+    let first=SOURCE_ALLOCATION_TRACE.with(|state|state.borrow_mut().as_mut().unwrap().inserted.insert(format!("{node:?}:{path:?}")));
+    eprintln!("SOURCE_ALLOCATION_TRACE insertion first={first} node={node:?} requirement={requirement:?}");
+    if first {eprintln!("SOURCE_ALLOCATION_TRACE insertion_stack {}",std::backtrace::Backtrace::force_capture());}
+}
+#[cfg(test)]
+fn trace_source_allocation_inventory(stage:&str,inventory:&crate::plan_contracts::NativeContractInventory) {
+    for required in &inventory.requirements {
+        if source_allocation_trace_matches(&required.slot.node,&required.slot.path) {
+            eprintln!("SOURCE_ALLOCATION_TRACE inventory stage={stage} requirement={required:?} provider={:?}",
+                inventory.source_protocol_providers.iter().filter(|provider|provider.slot==required.slot).collect::<Vec<_>>());
+        }
+    }
+}
+#[cfg(test)]
+fn trace_source_allocation_constraints(stage:&str,state:&SignatureConstraintState) {
+    let Some(path)=SOURCE_ALLOCATION_TRACE.with(|trace|trace.borrow().as_ref().map(|trace|trace.path.clone())) else{return;};
+    for (method,set) in &state.methods {for local in &set.locals {
+        let node=SignatureDependencyNode::MethodLocal{method:method.clone(),name:local.name.clone(),binding:Some(local.binding.clone())};
+        if source_allocation_trace_matches(&node,&path) {
+            eprintln!("SOURCE_ALLOCATION_TRACE constraints stage={stage} node={node:?} java_ty={:?} requirements={:?}",local.java_ty,local.constraints);
+        }
+    }}
+}
+
 /// Invocation-role coordinates are preserved by the generic-binder/override
 /// result graph, rather than copied into the implementor object's storage.
 fn source_value_allocation_transfer_allowed(
@@ -9011,6 +9069,13 @@ fn source_value_allocation_transfer_from_optional(
     constraints: &SignatureConstraintState, source: Option<&SignatureDependencyNode>,
     target: &SignatureDependencyNode, requirement: &SignatureConstraint,
 ) -> bool {
+    #[cfg(test)]
+    if let SignatureConstraint::RequiredNestedNativeAllocation{path,..}=requirement
+        && source_allocation_trace_matches(target,path) {
+        eprintln!("SOURCE_ALLOCATION_TRACE transfer source={source:?} target={target:?} requirement={requirement:?} native_target_policy={} coordinates={}",
+            native_reference_allocation_transfer_allowed(constraints,target,requirement),
+            constraints.source_producer_allocation_coordinates.trace_reason(source,target,path));
+    }
     // Preserve the preexisting target policy even when no origin can be
     // selected. Missing binding/field authority never widens a transfer.
     if !native_reference_allocation_transfer_allowed(constraints,target,requirement) {return false;}
@@ -13350,6 +13415,8 @@ fn add_method_local_constraint(
     if local_constraints.constraints.contains(&constraint) {
         false
     } else {
+        #[cfg(test)]
+        trace_source_allocation_insert(&SignatureDependencyNode::MethodLocal{method:method_key.clone(),name:local_name.into(),binding:None},&constraint);
         local_constraints.constraints.push(constraint);
         true
     }
@@ -13371,6 +13438,8 @@ fn add_method_local_constraint_by_binding(
     if local_constraints.constraints.contains(&constraint) {
         false
     } else {
+        #[cfg(test)]
+        trace_source_allocation_insert(&SignatureDependencyNode::MethodLocal{method:method_key.clone(),name:binding.name().into(),binding:Some(binding.clone())},&constraint);
         local_constraints.constraints.push(constraint);
         true
     }
@@ -14609,6 +14678,7 @@ fn native_contract_inventory(
     facts: &FactSet,
     usage: &UsageFacts,
 ) -> crate::plan_contracts::NativeContractInventory {
+    #[cfg(test)] trace_source_allocation_constraints("before_inventory",constraints);
     use crate::plan_contracts::{NativeContractInventory, NativeRequirement, NativeSlotKey};
     let mut inventory = NativeContractInventory {
         source_spliterator_plans: crate::java_spliterator_plan::plan(program,facts,usage),
@@ -14770,6 +14840,7 @@ fn native_contract_inventory(
     for(key,body)in usage.method_entries(){if let Some(key)=method_key_for_usage(constraints,key){properties_header_retention(body,SignatureCallableKey::Method(key));}}
     for(key,body)in usage.constructor_entries(){let key=ConstructorKey::from_usage_key(key);if constraints.constructors.contains_key(&key){properties_header_retention(body,SignatureCallableKey::Constructor(key));}}
     for(key,body)in usage.field_initializer_entries(){if constraints.fields.contains_key(key){properties_header_retention(body,SignatureCallableKey::FieldInitializer(key.clone()));}}
+    #[cfg(test)] trace_source_allocation_inventory("after_query_properties",&inventory);
     // This selected Map-store provenance is distinct from historical scalar
     // and array erasure routes. Source domain retention is necessary with
     // either erased payload ABI; only canonical-copy admission needs the
@@ -14813,6 +14884,7 @@ fn native_contract_inventory(
     for (key, body) in usage.field_initializer_entries() {
         if constraints.fields.contains_key(key) { map_header_retention(body, SignatureCallableKey::FieldInitializer(key.clone())); }
     }
+    #[cfg(test)] trace_source_allocation_inventory("after_map",&inventory);
     // A selected List SOURCE store owns the original header independently
     // of whether another operation has proved canonical erased-copy storage.
     let mut list_header_retention = |body: &MethodUsageFacts, caller: SignatureCallableKey| {
@@ -14857,6 +14929,7 @@ fn native_contract_inventory(
     for (key, body) in usage.field_initializer_entries() {
         if constraints.fields.contains_key(key) { list_header_retention(body, SignatureCallableKey::FieldInitializer(key.clone())); }
     }
+    #[cfg(test)] trace_source_allocation_inventory("after_list",&inventory);
     // Array retention is a separate structural premise from selected Map
     // stores. Source identity always belongs to the producer's scope.
     let mut array_header_retention = |body: &MethodUsageFacts, caller: SignatureCallableKey| {
@@ -14904,6 +14977,7 @@ fn native_contract_inventory(
     for (key, body) in usage.field_initializer_entries() {
         if constraints.fields.contains_key(key) { array_header_retention(body, SignatureCallableKey::FieldInitializer(key.clone())); }
     }
+    #[cfg(test)] trace_source_allocation_inventory("after_array",&inventory);
     for slot in &slots {
         for requirement in
             collection_storage_node_constraints(constraints, &slot.node).unwrap_or_default()
@@ -14943,6 +15017,7 @@ fn native_contract_inventory(
             });
         }
     }
+    #[cfg(test)] trace_source_allocation_inventory("after_slot_constraints",&inventory);
     // Retained native views constrain their original source provider even
     // when that source slot has no native allocation shell. In particular a
     // Supplier<Number> result can acquire its synchronized domain from a later
@@ -15032,6 +15107,7 @@ fn native_contract_inventory(
         }
     }
     constraints.source_producer_allocation_coordinates.publish(constraints,&mut inventory,program,facts,representations);
+    #[cfg(test)] trace_source_allocation_inventory("after_producer_result",&inventory);
     inventory
         .requirements
         .sort_by_cached_key(|requirement| format!("{requirement:?}"));

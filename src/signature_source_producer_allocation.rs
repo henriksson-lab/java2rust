@@ -17,6 +17,14 @@ struct ResultTarget {
     provider: Option<TypeDecl>,
 }
 impl Coordinates {
+    #[cfg(test)]
+    pub(super) fn trace_reason(&self,source:Option<&SignatureDependencyNode>,target:&SignatureDependencyNode,path:&[usize])->String {
+        let Some(source)=source else{return "source=None".into();};
+        let Some((interface,ordinal))=self.sources.get(source) else{return format!("source_coordinate_absent source={source:?} source_count={} target_present={}",self.sources.len(),self.targets.contains_key(target));};
+        let Some(class)=self.targets.get(target) else{return format!("target_coordinate_absent interface={interface} ordinal={ordinal} target={target:?} selected_classes={:?}",self.results.keys().collect::<Vec<_>>());};
+        let Some(result)=self.results.get(&(interface.clone(),class.clone())) else{return format!("selected_result_absent interface={interface} class={class}");};
+        format!("selected interface={interface} ordinal={ordinal} class={class} method={:?} result={:?} source_provider={} header={} path={path:?} rejects={}",result.method,result.ty,result.provider.is_some(),self.headers.contains_key(source),self.is_result_to_concrete(source,target,path))
+    }
     pub(super) fn collect(program: &Program,
         slots: &[crate::source_generic_allocations::GenericAllocationSlot],
         facts: &FactSet, reps: &RepresentationPlan) -> Self {
@@ -32,7 +40,11 @@ impl Coordinates {
             let ordinal=proof.result_ordinal();
             for class in all.iter().copied().filter(|ty|ty.kind==TypeKind::Class && ty.type_params.is_empty()
                 && !ty.modifiers.contains(&Modifier::Abstract)) {
-                if reps.current_source_owner_in_program(&class.name,facts,program)!=Some(class.name.as_str()) { continue; }
+                #[cfg(test)] if source_allocation_trace_class(&class.name){eprintln!("SOURCE_ALLOCATION_TRACE candidate interface={} class={} stage=entry",interface.name,class.name);}
+                if reps.current_source_owner_in_program(&class.name,facts,program)!=Some(class.name.as_str()) {
+                    #[cfg(test)] if source_allocation_trace_class(&class.name){eprintln!("SOURCE_ALLOCATION_TRACE candidate class={} reject=current_owner",class.name);}
+                    continue;
+                }
                 // Parsed SOURCE capability headers were published independently
                 // by resolution. A changed implements/extends edge must not
                 // acquire this relation from current names alone.
@@ -41,37 +53,63 @@ impl Coordinates {
                 let headers=facts.type_capability_overrides.iter().filter(|fact|
                     fact.provenance==crate::facts::FactProvenance::ParsedSource && fact.type_name==class.name).collect::<Vec<_>>();
                 if headers.is_empty() || headers.iter().any(|fact|fact.implements!=current_implements||fact.extends!=current_extends)
-                    {continue;}
-                let Some(args)=crate::representation_lowering::interface_type_arguments_in_target(program,class,interface) else { continue; };
+                    {
+                        #[cfg(test)] if source_allocation_trace_class(&class.name){eprintln!("SOURCE_ALLOCATION_TRACE candidate class={} reject=parsed_headers current_impl={current_implements:?} current_extends={current_extends:?} facts={headers:?}",class.name);}
+                        continue;
+                    }
+                let Some(args)=crate::representation_lowering::interface_type_arguments_in_target(program,class,interface) else {
+                    #[cfg(test)] if source_allocation_trace_class(&class.name){eprintln!("SOURCE_ALLOCATION_TRACE candidate class={} reject=interface_arguments interface={}",class.name,interface.name);}
+                    continue;
+                };
                 let substitutions=interface.type_params.iter().cloned().zip(args).collect::<HashMap<_,_>>();
                 let mut method=proof.method().clone();
                 method.return_type=crate::resolve::substitute_method_type_variables(&method.return_type,&substitutions);
                 for param in &mut method.params {
                     param.ty=crate::resolve::substitute_method_type_variables(&param.ty,&substitutions);
                 }
-                let Some((implementation_owner,implementation))=crate::representation_lowering::selected_interface_implementation_with_facts(class,&method,program,facts) else { continue; };
+                let Some((implementation_owner,implementation))=crate::representation_lowering::selected_interface_implementation_with_facts(class,&method,program,facts) else {
+                    #[cfg(test)] if source_allocation_trace_class(&class.name){eprintln!("SOURCE_ALLOCATION_TRACE candidate class={} reject=selected_implementation contract={method:?}",class.name);}
+                    continue;
+                };
+                #[cfg(test)] if source_allocation_trace_class(&class.name){eprintln!("SOURCE_ALLOCATION_TRACE candidate class={} stage=selected_descriptor declaring={} owner_binders={:?} method_binders={:?} contract_return={:?} actual_return={:?} params={:?}",class.name,implementation_owner.name,implementation_owner.type_params,implementation.type_params,method.return_type,implementation.return_type,implementation.params.iter().map(|param|&param.ty).collect::<Vec<_>>());}
                 // Selection returns the original declaration. An inherited
                 // generic owner's U requires ancestor substitution, not a
                 // same-spelled class lookup. Keep that case explicit.
                 if !implementation_owner.type_params.is_empty() { continue; }
-                let Some(selection)=crate::source_callback_erasure::SelectedProducerResult::capture(implementation_owner,implementation,program,facts,reps) else {continue;};
+                let Some(selection)=crate::source_callback_erasure::SelectedProducerResult::capture(implementation_owner,implementation,program,facts,reps) else {
+                    #[cfg(test)] if source_allocation_trace_class(&class.name){eprintln!("SOURCE_ALLOCATION_TRACE candidate class={} reject=selected_method_body_backend declaring={} method={}",class.name,implementation_owner.name,implementation.name);}
+                    continue;
+                };
                 let effective=EffectiveFacts::new(facts);
                 let result=&implementation.return_type;
+                #[cfg(test)] if source_allocation_trace_class(&class.name){eprintln!("SOURCE_ALLOCATION_TRACE candidate class={} stage=result_descriptor result={result:?} parsed_source={} prepared_alias_projection={:?} callback_source_names={:?} declaring_source_names={:?}",class.name,effective.has_parsed_source_definition(result),reps.current_source_java_type(result,facts),class.source_names.as_ref().map(|names|(&names.canonical,&names.binary)),implementation_owner.source_names.as_ref().map(|names|(&names.canonical,&names.binary)));}
                 if !implementation.type_params.is_empty() { continue; }
                 let provider = if effective.has_parsed_source_definition(result) {
                     let JavaType::Named{name,args}=crate::types::without_nullable(result) else {continue;};
                     if !args.is_empty() {continue;}
-                    let Some(owner)=reps.current_source_owner_in_program(name,facts,program) else {continue;};
-                    let Some(decl)=crate::inherited_members::find_type_decl_for_owner_context(program,"",owner) else {continue;};
+                    let Some(decl)=reps.current_source_declaration_in_program(name,facts,program) else {
+                        #[cfg(test)] if source_allocation_trace_class(&class.name){eprintln!("SOURCE_ALLOCATION_TRACE candidate class={} reject=result_current_owner result={result:?}",class.name);}
+                        continue;
+                    };
+                    // `owner` is already selected by the current prepared
+                    // SOURCE identity lease above. Retrieve that declaration;
+                    // do not perform another Java visibility lookup using the
+                    // merged Program's unrelated aggregate package.
                     if decl.kind!=TypeKind::Class || !decl.type_params.is_empty()
                         || decl.modifiers.contains(&Modifier::Abstract)
-                        || !decl.original_declaration.as_ref().is_some_and(|origin|origin.matches_type_declaration(decl)) {continue;}
+                        || !decl.original_declaration.as_ref().is_some_and(|origin|origin.matches_type_declaration(decl)) {
+                        #[cfg(test)] if source_allocation_trace_class(&class.name){eprintln!("SOURCE_ALLOCATION_TRACE candidate class={} reject=result_declaration result={result:?} decl={decl:?}",class.name);}
+                        continue;
+                    }
                     Some(decl.clone())
                 } else {
                     if !(matches!(crate::types::without_nullable(result),JavaType::Array(_))
                         || effective.native_erased_object_carrier(result))
                         || crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
-                            class,program,program,facts,reps).is_none() {continue;}
+                            class,program,program,facts,reps).is_none() {
+                        #[cfg(test)] if source_allocation_trace_class(&class.name){eprintln!("SOURCE_ALLOCATION_TRACE candidate class={} reject=nonnative_result_or_callback_header result={result:?} parsed_source={} native_object={} array={}",class.name,effective.has_parsed_source_definition(result),effective.native_erased_object_carrier(result),matches!(crate::types::without_nullable(result),JavaType::Array(_)));}
+                        continue;
+                    }
                     None
                 };
                 out.results.insert((interface.name.clone(),class.name.clone()),ResultTarget {
@@ -79,6 +117,7 @@ impl Coordinates {
                     selection,
                     callback:class.clone(),provider,
                 });
+                #[cfg(test)] if source_allocation_trace_class(&class.name){eprintln!("SOURCE_ALLOCATION_TRACE candidate class={} accepted interface={} declaring={} result={result:?}",class.name,interface.name,implementation_owner.name);}
             }
             for slot in slots {
                 let JavaType::Named{name,args}=crate::types::without_nullable(&slot.ty) else { continue; };

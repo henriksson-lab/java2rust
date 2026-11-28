@@ -249,3 +249,201 @@ fn selected_source_result_rejects_declaration_only_and_replaced_selected_method(
     });
     assert!(!header.matches(&ty,&[0],&replaced,&reps));
 }
+
+/// Diagnostic preparation follows the batch original-unit pipeline and stops
+/// at constraints/inventory. It does not lower or emit a translated program.
+fn diagnostic_prepared_units(sources:&[&str])->(Program,FactSet,RepresentationPlan,UsageFacts) {
+    let mut units=sources.iter().map(|source|crate::parser::parse_java_source(source)).collect::<Vec<_>>();
+    assert!(units.iter().all(|unit|!unit.diagnostics.has_errors()));
+    let census={
+        let mut rows=units.iter_mut().zip(sources).map(|(unit,source)|(&mut unit.program,*source)).collect::<Vec<_>>();
+        crate::original_string_type_binding::bind_raw_units_with_receipt(&mut rows).unwrap()
+    };
+    let scopes=crate::scoped_type_parameters::original_scopes_for_programs(&units.iter().map(|unit|&unit.program).collect::<Vec<_>>());
+    let mut names=std::collections::BTreeSet::new();
+    if let Ok(scopes)=&scopes {scopes.reserve_identifiers(&mut names);}
+    for (unit,source) in units.iter_mut().zip(sources) {
+        assert!(crate::prepare_program_after_parse_with_scopes(&mut unit.program,source,&scopes,&mut names).is_empty());
+    }
+    {
+        let mut programs=units.iter_mut().map(|unit|&mut unit.program).collect::<Vec<_>>();
+        crate::qualify_duplicate_program_type_names(&mut programs);
+        let binders=crate::scoped_type_parameters::BinderCatalog::collect_many(&mut programs);
+        for program in &mut programs {assert!(binders.normalize(program).is_empty());}
+        crate::resolve::normalize_native_optional_units(&mut programs);
+    }
+    let mut program=Program::default();
+    for unit in &units {crate::merge_program_context(&mut program,unit.program.clone());}
+    let prepared=census.seal_prepared(&program,&units.iter().map(|unit|&unit.program).collect::<Vec<_>>(),crate::original_string_type_binding::PreparedNamespaceMerge::Empty).unwrap();
+    let symbols=crate::resolve::source_symbols_from_prepared_original_types(&program,prepared).unwrap();
+    let mut facts=crate::stdlib::rust_stdlib_signature_facts();facts.java_string_identity_representation=true;
+    let resolved=crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(&program,crate::diagnostics::DiagnosticBag::new(),&symbols,&facts);
+    assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+    facts.extend_from(resolved.facts);
+    let program=resolved.program;
+    let semantic=crate::semantic_analysis::analyze_program(&program,&facts,&FactSet::default());
+    facts=semantic.facts;
+    facts.storage_strategies=crate::storage_strategy::plan_storage_strategies_from_facts(&program,&semantic.usage,&facts);
+    let aliases=symbols.current_prepared_source_aliases(&program).unwrap();
+    let reps=crate::representation::plan_representations_with_prepared_source_aliases(&program,&facts,Some(&aliases));
+    (program,facts,reps,semantic.usage)
+}
+
+#[test]
+fn nested_fluent_source_producer_first_insertion_diagnostic() {
+    const INTERFACE:&str="interface Producer<T,E extends Throwable>{T apply(String text)throws E;}";
+    const BODY:&str=r#"class NestedFlow {
+        static final class Token {int value; Token(int value){this.value=value;}}
+        static final class Sentinel extends Exception {}
+        static final class Stateful implements Producer<Token,Sentinel> {
+            final Token token;int calls;
+            Stateful(Token token){this.token=token;}
+            public Token apply(String text)throws Sentinel{calls++;token.value++;return token;}
+        }
+        static final class Builder {
+            private Producer<?,?> saved;
+            public Builder converter(final Producer<?,?> converter){this.saved=converter;return this;}
+        }
+        static Producer<Token,?> alias(Stateful original){return original;}
+        public static void main(String[] args)throws Throwable {
+            Token original=new Token(1);Stateful state=new Stateful(original);
+            Builder builder=new Builder().converter(state);
+            Producer<Token,?> first=alias(state);
+            Object result=first.apply("one");
+            if(result!=original || state.calls!=1)throw new AssertionError();
+        }
+    }"#;
+    let single=format!("{INTERFACE}\n{BODY}");
+    let imported_interface=format!("package selected; public {INTERFACE}");
+    let imported_body=format!("import selected.Producer; {BODY}");
+    for (label,sources) in [("nested_single",vec![single.as_str()]),("nested_imported_two_units",vec![imported_interface.as_str(),imported_body.as_str()])] {
+        with_source_allocation_trace("state",&[0],"Stateful",|| {
+            eprintln!("SOURCE_ALLOCATION_TRACE case={label} phase=prepare");
+            let (program,facts,reps,usage)=diagnostic_prepared_units(&sources);
+            if label=="nested_imported_two_units" {
+                assert_eq!(program.package.as_deref(),Some("selected"));
+                let owner=reps.current_source_owner_in_program("NestedFlow.Token",&facts,&program);
+                assert_eq!(owner,Some("NestedFlow.Token"));
+                assert!(crate::inherited_members::find_type_decl_for_owner_context(&program,"",owner.unwrap()).is_none(),
+                    "aggregate-package visibility lookup differs from authenticated exact identity retrieval");
+                eprintln!("SOURCE_ALLOCATION_TRACE proved aggregate_package={:?} exact_prepared_owner={owner:?} aggregate_visibility_lookup=None",program.package);
+            }
+            let collected=collect_signature_constraints_with_representations(&program,&reps,&usage,&facts);
+            let target=collected.method_allocation_slots.keys().find(|node|matches!(node,
+                SignatureDependencyNode::MethodLocal{method,binding:Some(binding),..}if method.rust_name=="main"&&binding.name()=="state")).unwrap().clone();
+            let source=collected.method_allocation_slots.keys().find(|node|matches!(node,
+                SignatureDependencyNode::MethodParam{method,index:0,..}if method.rust_name=="converter")).unwrap().clone();
+            eprintln!("SOURCE_ALLOCATION_TRACE case={label} initial_coordinates={}",collected.source_producer_allocation_coordinates.trace_reason(Some(&source),&target,&[0]));
+            trace_source_allocation_constraints("natural_collected",&collected);
+            for (left,right,retain,projection) in native_collection_storage_edges(&collected,&usage) {
+                if source_allocation_trace_matches(&left.0,&left.1)||source_allocation_trace_matches(&right.0,&right.1) {
+                    eprintln!("SOURCE_ALLOCATION_TRACE case={label} initial_edge left={left:?} right={right:?} retain={retain} projection={projection:?}");
+                }
+            }
+            for (phase,mut state) in [("natural",collected.clone()),("EXPLICIT_SYNTHETIC_RESULT_DEMAND",collected)] {
+                eprintln!("SOURCE_ALLOCATION_TRACE case={label} phase={phase}");
+                if phase=="EXPLICIT_SYNTHETIC_RESULT_DEMAND" {
+                    let inserted=add_collection_storage_constraint_scoped(&mut state,&source,SignatureConstraint::RequiredNestedNativeAllocation{
+                        path:vec![0],placement:crate::storage_strategy::StoragePlacement::new(true,false,false)},None);
+                    eprintln!("SOURCE_ALLOCATION_TRACE case={label} explicitly_seeded_builder_param={inserted}");
+                }
+                let (state,iterations)=solve_signature_constraints_to_fixpoint(state,&usage);
+                trace_source_allocation_constraints(phase,&state);
+                let inventory=native_contract_inventory(&program,&state,&reps,&facts,&usage);
+                let malformed=inventory.requirements.iter().filter(|required|required.slot.node==target&&required.slot.path==[0]).count();
+                eprintln!("SOURCE_ALLOCATION_TRACE case={label} phase={phase} iterations={iterations} state_path0_requirements={malformed} final_coordinates={}",state.source_producer_allocation_coordinates.trace_reason(Some(&source),&target,&[0]));
+            }
+        });
+    }
+}
+
+#[test]
+fn prepared_result_provider_identity_survives_mixed_packages_order_and_nested_shadow() {
+    const INTERFACE:&str="package selected; public interface Producer<T,E extends Throwable>{T apply(String text)throws E;}";
+    const BODY:&str=r#"import selected.Producer;
+        class NestedFlow {
+            private static final class Token {}
+            static final class Stateful implements Producer<Token,Exception> {
+                final Token token=new Token();
+                public Token apply(String text){return token;}
+            }
+            static final class Builder {
+                Producer<?,?> saved;
+                Builder converter(Producer<?,?> converter){saved=converter;return this;}
+            }
+            static void main(){Stateful state=new Stateful();new Builder().converter(state);}
+        }
+        class Token {}
+    "#;
+    const FOREIGN:&str="package foreign; class Token {}";
+    for sources in [vec![INTERFACE,BODY,FOREIGN],vec![BODY,INTERFACE,FOREIGN],vec![FOREIGN,BODY,INTERFACE]] {
+        let (program,facts,reps,usage)=diagnostic_prepared_units(&sources);
+        let owner=reps.current_source_owner_in_program("NestedFlow.Token",&facts,&program).unwrap();
+        assert_eq!(owner,"NestedFlow.Token");
+        assert!(crate::inherited_members::find_type_decl_for_owner_context(&program,"",owner).is_none(),
+            "named aggregate package must not supply access context for a default-package result identity");
+        let mut state=collect_signature_constraints_with_representations(&program,&reps,&usage,&facts);
+        let source=state.method_allocation_slots.keys().find(|node|matches!(node,
+            SignatureDependencyNode::MethodParam{method,index:0,..}if method.rust_name=="converter")).unwrap().clone();
+        let target=state.method_allocation_slots.keys().find(|node|matches!(node,
+            SignatureDependencyNode::MethodLocal{method,binding:Some(binding),..}if method.rust_name=="main"&&binding.name()=="state")).unwrap().clone();
+        let demand=SignatureConstraint::RequiredNestedNativeAllocation{path:vec![0],placement:crate::storage_strategy::StoragePlacement::new(true,false,false)};
+        assert!(!source_value_allocation_transfer_allowed(&state,&source,&target,&demand));
+        add_collection_storage_constraint_scoped(&mut state,&source,demand,None);
+        let (state,_)=solve_signature_constraints_to_fixpoint(state,&usage);
+        let inventory=native_contract_inventory(&program,&state,&reps,&facts,&usage);
+        assert!(!inventory.requirements.iter().any(|required|required.slot.node==target&&required.slot.path==[0]));
+        let selected=inventory.source_producer_result_domains.iter().find(|domain|domain.callback_owner.name=="NestedFlow.Stateful").unwrap();
+        assert_eq!(selected.provider.name,"NestedFlow.Token");
+        assert_eq!(selected.result_java_type,crate::parser::parse_type("NestedFlow.Token"));
+        assert_eq!(selected.result.node,SignatureDependencyNode::MethodReturn{method:selected.selection.key()});
+        assert!(inventory.requirements.iter().any(|required|required.slot==selected.result),
+            "the actual returned provider obligation must survive instead of dropping state[0]");
+        let mut replaced=facts.clone();
+        replaced.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name:"NestedFlow.Token".into(),rust_type_name:"NestedFlow_Token".into(),reference_identity_method:None,provenance:FactProvenance::UserOverride});
+        assert!(reps.current_source_owner_in_program("NestedFlow.Token",&replaced,&program).is_none());
+        let replaced_state=collect_signature_constraints_with_representations(&program,&reps,&usage,&replaced);
+        assert!(source_value_allocation_transfer_allowed(&replaced_state,&source,&target,
+            &SignatureConstraint::RequiredNestedNativeAllocation{path:vec![0],placement:crate::storage_strategy::StoragePlacement::new(true,false,false)}),
+            "a replacement provider cannot borrow the selected original result projection");
+    }
+}
+
+#[test]
+fn prepared_nested_result_declaration_retrieval_preserves_census_scope_and_backend_guards() {
+    const BODY:&str=r#"class Holder {
+        interface Producer<T,E extends Throwable>{T apply(String text)throws E;}
+        static final class Token {}
+    }
+    interface Producer<T,E extends Throwable>{T apply(String text)throws E;}"#;
+    const NAMED:&str="package unrelated; class Noise {}";
+    for sources in [vec![BODY,NAMED],vec![NAMED,BODY]] {
+        let (program,facts,reps,_)=diagnostic_prepared_units(&sources);
+        assert_eq!(program.package.as_deref(),Some("unrelated"));
+        let owner=reps.current_source_owner_in_program("Holder.Producer",&facts,&program).unwrap();
+        assert_eq!(owner,"Holder.Producer");
+        assert!(crate::inherited_members::find_type_decl_for_owner_context(&program,"",owner).is_none());
+        let declaration=reps.current_source_declaration_in_program("Holder.Producer",&facts,&program).unwrap();
+        assert_eq!(declaration.name,"Holder.Producer");
+        let ty=crate::parser::parse_type("Holder.Producer<?,?>");
+        let header=crate::source_callback_erasure::SourceProducerResultHeader::capture(&ty,&[],&program,&facts,&reps).unwrap();
+        assert!(header.matches(&ty,&[0],&facts,&reps));
+        assert!(crate::source_callback_erasure::SourceProducerResultHeader::capture(&ty,&["Holder".into()],&program,&facts,&reps).is_none());
+        assert!(reps.current_source_declaration_in_program("foreign.Holder.Producer",&facts,&program).is_none());
+        let mut duplicate=program.clone();
+        duplicate.types.push(program.types.iter().find(|owner|owner.name=="Holder").unwrap().clone());
+        assert!(reps.current_source_declaration_in_program("Holder.Producer",&facts,&duplicate).is_none(),"exact duplicate declaration invalidates the prepared census");
+        let mut stale=program.clone();
+        let holder=stale.types.iter_mut().find(|owner|owner.name=="Holder").unwrap();
+        let producer=holder.members.iter_mut().find_map(|member|match member{Member::Type(owner)if owner.name=="Holder.Producer"=>Some(owner),_=>None}).unwrap();
+        let method=producer.members.iter_mut().find_map(|member|match member{Member::Method(method)=>Some(method),_=>None}).unwrap();
+        method.return_type=JavaType::String;
+        assert!(crate::source_callback_erasure::SourceProducerResultHeader::capture(&ty,&[],&stale,&facts,&reps).is_none(),"identity retrieval cannot authorize a changed producer declaration body/schema");
+        let mut replaced=facts.clone();
+        replaced.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name:"Holder.Producer".into(),rust_type_name:"Holder_Producer".into(),reference_identity_method:None,provenance:FactProvenance::UserOverride});
+        assert!(reps.current_source_declaration_in_program("Holder.Producer",&replaced,&program).is_none());
+        assert!(!header.matches(&ty,&[0],&replaced,&reps));
+    }
+}
