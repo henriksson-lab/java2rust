@@ -4,7 +4,8 @@ use crate::*;
 use std::sync::{Condvar, Mutex};
 
 /// InetAddress value semantics. IPv6 scope identifiers and host spellings do not
-/// participate in equality/hash. Resolvers must canonicalize IPv4-mapped IPv6 to V4.
+/// participate in equality/hash. Numeric/hosts-file mapped literals become V4;
+/// native AF_INET6 backend answers retain their actual V6 family.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Address {
     V4([u8; 4]),
@@ -74,18 +75,18 @@ pub enum ObjectError<E> {
 }
 
 #[derive(Debug)]
-struct Monitor {
+pub(crate) struct Monitor {
     state: Mutex<(Option<std::thread::ThreadId>, usize)>,
     changed: Condvar,
 }
 impl Monitor {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             state: Mutex::new((None, 0)),
             changed: Condvar::new(),
         }
     }
-    fn enter(&self) -> Guard<'_> {
+    pub(crate) fn enter(&self) -> Guard<'_> {
         let current = std::thread::current().id();
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         while state.0.is_some_and(|owner| owner != current) {
@@ -101,7 +102,7 @@ impl Monitor {
 }
 // The guard must never move to another thread. No payload/cache mutex is held
 // for the duration of logical monitor ownership or across a service callback.
-struct Guard<'a> {
+pub(crate) struct Guard<'a> {
     monitor: &'a Monitor,
     thread_bound: std::marker::PhantomData<std::rc::Rc<()>>,
 }

@@ -1,3 +1,12 @@
+A967 REAL NATIVE RESOLVER VERIFIED — FULL CLI UNFULFILLED
+Read docs/commons-cli-native-url-constructor-checkpoint.txt top. Native address
+frontend/libc/hosts-file/scope/processcache joined to real String world factory.
+FrozenR1 PASS49runtime+2doc;476address+70platform+52scanner+14mutable-cache
+observations; priorcontracts preserved. Java absent to4nativehosts, linker shows
+noJava libs;102source/tool/artifact/OSguards equal,children reaped. No actual
+process property/Locale wiring, fallible provider/Throwable/producer admission,
+Class executable registry or fullCLI pass. LatestfullCLI remains A962FAIL4.
+
 A966 REAL STRING/NATIVE TEXT BRIDGE VERIFIED — FULL CLI UNFULFILLED
 Read docs/commons-cli-native-url-constructor-checkpoint.txt top. Actual String
 carrier materialization/service-world owner and pinned Unicode/live generic-

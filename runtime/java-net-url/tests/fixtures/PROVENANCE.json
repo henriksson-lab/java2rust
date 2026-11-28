@@ -22,7 +22,44 @@
     "object-expected.tsv": "9dd59e7bc455e75c00a3e9063b5d776b8feb25ca71b5d844e493a97b9a13cc71",
     "object-hosts.txt": "20ab8be3dac336f38859835c2aa773d37302e3e955a86ffc735fa47dc39216e9",
     "text-inputs.tsv": "8d2ae55e813c1358ec9f47a650be2b7ea8ff7d80414ef2816e4b5c7e8c5fb1b6",
-    "text-expected.tsv": "e06cb79d4d5bb15de5da1a84867e33b879fde1f5967ae28c5a3e6e7d079e5946"
+    "text-expected.tsv": "e06cb79d4d5bb15de5da1a84867e33b879fde1f5967ae28c5a3e6e7d079e5946",
+    "address-v4only-expected.tsv": "cbf6d3f47c6c4498e8581050db043997dbf085d855e1fbff99e26c018b113409",
+    "address-v6first-expected.tsv": "1528cd9d661eb2cf491775a28b9d6133e519b282358e7295cfeb49a5ba0c8b87",
+    "address-default-expected.tsv": "919ef702b6788841998ba55c43f329a4297ec8b10a340efa46b67eef0859b0ea",
+    "address-v4upper-expected.tsv": "cbf6d3f47c6c4498e8581050db043997dbf085d855e1fbff99e26c018b113409",
+    "address-inputs.tsv": "30bd8a77b918aaedc7096c272ca004b3f1de212294c03a430006e5403df42482",
+    "address-hosts.txt": "69ba17247a4204af1cd6d9e92d0898e4e8dd847e22ce5cc918efdf59803a3135",
+    "address-ambiguous-expected.tsv": "530ba2aa29a7443888991bffc26570279f06a18c5528bf9084e25eb40e8395a5",
+    "address-system-expected.tsv": "1f3322a1d1fd7de740cb443ede658f8e5836ca97e31f05c2be758e9d8534c76c",
+    "address-systemfold-expected.tsv": "1f3322a1d1fd7de740cb443ede658f8e5836ca97e31f05c2be758e9d8534c76c",
+    "platform-inputs.tsv": "d1ca426c38a6f7a5da3212a516898e473c689bc9be15f21d08340e0aec3591e3",
+    "scanner-inputs.tsv": "e2527d0ad6ce9c24f2c4fc197e8c24fa1f90127732f1432d505f7f5f7e423ddd",
+    "scanner-host-files/at-8193.bin": "4cb44fa830de1a5cc310e3739d7a3f05ee402e0541b6cabd5658b17d4cc4013e",
+    "scanner-host-files/at-8192.bin": "edc4599da4cddfa92b39c97a23c835ac6966776bc534a38abf54a527c31e9473",
+    "scanner-host-files/long-line.tsv": "65136b88ddb7909ac10b804d2897882ba11127e76728e33ea53767b03461d216",
+    "scanner-host-files/cr-edge.bin": "29409e9dd5070368fed434cf6abfc97841e7a91f6b06f5c2e035b359d24b47ed",
+    "scanner-host-files/utf16-units.bin": "5ecc758ed8e8c28072242b2bf36b60f5fa8e7c5e4b3b4355aba5e1bd95906a56",
+    "scanner-host-files/at-8191.bin": "451f2b353bb280c3e76ddea4688dd1da736e55ec4a20c4d16af6eeabd3274cbc",
+    "scanner-host-files/at-8191.tsv": "ecb4a9e964cb070f80c25b4372bc3911280cef7e5225b5569c6e614f49838c4a",
+    "scanner-host-files/at-1024.bin": "d8768bf1a313932a413494c5a6b2008a05f198f487174884a9ef45b738cb5807",
+    "scanner-host-files/malformed-first.tsv": "63c57df743c16bfeb0560236f6afe9626012024b1ef7f7e3a4c474e3a9888728",
+    "scanner-host-files/at-8193.tsv": "ecb4a9e964cb070f80c25b4372bc3911280cef7e5225b5569c6e614f49838c4a",
+    "scanner-host-files/malformed-small.tsv": "63c57df743c16bfeb0560236f6afe9626012024b1ef7f7e3a4c474e3a9888728",
+    "scanner-host-files/at-1023.tsv": "63c57df743c16bfeb0560236f6afe9626012024b1ef7f7e3a4c474e3a9888728",
+    "scanner-host-files/long-line.bin": "a270477f9a918e5b63ae7fbc0ff69d8001c68a95ca5c512860e5522446f4a28e",
+    "scanner-host-files/cr-edge.tsv": "63c57df743c16bfeb0560236f6afe9626012024b1ef7f7e3a4c474e3a9888728",
+    "scanner-host-files/at-1025.tsv": "ecb4a9e964cb070f80c25b4372bc3911280cef7e5225b5569c6e614f49838c4a",
+    "scanner-host-files/utf16-units.tsv": "ecb4a9e964cb070f80c25b4372bc3911280cef7e5225b5569c6e614f49838c4a",
+    "scanner-host-files/at-1024.tsv": "ecb4a9e964cb070f80c25b4372bc3911280cef7e5225b5569c6e614f49838c4a",
+    "scanner-host-files/at-2047.tsv": "ecb4a9e964cb070f80c25b4372bc3911280cef7e5225b5569c6e614f49838c4a",
+    "scanner-host-files/malformed-first.bin": "a8100ae6aa1940d0b663bb31cd466142ebbdbd5187131b92d93818987832eb89",
+    "scanner-host-files/at-8192.tsv": "ecb4a9e964cb070f80c25b4372bc3911280cef7e5225b5569c6e614f49838c4a",
+    "scanner-host-files/at-2048.bin": "f51cd1b4d5b52be0cd36dcff344cd457ae975393a2434610a7d0f0488ce3a9dd",
+    "scanner-host-files/at-1023.bin": "3c7d5a6f26f0b40a30db36ee80a9b0d131566835908f800d9ceb7d33589cfa09",
+    "scanner-host-files/at-2047.bin": "73f432e3f05b4c7b7c17fb3486829d3613694c17eb5531598d1a2eb55aacd4af",
+    "scanner-host-files/malformed-small.bin": "11395689617aafa32ed0b4c4583ead8684fa1bc5872d8f0324c65f5fee86db3f",
+    "scanner-host-files/at-1025.bin": "04a2bd7e81945c47f206d44ee82b1da734ffb6f045abfdd6e32a13a5d41c4f80",
+    "scanner-host-files/at-2048.tsv": "ecb4a9e964cb070f80c25b4372bc3911280cef7e5225b5569c6e614f49838c4a"
   },
   "scope": "independent original observations, not implementation lookup data; no CLI acceptance",
   "getter_identity_oracle": {
@@ -62,5 +99,25 @@
     "observed_rows": 19,
     "scalar_observations": 36,
     "scope": "actual emitted String/case leaves and native LocaleDefaults kernel; no emitted Locale facade/process binding or platform resolver admission"
+  },
+  "address_oracle": {
+    "source": "tests/fixtures/native_url/UrlAddressOracle.java",
+    "source_sha256": "bb2b5065800dd6a1a95d47308515c0d64a491eb2ca93a6bcef2a8b0a78e8d44e",
+    "address_cases_per_profile": 68,
+    "startup_profiles": 7,
+    "platform_cases_per_profile": 10,
+    "scanner_files": 13,
+    "scanner_queries_per_file": 4,
+    "scope": "fresh original numeric/default-provider value/family/hash observations with effective policy metadata; native process startup property owner and production provider admission remain unverified"
+  },
+  "address_cache_oracle": {
+    "source": "tests/fixtures/native_url/UrlAddressCacheOracle.java",
+    "source_sha256": "02734cf23b51cb9135e6d6ed8ecf77e667046879d6a0ed3b6f4b0f19a528d5bb",
+    "profiles": [
+      "positive/negative TTL zero",
+      "positive/negative TTL forever"
+    ],
+    "observations_per_profile": 7,
+    "scope": "real mutable hosts-file native cache and retained URL address behavior; independent originals regenerated in fresh processes"
   }
 }

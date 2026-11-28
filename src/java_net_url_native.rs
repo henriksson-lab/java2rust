@@ -228,3 +228,87 @@ fn field_index(field: StringField) -> usize {
         StringField::File => 7,
     }
 }
+
+#[derive(Clone, Copy)]
+pub struct JavaUrlHostText;
+impl java_net_url_runtime::resolver::HostText for JavaUrlHostText {
+    fn equals_ignore_case(&self, left: &[u16], right: &[u16]) -> bool {
+        left.len() == right.len()
+            && java_case_insensitive_string_difference(
+                &JavaUtf16::from_units(left.to_vec()),
+                &JavaUtf16::from_units(right.to_vec()),
+            ) == 0
+    }
+}
+impl<B, C, S, I> JavaUrlNativeResolver
+    for java_net_url_runtime::resolver::AddressResolver<B, C, S, I>
+where
+    B: java_net_url_runtime::resolver::NameBackend,
+    C: java_net_url_runtime::resolver::CachePolicy,
+    S: java_net_url_runtime::resolver::HostAccess,
+    I: java_net_url_runtime::resolver::ScopeLookup,
+{
+    type Error = java_net_url_runtime::resolver::ResolverError;
+    fn resolve(&self, host: &[u16]) -> Result<Resolution, Self::Error> {
+        self.resolve(Some(host))
+    }
+}
+
+pub type JavaUrlClosedResolver = java_net_url_runtime::resolver::AddressResolver<
+    java_net_url_runtime::resolver::NativeNameBackend<JavaUrlHostText>,
+    java_net_url_runtime::resolver::TimedCachePolicy,
+    java_net_url_runtime::resolver::NoSecurityManager,
+    java_net_url_runtime::resolver::LinuxInterfaces,
+>;
+pub type JavaUrlClosedServices<L> =
+    JavaUrlNativeServices<JavaUrlClosedResolver, java_net_url_runtime::ClosedBuiltinHandlers, L>;
+/// Snapshot supplied ONCE by the actual shared process boot/property owner.
+/// This factory is for a declared Linux UTF8 world with default builtin handlers,
+/// no Java resolver SPI and no Java SecurityManager. The producer must prove
+/// that declaration before admission; this value does not infer it from names.
+pub struct JavaUrlNativeStartup {
+    pub network: java_net_url_runtime::resolver::NativeNetworkSnapshot,
+    pub prefer_ipv4_stack: Option<JavaString>,
+    pub prefer_ipv6_addresses: Option<JavaString>,
+    pub ip_policy: IpLiteralPolicy,
+    pub positive_ttl_seconds: i32,
+    pub negative_ttl_seconds: i32,
+    pub hosts_file: Option<std::path::PathBuf>,
+}
+/// Bind backend, frontend, scope enumeration and URL parser to the SAME startup
+/// policies. All returned URL owners must retain this one Arc service world.
+pub fn java_url_closed_native_services<L>(
+    startup: JavaUrlNativeStartup,
+    locale_language: L,
+) -> Result<std::sync::Arc<JavaUrlClosedServices<L>>, java_net_url_runtime::resolver::ResolverError>
+{
+    use java_net_url_runtime::resolver::*;
+    let policy = startup.network.lookup_policy(
+        &JavaUrlHostText,
+        startup.prefer_ipv4_stack.as_ref().map(JavaString::units),
+        startup
+            .prefer_ipv6_addresses
+            .as_ref()
+            .map(JavaString::units),
+    )?;
+    let backend = NativeNameBackend {
+        text: JavaUrlHostText,
+        policy,
+        hosts_file: startup.hosts_file,
+        ip: startup.ip_policy,
+    };
+    let resolver = AddressResolver::new(
+        backend,
+        TimedCachePolicy::new(startup.positive_ttl_seconds, startup.negative_ttl_seconds),
+        NoSecurityManager,
+        LinuxInterfaces::for_policy(policy),
+        policy,
+        startup.ip_policy,
+    );
+    Ok(std::sync::Arc::new(JavaUrlNativeServices::new(
+        resolver,
+        java_net_url_runtime::ClosedBuiltinHandlers,
+        locale_language,
+        startup.ip_policy,
+    )))
+}

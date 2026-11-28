@@ -1,0 +1,18 @@
+{
+  "scope": "pinned original JDK19 native address/codecs; native implementation is Linux GNU LP64 UTF8, with explicit default-provider deployment world",
+  "jdk_native_sha256": {
+    "lib/libnet.so": "b6eea0a2170893563cac1b564f528e2b0f714b7fb8bb92268ab40fbe306d8ba4",
+    "lib/libjava.so": "bfe4183b557b230c0059ddc16bd0a8dafcc0fabef9ef20a9645b7953a73f95aa",
+    "lib/libnio.so": "2a713f49c50cfd581b38e2eab765a1b9b89e4f6355d022004cfb3c2462daa349",
+    "lib/server/libjvm.so": "a8426af20708600f3f4121b7b70bc4244694f899a488c573c7f61177e5e02ea4"
+  },
+  "original_policy_bits": {
+    "default": 7,
+    "v6first": 11,
+    "system": 3,
+    "v4only": 1,
+    "ambiguous": 7,
+    "v4upper": 1,
+    "systemfold": 3
+  }
+}

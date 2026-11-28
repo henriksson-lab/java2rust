@@ -1,3 +1,28 @@
+A967 — REAL NATIVE RESOLVER VERIFIED / CLI ACTIVE, UNFULFILLED
+Read docs/commons-cli-native-url-constructor-checkpoint.txt top. New native numeric/
+getaddrinfo/hosts-file/scope/processcache service binds through real String world.
+Frozen .tmp/a967-native-resolver-r1/RESULT.json PASS49runtime+2doc,476address7startup
+profiles+70platform+52badfile+14mutable-cache observations; priorcontracts retained.
+102source/tool/artifact/OSguards equal,47commands0,children reaped. Actual8MiB,
+Java unavailable in4nativehosts; dynamiclinker libc/libgcc/loader only. Core9c57a4c8,
+resolverhost c915a64b. Actual adapter/factory compiled inhosts, NOT rootadmission.
+NativeSnapshot startup probes+UTF8nativeencoding; casefold startup, V4-only scope,
+reentrant TTL0/negative/cache CAS and strict Scanner malformed-read rules verified.
+Factory binds policycopies from1supplied snapshot, explicit noJavaSM/SPI/default-
+handlers LinuxGNU64UTF8 world. No actual sharedprocess property/Locale binding yet.
+Audit separate IPAddressUtil/libnet/InetAddress lazy property-capture boundaries
+before process wiring; factory snapshot is not proof of original first-use order.
+Next FALLIBLE provider ABI +true Throwable/nativecapability exit, processboot,
+then ALL3URL births +nullablefacts/SAM/generic/TypeHandler/directheader. Readreport
+providerlookahead: canonical traits alreadyResult; add independent Value/JavaResult
+metadata acrossfact/pack/recipe/allruntime adapters; no erasedstorage redesign.
+No partialURL provider. Arbitrary later untranslatedcodeunsupported withreason;
+knowncompiledreflectionregistry stillimplementationwork. LastfullCLI A962FAIL4.
+Runtime sourceguards ended; allA967 jobs terminal. Outside-sandbox verification
+required: socketEPERM degradesJDKfamilypolicy. Preserve source/roles/depinfo/OS
+receipts +pins/A663/acceptedNative. About2.4GiBfree; keep2GiB/oneheavybuild.
+No retained charset source changes; experimental charset target disposable.
+
 A966 — REAL STRING/TEXT BRIDGE VERIFIED / CLI ACTIVE, UNFULFILLED
 Read docs/commons-cli-native-url-constructor-checkpoint.txt top. New concrete
 src/java_net_url_native.rs owns kernel/services/eight realJavaString headers;

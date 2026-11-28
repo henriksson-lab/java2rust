@@ -1,0 +1,5 @@
+POLICY	7
+before	4:7f000002:2130706434
+target	ERROR:java.net.UnknownHostException
+tail	ERROR:java.net.UnknownHostException
+localhost	4:7f000001:2130706433

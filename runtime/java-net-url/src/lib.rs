@@ -7,6 +7,7 @@
 mod ip;
 mod object;
 mod parser;
+pub mod resolver;
 pub use object::{Address, JarNullSite, ObjectError, Resolution, UrlServices};
 
 use std::sync::Arc;

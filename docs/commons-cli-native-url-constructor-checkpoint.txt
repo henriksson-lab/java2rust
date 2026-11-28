@@ -1,3 +1,95 @@
+A967 — REAL NATIVE RESOLVER/SERVICE WORLD VERIFIED — CLI UNFULFILLED
+2026-11-28. Production translator/provider admission remains CLOSED.
+New resolver module implements getByName routing, raw V4/V6 bytes, BSD validation,
+ASCII scope-number versus native interface-name validation, mapped-literal rules,
+GNU/Linux LP64 libc getaddrinfo and configured hosts-file providers. Real native
+encoding reuses the existing Java UTF8 encoder ('?' for malformed UTF16, C NUL
+termination); no lossy U+FFFD projection or implicit IDNA. Native AF_INET6 answers
+retain V6 family, unlike mapped numeric/hosts-file values, which become V4.
+A retained NativeNetworkSnapshot checks actual native IPv4/IPv6 socket support,
+IPv4 stdin special case, /proc/net/if_inet6 and inet_pton availability. Pure startup
+classification uses actual Java casefold: pref4 TRUE suppresses IPv6; U+017Fystem
+selects system order. V4-only boot also suppresses IPv6 interface enumeration.
+
+Process name cache is separate from URL's permanent successful address cache:
+exact UTF16/case keys, positive/negative TTL from completion, equality-live expiry,
+reentrant per-flight gates and conditional publication. TTL-zero waiters resolve
+again; nested publication/removal survives outer completion. Security precedes
+cache; capability failure never becomes negative DNS. Native services/factory
+bind backend/frontend/scope/parser policy copies from ONE supplied startup
+snapshot and retain one Arc world with actual JavaString headers/URL aliases.
+This is an explicit default-handler/no-resolver-SPI/no-SecurityManager Linux UTF8
+world; its absence-of-customization proof is NOT inferred by the factory.
+
+Actual hosts algorithm preserves case-sensitive line prefilter, ignore-case alias
+comparison, no leading trim, ASCII token whitespace, Unicode line separators,
+family order and no platform fallback. Scanner(File,UTF8) REPORT behavior needed
+a whole read-boundary rewrite: 1024-unit buffer/compaction/growth, throwing-read
+output discarded, prior buffered characters retained. Replaced the experimental
+replacement decoder; all existing charset source files are byte-identical to
+HEAD before this batch. Bad-file tests are separate from the good-file corpus,
+so malformed decoding cannot mask routing failures/positive alias cases.
+
+Authoritative .tmp/a967-native-resolver-r1/RESULT.json:
+ PASS_NATIVE_URL_COMPONENT_NOT_CLI_ACCEPTANCE
+102 current/frozen source rows match. All source/tool/artifact/host-OS guards equal;
+47 commands exit0; every started child reaped. ActualRUST_MIN_STACK8388608.
+49 runtime contracts (10constructor+15Object+9bridge+15resolver),2 doc compilefails.
+Fresh independent javac/original observations include476 address cases over7
+startup profiles,70 platform cases,52 scanner queries over13 malformed files,
+14 real mutable hosts-file/cache observations (TTL0/forever). Native real String+
+resolver world also matches the32 existing URL Object cases/192 scalar results.
+Prior402constructor,201getter/98successful realString vectors and36text/locale
+observations preserved. Effective original policy bits7/11/3/1/7/1/3 recorded.
+Four native test hosts run PATHempty/JAVA_HOMEunavailable. Resolver dynamic linker
+lists only libc,libgcc_s,loader (plusvdso), no Java libraries. JDK modules/native
+libraries and host libc/loader/libgcc, network configuration and IPv6 state are
+bookended. Cargo JSON/retained dep-info authenticate these actual role artifacts:
+ rlib 9c57a4c8340a0c9610994ab2f9bf8861673d02738fe867c379342b031194c035
+ ctor 2793259f6fb47d463dbd73ab9e47752876576eaa391471353f1d8c1977c232b7
+ Object 2a63177cd3c544df8e27f3b35c407d837aa946e088064d120ea90c35fb1c7f60
+ bridge d1e6fca0b9ea467e21dfb594832ce57072a43cd20505809dc64d3aac90547929
+ resolver c915a64bd2512bf4acd6a15a1eee8fc99df7197784ce4c842ff414f62fdd77a8
+Golden observations remain outside the regular library. Actual adapter/boot-world
+factory are compiled in bridge/resolver hosts, not selected by root producer yet.
+Replay maintained scripts/verify-native-url-runtime.py with fresh --out and normal
+local socket access. Sandbox socketEPERM makes Java degrade to Inet4; initial
+sandbox diagnostics are preserved in .tmp/a967-address-original/sandbox-profile-
+results. Requested preference is not evidence of effective family policy.
+Preliminary mismatches (scoped names underV4-only; strict UTF8 reader) were fixed
+from original observations before R1; only frozenR1 supplies current pass proof.
+
+Static auxiliary originals .tmp/a967-native-address-audit/RECEIPT*.json authenticate
+pinned bytecode/native disassembly for routing/cache/providers/encoding/startup.
+Failed old *NameService class guesses are retained as failed static queries.
+Native getifaddrs SocketException-class failures follow original scope unknown-
+host conversion; no direct native syscall-fault injection was run. This report
+proves the stated cohorts, not all possible OS failures or process configurations.
+
+Next coherent production integration: shared process startup/property/security/
+Locale owner (current Locale facade separate stub); genuine Throwable/cause
+conversion and native-capability exit; fallible provider operation ABI; replace
+ALL3 legacy URL definitions/birth routes; nullable ctor/getter facts, directheader,
+SAM/generic/TypeHandler consumers. Native boot is captured explicitly by factory
+inputs; actual process property owner binding remains UNVERIFIED.
+Audit lazy initialization boundaries before wiring it: IPAddressUtil and native
+libnet/InetAddress may capture policy at different first-use points. Do not
+eagerly freeze InetAddress properties at URL construction without original proof. Unsupported
+arbitrary later Java providers/classes need explicit reasons/diagnostics, never
+Java fallback; known compiled reflection remains feasible implementation work.
+No root translator rebuild/fullCLI cycle: emission selection unchanged. Accepted
+Numbers/RNG/CSV sources/pins/A663 preserved. Latest fullCLI A962FAIL4 before A963.
+
+Provider lookahead found canonical traits already return Result<_,JavaException>:
+add per-operation Value/JavaResult ABI metadata, not a new erased representation.
+Fact facts.rs1757; pack external_packs.rs1908; parse/recipe external_original_
+reference_provider.rs344; runtime237 wraps Ok at hash/null+typed equals/canonical
+hash, plus FIS special hash registry. Preserve defaults/legacy manifests; reject
+unknown/duplicate facts and keep ABI in recipe replay. Java failures retain real
+Throwable identity; capability failures must escape catch(Throwable). Erasure,
+clone/class/identity must execute no behavioral callbacks. Finite direct-header/
+recovery/slot proof still required; metadata alone must grant no URL admission.
+
 A966 — REAL JAVASTRING/NATIVE TEXT BRIDGE VERIFIED — CLI UNFULFILLED
 2026-11-28. Production provider/runtime-wrapper admission remains CLOSED.
 New src/java_net_url_native.rs compiles with the actual emitted String/UTF16,
