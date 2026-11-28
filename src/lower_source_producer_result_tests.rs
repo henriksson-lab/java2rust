@@ -8,6 +8,104 @@ fn source_method<'a>(rust: &'a str, name: &str) -> &'a str {
 }
 
 #[test]
+fn numeric_operands_check_the_instantiated_source_wrapper_before_promotion() {
+    for (wrapper, rust_wrapper, expression) in [
+        ("Integer", "JavaBoxedInteger", "producer.apply(\"value\") == 41"),
+        ("Byte", "JavaBoxedByte", "producer.apply(\"value\") < 128"),
+        ("Short", "JavaBoxedShort", "producer.apply(\"value\") + 1 == -32767"),
+    ] {
+        let source = format!(r#"
+interface Producer<T,E extends Throwable> {{ T apply(java.lang.String text) throws E; }}
+class P {{
+    static boolean run(Producer<java.lang.{wrapper},RuntimeException> producer) {{
+        return {expression};
+    }}
+}}"#);
+        let translated = crate::translate_source(&source);
+        assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+        let method = source_method(&translated.rust, "run");
+        let cast = method.find(&format!("try_downcast_clone::<{rust_wrapper}>"))
+            .unwrap_or_else(|| panic!("check the original inferred wrapper: {method}"));
+        let unbox = method.find("primitive_value()")
+            .unwrap_or_else(|| panic!("unbox at the numeric use: {method}"));
+        assert!(cast < unbox, "checkcast before unboxing/promotion: {method}");
+        assert_eq!(method.matches(".apply(").count(), 1, "one original invocation: {method}");
+        assert!(!method.contains("compile_error!"), "{method}");
+        if wrapper != "Integer" {
+            assert!(!method.contains("try_downcast_clone::<JavaBoxedInteger>"),
+                "promotion must not change the checked wrapper: {method}");
+        }
+    }
+}
+
+#[test]
+fn numeric_operand_recovery_does_not_eagerly_cast_object_uses() {
+    let translated = crate::translate_source(r#"
+interface Producer<T,E extends Throwable> { T apply(java.lang.String text) throws E; }
+class P {
+    static Object run(Producer<java.lang.Integer,RuntimeException> producer) {
+        return producer.apply("value");
+    }
+}"#);
+    assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+    let method = source_method(&translated.rust, "run");
+    assert_eq!(method.matches(".apply(").count(), 1, "{method}");
+    assert!(!method.contains("try_downcast") && !method.contains("primitive_value()"),
+        "Object consumption keeps the canonical reference: {method}");
+}
+
+#[test]
+fn block_lambda_nullable_erasure_preserves_completed_numeric_conversion() {
+    let translated = crate::translate_source(r#"
+interface Producer<T,E extends Throwable> { T apply(java.lang.String text) throws E; }
+class P {
+    static Producer<java.lang.Integer,RuntimeException> make(int[] calls, int[] delta) {
+        return text -> {
+            calls[0]++;
+            if (text == null) return null;
+            return Integer.valueOf(text) + delta[0];
+        };
+    }
+}"#);
+    assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&tree_sitter_rust::LANGUAGE.into()).unwrap();
+    let tree = parser.parse(&translated.rust, None).unwrap();
+    assert!(!tree.root_node().has_error(), "generated Rust must parse");
+    let mut methods = Vec::new();
+    let mut cursor = tree.root_node().walk();
+    for item in tree.root_node().named_children(&mut cursor) {
+        if item.kind() != "impl_item"
+            || item.child_by_field_name("type").map(|ty| &translated.rust[ty.byte_range()]) != Some("P")
+        { continue; }
+        let Some(body) = item.child_by_field_name("body") else { continue; };
+        let mut body_cursor = body.walk();
+        for method in body.named_children(&mut body_cursor) {
+            if method.kind() == "function_item"
+                && method.child_by_field_name("name").map(|name| &translated.rust[name.byte_range()]) == Some("make")
+            { methods.push(method); }
+        }
+    }
+    assert_eq!(methods.len(), 1, "actual source owner's factory");
+    let method = methods[0];
+    let text = &translated.rust[method.byte_range()];
+    assert!(text.contains("Result<Option<JavaErasedValue>, JavaException>"), "{text}");
+    assert!(text.contains("Some(JavaErasedValue::from_java_boxed_integer_with_object_equals("), "{text}");
+    fn has_try_on_some(node: tree_sitter::Node<'_>, rust: &str) -> bool {
+        if node.kind() == "try_expression"
+            && let Some(call) = node.named_child(0)
+            && call.kind() == "call_expression"
+            && call.child_by_field_name("function").is_some_and(|function| &rust[function.byte_range()] == "Some")
+        { return true; }
+        let mut cursor = node.walk();
+        node.named_children(&mut cursor).any(|child| has_try_on_some(child, rust))
+    }
+    assert!(!has_try_on_some(method, &translated.rust),
+        "nullable conversion produces a value, not another Result: {text}");
+    assert_eq!(text.matches("java_integral_parse_text(").count(), 1, "original operand once: {text}");
+}
+
+#[test]
 fn erased_supplier_forwarders_keep_selected_physical_result_without_reerasing_or_checking() {
     let translated = crate::translate_source(r#"
 class P {

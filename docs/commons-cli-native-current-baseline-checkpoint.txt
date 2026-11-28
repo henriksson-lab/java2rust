@@ -1,0 +1,55 @@
+CURRENT FULL CLI NATIVE BASELINE — A989/A991 — DELIVERY UNFULFILLED
+
+The fresh full-scope run /tmp/java2rust-a989-cli-native-baseline-r1 is terminal
+FAIL_DIAGNOSTIC_NOT_ACCEPTANCE. Original JDK19 javac passed. Mandatory original
+metadata passed: exact26 production files plus3 observers,541 production and79
+observer declarations, with original hashes and UTF16 spans independently replayed.
+The untouched CLI pin remains698b238276c0e22e97e4aec703a0b00201d29666. Producer reuse
+allowed only the exact reviewed noncompiled script/doc delta; every compiled
+input and the normal CLI/library pair remained authenticated. Final guards equal
+and all started children reaped.
+
+Producer .tmp/a988-callback-inputs-runtime-r2 normal opt1/debug0:
+ /tmp/java2rust-a988-callback-inputs-runtime-r2/target/debug/new-java2rust
+ dc648f114295ccd62cd4269f91e50388e74518d28dd2f179c20df3b64045468c
+ regular same directory/libnew_java2rust.rlib
+ ddb6fe05bae271efb8b1f1a31dcf8b8da080640f8708615f38414d8c6a289372
+
+All29 real files generated:0 failed generation,0 parse failures,0 unsupported
+statement/member/expression counters and0 stubbed constants. Full assembly passed;
+whole Rust cargo check failed with28 diagnostics:26 coded errors and2 explicit
+callback compile_error refusals. The invalid-pattern scan reports1 file, exactly
+those2 callback refusals. This is not a native runtime or parity pass.
+
+Current diagnostic groups (not independent semantic defects per error):
+9 numeric generic-result recovery;2 retained converter return completion;
+2 abstract Parser shared/mutable adapter;2 qualified Util static reads;
+4 callback-input contracts (2 retained SAM refusals,2 stored-stream mapper ABI);
+6 native String view/ownership;2 native Path/Files operations;1 Properties equality.
+Historical A981 had38 Rust errors. Counts alone do not measure declaration/body
+coverage and do not establish native correctness. Raw unmodelled types393/calls130,
+no-op facade methods68 and unmodelled upcasts59 remain audit obligations;0 counted
+no-op call sites is not proof of unreachable placeholders. Final emitted
+body/storage/initializer dispositions still need reconciliation to original rows.
+
+Measured run: translation1573.5s, assembly271.9s, Rust check9.7s, total1860.0s.
+Profiling is diagnostic-only. A20second CPU sample during emission found repeated
+external pack/member fallback and deep original syntax equality; its percentages
+are not whole-run timing. The lookup improvement planned next keeps all existing
+ownership, alias, ambiguity and precedence rules. No mutable FactSet cache is
+justified by this measurement. Raw parse reuse remains a separate plan, not an
+implemented or accepted optimization.
+
+Native repair evidence is concrete: the same authenticated pair reproduces3
+Integer/Byte/Short operand Rust errors in an independent tiny original-Java-zero
+probe. Fresh full output reproduces converter Some(...)? and raw Parser &self
+forwarders calling &mut methods. The converter shortcut loses completed-value
+metadata after element-only conversion and manual Some. The abstract guard uses
+merged support clones instead of the actual source owner program. These have
+native repair paths; no JVM requirement or scope exclusion is demonstrated.
+
+Next coherent batch: checked numeric operand recovery, complete nullable return
+conversion, separate owning-program proof for abstract adapters, and bounded
+external pack loop inversion. Verify focused compiler contracts and independent
+native state/identity/error fixtures before another full-scope measurement.
+Known callback/String/platform/equality gaps and all delivery gates remain.

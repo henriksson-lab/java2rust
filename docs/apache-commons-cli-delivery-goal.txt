@@ -1,3 +1,21 @@
+A995 SOURCE CONVERSION / OWNER SCOPE VERIFIED — GOAL ACTIVE
+Read docs/commons-cli-native-source-conversion-checkpoint.txt. Checked generic
+numeric operands, full nullable return conversion, actual owning-program abstract
+proof and bounded pack fallback lookup now verified. Compiler21 and freshnormal
+native9 PASS with actual8MiB, final guards/reapingtrue. No full CLI pass; latest
+broad baseline remains pre-repair28errors. Callback/stream, static import, String,
+platform/equality, final body mapping, parity and preservation gates remain.
+All26 original sources/pin and native-only runtime requirement preserved.
+
+A991 FRESH COMPLETE NATIVE BASELINE — GOAL ACTIVE
+Read docs/commons-cli-native-current-baseline-checkpoint.txt. All29 real files
+emitted, independent originaljavac and620declaration census pass. FullRustFAIL28;
+final guards/reapingtrue. This supersedes historical38 as the current diagnostic
+count, not native acceptance. Next batch addresses numeric/return completion,
+abstract owning-program scope and measured pack lookup work. Remaining callback,
+String, platform/equality and full body/provenance/parity gates remain explicit.
+No JVM necessity demonstrated; original pins/scope/native-only requirement kept.
+
 A989 ORIGINAL DECLARATION INVENTORY — GOAL ACTIVE
 Read docs/commons-cli-original-declaration-census-checkpoint.txt. The pinned runner
 now inventories original declarations before translation, preserving parse-time

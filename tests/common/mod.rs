@@ -59,7 +59,9 @@ pub(crate) fn export_runtime_dependencies(
     let mut linked = Vec::new();
     let mut manifest = String::new();
     for &bundle in required {
-        if linked.contains(&bundle) { continue; }
+        if linked.contains(&bundle) {
+            continue;
+        }
         linked.push(bundle);
         let owner = bundle.export_owner(required);
         let destination = crate_dir.join(format!("java-runtime-{}", owner.name()));
@@ -67,8 +69,11 @@ pub(crate) fn export_runtime_dependencies(
             owner.write_to(&destination).unwrap();
             exported.push(owner);
         }
-        manifest.push_str(&format!("{} = {{ path = {:?} }}\n",
-            bundle.cargo_package_name(), bundle.cargo_path_at(&destination)));
+        manifest.push_str(&format!(
+            "{} = {{ path = {:?} }}\n",
+            bundle.cargo_package_name(),
+            bundle.cargo_path_at(&destination)
+        ));
     }
     manifest
 }
@@ -172,15 +177,27 @@ fn native_java_main_entry(main: &str, out: &Path) -> String {
         return main.to_owned();
     }
     let mut parser = tree_sitter::Parser::new();
-    parser.set_language(&tree_sitter_rust::LANGUAGE.into()).unwrap();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .unwrap();
     let tree = parser.parse(main, None).expect("Rust entry parse");
     assert!(!tree.root_node().has_error(), "invalid Rust caller adapter");
     let mut cursor = tree.root_node().walk();
-    let entries = tree.root_node().named_children(&mut cursor).filter(|node| {
-        node.kind() == "function_item" && node.child_by_field_name("name")
-            .is_some_and(|name| name.utf8_text(main.as_bytes()).ok() == Some("main"))
-    }).collect::<Vec<_>>();
-    assert_eq!(entries.len(), 1, "one actual top-level Rust entry is required");
+    let entries = tree
+        .root_node()
+        .named_children(&mut cursor)
+        .filter(|node| {
+            node.kind() == "function_item"
+                && node
+                    .child_by_field_name("name")
+                    .is_some_and(|name| name.utf8_text(main.as_bytes()).ok() == Some("main"))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        entries.len(),
+        1,
+        "one actual top-level Rust entry is required"
+    );
     let body = entries[0].child_by_field_name("body").expect("main body");
     let mut registered = main.to_owned();
     registered.insert_str(body.start_byte() + 1,
@@ -442,14 +459,28 @@ pub(crate) fn cargo_verify_generated_modules_with_dependencies(
 }
 
 pub(crate) fn cargo_verify_generated_modules_with_expected_tests(
-    crate_name: &str, modules: Vec<GeneratedCrateModule>, edition: &str,
-    dependencies: &[(&str, &Path)], expected_tests: usize,
+    crate_name: &str,
+    modules: Vec<GeneratedCrateModule>,
+    edition: &str,
+    dependencies: &[(&str, &Path)],
+    expected_tests: usize,
 ) {
-    let run=cargo_run_generated_modules_with_dependencies(crate_name,modules,"test",edition,dependencies);
-    verify_generated_crate_run(run,crate_name,"test",Some(expected_tests));
+    let run = cargo_run_generated_modules_with_dependencies(
+        crate_name,
+        modules,
+        "test",
+        edition,
+        dependencies,
+    );
+    verify_generated_crate_run(run, crate_name, "test", Some(expected_tests));
 }
 
-fn verify_generated_crate_run(run: GeneratedCrateRun, crate_name:&str, cargo_command:&str, expected_tests:Option<usize>) {
+fn verify_generated_crate_run(
+    run: GeneratedCrateRun,
+    crate_name: &str,
+    cargo_command: &str,
+    expected_tests: Option<usize>,
+) {
     let timeout = generated_crate_verify_timeout();
     let Some(status) = run.output.status else {
         panic!(
@@ -467,9 +498,18 @@ fn verify_generated_crate_run(run: GeneratedCrateRun, crate_name:&str, cargo_com
     }
     if let Some(expected) = expected_tests {
         assert!(expected > 0, "generated test cohort must be nonempty");
-        let passed: usize = run.output.stdout.lines().filter_map(|line| {
-            line.strip_prefix("test result: ok. ")?.split_whitespace().next()?.parse::<usize>().ok()
-        }).sum();
+        let passed: usize = run
+            .output
+            .stdout
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("test result: ok. ")?
+                    .split_whitespace()
+                    .next()?
+                    .parse::<usize>()
+                    .ok()
+            })
+            .sum();
         if passed != expected {
             keep_sources_discard_build_artifacts(&run.crate_dir);
             panic!("generated test census differs for {crate_name}: expected {expected}, passed {passed}\n{}",run.output.stdout);

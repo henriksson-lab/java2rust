@@ -1,0 +1,75 @@
+NATIVE SOURCE CONVERSION / OWNER SCOPE CHECKPOINT — A991–A995
+FULL CLI DELIVERY REMAINS UNFULFILLED
+
+Numeric arithmetic/comparison operands now consume the selected generic SOURCE
+result through the existing checked primitive destination conversion. The exact
+instantiated wrapper is checked before null unboxing and numeric promotion;
+Byte/Short are not mistaken for Integer. Producer signatures stay canonical and
+Object/forwarding uses retain their original reference. The source call executes
+once and its Java error/result completion remains intact.
+
+The nullable erased-object shortcut now converts to the complete original slot.
+Its prior element-only conversion followed by manual Some discarded the numeric
+conversion completion receipt, so return lowering applied ? to Option. Existing
+clone-before-erasure checks remain; no global Some or fallibility rule changed.
+
+Abstract payload checks now receive the actual owning source program separately
+from the merged support inventory. This preserves strict declaration pointer and
+original abstract-modifier proofs while retaining imported interface/hierarchy
+information. The old entrypoints retain their original same-program behavior.
+The real multiunit path no longer asks a primary owner to match a support clone.
+
+External pack fallback matches member-owner names once across the same six fact
+lists, then tests pack ownership. Existing qualified/simple alias rules, duplicate
+pack equality, ambiguity, last-winner precedence and post-selection mapping-mode
+checks remain. Query-local dedup introduces no stale mutable-FactSet cache. Tests
+prove matching work independent of pack count and compare real catalog results
+against the original scan; a full-corpus speedup is not yet measured.
+
+Compiler evidence
+.tmp/a993-source-conversion-units-r3 terminal compiler-units-only PASS21, actual
+RUST_MIN_STACK=8388608, final guards equal, all started children reaped. Includes
+numeric recovery/Object/widening, nullable block return, original-context controls,
+abstract owner/detached/modifier controls and pack alias/mode/mutation/equivalence.
+R1 compiled but refused an incorrectly registered test-path census before tests.
+Same-artifact R2 corrected only selection paths and proved compiled dependencies:
+20 pass,1 fixture failure because its result was inferred nonnullable. R3 adds a
+genuine null branch to exercise the intended optional contract; assertions and
+production admission checks remain strict. Earlier evidence remains preserved.
+
+Fresh normal producer .tmp/a995-source-conversion-runtime-r1, opt1/debug0:
+ /tmp/java2rust-a995-source-conversion-runtime-r1/target/debug/new-java2rust
+ d43d03acb217214043b3436151bc0647109dbb43138bcb004dde73ec1b8dc3de
+ regular same directory/libnew_java2rust.rlib
+ 414737ea5d1f8d4c66ee5b46f9778a562b81fe491d072eb68af4a8043c2fb156
+Terminal PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE: all9 selected outer
+cases pass, actual8MiB stack, final source/artifact guards equal and all children
+reaped. New native cases check Integer/Byte/Short numeric uses and once/null
+behavior; retained block/expression producers with mutable captures, nullable
+returns, original parse/sentinel errors; and multiunit abstract inherited dispatch
+with interface aliases, mutable state, same input identity and independent objects.
+Six preservation cases cover retained/native-object callbacks, source results,
+owning ingress and expression callback reflection. Original Java algorithms remain
+unchanged and native adapters only invoke run()->0 with Java unavailable.
+
+Scope
+No fresh full CLI compile or behavioral pass follows from these focused results.
+The pre-repair current full baseline A989 remains RustFAIL28; see
+commons-cli-native-current-baseline-checkpoint.txt. Callback binding/stored-stream,
+qualified static import, String view/ownership, Path/Files and Properties equality
+gaps remain. Original member-to-final-body/storage/initializer coverage, complete
+native parity and justified broader Numbers/RNG/CSV preservation remain required.
+Character and wrong-wrapper runtime cases were not added here; existing checked
+recovery is reused rather than claiming new full numeric acceptance.
+
+Tiny controls using the OLD baseline producer independently pass unused Consumer
+and throw-only Comparator inputs with null/sentinel identity, a package-only
+variant and an Option-name variant. None reproduces the full callback refusal,
+so those properties alone do not justify weakening the physical input guard.
+All known current gaps have native repair paths; no JVM necessity or scope waiver
+is established. The original26-file pin and longer-term backlog are unchanged.
+
+The shared test helper diff contains rustfmt layout and optional trailing commas,
+introduced by recursive formatting before freezing. String literals are unchanged. Its exact formatted bytes were included in the unit and normal
+verification above; no helper algorithm or assertion changed. Future formatting
+uses skip_children to respect file ownership.

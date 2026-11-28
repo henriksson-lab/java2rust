@@ -287,6 +287,37 @@ UNIT_CONTRACTS['native-callback-inputs-completion'] = [
     'class_initialization::plan::tests::source_default_interface_after_native_consumer_keeps_order_and_own_initialization',
 ]
 
+UNIT_ONLY_COHORTS.add('native-source-conversion')
+COHORTS['native-source-conversion'] = {}
+UNIT_CONTRACTS['native-source-conversion'] = [
+    'lower::source_producer_result_contracts::numeric_operands_check_the_instantiated_source_wrapper_before_promotion',
+    'lower::source_producer_result_contracts::numeric_operand_recovery_does_not_eagerly_cast_object_uses',
+    'lower::source_producer_result_contracts::block_lambda_nullable_erasure_preserves_completed_numeric_conversion',
+    'lower::source_producer_result_contracts::generic_result_checks_instantiated_wrapper_before_primitive_widening',
+    'lower::source_producer_result_contracts::erased_supplier_forwarders_keep_selected_physical_result_without_reerasing_or_checking',
+    'representation_lowering::type_emission_tests::abstract_payload_proof_uses_owning_unit_without_losing_interface_inventory',
+    'representation_lowering::type_emission_tests::abstract_payload_reference_role_replays_original_modifier_and_exact_owner',
+    'representation_lowering::type_emission_tests::representation_lowering_keeps_abstract_surface_without_raw_reference_endpoint',
+    'facts::tests::pack_member_fallback_contracts::all_six_member_families_preserve_package_identity_and_ownership',
+    'facts::tests::pack_member_fallback_contracts::duplicates_ambiguity_last_winner_and_mapping_mode_order_remain_distinct',
+    'facts::tests::pack_member_fallback_contracts::fresh_queries_observe_append_extend_in_place_changes_and_reordering',
+    'facts::tests::pack_member_fallback_contracts::actual_builtin_catalog_queries_match_the_old_scan',
+    'facts::tests::pack_member_fallback_contracts::member_matching_work_is_independent_of_pack_count',
+    'facts::tests::constructor_pack_group_does_not_make_unrelated_types_competing_owners',
+    'facts::tests::duplicate_pack_evidence_preserves_unambiguous_simple_owner',
+    'coercion::conversion_completion_contracts::optional_conversion_value_does_not_propagate_a_second_result',
+    'coercion::conversion_completion_contracts::scalar_panic_recovery_recovers_operand_once_without_unwrapping_scalar',
+    'coercion::conversion_completion_contracts::conversion_boundary_does_not_discharge_a_new_outer_call',
+    'coercion::conversion_completion_contracts::recovery_respects_deferred_closure_tries_inside_operand',
+    'lower::source_frame_contracts::class_literal_context_still_requires_the_original_current_body_node',
+    'lower::source_frame_contracts::owned_class_literals_in_expression_callbacks_retain_the_creator_context',
+]
+COHORTS['native-source-conversion-runtime'] = {
+    'native_source_conversion_contracts': None,
+    'native_abstract_source_scope_contracts': None,
+    **COHORTS['native-callback-inputs-runtime'],
+}
+
 
 def require_no_symlink_chain(path):
     for candidate in (path, *path.parents):

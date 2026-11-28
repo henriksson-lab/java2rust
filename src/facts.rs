@@ -204,6 +204,7 @@ pub struct HierarchyFactLookupIndex<'a> {
 
 #[cfg(test)]
 thread_local! {
+    static EXTERNAL_PACK_MEMBER_MATCH_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static HIERARCHY_LOOKUP_INDEX_BUILD_COUNT: std::cell::Cell<usize> = const {
         std::cell::Cell::new(0)
     };
@@ -1005,16 +1006,23 @@ impl<'a> ExternalFactLookupIndex<'a> {
         &self,
         type_name: &str,
     ) -> Option<&'a ExternalLibraryPackFact> {
-        // This fallback is rare: direct pack ownership is checked first.
-        // Building a complete member-to-pack cross-index in `new` made every
-        // ordinary API lookup pay for it, even when no pack lookup followed.
+        // Match each member owner once, rather than repeating alias lookup for
+        // every pack. This is query-local: public FactSet mutation needs no
+        // invalidation policy, and ordinary API lookups build no pack index.
+        if self.facts.external_library_packs.is_empty() {
+            return None;
+        }
+        let member_owners = self.matching_external_pack_member_owners(type_name);
+        if member_owners.is_empty() {
+            return None;
+        }
         let indices = self
             .facts
             .external_library_packs
             .iter()
             .enumerate()
             .filter_map(|(index, pack)| {
-                self.external_pack_has_member_for_type(pack, type_name)
+                member_owners.iter().any(|owner| external_pack_owns_type(pack, owner))
                     .then_some(index)
             })
             .collect::<Vec<_>>();
@@ -1036,6 +1044,29 @@ impl<'a> ExternalFactLookupIndex<'a> {
             .map(|index| &self.facts.external_library_packs[index])
     }
 
+    fn matching_external_pack_member_owners(&self, type_name: &str) -> Vec<&'a str> {
+        let member_type_matches = |member_type: &str| {
+            #[cfg(test)]
+            EXTERNAL_PACK_MEMBER_MATCH_COUNT.with(|count| count.set(count.get() + 1));
+            if type_name.contains('.') {
+                external_type_name_directly_matches(member_type, type_name)
+            } else {
+                external_type_name_matches(member_type, type_name)
+            }
+        };
+        let owners = self.facts.external_api_effect_facts.iter()
+            .filter_map(|fact| fact.receiver_type.as_deref())
+            .chain(self.facts.external_constructor_facts.iter().map(|fact| fact.type_name.as_str()))
+            .chain(self.facts.external_field_facts.iter().map(|fact| fact.field.type_name.as_str()))
+            .chain(self.facts.external_crate_api_mapping_facts.iter().map(|fact| fact.receiver_type.as_str()))
+            .chain(self.facts.external_crate_type_mapping_facts.iter().map(|fact| fact.type_name.as_str()))
+            .chain(self.facts.external_crate_constructor_mapping_facts.iter().map(|fact| fact.type_name.as_str()));
+        let mut seen = HashSet::new();
+        owners.filter(|owner| member_type_matches(owner) && seen.insert(*owner)).collect()
+    }
+
+    // Independent old nested scan retained only as a differential test oracle.
+    #[cfg(test)]
     fn external_pack_has_member_for_type(
         &self,
         pack: &ExternalLibraryPackFact,
@@ -6052,6 +6083,204 @@ fn push_java_type_conflict(
 mod tests {
     use super::*;
     use crate::java_ir::PrimitiveType;
+
+    mod pack_member_fallback_contracts {
+        use super::*;
+
+        fn pack(prefix: &str) -> ExternalLibraryPackFact {
+            ExternalLibraryPackFact {
+                pack_name: "example.pack".into(), package_prefix: prefix.into(),
+                mode: ExternalLibraryMode::RustCrateMapping, coverage: ExternalApiCoverage::Mapped,
+                rust_target: Some("example_runtime".into()), string_abi: ExternalStringAbi::Utf8,
+                provenance: FactProvenance::ExternalLibraryPack,
+            }
+        }
+
+        fn member(family: usize, owner: &str) -> FactSet {
+            let mut facts = FactSet::default();
+            let provenance = FactProvenance::ExternalLibraryPack;
+            match family {
+                0 => facts.external_api_effect_facts.push(ExternalApiEffectFact {
+                    method_name: "read".into(), receiver_type: Some(owner.into()), arg_count: Some(0),
+                    parameter_patterns: None, role: ExternalApiRole::Getter,
+                    receiver_mutability: ReceiverMutabilityFact::ReadOnly,
+                    return_type: Some(JavaType::Primitive(PrimitiveType::Int)),
+                    return_nullability: NullabilityState::DefinitelyNonNull, thrown: vec![], provenance,
+                }),
+                1 => facts.external_constructor_facts.push(ExternalConstructorFact {
+                    type_name: owner.into(), arg_types: vec![], provenance,
+                }),
+                2 => facts.external_field_facts.push(ExternalFieldFact {
+                    field: FieldKey::named(owner, "value"), field_type: Some(JavaType::String),
+                    field_kind: ExternalFieldKind::InstanceField, provenance,
+                }),
+                3 => facts.external_crate_api_mapping_facts.push(ExternalCrateApiMappingFact {
+                    receiver_type: owner.into(), method_name: "read".into(), arg_count: Some(0),
+                    rust_name: "read".into(), provenance,
+                }),
+                4 => facts.external_crate_type_mapping_facts.push(ExternalCrateTypeMappingFact {
+                    type_name: owner.into(), rust_type_name: "Widget".into(),
+                    reference_identity_method: None, provenance,
+                }),
+                5 => facts.external_crate_constructor_mapping_facts.push(ExternalCrateConstructorMappingFact {
+                    pack_name: Some("unrelated.label".into()), type_name: owner.into(), arg_count: 0,
+                    rust_type_name: Some("Widget".into()), rust_name: "new".into(), provenance,
+                }),
+                _ => unreachable!(),
+            }
+            facts
+        }
+
+        // Old pack-first scan is deliberately independent of the new owner
+        // preselection. Keep winner order and structural duplicate semantics.
+        fn old_fallback<'a>(facts: &'a FactSet, query: &str) -> Option<&'a ExternalLibraryPackFact> {
+            let lookup = facts.external_lookup_index();
+            let matches = facts.external_library_packs.iter()
+                .filter(|pack| lookup.external_pack_has_member_for_type(pack, query))
+                .collect::<Vec<_>>();
+            let selected = *matches.last()?;
+            if !query.contains('.') && matches.iter().any(|pack| **pack != *selected) {
+                return None;
+            }
+            Some(selected)
+        }
+
+        fn old_public<'a>(facts: &'a FactSet, query: &str, mapped: bool) -> Option<&'a ExternalLibraryPackFact> {
+            facts.external_library_packs.iter().rev().find(|pack|
+                (!mapped || pack.mode == ExternalLibraryMode::RustCrateMapping)
+                    && external_pack_directly_owns_type(pack, query))
+                .or_else(|| facts.external_library_packs.iter().rev().find(|pack|
+                    (!mapped || pack.mode == ExternalLibraryMode::RustCrateMapping)
+                        && external_pack_owns_type(pack, query)))
+                .or_else(|| old_fallback(facts, query)
+                    .filter(|pack| !mapped || pack.mode == ExternalLibraryMode::RustCrateMapping))
+        }
+
+        fn position(facts: &FactSet, selected: Option<&ExternalLibraryPackFact>) -> Option<usize> {
+            selected.map(|selected| facts.external_library_packs.iter()
+                .position(|pack| std::ptr::eq(pack, selected)).unwrap())
+        }
+
+        fn compare(facts: &FactSet, query: &str) {
+            let lookup = facts.external_lookup_index();
+            assert_eq!(position(facts, lookup.external_pack_with_member_for_type(query)),
+                position(facts, old_fallback(facts, query)), "fallback {query}");
+            assert_eq!(position(facts, facts.external_library_pack_for_type(query)),
+                position(facts, old_public(facts, query, false)), "public {query}");
+            assert_eq!(position(facts, facts.external_rust_crate_mapping_pack_for_type(query)),
+                position(facts, old_public(facts, query, true)), "mapped {query}");
+        }
+
+        #[test]
+        fn all_six_member_families_preserve_package_identity_and_ownership() {
+            for family in 0..6 {
+                let mut facts = member(family, "example.Widget");
+                facts.external_library_packs.push(pack("example"));
+                let lookup = facts.external_lookup_index();
+                assert!(lookup.external_pack_with_member_for_type("Widget").is_some(), "family {family}");
+                assert!(lookup.external_pack_with_member_for_type("example.Widget").is_some());
+                assert!(lookup.external_pack_with_member_for_type("other.Widget").is_none());
+                for query in ["Widget", "example.Widget", "other.Widget", "example_widget", "Missing"] {
+                    compare(&facts, query);
+                }
+                facts.external_library_packs[0].package_prefix = "unrelated".into();
+                assert!(facts.external_lookup_index().external_pack_with_member_for_type("Widget").is_none(),
+                    "matching a member does not prove another pack owns it");
+            }
+            let mut global = member(0, "example.Widget");
+            global.external_api_effect_facts[0].receiver_type = None;
+            global.external_library_packs.push(pack("example"));
+            assert!(global.external_lookup_index().external_pack_with_member_for_type("Widget").is_none());
+        }
+
+        #[test]
+        fn duplicates_ambiguity_last_winner_and_mapping_mode_order_remain_distinct() {
+            let mut facts = member(3, "example.Outer.Inner");
+            let original = pack("example");
+            facts.external_library_packs = vec![original.clone(), original.clone()];
+            let lookup = facts.external_lookup_index();
+            assert_eq!(position(&facts, lookup.external_pack_with_member_for_type("Inner")), Some(1));
+            for axis in 0..5 {
+                let mut different = original.clone();
+                match axis {
+                    0 => different.rust_target = Some("other_runtime".into()),
+                    1 => different.coverage = ExternalApiCoverage::Conservative,
+                    2 => different.string_abi = ExternalStringAbi::Utf16,
+                    3 => different.provenance = FactProvenance::UserOverride,
+                    _ => different.mode = ExternalLibraryMode::ExternalFactModel,
+                }
+                facts.external_library_packs[1] = different;
+                assert!(facts.external_lookup_index().external_pack_with_member_for_type("Inner").is_none());
+                assert_eq!(position(&facts, facts.external_lookup_index()
+                    .external_pack_with_member_for_type("example.outer.inner")), Some(1));
+                for query in ["Inner", "Outer.Inner", "Outer_Inner", "Outer$Inner", "example.Outer.Inner", "other.Inner"] {
+                    compare(&facts, query);
+                }
+            }
+            // Mapping-mode filtering happens after the common fallback winner:
+            // prefiltering packs would incorrectly turn ambiguous Inner positive.
+            assert!(facts.external_rust_crate_mapping_pack_for_type("Inner").is_none());
+            // Direct qualified mapping remains a separate, earlier selection.
+            assert_eq!(position(&facts, facts.external_rust_crate_mapping_pack_for_type("example.Outer.Inner")), Some(0));
+        }
+
+        #[test]
+        fn fresh_queries_observe_append_extend_in_place_changes_and_reordering() {
+            let mut facts = FactSet::default();
+            facts.external_library_packs.push(pack("example"));
+            assert!(facts.external_library_pack_for_type("Widget").is_none());
+            facts.extend_from(member(1, "example.Widget"));
+            assert!(facts.external_library_pack_for_type("Widget").is_some());
+            compare(&facts, "Widget");
+            let mut competing = facts.external_library_packs[0].clone();
+            competing.pack_name = "other.pack".into();
+            facts.external_library_packs.push(competing);
+            assert!(facts.external_library_pack_for_type("Widget").is_none());
+            facts.external_library_packs[1] = facts.external_library_packs[0].clone();
+            assert!(facts.external_library_pack_for_type("Widget").is_some());
+            facts.external_constructor_facts[0].type_name = "foreign.Widget".into();
+            assert!(facts.external_library_pack_for_type("Widget").is_none());
+            facts.external_library_packs[1].package_prefix = "foreign".into();
+            assert_eq!(position(&facts, facts.external_library_pack_for_type("Widget")), Some(1));
+            facts.external_library_packs.swap(0, 1);
+            assert_eq!(position(&facts, facts.external_library_pack_for_type("Widget")), Some(0));
+            facts.external_library_packs[0].provenance = FactProvenance::UserOverride;
+            for query in ["Widget", "foreign.Widget", "example.Widget"] { compare(&facts, query); }
+        }
+
+        #[test]
+        fn actual_builtin_catalog_queries_match_the_old_scan() {
+            let facts = crate::external_packs::builtin_external_library_pack_facts();
+            assert!(!facts.external_library_packs.is_empty());
+            for query in ["java.nio.ByteBuffer", "ByteBuffer", "java.io.PrintWriter", "PrintWriter",
+                "java.math.BigInteger", "BigInteger", "other.BigInteger", "unknown.Missing"] {
+                compare(facts, query);
+            }
+            for owner in facts.external_constructor_facts.iter().take(3).map(|fact| fact.type_name.as_str()) {
+                compare(facts, owner);
+                compare(facts, owner.rsplit('.').next().unwrap());
+            }
+        }
+
+        #[test]
+        fn member_matching_work_is_independent_of_pack_count() {
+            let mut facts = FactSet::default();
+            for family in 0..6 { facts.extend_from(member(family, "example.Widget")); }
+            facts.external_library_packs.push(pack("example"));
+            for count in [1, 24] {
+                facts.external_library_packs.resize(count, pack("example"));
+                EXTERNAL_PACK_MEMBER_MATCH_COUNT.with(|calls| calls.set(0));
+                assert!(facts.external_lookup_index().external_pack_with_member_for_type("Widget").is_some());
+                assert_eq!(EXTERNAL_PACK_MEMBER_MATCH_COUNT.with(std::cell::Cell::get), 6,
+                    "query matching visits the six member lists once, not once per pack");
+            }
+            facts.external_library_packs.clear();
+            EXTERNAL_PACK_MEMBER_MATCH_COUNT.with(|calls| calls.set(0));
+            assert!(facts.external_lookup_index().external_pack_with_member_for_type("Widget").is_none());
+            assert_eq!(EXTERNAL_PACK_MEMBER_MATCH_COUNT.with(std::cell::Cell::get), 0);
+        }
+    }
+
 
     #[test]
     fn facade_overloads_rank_legal_primitive_invocation_conversions() {

@@ -5054,10 +5054,31 @@ pub(crate) fn trait_impl_emissions_with_emitted_methods_and_canonical_results(
     emitted_methods: Option<&HashSet<String>>,
     canonical_factory: Option<&dyn Fn(&RustSlotShape, &RustSlotShape) -> Option<String>>,
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Vec<String> {
+    trait_impl_emissions_with_source_program_and_canonical_results(
+        representations, program, program, ty, signatures, facts, exceptions,
+        emitted_methods, canonical_factory, runtime_fragments,
+    )
+}
+
+/// The emitted declaration belongs to `owning_source_program`, while interface
+/// and inherited method selection can require the separate merged inventory.
+/// Keep exact original-declaration authority tied to its actual owning tree.
+pub(crate) fn trait_impl_emissions_with_source_program_and_canonical_results(
+    representations: &RepresentationPlan,
+    program: &Program,
+    owning_source_program: &Program,
+    ty: &TypeDecl,
+    signatures: &SignaturePlan,
+    facts: &FactSet,
+    exceptions: &ProgramExceptionPlan,
+    emitted_methods: Option<&HashSet<String>>,
+    canonical_factory: Option<&dyn Fn(&RustSlotShape, &RustSlotShape) -> Option<String>>,
+    runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>,
+) -> Vec<String> {
     runtime_fragments.transaction_value(|runtime_fragments| {
 
     if representations.abstract_owner_has_no_runtime_instances(&ty.name)
-        || representations.abstract_source_payload_is_not_reference(ty, program)
+        || representations.abstract_source_payload_is_not_reference(ty, owning_source_program)
     {
         return Vec::new();
     }
@@ -14200,6 +14221,47 @@ abstract class AbstractModule implements Module {
         let changed_plan = plan_representations(&changed, &resolved.facts);
         assert!(!changed_plan.abstract_source_payload_is_not_reference(&changed.types[1], &changed),
             "a mutated current modifier cannot erase an originally concrete reference endpoint");
+    }
+
+    #[test]
+    fn abstract_payload_proof_uses_owning_unit_without_losing_interface_inventory() {
+        let owner = parse_java_source("abstract class ScopeBase implements ScopeContract { int state; public int next() { return ++state; } }");
+        let inventory = parse_java_source("interface ScopeContract { int next(); } class ScopeConcrete implements ScopeContract { public int next() { return 7; } }");
+        assert!(!owner.diagnostics.has_errors() && !inventory.diagnostics.has_errors());
+        let mut merged = owner.program;
+        merged.types.extend(inventory.program.types);
+        let resolved = resolve_program(&merged, owner.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let representations = plan_representations(&resolved.program, &resolved.facts);
+        let usage = analyze_usage(&resolved.program);
+        let signatures = solve_signatures_with_facts(&resolved.program, &representations, &usage, &resolved.facts);
+        // This distinct owning tree models per-unit resolution versus the
+        // batch's cloned merged support inventory. Original syntax is retained.
+        let mut owning = resolved.program.clone();
+        owning.types.retain(|ty| ty.name == "ScopeBase");
+        let base = &owning.types[0];
+        assert!(!representations.abstract_owner_has_no_runtime_instances(&base.name),
+            "exercise the exact original abstract-layout proof, not another omission tier");
+        assert!(!representations.abstract_source_payload_is_not_reference(base, &resolved.program),
+            "merged inventory cannot authenticate a foreign declaration pointer");
+        assert!(representations.abstract_source_payload_is_not_reference(base, &owning));
+        assert!(base.members.iter().any(|member| matches!(member,
+            Member::Method(method) if method.name == "next" && method.body.is_some())));
+        let fragments = crate::runtime_support::FragmentBuilder::new(None);
+        let omitted = super::trait_impl_emissions_with_source_program_and_canonical_results(
+            &representations, &resolved.program, &owning, base, &signatures,
+            &resolved.facts, &ProgramExceptionPlan::default(), None, None, &fragments);
+        assert!(omitted.is_empty(), "noninstantiable layout has no raw reference adapter: {omitted:?}");
+        let concrete = resolved.program.types.iter().find(|ty| ty.name == "ScopeConcrete").unwrap();
+        let concrete_items = super::trait_impl_emissions_with_source_program_and_canonical_results(
+            &representations, &resolved.program, &resolved.program, concrete, &signatures,
+            &resolved.facts, &ProgramExceptionPlan::default(), None, None, &fragments);
+        assert!(concrete_items.iter().any(|item| item.contains("ScopeContract") && item.contains("next(")),
+            "separate support interface inventory remains available: {concrete_items:?}");
+        let detached = base.clone();
+        assert!(!representations.abstract_source_payload_is_not_reference(&detached, &owning));
+        let mut duplicate = owning.clone(); duplicate.types.push(base.clone());
+        assert!(!representations.abstract_source_payload_is_not_reference(&duplicate.types[0], &duplicate));
     }
 
     #[test]

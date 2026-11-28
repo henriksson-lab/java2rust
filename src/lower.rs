@@ -4270,9 +4270,10 @@ fn lower_type(
     let canonical_result_factory = |actual: &RustSlotShape, target: &RustSlotShape| {
         source_producer_bridge_canonical_factory(actual, target, ctx)
     };
-    for item in crate::representation_lowering::trait_impl_emissions_with_emitted_methods_and_canonical_results(
+    for item in crate::representation_lowering::trait_impl_emissions_with_source_program_and_canonical_results(
         ctx.representations,
         ctx.support_local_type_program,
+        ctx.program,
         ty,
         ctx.signatures,
         ctx.facts,
@@ -55692,6 +55693,28 @@ fn lower_numeric_binary_operand(
     refinements: &ExprRefinements,
 ) -> RustExpr {
     let numeric_ty = numeric_operand_java_type(expr, env, ctx);
+
+    // Generic SOURCE calls deliberately retain their canonical reference ABI.
+    // Numeric consumption must check the instantiated wrapper and unbox it
+    // before binary promotion, just as a primitive assignment/return does.
+    // Do not guess a wrapper from the opposite operand or specialize the
+    // producer's erased signature.
+    if let JavaType::Primitive(primitive) = &numeric_ty
+        && crate::types::is_numeric_primitive_type(*primitive)
+        && let Some(actual) = physical_source_erased_result_shape(expr, ctx)
+        && (crate::effective_facts::EffectiveFacts::new(ctx.facts)
+                .native_boxed_number_primitive(actual.nominal_java_type()) == Some(*primitive)
+            || (*primitive == PrimitiveType::Char
+                && crate::java_character_reference_plan::selected(
+                    actual.nominal_java_type(), env.type_env(), ctx.facts)))
+        && let Some(value) = lower_selected_erased_source_result_for_slot(
+            expr, env,
+            &Slot::Assignment(RustSlotShape::for_storage(JavaType::Primitive(*primitive))),
+            ctx, refinements,
+        )
+    {
+        return value;
+    }
 
     if let JavaType::Primitive(primitive) = &numeric_ty
         && let Some(value) = lower_sequence_get_call_expr_for_slot(
@@ -125475,12 +125498,15 @@ fn lower_non_optional_value_for_optional_erased_object_slot(
         // Object-slot path does; copying the resulting Box would be too late.
         lowered_value = apply_clone_projection(lowered_value);
     }
-    Some(option_some_projection(apply_expr_to_slot_via_plan(
+    // The complete destination plan owns both erasure and its nullable shell.
+    // Adding Some after an element-only conversion loses that conversion's
+    // completed-value receipt, allowing return lowering to apply ? to Option.
+    Some(apply_expr_to_slot_via_plan(
         lowered_value,
         actual.clone(),
-        &Slot::Assignment(target_element),
+        slot,
         ctx.facts,
-    )))
+    ))
 }
 
 fn lower_map_entry_set_expr_for_set_slot(
