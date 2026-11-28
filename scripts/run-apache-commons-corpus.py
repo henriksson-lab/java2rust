@@ -20,6 +20,7 @@ from checkpoint_process import run_child
 from checkpoint_support import (atomic_json, check_frozen_tree, lifecycle_ok,
                                 relative_rows, source_paths)
 from jvm_component_dep_info import recreate_proof
+from source_declaration_census import validate_census
 
 
 REVIEWED_STANDALONE_TEST_RECIPES = frozenset({
@@ -219,6 +220,7 @@ def main():
         return path
     for path in [Path(__file__), registry, REPO / 'scripts/checkpoint_process.py',
                  REPO / 'scripts/checkpoint_support.py', REPO / 'scripts/jvm_component_dep_info.py',
+                 REPO / 'scripts/source_declaration_census.py', REPO / 'scripts/SourceDeclarationCensus.java',
                  checkpoint / 'RESULT.json', checkpoint / 'ROLES.json', checkpoint / 'SOURCE-ROWS.json',
                  checkpoint / 'DEP-INFO-PROOF.json', build_log, javac, java,
                  jdk / 'lib/modules', jdk / 'lib/libjava.so', jdk / 'lib/server/libjvm.so',
@@ -363,6 +365,24 @@ def main():
         stage_run('javac', [str(javac), '-encoding', row.get('source_encoding', 'UTF-8'),
                            '-d', str(out / 'java-classes'), *java_sources], out)
         snapshots[str(out / 'java-classes')] = files_below(out / 'java-classes')
+        # This independent metadata helper never generates or executes scanned
+        # production classes. Capture original declarations before javac inserts
+        # implicit members, and retain those derived members separately.
+        helper_classes = out / 'declaration-census-helper'
+        stage_run('declaration-census-build', [str(javac), '-encoding', 'UTF-8', '-proc:none',
+                  '-d', str(helper_classes), str(REPO / 'scripts/SourceDeclarationCensus.java')], out)
+        snapshots[str(helper_classes)] = files_below(helper_classes)
+        census_path = out / 'original-declarations.json'
+        stage_run('declaration-census', [str(java), '-cp', str(helper_classes),
+                  'SourceDeclarationCensus', str(out / 'staged'), str(census_path),
+                  row.get('source_encoding', 'UTF-8')], out)
+        retain(census_path)
+        expected_inputs = {path: value['sha256'] for path, value
+                           in {**result['sources'], **result['extensions']}.items()}
+        result['original_declarations'] = dict(path=str(census_path), sha256=sha(census_path),
+            **validate_census(json.loads(census_path.read_text()), out / 'staged', expected_inputs,
+                              set(result['sources']), row.get('source_encoding', 'UTF-8')))
+        save()
         command = ['bash', str(REPO / 'scripts/translate-focused-package.sh'), '--primary',
                    str(out / 'staged'), '--out', str(out / 'translation'), '--jobs', str(args.jobs),
                    '--skip-resolver-bench', '--offline-cargo', '--external-pack-manifest', str(manifest), *fact_arguments]

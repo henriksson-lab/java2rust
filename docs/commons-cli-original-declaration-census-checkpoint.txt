@@ -1,0 +1,51 @@
+ORIGINAL DECLARATION CENSUS CHECKPOINT — A989 — CLI DELIVERY UNFULFILLED
+
+The pinned corpus runner now inventories original source declarations after its
+independent original javac step and before translation. The JDK public-API helper
+captures source membership, modifiers, offsets and source slices before analysis
+inserts default constructors or implicit super calls. Analysis then supplies
+original owner identities, erased descriptors and effective modifiers. Explicit
+and analyze-derived members remain separate. Annotation processing and implicit
+compilation are disabled; scanned production classes are never executed here.
+
+Every original source file, including package-info, has an exact path/hash row.
+Explicit rows cover nested/local/anonymous types, constructors, every method and
+overload, fields with initializer spans, and static/instance initializer blocks.
+The helper rejects unresolved typed declarations, invalid required spans and
+duplicate identities. The runner independently checks the exact staged input set,
+original hashes, declaration owners and all UTF16 source-span hashes. Production
+and observer counts come from the pinned source mapping, not name heuristics.
+Helper source, helper classes and output metadata join guarded evidence.
+
+Fresh .tmp/a989-original-census-smoke is PASS_ORIGINAL_METADATA_ONLY_NOT_RUST_BODY_ADMISSION.
+It analyzed the unchanged retained A981 packet: all26 production files and3
+maintained observer files. Source/tool guards equal; both metadata subprocesses
+exit0 and are reaped. Original production has541 explicit rows:31 types,323
+methods,31 constructors,155 fields and1 static initializer. Observers have79
+explicit rows:14 types,39 methods,8 constructors,17 fields and1 static initializer.
+The combined620 rows retain exact source spans;16 analyze-derived members are
+separate. The production-only scanner found12 implicit constructors. This agrees
+with the earlier independent original classfile inventory:43 constructors=31+12,
+and344 ordinary methods=323 source methods+21 synthetic methods.
+
+All5 focused metadata tests PASS with explicit JDK19. They cover private/generic/
+overloaded members, nested/local/anonymous owners, implicit constructors, multiple
+field declarations, initializer blocks, enum and interface implicit members,
+Unicode/UTF16 and Latin1 source-span replay, nonfinite constants, unresolved
+metadata rejection, and independent validator tamper rejection. General checkpoint
+verifier tests also PASS53. These checks do not run scanned production algorithms.
+
+Use the maintained scripts/run-apache-commons-corpus.py command as before; the
+census stage is mandatory and requires no separate opt-in. It writes
+original-declarations.json and the summarized original_declarations RESULT field.
+The helper alone accepts SOURCE_ROOT OUTPUT.json [SOURCE_ENCODING], defaultUTF8.
+The runner supplies the corpus registry encoding and pins JDK19.
+
+This closes the original declaration inventory gap, not the generated-body
+admission gap. Each original method/field/initializer still needs its emitted
+body/storage/disposition mapping; compilation and caller parity do not prove that
+mapping. Derived analyzed members are not an exhaustive post-codegen bridge/lambda
+classfile inventory. Record component origins are not verified by this utility's
+current tests or CLI corpus. No full CLI native compile/parity or broad preservation
+pass follows from metadata success. Delivered programs still require native Rust
+without JVM/JNI/Java subprocess fallback. All original pins and scope remain.

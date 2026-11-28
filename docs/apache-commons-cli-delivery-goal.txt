@@ -1,3 +1,13 @@
+A989 ORIGINAL DECLARATION INVENTORY — GOAL ACTIVE
+Read docs/commons-cli-original-declaration-census-checkpoint.txt. The pinned runner
+now inventories original declarations before translation, preserving parse-time
+spans and separating implicit members. Exact inputs/owners/source slices replayed.
+Fresh retained all29 metadata PASS620 explicit rows:541 production,79 observer;
+production31types323methods31ctors155fields1staticblock,12implicitctors separate.
+Focused metadata5 and checkpoint infrastructure53 PASS. Original-source census is
+not generated-body admission, full CLI compilation/parity or native runtime proof.
+A988 native compiler checkpoint committeda6dd6d4; full CLI measurement is next.
+
 A988 NATIVE CALLBACK INPUT/COMPLETION CHECKPOINT — GOAL ACTIVE
 Read docs/commons-cli-native-callback-input-checkpoint.txt. Physical native SAM
 and reference-stream inputs now survive parameter/body/capture/reference paths;
