@@ -205,6 +205,73 @@ fn cli_builder_supplier_has_no_default_initialization_dependency() {
     assert_eq!(names(&plan), ["java.lang.Object"]);
 }
 
+#[test]
+fn native_consumer_empty_initialization_retains_its_default_interface_dependency() {
+    let owner = "java.util.function.Consumer";
+    let descriptor = crate::class_initialization::native_external_interface_descriptor(owner).unwrap();
+    assert!(descriptor.superinterfaces.is_empty());
+    assert!(descriptor.declares_default_methods, "andThen is a real default method");
+    assert!(crate::class_initialization::native_prerequisite_has_empty_initializer(owner));
+    assert!(!crate::class_initialization::native_prerequisite_is_ready(owner),
+        "empty initialization is not a startup-readiness observation");
+    for unknown in ["Consumer", "foreign.Consumer", "java.util.function.Unknown", "java.util.function.Supplier"] {
+        assert!(!crate::class_initialization::native_prerequisite_has_empty_initializer(unknown));
+    }
+    for unknown in ["Consumer", "foreign.Consumer", "java.util.function.Unknown"] {
+        assert!(crate::class_initialization::native_external_interface_descriptor(unknown).is_none());
+    }
+    let program = parsed("class Actor implements java.util.function.Consumer<String> { public void accept(String value) {} }");
+    let plan = plan_for_with_external_interfaces(&program.types[0], &program,
+        crate::class_initialization::native_external_interface_descriptor).unwrap();
+    assert_eq!(names(&plan), ["java.lang.Object", owner]);
+    assert!(matches!(&plan.dependencies[1], InitializationDependency::ExternalDefaultMethodInterface(name) if name == owner));
+    let graph = crate::usage::build_call_graph(&program);
+    assert!(graph.class_initialization_unresolved().is_empty());
+    assert!(!graph.class_initialization_required("Actor"),
+        "a genuinely empty native prerequisite cannot invent an Actor initializer");
+    let unknown = parsed("class Actor implements foreign.Consumer<String> { public void accept(String value) {} }");
+    assert!(plan_for_with_external_interfaces(&unknown.types[0], &unknown,
+        crate::class_initialization::native_external_interface_descriptor).is_err());
+    assert!(!crate::usage::build_call_graph(&unknown).class_initialization_unresolved().is_empty());
+}
+
+#[test]
+fn source_consumer_cannot_borrow_the_native_empty_initialization_proof() {
+    let program = parsed("class Effects { static int mark(){return 1;} } interface Consumer<T> { int MARK = Effects.mark(); default void accept(T value) {} } class Actor implements Consumer<String> {} ");
+    let consumer = &program.types[1];
+    let actor = &program.types[2];
+    let plan = plan_for_with_external_interfaces(actor, &program,
+        crate::class_initialization::native_external_interface_descriptor).unwrap();
+    assert!(matches!(&plan.dependencies[1], InitializationDependency::DefaultMethodInterface(actual)
+        if std::ptr::eq(*actual, consumer)), "the current SOURCE declaration wins over a same-leaf native interface");
+    let graph = crate::usage::build_call_graph(&program);
+    assert!(graph.class_initialization_unresolved().is_empty());
+    assert!(graph.class_initialization_required(&consumer.name));
+    assert!(graph.class_initialization_required(&actor.name));
+    assert_eq!(graph.class_initialization_dependencies(&actor.name), [consumer.name.as_str()]);
+}
+
+#[test]
+fn source_default_interface_after_native_consumer_keeps_order_and_own_initialization() {
+    let program = parsed("class Effects { static int mark(){return 1;} } interface Own extends java.util.function.Consumer<String> { int MARK = Effects.mark(); default void own() {} } class Actor implements Own { public void accept(String value) {} } ");
+    let own = &program.types[1];
+    let actor = &program.types[2];
+    assert!(plan_for_with_external_interfaces(own, &program,
+        crate::class_initialization::native_external_interface_descriptor).unwrap().dependencies.is_empty(),
+        "initializing an interface does not initialize its superinterfaces");
+    let plan = plan_for_with_external_interfaces(actor, &program,
+        crate::class_initialization::native_external_interface_descriptor).unwrap();
+    assert_eq!(names(&plan), ["java.lang.Object", "java.util.function.Consumer", "Own"]);
+    assert!(matches!(&plan.dependencies[2], InitializationDependency::DefaultMethodInterface(actual)
+        if std::ptr::eq(*actual, own)));
+    let graph = crate::usage::build_call_graph(&program);
+    assert!(graph.class_initialization_unresolved().is_empty());
+    assert!(graph.class_initialization_required(&own.name));
+    assert!(graph.class_initialization_required(&actor.name));
+    assert_eq!(graph.class_initialization_dependencies(&actor.name), [own.name.as_str()]);
+    assert!(graph.class_initialization_dependencies(&own.name).is_empty());
+}
+
 fn static_copy_owner() -> crate::java_ir::TypeDecl {
     let mut program =
         parsed("class C { static { Object first=null; } static { Object second=null; } }");

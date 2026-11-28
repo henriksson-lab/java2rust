@@ -1,3 +1,13 @@
+A988 NATIVE CALLBACK INPUT/COMPLETION CHECKPOINT — GOAL ACTIVE
+Read docs/commons-cli-native-callback-input-checkpoint.txt. Physical native SAM
+and reference-stream inputs now survive parameter/body/capture/reference paths;
+refined SOURCE owner copies keep their carrier; materialized Optional payloads
+retain actual producer storage through normal result conversion. Consumer has an
+exact proven-empty initialization rule, preserving Source graph/order checks.
+Compiler24 and fresh normal native6 PASS with actual8MiB, final guards/reapingtrue.
+No new full CLI compile/parity or broad Numbers/RNG/CSV pass; original scope/pins,
+JVM-free runtime requirement and explicit unsupported-reason policy preserved.
+
 A985 NATIVE CONSTRUCTOR DECLARATION CHECKPOINT — GOAL ACTIVE / UNFULFILLED
 Read docs/commons-cli-native-constructor-declaration-checkpoint.txt. Ordinary
 constructor declaration phases preserve interleaved effects and actual prior

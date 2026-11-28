@@ -244,6 +244,49 @@ COHORTS['native-constructor-staging-runtime'] = {
     ],
 }
 
+UNIT_ONLY_COHORTS.add('native-callback-inputs')
+COHORTS['native-callback-inputs'] = {}
+UNIT_CONTRACTS['native-callback-inputs'] = [
+    'lower::native_callback_input_contracts::default_inline_source_callable_primitive_and_supplier_axes_remain_separate',
+    'lower::native_callback_input_contracts::retained_inputs_keep_root_nullability_and_parent_domain_out_of_child_schema',
+    'lower::native_callback_input_contracts::selected_retained_inputs_refuse_replaced_source_binder_arity_and_changed_parent',
+    'lower::native_callback_input_contracts::reference_stream_input_is_the_actual_nullable_item_and_is_replayed',
+    'lower::native_callback_input_contracts::stream_closure_parameter_and_body_share_nullable_input_and_checked_dereference',
+    'lower::native_callback_input_contracts::retained_nullable_input_survives_capture_wrapper_without_changing_result_boundary',
+    'lower::native_callback_input_contracts::selected_retained_input_reaches_static_source_method_reference_normalization',
+    'lower::native_callback_input_contracts::selected_input_mismatch_cannot_silently_reenter_default_inline_lowering',
+    'lower::source_frame_contracts::class_literal_context_still_requires_the_original_current_body_node',
+    'lower::source_frame_contracts::owned_class_literals_in_expression_callbacks_retain_the_creator_context',
+]
+COHORTS['native-callback-inputs-runtime'] = {
+    'native_callback_input_contracts': None,
+    'source_producer_source_result_contracts': None,
+    'owning_source_producer_ingress_contracts': None,
+    'native_reflection_production_contracts': [
+        'expression_callbacks_retain_original_class_literals_and_constructor_lookup',
+    ],
+}
+
+UNIT_ONLY_COHORTS.add('native-callback-inputs-completion')
+COHORTS['native-callback-inputs-completion'] = {}
+UNIT_CONTRACTS['native-callback-inputs-completion'] = [
+    *UNIT_CONTRACTS['native-callback-inputs'],
+    'lower::captured_source_owner_contracts::refined_nullable_source_owner_keeps_carrier_before_plain_and_compound_assignment',
+    'lower::captured_source_owner_contracts::unrefined_nullable_owner_uses_the_same_header_carrier_recipe',
+    'lower::captured_source_owner_contracts::nonnullable_source_header_copies_without_an_optional_adapter',
+    'lower::captured_source_owner_contracts::admitted_nullable_borrowed_source_header_keeps_its_original_carrier',
+    'lower::materialized_optional_contracts::block_mapper_optional_snapshot_keeps_the_actual_lowered_producer_payload',
+    'lower::materialized_optional_contracts::block_mapper_or_else_boxes_fallback_then_unboxes_only_the_primitive_consumer',
+    'lower::materialized_optional_contracts::block_mapper_or_else_reference_consumer_keeps_present_header_without_reboxing',
+    'lower::materialized_optional_contracts::primitive_optional_control_keeps_scalar_payload_and_eager_fallback',
+    'lower::materialized_optional_contracts::nullable_boxed_fallback_preserves_outer_receiver_check_and_eager_order',
+    'lower::materialized_optional_contracts::block_mapper_get_keeps_empty_failure_before_primitive_consumption',
+    'lower::materialized_optional_contracts::materialized_optional_requires_the_same_java_payload_descriptor',
+    'class_initialization::plan::tests::native_consumer_empty_initialization_retains_its_default_interface_dependency',
+    'class_initialization::plan::tests::source_consumer_cannot_borrow_the_native_empty_initialization_proof',
+    'class_initialization::plan::tests::source_default_interface_after_native_consumer_keeps_order_and_own_initialization',
+]
+
 
 def require_no_symlink_chain(path):
     for candidate in (path, *path.parents):

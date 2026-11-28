@@ -32,11 +32,21 @@ pub(crate) fn native_prerequisite_is_ready(owner: &str) -> bool {
         | "java.util.Comparator")
 }
 
+/// A finite native initialization operation proved empty, rather than assumed
+/// to have run at startup. JDK19 java.base Consumer.class has no fields,
+/// superinterfaces or <clinit>; its default andThen body runs only on invocation.
+/// Class SHA256: f7b7d7bc6da1fefab56b8ce267a850c20cdded2d63466d89c198724f14ad15fc.
+/// This grants no descriptor or initialization claim for another SAM/name.
+pub(crate) fn native_prerequisite_has_empty_initializer(owner: &str) -> bool {
+    owner == "java.util.function.Consumer"
+}
+
 pub(crate) fn native_external_interface_descriptor(owner: &str) -> Option<plan::ExternalInterfaceDescriptor> {
     let declares_default_methods = match owner {
         "java.io.Serializable" | "java.lang.Cloneable" | "java.lang.Comparable"
         | "java.util.function.Supplier" => false,
-        "java.util.Comparator" | "java.lang.CharSequence" => true,
+        "java.util.Comparator" | "java.lang.CharSequence"
+        | "java.util.function.Consumer" => true,
         _ => return None,
     };
     Some(plan::ExternalInterfaceDescriptor { superinterfaces: Vec::new(), declares_default_methods })

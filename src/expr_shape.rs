@@ -2815,6 +2815,14 @@ pub(crate) fn native_optional_get_value_shape(
     ctx: ExprShapeContext<'_>,
 ) -> Option<RustSlotShape> {
     let parent = infer_expr_shape_with_context(receiver, env, ctx);
+    native_optional_get_value_shape_from_container(&parent, ctx)
+}
+
+/// The materialized producer owns the physical payload, which can differ
+/// from scalarized pre-lowering stream inference under the same Java T.
+pub(crate) fn native_optional_get_value_shape_from_container(
+    parent: &RustSlotShape, ctx: ExprShapeContext<'_>,
+) -> Option<RustSlotShape> {
     let mut genuine = parent.clone();
     if let Some(required) = crate::types::nullable_element_type(&genuine.java_ty) {
         genuine.java_ty = required;
@@ -2835,7 +2843,14 @@ pub(crate) fn native_optional_or_else_value_shape(
     env: &ShapeEnv,
     ctx: ExprShapeContext<'_>,
 ) -> Option<RustSlotShape> {
-    let mut value = native_optional_get_value_shape(receiver, env, ctx)?;
+    let parent = infer_expr_shape_with_context(receiver, env, ctx);
+    native_optional_or_else_value_shape_from_container(&parent, fallback, env, ctx)
+}
+
+pub(crate) fn native_optional_or_else_value_shape_from_container(
+    parent: &RustSlotShape, fallback: &Expr, env: &ShapeEnv, ctx: ExprShapeContext<'_>,
+) -> Option<RustSlotShape> {
+    let mut value = native_optional_get_value_shape_from_container(parent, ctx)?;
     let fallback = infer_expr_shape_with_context(fallback, env, ctx);
     if crate::resolve::is_null_type(&fallback.java_ty)
         || crate::shape_projection::has_synthetic_outer_optional(&fallback)

@@ -42816,6 +42816,19 @@ fn lower_call_expr_variant_with_refinements(
     }
 }
 
+// The producer may legitimately choose boxed rather than scalar storage,
+// but it cannot change the Java Optional<T> descriptor while doing so.
+fn materialized_native_optional_nominal_matches(
+    inferred: &RustSlotShape, produced: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> bool {
+    shape_has_native_optional_nominal(inferred, env, ctx)
+        && shape_has_native_optional_nominal(produced, env, ctx)
+        && crate::conversion_plan::native_optional_descriptors_match(
+            crate::types::without_nullable(inferred.nominal_java_type()),
+            crate::types::without_nullable(produced.nominal_java_type()),
+        )
+}
+
 /// Snapshot the immutable container through the ordinary canonical payload
 /// conversion; a borrowed interface payload needs clone_box rather than Clone.
 fn lower_native_optional_receiver_snapshot(
@@ -42823,6 +42836,18 @@ fn lower_native_optional_receiver_snapshot(
 ) -> Option<(RustExpr, RustSlotShape)> {
     let actual = physical_call_value_shape(receiver, env, ctx);
     if !shape_has_native_optional_nominal(&actual, env, ctx) { return None; }
+    // A terminal can fall back from fused rendering to an ordinary mapper
+    // with a different physical payload. Consume that complete producer once,
+    // rather than discarding its LoweredExpr::actual and guessing again.
+    if let Some(produced) = lower_stream_expr(receiver, env, ctx) {
+        let materialized = produced.actual().clone().into_slot_shape();
+        if !materialized_native_optional_nominal_matches(&actual, &materialized, env, ctx)
+        {
+            return Some((crate::unsupported::compile_error_expr(
+                "materialized native Optional requires its current nominal container contract"), actual));
+        }
+        return Some((produced.into_expr(), materialized));
+    }
     let mut owned = actual.clone();
     owned.ownership = OwnershipShape::Owned;
     owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
@@ -42852,8 +42877,8 @@ fn lower_native_optional_get_expr(
         Some(receiver), name, 0, resolved.as_ref(), ctx.facts, env.type_env(),
     ), CallTargetPlan::NativeJavaInstance { method: NativeJavaInstanceMethod::OptionalGet, .. })
     { return None; }
-    let result = crate::expr_shape::native_optional_get_value_shape(receiver, env, ctx.expr_shape_context())?;
     let (value, actual) = lower_native_optional_receiver_snapshot(receiver, env, ctx, refinements)?;
+    let result = crate::expr_shape::native_optional_get_value_shape_from_container(&actual, ctx.expr_shape_context())?;
     let required = if crate::types::nullable_element_type(&actual.java_ty).is_some() {
         make_java_null_expect_catchable_in_propagating_ctx(unwrap_java_null_receiver_projection(value), ctx)
     } else { value };
@@ -42879,9 +42904,9 @@ fn lower_native_optional_or_else_expr(
         Some(receiver), name, 1, resolved.as_ref(), ctx.facts, env.type_env(),
     ), CallTargetPlan::NativeJavaInstance { method: NativeJavaInstanceMethod::OptionalOrElse, .. })
     { return None; }
-    let payload = crate::expr_shape::native_optional_get_value_shape(receiver, env, ctx.expr_shape_context())?;
-    let result = crate::expr_shape::native_optional_or_else_value_shape(receiver, &args[0], env, ctx.expr_shape_context())?;
     let (value, actual) = lower_native_optional_receiver_snapshot(receiver, env, ctx, refinements)?;
+    let payload = crate::expr_shape::native_optional_get_value_shape_from_container(&actual, ctx.expr_shape_context())?;
+    let result = crate::expr_shape::native_optional_or_else_value_shape_from_container(&actual, &args[0], env, ctx.expr_shape_context())?;
     let fallback = lower_argument_for_explicit_slot(&args[0], env, Slot::Argument(result.clone()), ctx);
     let needs_null_check = crate::shape_projection::has_synthetic_outer_optional(&actual);
     let emitted = crate::coercion::staged_instance_call_projection(value, vec![fallback], |bound, args| {
@@ -51895,7 +51920,18 @@ fn capture_source_field_assignment_place(
         // path: an early-header constructor is recognized idempotently.
         wrap_bare_shared_constructor_for_assignment_slot(value, &owned, ctx)
     } else {
-        let value = lower_expr_with_refinements(receiver, env, ctx, refinements);
+        // This staging boundary copies the complete stored header carrier.
+        // A branch-proven local is still physically Option<Header>; lowering
+        // its refined element here would make the nullable copy recipe act
+        // on Header (and Arc::as_ref on its payload) instead of Option.
+        let keep_carrier = nullable
+            && non_null_refinements_make_optional_expr_an_element(receiver, refinements)
+            && matches!(receiver.as_ref(), Expr::Var(name, _) if env.local_shape(name).is_some());
+        let value = if keep_carrier {
+            lower_expr(receiver, env, ctx)
+        } else {
+            lower_expr_with_refinements(receiver, env, ctx, refinements)
+        };
         let value = apply_result_propagation_policy_from_ctx(value, receiver, env, ctx);
         let copy = |value| {
             function_call_projection(
@@ -68419,6 +68455,14 @@ fn native_throwable_callback_capture_reference(
 #[path = "lower_native_throwable_capture_tests.rs"]
 mod native_throwable_capture_contracts;
 
+#[path = "lower_native_callback_inputs.rs"]
+mod native_callback_inputs;
+
+fn native_callback_input_refusal(ctx: LowerCtx, reason: &str) -> RustExpr {
+    ctx.native_capability_refusals.borrow_mut().insert(reason.to_string());
+    crate::unsupported::compile_error_expr(reason)
+}
+
 fn lower_functional_callback_with_contract(
     arg: &Expr,
     shape: &RustSlotShape,
@@ -68426,8 +68470,33 @@ fn lower_functional_callback_with_contract(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> RustExpr {
+    lower_functional_callback_with_selected_inputs(arg, shape, returns_result, env, ctx, None)
+}
+
+fn lower_functional_callback_with_selected_inputs(
+    arg: &Expr,
+    shape: &RustSlotShape,
+    returns_result: bool,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    selected: Option<&native_callback_inputs::SelectedCallbackInputs<'_>>,
+) -> RustExpr {
+    if let Some(selected) = selected {
+        let Some(inputs) = selected.inputs(shape, env, ctx) else {
+            return native_callback_input_refusal(ctx,
+                "native callback inputs require the current selected parent, source and backend");
+        };
+        if let Expr::Lambda { params, .. } = arg
+            && (params.len() != inputs.len() || params.iter().enumerate().any(|(index, param)|
+                callback_lambda_param_shape(param, index, Some(inputs), ctx) != inputs[index]))
+        {
+            return native_callback_input_refusal(ctx,
+                "native callback physical inputs require checked logical parameter adaptation");
+        }
+    }
+
     let Expr::Lambda { params, body, ..} = arg else {
-        return lower_functional_callback_with_contract_impl(arg, shape, returns_result, env, ctx);
+        return lower_functional_callback_with_contract_impl(arg, shape, returns_result, env, ctx, selected);
     };
     let string_reference = |shape: &RustSlotShape| {
         ctx.facts.java_string_identity_representation
@@ -68617,7 +68686,11 @@ fn lower_functional_callback_with_contract(
         callback_env.replace_local_shape_if_present(&name, owned);
     }
     if statements.is_empty() {
-        return lower_functional_callback_with_contract_impl(arg, shape, returns_result, env, ctx);
+        return lower_functional_callback_with_contract_impl(arg, shape, returns_result, env, ctx, selected);
+    }
+    if selected.is_some_and(|inputs| inputs.inputs(shape, &callback_env, ctx).is_none()) {
+        return native_callback_input_refusal(ctx,
+            "selected native callback inputs changed while retaining captures");
     }
     // The clone is created outside the escaping closure; cloning at invocation
     // would still move the caller's only handle into that closure.
@@ -68627,6 +68700,7 @@ fn lower_functional_callback_with_contract(
         returns_result,
         &callback_env,
         ctx,
+        selected,
     );
     if let Some(replacement) = receiver_replacement {
         callback = replace_self_receiver_with_replacement(callback, &replacement);
@@ -68657,6 +68731,7 @@ fn lower_functional_callback_with_contract_impl(
     returns_result: bool,
     env: &ShapeEnv,
     ctx: LowerCtx,
+    selected: Option<&native_callback_inputs::SelectedCallbackInputs<'_>>,
 ) -> RustExpr {
     if let Some(refusal) = lower_native_class_loading_refusal(arg, env, ctx) { return refusal; }
     if let Expr::Lambda { params, body, ..} = arg
@@ -68682,11 +68757,23 @@ fn lower_functional_callback_with_contract_impl(
     // reference must use that same descriptor as a lambda, especially when
     // overload selection depends on arity or an array's retained carrier.
     let source_contract = source_lambda_contract(&callback_shape, ctx);
-    let inputs = source_contract
-        .as_ref()
-        .map(|(inputs, _, _)| inputs.clone())
-        .or_else(|| functional_interface_input_shapes_for_slot(&callback_shape, ctx))
-        .unwrap_or_default();
+    let inputs = if let Some(selected) = selected {
+        let Some(inputs) = selected.inputs(&callback_shape, env, ctx) else {
+            return native_callback_input_refusal(ctx, "selected native callback input contract is stale");
+        };
+        inputs.to_vec()
+    } else {
+        source_contract.as_ref().map(|(inputs, _, _)| inputs.clone())
+            .or_else(|| functional_interface_input_shapes_for_slot(&callback_shape, ctx))
+            .unwrap_or_default()
+    };
+    if selected.is_some()
+        && matches!(arg, Expr::Var(name, _) if functional_interface_local_is_lowered_as_callback(name, env, ctx))
+        && functional_interface_input_shapes_for_slot(&callback_shape, ctx).as_ref() != Some(&inputs)
+    {
+        return native_callback_input_refusal(ctx,
+            "inline source callback requires its selected input ABI or an explicit forwarding conversion");
+    }
     let JavaType::Named { name, args } = &callback_shape.java_ty else {
         return lower_expr_for_slot(arg, env, argument_slot(callback_shape), ctx);
     };
@@ -68707,8 +68794,7 @@ fn lower_functional_callback_with_contract_impl(
         shape.optional_element_type().is_some(),
         returns_result,
         env,
-        ctx,
-    ) {
+        ctx, selected,) {
         return callback;
     }
     let sam = crate::effective_facts::EffectiveFacts::new(ctx.facts)
@@ -68763,9 +68849,10 @@ fn lower_functional_callback_with_contract_impl(
         ..ctx
     };
     if let Some(lambda) = native_path::method_reference_lambda(arg, &nominal_inputs, env, ctx) {
-        return lower_functional_callback_with_contract(
+        return lower_functional_callback_with_selected_inputs(
             &lambda, &callback_shape, returns_result, env, callback_ctx,
-        );
+        selected,
+    );
     }
     if let Expr::MethodReference { target, method, .. } = arg
         && method == "new"
@@ -68800,7 +68887,7 @@ fn lower_functional_callback_with_contract_impl(
                     return array_factory_references::lower_discarded_factory(&params,&body,&array_type,&inputs,returns_result,env,callback_ctx);
                 }
                 let lambda=Expr::Lambda { origin: Default::default(),params:params.clone(),body};
-                return lower_functional_callback_with_contract(&lambda,&callback_shape,returns_result,env,callback_ctx);
+                return lower_functional_callback_with_selected_inputs(&lambda,&callback_shape,returns_result,env,callback_ctx, selected);
             }
             Ok(None)=>{},
             Err(reason)=>return crate::unsupported::compile_error_expr(&format!("array constructor-reference selection failed: {reason}")),
@@ -68837,13 +68924,14 @@ fn lower_functional_callback_with_contract_impl(
             params,
             body: LambdaBody::Expr(Box::new(constructor)),
         };
-        return lower_functional_callback_with_contract(
+        return lower_functional_callback_with_selected_inputs(
             &lambda,
             &callback_shape,
             returns_result,
             env,
             callback_ctx,
-        );
+        selected,
+    );
     }
     if let Expr::MethodReference { target, method, .. } = arg
         && matches!(target.as_str(), "this" | "self")
@@ -68887,16 +68975,17 @@ fn lower_functional_callback_with_contract_impl(
             })),
             params,
         };
-        return lower_functional_callback_with_contract(
+        return lower_functional_callback_with_selected_inputs(
             &lambda,
             &callback_shape,
             returns_result,
             env,
             callback_ctx,
-        );
+        selected,
+    );
     }
     if let Some(callback) =
-        lower_bound_functional_method_reference(arg, &callback_shape, returns_result, env, ctx)
+        lower_bound_functional_method_reference(arg, &callback_shape, returns_result, env, ctx, selected)
     {
         return callback;
     }
@@ -69011,13 +69100,14 @@ fn lower_functional_callback_with_contract_impl(
             ctx.external_index,
         )
     {
-        return lower_functional_callback_with_contract(
+        return lower_functional_callback_with_selected_inputs(
             &lambda,
             &callback_shape,
             returns_result,
             env,
             callback_ctx,
-        );
+        selected,
+    );
     }
     let lowered = if let Expr::Lambda { params, body, ..} = arg {
         lower_callback_lambda_expr_with_shapes(
@@ -69084,13 +69174,18 @@ fn lower_functional_callback_with_contract_impl(
             // Source and native references share ordinary call adaptation:
             // overloads, primitive promotion and checked results must not be
             // bypassed by emitting a nominal facade function pointer.
-            return lower_functional_callback_with_contract(
+            return lower_functional_callback_with_selected_inputs(
                 &lambda,
                 &callback_shape,
                 returns_result,
                 env,
                 callback_ctx,
-            );
+        selected,
+    );
+        }
+        if selected.is_some() {
+            return native_callback_input_refusal(ctx,
+                "selected native callback reference requires a current typed invocation adapter");
         }
         let actual_returns_result = source_reference.as_ref().is_some_and(|call| {
             ctx.callable_analysis
@@ -69189,6 +69284,7 @@ fn lower_bound_functional_method_reference(
     returns_result: bool,
     env: &ShapeEnv,
     ctx: LowerCtx,
+    selected: Option<&native_callback_inputs::SelectedCallbackInputs<'_>>,
 ) -> Option<RustExpr> {
     let Expr::MethodReference {
         target,
@@ -69219,9 +69315,12 @@ fn lower_bound_functional_method_reference(
     let receiver = "__java_bound_reference_receiver";
     let mut callback_env = env.clone();
     callback_env.insert_local_shape(receiver, capture_shape);
-    let inputs = source_lambda_contract(callback_shape, ctx)
-        .map(|(inputs, _, _)| inputs)
-        .or_else(|| functional_interface_input_shapes_for_slot(callback_shape, ctx))?;
+    let inputs = if let Some(selected) = selected {
+        selected.inputs(callback_shape, env, ctx)?.to_vec()
+    } else {
+        source_lambda_contract(callback_shape, ctx).map(|(inputs, _, _)| inputs)
+            .or_else(|| functional_interface_input_shapes_for_slot(callback_shape, ctx))?
+    };
     let nominal_inputs = callback_nominal_input_types(callback_shape, ctx)
         .unwrap_or_else(|| inputs.iter().map(|input| input.java_ty.clone()).collect());
     let params = inputs.into_iter()
@@ -69262,12 +69361,13 @@ fn lower_bound_functional_method_reference(
         })),
         params,
     };
-    let callback = lower_functional_callback_with_contract(
+    let callback = lower_functional_callback_with_selected_inputs(
         &lambda,
         callback_shape,
         returns_result,
         &callback_env,
         ctx,
+        selected,
     );
     Some(RustExpr::Block {
         stmts: vec![RustStmt::Let {
@@ -69292,6 +69392,7 @@ fn lower_native_functional_value_as_callback(
     returns_result: bool,
     env: &ShapeEnv,
     ctx: LowerCtx,
+    selected: Option<&native_callback_inputs::SelectedCallbackInputs<'_>>,
 ) -> Option<RustExpr> {
     if functional_interface_initializer_is_callable_local(&callback_shape.java_ty, Some(arg))
         || matches!(arg, Expr::Var(name, _) if functional_interface_local_is_lowered_as_callback(name, env, ctx))
@@ -69379,8 +69480,10 @@ fn lower_native_functional_value_as_callback(
         capture_shape,
         callback_shape.java_ty.clone(),
     );
-    let params = functional_interface_input_shapes_for_slot(callback_shape, ctx)?
-        .into_iter()
+    let inputs = if let Some(selected) = selected {
+        selected.inputs(callback_shape, env, ctx)?.to_vec()
+    } else { functional_interface_input_shapes_for_slot(callback_shape, ctx)? };
+    let params = inputs.into_iter()
         .enumerate()
         .map(|(index, input)| {
             let name = format!("__java_inline_sam_arg_{index}");
@@ -69405,12 +69508,13 @@ fn lower_native_functional_value_as_callback(
         })),
         params,
     };
-    let callback = lower_functional_callback_with_contract(
+    let callback = lower_functional_callback_with_selected_inputs(
         &lambda,
         callback_shape,
         returns_result,
         &callback_env,
         ctx,
+        selected,
     );
     Some(RustExpr::Block {
         stmts: vec![RustStmt::Let {
@@ -86334,12 +86438,27 @@ fn lower_escaping_stream_expr_for_slot(
             callback_env.insert_local_shape(ready_callback_name.clone(), capture);
             callback_value = Expr::Var(ready_callback_name.clone(), Default::default());
         }
-        let callback = rust_closure_with_move(lower_functional_callback_with_contract(
+        let selected = if ctx.representations.world_plan().is_jvm()
+            || crate::call_plan::PrimitiveStreamKind::for_owner(
+                concrete_java_type_name(crate::types::without_nullable(&parent.java_ty)).unwrap_or(""),
+            ).is_some()
+        { None } else {
+            if source_call_has_declared_implementation(expr, env, ctx) { return None; }
+            let Some(inputs) = native_callback_inputs::SelectedCallbackInputs::reference_stream(
+                expr, target, env, ctx,
+            ) else {
+                return Some(native_callback_input_refusal(ctx,
+                    "reference stream callback requires its current selected traversal input ABI"));
+            };
+            Some(inputs)
+        };
+        let callback = rust_closure_with_move(lower_functional_callback_with_selected_inputs(
             &callback_value,
             &callback_shape,
             true,
             &callback_env,
             ctx,
+            selected.as_ref(),
         ));
         let callback = if name == "filter" {
             let argument = copy_native_stored_reference(
@@ -96114,6 +96233,12 @@ fn lower_expr_for_slot_with_refinements_impl(
     ) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
+    if let Some(value) = lower_native_optional_get_expr(expr, env, ctx, refinements) {
+        let Some(actual) = value.recorded_slot_shape().cloned() else {
+            return crate::unsupported::compile_error_expr("selected native Optional.get did not publish its produced value slot");
+        };
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some(value) = lower_native_optional_or_else_expr(expr, env, ctx, refinements) {
         // This selected operation already publishes its physical V result.
         // Consume that pair before a generic external summary of Optional<T>
@@ -104794,7 +104919,16 @@ fn lower_functional_slot_lambda(
             &crate::effective_facts::EffectiveFacts::new(ctx.facts),
         )
         .unwrap_or(rust_name);
-        let callback = lower_functional_callback_with_contract(expr, target, true, env, ctx);
+        let selected = if ctx.representations.world_plan().is_jvm() { None } else {
+            let Some(inputs) = native_callback_inputs::SelectedCallbackInputs::retained(target, env, ctx) else {
+                return Some(native_callback_input_refusal(ctx,
+                    "retained native callback requires its complete current input ABI"));
+            };
+            Some(inputs)
+        };
+        let callback = lower_functional_callback_with_selected_inputs(
+            expr, target, true, env, ctx, selected.as_ref(),
+        );
         let facade = function_call_projection(
             RustExpr::path([rust_name.as_str(), "from_shared_fallible_fn"]),
             vec![rust_closure_with_move(callback)],
@@ -106753,7 +106887,20 @@ fn lower_native_functional_object_for_slot(
     }
 
     let receiver_name = "__java_native_sam_receiver";
-    let inputs = functional_interface_input_shapes_for_slot(target, ctx)?;
+    let mut callback_slot = target.clone();
+    callback_slot.java_ty = interface_ty.clone();
+    callback_slot.ownership = OwnershipShape::Owned;
+    callback_slot.dispatch = DispatchShape::Concrete;
+    let selected = if ctx.representations.world_plan().is_jvm() { None } else {
+        let Some(inputs) = native_callback_inputs::SelectedCallbackInputs::retained(&callback_slot, env, ctx) else {
+            return Some(native_callback_input_refusal(ctx,
+                "native functional object requires its complete current input ABI"));
+        };
+        Some(inputs)
+    };
+    let inputs = if let Some(selected) = &selected {
+        selected.inputs(&callback_slot, env, ctx)?.to_vec()
+    } else { functional_interface_input_shapes_for_slot(target, ctx)? };
     let mut callback_env = env.clone();
     let mut receiver_shape = actual.clone();
     receiver_shape.java_ty = actual_ty.clone();
@@ -106836,16 +106983,13 @@ fn lower_native_functional_object_for_slot(
         })),
         params,
     };
-    let mut callback_slot = target.clone();
-    callback_slot.java_ty = interface_ty.clone();
-    callback_slot.ownership = OwnershipShape::Owned;
-    callback_slot.dispatch = DispatchShape::Concrete;
-    let callback = rust_closure_with_move(lower_functional_callback_with_contract(
+    let callback = rust_closure_with_move(lower_functional_callback_with_selected_inputs(
         &lambda,
         &callback_slot,
         true,
         &callback_env,
         ctx,
+        selected.as_ref(),
     ));
     let mut facade = function_call_projection(
         RustExpr::path([rust_name.as_str(), "from_shared_fallible_fn"]),
@@ -134975,6 +135119,18 @@ mod physical_argument_contracts;
 #[cfg(test)]
 #[path = "lower_constructor_staging_contracts.rs"]
 mod constructor_staging_contracts;
+
+#[cfg(test)]
+#[path = "lower_native_callback_input_contracts.rs"]
+mod native_callback_input_contracts;
+
+#[cfg(test)]
+#[path = "lower_captured_source_owner_contracts.rs"]
+mod captured_source_owner_contracts;
+
+#[cfg(test)]
+#[path = "lower_materialized_optional_contracts.rs"]
+mod materialized_optional_contracts;
 
 #[cfg(test)]
 mod tests {

@@ -34,9 +34,11 @@ impl InitializationEffects {
                     match dependency {
                         Dependency::SourceSuperclass(parent)|Dependency::DefaultMethodInterface(parent)=>dependencies.entry(owner.name.clone()).or_default().push(parent.name.clone()),
                         Dependency::ExternalSuperclass(name)|Dependency::ExternalDefaultMethodInterface(name)=>{
-                            if crate::class_initialization::native_prerequisite_is_ready(&name){continue;}
-                            // Only the finite positively observed native profile
-                            // discharges a prerequisite. Unknown is not absent.
+                            if crate::class_initialization::native_prerequisite_is_ready(&name)
+                                || crate::class_initialization::native_prerequisite_has_empty_initializer(&name)
+                            {continue;}
+                            // Only finite native readiness or a proved empty
+                            // initializer discharges it. Unknown is not absent.
                             required.insert(owner.name.clone());
                             result.unresolved.entry(owner.name.clone()).or_insert_with(||format!("unproved native initialization prerequisite {name}"));
                         }

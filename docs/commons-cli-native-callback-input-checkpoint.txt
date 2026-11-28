@@ -1,0 +1,75 @@
+NATIVE CALLBACK INPUT AND COMPLETION CHECKPOINT — A988 — CLI UNFULFILLED
+
+General repairs
+Native retained SAM and reference Stream callbacks now carry selected physical
+input receipts through parameter declarations, body environments, capture replay,
+method-reference normalization and object-backed forwarding. Source declaration,
+binder, backend, effect/provider, parent and arity checks remain independent;
+explicit receipt mismatches cannot silently reenter inline fallback. Primitive
+stream and Source functional contracts retain their existing authority.
+
+A nullable refined SOURCE local retains its stored Option carrier during the pure
+assignment-owner header copy. Existing Source identity, exact mutable placement,
+loan, declaration and field gates remain intact. Compound/plain stores preserve
+the original allocation instead of projecting a payload before mapping a header.
+
+Native Optional get/orElse consume the actual materialized stream producer slot,
+then use ordinary payload/result and destination conversion. Logical Optional<T>
+descriptors must match including all generic arguments; scalar versus boxed
+physical Integer storage is not confused with a different Java T. Eager fallback
+order, genuine empty failure, nullable receiver checks and header identity remain.
+
+The finite native java.util.function.Consumer initialization descriptor records
+its real default-interface status. A separate exact proven-empty initializer
+rule discharges its absent <clinit>; it does not claim startup readiness or invent
+a no-op implementation. The locally pinned JDK19 classfile has no fields, no
+superinterfaces and no <clinit>, and has real accept/andThen members. Source and
+unknown lookalikes do not borrow that rule; later Source interface initialization
+and ordering remain required.
+
+Compiler evidence
+.tmp/a988-callback-completion-r4 terminal PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE:
+all24 exact tests, actual RUST_MIN_STACK=8388608, final guards equal and all started
+children reaped. Covers selected callback inputs/replay/refusal/context10,
+refined/unrefined/nonnullable SOURCE owner copies and header-vs-payload loans4,
+materialized boxed Optional payload/result/identity/order/null/nominal contracts7,
+and Consumer initialization namespace/graph/order3.
+Earlier R3 remains FAIL_PRESERVED23/24: the borrowed control selected Payload
+instead of Carrier; the correct rejection is retained as a negative control in
+R4 and the positive carrier control asserts exact rendered header ABI. No
+production admission was relaxed.
+
+Native runtime evidence
+.tmp/a988-callback-inputs-runtime-r2 fresh normal CLI/library build PASS (206s).
+ CLI /tmp/java2rust-a988-callback-inputs-runtime-r2/target/debug/new-java2rust
+ SHA256 dc648f114295ccd62cd4269f91e50388e74518d28dd2f179c20df3b64045468c
+ regular same directory/libnew_java2rust.rlib
+ SHA256 ddb6fe05bae271efb8b1f1a31dcf8b8da080640f8708615f38414d8c6a289372
+Normal Cargo profile opt1/debug0 and real dependency proof authenticated. Both
+unchanged callback fixtures pass independent original/native checks. Native
+callers invalidate PATH/JAVA_HOME before original run()->0. Source-result and
+owning-ingress contracts also pass. Final reflection preservation case passes.
+The checkpoint is terminal PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE:
+all6 selected outer cases (2 callback, 1 source-result, 2 owning-ingress, 1 expression
+class-literal/reflection), actual8MiB stack, final guards equal, all started
+children reaped. This does not establish broader Numbers/RNG/CSV preservation.
+Earlier .tmp/a986-callback-inputs-runtime-r1 remains FAIL_PRESERVED on real emitted
+Rust errors motivating the completion repairs; it is not a native pass.
+
+Scope and next boundary
+Untouched callback Java algorithms remain original/native oracles; native callers
+only call run and assert0. JVM analysis/oracles are preparation only. Delivered
+execution requires native Rust; no JVM/JNI/Java subprocess fallback is accepted.
+A truly JVM-dependent construct must explicitly refuse with exact semantic reason,
+native alternatives considered and why they cannot implement the behavior. No
+such requirement has been demonstrated in CLI; known gaps have native repair paths.
+
+No fresh full26 production/29 emitted-unit CLI compile or parity pass yet. Latest
+full source packet remains A981 historical RustFAIL38; new full measurement is
+required after substantial batches. Parser raw-adapter errors predate the existing
+39e1a934 abstract payload fix and are not evidence of a new redesign requirement.
+Qualified Util static import first rejection is still unproved; partial emission
+changes admission scope and cannot substitute for exact all29 context. Actual
+body/dependency/resource census, unsupported/no-op audit, full native behavior and
+justified Numbers/RNG/CSV preservation remain delivery gates. Keep unverified
+array candidate separately and preserve all original pins/backlog.
