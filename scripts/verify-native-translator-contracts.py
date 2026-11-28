@@ -188,6 +188,26 @@ UNIT_CONTRACTS['native-source-producer-identity'] = [
 
 UNIT_CONTRACTS['native-source-producer-result-domain'] += UNIT_CONTRACTS['native-source-producer-identity']
 
+UNIT_ONLY_COHORTS.add('native-source-frame')
+COHORTS['native-source-frame'] = {}
+UNIT_CONTRACTS['native-source-frame'] = [
+    'lower::source_frame_contracts::fallible_constructor_field_values_keep_the_constructor_result_boundary',
+    'lower::source_frame_contracts::class_literal_context_still_requires_the_original_current_body_node',
+    'lower::source_frame_contracts::owned_class_literals_in_expression_callbacks_retain_the_creator_context',
+]
+
+# The compiler-unit checkpoint is separate; this cohort authenticates a fresh
+# normal pair and exercises native behavior plus the existing result contracts.
+COHORTS['native-source-frame-runtime'] = {
+    **COHORTS['native-source-producer-result-domain'],
+    'constructor_result_frame_contracts': None,
+    'native_reflection_production_contracts': [
+        'expression_callbacks_retain_original_class_literals_and_constructor_lookup',
+        'owned_class_literals_retain_contextual_type_identity_and_initialization_semantics',
+        'constructor_locals_preserve_repeated_borrows_rebinding_and_null',
+    ],
+}
+
 
 def require_no_symlink_chain(path):
     for candidate in (path, *path.parents):

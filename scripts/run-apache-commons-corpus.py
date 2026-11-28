@@ -139,6 +139,8 @@ def main():
     parser.add_argument('--expected-row', action='append', default=[],
                         help='Optional exact stdout row-name sequence (prefix before =), nonempty parity required')
     parser.add_argument('--timeout-sec', type=int, default=2400)
+    parser.add_argument('--profile-lowering', action='store_true',
+                        help='Enable producer lowering timings and retain their diagnostic log')
     parser.add_argument('--growth-reserve-mib', type=int, default=1100,
                         help='Additional free space beyond mandatory 2GiB on the output filesystem')
     args = parser.parse_args()
@@ -265,6 +267,8 @@ def main():
                CARGO_TARGET_DIR=str(out / 'target'), TMPDIR=str(out / 'tmp'),
                NEW_JAVA2RUST_BIN=roles['cli']['path'], NEW_JAVA2RUST_BUILD_PROFILE='authenticated-normal-Native',
                BATCH_TRANSLATE='1', JOBS=str(args.jobs), LANG='C.UTF-8', LC_ALL='C.UTF-8', TZ='UTC')
+    if args.profile_lowering:
+        env['NEW_JAVA2RUST_PROFILE_LOWERING'] = '1'
     out.mkdir(parents=True, exist_ok=False)
     (out / 'staged').mkdir()
     (out / 'tmp').mkdir()
@@ -365,6 +369,14 @@ def main():
         if 'source_encoding' in row:
             command += ['--source-encoding', row['source_encoding']]
         stage_run('translation', command, REPO, heavy=True, allow_failure=True)
+        if args.profile_lowering:
+            profile_log = out / 'translation/translation-logs/batch.stderr'
+            result['lowering_profile'] = dict(enabled=True, path=str(profile_log),
+                                             log_present=profile_log.is_file())
+            if profile_log.is_file():
+                retain(profile_log)
+                result['lowering_profile']['sha256'] = sha(profile_log)
+            save()
         translation_outcome = result['commands'][-1]['outcome']
         # Preserve every available diagnostic artifact before classifying a
         # nonzero/timeout/compile failure. A failed pipeline is never executed.

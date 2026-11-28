@@ -14249,7 +14249,7 @@ fn constructor_self_value_expr(
         if rust_expr_is_constructed_some(&expr) {
             return expr;
         }
-        return unwrap_result_or_panic_uncaught_java_exception(expr);
+        return apply_result_value_policy_from_ctx(expr, ctx);
     }
     expr
 }
@@ -46935,9 +46935,9 @@ fn lower_callback_lambda_expr_with_shapes(
                 &[],
             );
             let stmt = &expression_body.statements[0];
-            let Stmt::Expr(expr) = stmt else {
-                unreachable!()
-            };
+            // The synthetic statement owns analysis/liveness only. Lower the
+            // original expression so original executable-site leases still
+            // refer to nodes in the current source declaration.
             let ctx = LowerCtx {
                 current_stmt: Some(stmt),
                 liveness: &liveness,
@@ -134874,6 +134874,10 @@ fn rewrite_do_while_continue_expr(
 }
 
 #[cfg(test)]
+#[path = "lower_source_frame_contracts.rs"]
+mod source_frame_contracts;
+
+#[cfg(test)]
 mod tests {
 
     #[test]
@@ -140388,7 +140392,7 @@ class CallbackHolder {
         assert!(!assign.contains("compile_error!"),"qualified source interface is not the caller's unqualified Op binder: {assign}");
     }
 
-    fn lower_test_ctx() -> LowerCtx<'static> {
+    pub(super) fn lower_test_ctx() -> LowerCtx<'static> {
         lower_test_ctx_with_facts(FactSet::default())
     }
 

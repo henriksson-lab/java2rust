@@ -1,3 +1,11 @@
+A983 NATIVE SOURCE-FRAME CONTRACTS — GOAL ACTIVE / UNFULFILLED
+Read docs/commons-cli-native-source-frame-checkpoint.txt. General constructor
+Result and original expression-lambda TYPE-context repairs pass3 focused units,
+fresh normal build and11 native behavioral/preservation cases; guards/reapingtrue,
+actual8MiB stack. No new fullCLI measurement: latest remains29real bodies/Rust38.
+Next coherent physical argument-completion batch has two minimal reproductions.
+No scope/gate changes or JVM fallback; unverified array candidate stays separate.
+
 A982 REAL NATIVE BODIES — GOAL ACTIVE / UNFULFILLED
 Read docs/commons-cli-native-emission-baseline-checkpoint.txt. Authenticated29unit/
 7outer component passes; complete29-source packet originaljavacPASS and all real

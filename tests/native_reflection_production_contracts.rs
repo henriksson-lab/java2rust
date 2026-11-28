@@ -62,6 +62,48 @@ fn translate_with_original_authority(source: &str, owner: &str) -> new_java2rust
 }
 
 #[test]
+fn expression_callbacks_retain_original_class_literals_and_constructor_lookup() {
+    const SOURCE: &str = include_str!("fixtures/native_reflection/NativeLambdaTypeProbe.java");
+    common::verify_java_sources_zero_contract("NativeLambdaTypeProbe", &[
+        ("tests/fixtures/native_reflection/NativeLambdaTypeProbe.java", SOURCE),
+    ]);
+    let translated = translate_with_original_authority(SOURCE, "NativeLambdaTypeProbe");
+    assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+    assert!(!translated.rust.contains("compile_error!"));
+    assert!(!translated.rust.contains("java2rust_jvm::"));
+    common::cargo_verify_generated_modules_with_expected_tests(
+        "native_lambda_type",
+        vec![common::GeneratedCrateModule {
+            name: "translated",
+            rust: translated.rust,
+            tests: r#"
+mod lambda_type_probe {
+    use super::*;
+    trait Exit { fn code(self) -> i32; }
+    impl Exit for i32 { fn code(self) -> i32 { self } }
+    impl<E: std::fmt::Debug> Exit for Result<i32,E> {
+        fn code(self) -> i32 { self.unwrap() }
+    }
+    #[test]
+    fn expression_and_block_callbacks_use_actual_native_classes() {
+        assert_eq!(std::env::var("RUST_MIN_STACK").as_deref(), Ok("8388608"));
+        unsafe {
+            std::env::set_var("PATH", "");
+            std::env::set_var("JAVA_HOME", "/__native_lambda_no_jvm__");
+        }
+        java_native_process_install_classpath_builtin_url_properties(vec![], vec![]).unwrap();
+        assert_eq!(NativeLambdaTypeProbe::run().code(), 0);
+    }
+}
+"#,
+        }],
+        "2024",
+        &[],
+        1,
+    );
+}
+
+#[test]
 fn concrete_interface_alias_keeps_inherited_abstract_owner_state() {
     let source = include_str!("fixtures/native_reflection/NativeAbstractCounterProbe.java");
     common::verify_java_sources_zero_contract(

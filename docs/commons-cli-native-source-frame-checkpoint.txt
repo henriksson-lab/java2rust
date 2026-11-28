@@ -1,0 +1,57 @@
+NATIVE SOURCE-FRAME CHECKPOINT — A982 — FULL CLI UNFULFILLED
+
+General repairs
+Constructor self-value lowering now uses its completed Result boundary after
+self-receiver substitution. It keeps the existing nullable-value and completion
+markers instead of unconditionally converting a checked field call into panic.
+Evaluation order, allocation and Java finally lowering are unchanged.
+
+Expression-lambda lowering keeps its synthetic statement for liveness, but lowers
+the original expression. Class-literal validation still requires exact current
+body membership, original executable context and prepared TYPE/schema authority.
+It does not accept copied or wrong-method nodes by structural equality.
+
+Verification
+.tmp/a982-source-frames-r2 is terminal compiler-units-only PASS:3 exact tests,
+actual RUST_MIN_STACK=8388608, source guards equal and children reaped. Constructor
+field seed/self-dependent tests use structural Rust owner/method selection; the
+ordinary body-local declaration control already propagated and stays unchanged.
+The original r1 failed test setup needed Arc-owned analysis environment; that
+failure remains preserved. No normal-producer claim comes from unit-only mode.
+
+.tmp/a982-source-frame-runtime-r1 is terminal
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE. Fresh normal pair build and
+all11 selected behavioral cases PASS, actual8MiB stack, final guards equal and
+all children reaped. Pair:
+ /tmp/java2rust-a982-source-frame-runtime-r1/target/debug/new-java2rust
+ d392b69292ab4cf2458cc181c00362e7b1b17f90c2dca4174fb5fc4b104e1e68
+ /tmp/java2rust-a982-source-frame-runtime-r1/target/debug/libnew_java2rust.rlib
+ ae5cb1e3329b351e2eaefc21fbef5562005f7438f9086783cf2db0c26b2f0eed
+
+New native cases execute the same independent self-checking Java fixtures:
+- Direct/delegated/self-dependent constructors retain declaration/check/body/
+  finally order, once counts, the same thrown Source sentinel and caller finally
+  effects after failure.
+- Expression/block callbacks retain Byte/Character/Date Class identity/names,
+  nested source Class names and genuine missing-public-constructor behavior.
+Native probes run with Java unavailable via their environment. This is selected
+component evidence; deployment-wide JVM absence and full CLI parity still need
+their complete acceptance gates. Existing7 result/ingress/Object/CSV cases and
+2 owned-literal/constructor-local contracts pass on the same fresh pair.
+
+The maintained corpus runner adds explicit --profile-lowering after environment
+sanitization and retains/hashes the producer timing log before classifying failed
+translation. Help/parse and3 recipe-policy tests pass; the next full run must
+verify the actual requested environment and log. No correctness counter changed.
+
+Next boundary
+Do not run the complete CLI after each local edit. The latest whole packet remains
+the preserved A981 emission/assembly measurement: all29 real bodies, RustFAIL38,
+parse0. See docs/commons-cli-native-emission-baseline-checkpoint.txt. Tiny historical
+producer diagnostics now reproduce both double Some for a required field passed
+to a nullable parameter and double Arc/Mutex around a class-initialized new object.
+The next coherent batch must preserve completed physical headers/slots through
+argument adaptation, then address the remaining construction, callback, numeric,
+receiver and genuine native-platform contracts. Full declaration/body admission,
+all26 production scope, independent CLI behavior and preservation remain required.
+Unverified typed-array operation work remains outside this checkpoint.
