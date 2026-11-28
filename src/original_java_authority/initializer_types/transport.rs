@@ -69,7 +69,7 @@ fn finish(pass:Continuation,program:&mut Program) {
         init.original_initializer_context=Some(Arc::new(context));
     });program.initializer_type_context=Some(snapshot);
 }
-pub(crate) fn bind_raw_units(units:&mut[(&mut Program,&str)],binding:Option<crate::original_string_type_binding::OriginalTypeContextBinding<'_>>)->Vec<String>{
+pub(crate) fn bind_raw_units(units:&mut[(&mut Program,&str)],binding:Option<crate::original_string_type_binding::OriginalTypeContextBinding<'_>>,literal_rows:Option<&[crate::original_string_type_binding::PreparedClassLiteralIdentity]>)->Vec<String>{
     let exact=units.iter().all(|(program,source)|crate::parser::parse_exact_original(source,program).is_some());
     let identities=units.iter().map(|(program,_)|ids(program)).collect::<Vec<_>>();
     // This is the same actual complete source/path/role census consumed by the
@@ -80,7 +80,7 @@ pub(crate) fn bind_raw_units(units:&mut[(&mut Program,&str)],binding:Option<crat
         let census=binding.context.validate_raw_units(&inputs).ok()?;
         Some((Arc::new(InitializerUniverse{environment:binding.context.environment.clone(),frames:binding.context.units.iter().map(|unit|InitializerInputFrame{path:unit.path.clone(),role:unit.role}).collect()}),census.association.clone()))
     });
-    let result=crate::original_string_type_binding::bind_raw_units_implementation(units,binding);
+    let result=crate::original_string_type_binding::bind_raw_units_implementation(units,binding,literal_rows);
     if exact&&result.is_empty(){if let Some((universe,frames))=provenance{
         for (((program,_),identity),frame)in units.iter_mut().zip(identities).zip(frames){
             let mut valid=identity.is_some()&&ids(program)==identity;

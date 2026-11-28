@@ -14,6 +14,13 @@ use crate::original_java_authority::{
 };
 use std::{collections::HashMap, path::Path};
 
+// Reuse the checked callable traversal: no anonymous/local class body can
+// borrow a named executable's literal TYPE selection.
+#[path = "original_java_authority/callable_types/paths.rs"]
+mod paths;
+#[path = "original_java_authority/callable_types/mut_paths.rs"]
+mod mut_paths;
+
 /// An explicit owned compiler universe plus the actual raw entry's path/role
 /// correspondence. Validation is performed here over freshly reparsed units,
 /// before any mutation; a caller cannot supply a reusable per-member lease.
@@ -32,11 +39,12 @@ pub(crate) fn bind_raw_units(units: &mut [(&mut Program, &str)]) -> Vec<String> 
 }
 
 pub(crate) fn bind_raw_units_with_original_type_context(units:&mut[(&mut Program,&str)],binding:Option<OriginalTypeContextBinding<'_>>)->Vec<String>{
-    crate::original_java_authority::bind_original_raw_units(units,binding)
+    crate::original_java_authority::bind_original_raw_units(units,binding,None)
 }
 pub(crate) fn bind_raw_units_implementation(
     units: &mut [(&mut Program, &str)],
     binding: Option<OriginalTypeContextBinding<'_>>,
+    literal_rows: Option<&[PreparedClassLiteralIdentity]>,
 ) -> Vec<String> {
     let originals = units.iter()
         .map(|(current, text)| crate::parser::parse_exact_original(text, current).map(|parsed| parsed.program))
@@ -93,7 +101,7 @@ pub(crate) fn bind_raw_units_implementation(
         for (current, declared) in current.types.iter_mut().zip(&original.types) {
             bind_declaration(current, declared, original, &hierarchy, &mut pending, selected_unit.as_ref(), &source_names);
             for canonical in ["java.util.HashSet", "java.util.Properties", "java.util.Date", "java.net.URL"] {
-                bind_platform_nominal_declaration(current, declared, &hierarchy, selected_unit.as_ref(), &source_names, &mut pending, canonical);
+                bind_platform_nominal_declaration(current, declared, &hierarchy, selected_unit.as_ref(), &source_names, &mut pending, canonical, literal_rows);
             }
         }
     }
@@ -131,7 +139,7 @@ fn selected(
 fn bind_platform_nominal_declaration(
     current: &mut TypeDecl, original: &TypeDecl, hierarchy: &OriginalTypeNameScopes<'_>,
     selected_unit: Option<&OriginalTypeSelectionUnit<'_>>, source_names: &HashMap<String, Option<String>>,
-    pending: &mut Vec<String>, canonical: &str,
+    pending: &mut Vec<String>, canonical: &str, literal_rows: Option<&[PreparedClassLiteralIdentity]>,
 ) {
     let Some(names) = original.source_names.as_ref().filter(|names| names.original_declaration.is_some()) else { return; };
     let owner = &names.canonical;
@@ -141,7 +149,7 @@ fn bind_platform_nominal_declaration(
 
     for (current, original) in current.members.iter_mut().zip(&original.members) {
         if let (Member::Type(current), Member::Type(original)) = (&mut *current, original) {
-            bind_platform_nominal_declaration(current, original, hierarchy, selected_unit, source_names, pending, canonical);
+            bind_platform_nominal_declaration(current, original, hierarchy, selected_unit, source_names, pending, canonical, literal_rows);
             continue;
         }
         if matches!(current, Member::InstanceInitializer(init) if init.original_initializer_context.is_some()) { continue; }
@@ -160,9 +168,13 @@ fn bind_platform_nominal_declaration(
         }
         let member_pending = pending.len();
         let mut candidate = current.clone();
-        let (coverage, locals, aligned) = prepare_named_local_types(&mut candidate, original, selected_unit, source_names, NamedLocalTypeFamily::Platform(canonical));
+        let (mut coverage, locals, aligned) = prepare_named_local_types(&mut candidate, original, selected_unit, source_names, NamedLocalTypeFamily::Platform(canonical));
+        let (literals, literals_aligned) = prepare_platform_literal_types(
+            &mut candidate, &mut coverage, original, literal_rows, source_names, canonical,
+        );
         let coverage=selected_unit.map_or_else(||coverage.clone(),|unit|unit.initializer_type_coverage_probe(&coverage,&candidate));
         if !aligned { pending.push(format!("{canonical} TYPE local declaration alignment is unresolved in {owner}")); }
+        if !literals_aligned { pending.push(format!("{canonical} TYPE literal selection is unresolved in {owner}")); }
         for written in [short, canonical] {
             let chosen = match original {
                 Member::Method(method) => selected(hierarchy, owner, Some(method), None, written, OriginalTypeNameRole::Body),
@@ -188,11 +200,25 @@ fn bind_platform_nominal_declaration(
             }
             bind_platform_nominal_slots(&mut candidate, original, selected_unit, written, chosen.as_ref(), source_names, owner, pending, canonical);
         }
-        let complete = aligned && pending.len() == member_pending;
-        if !restore_named_local_types(&mut candidate, &locals, complete, &crate::java_type_substitution::unproved_original_named_type()) {
+        let complete = aligned && literals_aligned && pending.len() == member_pending;
+        let taint = crate::java_type_substitution::unproved_original_named_type();
+        let mut restored = candidate.clone();
+        let locals_restored = restore_named_local_types(&mut restored, &locals, complete, &taint);
+        let literals_restored = restore_platform_literal_types(&mut restored, &literals, complete);
+        if !locals_restored {
             pending.push(format!("{canonical} TYPE local declaration replay is unresolved in {owner}"));
         }
-        *current = candidate;
+        if !literals_restored {
+            pending.push(format!("{canonical} TYPE literal replay is unresolved in {owner}"));
+        }
+        if locals_restored && literals_restored {
+            *current = restored;
+        } else {
+            // Never publish a partially restored member or an internal mask.
+            restore_named_local_types(&mut candidate, &locals, false, &taint);
+            taint_platform_literal_types(&mut candidate, &literals);
+            *current = candidate;
+        }
     }
     for (current, original) in current.static_init_blocks.iter_mut().zip(&original.static_init_blocks) {
         for written in [short, canonical] {
@@ -736,6 +762,148 @@ fn named_local_type_demand(ty: &JavaType, family: NamedLocalTypeFamily<'_>) -> b
     }
     demand != *ty
 }
+
+// These masks have a separate namespace from declaration masks. They cover
+// only original ClassLiteral TYPE operands, never their values or qualifiers.
+const VERIFIED_PLATFORM_LITERAL_MASK: &str = "\0verified-original-platform-literal:";
+struct VerifiedPlatformLiteralSlot {
+    path: paths::BodyPath,
+    site: crate::original_java_authority::OriginalExecutableTypeSiteId,
+    raw: JavaType,
+    selected: JavaType,
+}
+fn platform_literal_mask(position: usize) -> JavaType {
+    JavaType::Unknown(format!("{VERIFIED_PLATFORM_LITERAL_MASK}{position}"))
+}
+fn named_executable_context(member: &Member) -> Option<crate::original_java_authority::OriginalExecutableContext> {
+    let (index, span, kind) = match member {
+        Member::Method(method) => (method.original_type_context.as_ref()?, method.span, "method_declaration"),
+        Member::Constructor(ctor) => (ctor.original_type_context.as_ref()?, ctor.span, "constructor_declaration"),
+        _ => return None,
+    };
+    Some(crate::original_java_authority::OriginalExecutableContext::NamedCallable(
+        index.named_declaration_at(span, kind)?.clone(),
+    ))
+}
+fn platform_literal_projection(
+    raw: &JavaType, selected: &OriginalJavaTypeSelection,
+    source_names: &HashMap<String, Option<String>>, canonical: &str,
+) -> Option<JavaType> {
+    match (raw, selected) {
+        (JavaType::Array(raw), OriginalJavaTypeSelection::Array(selected)) => Some(JavaType::Array(Box::new(
+            platform_literal_projection(raw, selected, source_names, canonical)?,
+        ))),
+        (JavaType::Named { name, args }, OriginalJavaTypeSelection::Declared {
+            binary_name, origin, enclosing: None, arguments, ..
+        }) if args.is_empty() && arguments.is_empty()
+            && (name == canonical || name == canonical.rsplit('.').next()?) => {
+            match origin {
+                // CLASS observations also cover an unnamed classpath module.
+                // Module/native-provider admission remains a separate contract.
+                OriginalSelectedTypeOrigin::Class if !binary_name.is_empty() =>
+                    Some(nominal(binary_name.clone())),
+                OriginalSelectedTypeOrigin::Source => source_names.get(binary_name)?.clone().map(nominal),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+fn mask_platform_literal_types(member: &mut Member, plan: &[VerifiedPlatformLiteralSlot]) -> bool {
+    if plan.is_empty() { return true; }
+    let Some(body) = callable_body_mut(member) else { return false; };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut valid = true;
+    mut_paths::sites_mut(body, &mut |path, site| {
+        let mut_paths::SiteMut::Expression(Expr::ClassLiteral(ty, origin)) = site else { return; };
+        for (position, slot) in plan.iter().enumerate() {
+            if path != slot.path && origin.original_site() != Some(&slot.site) { continue; }
+            if path != slot.path || origin.original_site() != Some(&slot.site)
+                || *ty != slot.raw || !seen.insert(position)
+            { valid = false; }
+            else { *ty = platform_literal_mask(position); }
+        }
+    });
+    valid && seen.len() == plan.len()
+}
+fn prepare_platform_literal_types(
+    current: &mut Member, coverage: &mut Member, original: &Member,
+    rows: Option<&[PreparedClassLiteralIdentity]>, source_names: &HashMap<String, Option<String>>,
+    canonical: &str,
+) -> (Vec<VerifiedPlatformLiteralSlot>, bool) {
+    let Some(rows) = rows else { return (Vec::new(), true); };
+    let Some(context) = named_executable_context(original) else { return (Vec::new(), true); };
+    let mut raw = original.clone();
+    let Some(body) = callable_body_mut(&mut raw) else { return (Vec::new(), true); };
+    let mut plan = Vec::new();
+    let mut valid = true;
+    paths::sites(body, &mut |path, site| {
+        let paths::Site::Expression(Expr::ClassLiteral(ty, origin)) = site else { return; };
+        if !named_local_type_demand(ty, NamedLocalTypeFamily::Platform(canonical)) { return; }
+        let selected = (|| {
+            let site = origin.original_site()?;
+            if site.executable_context() != &context
+                || site.original_source() != context.original_source()
+                || crate::parser::parse_hierarchy_type(site.original_source().get(
+                    site.written_type_span().start()..site.written_type_span().end(),
+                )?) != *ty
+                || plan.iter().any(|slot: &VerifiedPlatformLiteralSlot| slot.site == *site)
+            { return None; }
+            let mut matches = rows.iter().filter(|row| row.site == *site);
+            let row = matches.next()?;
+            if matches.next().is_some() || row.prepared_type.is_some() { return None; }
+            row.java_binary_name().ok()?; // The complete graph must agree with its descriptor.
+            Some(VerifiedPlatformLiteralSlot {
+                path, site: site.clone(), raw: ty.clone(),
+                selected: platform_literal_projection(ty, row.selected()?, source_names, canonical)?,
+            })
+        })();
+        if let Some(slot) = selected { plan.push(slot); } else { valid = false; }
+    });
+    if !valid { return (Vec::new(), false); }
+    let mut candidate = current.clone();
+    let mut probe = coverage.clone();
+    if !mask_platform_literal_types(&mut candidate, &plan)
+        || !mask_platform_literal_types(&mut probe, &plan)
+    { return (Vec::new(), false); }
+    *current = candidate;
+    *coverage = probe;
+    (plan, true)
+}
+fn restore_platform_literal_types(member: &mut Member, plan: &[VerifiedPlatformLiteralSlot], complete: bool) -> bool {
+    if plan.is_empty() { return true; }
+    let mut candidate = member.clone();
+    let Some(body) = callable_body_mut(&mut candidate) else { return false; };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut valid = true;
+    mut_paths::sites_mut(body, &mut |path, site| {
+        let mut_paths::SiteMut::Expression(Expr::ClassLiteral(ty, origin)) = site else { return; };
+        for (position, slot) in plan.iter().enumerate() {
+            if path != slot.path && origin.original_site() != Some(&slot.site) { continue; }
+            if path != slot.path || origin.original_site() != Some(&slot.site)
+                || *ty != platform_literal_mask(position) || !seen.insert(position)
+            { valid = false; }
+            else {
+                *ty = if complete { slot.selected.clone() }
+                    else { crate::java_type_substitution::unproved_original_named_type() };
+            }
+        }
+    });
+    if !valid || seen.len() != plan.len() { return false; }
+    *member = candidate;
+    true
+}
+fn taint_platform_literal_types(member: &mut Member, plan: &[VerifiedPlatformLiteralSlot]) {
+    let Some(body) = callable_body_mut(member) else { return; };
+    mut_paths::sites_mut(body, &mut |path, site| {
+        if let mut_paths::SiteMut::Expression(Expr::ClassLiteral(ty, origin)) = site {
+            if plan.iter().any(|slot| slot.path == path || origin.original_site() == Some(&slot.site))
+                || matches!(ty, JavaType::Unknown(name) if name.starts_with(VERIFIED_PLATFORM_LITERAL_MASK))
+            { *ty = crate::java_type_substitution::unproved_original_named_type(); }
+        }
+    });
+}
+
 fn prepare_named_local_types(
     current: &mut Member, original: &Member, unit: Option<&OriginalTypeSelectionUnit<'_>>,
     source_names: &HashMap<String, Option<String>>, family: NamedLocalTypeFamily<'_>,
@@ -2137,7 +2305,9 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     // validator below must succeed before any captured record can escape.
     let parent_owners=capture_raw_parent_declaration_owners(units,hierarchy_owners.as_ref());
     let superclass_owners=capture_raw_selected_superclass_owners(units,hierarchy_owners.as_ref());
-    let pending = bind_raw_units_with_original_type_context(units, binding);
+    let pending = crate::original_java_authority::bind_original_raw_units(
+        units, binding, class_literals.as_ref().ok().and_then(|rows| rows.as_deref()),
+    );
     if !pending.is_empty() { return Err(pending); }
     let class_literals = class_literals.map_err(|reason| vec![reason])?;
     let raw_value_origin_policies = raw_value_origin_policies
