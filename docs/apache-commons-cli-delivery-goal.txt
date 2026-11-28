@@ -1,3 +1,14 @@
+A979 OWNED TYPE / CALLBACK RESULT BASELINE — GOAL ACTIVE / UNFULFILLED
+Read docs/commons-cli-owned-type-and-result-storage-checkpoint.txt.
+Committed 96d756d fixes owned platform literal TYPE preparation. Fresh R3 normal
+build and 17 focused compiler tests pass; original generic-field parity passes.
+Same-pair CSV preservation now passes after two caller allocation registrations.
+Full29 original javac/TYPE preparation pass, but three shared callback result
+storage errors refuse every production body; whole Rust checking fails. No full
+CLI generation/parity pass. Next: exact result-header/provider-domain contracts,
+not wildcard/path validation waivers. Unverified String ingress correction and
+immediate typed-array cast gap remain. Scope, pins and strict gates unchanged.
+
 A976 LATE CONSTRUCTOR / REFERENCE-COPY CHECKPOINT — GOAL ACTIVE / UNFULFILLED
 Read docs/commons-cli-native-late-header-checkpoint.txt. FreshR4 normal pair,
 sixcompilerunits and same-pair39selectedouterpasses; rawR5failurepreserved.

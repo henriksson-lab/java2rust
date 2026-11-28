@@ -1,0 +1,86 @@
+A979 OWNED TYPE / RESULT STORAGE CHECKPOINT — GOAL ACTIVE, UNFULFILLED
+
+Committed checkpoint
+96d756d binds platform class-literal TYPE operands using existing captured javac
+observations. It preserves exact source/callable/site identity and descriptor,
+keeps local and literal masks separate, and publishes changes atomically.
+Six focused tests pass for constructors, arrays, lambdas, source/foreign identity,
+missing or stale evidence, and local-class scope refusal. No JVM runtime fallback.
+
+Fresh producer and selected evidence
+.tmp/a978-owned-ingress-r3/RESULT.json is terminal FAIL_PRESERVED with equal
+source guards and all children reaped. The normal opt1/debug0 CLI/library build
+passed, as did all 17 focused compiler tests (six TYPE binding, eight immutable
+String/Object local ingress, three retained-array element receipts). The failure
+is a generated-code contract, not a compiler build failure. Subsequent workspace
+compiler edits are unverified; this pair is historical for those edits.
+CLI: /tmp/java2rust-a978-owned-ingress-r3/target/debug/new-java2rust
+SHA256 d27b82d6a656d672e5a0e1998de5747a562ca7c18b3f20b3c129c038bfd28ade
+Regular library: same debug directory/libnew_java2rust.rlib
+SHA256 0b4720505cb336b6becd9ccc849995b6de3964760f959c223bab5c39d3d22300
+ROLES.json, SOURCE-ROWS.json and DEP-INFO-PROOF.json record ordinary Cargo roles,
+actual dependencies and immutable source provenance. All standalone runs used
+RUST_MIN_STACK=8388608 with assertions and overflow checks enabled.
+
+Same-pair behavioral observations
+.tmp/a978-owned-ingress-tail-r1: unchanged GenericErasedFieldProbe passes original
+Java and generated Rust, including failed cast followed by String.equals.
+The second String alias fixture fails Rust compilation: a legacy initializer
+shortcut emits Box<dyn Any> into a solved JavaErasedValue local. Restricting that
+shortcut to noncanonical destinations is a pending, unverified workspace fix.
+.tmp/a978-owned-ingress-existing-r1: existing object-equality contract passes;
+CSV generated crate compiles, three nested tests pass, one reaches a runtime
+array equality failure. Its thin caller allocated two arrays without the runtime
+class registration used by actual generated Java array births.
+.tmp/a979-csv-runtime-r1: PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE.
+After registering those two positive caller inputs as String[] and int[], the
+existing CSV outer contract passes original Java and all four nested native tests.
+All assertions and explicit unregistered-array negatives remain. No equality
+fallback was broadened. This uses the same authenticated R3 compiler/library;
+the caller-only change does not establish a new compiler pass.
+The new retained-array outer fixture still fails three immediate Object-to-String[]
+cast consumers. Element insertion now has passing focused tests, but that does
+not prove typed recovery/read/write. A separate operation-view plan preserves
+Rc or Arc owners without guessing domain or copying array payloads.
+
+Fresh full-scope diagnostic
+/tmp/java2rust-a978-cli-native-baseline-r1/RESULT.json:
+FAIL_DIAGNOSTIC_NOT_ACCEPTANCE, final_guards_equal=true,
+all_started_children_reaped=true, native_translation_accepted=false.
+Pin: Apache Commons CLI 1.9.0, 698b238276c0e22e97e4aec703a0b00201d29666.
+The census has all 26 untouched production files, three unchanged authored
+observers, and zero resources in the declared corpus closure. Independent javac
+passes all 29 inputs. Maintained observer copies live in tests/corpus/cli;
+they are byte-identical to the earlier scratch inputs, not rewritten algorithms.
+Original TYPE preparation now passes, including the formerly blocking Date.class
+sites. Semantic analysis, representations and signature solving also complete.
+Body emission is refused by three shared native-storage errors:
+- CliGenericConverterOracle.main local state: path [0] does not exist on the
+  nongeneric concrete Stateful owner.
+- PatternOptionBuilder.parse_pattern local converter: allocation at generic
+  result coordinate [0] of Converter<?,?> fails native-position validation.
+- Option.Builder.converter parameter converter: the same result-coordinate issue.
+These three errors are repeated for each of the 29 requested files. The roughly
+798 diagnostics per file are mostly warnings; they are not 798 independent errors.
+Every generated file is a compile_error refusal packet. Whole Rust checking fails.
+No production body generation, native parity, zero-placeholder coverage or full
+CLI acceptance is established. Zero raw counters in refusal packets prove nothing.
+
+Measured cost and next batch
+The complete pipeline took about 906 seconds. Owned TYPE binding took 48.7s,
+semantic analysis 263.8s, representation planning 47.9s and signature solving
+347.4s. Two visible signature rounds converge in ten iterations each; their
+fixpoints take about 1.6s, while collection and plan construction dominate.
+The 7.8s emission measurement covers refusal packets, not actual body lowering.
+The next coherent contract extension must authenticate the source producer's
+exact invocation-result coordinate and its physical JavaErasedValue header, and
+route concrete implementations to the actual selected method's return/provider
+storage domain. Stateful callback state and returned Token state stay separate.
+A wildcard or nonexistent child path must not become generally admissible, and
+no requirement may be silently dropped to pass validation. Inherited owners,
+substitution, effects, aliases and mutable returned state require focused tests.
+Native implementation inventory and strict full acceptance remain outstanding.
+All 26 production files, dependency/resource obligations and other Commons
+preservation requirements remain in scope. Missing native code is implementation
+work; arbitrary later untranslated Java needs additional executable inputs and an
+explicit unsupported explanation. The goal remains active.
