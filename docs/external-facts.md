@@ -313,6 +313,29 @@ contract too; an omitted method does not inherit stale pack metadata. The
 java-math provider reuses the shared immutable-reference allocation kernel
 also used by Java String carriers.
 
+Complete original-owner providers can separately declare Object-operation
+return channels:
+
+```text
+external-pack-original-reference dep.widgets dep.Widget target=dep_runtime rust-type=Widget string-abi=utf16 original=original identity=identity equals=equals_checked hash=hash_checked text=text_units class=class_name parents=class_parents sync-original=sync_original equals-abi=java-result hash-abi=java-result
+```
+
+`equals-abi` and `hash-abi` independently accept `value` or `java-result`.
+Omitting either retains its legacy `value` contract. `value` exports `bool` or
+`i32`; `java-result` exports `Result<bool, JavaException>` or
+`Result<i32, JavaException>` against the generated runtime's exception type.
+A foreign error type needs an actual adapter; the declaration does not invent
+one. Method spelling never implies a return channel. Unknown, empty or duplicate
+ABI fields invalidate the provider row.
+
+These channels flow through typed provider traits, null/peer dispatch,
+canonical local/synchronized headers and legacy Object storage. Java errors
+retain their original exception and cause references. Native capability failures
+remain outside the Java Throwable channel. Creating/cloning a header or querying
+its identity must not execute equals/hash. ABI-only changes invalidate old
+provider receipts. This declaration does not grant constructor, typed Java member
+or source-subtype authority; ordinary member bindings remain separate.
+
 For Rust-crate mappings, `string-abi=utf16` opts Java String values into a
 unit-preserving native text ABI: constructor/receiver arguments use owned
 `Vec<u16>`, optional parameters use `Option<Vec<u16>>`, and String results use

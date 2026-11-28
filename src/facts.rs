@@ -1751,6 +1751,14 @@ pub struct ExternalCrateTypeMappingFact {
     pub provenance: FactProvenance,
 }
 
+/// The declared Java Object-operation return channel. Method spelling supplies
+/// no evidence of fallibility; omitted legacy manifest fields mean Value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalOriginalOperationAbi {
+    Value,
+    JavaResult,
+}
+
 /// Explicit provider exports; Clone and identity comparison alone never mint
 /// this capability. Consumers must replay the exact selected mapping and ABI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1764,6 +1772,8 @@ pub struct ExternalOriginalReferenceProviderFact {
     pub identity: String,
     pub equals: String,
     pub hash: String,
+    pub equals_abi: ExternalOriginalOperationAbi,
+    pub hash_abi: ExternalOriginalOperationAbi,
     pub text: String,
     pub class: String,
     /// Returns the complete transitive Java ancestry of the ACTUAL provider

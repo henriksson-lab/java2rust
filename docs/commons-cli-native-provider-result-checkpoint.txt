@@ -1,0 +1,89 @@
+A968 — FALLIBLE ORIGINAL-PROVIDER ABI VERIFIED — CLI UNFULFILLED
+2026-11-28. No URL provider admission, process wiring or fullCLI pass claimed.
+
+General producer changes
+ExternalOriginalOperationAbi independently records Value/JavaResult for equals
+and hash. Optional manifest equals-abi/hash-abi fields accept value/java-result;
+legacy omission remains Value, without method-name inference. Invalid/empty/
+duplicate keys reject the row. Fact/Operations equality and current-recipe replay
+include ABI, so conflicting/changed ABI cannot retain an earlier header receipt.
+All builtin/native recipes remain Value. One result renderer handles trait hash,
+null+typed equals, canonical hash and FIS legacy/base specials; canonical equals
+and normal legacy hash already delegate Result-aware operations. No error unwrap
+or Java fallback was added. Constructor/source-subtype/typed Java member authority
+is unchanged. External providers must actually expose the generated JavaException
+ABI; foreign errors are not automatically converted. docs/external-facts.md has
+syntax and scope. Native URL needs a later checked Throwable/capability adapter.
+
+Verification and provenance
+ .tmp/a968-provider-results-r3/RESULT.json
+ PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE
+R1 ordinary build --lib/--bin normalopt1/debug0/incremental0 PASS in4m01s:
+ CLI 2c65499e62ddc6e248849872bbb1ba83bc94a9d2842c992e274b28ae6cb81bd5
+ regular rlib 5a477378bec63de4fb00d19d681716a0745f6623ab87edbfdc610c8d576842c3
+R3 reuses that exact authenticated pair only after both retained dep-info proofs
+and554 compiled input hashes match the current/fresh source. Reviewed delta is
+only the contract test and verifier recipe. Original full frozen source remains
+unchanged. Current testdriver frozen source has4220 rows. All guards equal;
+children reaped; actualRUST_MIN_STACK8388608. No libtest translator used.
+Five exact outer contracts PASS:4provider +1retained-source-header preservation.
+New nested suites assert exact nonzero counts4and2. They exercise independent
+mixed ABI modes, typed traits/null/peer, local/sync/canonical/legacy dispatch,
+nonexecuting header creation/identity, retained Java exception+cause references,
+generated catch(Throwable) consuming Java Err and native panic escaping intact.
+The existing BigInteger/BigDecimal value/Number/sync guard passes unchanged.
+External host e45f91e3bf9c2a196ea90d5b562e1b10a5b2fabc981f39332a79eee9e1d60422
+Header host 4ba5f291719108bef2c6b07386946548f3a3d3fb142e4dd2e01f40c76a8f7119
+Typed translated external equals/hash member admission remains unchanged; these
+traits/erased operations do not grant an overloaded Java member by name/arity.
+No full CLI/Numbers/RNG/CSV rerun: no existing recipe changes return ABI, runtime
+algorithms/pins untouched, focused external Number/source-header preservation run.
+
+Maintained replay
+ python3 -B scripts/verify-native-translator-contracts.py --cohort provider-results
+   --out .tmp/fresh-evidence --build-root /tmp/fresh-build
+Use distinct fresh paths. --reuse-producer accepts an authenticated checkpoint
+only for explicitly reviewed test/recipe deltas, replaying original source/tool/
+role/dependency proofs and comparing every compiled input; no rewriting history.
+Large target/hosts/TMPDIR live under/tmp;2GiB reserves enforced on both filesystems.
+Complete R1 target backup persists at R3/normal-target-backup.tar.gz (138820332B),
+SHA25610129333e207fa3f4a2e0915edf751d4899681a30825b83d9dbf19951f26ae0d.
+NORMAL-TARGET-BACKUP.json verifies archived CLI/rlib members. Live target remains
+ /tmp/java2rust-native-provider-a968-r1/target; R3 hosts undermatchingr3/hosts.
+Identical immutable frozen copies hardlinked with before/after fullhash receipts;
+no live workingtree links. Non-authoritative A964-A967 dev caches retired only;
+all authoritative runtime/normal sources, artifacts, failed results and pins kept.
+
+Failed attempts preserved
+R1 normal producer PASS, standalone recipe lacked tree-sitter --externs and one
+dynamic fixture needed the helper's static text lifetime. R2 host built;2of4outer
+failed because test adapters mistook JavaObjectEqualsDispatch for Result. R3 thin
+adapters require Ready and preserve its Result; production code never changed
+between the ordinary R1 build and R3 pass. Failed snapshots/results retained.
+Historical A963 signature-only diagnostics are labeled under
+ .tmp/a968-provider-signature-review; they are not new ABI acceptance evidence.
+
+Next production batch and independent original evidence
+ .tmp/a968-url-boot-audit/{REPORT,LOCALE-REPORT}.txt and RESULT/RECEIPT*.json.
+Fresh guarded originals establish separate captures: tested classpath launcher
+initializes IPAddressUtil and generic Locale beforemain; bootstrap-appended control
+can remain lazy. Native libnet capture is independent of InetAddress properties:
+early-net-load true thenJava false/true stillpolicy1, controlpolicy11. URL/String
+construction and empty-host hash do not capture InetAddress prefs/hosts path;
+numeric resolution does. TTLs capture at first hostname completion, not numeric
+resolution; categories FORMAT/DISPLAY are independently lazy. Generic setDefault
+updatesall3. These are original-only facts, not native acceptance. Launcher choice
+is a modeled deployment assumption, not a universal pre-main rule.
+Current native Date has sparse properties/internal LocaleDefaults; emitted System
+still uses env/fresh strings and setProperty alwaysnull; Locale facade is a Copy
+string stub. Replacing only URL's locale callback cannot close this gap. Extract
+shared process property/default owners, add distinct lazy init cells and bind
+Date+URL to actual retained defaults. Preserve SOURCE System/Locale name/binder
+precedence. Sparse map absence is not proof of property absence. Capture startup
+from a declared complete world or keep unproved keys as capability failures.
+Then genuine Throwable conversion/native failure exit; all3legacyURL births,
+nullable constructor/getters, exact member/methodref/SAM/generic/TypeHandler and
+finite direct-header proof. Known-class executable reflection still missing;
+arbitrary later untranslated Java code remains explained unsupported scope.
+Latest wholeNativeCLI measurement remains A962FAIL4 before A963 refusal patch.
+A967 resolver and A966 bridge proofs remain bounded passes, not CLI acceptance.

@@ -4,16 +4,16 @@
 //! it never infers Java finality or invocation capabilities.
 use crate::facts::{
     ExternalApiCoverage, ExternalCrateTypeMappingFact, ExternalLibraryMode,
-    ExternalLibraryPackFact, ExternalOriginalNumberOperations,
+    ExternalLibraryPackFact, ExternalOriginalNumberOperations, ExternalOriginalOperationAbi,
     ExternalOriginalReferenceProviderFact, ExternalStringAbi, FactProvenance, FactSet,
 };
 use crate::java_ir::JavaType;
 use crate::types::TypeEnv;
 
-#[path = "native_file_original_provider.rs"]
-mod native_file;
 #[path = "native_date_original_provider.rs"]
 mod native_date;
+#[path = "native_file_original_provider.rs"]
+mod native_file;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Recipe<'a> {
     External {
@@ -24,7 +24,9 @@ pub(crate) enum Recipe<'a> {
     DefaultNativeFile(native_file::NativeFileRecipe),
     DefaultNativeDate(native_date::NativeDateRecipe),
     DefaultNativeCharacter(crate::native_character_original_provider::NativeCharacterRecipe),
-    DefaultNativeFileInputStream(crate::native_file_input_stream_original_provider::NativeFileInputStreamRecipe),
+    DefaultNativeFileInputStream(
+        crate::native_file_input_stream_original_provider::NativeFileInputStreamRecipe,
+    ),
     DefaultNativeUnixPath(crate::native_path_original_provider::NativePathRecipe),
     DefaultNativePrintWriter(crate::native_print_writer_original_provider::NativePrintWriterRecipe),
 }
@@ -43,6 +45,8 @@ pub(crate) struct Operations<'a> {
     pub identity: &'a str,
     pub equals: &'a str,
     pub hash: &'a str,
+    pub equals_abi: ExternalOriginalOperationAbi,
+    pub hash_abi: ExternalOriginalOperationAbi,
     pub text: &'a str,
     pub class: &'a str,
     pub parents: &'a str,
@@ -54,28 +58,52 @@ impl<'a> Recipe<'a> {
     pub(crate) fn operations(self) -> Operations<'a> {
         match self {
             Self::DefaultNativeDate(_) => Operations {
-                rust_target: "", rust_type_name: "JavaUtilDate",
-                original: "java_original_reference", identity: "java_reference_identity",
-                equals: "java_object_equals", hash: "java_object_hash_code",
-                text: "java_object_to_string_utf16", class: "java_original_class_name",
-                parents: "java_original_class_parents", sync_original: Some("java_sync_original_reference"),
-                number: None, text_kind: TextKind::Utf16Value,
+                rust_target: "",
+                rust_type_name: "JavaUtilDate",
+                original: "java_original_reference",
+                identity: "java_reference_identity",
+                equals: "java_object_equals",
+                hash: "java_object_hash_code",
+                equals_abi: ExternalOriginalOperationAbi::Value,
+                hash_abi: ExternalOriginalOperationAbi::Value,
+                text: "java_object_to_string_utf16",
+                class: "java_original_class_name",
+                parents: "java_original_class_parents",
+                sync_original: Some("java_sync_original_reference"),
+                number: None,
+                text_kind: TextKind::Utf16Value,
             },
             Self::DefaultNativePrintWriter(_) => Operations {
-                rust_target: "", rust_type_name: "JavaIoPrintWriter",
-                original: "java_original_reference", identity: "java_reference_identity",
-                equals: "java_object_equals", hash: "java_object_hash_code",
-                text: "java_object_to_string_utf16", class: "java_original_class_name",
-                parents: "java_original_class_parents", sync_original: Some("java_sync_original_reference"),
-                number: None, text_kind: TextKind::Utf16Value,
+                rust_target: "",
+                rust_type_name: "JavaIoPrintWriter",
+                original: "java_original_reference",
+                identity: "java_reference_identity",
+                equals: "java_object_equals",
+                hash: "java_object_hash_code",
+                equals_abi: ExternalOriginalOperationAbi::Value,
+                hash_abi: ExternalOriginalOperationAbi::Value,
+                text: "java_object_to_string_utf16",
+                class: "java_original_class_name",
+                parents: "java_original_class_parents",
+                sync_original: Some("java_sync_original_reference"),
+                number: None,
+                text_kind: TextKind::Utf16Value,
             },
             Self::DefaultNativeUnixPath(_) => Operations {
-                rust_target: "", rust_type_name: "Path",
-                original: "java_original_reference", identity: "java_reference_identity",
-                equals: "java_object_equals", hash: "java_object_hash_code",
-                text: "to_string", class: "java_original_class_name",
-                parents: "java_original_class_parents", sync_original: Some("java_sync_original_reference"),
-                number: None, text_kind: TextKind::LogicalStringHeader,
+                rust_target: "",
+                rust_type_name: "Path",
+                original: "java_original_reference",
+                identity: "java_reference_identity",
+                equals: "java_object_equals",
+                hash: "java_object_hash_code",
+                equals_abi: ExternalOriginalOperationAbi::Value,
+                hash_abi: ExternalOriginalOperationAbi::Value,
+                text: "to_string",
+                class: "java_original_class_name",
+                parents: "java_original_class_parents",
+                sync_original: Some("java_sync_original_reference"),
+                number: None,
+                text_kind: TextKind::LogicalStringHeader,
             },
             Self::External { fact, .. } => Operations {
                 rust_target: &fact.rust_target,
@@ -84,6 +112,8 @@ impl<'a> Recipe<'a> {
                 identity: &fact.identity,
                 equals: &fact.equals,
                 hash: &fact.hash,
+                equals_abi: fact.equals_abi,
+                hash_abi: fact.hash_abi,
                 text: &fact.text,
                 class: &fact.class,
                 parents: &fact.parents,
@@ -92,12 +122,20 @@ impl<'a> Recipe<'a> {
                 text_kind: TextKind::Utf16Value,
             },
             Self::DefaultNativeFileInputStream(_) => Operations {
-                rust_target: "", rust_type_name: "FileInputStream",
-                original: "java_original_reference", identity: "java_reference_identity",
-                equals: "java_object_equals", hash: "java_object_hash_code",
-                text: "java_object_to_string_utf16", class: "java_original_class_name",
-                parents: "java_original_class_parents", sync_original: None,
-                number: None, text_kind: TextKind::Utf16Value,
+                rust_target: "",
+                rust_type_name: "FileInputStream",
+                original: "java_original_reference",
+                identity: "java_reference_identity",
+                equals: "java_object_equals",
+                hash: "java_object_hash_code",
+                equals_abi: ExternalOriginalOperationAbi::Value,
+                hash_abi: ExternalOriginalOperationAbi::Value,
+                text: "java_object_to_string_utf16",
+                class: "java_original_class_name",
+                parents: "java_original_class_parents",
+                sync_original: None,
+                number: None,
+                text_kind: TextKind::Utf16Value,
             },
             Self::DefaultNativeCharacter(_) => Operations {
                 rust_target: "",
@@ -106,6 +144,8 @@ impl<'a> Recipe<'a> {
                 identity: "java_reference_identity",
                 equals: "java_object_equals",
                 hash: "java_object_hash_code",
+                equals_abi: ExternalOriginalOperationAbi::Value,
+                hash_abi: ExternalOriginalOperationAbi::Value,
                 text: "java_object_to_string_utf16",
                 class: "java_original_class_name",
                 parents: "java_original_class_parents",
@@ -120,6 +160,8 @@ impl<'a> Recipe<'a> {
                 identity: "java_reference_identity",
                 equals: "java_object_equals",
                 hash: "java_object_hash_code",
+                equals_abi: ExternalOriginalOperationAbi::Value,
+                hash_abi: ExternalOriginalOperationAbi::Value,
                 text: "java_object_to_string",
                 class: "java_original_class_name",
                 parents: "java_original_class_parents",
@@ -141,7 +183,9 @@ impl<'a> Recipe<'a> {
             _ => None,
         }
     }
-    pub(crate) fn is_default_native_date(self) -> bool { matches!(self, Self::DefaultNativeDate(_)) }
+    pub(crate) fn is_default_native_date(self) -> bool {
+        matches!(self, Self::DefaultNativeDate(_))
+    }
     pub(crate) fn is_default_native_file(self) -> bool {
         matches!(self, Self::DefaultNativeFile(_))
     }
@@ -160,7 +204,11 @@ impl<'a> Recipe<'a> {
     /// Logical selection/cast target and original runtime Class are separate
     /// for interface operation views. Existing providers use one owner for both.
     pub(crate) fn original_class_owner(self) -> &'a str {
-        if self.is_default_native_unix_path() { "sun.nio.fs.UnixPath" } else { self.owner() }
+        if self.is_default_native_unix_path() {
+            "sun.nio.fs.UnixPath"
+        } else {
+            self.owner()
+        }
     }
     pub(crate) fn owner(self) -> &'a str {
         match self {
@@ -244,7 +292,8 @@ pub(crate) fn selected<'a>(ty: &JavaType, env: &TypeEnv, facts: &'a FactSet) -> 
     if let Some(native) = crate::native_character_original_provider::selected(owner, facts) {
         return Some(Recipe::DefaultNativeCharacter(native));
     }
-    if let Some(native) = crate::native_file_input_stream_original_provider::selected(owner, facts) {
+    if let Some(native) = crate::native_file_input_stream_original_provider::selected(owner, facts)
+    {
         return Some(Recipe::DefaultNativeFileInputStream(native));
     }
     if let Some(native) = crate::native_path_original_provider::selected(owner, facts) {
@@ -356,12 +405,15 @@ pub(crate) fn parse_fact(
         "parents",
         "sync-original",
     ];
+    let operation_abi_keys = ["equals-abi", "hash-abi"];
     let number_keys = ["number-int", "number-long", "number-float", "number-double"];
     for token in metadata {
         let Some((key, value)) = token.split_once('=') else {
             return Err("original-reference fields require key=value".into());
         };
-        if (!mandatory.contains(&key) && !number_keys.contains(&key))
+        if (!mandatory.contains(&key)
+            && !number_keys.contains(&key)
+            && !operation_abi_keys.contains(&key))
             || value.is_empty()
             || fields.insert(key, value).is_some()
         {
@@ -418,6 +470,11 @@ pub(crate) fn parse_fact(
         method if identifier(method) => Some(method.into()),
         _ => return Err("sync-original must be none or an explicit inherent operation".into()),
     };
+    let operation_abi = |key| match fields.get(key).copied() {
+        None | Some("value") => Ok(ExternalOriginalOperationAbi::Value),
+        Some("java-result") => Ok(ExternalOriginalOperationAbi::JavaResult),
+        _ => Err("Object operation ABI must be value or java-result".to_string()),
+    };
     Ok(ExternalOriginalReferenceProviderFact {
         pack_name: pack.into(),
         type_name: owner.into(),
@@ -428,6 +485,8 @@ pub(crate) fn parse_fact(
         identity: fields["identity"].into(),
         equals: fields["equals"].into(),
         hash: fields["hash"].into(),
+        equals_abi: operation_abi("equals-abi")?,
+        hash_abi: operation_abi("hash-abi")?,
         text: fields["text"].into(),
         class: fields["class"].into(),
         parents: fields["parents"].into(),

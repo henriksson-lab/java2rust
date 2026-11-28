@@ -1,3 +1,12 @@
+A968 FALLIBLE PROVIDER ABI VERIFIED — FULL CLI UNFULFILLED
+Read docs/commons-cli-native-provider-result-checkpoint.txt. Explicit independent
+equals/hash Value/JavaResult ABI preserves oldrecipes and propagates Java errors
+through native provider/erased channels. R3PASS5outer+exactnewnested4/2; normal
+pair2c65499e/5a477378 authenticated, compiledinputsreplayed, guards/reapingtrue.
+No URL/typedmember admission or processwiring yet. Original boot/Locale evidence
+requires shared owners with separate lazyphases. Classregistry stillmissing.
+LatestfullCLI remains A962FAIL4 beforeA963 refusalpatch; goalACTIVE/unfulfilled.
+
 A967 REAL NATIVE RESOLVER VERIFIED — FULL CLI UNFULFILLED
 Read docs/commons-cli-native-url-constructor-checkpoint.txt top. Native address
 frontend/libc/hosts-file/scope/processcache joined to real String world factory.

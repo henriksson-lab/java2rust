@@ -1,3 +1,29 @@
+A968 — FALLIBLE PROVIDER ABI VERIFIED / CLI ACTIVE, UNFULFILLED
+Read docs/commons-cli-native-provider-result-checkpoint.txt, thenA967URL note.
+New per-op equals/hash ABI Value/JavaResult; omittedlegacy+allbuiltins Value.
+All six result-sensitive dispatches honor it; Eq/replay/conflicts include ABI.
+No typedJava member/constructor/URL provider authority granted. Nativecapability
+failures stay outsideThrowable; genuineErr identities/causes preserved.
+R1 ordinarynormal pair2c65499e/5a477378 compiledPASS4m01. R3 .tmp/a968-provider-
+results-r3/RESULT.json PASS5outer (4provider+1header); exactnewnested4+2counts;
+allguards/reapingtrue, actual8MiB. Test/recipe-only reuse replays original554
+compiledinput proofs; no producerbodychanges after R1. R1/R2failrecipes retained.
+New maintained scripts/verify-native-translator-contracts.py --cohort provider-
+results --out FRESH --build-root FRESH; optional --reuse-producer reviewedonly.
+Normal target/tmp/java2rust-native-provider-a968-r1/target; R3hoststmpmatchingr3.
+Persistent133MiB targetbackup inR3 normal-target-backup.tar.gz, rolehashverified.
+Frozen copies dedupimmutable only; no liveRootlinks.2GiBreserve respected.
+Next actualprocess/Throwable/URL admission. Original .tmp/a968-url-boot-audit
+REPORT.txt +LOCALE-REPORT.txt prove distinct lazy phases: classpath premainIP/
+genericLocale; netload !=InetAddress; TTLafterhostname; categoriesindependent.
+Current System/Localefacades notjoined to Date store; sparseabsenceunproved.
+Need sharedretained property/defaults +separateinitcells; then all3URLbirths,
+nullablefacts/directmember/methodref/SAM/TypeHandler andrealThrowable/nativeexit.
+Knowncompiledreflectionregistry stillmissing; noJVMshortcut. No fullCLIrerun;
+lastfullA962FAIL4 beforeA963patch. Preserve pins/A663/acceptedNative/runtimeproofs.
+All A968 compiler/test/archive processes terminal; sourceguardsended. About2.2GiB
+workspace/3GiBtmp free. No heavyweight parallelcompilation. Goalunfulfilled.
+
 A967 — REAL NATIVE RESOLVER VERIFIED / CLI ACTIVE, UNFULFILLED
 Read docs/commons-cli-native-url-constructor-checkpoint.txt top. New native numeric/
 getaddrinfo/hosts-file/scope/processcache service binds through real String world.

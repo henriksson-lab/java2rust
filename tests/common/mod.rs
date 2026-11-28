@@ -414,6 +414,18 @@ pub(crate) fn cargo_verify_generated_modules_with_dependencies(
         edition,
         dependencies,
     );
+    verify_generated_crate_run(run, crate_name, cargo_command, None);
+}
+
+pub(crate) fn cargo_verify_generated_modules_with_expected_tests(
+    crate_name: &str, modules: Vec<GeneratedCrateModule>, edition: &str,
+    dependencies: &[(&str, &Path)], expected_tests: usize,
+) {
+    let run=cargo_run_generated_modules_with_dependencies(crate_name,modules,"test",edition,dependencies);
+    verify_generated_crate_run(run,crate_name,"test",Some(expected_tests));
+}
+
+fn verify_generated_crate_run(run: GeneratedCrateRun, crate_name:&str, cargo_command:&str, expected_tests:Option<usize>) {
     let timeout = generated_crate_verify_timeout();
     let Some(status) = run.output.status else {
         panic!(
@@ -428,6 +440,16 @@ pub(crate) fn cargo_verify_generated_modules_with_dependencies(
             "generated crate {cargo_command} failed for {crate_name}\nstdout:\n{}\nstderr:\n{}",
             run.output.stdout, run.output.stderr
         );
+    }
+    if let Some(expected) = expected_tests {
+        assert!(expected > 0, "generated test cohort must be nonempty");
+        let passed: usize = run.output.stdout.lines().filter_map(|line| {
+            line.strip_prefix("test result: ok. ")?.split_whitespace().next()?.parse::<usize>().ok()
+        }).sum();
+        if passed != expected {
+            keep_sources_discard_build_artifacts(&run.crate_dir);
+            panic!("generated test census differs for {crate_name}: expected {expected}, passed {passed}\n{}",run.output.stdout);
+        }
     }
     let _ = fs::remove_dir_all(&run.crate_dir);
 }
