@@ -1,0 +1,83 @@
+CLI NATIVE REAL-BODY BASELINE — A981/A982 — GOAL UNFULFILLED
+
+Measured compiler source precedes the pending source-frame repairs and is now
+committed in9ad4abe (prepared SOURCE identity); recipes are committed in64d10a7.
+Working input bytes stayed unchanged across both commits. The unrelated unverified
+typed-array operation candidate remains uncommitted and is not covered by passes.
+The current working source-frame candidate is not a new producer.
+The normal checkpoint .tmp/a981-source-identity-normal-r1 passed 29 selected
+compiler tests, its normal build and seven selected behavioral cases. This is
+component evidence, not CLI acceptance. The exact normal pair is:
+ /tmp/java2rust-a981-source-identity-normal-r1/target/debug/new-java2rust
+ b7e7072e165a1d0e62b7791baf76a73676222a75ebd5907aa9f4f4f23cf4a182
+ /tmp/java2rust-a981-source-identity-normal-r1/target/debug/libnew_java2rust.rlib
+ 8c7c425eb490fdd33de54f42918d424fe74064edabbb192cf8fe16be398ad11e
+
+Full input and outcome
+The untouched CLI pin remains 698b238276c0e22e97e4aec703a0b00201d29666:
+all26 production Java files, dependency/resource closure0/0, plus the unchanged
+public boundary, generic converter and aggregate observers (29 packet units).
+/tmp/java2rust-a981-cli-native-baseline-r1 independently javac-compiles the
+originals and emits all29 REAL bodies. It no longer emits the previous shared
+state[0] refusal packets. Its pipeline times out at2400sec during assembly.
+Final source/input/tool guards equal and all started children reaped.
+
+Existing --resume-assembly ran on a COPY under
+ /tmp/java2rust-a981-cli-assembly-recovery-r1
+All29 raw files match the original batch-manifest hashes; SHA256s, actual normal
+roles/dependency proof, Root sources, original classes and raw inputs are guarded.
+Original failure artifacts stay intact. Recovery is terminal FAIL with final
+guards equal and children reaped. Parse failures0; whole Rust check FAIL38:
+31 errors in public observer,5 in production files,2 in shared support. No native
+execution, whole CLI compilation pass or behavioral acceptance is established.
+The original pristine backup generated-raw-before-support-strip is authoritative
+for raw-body audits; generated/*.rs in each assembly tree may be transformed.
+
+Actual repair families
+- Completed physical fields/constructor headers are adapted again using nominal
+  shapes, causing double nullable shells and double owning allocations.
+- Constructor dependency staging fabricates Default objects for required fields;
+  prior-field initializer dependencies need ordered staged values or a genuine
+  construction frame. Do not add Default or dummy object allocations.
+- Stream mapper/retained Consumer input nullability, completed Converter return
+  boxing and generic numeric checked unboxing lose selected physical contracts.
+- Mutable Parser payload methods disagree with shared trait receiver adapters.
+- Expression-lambda liveness copies replace original class-literal body nodes,
+  losing the otherwise valid strict original executable-context lease (4errors).
+- Qualified source field/Paths selection and UTF16 nullable text conversion need
+  actual selected-owner/provider handling. Do not widen spelling heuristics.
+- Files.write and Properties.equals lack native operations on the actual paths.
+  Implement real byte IO/Java error propagation and entry equality excluding
+  defaults; arity patches, fake AsRef<str> and derived PartialEq are insufficient.
+
+Additional semantic gaps found before another rebuild
+Option validation is converted to Rust panic inside a Result constructor, so
+OptionBuilder's Java finally/reset can be bypassed. Independent original-only
+probe .tmp/a981-optionbuilder-original-r1 confirms invalid ! throws actual
+IllegalArgumentException and next creation reports false|false|null. Native
+constructor field lowering must respect its solved Result boundary at the same
+evaluation position. Ordinary Posix construction exists, but its executable
+reflection descriptor explicitly lacks canonical Object publication. This is
+known native implementation work, not class absence or a reason to use a JVM.
+
+Limits and cadence
+Raw triage remains: unmodelled types393/calls130, noop methods68/reached calls0,
+unmodelled upcasts59, invalid-pattern files1, unsupported scanners/stub constants0.
+These are not positive implementation admission or a declaration/body census.
+Actual Converter/TypeHandler Class, Object-construction and URL targets select
+native implementations; unrelated legacy support placeholders remain unadmitted.
+Every original declaration, constructor, initializer and actual native dependency
+still needs its delivery disposition, complete compilation and independent parity.
+
+Measured costs: emission1665sec, whole translation2265sec, recovery assembly289sec,
+failed Rust check12sec. These component timings are not one successful full run.
+Translation/emission dominates this measurement. Keep coherent batches and use
+existing lowering timings before speculative optimization. The maintained runner
+now has a pending explicit --profile-lowering option; ambient NEW_* variables are
+sanitized. Use a suitable explicit --timeout-sec (e.g7200) for the next full run.
+No immediate full rerun after each local edit. Focused regressions come first.
+
+All runtime algorithms must remain native. Unknown Java supplied after AOT needs
+additional executable input; known classes, callbacks, ownership and these missing
+native operations remain repair work. Original scope and strict acceptance gates
+are unchanged. See docs/commons-cli-native-scope-correction.txt.

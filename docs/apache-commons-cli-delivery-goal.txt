@@ -1,3 +1,12 @@
+A982 REAL NATIVE BODIES — GOAL ACTIVE / UNFULFILLED
+Read docs/commons-cli-native-emission-baseline-checkpoint.txt. Authenticated29unit/
+7outer component passes; complete29-source packet originaljavacPASS and all real
+bodies emitted. Original pipeline times out during assembly; copied assembly
+recovery fails wholeRust38, parse0, guards/reaping true. Physical value/callback/
+constructor contracts and real native Files.write/Properties.equals need repairs.
+No full CLI compile/parity pass, scope waiver or JVM fallback. Focused source-frame
+candidate is not yet verified; preserve all delivery and admission requirements.
+
 A980 RESULT-DOMAIN PROGRESS — GOAL ACTIVE / UNFULFILLED
 Read docs/commons-cli-owned-type-and-result-storage-checkpoint.txt.
 Fresh normal build +27 compiler tests and seven selected behavioral cases pass
