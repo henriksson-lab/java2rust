@@ -12890,7 +12890,18 @@ fn wrap_bare_shared_constructor_for_assignment_slot(
     let Some(placement) = shared_assignment_slot_storage_placement(shape, ctx) else {
         return lowered;
     };
-    wrap_bare_constructor_for_storage_placement(lowered, placement)
+    let value=wrap_bare_constructor_for_storage_placement(lowered, placement);
+    // Publish only an actual owning SOURCE header produced at this boundary.
+    // A Java `new` spelling or a slot that merely renders through Rc/Arc does
+    // not prove that an arbitrary payload/temporary already owns that header.
+    if let Some(header)=current_source_reference_header_copy(shape,ctx)
+        && !header.nullable
+        && placement.handle_path().is_some_and(|handle|
+            storage_wrapper_call_inner(value.clone(),handle).is_some())
+    {
+        return RustExpr::shaped_as(RustExprShape::SlotAdapted,Some(header.shape),value);
+    }
+    value
 }
 
 fn shared_assignment_slot_storage_placement(
@@ -58034,11 +58045,12 @@ fn lower_args_with_plan_and_source_callbacks(
                     {
                         return null;
                     }
-                    let lowered = if let Some(value)=lower_current_source_reference_field_read_for_slot(
-                        arg,env,&argument_slot(shape.clone()),ctx,&ExprRefinements::default(),
+                    if let Some(value)=lower_current_source_reference_field_argument(
+                        arg,env,&argument_slot(shape.clone()),ctx,
                     ) {
-                        value
-                    } else if let Some(value) = lower_java_enum_static_field_access_for_slot(
+                        return value;
+                    }
+                    let lowered = if let Some(value) = lower_java_enum_static_field_access_for_slot(
                         arg,
                         env,
                         &argument_slot(shape.clone()),
@@ -61687,12 +61699,10 @@ fn lower_argument_for_explicit_slot(
         let actual_shape = preferred_planned_or_external_call_result_shape(arg, env, ctx)
             .filter(|planned| planned.optional_element_type().is_some())
             .unwrap_or(inferred_actual_shape);
-        if let Some(value)=lower_current_source_reference_field_read_for_slot(
-            arg,env,&slot,ctx,&ExprRefinements::default(),
+        if let Some(value)=lower_current_source_reference_field_argument(
+            arg,env,&slot,ctx,
         ) {
-            let value=apply_result_propagation_policy_from_ctx(value,arg,env,ctx);
-            let value=adapt_reused_owned_argument(value,arg,&shape,Some(&actual_shape),env,ctx);
-            return make_java_null_expect_catchable_in_propagating_ctx(value,ctx);
+            return value;
         }
         if let Some(nullable_elements) = lower_owned_sequence_into_nullable_element_storage(
             arg,
@@ -74810,6 +74820,14 @@ fn lower_non_optional_argument_for_optional_target(
     // asking generic slot lowering to infer the variable again can rediscover
     // the stale nullable fact and project `.as_ref()` from a concrete carrier.
     let lowered = lower_expr_with_refinements(arg, env, ctx, &ExprRefinements::default());
+    if source_new_has_completed_required_header(&lowered,arg,plan.construction().element_shape(),ctx) {
+        // This new-expression producer, including its ordered class-init block,
+        // already owns the selected element. Only its Java null shell remains.
+        let (construction,_)=plan.into_parts();
+        let completed=construction.target().clone();
+        return Some(RustExpr::shaped_as(RustExprShape::SlotAdapted,Some(completed),
+            construct_optional_value_for_target(lowered,construction)));
+    }
     let physical_actual = rust_type_for_slot_with_facts_and_representations(
         actual_shape,
         ctx.facts,
@@ -74856,6 +74874,21 @@ fn lower_non_optional_argument_for_optional_target(
         Some(completed_target),
         construct_optional_value_for_target(recovered, construction),
     ))
+}
+
+fn source_new_has_completed_required_header(
+    value:&RustExpr,source:&Expr,expected:&RustSlotShape,ctx:LowerCtx,
+)->bool{
+    if !matches!(source,Expr::New {..})
+        || !matches!(value.recorded_shape(),Some(RustExprShape::SlotAdapted|RustExprShape::ResultPropagated))
+    {return false;}
+    let Some(produced)=value.recorded_slot_shape() else{return false;};
+    let Some((produced,expected))=same_current_source_reference_headers(produced,expected,ctx)
+        else{return false;};
+    // Both current declaration/header leases compare every physical slot axis.
+    // Neither an optional element nor a same-spelling payload is whole-value
+    // completion; the consumer still constructs the one nullable destination.
+    !produced.nullable && !expected.nullable
 }
 
 /// A direct generic formal can borrow the complete source reference header.
@@ -113184,19 +113217,39 @@ fn lower_current_source_reference_field_read_for_slot(
         .map(|shape|apply_receiver_generic_return_shape(shape,Some(&receiver_ty),ctx))?;
     let (actual,_)=same_current_source_reference_headers(&field_shape,target,ctx)?;
     let current_slot=current_source_slot_view(slot.clone(),ctx.representations,ctx.facts);
+    let completed_target=slot_target_shape(&current_slot)?.clone();
+    let complete=|value|RustExpr::shaped_as(RustExprShape::SlotAdapted,Some(completed_target.clone()),
+        apply_expr_to_slot_via_plan(value,actual.shape.clone(),&current_slot,ctx.facts));
     // Existing receiver projections own Java-null discharge and short shared
     // loans. Their result has already copied the child header; never copy it
     // again or re-evaluate a completed temporary receiver.
     if let Some(value)=lower_shared_storage_field_access_plain(receiver,field,env,ctx,refinements) {
-        return Some(apply_expr_to_slot_via_plan(value,actual.shape,&current_slot,ctx.facts));
+        return Some(complete(value));
     }
     if let Some(value)=lower_optional_receiver_field_access_plain(receiver,field,env,ctx,refinements) {
-        return Some(apply_expr_to_slot_via_plan(value,actual.shape,&current_slot,ctx.facts));
+        return Some(complete(value));
     }
     // A bare owning parent exposes a field place. Snapshot exactly that
     // canonical header before conversion; the source payload is not cloned.
     let value=apply_clone_projection(lower_expr_with_refinements(expr,env,ctx,refinements));
-    Some(apply_expr_to_slot_via_plan(value,actual.shape,&current_slot,ctx.facts))
+    Some(complete(value))
+}
+
+/// This producer has already copied the stored header and completed the whole
+/// argument slot. General reuse adaptation still applies to locals and other
+/// producers; replaying it here would copy/construct the null carrier twice.
+fn lower_current_source_reference_field_argument(
+    expr:&Expr,env:&ShapeEnv,slot:&Slot,ctx:LowerCtx,
+)->Option<RustExpr>{
+    let current_slot=current_source_slot_view(slot.clone(),ctx.representations,ctx.facts);
+    let value=lower_current_source_reference_field_read_for_slot(
+        expr,env,&current_slot,ctx,&ExprRefinements::default())?;
+    let value=apply_result_propagation_policy_from_ctx(value,expr,env,ctx);
+    let value=make_java_null_expect_catchable_in_propagating_ctx(value,ctx);
+    // Result discharge is independent of physical slot completion. Publish the
+    // complete target outside those tags rather than losing it to actual=None.
+    Some(RustExpr::shaped_as(RustExprShape::SlotAdapted,
+        Some(slot_target_shape(&current_slot)?.clone()),value))
 }
 
 fn lower_borrowed_receiver_field_owned_recovery_for_slot(
@@ -134878,6 +134931,10 @@ fn rewrite_do_while_continue_expr(
 mod source_frame_contracts;
 
 #[cfg(test)]
+#[path = "lower_physical_argument_contracts.rs"]
+mod physical_argument_contracts;
+
+#[cfg(test)]
 mod tests {
 
     #[test]
@@ -140394,6 +140451,10 @@ class CallbackHolder {
 
     pub(super) fn lower_test_ctx() -> LowerCtx<'static> {
         lower_test_ctx_with_facts(FactSet::default())
+    }
+
+    pub(super) fn planned_source_header_test_ctx(source:&str)->LowerCtx<'static>{
+        current_source_reference_copy_contracts::planned(source)
     }
 
     fn bulk_null_source_case(sync: bool) -> (Expr, RustSlotShape, RustSlotShape) {

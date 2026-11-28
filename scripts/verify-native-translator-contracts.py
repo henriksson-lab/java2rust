@@ -208,6 +208,21 @@ COHORTS['native-source-frame-runtime'] = {
     ],
 }
 
+UNIT_ONLY_COHORTS.add('native-physical-arguments')
+COHORTS['native-physical-arguments'] = {}
+UNIT_CONTRACTS['native-physical-arguments'] = [
+    'lower::physical_argument_contracts::source_field_argument_completes_the_current_target_once_in_both_plans',
+    'lower::physical_argument_contracts::source_field_completion_does_not_authorize_foreign_borrowed_or_replaced_slots',
+    'lower::physical_argument_contracts::field_call_emission_preserves_one_null_shell_and_the_live_owner',
+    'lower::physical_argument_contracts::constructed_source_header_completion_survives_only_its_owned_init_wrapper',
+    'lower::physical_argument_contracts::optional_source_constructor_argument_keeps_one_owner_after_class_initialization',
+]
+
+COHORTS['native-physical-argument-runtime'] = {
+    **COHORTS['native-source-frame-runtime'],
+    'physical_argument_completion_contracts': None,
+}
+
 
 def require_no_symlink_chain(path):
     for candidate in (path, *path.parents):

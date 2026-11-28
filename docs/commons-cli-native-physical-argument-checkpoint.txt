@@ -1,0 +1,54 @@
+NATIVE PHYSICAL ARGUMENT CHECKPOINT — A983 — FULL CLI UNFULFILLED
+
+General repairs
+Stored SOURCE reference fields now publish their completed current argument slot.
+Both shaped and explicit-slot argument paths consume that result once, preserving
+the canonical child header, Java null shell, short receiver loans and Result
+handling rather than repeating generic argument adaptation.
+
+Fresh SOURCE constructors publish a required owning header only after the actual
+selected handle is allocated. The compiler-owned class-initialization wrapper
+transports that completed slot; an optional argument adds its null shell once.
+Current source declaration/header identity and every physical slot axis must match.
+Borrowed, foreign and replacement backends do not acquire this proof from a Rust
+type spelling or a Java new-expression alone. No generic Option flattening or
+arbitrary block-tail inspection was added.
+
+Verification
+.tmp/a983-physical-arguments-r1: PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE,
+all5 exact units PASS, actual RUST_MIN_STACK=8388608, source guards equal and all
+children reaped. Tests cover both argument plans, current complete slots, one null
+shell, actual owner rather than payload copies, producer-only completion and
+borrowed/foreign/replacement/domain/wrapper refusal controls.
+
+.tmp/a983-physical-runtime-r1 is terminal
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE. Fresh normal build and all12
+selected native behavioral/preservation cases PASS. Actual stack8388608, final
+source guards equal and all started children reaped. Existing11 Source result,
+ingress, Object, CSV, constructor and reflection cases are preserved on this pair.
+CLI /tmp/java2rust-a983-physical-runtime-r1/target/debug/new-java2rust
+2144556ccec5964beffcee5881d4ab625948e3e3ff3ab01b9c9f2e0ca8df12e6
+regular /tmp/java2rust-a983-physical-runtime-r1/target/debug/libnew_java2rust.rlib
+092d721ff35b458ddaba68dca9a13b3f455b5d720576ba81ff94b4ac6881b66f
+
+New self-checking original/native fixture tests required/nullable field arguments,
+repeated alias mutation, receiver once/null receiver failure before consumer,
+parent reentry without an outstanding payload loan, borrowed controls and fresh
+class initialization/constructor/next-argument order. Its native caller only
+invokes run and asserts0, with Java unavailable in the execution environment.
+Independent review found no concrete blocker. Combined throwing constructor or
+receiver with later-argument/finally effects remains a coverage limitation.
+
+Scope and next batch
+No fresh full CLI measurement or native CLI acceptance. The latest full packet
+remains A981:29 real bodies emitted, whole Rust FAIL38, parse0. Preserve all26
+original production files/declarations and the independent deployment, behavior
+and declaration/body coverage gates. Do not count selected fixture passes as
+full corpus evidence. Unverified array work stays outside this checkpoint.
+
+Two constructor staging gaps have concrete evidence and reviewed repair plans:
+implicit constructors omit the existing staging hook; ordered declaration stores
+are wrapped as generic captured assignments and trip a valid nested-write barrier.
+Fix these producer paths while keeping ordinary body writes/publication/deferred
+reads as barriers. Callback physical inputs, remaining numeric/receiver contracts,
+real native Files.write/Properties.equals and full admission remain work.

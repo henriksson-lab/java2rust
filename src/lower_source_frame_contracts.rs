@@ -1,6 +1,6 @@
 use super::*;
 
-fn emitted_method(rust: &str, owner: &str, name: &str) -> String {
+pub(super) fn emitted_method(rust: &str, owner: &str, name: &str) -> String {
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&tree_sitter_rust::LANGUAGE.into()).unwrap();
     let tree = parser.parse(rust, None).unwrap();

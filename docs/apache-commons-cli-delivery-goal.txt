@@ -1,3 +1,11 @@
+A984 NATIVE PHYSICAL ARGUMENT CHECKPOINT — GOAL ACTIVE / UNFULFILLED
+Read docs/commons-cli-native-physical-argument-checkpoint.txt. General stored-field
+and fresh-constructor completion repairs pass5 focused compiler tests and all12
+selected native cases on a fresh normal pair; actual8MiB, guards/reapingtrue.
+Latest fullCLI remains29real bodies/Rust38, not remeasured here. Next reviewed
+constructor staging batch addresses missing implicit hook and synthetic nested
+store barrier. Scope/admission/runtime gates unchanged; no JVM fallback.
+
 A983 NATIVE SOURCE-FRAME CONTRACTS — GOAL ACTIVE / UNFULFILLED
 Read docs/commons-cli-native-source-frame-checkpoint.txt. General constructor
 Result and original expression-lambda TYPE-context repairs pass3 focused units,
