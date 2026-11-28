@@ -223,6 +223,27 @@ COHORTS['native-physical-argument-runtime'] = {
     'physical_argument_completion_contracts': None,
 }
 
+UNIT_ONLY_COHORTS.add('native-constructor-staging')
+COHORTS['native-constructor-staging'] = {}
+UNIT_CONTRACTS['native-constructor-staging'] = [
+    'lower::constructor_staging_contracts::prior_field_dependencies_stage_in_implicit_and_explicit_constructors',
+    'lower::constructor_staging_contracts::ordered_initializers_keep_declaration_scope_and_direct_stores',
+    'lower::constructor_staging_contracts::ordered_fallible_dependent_initializers_keep_the_constructor_result',
+    'lower::constructor_staging_contracts::interleaved_declaration_initializers_keep_order_and_default_value_reads',
+    'lower::constructor_staging_contracts::ordered_independent_array_initializer_keeps_its_frozen_storage_recipe',
+    'lower::tests::constructor_prefix_staging_stops_at_receiver_use_and_preserves_names',
+    'lower::tests::constructor_prefix_field_reads_stop_at_publication_writes_and_deferred_reads',
+    'lower::source_frame_contracts::fallible_constructor_field_values_keep_the_constructor_result_boundary',
+]
+COHORTS['native-constructor-staging-runtime'] = {
+    'constructor_staging_contracts': None,
+    'constructor_result_frame_contracts': None,
+    'physical_argument_completion_contracts': None,
+    'native_reflection_production_contracts': [
+        'constructor_locals_preserve_repeated_borrows_rebinding_and_null',
+    ],
+}
+
 
 def require_no_symlink_chain(path):
     for candidate in (path, *path.parents):
@@ -482,6 +503,9 @@ def main():
                 'tests/source_static_imports.rs',  # reviewed UTF-16 caller expected-value type only
                 'tests/csv_erased_storage_contracts.rs',  # reviewed synchronized-header caller projections only
                 'tests/owning_source_producer_ingress_contracts.rs',  # reviewed original-analysis production recipe only
+                'tests/constructor_staging_contracts.rs',  # reviewed exact fixture/oracle recipe correction only
+                'tests/fixtures/OrderedFrozenInitializerProbe.java',  # new oracle input, no producer source change
+                'tests/fixtures/DependentFrozenInitializerProbe.java',  # new oracle input, no producer source change
                 'docs/commons-cli-native-scope-correction.txt',  # policy documentation; no compiled input
                 'tests/fixtures/native_url/NativeUrlProductionProbe.java'}
             delta={rel for rel in set(old_manifest)|set(manifest) if old_manifest.get(rel)!=manifest.get(rel)}

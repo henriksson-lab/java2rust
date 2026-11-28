@@ -1,3 +1,12 @@
+A985 NATIVE CONSTRUCTOR DECLARATION CHECKPOINT — GOAL ACTIVE / UNFULFILLED
+Read docs/commons-cli-native-constructor-declaration-checkpoint.txt. Ordinary
+constructor declaration phases preserve interleaved effects and actual prior
+field reads; implicit constructors share safe prefix staging. Compiler8unitsPASS,
+freshnormalbuild +same-pair recipe recovery5nativecasesPASS, actual8MiB and final
+guards/reapingtrue. Original recipe failure preserved. No fresh fullCLI pass:
+latest remains29real bodies/Rust38. Next callback physical inputs and remaining
+native receiver/platform contracts; no JVM fallback or scope/admission waiver.
+
 A984 NATIVE PHYSICAL ARGUMENT CHECKPOINT — GOAL ACTIVE / UNFULFILLED
 Read docs/commons-cli-native-physical-argument-checkpoint.txt. General stored-field
 and fresh-constructor completion repairs pass5 focused compiler tests and all12

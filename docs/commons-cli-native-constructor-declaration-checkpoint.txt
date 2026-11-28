@@ -1,0 +1,80 @@
+NATIVE CONSTRUCTOR DECLARATION CHECKPOINT — A984/A985 — FULL CLI UNFULFILLED
+
+General repairs
+Implicit constructors now invoke the same safe prefix staging used by explicit
+constructors before canonical header/result signature wrapping. Ordered ordinary
+constructors retain the actual FieldInitializer plan and scope, emitting a known
+discarded declaration store directly rather than manufacturing a generic captured
+assignment expression. Generic body assignments still own their evaluation recipe.
+
+Ordinary ordered/self-dependent producers now keep all declaration initializers
+in one explicit execution phase. Preparation never evaluates a declaration RHS.
+This preserves independent sites interleaved with dependent sites and records
+actual zero/null initializer stores separately from preparation-only defaults.
+The existing prefix pass substitutes only already-initialized reads, preserving
+header copies, slot/Result markers and statement order. Receiver publication,
+forward reads, deferred this captures and arbitrary nested writes remain barriers.
+Required fabricated Default objects are not accepted as an executable completion.
+
+Independent initializer RHS retain existing normal/future-read producers, frozen
+native array storage and live/semantic map construction; dependent RHS retain
+existing final-slot/self/Result lowering. All declaration RHS participate in
+future-read accounting. The legacy body-local fallback was left unchanged after
+route audit: ordinary Java VarDecl cases select ordered lowering first.
+
+Verification
+.tmp/a984-constructor-staging-r1 PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE:6units.
+Subsequent parallel review found an uncovered, preexisting initializer partition
+bug: effects1,2,3,4 became1,3,2,4, including later effects before an earlier throw.
+Historical b7/8c pair and actual retained emission confirm the ordering defect;
+the original six tests did not prove interleaving. R2 supersedes their scope.
+
+.tmp/a984-constructor-staging-r2 is terminal compiler-units-only PASS:all8 exact
+tests, actual RUST_MIN_STACK=8388608, guards equal and all children reaped. New
+cases cover implicit/explicit prior-field chains, ordered lexical scope versus
+constructor parameters, fallible Result propagation, interleaving/default-zero
+reads across real source forms and ordered frozen-array storage. Existing Result
+and publication/write/deferred-read/name-collision barrier contracts remain green.
+
+Normal producer .tmp/a984-constructor-staging-runtime-r1 fresh build PASS:
+ /tmp/java2rust-a984-constructor-staging-runtime-r1/target/debug/new-java2rust
+ 61e8e136d119ba0be2bd99e2cdcfc68f0b403507071412514757438724284d10
+ regular same directory/libnew_java2rust.rlib
+ 90293e8722da21d856ae6df865b964d6150eac584d3a361063e978c38071a6dd
+Runtime R1 remains FAIL_PRESERVED: main constructor original/native case PASS,
+array test rejected a recipe mismatch before emission because modified text used
+an unchanged fixture path. Exact-source equality guard stayed intact. Final
+guards/reaping true. No array translator regression was proved by that failure.
+
+Recovery .tmp/a985-constructor-staging-runtime-r2 is terminal
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE:all5 selected outer cases PASS,
+including both array variants inside their host case. Actual8MiB stack, final
+guards equal and all children reaped. Same authenticated normal pair, with only
+reviewed test/recipe changes. Two new exact fixture files
+replace transformed text at the old path; original NativeInitializerProbe stays
+untouched. Producer source/dep-info proofs remain mandatory. New native cases
+check initializer/constructor order and once counts, same aliased mutable headers,
+fresh-instance independence, parameter-vs-field scope and same thrown sentinel
+with no later declaration/body effects. Array variants exercise ordered body and
+prior-field dependency, preserving alias mutation and dependent length. Callers
+only invoke original run and assert0; Java is unavailable during native execution.
+The other selected cases preserve constructor errors/finally, physical argument
+completion and repeated constructor-local borrow/rebinding/null contracts.
+53 verifier infrastructure tests PASS after the recipe correction.
+
+Limits and next boundary
+No fresh full CLI compile or behavioral pass. Latest full packet remains A981:
+all29 real units emitted, RustFAIL38, parse0. See native emission baseline report.
+Every26 production unit/declaration, actual dependency/resource closure, complete
+body admission, native deployment and independent parity remain delivery gates.
+Do not claim this checkpoint fixes all constructor phase planning: Assigned plans
+can replace declaration actions and evaluate body values early. The CLI source
+audit finds Option(Builder) overwrites only constant/class-literal initializers;
+no executing clinit effect was proved for those. Actual Option validation and
+collection declarations justify declaration ordering now. Delegation arguments
+must still run before target declarations. No construct here requires a JVM.
+Live-map preservation is structurally reviewed, not independently runtime proved:
+a separate historical concrete map-entry fixture already panics before emission.
+Known map/receiver, callback physical-input/result, numeric recovery and native
+platform Files.write/Properties.equals work remains. Preserve the unverified
+array candidate separately; do not promote it with this batch.

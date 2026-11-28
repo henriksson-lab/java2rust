@@ -11609,6 +11609,7 @@ fn lower_implicit_default_constructor(
         is_pub_crate: false,
         receiver: None,
     };
+    stage_independent_constructor_initializers(&mut function, ty, constructor_ctx);
     if canonical_frame {
         wrap_canonical_constructor_self(&mut function, ty, ctx);
         function.return_type = Some(shared_storage_handle_rust_type(ty, ctx));
@@ -13722,35 +13723,18 @@ fn constructor_return_body_with_ordered_body_statements(
             }
             ConstructorFieldValuePlan::FieldInitializer {
                 field_name,
-                value,
                 shape,
+                ..
             } => {
-                if constructor_field_value_needs_self_temporary(plan, env, ctx) {
-                    fields.push(
-                        constructor_self_temporary_seed_field_value(&ty.name, plan, env, ctx)
-                            .unwrap_or_else(|| {
-                                let shape =
-                                    final_constructor_field_shape(&ty.name, field_name, shape, ctx);
-                                constructor_default_field_value_with_facts(
-                                    field_name.clone(),
-                                    shape,
-                                    ctx.facts,
-                                )
-                            }),
-                    );
-                    initializer_assignments.push(
-                        crate::constructor_plan::instance_field_initializer_statement(
-                            ty, field_name, value,
-                        ),
-                    );
-                } else {
-                    fields.push(lower_constructor_field_value_plan(
-                        ty,
-                        plan.clone(),
-                        env,
-                        ctx,
-                    ));
-                }
+                // Declaration execution is one ordered phase, including
+                // independent sites after a receiver-dependent initializer.
+                let shape = final_constructor_field_shape(&ty.name, field_name, shape, ctx);
+                fields.push(constructor_ordered_assignment_placeholder_field_value(
+                    ty, field_name.clone(), shape, ctx,
+                ));
+                // Retain this declaration's initializer site and scope.
+                // Its discarded store has no receiver evaluation to capture.
+                initializer_assignments.push(plan);
             }
         }
     }
@@ -13765,13 +13749,19 @@ fn constructor_return_body_with_ordered_body_statements(
             fields: with_type_param_marker_field_values(ty, fields),
         }),
     }];
-    body.extend(lower_delegated_constructor_trailing_stmts(
-        ty,
-        &initializer_assignments,
-        env,
-        ctx,
-        returns_result,
-    ));
+    for plan in initializer_assignments {
+        let (field_name, _, _) = constructor_assigned_field_parts(plan);
+        let lowered = lower_deferred_constructor_declaration_value(ty, plan, env, ctx, None);
+        // Keep the complete RHS conversion/effects, but expose the known
+        // declaration store to prefix staging. Generic body writes still use
+        // their captured assignment evaluation and remain staging barriers.
+        body.push(assignment_stmt(
+            constructor_self_field_projection_for_ctx(
+                &source_instance_field_rust_name(&ty.name, field_name, ctx), ctx,
+            ),
+            lowered,
+        ));
+    }
     body.extend(lower_delegated_constructor_trailing_stmts(
         ty,
         trailing,
@@ -13954,14 +13944,13 @@ fn constructor_field_plans_with_trailing_body_ordered(
     let mut fields = Vec::new();
     let mut deferred = Vec::new();
     let mut trailing_read_names = delegated_constructor_trailing_read_names(trailing);
-    // Values used by a self-dependent field initializer cannot be evaluated in
-    // the struct literal: those initializers run only after `__java_self` has
-    // been created.  Treat their reads like ordinary trailing-body reads so an
-    // earlier field capture does not consume a constructor argument that the
-    // deferred initializer still needs.
+    // Declaration initializers execute in one phase after preparation. Retain
+    // every initializer's reads so an earlier field capture cannot consume an
+    // owner still needed by a later declaration or constructor-body value.
     for plan in plans {
         if let Some(value) = constructor_field_value_expr(plan)
-            && constructor_field_value_needs_self_temporary(plan, env, ctx)
+            && (matches!(plan, ConstructorFieldValuePlan::FieldInitializer { .. })
+                || constructor_field_value_needs_self_temporary(plan, env, ctx))
         {
             collect_expr_read_names(value, &mut trailing_read_names);
         }
@@ -13976,10 +13965,17 @@ fn constructor_field_plans_with_trailing_body_ordered(
             continue;
         }
         let self_dependent = constructor_field_value_needs_self_temporary(plan, env, ctx);
-        if self_dependent {
+        let declaration = matches!(plan, ConstructorFieldValuePlan::FieldInitializer { .. });
+        if declaration || self_dependent {
             let (field_name, shape) = constructor_field_name_and_shape(plan);
             fields.push(
-                constructor_self_temporary_seed_field_value(&ty.name, plan, env, ctx)
+                if declaration {
+                    let shape = final_constructor_field_shape(&ty.name, field_name, shape, ctx);
+                    constructor_ordered_assignment_placeholder_field_value(
+                        ty, field_name.clone(), shape, ctx,
+                    )
+                } else {
+                    constructor_self_temporary_seed_field_value(&ty.name, plan, env, ctx)
                     .unwrap_or_else(|| {
                         let shape = final_constructor_field_shape(&ty.name, field_name, shape, ctx);
                         constructor_default_field_value_with_facts(
@@ -13987,7 +13983,8 @@ fn constructor_field_plans_with_trailing_body_ordered(
                             shape,
                             ctx.facts,
                         )
-                    }),
+                    })
+                },
             );
             deferred.push((plan_index, plan));
         } else {
@@ -14019,9 +14016,14 @@ fn constructor_field_plans_with_trailing_body_ordered(
     }
     for (_, plan) in deferred {
         let (field_name, value, shape) = constructor_assigned_field_parts(plan);
-        let (value_env, value_ctx) = constructor_field_value_scope(plan, env, ctx);
-        let lowered =
-            lower_self_dependent_constructor_field_value(value, shape, &value_env, value_ctx);
+        let lowered = if matches!(plan, ConstructorFieldValuePlan::FieldInitializer { .. }) {
+            lower_deferred_constructor_declaration_value(
+                ty, plan, env, ctx, Some(&trailing_read_names),
+            )
+        } else {
+            let (value_env, value_ctx) = constructor_field_value_scope(plan, env, ctx);
+            lower_self_dependent_constructor_field_value(value, shape, &value_env, value_ctx)
+        };
         body.push(assignment_stmt(
             constructor_self_field_projection_for_ctx(
                 &source_instance_field_rust_name(&ty.name, &field_name, ctx),
@@ -14179,6 +14181,42 @@ fn constructor_self_temporary_seed_field_value(
         return None;
     }
     Some((field_name.clone(), lowered))
+}
+
+/// Preserve each declaration's existing RHS producer while expressing its
+/// execution as a direct ordered initialization store. Preparation never runs
+/// this expression; in particular a later independent initializer cannot run
+/// ahead of an earlier dependent one or execute twice as an allocation seed.
+fn lower_deferred_constructor_declaration_value(
+    ty: &TypeDecl,
+    plan: &ConstructorFieldValuePlan<'_>,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    future_reads: Option<&HashSet<String>>,
+) -> RustExpr {
+    let (field_name, value, shape) = constructor_assigned_field_parts(plan);
+    let (value_env, value_ctx) = constructor_field_value_scope(plan, env, ctx);
+    if constructor_field_value_needs_self_temporary(plan, env, ctx) {
+        let shape = final_constructor_field_shape(&ty.name, field_name, shape, ctx);
+        return lower_self_dependent_constructor_field_value(value, &shape, &value_env, value_ctx);
+    }
+    // Keep frozen native storage, semantic/live map and independent move/copy
+    // recipes. Independence selects a producer; it never changes phase order.
+    if future_reads.is_some()
+        && let Some(value) = lower_frozen_native_field_initializer(
+            &ty.name, field_name, value, &value_env, value_ctx, &ExprRefinements::default(),
+        )
+    {
+        return value;
+    }
+    let (_, lowered) = if let Some(reads) = future_reads {
+        lower_constructor_field_value_plan_with_future_reads(ty, plan.clone(), env, ctx, reads)
+    } else {
+        lower_constructor_field_value_plan(ty, plan.clone(), env, ctx)
+    };
+    clear_result_tag_from_constructed_optional(constructor_self_value_expr(
+        lowered, value, &value_env, value_ctx,
+    ))
 }
 
 fn lower_self_dependent_constructor_field_value(
@@ -134933,6 +134971,10 @@ mod source_frame_contracts;
 #[cfg(test)]
 #[path = "lower_physical_argument_contracts.rs"]
 mod physical_argument_contracts;
+
+#[cfg(test)]
+#[path = "lower_constructor_staging_contracts.rs"]
+mod constructor_staging_contracts;
 
 #[cfg(test)]
 mod tests {
