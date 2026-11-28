@@ -98,7 +98,12 @@ impl<B: NameBackend, C: CachePolicy> NameCache<B, C> {
                 // the flight as a retry gate, without caching that failure.
                 Err(LookupFailure::Capability(_)) => return result,
             };
-            let ttl = self.policy.ttl_seconds(addresses.is_some());
+            // A configuration failure follows the same retry-flight path as
+            // a backend capability failure, with no negative publication.
+            let ttl = self
+                .policy
+                .ttl_seconds(addresses.is_some())
+                .map_err(LookupFailure::Capability)?;
             let replacement = if ttl == 0 {
                 None
             } else {

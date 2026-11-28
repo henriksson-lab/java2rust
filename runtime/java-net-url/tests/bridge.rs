@@ -7,10 +7,16 @@ mod production {
     pub type JavaString = JavaUtf16String;
     include!("../../../src/java_casefold_table.rs");
     include!("../../../src/java_case_insensitive_order.rs");
-    pub mod java_process_locale { include!("../../../src/java_process_locale.rs"); }
+    pub mod java_process_locale {
+        include!("../../../src/java_process_locale.rs");
+    }
     impl java_process_locale::JavaProcessText for JavaString {
-        fn units(&self) -> &[u16] { self.units() }
-        fn from_units(value: Vec<u16>) -> Self { Self::from_units(value) }
+        fn units(&self) -> &[u16] {
+            self.units()
+        }
+        fn from_units(value: Vec<u16>) -> Self {
+            Self::from_units(value)
+        }
     }
     include!("../../../src/java_net_url_native.rs");
 }
@@ -442,17 +448,393 @@ fn shared_process_locale_reader_retains_live_generic_and_leaves_categories_lazy(
     properties.set("user.language".encode_utf16().collect(), string("en"));
     let defaults = properties.locale_defaults().unwrap();
     let read = java_url_shared_locale_reader(defaults.clone());
-    let services = JavaUrlNativeServices::new(NoResolution, ClosedBuiltinHandlers, read, IpLiteralPolicy::Ascii);
-    assert_eq!(services.lowercase_default(string("I").units()).unwrap(), string("i").units());
+    let services = JavaUrlNativeServices::new(
+        NoResolution,
+        ClosedBuiltinHandlers,
+        read,
+        IpLiteralPolicy::Ascii,
+    );
+    assert_eq!(
+        services.lowercase_default(string("I").units()).unwrap(),
+        string("i").units()
+    );
     assert!(defaults.category_if_initialized(Category::Format).is_none());
-    assert!(defaults.category_if_initialized(Category::Display).is_none());
-    let tr = Locale::from_legacy_parts(&[116,114], &[], &[], false);
-    defaults.set_category(Some(Category::Format),Some(tr.clone())).unwrap();
-    assert_eq!(services.lowercase_default(string("I").units()).unwrap(), string("i").units());
+    assert!(
+        defaults
+            .category_if_initialized(Category::Display)
+            .is_none()
+    );
+    let tr = Locale::from_legacy_parts(&[116, 114], &[], &[], false);
+    defaults
+        .set_category(Some(Category::Format), Some(tr.clone()))
+        .unwrap();
+    assert_eq!(
+        services.lowercase_default(string("I").units()).unwrap(),
+        string("i").units()
+    );
     let snapshot = defaults.generic();
-    properties.clone().locale_defaults().unwrap().set_generic(Some(tr)).unwrap();
+    properties
+        .clone()
+        .locale_defaults()
+        .unwrap()
+        .set_generic(Some(tr))
+        .unwrap();
     drop(properties);
     drop(defaults);
     assert_eq!(snapshot.language(), string("en").units());
-    assert_eq!(services.lowercase_default(string("I").units()).unwrap(), string("ı").units());
+    assert_eq!(
+        services.lowercase_default(string("I").units()).unwrap(),
+        string("ı").units()
+    );
+}
+
+mod process_probe {
+    use super::*;
+    use java_net_url_runtime::resolver::{NativeNetworkSnapshot, ResolverError};
+    use java_text_case_runtime::locale_defaults::{Category, LocaleDefaults};
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct Inputs {
+        properties: java_process_locale::JavaProcessProperties<JavaString>,
+        reads: Mutex<Vec<String>>,
+        security: Mutex<std::collections::BTreeMap<String, JavaString>>,
+        cache_error: Mutex<Option<ResolverError>>,
+        ttl_reads: AtomicUsize,
+    }
+    impl Inputs {
+        fn new() -> Arc<Self> {
+            let properties = java_process_locale::JavaProcessProperties::new();
+            properties.set("user.language".encode_utf16().collect(), string("en"));
+            Arc::new(Self {
+                properties,
+                reads: Mutex::new(vec![]),
+                security: Mutex::new(
+                    [
+                        ("networkaddress.cache.ttl".into(), string("0")),
+                        ("networkaddress.cache.negative.ttl".into(), string("0")),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+                cache_error: Mutex::new(None),
+                ttl_reads: AtomicUsize::new(0),
+            })
+        }
+        fn set(&self, key: &str, value: &str) {
+            self.properties
+                .set(key.encode_utf16().collect(), string(value));
+        }
+        fn set_ttls(&self, positive: i32, negative: i32) {
+            let mut security = self.security.lock().unwrap();
+            security.insert(
+                "networkaddress.cache.ttl".into(),
+                string(&positive.to_string()),
+            );
+            security.insert(
+                "networkaddress.cache.negative.ttl".into(),
+                string(&negative.to_string()),
+            );
+        }
+    }
+    impl JavaUrlNativeProcessInputs for Inputs {
+        fn system_property(&self, key: &str) -> Result<Option<JavaString>, ResolverError> {
+            // This fixture declares a complete finite initial catalogue for
+            // these keys. Absence is not inferred for arbitrary property names.
+            if ![
+                "jdk.net.allowAmbiguousIPAddressLiterals",
+                "java.net.preferIPv4Stack",
+                "java.net.preferIPv6Addresses",
+                "jdk.net.hosts.file",
+                "sun.net.inetaddr.ttl",
+                "sun.net.inetaddr.negative.ttl",
+            ]
+            .contains(&key)
+            {
+                return Err(ResolverError::NativeConfiguration("unproved property"));
+            }
+            self.reads.lock().unwrap().push(key.to_owned());
+            Ok(self.properties.get(&key.encode_utf16().collect::<Vec<_>>()))
+        }
+        fn generic_defaults(&self) -> Result<Arc<LocaleDefaults>, ResolverError> {
+            self.reads.lock().unwrap().push("generic".into());
+            self.properties
+                .locale_defaults()
+                .map_err(|_| ResolverError::NativeConfiguration("Locale"))
+        }
+        fn security_property(&self, key: &str) -> Result<Option<JavaString>, ResolverError> {
+            if key == "networkaddress.cache.ttl" {
+                self.ttl_reads.fetch_add(1, Ordering::SeqCst);
+            }
+            if let Some(error) = self.cache_error.lock().unwrap().clone() {
+                return Err(error);
+            }
+            if ![
+                "networkaddress.cache.ttl",
+                "networkaddress.cache.negative.ttl",
+            ]
+            .contains(&key)
+            {
+                return Err(ResolverError::NativeConfiguration(
+                    "unproved Security property",
+                ));
+            }
+            Ok(self.security.lock().unwrap().get(key).cloned())
+        }
+        fn native_network(&self) -> Result<NativeNetworkSnapshot, ResolverError> {
+            self.reads.lock().unwrap().push("libnet".into());
+            // Controlled dual-stack physical input, not a claim about the host.
+            Ok(NativeNetworkSnapshot {
+                ipv4: true,
+                ipv6: true,
+            })
+        }
+    }
+    fn resolve(world: &JavaUrlClasspathProcess<Inputs>, host: &str) -> Resolution {
+        world.services().resolve(string(host).units()).unwrap()
+    }
+    fn loopback6(value: Resolution) -> bool {
+        matches!(
+            value,
+            Resolution::Address(java_net_url_runtime::Address::V6(_))
+        )
+    }
+    struct Hosts(std::path::PathBuf);
+    impl Hosts {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "java2rust-a970-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::SeqCst)
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn path(&self, name: &str) -> std::path::PathBuf {
+            self.0.join(name)
+        }
+    }
+    impl Drop for Hosts {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn bootstrap_captures_ip_then_generic_without_network_categories_or_ttls() {
+        let input = Inputs::new();
+        let weak = Arc::downgrade(&input);
+        let world = JavaUrlClasspathProcess::bootstrap(input.clone()).unwrap();
+        assert_eq!(
+            *input.reads.lock().unwrap(),
+            ["jdk.net.allowAmbiguousIPAddressLiterals", "generic"]
+        );
+        let defaults = world.locale_defaults();
+        assert!(Arc::ptr_eq(
+            &defaults,
+            &input.properties.locale_defaults().unwrap()
+        ));
+        assert!(defaults.category_if_initialized(Category::Format).is_none());
+        assert!(
+            defaults
+                .category_if_initialized(Category::Display)
+                .is_none()
+        );
+        input.set("jdk.net.allowAmbiguousIPAddressLiterals", "true");
+        input.set("user.language", "tr");
+        let services = world.services();
+        assert_eq!(services.ip_policy(), IpLiteralPolicy::Ascii);
+        assert_eq!(
+            services.lowercase_default(string("I").units()).unwrap(),
+            string("i").units()
+        );
+        let empty = JavaNativeUrl::construct(Some(string("http:")), services.clone()).unwrap();
+        let _ = empty.java_hash_code().unwrap();
+        let _ =
+            JavaNativeUrl::construct(Some(string("http://slot-host/a")), services.clone()).unwrap();
+        assert_eq!(input.reads.lock().unwrap().len(), 2);
+        assert_eq!(input.ttl_reads.load(Ordering::SeqCst), 0);
+        assert!(Arc::ptr_eq(&services, &world.clone().services()));
+        let tr =
+            java_text_case_runtime::locale::Locale::from_legacy_parts(&[116, 114], &[], &[], false);
+        defaults.set_generic(Some(tr)).unwrap();
+        drop(input);
+        drop(world);
+        assert_eq!(
+            services.lowercase_default(string("I").units()).unwrap(),
+            string("ı").units()
+        );
+        assert!(weak.upgrade().is_some());
+        drop(services);
+        drop(empty);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn early_libnet_suppression_and_later_inet_preferences_are_distinct() {
+        let early = Inputs::new();
+        early.set("java.net.preferIPv4Stack", "TRUE");
+        let world = JavaUrlClasspathProcess::bootstrap(early.clone()).unwrap();
+        assert!(!world.initialize_native_network().unwrap().ipv6);
+        early.set("java.net.preferIPv4Stack", "false");
+        early.set("java.net.preferIPv6Addresses", "true");
+        assert!(!loopback6(resolve(&world, "")));
+        assert_eq!(
+            early
+                .reads
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| r.as_str() == "libnet")
+                .count(),
+            1
+        );
+        let later = Inputs::new();
+        later.set("java.net.preferIPv4Stack", "true");
+        let control = JavaUrlClasspathProcess::bootstrap(later.clone()).unwrap();
+        // Construction/bootstrap alone does not load libnet or InetAddress.
+        later.set("java.net.preferIPv4Stack", "false");
+        later.set("java.net.preferIPv6Addresses", "true");
+        assert!(loopback6(resolve(&control, "")));
+        later.set("java.net.preferIPv6Addresses", "false");
+        assert!(loopback6(resolve(&control, "")));
+        assert_eq!(early.ttl_reads.load(Ordering::SeqCst), 0);
+        assert_eq!(later.ttl_reads.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn numeric_use_fixes_hosts_path_but_first_name_completion_captures_both_ttls() {
+        for success in [false, true] {
+            let files = Hosts::new();
+            let a = files.path("a");
+            let b = files.path("b");
+            std::fs::write(
+                &a,
+                if success {
+                    "127.0.0.11 slot-host\n"
+                } else {
+                    ""
+                },
+            )
+            .unwrap();
+            std::fs::write(&b, "127.0.0.22 slot-host\n").unwrap();
+            let input = Inputs::new();
+            input.set("jdk.net.hosts.file", a.to_str().unwrap());
+            input.set_ttls(-1, -1);
+            let world = JavaUrlClasspathProcess::bootstrap(input.clone()).unwrap();
+            assert!(matches!(
+                resolve(&world, "127.0.0.1"),
+                Resolution::Address(_)
+            ));
+            assert_eq!(input.ttl_reads.load(Ordering::SeqCst), 0);
+            // InetAddress retained A at numeric use; TTL remains mutable.
+            input.set("jdk.net.hosts.file", b.to_str().unwrap());
+            input.set_ttls(0, 0);
+            let before = resolve(&world, "slot-host");
+            if success {
+                assert!(matches!(
+                    before,
+                    Resolution::Address(java_net_url_runtime::Address::V4([127, 0, 0, 11]))
+                ));
+            } else {
+                assert!(matches!(before, Resolution::UnknownHost));
+            }
+            assert_eq!(input.ttl_reads.load(Ordering::SeqCst), 1);
+            input.set_ttls(-1, -1);
+            std::fs::write(&a, "127.0.0.33 slot-host\n").unwrap();
+            assert!(matches!(
+                resolve(&world, "slot-host"),
+                Resolution::Address(java_net_url_runtime::Address::V4([127, 0, 0, 33]))
+            ));
+            std::fs::write(&a, "127.0.0.44 slot-host\n").unwrap();
+            assert!(matches!(
+                resolve(&world, "slot-host"),
+                Resolution::Address(java_net_url_runtime::Address::V4([127, 0, 0, 44]))
+            ));
+            assert_eq!(input.ttl_reads.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[test]
+    fn missing_configuration_is_a_capability_failure_and_never_a_negative_name() {
+        let files = Hosts::new();
+        let a = files.path("a");
+        std::fs::write(&a, "127.0.0.11 slot-host\n").unwrap();
+        let input = Inputs::new();
+        input.set("jdk.net.hosts.file", a.to_str().unwrap());
+        *input.cache_error.lock().unwrap() = Some(ResolverError::NativeConfiguration(
+            "unknown Security policy",
+        ));
+        let world = JavaUrlClasspathProcess::bootstrap(input.clone()).unwrap();
+        for _ in 0..2 {
+            assert!(matches!(
+                world.services().resolve(string("slot-host").units()),
+                Err(JavaUrlNativeServiceError::Resolver(
+                    ResolverError::NativeConfiguration("unknown Security policy")
+                ))
+            ));
+        }
+        assert_eq!(input.ttl_reads.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            resolve(&world, "127.0.0.1"),
+            Resolution::Address(_)
+        ));
+    }
+    #[test]
+    fn bootstrap_and_native_network_failures_do_not_run_later_phases() {
+        struct Missing {
+            input: Arc<Inputs>,
+            boot: bool,
+        }
+        impl JavaUrlNativeProcessInputs for Missing {
+            fn system_property(&self, key: &str) -> Result<Option<JavaString>, ResolverError> {
+                if self.boot {
+                    Err(ResolverError::NativeConfiguration(
+                        "unproved initial property",
+                    ))
+                } else {
+                    self.input.system_property(key)
+                }
+            }
+            fn generic_defaults(&self) -> Result<Arc<LocaleDefaults>, ResolverError> {
+                self.input.generic_defaults()
+            }
+            fn security_property(&self, key: &str) -> Result<Option<JavaString>, ResolverError> {
+                self.input.security_property(key)
+            }
+            fn native_network(&self) -> Result<NativeNetworkSnapshot, ResolverError> {
+                Err(ResolverError::NativeConfiguration(
+                    "native networking unavailable",
+                ))
+            }
+        }
+        let input = Inputs::new();
+        assert!(matches!(
+            JavaUrlClasspathProcess::bootstrap(Arc::new(Missing {
+                input: input.clone(),
+                boot: true
+            })),
+            Err(ResolverError::NativeConfiguration(
+                "unproved initial property"
+            ))
+        ));
+        assert!(input.reads.lock().unwrap().is_empty());
+        let world = JavaUrlClasspathProcess::bootstrap(Arc::new(Missing {
+            input: input.clone(),
+            boot: false,
+        }))
+        .unwrap();
+        for _ in 0..2 {
+            assert!(matches!(
+                world.services().resolve(string("127.0.0.1").units()),
+                Err(JavaUrlNativeServiceError::Resolver(
+                    ResolverError::NativeConfiguration("native networking unavailable")
+                ))
+            ));
+        }
+        assert_eq!(input.ttl_reads.load(Ordering::SeqCst), 0);
+    }
 }

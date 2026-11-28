@@ -23,7 +23,7 @@ pub trait NameBackend {
 }
 pub trait CachePolicy {
     fn now_nanos(&self) -> i64;
-    fn ttl_seconds(&self, success: bool) -> i32;
+    fn ttl_seconds(&self, success: bool) -> Result<i32, ResolverError>;
 }
 /// Values come from an authenticated startup/security-property snapshot. This
 /// constructor does not guess a Java installation's security configuration.
@@ -45,14 +45,133 @@ impl CachePolicy for TimedCachePolicy {
     fn now_nanos(&self) -> i64 {
         self.origin.elapsed().as_nanos() as i64
     }
-    fn ttl_seconds(&self, positive: bool) -> i32 {
-        if positive {
+    fn ttl_seconds(&self, positive: bool) -> Result<i32, ResolverError> {
+        Ok(if positive {
             self.positive
         } else {
             self.negative
+        })
+    }
+}
+/// Joint policy capture at first completed hostname lookup. The clock never
+/// reads configuration. The supplied reader is trusted native configuration,
+/// not a Java callback: it must not reenter this initialization cell.
+///
+/// Both successful configuration and capability failures are retained once.
+/// A retained capability failure remains an error; it is never TTL zero or a
+/// negative hostname observation. Mutating properties cannot restart this cell.
+pub struct DeferredCachePolicy<F> {
+    origin: std::time::Instant,
+    reader: F,
+    values: std::sync::OnceLock<Result<(i32, i32), ResolverError>>,
+}
+impl<F> DeferredCachePolicy<F> {
+    pub fn new(reader: F) -> Self {
+        Self {
+            origin: std::time::Instant::now(),
+            reader,
+            values: std::sync::OnceLock::new(),
         }
     }
 }
+impl<F: Fn() -> Result<(i32, i32), ResolverError>> CachePolicy for DeferredCachePolicy<F> {
+    fn now_nanos(&self) -> i64 {
+        self.origin.elapsed().as_nanos() as i64
+    }
+    fn ttl_seconds(&self, positive: bool) -> Result<i32, ResolverError> {
+        self.values
+            .get_or_init(|| {
+                (self.reader)().map(|(positive, negative)| (positive.max(-1), negative.max(-1)))
+            })
+            .as_ref()
+            .map(|&(p, n)| if positive { p } else { n })
+            .map_err(Clone::clone)
+    }
+}
+/// Pinned InetAddressCachePolicy property precedence for an explicitly declared
+/// default-provider world without a Java SecurityManager. Readers supply proved
+/// property presence/absence, not guessed environment values. Security values
+/// use trimmed decimal parseInt; System fallbacks use untrimmed Integer.decode.
+/// Missing or invalid values select the original no-SecurityManager defaults.
+/// Missing native property capability remains an error rather than a default.
+pub fn closed_cache_ttls_from_properties(
+    mut security: impl FnMut(&str) -> Result<Option<Vec<u16>>, ResolverError>,
+    mut system: impl FnMut(&str) -> Result<Option<Vec<u16>>, ResolverError>,
+) -> Result<(i32, i32), ResolverError> {
+    let mut read = |security_key, system_key, default| -> Result<i32, ResolverError> {
+        let primary = security(security_key)?.and_then(|value| {
+            let mut value = value.as_slice();
+            while value.first().is_some_and(|&unit| unit <= 0x20) {
+                value = &value[1..];
+            }
+            while value.last().is_some_and(|&unit| unit <= 0x20) {
+                value = &value[..value.len() - 1];
+            }
+            cache_property_integer(value, false)
+        });
+        let value = match primary {
+            Some(value) => value,
+            None => system(system_key)?
+                .and_then(|value| cache_property_integer(&value, true))
+                .unwrap_or(default),
+        };
+        Ok(value.max(-1))
+    };
+    let positive = read("networkaddress.cache.ttl", "sun.net.inetaddr.ttl", 30)?;
+    let negative = read(
+        "networkaddress.cache.negative.ttl",
+        "sun.net.inetaddr.negative.ttl",
+        0,
+    )?;
+    Ok((positive, negative))
+}
+
+/// Integer.parseInt/Integer.decode's selected radix and signed i32 range. Java
+/// parses UTF16 char units with Character.digit; ASCII-only Rust parsers would
+/// reject valid Arabic/fullwidth digits. Prefixes and signs remain ASCII-only.
+fn cache_property_integer(value: &[u16], decode: bool) -> Option<i32> {
+    let first = *value.first()?;
+    let negative = first == u16::from(b'-');
+    let mut index = usize::from(negative || first == u16::from(b'+'));
+    let mut radix = 10u32;
+    if decode {
+        if value.get(index) == Some(&u16::from(b'0'))
+            && matches!(value.get(index + 1), Some(0x78 | 0x58))
+        {
+            index += 2;
+            radix = 16;
+        } else if value.get(index) == Some(&u16::from(b'#')) {
+            index += 1;
+            radix = 16;
+        } else if value.get(index) == Some(&u16::from(b'0')) && value.len() > index + 1 {
+            index += 1;
+            radix = 8;
+        }
+    }
+    let digits = value.get(index..).filter(|digits| !digits.is_empty())?;
+    let limit = if negative {
+        2_147_483_648u32
+    } else {
+        2_147_483_647u32
+    };
+    let mut parsed = 0u32;
+    for &unit in digits {
+        let digit = u32::from(crate::hex_digit(unit, IpLiteralPolicy::JavaCharacter)?);
+        if digit >= radix {
+            return None;
+        }
+        parsed = parsed.checked_mul(radix)?.checked_add(digit)?;
+        if parsed > limit {
+            return None;
+        }
+    }
+    if negative {
+        Some((-(i64::from(parsed))) as i32)
+    } else {
+        Some(parsed as i32)
+    }
+}
+
 pub trait HostAccess {
     fn permitted(&self, host: &[u16]) -> Result<bool, ResolverError>;
 }

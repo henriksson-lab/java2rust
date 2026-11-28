@@ -1,3 +1,12 @@
+A970 NATIVE PROCESS PHASE / CACHE POLICY CHECKPOINT — GOAL ACTIVE
+Read docs/commons-cli-native-process-phases-checkpoint.txt. Explicit native world
+now separates bootstrap IP/GENERIC, libnet, InetAddress and first-name TTL capture.
+Raw Security/System cache parsing is native; native configuration errors stay
+capabilities. FrozenR1PASS59runtime+2doc plus39fresh original policy cases; guards
+and child reaping true. All555 A969 compiler inputs unchanged, no new fullCLI pass.
+Concrete process adapter, automatic packet-wide SOURCE-entry bootstrap, complete
+URL production bindings and executable reflection remain unfinished. NoJVMfallback.
+
 A969 SHARED PROCESS LOCALE CHECKPOINT — GOAL ACTIVE, NOT CLI ACCEPTANCE
 Read docs/commons-cli-native-process-locale-checkpoint.txt. Date now receives one
 shared retained property/GENERIC Locale owner; URL has live generic reader.

@@ -1,3 +1,18 @@
+A970 NATIVE PROCESS PHASES / TTL POLICY — VERIFIED COMPONENT, GOAL ACTIVE
+Read docs/commons-cli-native-process-phases-checkpoint.txt, thenA969 below.
+Explicit caller-owned classpath bootstrap captures IP then shared GENERIC only;
+separate lazy native-network, InetAddress and joint TTL cells. Numeric use does
+not capture TTL; hostname completion does. Native cache config failures propagate
+as capability errors, never fake negatives. Native Security/System parsing lives
+in runtime; raw-value adapters do not replace policy algorithms.
+FrozenR1PASS59runtime+2doc,39freshoriginal cache-policy processes;105sources,
+86commands, guards/reapingtrue, actual8MiB, Java unavailable to nativehosts.
+A969 normal555compiled inputs unchanged; no repeated translator build/fullCLI run.
+Next concrete process input/discovery adapter + packet-wide bootstrap guards with
+one retained world before SOURCE initialization, then all production URL bindings.
+Bootstrap API alone is NOT automatic pre-entry integration. Executable reflection
+stillmissing; noJVMfallback. GoalACTIVE, pins/A663/acceptedcorpora preserved.
+
 A969 SHARED NATIVE PROCESS LOCALE — VERIFIED CHECKPOINT, GOAL ACTIVE
 Read docs/commons-cli-native-process-locale-checkpoint.txt first, thenA968 below.
 Extracted process properties/Locale state; cloned stores retain one GENERIC owner,

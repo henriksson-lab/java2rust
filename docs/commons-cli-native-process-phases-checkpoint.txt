@@ -1,0 +1,104 @@
+NATIVE URL PROCESS PHASES — A970 — GOAL ACTIVE / NOT CLI ACCEPTANCE
+
+Implemented runtime boundary
+src/java_net_url_native.rs now provides an explicit JavaUrlClasspathProcess with
+trusted retained property/default inputs for a declared ordinary-classpath,
+default-handler, no-Java-SPI/no-SecurityManager native world. Bootstrap captures
+IP ambiguity first, then the shared GENERIC Locale owner. It never initializes
+FORMAT/DISPLAY, timezone, native networking, InetAddress or cache TTLs.
+
+All cloned process handles and URLs share one service world. The services retain
+the state and actual JavaString owners without an internal Arc cycle. Reading
+GENERIC remains live through the shared owner; a bootstrap property snapshot
+cannot override a later real generic-default setter.
+
+Separate lazy cells preserve:
+- First libnet boundary: physical network inputs and native IPv4 suppression.
+  Later InetAddress Java preferences cannot undo early native suppression.
+- First resolver invocation, including numeric use: Java family preferences and
+  hosts-file path. URL construction and empty-host hash do not force this cell.
+  File contents remain live at each uncached lookup; the selected path stays fixed.
+- First completed hostname lookup, success or UnknownHost: both cache TTLs.
+  Numeric routing and now_nanos do not capture TTL configuration.
+
+CachePolicy now returns Result for TTL configuration. Native policy failures
+propagate as ResolverError/LookupFailure::Capability, never UnknownHost, negative
+cache entries or TTL0. DeferredCachePolicy retains one joint configuration result,
+including a stable capability error; property mutation cannot restart the cell.
+No ordinary cache/table lock spans backend or property-reader callbacks. The
+configuration readers are trusted nonreentrant native inputs, not SOURCE Java.
+
+Production policy parsing is in resolver::closed_cache_ttls_from_properties:
+Security networkaddress.cache.ttl/negative.ttl use Java trim and decimal parsing;
+missing/invalid values consult System sun.net.inetaddr.ttl/negative.ttl with
+untrimmed Integer.decode rules. Prefixes, octal/hex, signs, Unicode Character
+char digits, signed-i32 limits and negative clamping are preserved. Defaults30/0
+apply only to proved absence/invalid values in the explicit no-SecurityManager
+world. Unavailable property capability is an error. Wrong System namespace keys
+cannot replace Security settings. Adapters supply raw headers/values, not policy
+algorithms. Raw Security-store absence must be proved for each selected key.
+
+Verified evidence
+.tmp/a970-native-process-runtime-r1/RESULT.json:
+ PASS_NATIVE_URL_COMPONENT_NOT_CLI_ACCEPTANCE.
+Frozen105-source-file recipe;86 commands;59 native runtime tests and2 compile-fail
+contracts pass. Every final source/tool/artifact/OS guard matches and all started
+children are reaped. Native hosts run with PATH empty, unavailable JAVA_HOME and
+actual RUST_MIN_STACK=8388608. Dynamic linkage excludes Java runtime libraries.
+
+39 fresh original JDK19 processes independently evaluate cache policies from raw
+UTF16 inputs. The thin oracle sets/removes properties and calls original getters;
+it contains no replacement parser. Its corrected fixtures include actual controls,
+NUL, non-Java whitespace and malformed UTF16. Native comparisons use these fresh
+observations, not generated expected values. Original modules/native/security
+files and oracle classes are bookended by the maintained recipe.
+
+New focused tests prove phase/lifetime/order/error contracts; existing constructor,
+String identity, Object operations, Linux resolution, malformed hosts files and
+mutable positive/negative-cache original vectors are preserved. The detailed
+pre-application classpath/Locale phase rationale is the original A968 audit under
+.tmp/a968-url-boot-audit; those observations are historical, not a fresh claim
+that automatic generated-source bootstrap has been implemented.
+
+Component artifact SHA256:
+ regular rlib f04489db454bd3625e4f1103e12844b1b3996c9cad49db798f2934e3552cc783
+ bridge host c946348ee095b3ebf14636648a7260b74cb2ea69010edddf26ead7638b5f19e2
+ resolver host 313f4646aa8d7f3d3838c63eb32a07a514d72222d24fb60660b6e6ea27fc6d8c
+Producer/actual host paths and source/tool/command hashes are in RESULT.json and
+DEPENDENCIES.json. The normal translator is still the A969 pair under
+/tmp/java2rust-process-a969-normal-r1/target, CLI7325ec52aa5a..., rlib5e3f8997ef69....
+No translator build was repeated: all555 recorded compiler inputs are unchanged.
+A separate post-doc receipt replays that normal pair and the component guards.
+This is compiler preservation, not a new translation or whole CLI pass.
+
+Repeatable verification
+python3 -B scripts/verify-native-url-runtime.py --out FRESH_DIRECTORY
+Requires the actual Linux socket environment; sandbox socket restrictions alter
+family-policy observations. Original Java is an independent oracle only. The
+native program never uses JVM/JNI/Java subprocess execution.
+
+Next integration batch (not implemented here)
+Provide a concrete native process property/security/discovery adapter and explicit
+packet-wide launch-profile plan. Initialize native Locale inputs in shared support
+without pulling Date resources into unrelated programs. Retain ONE bootstrap
+result outside source class-init state; do not call bootstrap afresh at each entry.
+
+FactSet deployment configuration or LoweringCallableContext can carry this plan
+to every unit. Guard committed entries with a RuntimeNeed, not emitted-text tests.
+prepend_class_init_for_type must bootstrap before checking class-init obligations;
+public __java_class_init must bootstrap BEFORE ensure_initialized_result so native
+capability failure cannot become a Java initializer failure. Cover constructors,
+static methods without class initialization, instance/synchronized entries and the
+exported synthetic static-accessor surface or constrain thin supported adapters.
+Package assembly has no generated main to supply that ordering automatically.
+Today's public System.setProperty environment-writing stub is NOT the shared store
+and cannot be used to claim these ordering tests. Do not widen that facade casually.
+
+Then join all legacy URL births/consumers to the same owner with actual nullable
+UTF16/String fields, provider/SAM/generic transport and Java Throwable/native exit
+channels. No partial provider admission. Non-scalar/NUL hosts-file paths currently
+report explicit native capability gaps; do not call them inherently JVM-dependent.
+Known compiled executable Class/constructor registry is also still missing.
+Arbitrary later untranslated Java code remains explicitly unsupported with reasons.
+No full CLI Rust/parity acceptance; original goal, pins, A663 preservation and
+accepted Numbers/RNG/CSV implementations remain unchanged.

@@ -135,7 +135,7 @@ def main():
     try:
         java_sources = [source / 'tests/fixtures/native_url' / name
                         for name in ('UrlParserOracle.java', 'UrlCharacterProfile.java',
-                                     'UrlGetterIdentityOracle.java', 'UrlObjectOracle.java', 'UrlTextOracle.java', 'UrlAddressOracle.java', 'UrlAddressCacheOracle.java')]
+                                     'UrlGetterIdentityOracle.java', 'UrlObjectOracle.java', 'UrlTextOracle.java', 'UrlAddressOracle.java', 'UrlAddressCacheOracle.java', 'UrlCachePolicyOracle.java')]
         run('original-javac', [str(jdk / 'bin/javac'), '-J-Xss8m', '-encoding', 'UTF-8',
                                '-d', str(classes), *map(str, java_sources)])
         for path in classes.rglob('*.class'):
@@ -251,6 +251,25 @@ def main():
                 raise RuntimeError('mutable native cache observation census differs')
             artifacts[str(output)] = sha(output)
             artifacts[str(hosts)] = sha(hosts)
+        cache_policy_cases = [line.split('\t') for line in
+            (source / 'runtime/java-net-url/tests/fixtures/cache-policy-inputs.tsv').read_text().splitlines()
+            if line and not line.startswith('#')]
+        ids = [row[0] for row in cache_policy_cases]
+        if not ids or len(set(ids)) != len(ids) or any(len(row) != 5 or
+                not row[0].isascii() or not row[0].replace('-', '').isalnum() for row in cache_policy_cases):
+            raise RuntimeError('invalid cache policy input census')
+        for row in cache_policy_cases:
+            label = 'original-cache-policy-' + row[0]
+            run(label, [str(jdk / 'bin/java'), '-Xss8m',
+                '--add-opens=java.base/java.security=ALL-UNNAMED',
+                '--add-exports=java.base/sun.net=ALL-UNNAMED',
+                '-cp', str(classes), 'UrlCachePolicyOracle', *row])
+            output = work / (label + '.stdout')
+            observed_rows = output.read_text().splitlines()
+            if len(observed_rows) != 1 or len(observed_rows[0].split('\t')) != 3 or observed_rows[0].split('\t')[0] != row[0]:
+                raise RuntimeError('original cache policy observation census differs')
+            for value in observed_rows[0].split('\t')[1:]: int(value)
+            artifacts[str(output)] = sha(output)
         run('original-properties', [str(jdk / 'bin/java'), '-Xss8m', '-cp', str(classes),
                                     'UrlCharacterProfile'])
         properties = source / 'runtime/java-net-url/data/jdk19-url-characters.bin'
@@ -317,7 +336,7 @@ def main():
             host = result['roles'][role]['path']
             run('native-' + cohort + '-list', [host, '--list'], native_environment)
             names = catalogue((work / ('native-' + cohort + '-list.stdout')).read_text())
-            if len(names) != {'constructor': 10, 'object': 15, 'bridge': 10, 'resolver': 15}[cohort]:
+            if len(names) != {'constructor': 10, 'object': 15, 'bridge': 15, 'resolver': 19}[cohort]:
                 raise RuntimeError('native ' + cohort + ' contract census changed')
             entry = run('native-' + cohort + '-contracts',
                         [host, '--exact', *names, '--nocapture', '--test-threads=1'], native_environment)
@@ -341,6 +360,8 @@ def main():
                       original_platform_observations=len(platform_ids)*len(profiles),
                       original_scanner_observations=len(scanner_ids)*len(scanner_files),
                       original_mutable_cache_observations=14,
+                      original_cache_policy_cases=len(cache_policy_cases),
+                      native_process_phase_contracts_verified=True,
                       closed_native_service_factory_verified=True,
                       actual_process_property_startup_binding_verified=False,
                       actual_string_carrier_bridge_verified=True,

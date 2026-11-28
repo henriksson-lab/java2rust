@@ -257,12 +257,12 @@ impl CachePolicy for Clock {
     fn now_nanos(&self) -> i64 {
         self.now.load(Ordering::SeqCst)
     }
-    fn ttl_seconds(&self, p: bool) -> i32 {
-        if p {
+    fn ttl_seconds(&self, p: bool) -> Result<i32, ResolverError> {
+        Ok(if p {
             self.positive.load(Ordering::SeqCst)
         } else {
             self.negative.load(Ordering::SeqCst)
-        }
+        })
     }
 }
 #[derive(Clone)]
@@ -775,4 +775,185 @@ fn real_mutable_hosts_file_cache_traces_match_original_zero_and_forever_policies
                 .unwrap();
         assert_eq!(actual.join("\n") + "\n", expected);
     }
+}
+
+#[test]
+fn deferred_cache_policy_captures_both_values_once_and_clock_does_not_initialize_it() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let values = Arc::new(Mutex::new((7, 9)));
+    let source_reads = reads.clone();
+    let source_values = values.clone();
+    let policy = DeferredCachePolicy::new(move || {
+        source_reads.fetch_add(1, Ordering::SeqCst);
+        Ok(*source_values.lock().unwrap())
+    });
+    policy.now_nanos();
+    policy.now_nanos();
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    assert_eq!(policy.ttl_seconds(false), Ok(9));
+    *values.lock().unwrap() = (17, 19);
+    assert_eq!(policy.ttl_seconds(true), Ok(7));
+    assert_eq!(policy.ttl_seconds(false), Ok(9));
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    let clamped = DeferredCachePolicy::new(|| Ok((-30, -2)));
+    assert_eq!(clamped.ttl_seconds(true), Ok(-1));
+    assert_eq!(clamped.ttl_seconds(false), Ok(-1));
+}
+
+#[test]
+fn deferred_cache_policy_is_first_read_after_success_or_unknown_host_completion() {
+    for unknown in [false, true] {
+        let backend = Backend::new();
+        if unknown {
+            *backend.reply.lock().unwrap() = Err(LookupFailure::UnknownHost);
+        }
+        let reads = Arc::new(AtomicUsize::new(0));
+        let values = Arc::new(Mutex::new((-1, -1)));
+        let callback_reads = reads.clone();
+        let callback_values = values.clone();
+        *backend.callback.lock().unwrap() = Some(Box::new(move || {
+            assert_eq!(callback_reads.load(Ordering::SeqCst), 0);
+            *callback_values.lock().unwrap() = (0, 0);
+        }));
+        let source_reads = reads.clone();
+        let source_values = values.clone();
+        let backend_calls = backend.calls.clone();
+        let policy = DeferredCachePolicy::new(move || {
+            assert_eq!(backend_calls.load(Ordering::SeqCst), 1);
+            source_reads.fetch_add(1, Ordering::SeqCst);
+            Ok(*source_values.lock().unwrap())
+        });
+        let cache = NameCache::new(backend.clone(), policy);
+        let first = cache.lookup(&text("phase-host"));
+        assert_eq!(first.is_err(), unknown);
+        if unknown {
+            assert_eq!(first, Err(LookupFailure::UnknownHost));
+        }
+        *values.lock().unwrap() = (-1, -1);
+        for _ in 0..2 {
+            let next = cache.lookup(&text("phase-host"));
+            assert_eq!(next.is_err(), unknown);
+        }
+        // Both zero policies were captured after completion. Later forever
+        // values cannot suppress another backend call for either outcome.
+        assert_eq!(backend.calls.load(Ordering::SeqCst), 3);
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn deferred_policy_capability_failure_is_retained_without_negative_cache_publication() {
+    for unknown in [false, true] {
+        let backend = Backend::new();
+        if unknown {
+            *backend.reply.lock().unwrap() = Err(LookupFailure::UnknownHost);
+        }
+        let reads = Arc::new(AtomicUsize::new(0));
+        let broken = Arc::new(AtomicUsize::new(1));
+        let source_reads = reads.clone();
+        let source_broken = broken.clone();
+        let policy = DeferredCachePolicy::new(move || {
+            source_reads.fetch_add(1, Ordering::SeqCst);
+            if source_broken.load(Ordering::SeqCst) != 0 {
+                Err(ResolverError::NativeConfiguration(
+                    "cache policy unavailable",
+                ))
+            } else {
+                Ok((-1, -1))
+            }
+        });
+        let cache = NameCache::new(backend.clone(), policy);
+        for _ in 0..2 {
+            assert_eq!(
+                cache.lookup(&text("policy-host")),
+                Err(LookupFailure::Capability(
+                    ResolverError::NativeConfiguration("cache policy unavailable")
+                ))
+            );
+            broken.store(0, Ordering::SeqCst);
+        }
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        assert_eq!(backend.calls.load(Ordering::SeqCst), 2);
+        // A distinct key receives the same retained native configuration error,
+        // rather than an invented Java UnknownHost or a cached successful value.
+        assert_eq!(
+            cache.lookup(&text("another-host")),
+            Err(LookupFailure::Capability(
+                ResolverError::NativeConfiguration("cache policy unavailable")
+            ))
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        assert_eq!(backend.calls.load(Ordering::SeqCst), 3);
+    }
+}
+
+#[test]
+fn actual_cache_policy_property_parsing_matches_fresh_original_processes() {
+    let out = std::path::PathBuf::from(
+        std::env::var_os("URL_NATIVE_ORACLE_DIR").expect("use maintained native URL verification"),
+    );
+    let inputs = include_str!("fixtures/cache-policy-inputs.tsv")
+        .lines()
+        .collect::<Vec<_>>();
+    assert_eq!(inputs.len(), 39);
+    for row in inputs {
+        let row = row.split('\t').collect::<Vec<_>>();
+        assert_eq!(row.len(), 5);
+        let security_positive = decode(row[1]);
+        let security_negative = decode(row[2]);
+        let system_positive = decode(row[3]);
+        let system_negative = decode(row[4]);
+        let (positive, negative) = closed_cache_ttls_from_properties(
+            |key| match key {
+                "networkaddress.cache.ttl" => Ok(security_positive.clone()),
+                "networkaddress.cache.negative.ttl" => Ok(security_negative.clone()),
+                _ => panic!("unexpected security property {key}"),
+            },
+            |key| match key {
+                "sun.net.inetaddr.ttl" => Ok(system_positive.clone()),
+                "sun.net.inetaddr.negative.ttl" => Ok(system_negative.clone()),
+                // The original oracle installs these wrong-namespace values
+                // for every input; they cannot replace Security properties.
+                "networkaddress.cache.ttl" => Ok(Some(text("31415"))),
+                "networkaddress.cache.negative.ttl" => Ok(Some(text("27182"))),
+                _ => panic!("unexpected system property {key}"),
+            },
+        )
+        .unwrap();
+        let actual = format!("{}\t{positive}\t{negative}\n", row[0]);
+        let original =
+            std::fs::read_to_string(out.join(format!("original-cache-policy-{}.stdout", row[0])))
+                .unwrap();
+        assert_eq!(actual, original, "property case {}", row[0]);
+    }
+    // A reader capability failure is never parsed as absent/invalid input.
+    assert_eq!(
+        closed_cache_ttls_from_properties(
+            |_| Err(ResolverError::NativeConfiguration(
+                "security properties unavailable"
+            )),
+            |_| panic!("capability failure cannot request System fallback")
+        ),
+        Err(ResolverError::NativeConfiguration(
+            "security properties unavailable"
+        ))
+    );
+    assert_eq!(
+        closed_cache_ttls_from_properties(
+            |_| Ok(None),
+            |_| Err(ResolverError::NativeConfiguration(
+                "system properties unavailable"
+            ))
+        ),
+        Err(ResolverError::NativeConfiguration(
+            "system properties unavailable"
+        ))
+    );
+    assert_eq!(
+        closed_cache_ttls_from_properties(
+            |_| Ok(Some(text("7"))),
+            |_| panic!("valid Security values cannot request System fallback")
+        ),
+        Ok((7, 7))
+    );
 }
