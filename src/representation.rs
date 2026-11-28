@@ -55,6 +55,8 @@ pub struct RepresentationPlan {
     /// Proper-parent view demand minted from the exact current source lease.
     covariant_parent_view_roots: BTreeSet<String>,
     construction_headers: crate::construction_header::ConstructionHeaderPlan,
+    /// Signature-finalized late publication for receiver-unobservable empty chains.
+    late_empty_headers: HashMap<String, crate::flattened_state_base::LateEmptyHeaderReceipt>,
     /// Non-generic namespaces for statics of actual parsed source interfaces.
     source_interface_static_owners: HashMap<String, String>,
     /// Admitted canonical source-reference interfaces; bool selects Arc vs Rc.
@@ -2933,6 +2935,36 @@ impl RepresentationPlan {
         }
     }
 
+    /// Actual postsolve corpus context is mandatory at publication. Consumers
+    /// without summary parameters may use ONLY this validated body lease.
+    pub(crate) fn publish_late_empty_headers(
+        &mut self, program: &Program, summaries: &Program, facts: &FactSet,
+        signatures: &crate::signature::SignaturePlan,
+    ) {
+        self.late_empty_headers = all_types(program).into_iter().filter_map(|owner| {
+            let receipt = crate::flattened_state_base::late_empty_header_receipt(
+                owner, program, facts, signatures,
+            )?;
+            let construction = receipt.current_construction(owner, program, facts, signatures)?;
+            if !crate::flattened_state_base::replay_owners_have_body_context(
+                &construction, program, summaries,
+            ) { return None; }
+            let current = receipt.owners().all(|name| self.current_source_owner_in_program(name, facts, program).is_some());
+            current.then(|| (owner.name.clone(), receipt))
+        }).collect();
+    }
+
+    pub(crate) fn late_empty_header_construction(
+        &self, owner: &TypeDecl, program: &Program, facts: &FactSet,
+        signatures: &crate::signature::SignaturePlan,
+    ) -> Option<crate::flattened_state_base::FlattenedStateBaseCertificate> {
+        let receipt = self.late_empty_headers.get(&owner.name)?;
+        if !receipt.owners().all(|name| self.current_source_owner_in_program(name, facts, program).is_some()) {
+            return None;
+        }
+        receipt.current_construction(owner, program, facts, signatures)
+    }
+
     fn construction_replay_receipt<'a>(&'a self, ty: &TypeDecl, facts: &FactSet, program: &Program) -> Option<&'a crate::construction_header::ConstructionHeaderReceipt> {
         let owner = self.prepared_source_aliases.get(&ty.name).and_then(Option::as_deref)?;
         let receipt = self.construction_headers.receipts.get(owner)?;
@@ -3391,6 +3423,27 @@ impl RepresentationPlan {
             let (_, construction) =
                 crate::flattened_state_base::canonical_header_with_flattened_state_base(
                     ty, program, facts, self,
+                )?;
+            crate::flattened_state_base::replay_owners_have_body_context(
+                &construction, program, summaries,
+            ).then(|| (ty.name.clone(), parent.clone()))
+        }).collect::<Vec<_>>();
+        self.concretely_lowered_hierarchy_edges.extend(represented);
+    }
+
+    /// Final slot-aware publication; the legacy pre-signature entry above
+    /// cannot admit these late certificates.
+    pub(crate) fn record_certified_flattened_state_base_edges_with_signatures(
+        &mut self, program: &Program, summaries: &Program, facts: &FactSet,
+        signatures: &crate::signature::SignaturePlan,
+    ) {
+        self.publish_late_empty_headers(program, summaries, facts, signatures);
+        self.record_certified_flattened_state_base_edges(program, summaries, facts);
+        let represented = all_types(program).into_iter().filter_map(|ty| {
+            let parent = ty.extends.as_ref()?;
+            let (_, construction) =
+                crate::flattened_state_base::canonical_header_with_late_empty_state_base(
+                    ty, program, facts, self, signatures,
                 )?;
             crate::flattened_state_base::replay_owners_have_body_context(
                 &construction, program, summaries,

@@ -97,13 +97,12 @@ fn allocation(
         );
     }
     let header =
-        crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+        crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
             owner,
             ctx.support_local_type_program,
             ctx.source_summary_type_program,
             ctx.facts,
-            ctx.representations,
-        )
+            ctx.representations, ctx.signatures)
         .ok_or("SOURCE reflective allocation has no current canonical original-header receipt")?;
     let (rust_name, returns_result) = match constructor {
         Some(constructor) => {

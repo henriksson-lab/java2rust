@@ -1,0 +1,104 @@
+A976 LATE SOURCE CONSTRUCTOR PUBLICATION — CLI GOAL ACTIVE / UNFULFILLED
+
+General compiler changes
+A finalized late empty-chain receipt permits canonical publication after ordinary
+Source construction without inventing this-escape or replaying initialization.
+It checks original owner/ancestor bodies, exact selected empty constructor chain,
+real summary context, final declaring AND child inherited nullable field slots,
+placement/world agreement and current signatures. Changed owners, child slots,
+summaries or unsupported initializers invalidate admission. Body-only consumers
+use an explicitly published complete-body lease; no fake empty-summary input.
+Posix initializer/shadow-slot work remains outside this bounded receipt.
+
+Actual generated execution exposed an independent read/copy bug: Java Object
+alias-copy authority had been treated as proof of Rust Clone for Box<dyn Any>.
+The shared native field-read consumer now chooses copying from its solved physical
+carrier. Legacy opaque boxes use the existing retained-reference copy protocol;
+nullable copying preserves None. Canonical/synchronized headers and Rc/Arc keep
+normal cloning. The copied result retains its owning slot schema and explicit
+runtime need. No blanket field/signature canonical upgrade is introduced.
+
+Authenticated producer
+ .tmp/a976-late-header-r4/RESULT.json
+ PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE, fresh normal opt1/debug0
+ nonincremental build;4263 frozen source rows,584 CLI/583 rlib dependency inputs.
+CLI .tmp/a976-late-header-r4-target/target/debug/new-java2rust
+SHA256 71507b6eb6dbc0fc2e9b201db9c8ceabf9726e5a18ce3d1131ab40a3c77cad67
+regular libnew_java2rust.rlib beside it
+SHA256 aa9e7dd492f0c1ab5a990645bebd2d3279cdb87b95bcc6aa437d7945bd6ac585
+Actual RUST_MIN_STACK=8388608, assertions/overflow checks enabled.
+Six focused compiler-unit contracts pass: four receipt/producer/context tests,
+original abstract-owner role replay and erased clone recovery/idempotence.
+Generated original-Java/native test proves ordinary plus two reflective births,
+null/zero inherited defaults, parent/Object aliases, concrete Class and identity,
+mutation visibility, distinct allocations and saved reference surviving reset.
+
+Preservation evidence on the SAME normal pair
+ .tmp/a976-late-header-preservation-r5/RESULT.json
+ First37 outer contracts pass: native production9, scope19, original header1,
+ assignment result1, URL3, Numbers2, CSV enum1, static-import assembly1.
+ R5 remains FAIL_PRESERVED overall because an additional Numbers-derived test
+ exposed an existing String.equals/opaque Object storage gap.
+ .tmp/a976-late-header-preservation-r7/RESULT.json
+ PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE: retained-array and
+ RNG-derived interface/default/callback state contracts2. Not a full RNG run.
+ Composite:39 distinct outer contract passes plus6 compiler-unit passes. All
+ cited terminal runs retain equal guards and all started children reaped.
+ Normal Cargo JSON now selects standalone syntax dependencies rather than a glob
+ that confused unit-opt0 and normal-opt1 caches; selected dependency files have
+ explicit hash guards. Three cheap selector/ambiguity/path contracts pass.
+
+Actual pinned constructor evidence
+ .tmp/a977-parser-publication-r1/RESULT.json
+ PASS_TRANSLATION_DIAGNOSTIC_NOT_ACCEPTANCE: all26 unchanged primary bodies and
+ full116-file pin guarded; only BasicParser/GnuParser emitted. Both actual owner
+ implementations now publish Allocate through ordinary new(), one Rc<RefCell>
+ owner and their real canonical Object factory. This verifies emitted products,
+ not whole-crate compilation, parser behavior or the complete31-class ledger.
+ The two-unit executable catalogue is intentionally smaller than a full packet.
+
+Fresh broader delivery measurement and original behavior
+ .tmp/a977-cli-native-baseline-r1/RESULT.json
+ FAIL_DIAGNOSTIC_NOT_ACCEPTANCE. Original javac succeeds on all26 production
+ units plus unchanged public24-case observer, unchanged A708 generic observer
+ and thin aggregator (29 Java units). Generation fails all29 at global type
+ preparation: unresolved java.util.Date literal TYPE binding under competing
+ wildcard imports in CliPublicBoundaryOracle. No production Rust was emitted;
+ empty-crate Cargo success/zero raw counters are NOT a whole-CLI pass.
+ .tmp/a977-original-boundary-r1/results.json
+ PASS_ORIGINAL_CLI_BOUNDARY24_TWICE_NOT_RUST_PARITY: original24-row golden passes
+ twice against untouched pin/JDK19 with declared en_US/UTC/temp configuration.
+ Native behavior for those24 cases remains unproved. Do not rewrite imports or
+ test algorithms to avoid the preparation failure; consume exact owned TYPE
+ evidence while preserving lexical uncertainty for uncovered sites.
+
+Preserved failures and limits
+R1 unit compile found an old test's missing Modifier qualification; repaired.
+R2 had five unit passes and a normal build, then failed dependency
+cache ambiguity. R3 used that pair and exposed four real opaque-field Clone
+errors. R4 is the first combined six-unit/new-runtime pass. Do not relabel them.
+R6 additional CSV array test fails on fresh reference-array element-erasure proof
+and stale synchronized Rust caller projections. A workspace-only caller repair
+is unverified and excluded from this checkpoint; no CSV-array runtime pass is
+claimed. Frozen historical R8 normal
+producer reproduces BOTH expanded preservation failures:
+ .tmp/a977-erased-equality-r8-baseline/RESULT.json
+ .tmp/a977-csv-erased-r8-baseline/RESULT.json
+Both FAIL_HISTORICAL_BASELINE_PRESERVED with equal guards/reaped children. These
+establish preexisting gaps, not current correctness and not permission to drop
+coverage. Source fixtures and production algorithms remain unchanged.
+
+Next architectural work
+The raw318 Box<dyn Any> occurrences and11 clone-pattern hits include valid ABI
+and header retention. Real default/unimplemented/upcast placeholders also exist.
+Raw counters remain triage; regex reached-noops0 is not transitive support proof.
+Keep the strict paired gate unchanged until actual implementation-origin/admission
+and assembly receipts prove zero fallback/unclassified implementation recipes,
+including inline native selections, not only external facade methods. A declared
+signature or a Native enum label is not implementation evidence. Fix unused
+support pollution at producers; never patch generated bodies or whitelist names.
+
+Posix selected ArrayList initializer/owner-qualified shadows, native intrinsic
+constructor closure, parent-static-type to interface endpoints and complete CLI
+compilation/behavior/support census remain open. No JVM runtime fallback. No full
+Numbers/RNG/CSV corpus preservation or full CLI acceptance is claimed.

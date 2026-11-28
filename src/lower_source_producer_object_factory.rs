@@ -95,9 +95,8 @@ pub(super) fn augment(
         producers.insert(endpoint.target_header, ());
     }
     if producers.is_empty() { return Some(AugmentedFactory::unchanged(create)); }
-    let actual = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
-        ty, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations,
-    )?;
+    let actual = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+        ty, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations, ctx.signatures)?;
     if &actual != header || !ctx.source_emission.contains_declaration(ty)
         || ty.kind != TypeKind::Class || !ty.type_params.is_empty()
     { return None; }

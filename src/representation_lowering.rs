@@ -8283,7 +8283,9 @@ pub(crate) fn source_producer_from_endpoint(
     let recipe = crate::source_callbacks::source_producer_header_recipe(
         interface, program, facts, representations, signatures)?;
     let header = source_interface_canonical_header_impl_policy_with_context(
-        source, program, program, facts, representations)?;
+        source, program, program, facts, representations)
+        .or_else(|| source_canonical_header_from_published_body_receipt(
+            source, program, facts, representations, signatures))?;
     let args = interface_type_arguments_in_target(program, source, interface)?;
     if args.len() != interface.type_params.len() { return None; }
     let actual_interface = JavaType::Named { name: interface.name.clone(), args: args.clone() };
@@ -14194,7 +14196,7 @@ abstract class AbstractModule implements Module {
         assert!(!representations.abstract_source_payload_is_not_reference(&copy, &resolved.program),
             "a detached declaration is not the emitted owner");
         let mut changed = resolved.program.clone();
-        changed.types[1].modifiers.push(Modifier::Abstract);
+        changed.types[1].modifiers.push(crate::java_ir::Modifier::Abstract);
         let changed_plan = plan_representations(&changed, &resolved.facts);
         assert!(!changed_plan.abstract_source_payload_is_not_reference(&changed.types[1], &changed),
             "a mutated current modifier cannot erase an originally concrete reference endpoint");
@@ -15065,6 +15067,33 @@ pub(crate) fn source_interface_canonical_header_impl_policy_with_context(
         return None;
     }
     Some(header)
+}
+
+/// No invented summary context: only the explicit postsolve full-body lease
+/// published with the real corpus summaries can answer this narrow query.
+pub(crate) fn source_canonical_header_from_published_body_receipt(
+    ty: &TypeDecl, program: &Program, facts: &FactSet,
+    representations: &RepresentationPlan, signatures: &SignaturePlan,
+) -> Option<CanonicalSourceHeaderImpl> {
+    crate::flattened_state_base::canonical_header_with_late_empty_state_base(
+        ty, program, facts, representations, signatures,
+    ).map(|(header, _)| header)
+}
+
+/// Slot-aware late publication. Existing direct/early/assignment proofs keep
+/// their original API and semantics; a late receipt is never a pre-solve fact.
+pub(crate) fn source_interface_canonical_header_impl_policy_with_context_and_signatures(
+    ty: &TypeDecl, program: &Program, summaries: &Program,
+    facts: &FactSet, representations: &RepresentationPlan, signatures: &SignaturePlan,
+) -> Option<CanonicalSourceHeaderImpl> {
+    if let Some(header) = source_interface_canonical_header_impl_policy_with_context(
+        ty, program, summaries, facts, representations,
+    ) { return Some(header); }
+    let (header, construction) = crate::flattened_state_base::canonical_header_with_late_empty_state_base(
+        ty, program, facts, representations, signatures,
+    )?;
+    crate::flattened_state_base::replay_owners_have_body_context(&construction, program, summaries)
+        .then_some(header)
 }
 
 /// A planned raw variant's owning interface adapter. This does not certify

@@ -353,6 +353,161 @@ pub(crate) fn flattened_state_base_certificate(
     })
 }
 
+
+/// Late publication of an unobservable, empty constructor chain. Separate from
+/// early this-escape and assignment replay: Java reference preparation is null,
+/// backed by an actual solved nullable field slot, never a default payload.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LateEmptyHeaderReceipt {
+    construction: FlattenedStateBaseCertificate,
+    declarations: Vec<TypeDecl>,
+    nullable_slots: Vec<(String, String, crate::slot_shape::RustSlotShape)>,
+    /// Final-child physical storage is a distinct solver key from declaration.
+    inherited_nullable_slots: Vec<InheritedNullableSlot>,
+}
+#[derive(Clone, Debug, PartialEq)]
+struct InheritedNullableSlot {
+    declaring_owner: String,
+    java_name: String,
+    emitted_name: String,
+    shape: crate::slot_shape::RustSlotShape,
+}
+impl LateEmptyHeaderReceipt {
+    pub(crate) fn current_construction(
+        &self, owner: &TypeDecl, program: &Program, facts: &FactSet,
+        signatures: &crate::signature::SignaturePlan,
+    ) -> Option<FlattenedStateBaseCertificate> {
+        if self.construction.owner != owner.name || self.declarations.first()? != owner { return None; }
+        for snapshot in &self.declarations {
+            if exact_declaration(program, &snapshot.name)? != snapshot
+                || facts.constructor_self_escapes_for(&snapshot.name)
+                || facts.captures.outer_this_type_for_type(&snapshot.name).is_some()
+            { return None; }
+        }
+        for (owner, name, recorded) in &self.nullable_slots {
+            let declaration = exact_declaration(program, owner)?;
+            let field = fields(declaration).get(name.as_str()).copied()?;
+            if signatures.field_shape_for_declared_field(declaration, field)? != recorded {
+                return None;
+            }
+        }
+        // Rebuild the SAME owner-qualified map used by field seeding/emission.
+        // A declaring slot alone does not prove this separate child FieldKey.
+        let inherited = crate::inherited_members::inherited_instance_fields_for_type(owner, program);
+        for recorded in &self.inherited_nullable_slots {
+            let mut selected = inherited.iter().filter(|field|
+                field.declaring_type() == recorded.declaring_owner.as_str()
+                    && field.field().name.as_str() == recorded.java_name.as_str());
+            let field = selected.next()?;
+            if selected.next().is_some() || field.rust_name() != recorded.emitted_name.as_str()
+                || signatures.exact_emitted_field_shape(&owner.name, field.rust_name())? != &recorded.shape
+            { return None; }
+        }
+        Some(self.construction.clone())
+    }
+    pub(crate) fn owners(&self) -> impl Iterator<Item=&str> {
+        self.declarations.iter().map(|owner| owner.name.as_str())
+    }
+}
+
+/// Private minting boundary: finalized signature slots, not Java reference
+/// syntax, certify that None is the real physical preparation value.
+pub(crate) fn late_empty_header_receipt(
+    owner: &TypeDecl, program: &Program, facts: &FactSet,
+    signatures: &crate::signature::SignaturePlan,
+) -> Option<LateEmptyHeaderReceipt> {
+    if owner.extends.is_none() || owner.modifiers.contains(&Modifier::Abstract) {
+        return None;
+    }
+    let mut current = owner;
+    let mut seen = HashSet::new();
+    let mut field_names = BTreeSet::new();
+    let mut receipt = LateEmptyHeaderReceipt {
+        construction: FlattenedStateBaseCertificate {
+            owner: owner.name.clone(), ancestors: Vec::new(),
+            constructors: Vec::new(), inherited_fields: Vec::new(),
+        },
+        declarations: Vec::new(), nullable_slots: Vec::new(), inherited_nullable_slots: Vec::new(),
+    };
+    loop {
+        if current.kind != TypeKind::Class || !current.type_params.is_empty()
+            || current.members.iter().any(|m| matches!(m,
+                Member::Unsupported { .. } | Member::InstanceInitializer(_)))
+            || enclosing_kind(&program.types, &current.name)
+                .is_some_and(|kind| current.has_enclosing_instance_in(kind))
+            || facts.constructor_self_escapes_for(&current.name)
+            || facts.captures.outer_this_type_for_type(&current.name).is_some()
+            || !seen.insert(current.name.clone())
+        { return None; }
+        for field in fields(current).values() {
+            // Initializer expressions and shadowed fields require their own
+            // completed original operation/owner-qualified slot receipts.
+            if field.initializer.is_some() || !field_names.insert(field.name.clone()) {
+                return None;
+            }
+            if !matches!(field.ty, JavaType::Primitive(_)) {
+                let slot = signatures.field_shape_for_declared_field(current, field)?;
+                if slot.optional_element_type().is_none()
+                    || slot.ownership != crate::slot_shape::OwnershipShape::Owned
+                { return None; }
+                receipt.nullable_slots.push((current.name.clone(), field.name.clone(), slot.clone()));
+            }
+            if current.name != owner.name {
+                receipt.construction.inherited_fields.push((current.name.clone(), field.name.clone()));
+            }
+        }
+        let ctor = sole_constructor(current)?;
+        if let Some(ctor) = ctor {
+            // No overloading guesses, enclosing arguments, replay assignments,
+            // callbacks or access circumvention in this bounded slice.
+            if !ctor.params.is_empty() || !ctor.type_params.is_empty()
+                || (current.name != owner.name && ctor.modifiers.contains(&Modifier::Private))
+            { return None; }
+            let statements = &ctor.body.as_ref()?.statements;
+            if !statements.is_empty() && !(statements.len() == 1 && matches!(
+                &statements[0], Stmt::ConstructorInvocation {
+                    kind: ConstructorInvocationKind::Super, args, ..
+                } if args.is_empty()))
+            { return None; }
+        }
+        receipt.declarations.push(current.clone());
+        receipt.construction.constructors.push((current.name.clone(),
+            ctor.and_then(|c| c.rust_name.clone()).unwrap_or_else(|| "new".into())));
+        let Some(parent_ref) = &current.extends else { break; };
+        let JavaType::Named { name, args } = crate::parser::parse_hierarchy_type(parent_ref) else {
+            return None;
+        };
+        if !args.is_empty() { return None; }
+        let parent = exact_declaration(program, &name)?;
+        let parent_ctor = sole_constructor(parent)?;
+        if !selected_super_constructor_matches(current, parent, ctor, parent_ctor, program) {
+            return None;
+        }
+        receipt.construction.ancestors.push(parent.name.clone());
+        current = parent;
+    }
+    let inherited = crate::inherited_members::inherited_instance_fields_for_type(owner, program);
+    let mut emitted_names = BTreeSet::new();
+    for (declaring_owner, java_name, _) in &receipt.nullable_slots {
+        if declaring_owner == &owner.name { continue; }
+        let mut selected = inherited.iter().filter(|field|
+            field.declaring_type() == declaring_owner.as_str() && field.field().name.as_str() == java_name.as_str());
+        let field = selected.next()?;
+        if selected.next().is_some() || !emitted_names.insert(field.rust_name().to_string()) {
+            return None;
+        }
+        let physical = signatures.exact_emitted_field_shape(&owner.name, field.rust_name())?;
+        if physical.optional_element_type().is_none()
+            || physical.ownership != crate::slot_shape::OwnershipShape::Owned
+        { return None; }
+        receipt.inherited_nullable_slots.push(InheritedNullableSlot {
+            declaring_owner: declaring_owner.clone(), java_name: java_name.clone(),
+            emitted_name: field.rust_name().to_string(), shape: physical.clone(),
+        });
+    }
+    Some(receipt)
+}
+
 /// Current root/no-extends helper remains unchanged. This context-aware entry
 /// joins the new construction proof with the SAME authoritative final placement
 /// and concrete owner representation; do not mark constructor_self_escapes.
@@ -366,6 +521,32 @@ pub(crate) fn canonical_header_with_flattened_state_base(
     FlattenedStateBaseCertificate,
 )> {
     let construction = flattened_state_base_certificate(owner, program, facts)?;
+    canonical_header_for_construction(owner, facts, reps, construction)
+}
+
+/// Late proof is available ONLY with the same consumer's current field slots.
+/// Pre-signature callers retain the old entry and cannot observe late receipts.
+pub(crate) fn canonical_header_with_late_empty_state_base(
+    owner: &TypeDecl, program: &Program, facts: &FactSet,
+    reps: &RepresentationPlan, signatures: &crate::signature::SignaturePlan,
+) -> Option<(
+    crate::representation_lowering::CanonicalSourceHeaderImpl,
+    FlattenedStateBaseCertificate,
+)> {
+    if reps.world_plan().is_jvm() || signatures.execution_world() != reps.world_plan().world() {
+        return None;
+    }
+    let construction = reps.late_empty_header_construction(owner, program, facts, signatures)?;
+    canonical_header_for_construction(owner, facts, reps, construction)
+}
+
+fn canonical_header_for_construction(
+    owner: &TypeDecl, facts: &FactSet, reps: &RepresentationPlan,
+    construction: FlattenedStateBaseCertificate,
+) -> Option<(
+    crate::representation_lowering::CanonicalSourceHeaderImpl,
+    FlattenedStateBaseCertificate,
+)> {
     let java_ty = JavaType::Named {
         name: owner.name.clone(),
         args: vec![],
@@ -823,5 +1004,71 @@ mod direct_root_body_context_contracts {
         let mut missing=program.clone();missing.types[0].source_names.as_mut().unwrap().original_declaration=None;
         assert!(direct_root_declaration_with_body_context("Root",&missing,&Program::default(),&emission).is_none());
         assert!(direct_root_declaration_with_body_context("other.Root",&program,&Program::default(),&emission).is_none());
+    }
+}
+
+#[cfg(test)]
+mod late_empty_header_tests {
+    use super::*;
+    const SOURCE: &str = r#"
+class Base { Object reference; int count; }
+class Child extends Base { Child() {} }
+class Use { static Object make(){ return new Child(); } }
+"#;
+    fn solved(source: &str) -> (Program, FactSet, crate::signature::SignaturePlan) {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let p = resolved.program;
+        let semantic = crate::semantic_analysis::analyze_program(&p, &resolved.facts, &FactSet::default());
+        let mut facts = semantic.facts;
+        facts.storage_strategies = crate::storage_strategy::plan_storage_strategies_from_facts(
+            &p, &semantic.usage, &resolved.facts,
+        );
+        let mut reps = crate::representation::plan_representations(&p, &facts);
+        reps.project_source_hierarchy_carriers_into_facts(&mut facts);
+        let signatures = crate::signature::solve_signatures_and_provider_storage(
+            &p, &mut reps, &semantic.usage, &mut facts, &p, None,
+        ).into_parts().0;
+        (p, facts, signatures)
+    }
+    fn child(p: &Program) -> &TypeDecl {
+        exact_declaration(p, "Child").unwrap()
+    }
+    #[test]
+    fn late_empty_header_requires_solved_nullable_slot_and_replays_exact_chain() {
+        let (p, facts, signatures) = solved(SOURCE);
+        assert!(late_empty_header_receipt(child(&p), &p, &facts,
+            &crate::signature::SignaturePlan::default()).is_none(), "missing physical slot is not null proof");
+        let receipt = late_empty_header_receipt(child(&p), &p, &facts, &signatures)
+            .expect("real solved null slot in empty Source chain");
+        assert!(receipt.current_construction(child(&p), &p, &facts,
+            &crate::signature::SignaturePlan::default()).is_none(), "a different physical slot plan cannot replay");
+        assert_eq!(receipt.nullable_slots.len(), 1);
+        assert_eq!(receipt.inherited_nullable_slots.len(), 1);
+        assert_eq!(receipt.inherited_nullable_slots[0].emitted_name, "reference");
+        assert_eq!(receipt.construction.ancestors, vec!["Base"]);
+        assert!(receipt.current_construction(child(&p), &p, &facts, &signatures).is_some());
+        let mut changed = p.clone();
+        changed.types.iter_mut().find(|t| t.name == "Base").unwrap().modifiers.push(Modifier::Final);
+        assert!(receipt.current_construction(child(&changed), &changed, &facts, &signatures).is_none(), "altered ancestor cannot replay");
+        let mut changed_owner = child(&p).clone();
+        changed_owner.modifiers.push(Modifier::Final);
+        assert!(receipt.current_construction(&changed_owner, &p, &facts, &signatures).is_none(), "foreign owner copy cannot replay");
+    }
+    #[test]
+    fn late_empty_header_does_not_admit_callbacks_or_initialized_or_shadowed_fields() {
+        for source in [
+            SOURCE.replace("Child() {}", "Child(){ observe(this); }"),
+            SOURCE.replace("Child() {}", "Child(){ hook(); }"),
+            SOURCE.replace("Object reference;", "Object reference = new Object();"),
+            SOURCE.replace("Child() {}", "Object reference; Child() {}"),
+            SOURCE.replace("Child() {}", "Child(){ this(1); } Child(int n){}"),
+            SOURCE.replace("class Base {", "class Base { private Base(){}"),
+            SOURCE.replace("class Base {", "class Base<T> {"),
+        ] {
+            let (p, facts, signatures) = solved(&source);
+            assert!(late_empty_header_receipt(child(&p), &p, &facts, &signatures).is_none(), "{source}");
+        }
     }
 }

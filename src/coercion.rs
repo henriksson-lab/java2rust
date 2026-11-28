@@ -4517,6 +4517,10 @@ pub(crate) fn clone_erased_object_ref_once(expr: RustExpr) -> RustExpr {
     clone_erased_object_helper_once(expr, "java_clone_erased_object_ref")
 }
 
+pub(crate) fn clone_optional_erased_object_ref_once(expr: RustExpr) -> RustExpr {
+    clone_erased_object_helper_once(expr, "java_clone_optional_erased_object_ref")
+}
+
 pub(crate) fn clone_optional_erased_object_vec_ref_once(expr: RustExpr) -> RustExpr {
     clone_erased_object_helper_once(expr, "java_clone_optional_erased_object_vec_ref")
 }
@@ -4619,6 +4623,7 @@ fn rust_expr_is_erased_object_clone_helper(expr: &RustExpr) -> bool {
             matches!(
                 name.as_str(),
                 "java_clone_erased_object_ref"
+                    | "java_clone_optional_erased_object_ref"
                     | "java_clone_erased_object_vec_ref"
                     | "java_clone_optional_erased_object_vec_ref"
                     | "java_clone_erased_object_hash_map_ref"
@@ -4629,6 +4634,7 @@ fn rust_expr_is_erased_object_clone_helper(expr: &RustExpr) -> bool {
             matches!(
                 segments[0].as_str(),
                 "java_clone_erased_object_ref"
+                    | "java_clone_optional_erased_object_ref"
                     | "java_clone_erased_object_vec_ref"
                     | "java_clone_optional_erased_object_vec_ref"
                     | "java_clone_erased_object_hash_map_ref"
@@ -4637,6 +4643,7 @@ fn rust_expr_is_erased_object_clone_helper(expr: &RustExpr) -> bool {
         }
         RustExpr::Raw(raw) => {
             raw == "java_clone_erased_object_ref"
+                || raw == "java_clone_optional_erased_object_ref"
                 || raw == "java_clone_erased_object_vec_ref"
                 || raw == "java_clone_optional_erased_object_vec_ref"
                 || raw == "java_clone_erased_object_hash_map_ref"
@@ -30144,6 +30151,16 @@ mod tests {
 
     #[test]
     fn erased_object_clone_recovery_records_recovery_shape() {
+        let optional = clone_optional_erased_object_ref_once(RustExpr::Var("value".into()));
+        assert_eq!(emit::emit_expr(&optional), "java_clone_optional_erased_object_ref(&(value))");
+        for copied in [
+            clone_optional_erased_object_ref_once(optional.clone()),
+            clone_erased_object_ref_once(optional.clone()),
+            clone_optional_erased_object_ref_once(RustExpr::Raw(emit::emit_expr(&optional))),
+        ] {
+            assert_eq!(emit::emit_expr(&copied), emit::emit_expr(&optional));
+            assert_eq!(copied.recorded_shape(), Some(RustExprShape::OwnedRecovery));
+        }
         let expr = clone_erased_object_ref_once(RustExpr::Raw("&value".to_string()));
         assert_eq!(
             emit::emit_expr(&expr),

@@ -71,6 +71,37 @@ COHORTS['native-reflection-preservation-tail'] = {
 COHORTS['native-reflection-static-import-preservation'] = {
     'source_static_imports': COHORTS['native-reflection-production']['source_static_imports'],
 }
+COHORTS['native-late-empty-header'] = {
+    'native_reflection_production_contracts': [
+        'late_empty_source_constructor_shares_inherited_state_through_parent_and_object_aliases',
+    ],
+}
+COHORTS['native-late-empty-header-runtime'] = COHORTS['native-late-empty-header']
+COHORTS['native-late-empty-header-preservation'] = {
+    **COHORTS['native-reflection-production'],
+    'object_equality_contracts': ['generic_constructor_field_and_erased_return_share_a_reference_contract'],
+    'csv_erased_storage_contracts': ['erased_array_producers_retain_the_original_owner_through_fields_and_returns'],
+    'sampling_value_contracts': ['retained_array_field_can_lend_its_existing_handle_to_a_constructor'],
+    'source_interface_self_view_contracts': ['inherited_defaults_lend_the_original_object_and_callbacks_keep_its_state'],
+}
+COHORTS['native-late-empty-header-preservation-tail'] = {
+    name: COHORTS['native-late-empty-header-preservation'][name]
+    for name in ('csv_erased_storage_contracts', 'sampling_value_contracts', 'source_interface_self_view_contracts')
+}
+COHORTS['native-late-empty-header-rng-preservation'] = {
+    name: COHORTS['native-late-empty-header-preservation'][name]
+    for name in ('sampling_value_contracts', 'source_interface_self_view_contracts')
+}
+UNIT_CONTRACTS = {
+    'native-late-empty-header': [
+        'flattened_state_base::late_empty_header_tests::late_empty_header_requires_solved_nullable_slot_and_replays_exact_chain',
+        'flattened_state_base::late_empty_header_tests::late_empty_header_does_not_admit_callbacks_or_initialized_or_shadowed_fields',
+        'signature::late_empty_child_physical_slot_tests::late_empty_header_rejects_child_only_slot_change_with_declaring_slot_unchanged',
+        'source_callbacks::late_empty_derived_producer_tests::late_empty_derived_producer_requires_real_published_body_context_and_same_header_endpoint',
+        'representation_lowering::type_emission_tests::abstract_payload_reference_role_replays_original_modifier_and_exact_owner',
+        'coercion::tests::erased_object_clone_recovery_records_recovery_shape',
+    ],
+}
 
 
 def require_no_symlink_chain(path):
@@ -163,6 +194,19 @@ def freeze_from_source_template(template, source, manifest, linked, copied_bytes
         manifest_sha256=template['provenance'][str(template['checkpoint'] / 'SOURCE-ROWS.json')],
         method='hardlink-identical-immutable-template-files-copy-current-deltas', producer_reused=False)
 
+def normal_syntax_dependency(build_log, dependency_dir, name):
+    # A preceding compiler-unit build may leave another optimization profile in
+    # deps. Only the authenticated normal Cargo invocation selects this input.
+    records = [r for r in cargo_records(build_log)
+        if r['target']['name'] == name and r['target']['kind'] == ['lib']
+        and r['profile']['test'] is False and r['profile']['opt_level'] == '1']
+    if len(records) != 1:
+        raise RuntimeError('missing/ambiguous normal syntax dependency artifact: ' + name)
+    paths = [Path(p) for p in records[0]['filenames'] if p.endswith('.rlib')]
+    if len(paths) != 1 or paths[0].parent != dependency_dir or not paths[0].is_file() or paths[0].is_symlink():
+        raise RuntimeError('normal syntax dependency has an invalid artifact path: ' + name)
+    return paths[0]
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
@@ -182,6 +226,8 @@ def main():
     reserve = 2 * 1024**3
     source_budget = template_copied_bytes + 20 * 1024**2 if template else 180 * 1024**2
     build_budget_mib = 300 if args.check_only else (400 if args.reuse_producer else 1100)
+    if not args.check_only and args.cohort in UNIT_CONTRACTS:
+        build_budget_mib += 600
     if shutil.disk_usage(ROOT).free < reserve + source_budget or shutil.disk_usage(build.parent).free < reserve + build_budget_mib * 1024**2:
         parser.error('insufficient space for frozen sources and one normal compilation with 2GiB reserve')
     work.mkdir(parents=True); build.mkdir(parents=True)
@@ -221,7 +267,7 @@ def main():
         if template: guard_source_template(template, template_linked)
         for path,digest in tools.items():
             if sha(path) != digest: raise RuntimeError('tool changed: '+path)
-        for row in [*result['roles'].values(), *result['hosts'].values()]:
+        for row in [*result['roles'].values(), *result['hosts'].values(), *result.get('standalone_dependencies', {}).values()]:
             if sha(row['path']) != row['sha256']: raise RuntimeError('artifact changed')
         for path,digest in provenance_inputs.items():
             if sha(path)!=digest:raise RuntimeError('producer provenance changed: '+path)
@@ -257,6 +303,16 @@ def main():
         print(json.dumps({k:result.get(k) for k in ('status','error','final_guards_equal','all_started_children_reaped')}, indent=2))
         return 0 if result['status'] == 'PASS_CHECK_ONLY' else 1
     try:
+        if args.cohort in UNIT_CONTRACTS:
+            if args.reuse_producer:
+                raise RuntimeError('compiler unit cohort requires a fresh producer build')
+            entry = run('compiler-late-empty-units', [str(tc/'cargo'), 'test', '--offline', '--locked',
+                '--config', 'profile.test.opt-level=0', '--config', 'profile.test.debug=0',
+                '--lib', '--', '--exact', *UNIT_CONTRACTS[args.cohort], '--nocapture', '--test-threads=1'])
+            entry['verdict'] = verdict((work/'compiler-late-empty-units.stdout').read_text(), UNIT_CONTRACTS[args.cohort])
+            save()
+            if not entry['verdict']['exact_nonzero_pass']:
+                raise RuntimeError('compiler late-empty unit contract census/verdict failed')
         if args.reuse_producer:
             old=args.reuse_producer.resolve()
             old_result=json.loads((old/'RESULT.json').read_text())
@@ -269,10 +325,12 @@ def main():
             allowed={'tests/common/mod.rs','tests/external_original_reference_runtime_contracts.rs',
                 'tests/date_environment_runtime_contracts.rs','scripts/verify-native-url-runtime.py',
                 'scripts/verify-native-translator-contracts.py',
+                'scripts/test_checkpoint_verifier.py',  # reviewed dependency-selector regression contracts only
                 'scripts/translate-focused-package.sh','tests/native_url_production_contracts.rs',
                 'tests/native_reflection_production_contracts.rs',
                 'tests/numbers_contracts.rs',  # reviewed native entry-name / Result exception assertions only
                 'tests/source_static_imports.rs',  # reviewed UTF-16 caller expected-value type only
+                'tests/csv_erased_storage_contracts.rs',  # reviewed synchronized-header caller projections only
                 'docs/commons-cli-native-scope-correction.txt',  # policy documentation; no compiled input
                 'tests/fixtures/native_url/NativeUrlProductionProbe.java'}
             delta={rel for rel in set(old_manifest)|set(manifest) if old_manifest.get(rel)!=manifest.get(rel)}
@@ -305,6 +363,11 @@ def main():
         env.update(JAVA2RUST_TEST_REGULAR_RLIB=result['roles']['regular-rlib']['path'],
             JAVA2RUST_TEST_DEPENDENCY_DIR=str(dependency_dir))
         result['environment']=env
+        result['standalone_dependencies'] = {}
+        for dependency in ('tree_sitter', 'tree_sitter_rust'):
+            path = normal_syntax_dependency(proof_log, dependency_dir, dependency)
+            result['standalone_dependencies'][dependency] = dict(path=str(path), sha256=sha(path))
+        save()
         for name, selection in COHORTS[args.cohort].items():
             host=build/'hosts'/name
             command=[str(tc/'rustc'),'--edition=2024','--test',str(source/'tests'/(name+'.rs')),
@@ -312,9 +375,7 @@ def main():
                 '-L','dependency='+str(dependency_dir),'-C','debuginfo=0','-C','debug-assertions=on',
                 '-C','overflow-checks=on','-o',str(host)]
             for dependency in ('tree_sitter','tree_sitter_rust'):
-                choices=list(dependency_dir.glob('lib'+dependency+'-*.rlib'))
-                if len(choices)!=1:raise RuntimeError('missing/ambiguous standalone syntax dependency: '+dependency)
-                command+=['--extern',dependency+'='+str(choices[0])]
+                command+=['--extern',dependency+'='+result['standalone_dependencies'][dependency]['path']]
             run(name+'-build',command)
             result['hosts'][name]=dict(path=str(host),sha256=sha(host));save()
             run(name+'-list',[str(host),'--list'])

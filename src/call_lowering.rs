@@ -4983,7 +4983,7 @@ impl CertifiedIdentitySetKey {
         {
             return None;
         }
-        let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(owner,program,summary,facts,reps)?;
+        let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(owner,program,summary,facts,reps, signatures)?;
         if !header.placement.shared() || !header.placement.is_implemented() {
             return None;
         }

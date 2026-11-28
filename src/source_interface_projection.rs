@@ -230,9 +230,10 @@ fn publish_in_context(
             if !crate::representation_lowering::implemented_interfaces_for_type(program,source)
                 .iter().any(|parent|symbols.source_type_name(parent)==name.as_str()) {continue}
             if source.modifiers.contains(&Modifier::Abstract) {continue}
-            let copy = summaries.and_then(|summary| crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
-                source, program, summary, facts, representations,
-            )).or_else(|| crate::representation_lowering::source_interface_canonical_header_impl_policy(source,facts,representations));
+            let copy = summaries.and_then(|summary| signatures.and_then(|signatures| crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+                source, program, summary, facts, representations, signatures))
+                .or_else(|| crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+                    source, program, summary, facts, representations))).or_else(|| crate::representation_lowering::source_interface_canonical_header_impl_policy(source,facts,representations));
             let copy = copy.or_else(|| {
                 let interface = all.iter().copied().find(|ty|ty.name == *name)?;
                 let certificate = crate::representation_lowering::certify_emitted_closed_root_interface_header(

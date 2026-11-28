@@ -1,3 +1,14 @@
+A976 LATE CONSTRUCTOR / REFERENCE-COPY CHECKPOINT — GOAL ACTIVE / UNFULFILLED
+Read docs/commons-cli-native-late-header-checkpoint.txt. FreshR4 normal pair,
+sixcompilerunits and same-pair39selectedouterpasses; rawR5failurepreserved.
+ActualpinnedBasic/Gnu2unitdiagnostic nowemitsrealAllocate/new/canonicalpublish,
+notwholecrateproof. New29filedeliverypacket originaljavacPASS, generationFAIL
+atDate CLASS_LITERAL TYPE preparation underwildcards; emptycrateCargoNOpass.
+Original24publicboundarygoldenPASS twice, nativeunproved. ExpandedNumbers/CSV
+preservationfailures reproducedonpriorR8pair, remainopen. Keeprawtriagecounts;
+strongsemanticimplementation/provenancegate neededbeforepairedacceptance.
+All26scope/pins/nonnativebacklog unchanged; noJVMfallback, nofullCLIclaim.
+
 A975 NATIVE EXECUTABLE REFLECTION CHECKPOINT — GOAL ACTIVE / UNFULFILLED
 Read docs/commons-cli-native-reflection-checkpoint.txt. Fresh normalR8 pair and
 same-pair recipe recoveries prove36 selected contracts across guarded terminal

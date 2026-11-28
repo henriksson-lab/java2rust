@@ -525,3 +525,55 @@ fn native_constructor_and_clock_do_not_capture_source_or_binder_owners() {
             .contains("java_native_process_current_time_millis")
     );
 }
+
+#[test]
+fn late_empty_source_constructor_shares_inherited_state_through_parent_and_object_aliases() {
+    let source = include_str!("fixtures/native_reflection/NativeLateEmptyHeaderProbe.java");
+    common::verify_java_sources_zero_contract(
+        "NativeLateEmptyHeaderOracle",
+        &[
+            (
+                "tests/fixtures/native_reflection/NativeLateEmptyHeaderProbe.java",
+                source,
+            ),
+            (
+                "tests/fixtures/native_reflection/NativeLateEmptyHeaderOracle.java",
+                include_str!("fixtures/native_reflection/NativeLateEmptyHeaderOracle.java"),
+            ),
+        ],
+    );
+    let translated = translate_with_original_authority(source, "NativeLateEmptyHeaderProbe");
+    assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+    assert!(!translated.rust.contains("java2rust_jvm::"));
+    assert!(translated.rust.contains("fn java_native_executable_class_lookup("));
+    // All allocation, casting, alias and state checks remain in the original
+    // Java algorithm. This Rust caller only launches that translated algorithm.
+    // Base-to-interface conversion is deliberately absent: it is a separate,
+    // known unfinished endpoint and this test does not claim its coverage.
+    common::cargo_verify_generated_modules_with_expected_tests(
+        "native_late_empty_header",
+        vec![common::GeneratedCrateModule {
+            name: "translated",
+            rust: translated.rust,
+            tests: r#"
+mod late_empty_header_probe {
+    use super::*;
+    trait Exit { fn value(self) -> i32; }
+    impl Exit for i32 { fn value(self) -> i32 { self } }
+    impl<E: std::fmt::Debug> Exit for Result<i32,E> { fn value(self) -> i32 { self.unwrap() } }
+    #[test]
+    fn empty_chain_ordinary_and_reflective_births_keep_one_owner_per_allocation() {
+        assert_eq!(std::env::var("RUST_MIN_STACK").as_deref(), Ok("8388608"));
+        unsafe { std::env::set_var("PATH", ""); std::env::set_var("JAVA_HOME", "/__native_late_empty_header_no_jvm__"); }
+        java_native_process_install_classpath_builtin_url_properties(vec![], vec![]).unwrap();
+        java_class_initialization_register_current_thread_name("main".into());
+        assert_eq!(NativeLateEmptyHeaderProbe::run().value(), 0);
+    }
+}
+"#,
+        }],
+        "2024",
+        &[],
+        1,
+    );
+}

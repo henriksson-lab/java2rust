@@ -16221,6 +16221,12 @@ impl SignaturePlan {
             .map(|slot|slot.shape().clone()).unwrap_or_else(||declared.clone()))
     }
 
+    /// Exact flattened payload key selected by inherited field seeding. Never
+    /// borrow a same-leaf declaring owner's shape as physical child evidence.
+    pub(crate) fn exact_emitted_field_shape(&self, owner: &str, rust_name: &str) -> Option<&RustSlotShape> {
+        self.fields.get(&FieldKey::rust_identity(owner, rust_name))
+    }
+
     pub(crate) fn field_shape(&self, type_name: &str, field_name: &str) -> Option<&RustSlotShape> {
         let key = FieldKey::rust_identity(type_name, field_name);
         let exact = self.fields.get(&key);
@@ -46003,3 +46009,47 @@ mod character_signature_normalization_contracts;
 #[cfg(test)]
 #[path = "signature_jvm_world_boundary_tests.rs"]
 mod jvm_world_boundary_contracts;
+
+#[cfg(test)]
+mod late_empty_child_physical_slot_tests {
+    use super::*;
+    #[test]
+    fn late_empty_header_rejects_child_only_slot_change_with_declaring_slot_unchanged() {
+        let parsed = crate::parser::parse_java_source(
+            "class Base { Object reference; } class Child extends Base { Child(){} } class Use { static Object make(){return new Child();} }",
+        );
+        assert!(!parsed.diagnostics.has_errors());
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let program = resolved.program;
+        let semantic = crate::semantic_analysis::analyze_program(&program, &resolved.facts, &FactSet::default());
+        let mut facts = semantic.facts;
+        facts.storage_strategies = crate::storage_strategy::plan_storage_strategies_from_facts(
+            &program, &semantic.usage, &resolved.facts,
+        );
+        let mut reps = crate::representation::plan_representations(&program, &facts);
+        reps.project_source_hierarchy_carriers_into_facts(&mut facts);
+        let signatures = solve_signatures_and_provider_storage(
+            &program, &mut reps, &semantic.usage, &mut facts, &program, None,
+        ).into_parts().0;
+        let child = program.types.iter().find(|t| t.name == "Child").unwrap();
+        let parent = program.types.iter().find(|t| t.name == "Base").unwrap();
+        let parent_field = parent.members.iter().find_map(|member| match member {
+            Member::Field(field) if field.name == "reference" => Some(field), _ => None,
+        }).unwrap();
+        let parent_slot = signatures.field_shape_for_declared_field(parent, parent_field).unwrap().clone();
+        let receipt = crate::flattened_state_base::late_empty_header_receipt(child, &program, &facts, &signatures)
+            .expect("real solved declaring AND child nullable slots");
+        assert!(receipt.current_construction(child, &program, &facts, &signatures).is_some());
+        let child_key = FieldKey::rust_identity(&child.name, "reference");
+        assert_ne!(child_key, FieldKey::source_field(parent, parent_field));
+        let mut changed = signatures.clone();
+        let physical_child = changed.fields.get_mut(&child_key).expect("independently keyed child inherited storage");
+        physical_child.java_ty = physical_child.optional_element_type().expect("nullable child slot");
+        assert_eq!(changed.field_shape_for_declared_field(parent, parent_field), Some(&parent_slot),
+            "declaring parent's physical slot must remain exactly unchanged");
+        assert!(receipt.current_construction(child, &program, &facts, &changed).is_none(),
+            "changed child-only nullable storage must invalidate late replay");
+        assert!(crate::flattened_state_base::late_empty_header_receipt(child, &program, &facts, &changed).is_none(),
+            "changed child-only nonnullable storage cannot mint a fresh receipt either");
+    }
+}

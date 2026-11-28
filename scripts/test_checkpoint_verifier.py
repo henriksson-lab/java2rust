@@ -351,4 +351,47 @@ class ProducerProfileContracts(unittest.TestCase):
         args=runner.arguments(base+['--reuse-checkpoint','/prior/RESULT.json','--reuse-unchanged-code','--producer-opt-level','1','--actual-cli','--commons-cli-source','/pin','--skip-runtime'])
         self.assertTrue(args.reuse_unchanged_code);self.assertEqual(args.producer_opt_level,'1')
 
+class NormalSyntaxDependencyContracts(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location('native_contract_runner', Path(__file__).with_name('verify-native-translator-contracts.py'))
+        cls.native = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.native)
+
+    def fixture(self, directory):
+        dep = directory / 'deps'
+        dep.mkdir()
+        normal = dep / 'libtree_sitter-normal.rlib'
+        normal.write_bytes(b'normal artifact')
+        (dep / 'libtree_sitter-unit.rlib').write_bytes(b'unit artifact')
+        row = dict(reason='compiler-artifact', target=dict(name='tree_sitter', kind=['lib']),
+            profile=dict(test=False, opt_level='1'), filenames=[str(normal)])
+        log = directory / 'normal-build.jsonl'
+        log.write_text(json.dumps(row) + '\n')
+        return dep, normal, row, log
+
+    def test_normal_cargo_record_selects_dependency_despite_unit_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dep, normal, _, log = self.fixture(Path(tmp))
+            self.assertEqual(self.native.normal_syntax_dependency(log, dep, 'tree_sitter'), normal)
+
+    def test_missing_or_ambiguous_normal_record_cannot_choose_a_cached_library(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dep, _, row, log = self.fixture(Path(tmp))
+            for rows in [[], [row, row], [{**row, 'profile': dict(test=False, opt_level='0')}]]:
+                log.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+                with self.assertRaisesRegex(RuntimeError, 'missing/ambiguous'):
+                    self.native.normal_syntax_dependency(log, dep, 'tree_sitter')
+
+    def test_recorded_artifact_must_exist_in_the_normal_dependency_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            dep, normal, row, log = self.fixture(directory)
+            outside = directory / 'outside.rlib'
+            outside.write_bytes(b'other artifact')
+            for path in [outside, dep / 'missing.rlib']:
+                log.write_text(json.dumps({**row, 'filenames': [str(path)]}) + '\n')
+                with self.assertRaisesRegex(RuntimeError, 'invalid artifact path'):
+                    self.native.normal_syntax_dependency(log, dep, 'tree_sitter')
+
 if __name__=='__main__':unittest.main()

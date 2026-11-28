@@ -4101,9 +4101,8 @@ fn lower_type(
         || crate::java_number_plan::source_type_extends_native_number(ty, ctx.support_local_type_program, ctx.facts)
         || ctx.signatures.native_contract_inventory()
         .source_spliterator_plans.iter().any(|plan| plan.owner == ty.name)
-        || crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
-            ty,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations,
-        ).is_some())
+        || crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+            ty,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations, ctx.signatures).is_some())
         .then(|| ctx.source_emission.callable_inventory_for_type(
             ty, shared_storage_handle_rust_type(ty, ctx),
         )).flatten();
@@ -5641,10 +5640,9 @@ fn source_producer_bridge_canonical_factory(
     let JavaType::Named { name, .. } = java else { return None; };
     if java_type_is_in_scope_type_parameter(java, ctx) { return None; }
     let source = find_context_type_decl_by_erased_name(ctx, name)?;
-    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
         source, ctx.support_local_type_program, ctx.source_summary_type_program,
-        ctx.facts, ctx.representations,
-    )?;
+        ctx.facts, ctx.representations, ctx.signatures)?;
     if !source_java_canonical_equals_factory_eligible(source, ctx) { return None; }
     let mut owned = actual.clone();
     owned.java_ty = java.clone();
@@ -5781,9 +5779,8 @@ fn source_java_canonical_hash_factory_name(ty: &TypeDecl, program: &Program) -> 
 fn source_java_object_hash_erasure_factory(
     ty: &TypeDecl, ctx: LowerCtx<'_>, inventory: &crate::source_emission::SourceCallableEmissionInventory,
 ) -> Option<String> {
-    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
-        ty, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations,
-    )?;
+    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+        ty, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations, ctx.signatures)?;
     let body = source_java_canonical_hash_body(ty, ctx, inventory)?;
     let owner = rust_use_name_for_source_type(ty);
     let factory = source_java_canonical_hash_factory_name(ty, ctx.support_local_type_program);
@@ -5798,9 +5795,8 @@ fn source_java_object_hash_erasure_factory(
 fn source_java_object_equals_erasure_factory(
     ty:&TypeDecl,ctx:LowerCtx<'_>,inventory:&crate::source_emission::SourceCallableEmissionInventory,
 )->Option<String>{
-    let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
-        ty,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations,
-    )?;
+    let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+        ty,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations, ctx.signatures)?;
     if !source_java_canonical_equals_factory_eligible(ty,ctx){return None;}
     let body=if let Some((owner,method))=source_java_canonical_equals_selected(ty,ctx)?{
         let signature=ctx.signatures.method_signature(owner,method)?;
@@ -6160,9 +6156,8 @@ fn source_native_spliterator_view_contract(
     if !ctx.source_emission.contains_declaration(ty){return None;}
     let plan = ctx.signatures.native_contract_inventory().source_spliterator_plans
         .iter().find(|plan| plan.owner == ty.name)?;
-    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
-        ty, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations,
-    )?;
+    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+        ty, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations, ctx.signatures)?;
     let placement = source_shared_storage_placement(&ty.name, ctx);
     if placement != header.placement || !placement.shared() || !placement.is_implemented()
         || !plan.native_defaults_only || plan.operations.iter().any(|op| op.operation == Op::Comparator)
@@ -34641,9 +34636,8 @@ fn source_nullable_field_getter_requires_emitted_boundary(
     let Some(result) = ctx.signatures.method_signature(companion.declaring_owner, companion.method)
         .and_then(|signature| signature.return_shape()) else { return false; };
     if !matches!(result.ownership, OwnershipShape::Owned | OwnershipShape::CopyValue) { return false; }
-    let Some(header) = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
-        companion.emitted_owner, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations,
-    ) else { return false; };
+    let Some(header) = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+        companion.emitted_owner, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations, ctx.signatures) else { return false; };
     let mut owned=actual.clone();owned.ownership=OwnershipShape::Owned;owned.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
     let rendered=rust_type_for_slot_with_facts_and_representations(&owned,ctx.facts,ctx.representations);
     emit::emit_type(&rendered)==format!("Option<{}>",header.physical_header)
@@ -43693,9 +43687,8 @@ fn checked_source_reference_cast_actual_shape(
     let owner = ctx.representations.current_parsed_source_owner_with_facts(name, ctx.facts)?;
     let declaration = find_context_type_decl_by_erased_name(ctx, owner)?;
     if !ctx.source_emission.contains_declaration(declaration) { return None; }
-    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
-        declaration, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations,
-    )?;
+    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+        declaration, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations, ctx.signatures)?;
     // Match the actual downcast producer's target recipe, not just a freshly
     // rendered destination. A changed/custom source Rust owner must decline.
     let producer_runtime = crate::conversion_plan::erased_runtime_target_type(
@@ -47888,9 +47881,8 @@ fn captured_assignment_copy_is_header(shape:&RustSlotShape,env:&ShapeEnv,ctx:Low
     if !args.is_empty() || java_type_is_in_scope_type_parameter(base,ctx){return false;}
     let Some(declaration)=find_context_type_decl_by_erased_name(ctx,name) else{return false;};
     if !ctx.source_emission.contains_declaration(declaration){return false;}
-    let Some(header)=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
-        declaration,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations,
-    )else{return false;};
+    let Some(header)=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+        declaration,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations, ctx.signatures)else{return false;};
     let mut owning=shape.clone();owning.ownership=OwnershipShape::Owned;owning.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
     let expected=if matches!(shape.java_ty,JavaType::Nullable(_)){format!("Option<{}>",header.physical_header)}else{header.physical_header};
     emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&owning,ctx.facts,ctx.representations))==expected
@@ -51810,10 +51802,9 @@ fn capture_source_field_assignment_place(
         // A fresh constructor additionally needs its genuine typed birth
         // contract. Do not grant this narrower constructor receipt to Calls
         // or Vars, and never manufacture an erased Object target to obtain it.
-        let birth = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+        let birth = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
             owner, ctx.support_local_type_program, ctx.source_summary_type_program,
-            ctx.facts, ctx.representations,
-        )?;
+            ctx.facts, ctx.representations, ctx.signatures)?;
         if birth.placement != placement
             || birth.physical_header != emit::emit_type(&required_header)
         {
@@ -78300,10 +78291,9 @@ fn current_source_reference_header_copy(
     if representation.provenance() != crate::representation::RepresentationProvenance::ParsedSource
         || !matches!(representation.representation(), crate::representation::ObjectRepresentation::ConcreteStruct)
     { return None; }
-    let policy = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+    let policy = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
         declaration, ctx.support_local_type_program, ctx.source_summary_type_program,
-        ctx.facts, ctx.representations,
-    )?;
+        ctx.facts, ctx.representations, ctx.signatures)?;
     let current = ctx.representations.current_source_slot_view(shape, ctx.facts)
         .unwrap_or_else(|| shape.clone());
     let nullable = matches!(shape.java_ty, JavaType::Nullable(_));
@@ -100651,9 +100641,8 @@ fn lower_lifted_anonymous_construction_for_slot(
     let source=find_preferred_emitted_context_type_by_key(ctx,&owner)?;
     source.compiler_anonymous_origin.as_ref()?;
     if !anonymous_current_body_and_static_bindings_match(source,ctx)||!ctx.source_emission.contains_declaration(source){return None;}
-    let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
-        source,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations,
-    )?;
+    let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+        source,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations, ctx.signatures)?;
     let mut actual=value_shape_for_java_type(ctx.representations,JavaType::Named{name:owner,args:Vec::new()});
     actual.ownership=OwnershipShape::Owned;actual.view=ViewShape::Native;actual.native_allocation=header.placement;
     let rendered=rust_type_for_slot_with_facts_and_representations(&actual,ctx.facts,ctx.representations);
@@ -101519,10 +101508,9 @@ fn lower_source_spliterator_implementor_adapter(
     let expected=contract.view;
     let target_rust = rust_type_for_slot_with_facts_and_representations(target, ctx.facts, ctx.representations);
     if target_rust != expected { return None; }
-    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
         source, ctx.support_local_type_program, ctx.source_summary_type_program,
-        ctx.facts, ctx.representations,
-    )?;
+        ctx.facts, ctx.representations, ctx.signatures)?;
     let value = if source_constructor_result_needs_storage(lowered_expr, actual_name, ctx) {
         crate::slot_render::storage_placement_construction_expr(header.placement, lowered_expr.clone())
     } else {
@@ -112672,14 +112660,34 @@ fn lower_shared_native_field_handle_for_slot(
         return None;
     }
     // Reading a Java reference field copies its handle, never moves from the
-    // borrowed owner or clones the generic collection elements. Rc/Arc (and
-    // Option thereof) prove this independently of T's Clone capability.
+    // borrowed owner or clones the generic collection elements. Java alias-copy
+    // capability alone does not prove Rust Clone: legacy Object is an opaque
+    // box, whose retained reference must be copied by its runtime protocol.
     let value = lower_expr_with_refinements(expr, env, ctx, refinements);
     let value = make_java_null_expect_catchable_in_propagating_ctx(value, ctx);
-    let value = function_call_projection(
-        RustExpr::path(["std", "clone", "Clone", "clone"]),
-        vec![force_shared_borrow_projection(value)],
-    );
+    let mut element = actual.clone();
+    element.java_ty = payload;
+    element.ownership = OwnershipShape::Owned;
+    let legacy_erased = shape_is_erased_object_value_like(&actual)
+        && rust_type_for_slot_with_facts_and_representations(
+            &element, ctx.facts, ctx.representations,
+        ) == crate::slot_render::erased_object_rust_type();
+    let value = if legacy_erased {
+        let borrowed = force_shared_borrow_projection(value);
+        let copied = if actual.optional_element_type().is_some() {
+            crate::coercion::clone_optional_erased_object_ref_once(borrowed)
+        } else {
+            clone_erased_object_ref_once(borrowed)
+        };
+        crate::runtime_support::RuntimeNeeds::one(
+            crate::runtime_support::RuntimeNeed::ErasedObjectCore,
+        ).preserve(copied)
+    } else {
+        function_call_projection(
+            RustExpr::path(["std", "clone", "Clone", "clone"]),
+            vec![force_shared_borrow_projection(value)],
+        )
+    };
     actual.ownership = OwnershipShape::Owned;
     let value = RustExpr::shaped_as(RustExprShape::OwnedRecovery, Some(actual.clone()), value);
     Some(apply_expr_to_slot_via_plan(value, actual, slot, ctx.facts))
@@ -157858,7 +157866,7 @@ fn lower_canonical_erased_reference_for_slot(
             return None;
         }
         let source = find_context_type_decl_by_erased_name(ctx, name)?;
-        let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(source,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations)?;
+        let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(source,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations, ctx.signatures)?;
         let rendered = rust_type_for_slot_with_facts_and_representations(
             &owned,
             ctx.facts,

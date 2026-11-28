@@ -83,7 +83,9 @@ pub(crate) fn source_producer_header_recipe(
             .iter().any(|owner| owner == &interface.name) { continue; }
         if representations.current_source_owner_in_program(&source.name, facts, program)? != source.name
             || crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
-                source, program, program, facts, representations).is_none() { return None; }
+                source, program, program, facts, representations)
+                .or_else(|| crate::representation_lowering::source_canonical_header_from_published_body_receipt(
+                    source, program, facts, representations, signatures)).is_none() { return None; }
     }
     let owner = JavaType::Named { name: interface.name.clone(), args: interface.type_params.iter()
         .map(|name| JavaType::Named { name: name.clone(), args: vec![] }).collect() };
@@ -2070,4 +2072,76 @@ pub(crate) fn source_producer_original_reference_invocation_recipe_for_slot(
     let crate::rust_ir::RustType::Ref { inner, .. } = borrowed else { return None; };
     if !matches!(inner.as_ref(), crate::rust_ir::RustType::DynTrait(name) if name == expected) { return None; }
     Some(SourceProducerOriginalReferenceInvocation { original, borrowed_vtable: true })
+}
+
+#[cfg(test)]
+mod late_empty_derived_producer_tests {
+    use super::*;
+    const DERIVED: &str = r#"package producer;
+class Token { int value; }
+interface Converter<T,E extends Throwable> { T apply(String input) throws E; }
+class Base { Object marker; }
+class Derived extends Base implements Converter<Token,RuntimeException> {
+    public Token apply(String input) { return null; }
+}
+class Holder { static Derived shared=new Derived(); static Converter<Token,RuntimeException> value=shared; }
+"#;
+fn finalized_derived() -> (Program, FactSet, crate::representation::RepresentationPlan, crate::signature::SignaturePlan) {
+    let mut parsed = crate::parser::parse_java_source(DERIVED);
+    assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+    let census = crate::original_string_type_binding::bind_raw_units_with_receipt(&mut [(&mut parsed.program,DERIVED)]).unwrap();
+    assert!(crate::prepare_program_after_parse(&mut parsed.program,DERIVED).is_empty());
+    crate::qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
+    let binders=crate::scoped_type_parameters::BinderCatalog::collect(&mut parsed.program);
+    assert!(binders.normalize(&mut parsed.program).is_empty());
+    crate::resolve::normalize_native_optional_units(&mut [&mut parsed.program]);
+    let prepared=census.seal_prepared(&parsed.program,&[&parsed.program],crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput).unwrap();
+    let symbols=crate::resolve::source_symbols_from_prepared_original_types(&parsed.program,prepared).unwrap();
+    let mut facts=crate::stdlib::rust_stdlib_signature_facts(); facts.java_string_identity_representation=true;
+    let resolved=crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(&parsed.program,parsed.diagnostics,&symbols,&facts);
+    assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+    facts.extend_from(resolved.facts);
+    let program=resolved.program;
+    let semantic=crate::semantic_analysis::analyze_program(&program,&facts,&FactSet::default());
+    facts=semantic.facts;
+    facts.storage_strategies=crate::storage_strategy::plan_storage_strategies_from_facts(&program,&semantic.usage,&facts);
+    let aliases=symbols.current_prepared_source_aliases(&program).unwrap();
+    let mut reps=crate::representation::plan_representations_with_prepared_source_aliases(&program,&facts,Some(&aliases));
+    reps.project_source_hierarchy_carriers_into_facts(&mut facts);
+    let signatures=crate::signature::solve_signatures_and_provider_storage(&program,&mut reps,&semantic.usage,&mut facts,&program,None).into_parts().0;
+    reps.source_generic_allocations=signatures.source_generic_allocations.clone(); reps.install_hierarchy_products(&program,&signatures);
+    reps.complete_construction_headers(&program, &facts, &signatures);
+    (program,facts,reps,signatures)
+}
+    #[test]
+    fn late_empty_derived_producer_requires_real_published_body_context_and_same_header_endpoint() {
+        let (program, facts, mut reps, signatures) = finalized_derived();
+        let interface = program.types.iter().find(|ty| ty.kind == TypeKind::Interface).unwrap();
+        let derived = program.types.iter().find(|ty| ty.name.ends_with("Derived")).unwrap();
+        assert!(source_producer_header_recipe(interface, &program, &facts, &reps, &signatures).is_none(),
+            "no summary-unaware late publication from completion alone");
+        // This fixture supplies complete authored bodies, with no external summary input.
+        let summaries = Program::default();
+        reps.record_certified_flattened_state_base_edges_with_signatures(&program, &summaries, &facts, &signatures);
+        let recipe = source_producer_header_recipe(interface, &program, &facts, &reps, &signatures)
+            .expect("derived original Converter producer uses published complete-body late lease");
+        let endpoint = crate::representation_lowering::source_producer_from_endpoint(
+            derived, interface, &program, &facts, &reps, &signatures,
+        ).expect("actual From endpoint agrees with producer admission");
+        let header = crate::representation_lowering::source_canonical_header_from_published_body_receipt(
+            derived, &program, &facts, &reps, &signatures,
+        ).unwrap();
+        assert_eq!(endpoint.source_header, header.physical_header);
+        assert_eq!(endpoint.target_header, recipe.header.owned_rust_type);
+        let mut changed = program.clone();
+        changed.types.iter_mut().find(|ty|ty.name.ends_with("Derived")).unwrap().modifiers.push(Modifier::Final);
+        assert!(source_producer_header_recipe(interface, &changed, &facts, &reps, &signatures).is_none(),
+            "changed original body owner cannot consume lease");
+        assert!(crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+            derived, &program, &program, &facts, &reps, &signatures,
+        ).is_none(), "explicit changed summaries reject even a formerly published lease");
+        reps.publish_late_empty_headers(&program, &program, &facts, &signatures);
+        assert!(source_producer_header_recipe(interface, &program, &facts, &reps, &signatures).is_none(),
+            "republishing changed actual summaries invalidates body-only consumer lease");
+    }
 }

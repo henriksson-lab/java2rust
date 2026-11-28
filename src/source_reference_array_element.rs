@@ -34,9 +34,8 @@ pub(super) fn source_reference_array_element_plan(
         if !args.is_empty() || find_context_type_decl_by_erased_name(ctx, name)?.name != declaration.name { return None; }
     }
     if !ctx.source_emission.contains_declaration(declaration) { return None; }
-    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
-        declaration, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations,
-    )?;
+    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+        declaration, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations, ctx.signatures)?;
     if target.native_allocation.sync() && !header.placement.sync() { return None; }
     let mut source = actual.clone();
     source.ownership = OwnershipShape::Owned;

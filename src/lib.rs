@@ -1803,7 +1803,7 @@ fn build_batch_translation_context_with_world(
         representations.source_generic_allocations = signature_plan.source_generic_allocations.clone();
         representations.install_hierarchy_products(&support_program, &signature_plan);
         representations.complete_construction_headers(&support_program, &semantic.facts, &signature_plan);
-        representations.record_certified_flattened_state_base_edges(&support_program, &summary_program, &semantic.facts);
+        representations.record_certified_flattened_state_base_edges_with_signatures(&support_program, &summary_program, &semantic.facts, &signature_plan);
         source_interface_projection::publish_with_signature_context_and_emission_plan(
             &support_program, &summary_program, &mut semantic.facts,
             &representations, &signature_plan, &source_emission,
@@ -2324,7 +2324,7 @@ fn translate_parsed_source_with_context(
     representations.source_generic_allocations = signatures.source_generic_allocations.clone();
     representations.install_hierarchy_products(support_program, &signatures);
     representations.complete_construction_headers(&semantic_program, &semantic.facts, &signatures);
-    representations.record_certified_flattened_state_base_edges(support_program, summary_program, &semantic.facts);
+    representations.record_certified_flattened_state_base_edges_with_signatures(support_program, summary_program, &semantic.facts, &signatures);
     source_interface_projection::publish_with_signature_context_and_emission_plan(
         support_program, summary_program, &mut semantic.facts,
         &representations, &signatures, &source_emission,

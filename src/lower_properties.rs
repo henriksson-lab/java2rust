@@ -87,8 +87,8 @@ fn key_arg(expr: &Expr, sync: bool, env: &ShapeEnv, ctx: LowerCtx, refinements: 
         let source = find_context_type_decl_by_erased_name(ctx, name)?;
         if !source_java_canonical_equals_factory_eligible(source, ctx)
             || source_java_canonical_hash_selected(source, ctx).is_none() { return None; }
-        let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
-            source, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations)?;
+        let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+            source, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations, ctx.signatures)?;
         if sync && !header.placement.sync() { return None; }
         if emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&base, ctx.facts, ctx.representations)) != header.physical_header { return None; }
         // Typed trait obligations are supplied only by the exact post-emission
