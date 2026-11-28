@@ -1,3 +1,24 @@
+A961 USER REJECTED JVM BACKEND — 2026-11-28 — NATIVE GOAL UNFULFILLED
+READ FIRST: docs/commons-cli-native-scope-correction.txt and AGENTS.md Native
+runtime requirement. User requires JVM-free translated Rust. JVM-backed results,
+including A960406/420, DO NOT satisfy Native translation. Do not resume that path.
+User permits unsupported/out-of-scope constructs only with concrete reasons why
+requested behavior needs untranslated Java execution; ordinary missing support
+remains a repair task. Actual open-world boundary: Converter.CLASS/OBJECT accept
+arbitrary runtime class names; future Java bytecode is not present in native AOT
+output. Known compiled-class lookup/constructors can be implemented natively.
+A920 Native RustFAIL4 (reflection/URL) is HISTORICAL; fresh Native baseline needed.
+Native for_name_result name-based absence guesses are NOT valid loader behavior.
+A96038-file JVM candidate archived at archive/rejected-jvm-array-a960,
+f175eb8b81d57f5f3bfd4b83bae31c314df7b667, file-hash verified; only those own edits
+restored to priorHEAD9e94e0f. No JVM candidate promoted to main. Patch/receipt in
+.tmp/a960-rejected-jvm. Existing committed experimental JVM code preserved, no
+broad rollback of Native work. A960 public JVM run interrupted/reaped, not a pass.
+No live task jobs. Current changes are Native requirement/scope/handover docs only.
+Keep source pins, offline Cargo, prior Native evidence and A663. Goal ACTIVE.
+
+----- Historical JVM checkpoints below are NOT Native delivery progress -----
+
 A959 ALL OBSERVED CONCAT FALLBACKS CLOSED — 2026-11-27 — CLI UNFULFILLED
 Read docs/commons-cli-reference-execution-checkpoint.txt (A959 first).
 JDK selected result-use String graph +exact lexical local BindingId/declaration/

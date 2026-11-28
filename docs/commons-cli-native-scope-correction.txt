@@ -1,0 +1,98 @@
+NATIVE-ONLY CLI SCOPE CORRECTION — 2026-11-28 — GOAL UNFULFILLED
+
+User direction
+"there should be no JVM used; then translation task has failed"
+"if we cannot avoid using a jvm then that kind of constructs should be marked as
+out of scope and unsupported. but you need to come up with reasons why we can't
+translate"
+
+Required runtime: native Rust. No embedded/sidecar JVM, JNI-backed Java object
+model, Java subprocess fallback, or executing production algorithms in Java.
+JVM-backed lowering counts and differential fixtures do not establish Native
+translation success. A build-time analysis tool or independent Java test oracle
+is separate from the delivered program; neither proves its native implementation.
+No JVM-backed development/verification job remains active after this correction.
+
+Preserved rejected work
+A960's38-file uncommitted JVM array candidate was saved losslessly at branch
+ archive/rejected-jvm-array-a960
+commit f175eb8b81d57f5f3bfd4b83bae31c314df7b667. Every archived candidate file
+was checked against its working-tree SHA256 before only those candidate edits
+were restored to main's prior HEAD9e94e0f. A binary patch and receipt are under
+ .tmp/a960-rejected-jvm/.
+All frozen sources, producers and diagnostic evidence remain. Earlier experimental
+JVM code already committed on main is preserved, but cannot be used for Native
+acceptance. No broad rollback of unrelated or accepted Native work was performed.
+The in-flight A960 JVM public-parser run was interrupted and reaped; it is not a
+pass. No A960 JVM candidate has been promoted to main as Native delivery.
+
+Concrete semantic boundary in the actual corpus
+Converter.java:46, Converter.CLASS = Class::forName.
+Converter.java:69, Converter.OBJECT loads a supplied class name, looks up its
+public zero-argument constructor and invokes it. TypeHandler installs these
+converters and exposes them through createValue/createClass/createObject APIs.
+The name comes from runtime command-line input, not a fixed literal. The26 source
+files therefore do not describe every class that an unrestricted Java deployment
+could load. A later class can contain arbitrary constructors, class initializers,
+JDK calls, callbacks, mutable state and its own dependency/resource closure.
+
+An AOT Rust binary has no implementation of such unknown Java code. Preserving
+that open-world behavior requires additional executable input: translation of the
+new classes/dependencies, or a Java execution engine (an interpreter/JIT/JVM-like
+runtime). The latter violates the required delivery model. Thus unrestricted
+post-translation Java classpath loading/execution is an explicit unsupported
+capability, with diagnostics attached to the affected call/functional value and
+propagated to dependent entry points. This is a scope boundary, not an assertion
+that reflection as a whole is impossible in Rust.
+
+Native-feasible work that remains implementation work
+- Class literals and lookup of classes actually included in the compiled program:
+  generate a binary-name/identity catalogue from the exact declared deployment
+  world. Do not infer a closed world merely from seeing26 production sources.
+- getConstructor/newInstance for compiled classes: retain actual access and
+  abstractness metadata, native initializer and allocation thunks, identity and
+  constructor error/cause semantics. Use the same native initializer/allocation
+  as ordinary construction, never Rust Default or a dummy constructor.
+- Arrays, nullable references, inheritance, generics, closures and method references:
+  native representations/dispatch and aliasing/lifetime rules; missing support
+  is a translator architecture gap, not a JVM requirement.
+- Date parsing, filesystem operations and ordinary URL construction: implement or
+  bind native semantics. The prior URL wrapper's weak parsing/identity and the
+  remaining ABI errors are deficiencies, not evidence that a JVM is essential.
+  Arbitrary externally supplied Java URL protocol-handler classes are a separate
+  instance of the open-world code boundary, if that deployment behavior is needed.
+
+Evidence versus inference
+Verified static inspection: actual CLASS/OBJECT source paths and runtime String
+input; current native JavaClass::for_name in src/stdlib.rs:9495 is explicitly
+metadata-only. for_name_result currently guesses absence from substrings such as
+"missing"/"Missing"/"no.such" and otherwise returns a token with no original birth.
+That is not a loader and must not be accepted as successful executable reflection
+or used to fabricate ClassNotFoundException. A native executable registry and
+consumer admission remain to implement/audit.
+Historical Native baseline A920: all26 sources emitted, full Rust compilation
+failed with four Class/constructor/URL errors and one invalid-pattern file.
+See docs/commons-cli-initialization-consumer-repair-checkpoint.txt and
+ docs/commons-cli-reflection-runtime-plan.txt.
+Those reports also record larger semantic gaps behind the four errors. They are
+historical evidence, not a fresh Native pass or a complete impossibility result.
+A960's406/420 JVM lowering count has no Native-completion meaning.
+
+Next actions
+1. Obtain one fresh Native-only full-scope baseline and inspect representative
+   generated failures, keeping pins and generated production bodies untouched.
+2. Build a per-construct ledger: supported natively; implementable but missing;
+   unsupported open-world capability; or unresolved pending evidence. Record
+   source entry, generated boundary, causal reason, native rewrite and tests.
+3. Add explicit Native unsupported diagnostics for the genuine open-world cases;
+   do not hide them as library exceptions or emit a JVM fallback. The exact
+   diagnostic mechanism is not implemented by this documentation checkpoint.
+4. Plan the closed-world Class/constructor representation through producer,
+   storage, signatures and consumers, and repair native URL contracts in coherent
+   batches. Reassess substantial redesign before widening the campaign.
+5. Native acceptance must compile and execute the generated Rust with no JVM/JNI/
+   Java runtime dependency. Scope exclusions remain explicit failures of full
+   unrestricted compatibility, rather than silent successes. Preserve affected
+   accepted Native Numbers/RNG/CSV work. A663 remains unverified/unpromoted.
+
+Do not resume the JVM-backed campaign from the historical handover below.

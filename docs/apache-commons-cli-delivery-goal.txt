@@ -1,3 +1,22 @@
+USER CORRECTION — 2026-11-28 — NATIVE RUST ONLY
+
+The delivered translation must execute without a JVM, JNI, Java subprocesses or
+JVM-backed production algorithms. Earlier JVM-backed callback and parity results
+are NOT progress against this runtime requirement. Read
+ docs/commons-cli-native-scope-correction.txt.
+
+All26 untouched production files/declarations and their closure remain the audit
+universe. The user now permits explicit out-of-scope/unsupported constructs when
+we explain why their requested behavior cannot be provided without executing
+untranslated Java. This is not permission to relabel missing native implementations
+as impossible, silently omit paths, emit placeholders, invent Java exceptions or
+weaken tests. Preserve compilation/behavior/provenance gates for every supported
+native path, report all exclusions and their exact reasons, and do not claim full
+native semantic coverage when exclusions remain. No new Native full-corpus pass
+has yet been established after this correction.
+
+----- Historical strategy/checkpoints below; JVM delivery proposals superseded -----
+
 A952 CALLER-SCOPE ARCHITECTURE GATE — 2026-11-27 — CLI UNFULFILLED
 Read docs/commons-cli-caller-scope-design.txt before method-reference repair.
 One new JNI-hosted JDK contract passes class+interface original lookup, restricted

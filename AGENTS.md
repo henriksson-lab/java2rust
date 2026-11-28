@@ -1,5 +1,14 @@
 # Repository working rules
 
+## Native delivery requirement (user correction, 2026-11-28)
+
+- Delivered translated programs must run as native Rust without a JVM, JNI, Java subprocesses, or JVM-backed execution of production algorithms. Do not substitute the experimental JVM backend for Native translation progress.
+- A missing translator/runtime implementation is a repair task, not a reason to declare a construct inherently untranslatable. Ownership, inheritance, generics, ordinary callbacks, arrays, exceptions, dates, URL parsing and known-class reflection can be implemented natively.
+- If a construct requires executing arbitrary untranslated Java code supplied after translation, mark that open-world capability explicitly unsupported and explain the concrete code path and missing executable input. Do not silently fall back to Java or disguise unsupported functionality as an original Java exception, no-op, placeholder, or successful translation.
+- Distinguish known compiled classes from arbitrary Java classpath loading. A metadata name table does not prove executable loading, class absence, constructor access, initialization, or allocation. Never infer ClassNotFoundException from spelling or an incomplete registry.
+- Keep every production declaration in the audit, including rejected paths. Report unsupported constructs with their reason, affected entry points, native alternative and required deployment assumptions. Do not silently drop them or claim whole-corpus completion.
+- Read docs/commons-cli-native-scope-correction.txt before continuing CLI delivery. Earlier JVM callback counts and parity runs are historical experiments and do not satisfy the Native goal.
+
 ## Parallel reasoning and planning
 
 - The user explicitly authorizes proactive parallel agents for translator development and asks that tokens be treated as cheap. Use available agents for independent semantic reviews, architectural lookahead and identifying missing regression cases before expensive rebuilds.
