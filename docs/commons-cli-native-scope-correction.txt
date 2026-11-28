@@ -78,15 +78,31 @@ Those reports also record larger semantic gaps behind the four errors. They are
 historical evidence, not a fresh Native pass or a complete impossibility result.
 A960's406/420 JVM lowering count has no Native-completion meaning.
 
+Current checkpoint A963 — Native goal still unfulfilled
+Read docs/commons-cli-native-baseline-and-loading-checkpoint.txt. A962 freshly
+emitted all26 production files plus the unchanged oracle, originaljavac0,
+generation/parse failures0, NativeRust FAIL4. Pins/producers/source guards equal.
+A963 R3 normal build and21 selected contract tests pass with actual8MiB stack.
+Selected Class.forName direct/reference/callback/cast/erased-return forms now
+emit compile_error! plus structured Unsupported code
+ native_class_loading_requires_executable_registry.
+The message distinguishes missing compiled-class registry support from arbitrary
+later untranslated Java code. Qualified names, source/import/value lookalikes,
+static import precedence and unknown inherited methods have focused coverage.
+This does not implement executable reflection or establish every possible lookup
+path. The old runtime metadata heuristic still exists and remains untrusted.
+The full27 baseline precedes this patch; no full Native compilation/parity pass.
+
 Next actions
-1. Obtain one fresh Native-only full-scope baseline and inspect representative
-   generated failures, keeping pins and generated production bodies untouched.
+1. Fresh baseline completed at A962; use its actual generated failure families
+   and preserve the pinned originals and generated bodies unchanged.
 2. Build a per-construct ledger: supported natively; implementable but missing;
    unsupported open-world capability; or unresolved pending evidence. Record
    source entry, generated boundary, causal reason, native rewrite and tests.
 3. Add explicit Native unsupported diagnostics for the genuine open-world cases;
    do not hide them as library exceptions or emit a JVM fallback. The exact
-   diagnostic mechanism is not implemented by this documentation checkpoint.
+   diagnostic mechanism was not implemented at A961; A963 implements the
+   selected frontend forms above, with broader unresolved coverage still audited.
 4. Plan the closed-world Class/constructor representation through producer,
    storage, signatures and consumers, and repair native URL contracts in coherent
    batches. Reassess substantial redesign before widening the campaign.

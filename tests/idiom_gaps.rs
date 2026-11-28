@@ -12113,7 +12113,7 @@ mod generated_tests {
 }
 
 #[test]
-fn class_for_name_missing_class_is_catchable() {
+fn class_for_name_does_not_fabricate_class_absence_from_name_spelling() {
     let translation = translate_source(
         r#"
 class ClassForNameMissingCatch {
@@ -12127,42 +12127,12 @@ class ClassForNameMissingCatch {
 }
 "#,
     );
-
-    assert!(
-        translation
-            .rust
-            .contains("JavaClass::<()>::for_name_result(\"definitely.missing.Clazz\")?.get_name()")
-            && translation
-                .rust
-                .contains("Err(ex) if ex.is_instance(&[\"ClassNotFoundException\"")
-            && translation
-                .rust
-                .contains("\"java.lang.ClassNotFoundException\"")
-            && !translation
-                .rust
-                .contains("JavaClass::<()>::for_name(\"definitely.missing.Clazz\".to_string())?"),
-        "{}",
-        translation.rust
-    );
-
-    cargo_test_generated_modules(
-        "class_for_name_missing_catch",
-        vec![GeneratedCrateModule {
-            name: "fixture",
-            rust: translation.rust,
-            tests: r#"
-#[cfg(test)]
-mod generated_tests {
-    use super::*;
-
-    #[test]
-    fn missing_class_is_catchable() {
-        assert_eq!(ClassForNameMissingCatch::run(), "caught");
-    }
-}
-"#,
-        }],
-    );
+    // Neither this spelling nor an incomplete metadata table proves absence
+    // from the deployment classpath. Refuse loading before inventing an error.
+    assert!(translation.diagnostics.has_code("native_class_loading_requires_executable_registry"));
+    assert!(translation.rust.contains("compile_error!(\"native_class_loading_requires_executable_registry:"));
+    let owner = translation.rust.find("impl ClassForNameMissingCatch {").unwrap();
+    assert!(!translation.rust[owner..].contains("for_name_result(\"definitely.missing.Clazz"));
 }
 
 #[test]

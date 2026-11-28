@@ -1,3 +1,15 @@
+A963 NATIVE LOADING REFUSAL VERIFIED — CLI GOAL ACTIVE / UNFULFILLED
+Read docs/commons-cli-native-baseline-and-loading-checkpoint.txt. Fresh A962
+Native full26+oracle: originaljavac0, emission/parse0failed, RustFAIL4 in Converter;
+full source/pin/authenticatedCLI+regular-rlib guards equal. A963R3 normal build,
+19scope+2replacement legacy contractsPASS, actualRUST_MIN_STACK8388608, final
+guards/reaping true. Qualified/imported/source namespace and erased-return
+bypasses repaired for explicit Class.forName registry refusal. No executable
+reflection or fullCLI Native runtime/parity claim. A962 baseline PRECEDES patch.
+Arbitrary later untranslated Java code is unsupported; known-class reflection,
+URL and generic transport remain Native implementation work. No JVM fallback.
+Native URL owner/parser and provider/SAM audit saved for next coherent batch.
+
 USER CORRECTION — 2026-11-28 — NATIVE RUST ONLY
 
 The delivered translation must execute without a JVM, JNI, Java subprocesses or

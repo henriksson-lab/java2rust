@@ -4586,27 +4586,20 @@ public class ErasedClassLiteralDisplay {
 }
 
 #[test]
-fn class_for_name_uses_java_class_token_support() {
+fn class_for_name_requires_executable_registry_instead_of_metadata_tokens() {
     let translation = translate_source(
         r#"
 class ClassForNameToken {
-    Class<?> load() {
+    Class<?> load() throws ClassNotFoundException {
         return Class.forName("demo.Plugin");
     }
 }
 "#,
     );
-
-    assert!(
-        translation.rust.contains("pub struct JavaClass<T>")
-            && translation.rust.contains("JavaClass::<()>::for_name(")
-            && translation.rust.contains("demo.Plugin")
-            && !translation
-                .rust
-                .contains("unsupported Java expression: class literal"),
-        "{}",
-        translation.rust
-    );
+    assert!(translation.diagnostics.has_code("native_class_loading_requires_executable_registry"));
+    assert!(translation.rust.contains("compile_error!(\"native_class_loading_requires_executable_registry:"));
+    let owner = translation.rust.find("impl ClassForNameToken {").unwrap();
+    assert!(!translation.rust[owner..].contains("JavaClass::<()>::for_name(\"demo.Plugin"));
 }
 
 #[test]

@@ -387,6 +387,7 @@ struct InitializerLowerTypeScope<'a> {
 }
 #[derive(Debug, Clone, Copy)]
 struct LowerCtx<'a> {
+    native_capability_refusals: &'a std::cell::RefCell<std::collections::BTreeSet<String>>,
     jvm_receiver_body: Option<&'a crate::jvm_existing_receiver::BodyPlan<'a>>,
     jvm_world_body: Option<&'a crate::jvm_operation_plan::BoundBodyPlan<'a, 'a>>,
     jvm_completion_scope: bool,
@@ -1130,7 +1131,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     let constructor_owners=if let Some(namespace)=callable_context.call_graph.constructor_namespace(){
         crate::constructor_targets::OwnerIndex::with_namespace(support_local_type_program,namespace)
     }else{crate::constructor_targets::OwnerIndex::new(support_local_type_program)};
+    let native_capability_refusals = std::cell::RefCell::new(std::collections::BTreeSet::new());
     let ctx = LowerCtx {
+        native_capability_refusals: &native_capability_refusals,
         constructor_owners:Some(&constructor_owners),
         prepared_original_types: callable_context.prepared_original_types.as_ref(),
         source_throwable_ancestry: None,
@@ -1342,6 +1345,11 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         ctx,
     ));
     record_lowering_profile_phase(profile_lowering, &mut profile_phase_start, "fallback_items");
+    // Record source capability refusals before runtime assembly can fail for
+    // an independent namespace conflict and return early.
+    for message in std::mem::take(&mut *native_capability_refusals.borrow_mut()) {
+        diagnostics.unsupported(crate::native_class_loading::CODE, message);
+    }
     let mut support_file = RustFile { items: std::mem::take(&mut facade_support.items) };
     let mut runtime_needs = runtime_frame.collect(&user_file);
     runtime_needs.extend(&runtime_frame.collect(&support_file));
@@ -1802,6 +1810,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     );
     for name in crate::anonymous_lifting::emitted_namespace_conflicts(&file,program){
         diagnostics.error("anonymous_emitted_namespace_conflict",format!("anonymous carrier {name} has a missing or conflicting actual emitted definition"));
+    }
+    for message in std::mem::take(&mut *native_capability_refusals.borrow_mut()) {
+        diagnostics.unsupported(crate::native_class_loading::CODE, message);
     }
     LoweredProgram::new(file, diagnostics)
 }
@@ -30686,6 +30697,11 @@ fn lower_external_call_return_for_erased_slot(
         Expr::Cast { expr: inner, .. } if matches!(inner.as_ref(), Expr::Call { .. }) => inner,
         _ => return None,
     };
+    // This nominal external-return route bypasses ordinary expression lowering.
+    // Refuse unsupported producers before erasure discards their TYPE owner.
+    if let Some(refusal) = lower_native_class_loading_refusal(call, env, ctx) {
+        return Some(refusal);
+    }
     // A positively selected SOURCE canonical result owns its physical ABI.
     // This nominal external-return shortcut must not infer it again from T.
     // Delegate the complete expression (including any explicit checkcast) to
@@ -40287,6 +40303,43 @@ fn completed_new_initialization_block(ensure: RustExpr, value: RustExpr) -> Rust
     })
 }
 
+fn lower_native_class_loading_refusal(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<RustExpr> {
+    if ctx.representations.world_plan().is_jvm() { return None; }
+    // A cast observes the producer only after it has executed. Retain the
+    // original operation when a cast fast path would otherwise emit it directly.
+    let mut expr = expr;
+    while let Expr::Cast { expr: inner, .. } = expr { expr = inner; }
+    let receiver = match expr {
+        Expr::Call { name, receiver, .. } if name == "forName" => receiver.as_deref(),
+        Expr::MethodReference { method, receiver, .. } if method == "forName" => receiver.as_deref(),
+        _ => return None,
+    };
+    let selected_owner = receiver.and_then(|receiver| selected_lexical_type_owner(receiver, env, ctx));
+    let selected_static_import = if matches!(expr, Expr::Call { receiver: None, .. }) {
+        let owners = lexical_source_imports(ctx).into_iter().flatten()
+            .filter(|import| import.is_static && !import.is_wildcard)
+            .filter_map(|import| import.path.rsplit_once('.').and_then(|(owner, member)|
+                (member == "forName").then(|| owner.to_string())))
+            .collect::<std::collections::BTreeSet<_>>();
+        owners.len() == 1 && owners.contains("java.lang.Class")
+            && native_shape_type_scope(ctx).is_some_and(|scope|
+                ctx.source_symbols.unqualified_source_method_name_present(scope.lexical_owner, "forName") == Some(false))
+    } else { false };
+    if !crate::native_class_loading::requires_executable_registry(
+        expr, env.type_env(), ctx.facts, selected_owner.as_deref(), selected_static_import,
+    ) { return None; }
+    let site = if let Some((owner, field)) = ctx.current_field_initializer {
+        format!("{}.{}", owner.name, field.name)
+    } else {
+        format!("{}.{}", ctx.current_type.unwrap_or("<source>"),
+            ctx.current_method.or(ctx.current_constructor).unwrap_or("<initializer>"))
+    };
+    let message = format!("{}: {} at {}", crate::native_class_loading::CODE,
+        crate::native_class_loading::REASON, site);
+    ctx.native_capability_refusals.borrow_mut().insert(message.clone());
+    Some(crate::unsupported::compile_error_expr(&message))
+}
+
 fn lower_expr_with_refinements(
     expr: &Expr,
     env: &ShapeEnv,
@@ -40305,6 +40358,7 @@ fn lower_expr_with_refinements(
             None => return crate::unsupported::compile_error_expr("JVM expression requires a bound exact-source operation plan"),
         }
     }
+    if let Some(refusal) = lower_native_class_loading_refusal(expr, env, ctx) { return refusal; }
     if let Some((value, _)) = lower_jvm_primitive_field(expr, env, ctx) { return value; }
     if matches!(expr, Expr::New { .. })
         && let Some(ensure) = source_new_initialization_call(expr, env, ctx) {
@@ -63042,6 +63096,7 @@ fn lower_functional_cast_callback_unshaped(
     if !java_type_is_known_functional_interface(ty) {
         return None;
     }
+    if let Some(refusal) = lower_native_class_loading_refusal(inner, env, ctx) { return Some(refusal); }
     match inner.as_ref() {
         Expr::Lambda { params, body, ..} => Some(lower_callback_lambda_expr(params, body, env, ctx)),
         Expr::MethodReference { target, method, .. } => {
@@ -67456,6 +67511,7 @@ fn lower_single_input_callback_arg(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
+    if let Some(refusal) = lower_native_class_loading_refusal(arg, env, ctx) { return Some(refusal); }
     match arg {
         Expr::Lambda { params, body, ..} if params.len() == 1 => {
             Some(lower_callback_lambda_expr_with_shapes(
@@ -68200,6 +68256,7 @@ fn lower_functional_callback_with_contract_impl(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> RustExpr {
+    if let Some(refusal) = lower_native_class_loading_refusal(arg, env, ctx) { return refusal; }
     if let Expr::Lambda { params, body, ..} = arg
         && let Some((inputs, result, _)) = source_lambda_contract(shape, ctx)
         && inputs.len() == params.len()
@@ -93991,6 +94048,7 @@ fn lower_expr_for_slot_with_refinements(
             None => return crate::unsupported::compile_error_expr("JVM expression requires a bound exact-source operation plan"),
         }
     }
+    if let Some(refusal) = lower_native_class_loading_refusal(expr, env, ctx) { return refusal; }
     if let Some((value, actual)) = lower_jvm_primitive_field(expr, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
@@ -140891,6 +140949,7 @@ class CallbackHolder {
             Box::leak(Box::new(SourceContextFallbackSignatureCache::default()));
         let liveness = Box::leak(Box::new(crate::liveness::LivenessAnalysis::default()));
         LowerCtx {
+        native_capability_refusals: Box::leak(Box::new(std::cell::RefCell::new(std::collections::BTreeSet::new()))),
         prepared_original_types: None,
         source_throwable_ancestry: None,
         runtime_frame: None, // Test-only detached expression context; no file frame claim.
@@ -153486,6 +153545,7 @@ class NumericBox {
         let liveness = Box::leak(Box::new(crate::liveness::LivenessAnalysis::default()));
         let env = ShapeEnv::default();
         let ctx = LowerCtx {
+        native_capability_refusals: Box::leak(Box::new(std::cell::RefCell::new(std::collections::BTreeSet::new()))),
         prepared_original_types: None,
         source_throwable_ancestry: None,
         runtime_frame: None, // Test-only detached expression context; no file frame claim.

@@ -1,3 +1,38 @@
+A963 — NATIVE REFUSAL BATCH COMPILES /21FOCUSED PASS — CLI UNFULFILLED
+Read docs/commons-cli-native-baseline-and-loading-checkpoint.txt, then
+ docs/commons-cli-native-scope-correction.txt. GoalACTIVE, Native-only; no JVM/JNI
+or Java subprocess execution of production algorithms. Prior JVM counts are not
+Native delivery progress. Do not resume that campaign.
+Fresh A962 full26+unchangedoracle: originaljavac0, generation/parse0fail, RustFAIL4
+all in Converter (Class reference, erased Constructor, nullable URL input/Object
+erasure). Guards/source/pin/pair equal; children reaped. This PRECEDES new patch.
+A963R3 fresh normalpair388100a6/27219059, normalbuildPASS,19scope+2legacycontracts
+PASS with actualRUST_MIN_STACK8388608; exact verdicts/guards/reaping in
+ .tmp/a963-native-class-loading-r3/RESULT.json.
+Root now refuses selected Class.forName frontend forms with structured Unsupported
+and compile_error; known compiled lookup is feasible but registry/init contract
+missing; arbitrary untranslated later Java classes have no native executable input.
+Strong lexical TYPE/import proof precedes weak resolver aliases; erased-return
+and cast paths cannot bypass the tested refusal. Class literals/metadata and
+source/import/value lookalikes/Charset are negative classification contracts.
+Not full reflection coverage: unsafe old metadata runtime helper still exists,
+no executable registry/constructor support or Native wholeCLI/parity acceptance.
+R1(11/14FAIL) andR2(15/17FAIL) snapshots/results/pairs/targets retained, not passes.
+Next: native URL owner/parser/nullable constructor audited independently, then
+real Object/header/provider/SAM integration; two old URLruntime routes and all
+births must converge. Do not register colon-only wrappers just to compile.
+ .tmp/a963-native-class-loading-r3/NATIVE-URL-NEXT-BATCH.txt has concrete plan.
+Known-class reflection requires pre-solving executable-class/constructor liveness,
+shared ordinary initialization/allocation, true identities and throwable causes.
+Retain R3target+deps/source/hosts/results, failedNativeepochs, A959normalR2 pair+
+deps, A920Native evidence, offlineCargo, all pins and A663 unverified candidate.
+Retired only four historical JVM normal-target caches A957R1/A958R1/A959R1/A960R1,
+~2.48GiB, copied artifacts+dep-info reverified; receipts underA962. About2.6GiB
+free after verification; keep2GiB reserve and one heavy build at a time. Further
+cache cleanup must preserve source/evidence and copied roles. All jobs terminal.
+Parallel reviews authorized/useful; agents read-only while source guards active.
+Docs below are historical; earlier JVM strategy superseded by Native requirement.
+
 A961 USER REJECTED JVM BACKEND — 2026-11-28 — NATIVE GOAL UNFULFILLED
 READ FIRST: docs/commons-cli-native-scope-correction.txt and AGENTS.md Native
 runtime requirement. User requires JVM-free translated Rust. JVM-backed results,

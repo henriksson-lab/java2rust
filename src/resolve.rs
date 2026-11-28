@@ -691,6 +691,34 @@ impl SourceSymbols {
         self.symbols.source_type_name(type_name)
     }
 
+    /// Conservative absence proof for a bare static-import method name.
+    /// Unknown inherited declarations cannot donate the imported owner.
+    pub(crate) fn unqualified_source_method_name_present(
+        &self, lexical_owner: &str, name: &str,
+    ) -> Option<bool> {
+        self.symbols.current_unique_original_owner(lexical_owner)?;
+        if self.symbols.methods_for_unqualified_call(lexical_owner).iter()
+            .any(|method| method.java_name == name) {
+            return Some(true);
+        }
+        let mut pending = self.symbols.lexical_type_scope(lexical_owner);
+        let mut seen = HashSet::new();
+        while let Some(owner) = pending.pop() {
+            let owner = self.symbols.source_type_name(&owner).to_string();
+            if !seen.insert(owner.clone()) { continue; }
+            if !self.symbols.kind_by_type.contains_key(&owner) { return None; }
+            for parent in self.symbols.extends_by_type.get(&owner).into_iter()
+                .chain(self.symbols.implements_by_type.get(&owner).into_iter().flatten()) {
+                if self.symbols.source_type_kind(parent).is_some() {
+                    pending.push(parent.clone());
+                } else if !matches!(parent.as_str(), "Object" | "java.lang.Object") {
+                    return None;
+                }
+            }
+        }
+        Some(false)
+    }
+
     /// Select a SOURCE declaration in a Java TYPE position. VALUE locals and
     /// fields with the same spelling do not shadow a cast/new type name.
     /// This grants declaration identity only, never a header or conversion.

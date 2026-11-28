@@ -53,6 +53,7 @@ mod primitive_conditional_type;
 mod external_original_reference_provider;
 mod external_original_reference_runtime;
 mod native_class_header;
+mod native_class_loading;
 mod source_class_views;
 mod source_throwable_authority;
 mod runtime_support;

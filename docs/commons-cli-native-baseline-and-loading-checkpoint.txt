@@ -1,0 +1,133 @@
+NATIVE CLI BASELINE AND EXECUTABLE-LOADING REFUSAL — 2026-11-28
+Goal remains ACTIVE / UNFULFILLED. Native Rust only; no JVM execution fallback.
+
+A962: fresh full-scope baseline, before the refusal batch
+ .tmp/a962-native-baseline/RESULT.json
+ Original pin698b238276c0e22e97e4aec703a0b00201d29666; exact116-file tree
+ guarded. All26 production Java files plus unchanged A708 generic oracle emitted;
+ independent originaljavac0; generation0failed, parse0failed. Native Rust FAIL4,
+ invalid-pattern files1. Not a behavioral parity or Native acceptance pass.
+ CLI2e705e3eb7cc08d5c5e4714d3a3264ad60627b4b645d0a83d56efb76cf04f90d
+ regular rlib961cd8d6824588c500ec1c48106d0ebf7c3ea669b7259ef294005d02d1077fb6
+ from A959's authentic normal Cargo epoch were reused as compiler artifacts only.
+ Their old JVM fixture parity was NOT reused as Native evidence. Both retained
+ dep-info proofs replayed; every actual compiler input matched live source.
+ Current-source deltas were documented, exclusively docs/rules; all other frozen
+ inputs and tools matched. Final source/pin/producer guards equal, child reaped.
+ Original source and resource census26/0, extra oracle1. Direct generated Cargo
+ dependencies: native math, charset, text-case and date runtimes. Source/direct
+ dependency marker audit has no java2rust_jvm/JNI_CreateJavaVM/libjvm/Java-launch
+ marker; that audit does not establish successful execution (compilation failed).
+ Actual timing: generation1021.481s; assembly505.318s; cargo-check36.452s;
+ total1579.167s. This is one measurement, not a new broad-loop default.
+
+Actual failure families (all in Converter.java's unchanged generated body)
+ CLASS -> Class::forName emits Class::for_name without executable Class authority.
+ OBJECT -> CLASS.apply(s).getConstructor().newInstance() erases to Box<dyn Any>
+ and has no valid constructor/initializer/allocation contract.
+ URL -> URL::new consumes nullable UTF16 but the legacy wrapper accepts String;
+ it also lacks the required canonical Object erasure/identity contract.
+ Four diagnostics are these boundaries, not a four-line correctness repair plan.
+ Unclassified historical inventories remain:286 unmodelled types,46 call sites,
+ 62 facade methods (0reported reached no-op calls),59 upcast conversions. Their
+ counts alone do not classify safety or establish acceptance.
+
+A963 R3: verified Native refusal batch, not full CLI acceptance
+ .tmp/a963-native-class-loading-r3/RESULT.json
+ PASS_NATIVE_LOADING_REFUSAL_BATCH_NOT_CLI_ACCEPTANCE. Normal CLI+regular rlib
+ buildPASS;19/19 scope contracts plus2/2 replacement legacy contractsPASS.
+ Actual RUST_MIN_STACK8388608; assertions/overflow checks enabled; producer
+ profileopt1/debug0/incremental0. Full final source/producer guards equal, all
+ started children reaped. Regular rlib and CLI have exact Cargo/dep-info proofs.
+ CLI388100a632e76d96d4b72ce86e0ab0ba69d2befb2525e66f2c6e173d9dae7919
+ rlib27219059e29e7122be098955a787bf09cc41e547a769a64c22df99c221da8c77
+ Targets/source/hosts/deps retained. This is translation-refusal regression
+ evidence, not Native production execution/parity or executable reflection.
+ R1 normal buildPASS, focused11/14 FAIL; terminalguards/reapingtrue.
+ R2 normal buildPASS, focused15/17 FAIL; terminalguards/reapingtrue.
+ R1's qualified trace (same host, RUST_MIN_STACK8388608) proved exact lexical
+ java.lang.Class selection despite foreign.Class. R2 repaired strong lexical
+ TYPE/static import selection but its remaining Object-return failures exposed
+ a separate bypass: lower_external_call_return_for_erased_slot emits directly
+ before ordinary expression entry points. R3 adds admission after extracting
+ the actual Call and before erasure/native shortcuts; shared guard peels casts.
+ R3's19 scope contracts include these whole-path regressions; two retired fake
+ loader tests are separately selected in their established standalone hosts.
+ No failed R1/R2 result has been discarded or relabeled as a pass.
+ Shared native_class_loading selector uses exact lexical TYPE authority, original
+ singleton static imports with conservative source-method absence proof, and
+ builtin Class carrier authority,
+ lexical type/value namespace checks, source/backend exclusions, and resolved
+ call consistency. It runs before ordinary/target-typed expression emission,
+ typed callbacks, functional casts and single-input callback conversion.
+ Refusal emits compile_error! plus structured Unsupported code
+ native_class_loading_requires_executable_registry, with source owner/member.
+ Exact limitation: unknown post-translation Java code has no native executable
+ input. Known compiled-class lookup remains feasible but has no executable
+ registry/shared initialization contract yet. Class literals, Class metadata,
+ Charset.forName and unrelated source/import/value lookalikes are not classified
+ as this unsupported capability. No runtime Java exception is invented.
+ Retired two old tests' metadata-only/spelling-based fake-loader expectations;
+ replacement tests assert explicit refusal, including a name containing missing.
+ New focused scope tests cover direct/qualified/static-import calls, refs, lambdas,
+ casts, generic interface static converters, name/namespace shadows and literals.
+ Old runtime for_name_result's heuristic still exists: this batch guards frontend
+ forms, does not implement reflection or claim every conceivable path secured.
+ Full27 baseline above PRECEDES this patch; do not label it a patch acceptance.
+
+Closed-world reflection architecture, not an intrinsic JVM requirement
+ 1. Create an executable-class plan BEFORE liveness/representation/signatures.
+    Inventory actual original binary names (nested $), access/kind and declared
+    constructors. Seed reflective-only body/init/allocation/header demands; a
+    metadata alias or a source census alone is not an exhaustive deployment world.
+ 2. Reuse ordinary native __java_class_init and solved allocation/constructor
+    thunks. Keep known class, missing public constructor, inaccessible/abstract
+    construction and unsupported allocation distinct. Literal/load Class identity
+    must agree; returned Constructor and object references need actual identity.
+    Initializer failure occurs outside InvocationTargetException; body failure
+    wraps the real retained cause. Never replace execution with Rust Default.
+ 3. Preserve the unchanged Converter -> TypeHandler -> Option -> CommandLine
+    generic/erased storage and Throwable/ParseException cause chain. A Class<T>
+    phantom marker cannot choose what actually allocates. Closed-world absence
+    can prove ClassNotFoundException only with explicit exhaustiveness authority.
+ Representative probes: reflective-only constructor; same-leaf binary names;
+ nested classes; first/repeated/reentrant initialization; abstract/access errors;
+ constructor vs initializer causes; forged Class<T> consumer cast; retained aliases.
+
+Next: audit native URL's
+ nullableUTF16/canonical-reference/parser contract through its full call path and
+ choose a coherent repair batch, preserving the executable Class/constructor
+ plan through producers/storage/signatures/consumers. A String-only ABI fix is
+ not a complete native URL implementation.
+ Do not resume the JVM campaign or mark CLI complete. Keep untouched pins, A663,
+ accepted Native Numbers/RNG/CSV, current normal producers/deps and evidence.
+
+Disk: retired A957R1/A958R1/A959R1/A960R1 normal-target Cargo caches only,
+ ~2.48GiB recovered; current Native failed/verification epochs remain intact.
+ Copied CLI/regular rlib/delivery hosts and retained dep-info proofs were verified
+ both before and after deletion; receipts under A962. Evidence/source snapshots,
+ A959 selected pair+deps, A920 Native, offlineCargo, pins and A663 preserved.
+
+Native URL whole-path audit for the next batch
+See .tmp/a963-native-class-loading-r3/NATIVE-URL-NEXT-BATCH.txt and the existing
+ docs/commons-cli-url-runtime-entry-plan.txt. Both stdlib URL definitions
+ (classloader shim and platform support) currently use String/derived payload
+ Clone/Eq/Hash/Default/colon-only validation; resource/ProtectionDomain producers
+ also use unchecked new. A constructor-ABI patch alone cannot earn generic Object
+ registration. First independently verify retained identity, UTF16 parsed state,
+ nullable-constructor and exception/cause behavior; then prove real Object
+ operations and join canonical provider/SAM transport. Clone retains one owner;
+ new construction creates a new owner. Preserve default-port/handler equality,
+ signed/lone UTF16, dot segments and host spelling. DNS/callbacks must run without
+ owner/registry locks held. Arbitrary later untranslated Java handler classes
+ are an open-world boundary; ordinary protocols and DNS are Native repair work.
+
+Repeatable focused checks (standard maintained test targets)
+ RUST_MIN_STACK=8388608 cargo test --test native_reflection_scope_contracts
+ RUST_MIN_STACK=8388608 cargo test --test slot_shape_design class_for_name_requires_executable_registry_instead_of_metadata_tokens -- --exact
+ RUST_MIN_STACK=8388608 cargo test --test idiom_gaps class_for_name_does_not_fabricate_class_absence_from_name_spelling -- --exact
+The recorded standalone recipe links these same test sources against the exact
+normal regular rlib and its dependency directory; it does not build root libtest.
+Full Native corpus uses maintained scripts/run-apache-commons-corpus.py; A962's
+wrapper adds bookended source/pin/CLI/regular-rlib/oracle authentication. All
+scratch/pins/generated artifacts remain outside this commit.
