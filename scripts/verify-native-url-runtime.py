@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCOPES = ('runtime/java-net-url', 'runtime/java-text-case', 'tests/fixtures/native_url')
 EMITTED_LEAVES = ('src/java_text.rs', 'src/java_string_identity.rs', 'src/java_utf16_string.rs',
                   'src/java_casefold_table.rs', 'src/java_case_insensitive_order.rs',
-                  'src/java_net_url_native.rs')
+                  'src/java_net_url_native.rs', 'src/java_process_locale.rs')
 RECIPES = ('scripts/verify-native-url-runtime.py', 'scripts/checkpoint_support.py',
            'scripts/checkpoint_process.py', 'scripts/jvm_component_dep_info.py')
 
@@ -317,7 +317,7 @@ def main():
             host = result['roles'][role]['path']
             run('native-' + cohort + '-list', [host, '--list'], native_environment)
             names = catalogue((work / ('native-' + cohort + '-list.stdout')).read_text())
-            if len(names) != {'constructor': 10, 'object': 15, 'bridge': 9, 'resolver': 15}[cohort]:
+            if len(names) != {'constructor': 10, 'object': 15, 'bridge': 10, 'resolver': 15}[cohort]:
                 raise RuntimeError('native ' + cohort + ' contract census changed')
             entry = run('native-' + cohort + '-contracts',
                         [host, '--exact', *names, '--nocapture', '--test-threads=1'], native_environment)

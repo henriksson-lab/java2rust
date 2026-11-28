@@ -1,3 +1,19 @@
+A969 SHARED NATIVE PROCESS LOCALE — VERIFIED CHECKPOINT, GOAL ACTIVE
+Read docs/commons-cli-native-process-locale-checkpoint.txt first, thenA968 below.
+Extracted process properties/Locale state; cloned stores retain one GENERIC owner,
+ISO policy and headers. Actual Date boot/native consumers share its Arc; URL has
+live GENERIC reader. Categories/timezone stay separate. Normal fresh pairR1PASS,
+Date converter/package contractPASS; R2 exact7nested Date state testsPASS. Fresh
+URL R2PASS50runtime+2doc, Java absent to nativehosts. All guards/reaping true.
+Producer /tmp/java2rust-process-a969-normal-r1/target/debug/new-java2rust,
+CLI7325ec52aa5a..., regularrlib5e3f8997ef69...; full hashes/recipes in checkpoint.
+R1URLFAIL was stale9-vs10 census only; correctedrecipeR2 has same production code.
+Next: actual packet-wide early native bootstrap + separate libnet/InetAddress/TTL
+capture phases, then complete production URL bindings. Arc sharing does NOT fix
+late Date GENERIC capture. Public System/Locale facades remain unproved. Known
+compiled reflection registry still missing; no JVM shortcut. No full CLI pass.
+A968 target backup verified before live target retirement; A969 target retained.
+
 A968 — FALLIBLE PROVIDER ABI VERIFIED / CLI ACTIVE, UNFULFILLED
 Read docs/commons-cli-native-provider-result-checkpoint.txt, thenA967URL note.
 New per-op equals/hash ABI Value/JavaResult; omittedlegacy+allbuiltins Value.

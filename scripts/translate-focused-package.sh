@@ -1056,7 +1056,7 @@ spec=importlib.util.spec_from_file_location('native_date_facade_items',Path(sys.
 items=importlib.util.module_from_spec(spec);spec.loader.exec_module(items)
 text=Path(sys.argv[1]).read_text()
 modules=items.top_level_module_names_from_text(text)
-required={'java_date_environment','java_date_boot','java_hybrid_calendar','java_fixed_date_context',
+required={'java_process_locale','java_date_environment','java_date_boot','java_hybrid_calendar','java_fixed_date_context',
           'java_fixed_date_parser','java_fixed_date_format','java_date_numeric','java_util_date_core'}
 if not required<=modules or 'pub use java_util_date_core::JavaUtilDate;' not in text:
     raise SystemExit('producer native Date component is incomplete')

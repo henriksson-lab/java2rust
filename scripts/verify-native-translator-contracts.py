@@ -18,6 +18,13 @@ from jvm_component_dep_info import capture_proof, recreate_proof
 
 ROOT = Path(__file__).resolve().parents[1]
 COHORTS = {
+    'process-locale-state': {
+        'date_environment_runtime_contracts': None,
+    },
+    'process-locale': {
+        'date_environment_runtime_contracts': None,
+        'native_fixed_date_converter_contracts': None,
+    },
     'provider-results': {
         'external_original_reference_runtime_contracts': None,
         'header_original_reference_contracts': ['original_header_original_reference_standalone'],
@@ -92,7 +99,9 @@ def main():
                 if tools.get(path)!=digest or sha(path)!=digest:raise RuntimeError('producer toolchain differs')
             proof=json.loads((old/'DEP-INFO-PROOF.json').read_text());proof_source=Path(proof['source_root']);proof_log=old/'build.stdout'
             old_manifest=json.loads((old/'SOURCE-ROWS.json').read_text())
-            allowed={'tests/common/mod.rs','tests/external_original_reference_runtime_contracts.rs','scripts/verify-native-translator-contracts.py'}
+            allowed={'tests/common/mod.rs','tests/external_original_reference_runtime_contracts.rs',
+                'tests/date_environment_runtime_contracts.rs','scripts/verify-native-url-runtime.py',
+                'scripts/verify-native-translator-contracts.py'}
             delta={rel for rel in set(old_manifest)|set(manifest) if old_manifest.get(rel)!=manifest.get(rel)}
             if not delta<=allowed:raise RuntimeError('producer reuse has unreviewed source changes: '+str(sorted(delta)))
             result['roles']=json.loads((old/'ROLES.json').read_text())

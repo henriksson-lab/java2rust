@@ -17,6 +17,12 @@ pub trait JavaUrlNativeResolver {
 /// Text services use the existing exact Unicode leaves. The locale callback
 /// must read the shared process GENERIC default at each call, outside its lock;
 /// capturing one startup/FORMAT locale would change unresolved-host hash behavior.
+pub fn java_url_shared_locale_reader(
+    defaults: std::sync::Arc<java_text_case_runtime::locale_defaults::LocaleDefaults>,
+) -> impl Fn() -> Result<String, std::convert::Infallible> {
+    move || Ok(defaults.generic().casing_language().to_string())
+}
+
 pub struct JavaUrlNativeServices<R, H, L> {
     resolver: R,
     handlers: H,

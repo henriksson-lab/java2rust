@@ -28,10 +28,10 @@ fn java_date_process() -> &'static JavaDateProcess {
 fn java_date_environment() -> std::sync::Arc<java_date_environment::JavaDateEnvironment> {
     let process = java_date_process();
     process.environment.get_or_init(|| {
-        let generic = process.properties.generic_locale()
+        let defaults = process.properties.locale_defaults()
             .unwrap_or_else(|error|panic!("unsupported native Java default Locale: {error:?}"));
-        std::sync::Arc::new(java_date_environment::JavaDateEnvironment::new_with_timezone(
-            generic, process.source.clone(), process.timezone.clone()))
+        std::sync::Arc::new(java_date_environment::JavaDateEnvironment::new_with_shared_defaults(
+            defaults, process.source.clone(), process.timezone.clone()))
     }).clone()
 }
 fn java_date_now_millis() -> i64 {

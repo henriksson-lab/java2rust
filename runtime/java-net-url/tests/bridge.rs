@@ -7,6 +7,11 @@ mod production {
     pub type JavaString = JavaUtf16String;
     include!("../../../src/java_casefold_table.rs");
     include!("../../../src/java_case_insensitive_order.rs");
+    pub mod java_process_locale { include!("../../../src/java_process_locale.rs"); }
+    impl java_process_locale::JavaProcessText for JavaString {
+        fn units(&self) -> &[u16] { self.units() }
+        fn from_units(value: Vec<u16>) -> Self { Self::from_units(value) }
+    }
     include!("../../../src/java_net_url_native.rs");
 }
 use java_net_url_runtime::{ClosedBuiltinHandlers, IpLiteralPolicy, Resolution, UrlServices};
@@ -243,7 +248,6 @@ fn native_text_services_match_fresh_original_unicode_and_locale_observations() {
     use java_text_case_runtime::locale::Locale;
     use java_text_case_runtime::locale_defaults::{Category, LocaleDefaults};
     let defaults = Arc::new(LocaleDefaults::new(Locale::ROOT));
-    let read = defaults.clone();
     struct HostsFileAbsence;
     impl JavaUrlNativeResolver for HostsFileAbsence {
         type Error = &'static str;
@@ -261,7 +265,7 @@ fn native_text_services_match_fresh_original_unicode_and_locale_observations() {
     let world = Arc::new(JavaUrlNativeServices::new(
         HostsFileAbsence,
         ClosedBuiltinHandlers,
-        move || Ok::<_, &'static str>(read.generic().casing_language().to_string()),
+        java_url_shared_locale_reader(defaults.clone()),
         IpLiteralPolicy::Ascii,
     ));
     let mut actual = Vec::new();
@@ -428,4 +432,27 @@ fn locale_failure_can_recover_and_resolved_host_never_requests_locale() {
     let a = JavaNativeUrl::construct(Some(string("http://host-a/a")), world).unwrap();
     assert_eq!(a.java_hash_code().unwrap(), 2133921515);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn shared_process_locale_reader_retains_live_generic_and_leaves_categories_lazy() {
+    use java_text_case_runtime::locale::Locale;
+    use java_text_case_runtime::locale_defaults::Category;
+    let properties = java_process_locale::JavaProcessProperties::<JavaString>::new();
+    properties.set("user.language".encode_utf16().collect(), string("en"));
+    let defaults = properties.locale_defaults().unwrap();
+    let read = java_url_shared_locale_reader(defaults.clone());
+    let services = JavaUrlNativeServices::new(NoResolution, ClosedBuiltinHandlers, read, IpLiteralPolicy::Ascii);
+    assert_eq!(services.lowercase_default(string("I").units()).unwrap(), string("i").units());
+    assert!(defaults.category_if_initialized(Category::Format).is_none());
+    assert!(defaults.category_if_initialized(Category::Display).is_none());
+    let tr = Locale::from_legacy_parts(&[116,114], &[], &[], false);
+    defaults.set_category(Some(Category::Format),Some(tr.clone())).unwrap();
+    assert_eq!(services.lowercase_default(string("I").units()).unwrap(), string("i").units());
+    let snapshot = defaults.generic();
+    properties.clone().locale_defaults().unwrap().set_generic(Some(tr)).unwrap();
+    drop(properties);
+    drop(defaults);
+    assert_eq!(snapshot.language(), string("en").units());
+    assert_eq!(services.lowercase_default(string("I").units()).unwrap(), string("ı").units());
 }

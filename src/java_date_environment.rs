@@ -68,7 +68,7 @@ impl JavaDatePropertySource for JavaDateBootProfile {
 }
 
 pub struct JavaDateEnvironment {
-    locales: LocaleDefaults,
+    locales: std::sync::Arc<LocaleDefaults>,
     source: std::sync::Arc<dyn JavaDatePropertySource>,
     timezone: JavaDateTimezoneDefaults,
 }
@@ -144,8 +144,16 @@ impl JavaDateEnvironment {
     pub fn new_with_timezone(generic: Locale, source: std::sync::Arc<dyn JavaDatePropertySource>,
         timezone: JavaDateTimezoneDefaults) -> Self
     {
-        Self { locales: LocaleDefaults::new(generic), source, timezone }
+        Self::new_with_shared_defaults(std::sync::Arc::new(LocaleDefaults::new(generic)), source, timezone)
     }
+    /// Receives the process Locale owner without reading category properties or
+    /// timezone state. Other native consumers must retain this same owner.
+    pub fn new_with_shared_defaults(locales: std::sync::Arc<LocaleDefaults>,
+        source: std::sync::Arc<dyn JavaDatePropertySource>, timezone: JavaDateTimezoneDefaults) -> Self
+    {
+        Self { locales, source, timezone }
+    }
+    pub fn locale_defaults(&self) -> std::sync::Arc<LocaleDefaults> { self.locales.clone() }
     pub fn from_boot_profile(profile: JavaDateBootProfile) -> Self {
         Self::new(profile.generic_locale.clone(), std::sync::Arc::new(profile))
     }

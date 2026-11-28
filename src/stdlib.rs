@@ -11476,6 +11476,7 @@ where T0: 'static, B: JavaNativeCollectionBacking<T0> + 'static,
 pub(crate) fn java_date_runtime_support_item() -> crate::rust_ir::RustItem {
     let mut text = String::from("// java2rust-runtime-bundle: java-text-case\n// java2rust-runtime-bundle: java-date\n");
     for (name, source) in [
+        ("java_process_locale", include_str!("java_process_locale.rs")),
         ("java_date_environment", include_str!("java_date_environment.rs")),
         ("java_date_boot", include_str!("java_date_boot.rs")),
         ("java_hybrid_calendar", include_str!("java_hybrid_calendar.rs")),

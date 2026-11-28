@@ -1,0 +1,104 @@
+NATIVE PROCESS LOCALE OWNER — A969 — GOAL ACTIVE / NOT CLI ACCEPTANCE
+
+Change
+src/java_process_locale.rs extracts the existing retained property headers,
+native locale inputs, ISO policy and Locale resolution from Date boot. It has
+no java-date dependency. Compatibility reexports preserve existing Date callers.
+Cloned properties share one GENERIC initialization-result cell and one retained
+Arc<LocaleDefaults>; category defaults remain lazy. Native configuration errors
+remain capability failures, not invented Java initializer exceptions.
+
+Both actual Date native initialization and JavaDateBootSource now receive this
+shared owner. JavaDateEnvironment accepts an Arc while retaining independent
+constructors for explicit standalone profiles. Existing timezone coordination,
+setter-wins callbacks and formatter snapshots remain independent. Package
+emission and complete private-module registration include java_process_locale.
+URL has a concrete reader retaining that same Arc and reading GENERIC at each
+callback. FORMAT alone cannot change unresolved-host lowercase/hash behavior.
+The bridge tests use actual JavaString headers and existing original-Java vectors.
+This does not yet admit production URL providers or establish an early bootstrap.
+
+Authoritative verification
+.tmp/a969-process-locale-r1/RESULT.json:
+ PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE.
+Fresh ordinary cargo build --offline --locked --lib --bin new-java2rust with
+opt1/debug0/incremental0 passed in4m02s; both outer contracts pass, including the
+actual translated Date-converter/package/error path. Frozen source4222 files;
+normal roles retain dep-info evidence for555 compiled inputs.
+Actual producer: /tmp/java2rust-process-a969-normal-r1/target/debug/new-java2rust
+ CLI SHA256 7325ec52aa5ac40313b4caa87906bec7bd25296e9936802c79d2c54de821c33a
+ regular rlib SHA256 5e3f8997ef69349edd8fe22b50e8809710301df36e1bbf6b680c42fcd7be6cc0
+Normal source: .tmp/a969-process-locale-r1/source.
+
+.tmp/a969-process-locale-r2/RESULT.json:
+ PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE.
+Reuses that authenticated pair only after source/tools/role/dep-info replay and
+comparison of all555 compiled inputs. Deltas are two verification recipes and
+one test file. The strengthened Date state contract requires exactly7 nested
+test passes, including shared owners, category/zone independence, retained
+snapshots, stable failed configuration and shared ISO capture across clones.
+Host /tmp/java2rust-process-a969-normal-r2/hosts/date_environment_runtime_contracts
+ SHA256 4fd8199d250b7be7682af3c5d15d64c39383c6f75dc8211e08b91619efa4d90e
+
+.tmp/a969-url-process-r2/RESULT.json:
+ PASS_NATIVE_URL_COMPONENT_NOT_CLI_ACCEPTANCE.
+Fresh original oracles, all50 native runtime contracts and2 compile-fail contracts
+pass. Source103 files; Java unavailable to native hosts; resolver linkage only
+native libraries. Existing constructor/String/Object/resolver/cache vectors are
+preserved. Native bridge host SHA256:
+ 03f785d7b594ab610c98964de4041156f24a680dbf4f6b748e7e658b82d094a7
+Both recipes record actual RUST_MIN_STACK=8388608, final equal guards and every
+started child reaped. R1 URL is FAIL_PRESERVED solely for the stale9-vs10 bridge
+test census; R2 fixes the recipe only, with no production implementation change.
+The13-test development Date/property preflight is separate, not a full CLI pass.
+Independent semantic and package-emission reviews found no verified defect.
+
+Repeatable commands (fresh paths required)
+python3 -B scripts/verify-native-translator-contracts.py --cohort process-locale \
+ --out FRESH_EVIDENCE --build-root FRESH_BUILD
+python3 -B scripts/verify-native-url-runtime.py --out FRESH_URL_EVIDENCE
+The URL recipe needs the actual Linux network environment; a sandbox preventing
+socket probes changes the captured family policy. Original Java is an independent
+oracle only, never a production fallback.
+
+Next coherent batch / remaining boundaries
+The pinned26 CLI files have no direct Locale setters or public System property
+API calls. Converter.java:79 really uses the one-argument SimpleDateFormat; its
+FORMAT defaults matter. Avoid widening unproved public System/Locale facades.
+The selected property map does not prove absence for arbitrary System properties.
+
+Current Date native process still captures GENERIC at first Date-environment
+request. A968 original classpath-launch probes showed GENERIC and ambiguous-IP
+policy can initialize before application entry. Arc sharing does not fix timing.
+Library assembly has no generated main; demand/profile must be packet-wide.
+Provide a declared native bootstrap before SOURCE entry/initialization, then
+ensure static/construction entry guards and direct __java_class_init calls use
+it, even for classes with no class-init obligations. Run capability bootstrap
+before ensure_initialized_result, outside the Java initializer-failure channel.
+Instance and future reflection allocation entry paths need the same contract.
+
+Preserve distinct phases: bootstrap GENERIC/IP policy; first native libnet use
+captures physical availability/IPv4 suppression; first InetAddress use captures
+Java family preferences and hosts-file path; first hostname lookup completion
+(including failure) captures both TTLs. now_nanos must not capture TTL before
+backend work. URL construction must not eagerly capture all resolver state.
+FORMAT/DISPLAY and timezone remain separate. Boot audit evidence remains under
+.tmp/a968-url-boot-audit; its launch profiles must not be generalized silently.
+
+Production URL admission still must join every legacy birth/consumer, managed
+nullable UTF16/String fields, generic/SAM/provider transport and genuine Java
+Throwable/native capability boundaries. Known compiled-class executable registry
+and constructors remain missing; arbitrary later untranslated code is explicitly
+unsupported with reasons, never a JVM fallback. No new full CLI run or acceptance
+claim. Last full native baseline A962 failed; A663 remains unverified/unpromoted.
+Numbers/RNG/CSV implementations and original pins are unchanged. Focused Date
+and full isolated URL preservation cover the affected owners; no unrelated broad
+corpus rerun was used as evidence.
+
+Space/evidence
+A968 normal target was retired only after rehashing its full backup and both
+archived producer members; .tmp/a968-provider-results-r3/NORMAL-TARGET-BACKUP.json
+remains the restore receipt. Failed A968R2 hosts are archived under their original
+/tmp parent, verified file-for-file; obsolete rejected-JVM A960 check cache was
+retired. Receipts and immutable source dedup checks are in
+.tmp/a969-process-preflight/. Current A969 normal target is retained.

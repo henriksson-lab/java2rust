@@ -1,3 +1,12 @@
+A969 SHARED PROCESS LOCALE CHECKPOINT — GOAL ACTIVE, NOT CLI ACCEPTANCE
+Read docs/commons-cli-native-process-locale-checkpoint.txt. Date now receives one
+shared retained property/GENERIC Locale owner; URL has live generic reader.
+Fresh normal pair + actual translated Date converterPASS; strengthened Date
+state exact7nestedPASS; fresh URL50runtime+2docPASS. Guards/reaping true. Explicit
+launch bootstrap/timing and all production URL bindings remain unfinished;
+known compiled executable reflection remains missing. No JVM fallback, no full
+native CLI acceptance claim. Original goal and pins preserved.
+
 A968 FALLIBLE PROVIDER ABI VERIFIED — FULL CLI UNFULFILLED
 Read docs/commons-cli-native-provider-result-checkpoint.txt. Explicit independent
 equals/hash Value/JavaResult ABI preserves oldrecipes and propagates Java errors
