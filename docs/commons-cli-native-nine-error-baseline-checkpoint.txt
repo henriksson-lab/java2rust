@@ -1,0 +1,87 @@
+A1004 FRESH FULL CLI BASELINE — NINE RUST ERRORS / GOAL UNFULFILLED
+
+Terminal evidence
+/tmp/java2rust-a1004-cli-native-baseline-r1/RESULT.json:
+ FAIL_DIAGNOSTIC_NOT_ACCEPTANCE, final_guards_equal=true,
+ all_started_children_reaped=true. Original javac and independent declaration
+ census pass for all26 production plus3 observer files. Census620 explicit
+ declarations (541production/79observer) plus16derived; source spans replayed.
+ Resources0. Original CLI pin698b238276c0e22e97e4aec703a0b00201d29666 unchanged.
+All29 emitted; generation/parse failures0, unsupported statements/members/expressions0,
+stubbed constants0. Assembly passes; whole generated Rust crate fails9 errors.
+One invalid-pattern file contains exactly two retained callback compile_error sites.
+The previous full A989 measurement failed28; the19-error reduction is now measured,
+not inferred from the focused tests. This is not a native execution/parity pass.
+
+Current remaining errors
+2 retained callback input refusals in Source3: deprecated Consumer and throwing
+ Comparator. Selected input authority replays; logical parameter/physical slot
+ comparison fails. The exact differing component still needs a focused witness.
+2 HelpFormatter stream mapper signatures: runtime collection child is
+ Option<Arc<Mutex<JavaOption>>>, emitted mapper takes required Arc. Both ordinary
+ and outer bodies fail. Actual collection storage -> iterator -> stream child
+ must be retained through birth, selected callback, storage/signature and consumer.
+2 Option get_values/outer companion static imports emit the invalid value chain
+ org.apache.commons.cli.util.e_m_p_t_y_s_t_r_i_n_g_a_r_r_a_y. Current raw Option
+ output is identical to the old output. First refusal needs targeted diagnostics.
+1 Paths.get(System.getProperty("java.io.tmpdir")) falls back to undeclared
+ JavaNioFilePaths::get_1. Strict intrinsic-String tests are candidates, but actual
+ resolved descriptor/layout/qualified String values must be observed before fixing.
+1 Files.write calls a placeholder with missing receiver argument. Important:
+ raw Source3 contains a static generic placeholder, while FINAL assembled lib.rs6695
+ picks an instance placeholder. Raw support is not proof of final selected body.
+ Files.delete cleanup also reaches an unimplemented facade (not another Rust error).
+1 Properties equality uses Rust p == q without JavaProperties PartialEq. Deriving
+ Rust equality is not the semantic fix: implement native Map/Properties behavior,
+ preserving defaults policy, errors, identity and synchronized/reentrant semantics.
+
+Verified repairs preserved in this actual packet
+Seven Integer operands plus Byte/Short recover the precise native wrapper before
+null checks/unboxing/promotion. Throwable-message String.valueOf retains native
+String headers, and five help searches snapshot the same header before argument
+effects and return the retained original reference. Converter return completion
+and the two invalid abstract Parser adapters no longer fail Cargo. All four mutable
+Parser bodies remain, with Basic/Gnu dispatch through the same owning headers,
+cmd mutation and concrete flatten methods. No generated bodies were patched.
+
+Producer/provenance
+Accepted source checkpoint1a31b33; source pair built/verified at
+ .tmp/a1003-string-search-runtime-r2, normal build +4 native focused/preservation
+ cases and16 compiler units passed with actual RUST_MIN_STACK=8388608.
+/tmp/java2rust-a1003-string-search-runtime-r2/target/debug/new-java2rust
+e3097f6c2f0e343b9b4f3c262bfa4b94142d12e1f78b8c065338bb40369f4469
+same parent/libnew_java2rust.rlib
+5267d95c99bfb4491d6d05e3526eb762f84616b8db8117611ae9e9541a76d72b
+Maintained scripts/run-apache-commons-corpus.py replays frozen normal dependency
+proof against live compiled inputs. Exact approved recipe delta covers only the
+delivery-goal/report docs. Initial preflight rejected rustup proxies before output
+creation; the actual run uses resolved stable CARGO/RUSTC/PATH. It was not restarted
+from an observation timeout. No paired mains were supplied: this is compile diagnosis.
+Translation1723.703s, assembly331.782s, Cargo11.077s; pipeline total2072.846s.
+
+Admission still unproved
+Raw counters: unmodelled_types392, unmodelled_call_sites130, noop_facade_methods68,
+noop_facade_call_sites0, unmodelled_upcast_conversions59. Keep every counter.
+Some tokens are valid native erased transport or unused global conversion adapters;
+others are actual missing selected APIs. Source declarations, runtime dependency
+requirements and selected executable-body admission remain separate proof duties.
+No blanket shared-support exemption or token allowlist is justified.
+See .tmp/a1005-native-requirement-reconciliation-plan.txt and earlier bounded audit.
+An additional native printStackTrace statement omission exists in the observer's
+error-report branch; no call was found in the26 production sources by bounded
+search. Its selector also lacks SOURCE override/native owner admission. Scope and
+real native output/frame support need audit; do not hide it by changing the oracle
+or claim the omission is intrinsically JVM-dependent. Note:
+ .tmp/a1005-print-stacktrace-admission-gap.txt.
+
+Next coherent work
+First obtain cheap authentic original-context diagnostics for the two callback
+parameter comparisons and Paths factory selection. In parallel prepare the shared
+retained-collection stream birth receipt using existing stored-child/cursor APIs.
+Repair producer/storage/signature/consumer contracts together, retaining nulls and
+lazy callback effects. Do not rerun this expensive full baseline after each fix.
+Keep all26 production bodies, pins, exact closure, native-only requirement and
+explicit unsupported-reason rule. Native Files/Properties operations and final
+body admission, full compile, independent parity and justified Numbers/RNG/CSV
+preservation remain delivery requirements. No JVM necessity has been established
+for any current failure. GoalACTIVE; unverified array candidate stays separate.

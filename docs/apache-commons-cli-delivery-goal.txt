@@ -1,3 +1,12 @@
+A1004 FRESH FULL CLI NINE ERRORS — GOAL ACTIVE
+Read docs/commons-cli-native-nine-error-baseline-checkpoint.txt. Exact26+3 corpus,
+independent originaljavac/census620+16derived pass; all29 emit with zero generation,
+parse, unsupported or stub counts. WholeRustFAIL9 (previous28): callback2,stream2,
+staticfield2,Paths1,Files1,Properties1. Finalguards/reapingtrue. No nativeCLI parity
+or full body admission claim; realFiles.delete and observer trace omission also
+need audit. Next authentic callback/Paths diagnostics +shared stream birth receipt.
+All original pins/fullscope/native-only and explicit unsupported reasons preserved.
+
 A1003 NATIVE SEARCH / THROWABLE STORAGE VERIFIED — GOAL ACTIVE
 Read docs/commons-cli-native-string-search-checkpoint.txt. Native String searches
 capture original headers before argument effects; native throw consumes actual
