@@ -394,4 +394,30 @@ class NormalSyntaxDependencyContracts(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'invalid artifact path'):
                     self.native.normal_syntax_dependency(log, dep, 'tree_sitter')
 
+    def test_units_only_rejects_nonunit_reuse_and_check_modes_before_work(self):
+        import contextlib
+        import io
+        base = ['verify', '--out', '/unused/evidence', '--build-root', '/unused/build']
+        for cohort, extra in (
+            ('native-source-producer-owning-runtime', []),
+            ('native-source-producer-result-domain', ['--reuse-producer', '/unused/prior']),
+            ('native-source-producer-result-domain', ['--check-only']),
+        ):
+            with self.subTest(cohort=cohort, extra=extra):
+                with patch.object(sys, 'argv', base + ['--cohort', cohort, '--units-only', *extra]):
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        with self.assertRaises(SystemExit) as error:
+                            self.native.main()
+                self.assertEqual(error.exception.code, 2)
+
+    def test_diagnostic_unit_cohort_cannot_claim_normal_producer_acceptance(self):
+        import contextlib
+        import io
+        args = ['verify', '--out', '/unused/evidence', '--build-root', '/unused/build',
+                '--cohort', 'native-source-producer-stateful-diagnostic']
+        with patch.object(sys, 'argv', args), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                self.native.main()
+        self.assertEqual(error.exception.code, 2)
+
 if __name__=='__main__':unittest.main()

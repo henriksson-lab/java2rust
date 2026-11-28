@@ -104,6 +104,91 @@ UNIT_CONTRACTS = {
 }
 
 
+# Verify the coherent owned-TYPE, immutable local ingress and retained-array
+# boundary repairs together, before returning to the full pinned CLI baseline.
+COHORTS['native-owned-ingress-repair'] = {
+    'native_string_object_local_contracts': None,
+    'object_equality_contracts': ['generic_constructor_field_and_erased_return_share_a_reference_contract'],
+    'csv_erased_storage_contracts': ['erased_array_producers_retain_the_original_owner_through_fields_and_returns'],
+}
+COHORTS['native-owned-ingress-csv-preservation'] = {
+    'csv_erased_storage_contracts': COHORTS['native-owned-ingress-repair']['csv_erased_storage_contracts'],
+}
+COHORTS['native-owned-ingress-existing-preservation'] = {
+    name: COHORTS['native-owned-ingress-repair'][name]
+    for name in ('object_equality_contracts', 'csv_erased_storage_contracts')
+}
+COHORTS['native-owned-ingress-repair-tail'] = {
+    name: selection for name, selection in COHORTS['native-owned-ingress-repair'].items()
+    if name != 'native_array_element_erasure_contracts'
+}
+UNIT_CONTRACTS['native-owned-ingress-repair'] = [
+    'signature::native_string_object_local_header_tests::unbound_current_declaration_cannot_hide_a_duplicate_local_name',
+    'signature::native_string_object_local_header_tests::stale_alias_edge_cannot_follow_a_renamed_current_declaration',
+    'signature::native_string_object_local_header_tests::stale_usage_cannot_hide_current_body_writes_or_opaque_scopes',
+    'signature::native_string_object_local_header_tests::stale_usage_cannot_move_an_alias_into_a_new_scope',
+    'original_string_type_binding::original_date_type_binding_contracts::owned_platform_literals_keep_constructor_array_and_lambda_site_identity',
+    'original_string_type_binding::original_date_type_binding_contracts::owned_platform_literal_named_scope_does_not_cover_a_local_class_body',
+    'lower::tests::retained_array_element_contracts::retained_array_element_receipt_replays_real_owner_and_nullable_header_loans',
+    'lower::tests::retained_array_element_contracts::retained_array_element_receipt_rejects_payload_views_domains_and_unproved_object_targets',
+    'lower::tests::retained_array_element_contracts::retained_array_initializer_uses_the_shared_receipt_and_orders_fallible_producer_once',
+    'original_string_type_binding::original_date_type_binding_contracts::owned_platform_literals_discharge_only_exact_sites_under_competing_wildcards',
+    'original_string_type_binding::original_date_type_binding_contracts::owned_platform_literal_masks_reject_missing_duplicate_context_and_changed_schema',
+    'original_string_type_binding::original_date_type_binding_contracts::owned_platform_literal_restoration_is_atomic_and_separate_from_local_masks',
+    'original_string_type_binding::original_date_type_binding_contracts::owned_platform_literal_type_identity_preserves_source_foreign_and_java_prefix_shadows',
+    'signature::native_string_object_local_header_tests::immutable_literal_null_and_single_write_aliases_earn_local_headers',
+    'signature::native_string_object_local_header_tests::mutation_unknown_factory_and_parameters_do_not_supply_complete_ingress',
+    'signature::native_string_object_local_header_tests::shadowed_binding_identity_cannot_lend_another_local_ingress',
+    'signature::native_string_object_local_header_tests::source_binder_custom_mapping_and_missing_usage_cannot_mint_native_object_layout',
+]
+
+
+# This batch exercises the actual callback-result registry boundary. Immediate
+# typed-array cast operations retain their separate failing diagnostic contract.
+COHORTS['native-source-producer-result-domain'] = {
+    'source_producer_source_result_contracts': None,
+    'native_string_object_local_contracts': None,
+    'object_equality_contracts': COHORTS['native-owned-ingress-repair']['object_equality_contracts'],
+    'csv_erased_storage_contracts': COHORTS['native-owned-ingress-repair']['csv_erased_storage_contracts'],
+    'owning_source_producer_ingress_contracts': None,
+}
+COHORTS['native-source-producer-owning-runtime'] = {
+    'owning_source_producer_ingress_contracts': None,
+}
+UNIT_CONTRACTS['native-source-producer-result-domain'] = [
+    *UNIT_CONTRACTS['native-owned-ingress-repair'],
+    'lower::initializer_native_string_erasure_contracts::canonical_native_string_live_after_object_erasure_clones_the_existing_header',
+    'lower::initializer_native_string_erasure_contracts::native_string_object_erasure_gate_does_not_force_clone_for_dead_or_nullable_locals',
+    *('signature::source_producer_allocation_contracts::' + name for name in (
+        'original_ingress_has_no_concrete_child_but_preserves_sam_result_domain',
+        'selected_coordinates_refuse_effect_suffix_stale_header_and_same_rust_provider',
+        'real_generic_storage_and_explicit_malformed_requirement_are_not_erased',
+        'selected_source_result_header_requires_exact_role_scope_arity_and_backend',
+        'selected_source_result_header_preserves_prepared_package_alias_identity',
+        'concrete_source_result_demand_routes_to_selected_return_and_solves_original_provider',
+        'selected_source_result_uses_actual_inherited_owner_overload_and_covariant_provider',
+        'selected_source_result_rejects_declaration_only_and_replaced_selected_method',
+    )),
+]
+
+
+UNIT_ONLY_COHORTS = {'native-source-producer-stateful-diagnostic'}
+COHORTS['native-source-producer-stateful-diagnostic'] = {}
+UNIT_CONTRACTS['native-source-producer-stateful-diagnostic'] = [
+    'signature::source_producer_allocation_contracts::nested_fluent_source_producer_first_insertion_diagnostic',
+]
+
+
+UNIT_ONLY_COHORTS.add('native-source-producer-identity')
+COHORTS['native-source-producer-identity'] = {}
+UNIT_CONTRACTS['native-source-producer-identity'] = [
+    'signature::source_producer_allocation_contracts::prepared_result_provider_identity_survives_mixed_packages_order_and_nested_shadow',
+    'signature::source_producer_allocation_contracts::prepared_nested_result_declaration_retrieval_preserves_census_scope_and_backend_guards',
+]
+
+UNIT_CONTRACTS['native-source-producer-result-domain'] += UNIT_CONTRACTS['native-source-producer-identity']
+
+
 def require_no_symlink_chain(path):
     for candidate in (path, *path.parents):
         if candidate.is_symlink():
@@ -214,10 +299,15 @@ def main():
     parser.add_argument('--cohort', choices=COHORTS, required=True)
     parser.add_argument('--reuse-producer', type=Path, help='Authenticated normal pair; only reviewed test/recipe changes permitted')
     parser.add_argument('--check-only', action='store_true', help='Frozen cargo check only; produces no authenticated translator or runtime acceptance')
+    parser.add_argument('--units-only', action='store_true', help='Frozen compiler unit host only; no normal producer or native acceptance')
     parser.add_argument('--source-template', type=Path, help='Guarded terminal checkpoint; link identical frozen sources independently of producer selection')
     args = parser.parse_args()
+    if args.cohort in UNIT_ONLY_COHORTS and not args.units_only:
+        parser.error('diagnostic unit cohort requires --units-only')
     if args.check_only and args.reuse_producer:
         parser.error('--check-only cannot reuse an executable producer')
+    if args.units_only and (args.check_only or args.reuse_producer or args.cohort not in UNIT_CONTRACTS):
+        parser.error('--units-only requires a unit cohort and cannot combine with --check-only or --reuse-producer')
     work = args.out.resolve(); build = args.build_root.resolve()
     if work.exists() or build.exists() or work == build or work.is_relative_to(build) or build.is_relative_to(work):
         parser.error('evidence and build directories must be distinct and fresh')
@@ -225,8 +315,8 @@ def main():
     template_manifest, template_linked, template_copied_bytes = source_template_plan(template, work) if template else (None, set(), 0)
     reserve = 2 * 1024**3
     source_budget = template_copied_bytes + 20 * 1024**2 if template else 180 * 1024**2
-    build_budget_mib = 300 if args.check_only else (400 if args.reuse_producer else 1100)
-    if not args.check_only and args.cohort in UNIT_CONTRACTS:
+    build_budget_mib = 300 if args.check_only else (600 if args.units_only else (400 if args.reuse_producer else 1100))
+    if not args.check_only and not args.units_only and args.cohort in UNIT_CONTRACTS:
         build_budget_mib += 600
     if shutil.disk_usage(ROOT).free < reserve + source_budget or shutil.disk_usage(build.parent).free < reserve + build_budget_mib * 1024**2:
         parser.error('insufficient space for frozen sources and one normal compilation with 2GiB reserve')
@@ -286,11 +376,36 @@ def main():
         if not lifecycle_ok(outcome):raise RuntimeError(label+' failed')
         return entry
     save()
-    if args.check_only:
-        result['scope'] = 'Frozen metadata-only compiler preflight; no executable producer or native acceptance'
+    if args.check_only or args.units_only:
+        success = 'PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE' if args.units_only else 'PASS_CHECK_ONLY'
+        result['scope'] = ('Frozen compiler unit diagnostic; no normal CLI/library pair or native acceptance'
+            if args.units_only else 'Frozen metadata-only compiler preflight; no executable producer or native acceptance')
         try:
-            run('check', [str(tc/'cargo'), 'check', '--offline', '--locked', '--lib', '--message-format=json'], 300)
-            result['status'] = 'PASS_CHECK_ONLY'
+            if args.units_only:
+                run('compiler-unit-build', [str(tc/'cargo'), 'test', '--offline', '--locked',
+                    '--config', 'profile.test.opt-level=0', '--config', 'profile.test.debug=0',
+                    '--lib', '--no-run', '--message-format=json'])
+                records = [row for row in cargo_records(work/'compiler-unit-build.stdout')
+                    if Path(row['manifest_path']) == source/'Cargo.toml'
+                    and row['target']['kind'] == ['lib'] and row['profile']['test'] is True]
+                if len(records) != 1 or records[0]['profile']['opt_level'] != '0' or records[0]['profile']['debuginfo'] != 0:
+                    raise RuntimeError('compiler unit artifact role/profile missing or ambiguous')
+                host = Path(records[0]['executable'])
+                if not host.is_file() or host.is_symlink() or host.parent != dependency_dir:
+                    raise RuntimeError('compiler unit executable path is invalid')
+                result['hosts']['compiler-unit'] = dict(path=str(host), sha256=sha(host), cargo_artifact=records[0])
+                save()
+                run('compiler-unit-list', [str(host), '--list'])
+                wanted = UNIT_CONTRACTS[args.cohort]
+                if not wanted or not set(wanted) <= set(catalogue((work/'compiler-unit-list.stdout').read_text())):
+                    raise RuntimeError('compiler unit test census changed')
+                entry = run('compiler-units', [str(host), '--exact', *wanted, '--nocapture', '--test-threads=1'])
+                entry['verdict'] = verdict((work/'compiler-units.stdout').read_text(), wanted)
+                if not entry['verdict']['exact_nonzero_pass']:
+                    raise RuntimeError('compiler unit exact verdict failed')
+            else:
+                run('check', [str(tc/'cargo'), 'check', '--offline', '--locked', '--lib', '--message-format=json'], 300)
+            result['status'] = success
         except BaseException as error:
             result.update(status='FAIL_PRESERVED', error=repr(error))
         finally:
@@ -301,7 +416,7 @@ def main():
             result['all_started_children_reaped'] = all(c['outcome']['direct_child_reaped'] for c in result['commands'])
             save()
         print(json.dumps({k:result.get(k) for k in ('status','error','final_guards_equal','all_started_children_reaped')}, indent=2))
-        return 0 if result['status'] == 'PASS_CHECK_ONLY' else 1
+        return 0 if result['status'] == success else 1
     try:
         if args.cohort in UNIT_CONTRACTS:
             if args.reuse_producer:
@@ -331,6 +446,7 @@ def main():
                 'tests/numbers_contracts.rs',  # reviewed native entry-name / Result exception assertions only
                 'tests/source_static_imports.rs',  # reviewed UTF-16 caller expected-value type only
                 'tests/csv_erased_storage_contracts.rs',  # reviewed synchronized-header caller projections only
+                'tests/owning_source_producer_ingress_contracts.rs',  # reviewed original-analysis production recipe only
                 'docs/commons-cli-native-scope-correction.txt',  # policy documentation; no compiled input
                 'tests/fixtures/native_url/NativeUrlProductionProbe.java'}
             delta={rel for rel in set(old_manifest)|set(manifest) if old_manifest.get(rel)!=manifest.get(rel)}
