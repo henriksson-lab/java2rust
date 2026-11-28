@@ -24,6 +24,16 @@ mod native_string_value_of;
 #[cfg(test)]
 #[path = "lower_native_string_value_of_contracts.rs"]
 mod native_string_value_of_contracts;
+#[path = "lower_native_string_search.rs"]
+mod native_string_search;
+#[cfg(test)]
+#[path = "lower_native_string_search_contracts.rs"]
+mod native_string_search_contracts;
+#[path = "lower_native_throwable_ingress.rs"]
+mod native_throwable_ingress;
+#[cfg(test)]
+#[path = "lower_native_throwable_ingress_contracts.rs"]
+mod native_throwable_ingress_contracts;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[path = "enum_lowering.rs"]
@@ -31676,6 +31686,9 @@ fn lower_throw_expr_with_refinements(
                     )),
                 };
             }
+            if let Some(exception) = native_throwable_ingress::lower(value, env, ctx, refinements) {
+                return exception;
+            }
             let actual = infer_expr_shape_with_context(value, env, ctx.expr_shape_context());
             let source_ty = if is_this_receiver_expr(value) {
                 current_self_java_type(ctx).unwrap_or_else(|| actual.java_ty.clone())
@@ -40890,6 +40903,7 @@ fn lower_expr_with_refinements_impl(
         return value;
     }
     if let Some((value, _)) = lower_native_string_substring_call(expr, env, ctx, refinements) { return value; }
+    if let Some(value) = native_string_search::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = lower_native_string_comparison(expr, env, ctx) { return value; }
     if let Some((value, _)) = lower_native_text_index(expr, env, ctx) { return value; }
     if let Some((value, _)) = class_reference::lower_is_instance(expr, env, ctx, refinements) { return value; }
@@ -96504,6 +96518,11 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
     if let Some(value) = lower_native_capability_cast_invocation(expr, env, Some(&slot), ctx) {
         return value;
+    }
+    if let Some(value) = native_string_search::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(
+            value, value_shape(JavaType::Primitive(PrimitiveType::Boolean)), &slot, ctx.facts,
+        );
     }
     if let Some((value, actual)) = lower_native_string_comparison(expr, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);

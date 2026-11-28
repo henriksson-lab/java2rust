@@ -1,0 +1,84 @@
+A1003 NATIVE STRING SEARCH / THROWABLE STORAGE VERIFIED — GOAL ACTIVE
+
+General repairs
+Prepared source String locals retain java.lang.String in their descriptors. The
+old search receiver adapter admitted only JavaType::String, so actual CLI output
+consumed an owning String header on each contains call and could not reuse it.
+The new selected native contains/startsWith/endsWith route snapshots the actual
+String receiver header before the argument, evaluates both once, then checks the
+receiver followed by the argument and invokes the existing UTF16 search helper
+through shared loans. Ordinary and slot lowering use the same protocol. Rebinding
+the receiver local during argument evaluation cannot change the captured header.
+Physical and nominal default native String layout must both be proved. Other
+CharSequence inputs retain their existing route; this is not a claim to repair
+all CharSequence implementations or an exclusion from the overall delivery goal.
+
+The first native probe exposed two genuine generated compile errors in throwing
+nullable native exception fields: inferred logical types lost the actual field
+getter's Option shell, producing Into<JavaException>(&Option<JavaException>).
+Native throw ingress now takes the exact selected field storage declaration or
+actual producer/parameter slot, validates default native Throwable ownership and
+the full JavaException ABI, completes the argument once and copies its header.
+Some retains the original exception; None creates the Java null-throwable NPE.
+Each throw reads storage afresh, independently of a preceding nonnull branch.
+SOURCE exception owners, binders and replacement backends keep their own paths.
+There is no broad From<Option> conversion, generated-body patch or JVM fallback.
+
+Evidence
+.tmp/a1002-string-search-units-r3:
+ PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE, 16 exact tests passed.
+Includes both search dispatch paths, receiver/argument order, rebinding, native
+header loans, backend/source/binder negatives, exact bare/qualified exception
+field storage, local shadowing, nullable parameters and checked getter completion.
+.tmp/a1003-string-search-runtime-r2:
+ PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE, four outer cases passed
+across two test hosts: expanded search/throw probe, previous String.valueOf probe,
+numeric wrapper conversion and captured callback state/null/error preservation.
+Actual RUST_MIN_STACK=8388608 in both verifier environments; final_guards_equal
+and all_started_children_reaped true in both terminal results. Native callers
+clear PATH and set an unavailable JAVA_HOME before invoking generated production
+code. Original Java and native probes independently require run() == 0.
+The expanded probe tests repeated StringWriter-result searches and original header
+identity, unpaired surrogate units, argument rebinding, null receiver/needle,
+argument exception precedence, receiver exception short-circuiting, exact native
+exception identity, checked throwable getters and their null/error paths. Its
+nullable-parameter throw increments a counter before throwing: an eager caller
+null check cannot satisfy the test. Independent original Java also passes.
+
+Preserved unsuccessful measurements
+A1003 runtime r1 failed two actual field-throw compile errors; existing valueOf
+passed and numeric preservation was not run. This is historical diagnostic data.
+A1002 units r2 failed two test-context assertions: the prepared helper omitted
+production callable fallibility analysis, and the parameter fixture lacked a
+real null call site. R3 installs genuine current usage/callable analysis and adds
+the real null ingress, retaining the strict completion and nullable assertions.
+No failed measurement is counted as acceptance or relabelled as a current pass.
+
+Authenticated normal producer
+/tmp/java2rust-a1003-string-search-runtime-r2/target/debug/new-java2rust
+e3097f6c2f0e343b9b4f3c262bfa4b94142d12e1f78b8c065338bb40369f4469
+/tmp/java2rust-a1003-string-search-runtime-r2/target/debug/libnew_java2rust.rlib
+5267d95c99bfb4491d6d05e3526eb762f84616b8db8117611ae9e9541a76d72b
+ROLES, frozen source rows, Cargo epoch and dep-info proof remain in the checkpoint.
+
+Remaining delivery
+No fresh whole CLI compile/parity or broad Numbers/RNG/CSV pass is claimed.
+The latest full baseline remains the older pre-repair 28-error measurement.
+Next use scripts/run-apache-commons-corpus.py with this authenticated pair and the
+same 26 untouched production files plus three maintained observers. Report the
+fresh failures before starting another repair campaign. Callback/stream/static
+import/platform/equality, fused valueOf proof, exact body admission mapping,
+whole Rust compilation and independent parity/preservation gates remain.
+The raw inventory counters remain diagnostic obligations: legitimate erased Any
+transport and globally emitted unused facades are not body-coverage proof. The
+bounded audit .tmp/a1003-facade-inventory-pollution-audit.txt identifies both that
+pollution and actual production gaps such as Files.write; no gate is waived.
+All original pins/scope and native-only/explicit-unsupported-reason rules remain.
+The pre-existing unverified array candidate stays outside this checkpoint.
+
+Space maintenance
+Closed failed targets and compile-only caches were removed with bounded receipts
+under .tmp/a1003-*-cleanup.json, recovering about 2.6GiB total. Source snapshots,
+normal producer/dependency roles, exact test/probe executables, dep-info, logs and
+outputs were retained. The current normal verifier and live artifacts were
+excluded; the full baseline must retain its existing 2GiB space reserve.

@@ -1,3 +1,12 @@
+A1003 NATIVE SEARCH / THROWABLE STORAGE VERIFIED — GOAL ACTIVE
+Read docs/commons-cli-native-string-search-checkpoint.txt. Native String searches
+capture original headers before argument effects; native throw consumes actual
+nullable exception storage once. Compiler16 and freshnormal native4 PASS with
+actual8MiB, final guards/reapingtrue. No full CLI pass; next fresh26+3 fullbaseline
+using the authenticated pair. Callback/stream/static/platform/equality, fused
+valueOf proof, body admission, parity and preservation remain. Original pins,
+full delivery scope and JVM-free runtime requirement preserved.
+
 A1001 NATIVE STRING VALUEOF VERIFIED — GOAL ACTIVE
 Read docs/commons-cli-native-string-value-of-checkpoint.txt. Selected native
 String.valueOf now preserves original nullable/required String headers and UTF16,

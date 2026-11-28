@@ -1,17 +1,8 @@
 #[path = "common/mod.rs"]
 mod common;
 
-#[test]
-fn string_value_of_retains_identity_utf16_null_and_argument_completion() {
-    let source =
-        include_str!("fixtures/native_string_materialization/NativeStringValueOfProbe.java");
-    common::verify_java_sources_zero_contract(
-        "NativeStringValueOfProbe",
-        &[(
-            "tests/fixtures/native_string_materialization/NativeStringValueOfProbe.java",
-            source,
-        )],
-    );
+fn original_and_native(probe: &str, fixture: &str, source: &str) {
+    common::verify_java_sources_zero_contract(probe, &[(fixture, source)]);
     let caller = r#"use translated::*;
 mod native_string_probe {
     trait Exit { fn code(self) -> i32; }
@@ -23,18 +14,37 @@ mod native_string_probe {
             std::env::set_var("PATH", "");
             std::env::set_var("JAVA_HOME", "/__native_string_no_jvm__");
         }
-        assert_eq!(super::NativeStringValueOfProbe::run().code(), 0);
+        assert_eq!(super::__PROBE__::run().code(), 0);
     }
 }
 fn main() { native_string_probe::check(); println!("0"); }
-"#;
+"#
+    .replace("__PROBE__", probe);
     let (observed, _) = common::cargo_observe_translated_batch_sources_with_original_analysis(
-        "NativeStringValueOfProbe",
+        probe,
         &[new_java2rust::BatchSource::new(
-            "NativeStringValueOfProbe.java",
+            format!("{probe}.java"),
             source,
         )],
-        caller,
+        &caller,
     );
     assert_eq!(observed.stdout, "0\n");
+}
+
+#[test]
+fn string_value_of_retains_identity_utf16_null_and_argument_completion() {
+    original_and_native(
+        "NativeStringValueOfProbe",
+        "tests/fixtures/native_string_materialization/NativeStringValueOfProbe.java",
+        include_str!("fixtures/native_string_materialization/NativeStringValueOfProbe.java"),
+    );
+}
+
+#[test]
+fn string_search_preserves_receiver_identity_rebinding_and_java_call_order() {
+    original_and_native(
+        "NativeStringSearchProbe",
+        "tests/fixtures/native_string_materialization/NativeStringSearchProbe.java",
+        include_str!("fixtures/native_string_materialization/NativeStringSearchProbe.java"),
+    );
 }

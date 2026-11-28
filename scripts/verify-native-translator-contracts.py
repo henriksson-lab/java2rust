@@ -302,6 +302,26 @@ COHORTS['native-string-materialization-runtime'] = {
     'native_string_materialization_contracts': None,
     'native_source_conversion_contracts': None,
 }
+UNIT_ONLY_COHORTS.add('native-string-search')
+COHORTS['native-string-search'] = {}
+UNIT_CONTRACTS['native-string-search'] = [
+    *UNIT_CONTRACTS['native-string-materialization'],
+    *('lower::native_string_search_contracts::' + name for name in (
+        'prepared_qualified_string_searches_borrow_retained_headers',
+        'search_snapshots_effectful_receiver_and_argument_once_before_null_checks',
+        'search_rebinding_argument_cannot_change_the_captured_receiver',
+        'search_null_needle_is_checked_only_after_receiver_and_argument_capture',
+        'search_declines_source_charsequence_binder_and_same_name_replacement_backend',
+    )),
+    *('lower::native_throwable_ingress_contracts::' + name for name in (
+        'native_throw_uses_exact_bare_and_qualified_static_storage_after_nonnull_branch',
+        'native_throw_checked_source_getter_runs_once_before_nullable_consumption',
+        'native_throw_null_and_nullable_parameter_produce_native_null_throwable',
+        'native_throw_transport_preserves_exact_header_carrier_and_payload_loans',
+        'native_throw_declines_source_foreign_binder_and_replacement_native_spelling',
+        'native_throw_local_parameter_shadows_same_named_static_storage',
+    )),
+]
 
 UNIT_ONLY_COHORTS.add('native-source-conversion')
 COHORTS['native-source-conversion'] = {}
