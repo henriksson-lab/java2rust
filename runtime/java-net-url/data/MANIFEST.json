@@ -1,0 +1,12 @@
+{
+  "format": "JURLCH02",
+  "description": "65536 Java char rows: letter/whitespace/decimal-digit flags and Character.digit(char,16)+1; no supplementary whitespace in pinned JDK",
+  "source": {
+    "java_character_profile": "tests/fixtures/native_url/UrlCharacterProfile.java",
+    "sha256": "6c3160bef251dec6698917c1256b798c552c7625b67af00980b0db720a64de97"
+  },
+  "jdk_modules_sha256": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+  "bytes": 131080,
+  "sha256": "2438b6af23168446f404a73d03d8487b3cfc0dd1a0a257ff9c19cf397dbd91f6",
+  "original_result": ".tmp/a964-native-url-original-r2/RESULT.json"
+}

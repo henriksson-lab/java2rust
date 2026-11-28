@@ -1,3 +1,13 @@
+A964 NATIVE URL CONSTRUCTOR CORE VERIFIED — FULL CLI UNFULFILLED
+Read docs/commons-cli-native-url-constructor-checkpoint.txt. New NONINTEGRATED
+native component matches402 original constructor observations +98successful
+field-node topology vectors;10runtime+2compilefail contracts pass in frozenR4
+with actual8MiB stack and Java unavailable to nativehost. Guards/reaping true.
+No provider/adaptor registration, complete Object ops, real JavaString header
+transport, process handler state or NativeCLI pass. Existing production code and
+pinned Java unchanged. Next resolver/equality/hash/monitor and header/birth/ABI
+integration batches retain all original scope. No JVM shortcut. GoalACTIVE.
+
 A963 NATIVE LOADING REFUSAL VERIFIED — CLI GOAL ACTIVE / UNFULFILLED
 Read docs/commons-cli-native-baseline-and-loading-checkpoint.txt. Fresh A962
 Native full26+oracle: originaljavac0, emission/parse0failed, RustFAIL4 in Converter;

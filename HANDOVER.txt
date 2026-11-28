@@ -1,3 +1,32 @@
+A964 — NATIVE URL CONSTRUCTOR CORE VERIFIED / CLI GOAL ACTIVE, UNFULFILLED
+Read docs/commons-cli-native-url-constructor-checkpoint.txt, then A963 note.
+New runtime/java-net-url is NONINTEGRATED. Fresh frozenR4 verification at
+ .tmp/a964-native-url-component-r4/RESULT.json: PASS component-only;402 constructor
+ observations (201each IPprofile),201 getter outcomes/98successful node-topology
+ vectors,10runtime+2compilefail contracts. Actual8MiB stack, nativehost PATHempty/
+ JAVA_HOMEunavailable, all source/tool/artifact guards equal and children reaped.
+Library08913fae /testhost53d68680 retained with source/target/dep-info. No normal
+translator rebuild necessary: existing src/runtime code and producer unchanged.
+Core has real Arc ownership, UTF16 parser/builtin handler algorithms, explicit
+handler/IP inputs, true nullable states, wrapped retained causes and parser text
+nodes preserving field aliases. Not JavaString transport or provider admission.
+No fake Default/EqHash. No process-global factory/provider/property semantics,
+DNS/equality/hash/connections or full CLI native acceptance are claimed.
+Next: verify real URL Object operations/resolver/cache/monitor effects; materialize
+JavaString headers once per node (protocols NOT interned); then migrate BOTH
+stdlib URLdefinitions plus shell assembly fallback and every resource/metadata
+birth. Do not give old string wrappers a real original-owner header. Join ctor,
+methodref/SAM/generic erasure/TypeHandler in coherent batch before full26 rerun.
+Canonical complete provider equals/hash dispatch preserves operations; absent
+provider fallback/JavaErasedValue PartialEq can use identity, so NO partial URL
+provider. Direct-native header whitelist must join too; see checkpoint next steps.
+Latest fullCLI still A962FAIL4 (before A963 refuse patch); known-class reflection
+registry/constructor liveness/init/identity/cause work remains. No JVM campaign.
+Preserve all pins/A663/offlineCargo, acceptedNative work and A963 verified pair.
+Free about2.5GiB; keep2GiB reserve/one heavybuild. Component tests are cheap and
+use maintained scripts/verify-native-url-runtime.py. All jobs terminal.
+Parallel review remains authorized; agents read-only under active source guards.
+
 A963 — NATIVE REFUSAL BATCH COMPILES /21FOCUSED PASS — CLI UNFULFILLED
 Read docs/commons-cli-native-baseline-and-loading-checkpoint.txt, then
  docs/commons-cli-native-scope-correction.txt. GoalACTIVE, Native-only; no JVM/JNI

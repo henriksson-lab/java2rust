@@ -1,0 +1,123 @@
+A964 — NATIVE URL CONSTRUCTOR COMPONENT VERIFIED — CLI GOAL UNFULFILLED
+2026-11-28. Native Rust only; no JVM/JNI/Java-process production fallback.
+
+What changed
+runtime/java-net-url is a new isolated native component, NOT a registered
+translator/runtime provider. No existing translator or accepted runtime code
+changed. The old JavaNetURL wrappers and whole CLI remain unaccepted.
+The component implements URL(String) parsing over lossless UTF16, a retained
+Arc owner, fresh construction/retained clones, nullable components, signed Java
+ports, the pinned builtin handler algorithms and malformed/cause contracts.
+It does not use a normalized UTF8 URL library or a table of example URL outputs.
+
+Handler selection and IP-literal policy are explicit constructor inputs.
+ClosedBuiltinHandlers describes a declared unmodified default-handler world;
+it is not a proof about an arbitrary Java process's factory/providers/properties.
+Unproved selection and untranslated Java handlers are separate capability errors,
+not fabricated MalformedURLException/unknown-protocol/ClassNotFoundException.
+All eight installed default handlers are represented: http/https/ftp/file/jar/
+jrt/jmod/mailto. JMOD construction does not require !/ or open a connection.
+Ordinary handlers and DNS are Native implementation work; arbitrary untranslated
+handler code supplied later is outside the executable input of a static artifact.
+
+Whole-path representation findings addressed before integration
+The scalar parser audit uncovered valid nullable path/file states in legacy JAR
+prefix cases. Parts retains absence separately from empty strings.
+Getter Strings also carry observable alias relations. Native TextNodes record
+substring/retention provenance: repeated getters retain nodes; private equal
+texts never merge; empty-literal nodes share; file aliases path without a query;
+authority may share host; query-present file and each external form are fresh.
+Fresh URL constructions have distinct private protocol nodes, including file/
+jar/jrt. Protocols are NOT blindly interned. These are node provenance, not actual
+JavaString headers: the eventual bridge must materialize one real header per
+node, use the existing literal-empty header, retain it in shared bridge state,
+and return fresh external-form headers. Input-JavaString header conversion is
+not implemented or verified by this component.
+URL owner allocation addresses are nonretaining tokens; caches must retain owners.
+No fake Default or payload-derived Eq/Hash exists. Two compile-fail API contracts
+ensure neither facility accidentally admits this partial object implementation.
+
+Current authoritative verification
+ .tmp/a964-native-url-component-r4/RESULT.json
+ PASS_NATIVE_URL_CONSTRUCTOR_COMPONENT_NOT_CLI_ACCEPTANCE
+ Frozen source scope: new component, sibling native text-case dependency,
+ original Java observers and maintained verification recipes. Exact source/tool/
+ artifact guards equal at end; every started child reaped.
+ Pinned JDK19 modules SHA256
+ 9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60
+ Fresh independent original javac and observations PASS.201 constructor cases
+ under each of two startup IP policies match native scalar fields/errors:402
+ case observations, including199 successful constructions and203 errors.
+ Original getter observer checks201 outcomes;98 successful field-node topology
+ vectors match, with103 constructor failures. Its extra input-header comparison
+ is original-only evidence; actual JavaString transport remains unverified.
+ Native10/10 nonzero runtime contracts PASS, including alias/thread/callback
+ escape, fresh failures, retained causes, explicit handler failure, null/empty
+ states and both IP modes. Two compile-fail doc contracts PASS.
+ Actual RUST_MIN_STACK=8388608. Native host PATH empty and JAVA_HOME deliberately
+ unavailable; direct native dependency closure is only URL + text-case crates.
+ Normal component rlib
+ 08913faeaec27e581a80ce8f708ad50b71d939908f9ae6b63aa78cecbe6e2b89
+ Native test host
+ 53d6868068aa3047a5299381821436d82098b59a4c4ba1f1c7bfc37d2e658628
+ Cargo JSON plus retained dep-info associate these actual outputs with frozen
+ inputs. Library dep-info excludes golden URL fixtures; those belong to tests.
+ The131080-byte character asset is regenerated and compared against every BMP
+ char in the pinned JDK; it is intrinsic property data, not URL sample results.
+ Supplementary whitespace absence is checked; ROOT casing reuses existing pinned
+ native text-case data. Native IP grammar differs from stdIpv6Addr, preserving
+ value-bounded overlong zero groups, dotted tails, opaque zones and policy digits.
+
+Maintained replay
+ python3 -B scripts/verify-native-url-runtime.py --out .tmp/native-url-fresh
+Output must be fresh. Optional --jdk-home must have the exact pinned module image.
+The runner regenerates originals/data, authenticates native artifacts and runs
+nonzero exact test cohorts with correct stack/environment. It is NOT a full CLI
+acceptance runner or proof of Java process-global handler selection.
+R1 verifier failed after compiling because rustc dep-info paths were mistakenly
+resolved against runner cwd instead of Cargo package cwd; receipt preserved.
+R2 verified scalar/owner contracts; R3 added node topology; R4 makes success-vector
+counts explicit. No failed result was relabeled as a Native pass.
+
+Original/static auxiliary evidence (never Native parity claims)
+ .tmp/a964-native-url-readonly-evidence/RECEIPT.json and0..10.stdout:
+ URL/URLStreamHandler/DefaultFactory/default-handler bytecode; javap+module guards.
+ .tmp/a964-native-url-ip-review/RECEIPT.json: IP validation/host exclusion rules.
+ .tmp/a964-url-getter-alias-original-r1/RESULT.json:18 original getter rows.
+ .tmp/a964-url-field-identities-original-r1/RESULT.json:201 getter observations.
+ .tmp/a964-native-url-original-r{2,3}/RESULT.json: preliminary scalar/data originals.
+These are distinct from R4's fresh actual verification. Early scratch remains.
+
+Next coherent Native integration batches
+1. Implement and independently verify genuine Java URL equality/hash, resolver
+   and retained address/hash state, including default-port equivalence and handler
+   differences. Preserve actual operation ordering/cache effects, even for same
+   reference. Do not hold ordinary cache/payload locks across DNS or callbacks.
+   Java monitor/reentrancy and -1 hash sentinel need explicit treatment.
+2. Materialize real JavaString headers from nodes and preserve their sharing;
+   implement actual class/ancestry/text/equality/hash/sync owner recipe. No
+   transport-only registration or capability weakening to get compilation.
+3. Migrate ALL URL births. There are two stdlib definitions (:9365,:12183) AND a
+   package-assembly fallback in scripts/translate-focused-package.sh:2837.
+   ClassLoader/resource/ProtectionDomain producers currently use unchecked new.
+   Converge them on real owner/checked provenance or reject unimplemented uses
+   honestly. Do not manufacture a genuine header for an old string facade.
+4. Join nullable UTF16 constructor ABI, selected method-reference authority,
+   source generic/SAM erasure and TypeHandler recovery as a coherent batch.
+   Preserve real null path/file getter schemas. Keep original Java pins/bodies
+   untouched; add actual Converter -> Class-keyed map -> TypeHandler alias/cause
+   fixtures. Run full Native corpus only after substantial integration.
+
+Verified framework lookahead: complete canonical/provider Object equality does
+invoke the selected operation for same-reference operands; provider hash also
+routes through its operation. However JavaErasedValue::PartialEq and absent-
+provider fallback use identity. Direct equals admission has a finite whitelist
+in lower_external_original_reference::native_builtin_header. A genuine URL must
+join the whole route, not just runtime registry entries. Source SAM/echo/map/list
+paths and null/wrong-type operands need whole-path probes. No current URL-provider
+failure is claimed because URL has NOT been registered.
+
+No new full Native CLI compilation/parity. Latest full-scope measurement remains
+A962 (before A963 loading refusal), all26+oracle emitted, originaljavac0, RustFAIL4.
+Known-class reflection/executable constructor plan still required; no JVM shortcut.
+A663 remains unverified/unpromoted. Preserve accepted Numbers/RNG/CSV and pins.

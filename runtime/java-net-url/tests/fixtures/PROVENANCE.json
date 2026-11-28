@@ -1,0 +1,36 @@
+{
+  "source_oracle": "tests/fixtures/native_url/UrlParserOracle.java",
+  "source_oracle_sha256": "18638aa392172d9749575a41f6c3783763a80debff6074f3b493214e1f5d8646",
+  "rows_per_profile": 201,
+  "jdk_modules_sha256": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+  "profiles": {
+    "default": {
+      "jdk.net.allowAmbiguousIPAddressLiterals": "false",
+      "expected": "absolute-expected.tsv"
+    },
+    "ambiguous": {
+      "jdk.net.allowAmbiguousIPAddressLiterals": "true",
+      "expected": "absolute-ambiguous-expected.tsv"
+    }
+  },
+  "sha256": {
+    "absolute-inputs.tsv": "1f6e9edba9421974293001215a10bea6eb0446f6e429542334abab0bf89ff06a",
+    "absolute-expected.tsv": "d5b72c79d8dc375ad9677347294698b17b646282153a65a00190f0b1b53bd48f",
+    "absolute-ambiguous-expected.tsv": "4b4da67459dbcb2d995ae35df01ca341fb2cc66e2f2e7f840aa926e65c12fea9",
+    "getter-identities.tsv": "5c9c90575aa2a0a4fbc24b03fcb633c5dcacd54ea63376513368d44fef53bdef"
+  },
+  "scope": "independent original observations, not implementation lookup data; no CLI acceptance",
+  "getter_identity_oracle": {
+    "source": "tests/fixtures/native_url/UrlGetterIdentityOracle.java",
+    "source_sha256": "ad98057b3d2cb7341db16ba5a385da2cf4a0218a563b72a44b142e7077eac1a6",
+    "observed_rows": 201,
+    "native_field_node_columns": [
+      "repeated getters",
+      "cross-field sharing",
+      "empty literal",
+      "fresh construction protocol sharing",
+      "fresh external form"
+    ],
+    "input_java_string_header_identity": "original-only observation; native bridge not implemented"
+  }
+}

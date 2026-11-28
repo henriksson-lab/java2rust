@@ -1,0 +1,201 @@
+null	ERROR
+empty	ERROR
+relative	ERROR
+http	OK	11111111	1=3,	00000000	false	true	false
+https	OK	11111111		00000000	false	true	false
+ftp	OK	11111111	1=3,4=7,	00000000	false	true	false
+file	OK	11111111	4=7,	00010000	false	true	false
+file-host	OK	11111111	1=3,4=7,	00000000	false	true	false
+jar	OK	11111111	4=7,	00010000	false	true	false
+jrt	OK	11111111	4=7,	00010000	false	true	false
+jmod	OK	11111111	4=7,	00010000	false	true	false
+mailto	OK	11111111	4=7,	00010000	false	true	false
+unknown	ERROR
+mixed-case	OK	11111111	1=3,4=7,	00000000	false	true	false
+dots	OK	11111111	1=3,4=7,	00000000	false	true	false
+unicode	OK	11111111	1=3,	00000000	false	true	false
+surrogate	OK	11111111	1=3,4=7,	00000000	false	true	false
+base-000	OK	11111111	3=4,3=7,4=7,	00011001	false	true	false
+base-001	OK	11111111	3=4,3=6,3=7,4=6,4=7,6=7,	00011011	false	true	false
+base-002	OK	11111111	3=4,3=5,4=5,	00011100	false	true	false
+base-003	OK	11111111	3=4,3=5,3=6,4=5,4=6,5=6,	00011110	false	true	false
+base-004	OK	11111111	4=7,	00010000	false	true	false
+base-005	OK	11111111	1=3,4=7,	01010000	false	true	false
+base-006	OK	11111111	4=7,	00010000	false	true	false
+base-007	OK	11111111	4=7,	00010000	false	true	false
+base-008	OK	11111111	1=3,4=7,	00001001	false	true	false
+base-009	OK	11111111	1=3,	00001000	false	true	false
+base-010	OK	11111111	1=3,5=6,	00000110	false	true	false
+base-011	OK	11111111	1=3,	00000000	false	true	false
+base-012	OK	11111111	1=3,4=7,	00000000	false	true	false
+base-013	OK	11111111	4=7,	00000000	false	true	false
+base-014	OK	11111111	4=7,	00100000	false	true	false
+base-015	OK	11111111	4=7,	00010000	false	true	false
+base-016	OK	11111111	4=7,	00000000	false	true	false
+base-017	OK	11111111	4=7,	00000000	false	true	false
+base-018	OK	11111111	4=7,	00000000	false	true	false
+base-019	ERROR
+base-020	OK	11111111	4=7,	00000000	false	true	false
+base-021	ERROR
+base-022	OK	11111111	4=7,	00000000	false	true	false
+base-023	ERROR
+base-024	ERROR
+base-025	ERROR
+base-026	ERROR
+base-027	OK	11111111	4=7,	00000000	false	true	false
+base-028	OK	11111111	4=7,	00000000	false	true	false
+base-029	ERROR
+base-030	ERROR
+base-031	ERROR
+base-032	OK	11111111	4=7,	00000000	false	true	false
+base-033	OK	11111111	1=3,4=7,	00000000	false	true	false
+base-034	OK	11111111	1=3,4=7,	00000000	false	true	false
+base-035	ERROR
+base-036	OK	11111111	1=3,4=7,	00000000	false	true	false
+base-037	ERROR
+base-038	OK	11111111	1=3,4=7,	00000000	false	true	false
+base-039	OK	11111111	1=3,4=7,	00000000	false	true	false
+base-040	OK	11111111	4=7,	00000000	false	true	false
+base-041	OK	11111111	4=7,	00010000	false	true	false
+lex-000	OK	11111111	1=3,4=7,	00000000	false	true	false
+lex-001	OK	11111111	1=3,4=7,	00000000	false	true	false
+lex-002	OK	11111111	1=3,4=7,	00000000	false	true	false
+lex-003	ERROR
+lex-004	OK	11111111	1=3,4=7,	00000000	false	true	false
+lex-005	ERROR
+lex-006	ERROR
+lex-007	ERROR
+lex-008	ERROR
+lex-009	ERROR
+lex-010	ERROR
+lex-011	ERROR
+lex-012	ERROR
+lex-013	ERROR
+lex-014	OK	11111111	4=7,	00010000	false	true	false
+handler-000	OK	11111111	4=7,	00010000	false	true	false
+handler-001	OK	11111111		00000000	false	true	false
+handler-002	OK	11111111	4=7,	00010000	false	true	false
+handler-003	OK	11111111	4=7,	00000000	false	true	false
+handler-004	ERROR
+handler-005	ERROR
+handler-006	ERROR
+handler-007	OK	11111111	4=7,	00010000	false	true	false
+handler-008	OK	11111111		00010000	false	true	false
+handler-009	OK	11111111	4=7,	00010000	false	true	false
+handler-010	ERROR
+handler-011	ERROR
+handler-012	OK	11111111	4=7,	00010000	false	true	false
+handler-013	OK	11111111	4=7,	00010000	false	true	false
+handler-014	OK	11111111	4=7,	00010000	false	true	false
+handler-015	ERROR
+handler-016	ERROR
+handler-017	ERROR
+handler-018	OK	11111111		00010000	false	true	false
+handler-019	OK	11111111	4=7,	00010000	false	true	false
+handler-020	OK	11111111	1=3,4=7,	00000000	false	true	false
+handler-021	OK	11111111		00010000	false	true	false
+handler-022	OK	11111111	4=7,	00010000	false	true	false
+handler-023	OK	11111111	1=3,	00000000	false	true	false
+host-unit-000	ERROR
+host-unit-001	ERROR
+host-unit-002	ERROR
+host-unit-003	ERROR
+host-unit-004	ERROR
+host-unit-005	ERROR
+host-unit-006	ERROR
+host-unit-007	ERROR
+host-unit-008	ERROR
+host-unit-009	ERROR
+host-unit-010	ERROR
+host-unit-011	ERROR
+host-unit-012	ERROR
+host-unit-013	ERROR
+host-unit-014	ERROR
+host-unit-015	ERROR
+host-unit-016	ERROR
+host-unit-017	ERROR
+host-unit-018	ERROR
+host-unit-019	ERROR
+host-unit-020	ERROR
+host-unit-021	ERROR
+host-unit-022	ERROR
+host-unit-023	ERROR
+host-unit-024	ERROR
+host-unit-025	ERROR
+host-unit-026	ERROR
+host-unit-027	ERROR
+host-unit-028	ERROR
+host-unit-029	ERROR
+host-unit-030	ERROR
+host-unit-031	ERROR
+host-unit-032	ERROR
+host-unit-033	ERROR
+host-unit-034	ERROR
+host-unit-035	ERROR
+host-unit-036	ERROR
+host-unit-037	ERROR
+host-unit-038	ERROR
+host-unit-039	ERROR
+host-unit-040	ERROR
+host-unit-041	ERROR
+host-unit-042	ERROR
+host-unit-043	ERROR
+host-unit-044	ERROR
+host-unit-045	ERROR
+host-unit-046	ERROR
+host-unit-047	ERROR
+host-unit-048	ERROR
+host-unit-049	ERROR
+host-unit-050	OK	11111111	1=3,4=7,	00000000	false	true	false
+host-unit-051	OK	11111111	1=3,4=7,	00000000	false	true	false
+host-unit-052	OK	11111111	1=3,4=7,	00000000	false	true	false
+host-unit-053	OK	11111111	1=3,4=7,	00000000	false	true	false
+host-unit-054	OK	11111111	1=3,4=7,	00000000	false	true	false
+host-unit-055	OK	11111111	1=3,4=7,	00000000	false	true	false
+ip-000	OK	11111111	1=3,4=7,	00000000	false	true	false
+ip-001	OK	11111111	1=3,4=7,	00000000	false	true	false
+ip-002	OK	11111111	1=3,4=7,	00000000	false	true	false
+ip-003	OK	11111111	1=3,4=7,	00000000	false	true	false
+ip-004	ERROR
+ip-005	OK	11111111	1=3,4=7,	00000000	false	true	false
+ip-006	ERROR
+ip-007	ERROR
+ip-008	OK	11111111	1=3,4=7,	00000000	false	true	false
+ip-009	OK	11111111	1=3,4=7,	00000000	false	true	false
+ip-010	ERROR
+ip-011	ERROR
+ip-012	ERROR
+ip-013	ERROR
+ip-014	ERROR
+ip-015	ERROR
+parser-000	OK	11111111		00010000	false	true	false
+parser-001	OK	11111111		00010000	false	true	false
+parser-002	ERROR
+parser-003	ERROR
+parser-004	OK	11111111	4=7,	00010000	false	true	false
+parser-005	OK	11111111		00010000	false	true	false
+parser-006	OK	11111111		00010000	false	true	false
+parser-007	OK	11111111	1=3,	00000000	false	true	false
+parser-008	OK	11111111	1=3,4=7,	00000000	false	true	false
+review-000	OK	11111111		00000000	false	true	false
+review-001	OK	11111111	4=7,	00010000	false	true	false
+review-002	OK	11111111	2=3,4=7,	00110000	false	true	false
+review-003	OK	11111111	1=3,4=7,	00000000	false	true	false
+review-004	ERROR
+review-005	OK	11111111	1=3,4=7,	00000000	false	true	false
+review-006	ERROR
+review-007	OK	11111111	1=3,4=7,	00000000	false	true	false
+review-008	ERROR
+review-009	OK	11111111	1=3,4=7,	00000000	false	true	false
+review-010	ERROR
+review-011	OK	11111111	1=3,4=7,	00000000	false	true	false
+review-012	ERROR
+review-013	ERROR
+review-014	ERROR
+review-015	OK	11111111	1=3,4=7,	00000000	false	true	false
+review-016	OK	11111111	1=3,4=7,	00000000	false	true	false
+review-017	OK	11111111	4=7,	00010000	false	true	false
+review-018	OK	11111111		00010000	false	true	false
+review-019	ERROR
+review-020	OK	11111111	4=7,	00010000	false	true	false
+review-021	ERROR
