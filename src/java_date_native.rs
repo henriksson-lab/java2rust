@@ -34,11 +34,9 @@ fn java_date_environment() -> std::sync::Arc<java_date_environment::JavaDateEnvi
     }).clone()
 }
 fn java_date_now_millis() -> i64 {
-    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-        Ok(duration) => duration.as_millis() as i64,
-        Err(error) => (error.duration().as_millis() as i64).wrapping_neg(),
-    }
+    java_native_process_current_time_millis()
 }
+
 fn java_date_calendar_policy(profile: &java_date_runtime::format_profile::FormatProfile)
     -> java_fixed_date_format::JavaFixedDateCalendar
 {

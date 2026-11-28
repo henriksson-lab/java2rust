@@ -735,6 +735,7 @@ impl<'a> EffectiveFacts<'a> {
         if self.native_print_writer_reference_carrier(&ty) { return true; }
         if self.native_date_reference_carrier(&ty) { return true; }
         if self.native_url_reference_carrier(&ty) { return true; }
+        if self.native_reflection_constructor_reference_carrier(&ty) { return true; }
         // The immutable File wrapper retains a real original Arc. Its finite
         // current provider receipt, not its spelling or arbitrary Rust Clone,
         // permits reference alias copies; lowering replays lexical slot proof.
@@ -785,6 +786,10 @@ impl<'a> EffectiveFacts<'a> {
             && crate::external_original_reference_provider::selected(
                 ty, &crate::types::TypeEnv::default(), self.facts,
             ).is_some_and(|recipe| recipe.is_default_native_date())
+    }
+
+    pub(crate) fn native_reflection_constructor_reference_carrier(&self, ty: &JavaType) -> bool {
+        crate::native_reflection_provider::selected_constructor(crate::types::without_nullable(ty), self.facts)
     }
 
     /// The selected URL retains its monitor, field Strings and service world

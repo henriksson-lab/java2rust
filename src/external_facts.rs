@@ -49,6 +49,9 @@ pub fn parse_external_facts(source: &str) -> ExternalFactsParse {
         }
         let parts = line.split_whitespace().collect::<Vec<_>>();
         match parts.as_slice() {
+            ["native-executable-classes", "compiled-source-classpath"] => {
+                facts.native_executable_class_profile=Some(crate::facts::NativeExecutableClassProfile::CompiledSourceClasspath);
+            }
             ["native-process-launch", "linux-gnu64-utf8-classpath"] => {
                 facts.native_process_launch_profile=Some(crate::facts::NativeProcessLaunchProfile::LinuxGnu64Utf8Classpath);
                 facts.java_string_identity_representation=true;

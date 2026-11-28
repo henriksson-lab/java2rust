@@ -12,6 +12,9 @@ pub(crate) struct SourceEmissionPlan {
     aliases: BTreeMap<String, BTreeSet<String>>,
     local_identities: BTreeMap<String,crate::original_java_authority::OriginalDeclarationId>,
     rejected_local_wires: BTreeSet<String>,
+    named_identities: BTreeMap<String, crate::original_java_authority::OriginalDeclarationId>,
+    rejected_named_owners: BTreeSet<String>,
+    native_executable_seed: Option<Result<std::sync::Arc<crate::native_executable_classes::NativeExecutableCatalogueSeed>, String>>,
 }
 
 impl SourceEmissionPlan {
@@ -28,6 +31,9 @@ impl SourceEmissionPlan {
             aliases: BTreeMap::new(),
             local_identities: BTreeMap::new(),
             rejected_local_wires: BTreeSet::new(),
+            named_identities: BTreeMap::new(),
+            rejected_named_owners: BTreeSet::new(),
+            native_executable_seed: None,
         };
         &EMPTY
     }
@@ -57,6 +63,17 @@ impl SourceEmissionPlan {
             }
             _ => declared.clone(),
         };
+        if let Some(identity) = ty.original_declaration.as_ref()
+            && identity.matches_type_declaration(ty)
+            && ty.source_names.as_ref().is_some_and(|names|
+                names.canonical == owner && names.original_declaration.as_ref() == Some(identity))
+        {
+            if self.named_identities.get(&owner).is_some_and(|old| old != identity) {
+                self.rejected_named_owners.insert(owner.clone());
+            } else {
+                self.named_identities.insert(owner.clone(), identity.clone());
+            }
+        }
         let rust_name = crate::java_naming::rust_name_for_java_named_type(&declared);
         self.owners.insert(owner.clone(), rust_name.clone());
         let mut declaration_aliases = vec![
@@ -102,10 +119,10 @@ impl SourceEmissionPlan {
     }
 
     pub(crate) fn rust_owner(&self, owner: &str) -> Option<&str> {
-        if self.rejected_local_wires.contains(owner){return None;}
+        if self.rejected_local_wires.contains(owner) || self.rejected_named_owners.contains(owner) {return None;}
 
         if self.aliases.get(owner).is_some_and(|owners| owners.len() != 1
-            || owners.iter().any(|target|self.rejected_local_wires.contains(target))) {
+            || owners.iter().any(|target|self.rejected_local_wires.contains(target) || self.rejected_named_owners.contains(target))) {
             return None;
         }
         if let Some(rust_name) = self.owners.get(owner) {
@@ -133,6 +150,46 @@ impl SourceEmissionPlan {
 
     pub(crate) fn java_owners(&self) -> impl Iterator<Item = &str> {
         self.owners.keys().filter(|owner|!self.rejected_local_wires.contains(owner.as_str())).map(String::as_str)
+    }
+
+    pub(crate) fn prepare_native_executable_classes(&mut self, program: &Program, facts: &crate::facts::FactSet) {
+        self.native_executable_seed = facts.native_executable_class_profile.map(|_| {
+            crate::native_executable_classes::NativeExecutableCatalogueSeed::from_emitted_program(program, self)
+                .map(std::sync::Arc::new)
+        });
+    }
+
+    pub(crate) fn native_executable_seed(&self) -> Option<Result<&crate::native_executable_classes::NativeExecutableCatalogueSeed, &str>> {
+        self.native_executable_seed.as_ref().map(|seed| seed.as_deref().map_err(String::as_str))
+    }
+
+    /// Reflection publishes an original Object owner. Feed this demand through
+    /// the ordinary storage/capture closure before signatures and on each
+    /// provider iteration; metadata rows alone request no allocation.
+    pub(crate) fn native_constructor_header_requirements(&self, program: &Program)
+        -> Result<BTreeMap<String, crate::storage_strategy::StoragePlacement>, String>
+    {
+        let Some(seed) = self.native_executable_seed() else { return Ok(BTreeMap::new()); };
+        let seed = seed.map_err(str::to_owned)?;
+        let mut requirements = BTreeMap::new();
+        for target in seed.constructor_roots() {
+            let (owner, _) = target.resolve(program)
+                .ok_or("native constructor demand no longer matches its emitted declaration")?;
+            requirements.insert(owner.name.clone(), crate::storage_strategy::StoragePlacement::new(true, false, false));
+        }
+        Ok(requirements)
+    }
+
+    /// Exact emitted syntax identity only. Initialization, constructor bodies
+    /// and solved storage still need their own current executable receipts.
+    pub(crate) fn contains_exact_named_declaration(&self, ty: &TypeDecl) -> bool {
+        let Some(names) = ty.source_names.as_ref() else { return false; };
+        let Some(identity) = ty.original_declaration.as_ref() else { return false; };
+        names.original_declaration.as_ref() == Some(identity)
+            && identity.matches_type_declaration(ty)
+            && self.named_identities.get(&names.canonical) == Some(identity)
+            && !self.rejected_named_owners.contains(&names.canonical)
+            && self.rust_owner(&names.binary).is_some()
     }
 
     pub(crate) fn contains_declaration(&self, ty: &TypeDecl) -> bool {

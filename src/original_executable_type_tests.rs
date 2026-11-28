@@ -156,7 +156,7 @@ fn owned_field_rhs_class_literal_requires_exact_field_and_genuine_type_site() {
 }
 
 #[test]
-fn literal_origin_is_jvm_only_exact_and_sticky_across_foreign_reattachment() {
+fn literal_type_origin_is_native_and_jvm_exact_and_sticky_across_foreign_reattachment() {
     let source = "class P { Class<?> a=String.class; Class<?> b=String.class; }";
     let native = crate::parser::parse_java_source(source);
     let jvm = crate::parser::parse_java_source_for_jvm(source);
@@ -173,11 +173,9 @@ fn literal_origin_is_jvm_only_exact_and_sticky_across_foreign_reattachment() {
             })
             .collect::<Vec<_>>()
     };
-    assert!(
-        origins(&native)
-            .iter()
-            .all(|origin| origin == &Default::default())
-    );
+    assert!(!native.original_syntax.captures_value_origins());
+    assert!(jvm.original_syntax.captures_value_origins());
+    assert_eq!(origins(&native), origins(&jvm));
     let captured = origins(&jvm);
     assert_eq!(captured.len(), 2);
     assert!(
@@ -200,6 +198,26 @@ fn literal_origin_is_jvm_only_exact_and_sticky_across_foreign_reattachment() {
     let mut synthetic = crate::original_java_authority::ClassLiteralExprOrigin::default();
     synthetic.attach(&jvm.original_syntax);
     assert!(synthetic.original_site().is_none());
+
+    // TYPE syntax identity does not opt native values, fields or conditional
+    // expressions into the separate JVM-origin representation policy.
+    let values = crate::parser::parse_java_source(
+        "class P { Object x; Object read(boolean b) { return b ? x : this.x; } }",
+    );
+    let mut value_count = 0;
+    let mut conditional_count = 0;
+    crate::semantic_analysis::walk_program_exprs(&values.program, &mut |expr| {
+        if let Some(origin) = expr.value_origin() {
+            value_count += 1;
+            assert_eq!(origin, &Default::default());
+        }
+        if let Expr::Ternary { origin, .. } = expr {
+            conditional_count += 1;
+            assert_eq!(origin, &Default::default());
+        }
+    });
+    assert!(value_count >= 2);
+    assert_eq!(conditional_count, 1);
 }
 
 #[test]

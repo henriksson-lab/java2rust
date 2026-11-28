@@ -1729,6 +1729,56 @@ pub(crate) struct OriginalTypeCensusReceipt {
     parent_owners: Vec<OriginalParentDeclarationOwner>,
     // General javac-selected superclass roots; distinct from Spliterator binding.
     superclass_owners: Vec<OriginalSelectedSuperclassOwner>,
+    class_literals: Option<Vec<PreparedClassLiteralIdentity>>,
+}
+
+/// A captured original TYPE identity and the exact compiler-published operand
+/// schema. It grants neither class loading nor allocation/body authority.
+#[derive(Debug)]
+pub(crate) struct PreparedClassLiteralIdentity {
+    site: crate::original_java_authority::OriginalExecutableTypeSiteId,
+    selected: Option<(OriginalJavaTypeSelection, String)>,
+    prepared_type: Option<JavaType>,
+}
+impl PreparedClassLiteralIdentity {
+    pub(crate) fn selected(&self) -> Option<&OriginalJavaTypeSelection> {
+        self.selected.as_ref().map(|(selected, _)| selected)
+    }
+    pub(crate) fn erasure_descriptor(&self) -> Option<&str> {
+        self.selected.as_ref().map(|(_, descriptor)| descriptor.as_str())
+    }
+    pub(crate) fn java_binary_name(&self) -> Result<String, String> {
+        use OriginalJavaTypeSelection as T;
+        let (selected, descriptor) = self.selected.as_ref()
+            .ok_or("owned class literal lacks an observed original TYPE selection")?;
+        fn identity(ty: &T) -> Result<(String, String), String> {
+            Ok(match ty {
+                T::Declared { binary_name, .. } =>
+                    (binary_name.clone(), format!("L{};", binary_name.replace('.', "/"))),
+                T::Array(element) => {
+                    let (_, component) = identity(element)?;
+                    let descriptor = format!("[{component}");
+                    (descriptor.replace('/', "."), descriptor)
+                }
+                T::Primitive(name) => {
+                    let code = match name.as_str() {
+                        "boolean" => "Z", "byte" => "B", "short" => "S", "char" => "C",
+                        "int" => "I", "long" => "J", "float" => "F", "double" => "D",
+                        _ => return Err("unproved class literal primitive selection".into()),
+                    };
+                    (name.clone(), code.into())
+                }
+                T::Void => ("void".into(), "V".into()),
+                T::TypeVariable { .. } | T::Wildcard { .. } =>
+                    return Err("class literal TYPE selection is not a reifiable class identity".into()),
+            })
+        }
+        let (name, expected) = identity(selected)?;
+        if &expected != descriptor {
+            return Err("owned class literal TYPE graph/descriptor mismatch".into());
+        }
+        Ok(name)
+    }
 }
 #[derive(Debug)]
 struct OriginalSelectedSuperclassOwner {
@@ -1811,6 +1861,11 @@ pub(crate) struct PreparedOriginalTypeUnits {
     _census: OriginalTypeCensusReceipt,
     namespace: Program,
     inputs: Vec<Program>,
+    // Actual resolver-owned spelling changes, not mutable prepared snapshots.
+    // One exact schema per original site; conflicting publications fail closed.
+    resolved_class_literal_types: std::sync::Mutex<Vec<(
+        crate::original_java_authority::OriginalExecutableTypeSiteId, JavaType,
+    )>>,
 }
 pub(crate) type PreparedOriginalTypeReplay = std::sync::Arc<PreparedOriginalTypeUnits>;
 
@@ -1823,9 +1878,83 @@ pub(crate) struct PreparedOriginalMethod<'a> {
     pub(crate) method: &'a MethodDecl,
 }
 impl PreparedOriginalTypeUnits {
+    pub(crate) fn has_owned_class_literal_authority(&self) -> bool {
+        self._census.class_literals.is_some()
+    }
     pub(crate) fn namespace(&self) -> &Program { &self.namespace }
     pub(crate) fn units(&self) -> &[Program] { &self.inputs }
     pub(crate) fn raw_value_origin_policies(&self) -> &[(String, bool)] { &self._census.raw_value_origin_policies }
+    pub(crate) fn class_literal_identity(
+        &self,
+        ty: &JavaType,
+        origin: &crate::original_java_authority::ClassLiteralExprOrigin,
+        context: &crate::original_java_authority::OriginalExecutableContext,
+    ) -> Result<Option<&PreparedClassLiteralIdentity>, String> {
+        let Some(rows) = &self._census.class_literals else { return Ok(None); };
+        let site = origin.original_site()
+            .ok_or("owned class literal has a tainted or missing original site")?;
+        if site.executable_context() != context {
+            return Err("owned class literal moved to another executable context".into());
+        }
+        let mut matches = rows.iter().filter(|row| &row.site == site);
+        let row = matches.next().ok_or("owned class literal is outside the validated TYPE census")?;
+        let resolved = self.resolved_class_literal_types.lock()
+            .map_err(|_| "owned class literal resolver schema publication is poisoned")?;
+        let expected = resolved.iter().find(|(selected, _)| selected == site)
+            .map(|(_, ty)| ty).or(row.prepared_type.as_ref());
+        if matches.next().is_some() || expected != Some(ty) {
+            return Err("owned class literal does not match its published TYPE schema".into());
+        }
+        row.java_binary_name()?;
+        Ok(Some(row))
+    }
+    /// Retain only the literal schemas produced by the actual known resolver.
+    /// The permit cannot be constructed outside that resolver entry, and this
+    /// independently rechecks its original prepared input before publication.
+    pub(crate) fn publish_resolved_class_literal_schemas(
+        &self,
+        permit: crate::resolve::ResolvedClassLiteralPublication<'_>,
+    ) -> Result<(), String> {
+        if !self.contains_exact_input(permit.input()) {
+            return Err("literal resolver publication input differs from prepared frame".into());
+        }
+        let Some(rows) = &self._census.class_literals else { return Ok(()); };
+        let mut updates = Vec::new();
+        let mut failure = None;
+        crate::semantic_analysis::walk_program_exprs(permit.resolved(), &mut |expr| {
+            let Expr::ClassLiteral(ty, origin) = expr else { return; };
+            let Some(site) = origin.original_site() else { return; };
+            let mut found = rows.iter().filter(|row| &row.site == site);
+            let Some(row) = found.next() else {
+                failure = Some("resolved class literal is outside the original TYPE census".to_owned());
+                return;
+            };
+            if found.next().is_some() || row.prepared_type.is_none() {
+                failure = Some("resolved class literal lacks one published prepared schema".to_owned());
+                return;
+            }
+            if let Some((_, previous)) = updates.iter().find(|(selected, _)| selected == site) {
+                if previous != ty {
+                    failure = Some("resolved class literal site has conflicting current schemas".to_owned());
+                }
+            } else { updates.push((site.clone(), ty.clone())); }
+        });
+        if let Some(reason) = failure { return Err(reason); }
+        let mut published = self.resolved_class_literal_types.lock()
+            .map_err(|_| "owned class literal resolver schema publication is poisoned")?;
+        // Validate the complete transaction before exposing any new schemas.
+        for (site, ty) in &updates {
+            if published.iter().any(|(previous_site, previous)| previous_site == site && previous != ty) {
+                return Err("owned class literal resolver schema changed across publications".into());
+            }
+        }
+        for (site, ty) in updates {
+            if !published.iter().any(|(previous_site, _)| previous_site == &site) {
+                published.push((site, ty));
+            }
+        }
+        Ok(())
+    }
     /// The original declaration owning this parent slot, selected before
     /// String/header binding. Publication retains only that owner identity;
     /// neither generic children nor an executable native ABI follow from it.
@@ -1961,6 +2090,26 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     units: &mut [(&mut Program, &str)],
     binding: Option<OriginalTypeContextBinding<'_>>,
 ) -> Result<OriginalTypeCensusReceipt, Vec<String>> {
+    // This is the last raw-input boundary. Neither prepared AST names nor
+    // companion equals/hash contexts can create an executable TYPE receipt.
+    let class_literals = (|| -> Result<Option<Vec<PreparedClassLiteralIdentity>>, String> {
+        let Some(binding) = binding else { return Ok(None); };
+        if binding.units.len() != units.len() {
+            return Err("class literal TYPE path/role census length mismatch".into());
+        }
+        let inputs = units.iter().zip(binding.units).map(|((program, source), (path, role))|
+            OriginalTypeSelectionInput { path: *path, role: *role, source, program: &**program }
+        ).collect::<Vec<_>>();
+        let census = binding.context.validate_raw_units(&inputs)?;
+        let mut rows = Vec::new();
+        for (site, selected) in census.class_literal_identity_rows()? {
+            if rows.iter().any(|row: &PreparedClassLiteralIdentity| row.site == site) {
+                return Err("class literal TYPE census contains a duplicate original site".into());
+            }
+            rows.push(PreparedClassLiteralIdentity { site, selected, prepared_type: None });
+        }
+        Ok(Some(rows))
+    })();
     // A validated owned ParsedProgram retains policy even for a field-only
     // unit with no value-origin-bearing expression. Program equality alone
     // cannot distinguish those two legitimate parser products.
@@ -1990,6 +2139,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     let superclass_owners=capture_raw_selected_superclass_owners(units,hierarchy_owners.as_ref());
     let pending = bind_raw_units_with_original_type_context(units, binding);
     if !pending.is_empty() { return Err(pending); }
+    let class_literals = class_literals.map_err(|reason| vec![reason])?;
     let raw_value_origin_policies = raw_value_origin_policies
         .ok_or_else(|| vec!["raw parser policy requires an exact original-unit census".into()])?;
     fn anonymous_in_expr(expr: &Expr, ids: &mut Vec<crate::original_java_authority::OriginalAnonymousClassId>) {
@@ -2030,7 +2180,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     }).collect();
     let bound_units = units.iter().map(|(program, source)|
         ((**program).clone(), (*source).to_owned())).collect();
-    Ok(OriginalTypeCensusReceipt { frames, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners })
+    Ok(OriginalTypeCensusReceipt { frames, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners, class_literals })
 }
 /// Exact namespace assembly used by the owning translation entry point.
 #[derive(Debug, Clone, Copy)]
@@ -2092,13 +2242,117 @@ impl OriginalTypeCensusReceipt {
         if &merged != namespace {
             return Err("prepared TYPE namespace is not the complete prepared-unit merge".into());
         }
+        if let Some(rows) = &mut self.class_literals {
+            for input in inputs {
+                let mut failure = None;
+                crate::semantic_analysis::walk_program_exprs(input, &mut |expr| {
+                    let Expr::ClassLiteral(ty, origin) = expr else { return; };
+                    let Some(site) = origin.original_site() else { return; };
+                    let Some(row) = rows.iter_mut().find(|row| &row.site == site) else {
+                        failure = Some("prepared class literal has no raw TYPE census site".to_owned());
+                        return;
+                    };
+                    match &row.prepared_type {
+                        Some(previous) if previous != ty => failure = Some(
+                            "prepared class literal site has conflicting published TYPE schemas".to_owned()),
+                        Some(_) => {},
+                        None => row.prepared_type = Some(ty.clone()),
+                    }
+                });
+                if let Some(reason) = failure { return Err(reason); }
+            }
+        }
         // The pre-preparation census has been consumed. Keep only the frame
         // identities plus the separate prepared snapshots in the published
         // baseline, rather than retaining a second complete raw AST/source set.
         self.bound_units = None;
         Ok(std::sync::Arc::new(PreparedOriginalTypeUnits {
             _census: self, namespace: namespace.clone(), inputs: inputs.iter().map(|p| (*p).clone()).collect(),
+            resolved_class_literal_types: std::sync::Mutex::new(Vec::new()),
         }))
+    }
+}
+
+#[cfg(test)]
+mod owned_class_literal_identity_contracts {
+    use super::*;
+    use crate::original_java_authority::{
+        ClassLiteralExprOrigin, OriginalEncoding, OriginalExecutableContext,
+        OwnedOriginalAnalysisRequest, VerifiedOriginalEnvironment,
+    };
+    use std::sync::Arc;
+
+    #[test]
+    fn retained_literal_type_identity_rejects_changed_schema_context_and_origin() {
+        let source = "class LiteralIdentityProbe { static Class<?> first() { return ExceptionInInitializerError.class; } static Class<?> second() { return java.io.File[].class; } static Class<?> primitive() { return int.class; } static Class<?> nothing() { return void.class; } static class Inner {} static Class<?> nested() { return Inner.class; } }";
+        let root = std::env::temp_dir().join(format!("literal-identity-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("LiteralIdentityProbe.java");
+        std::fs::write(&path, source).unwrap();
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let environment = Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: "/usr/lib/jvm/java-19-openjdk-amd64".into(), source_files: vec![path.clone()],
+            encoding: OriginalEncoding::Utf8, workspace: root.join("analysis"),
+        }).unwrap());
+        let context = environment.type_selection_context(&[(path.clone(), OriginalTypeUnitRole::Primary, &parsed)]).unwrap();
+        let identities = [(Some(path.as_path()), OriginalTypeUnitRole::Primary)];
+        let mut current = parsed.program.clone();
+        let receipt = bind_raw_units_with_receipt_and_original_type_context(
+            &mut [(&mut current, source)], Some(OriginalTypeContextBinding { context: &context, units: &identities }),
+        ).unwrap();
+        let replay = receipt.seal_prepared(&current, &[&current], PreparedNamespaceMerge::PrimaryInput).unwrap();
+        let mut literals = Vec::new();
+        crate::semantic_analysis::walk_program_exprs(&current, &mut |expr| {
+            if let Expr::ClassLiteral(ty, origin) = expr { literals.push((ty.clone(), origin.clone())); }
+        });
+        assert_eq!(literals.len(), 5);
+        let names = literals.iter().map(|(ty, origin)| {
+            replay.class_literal_identity(ty, origin, origin.original_site().unwrap().executable_context())
+                .unwrap().unwrap().java_binary_name().unwrap()
+        }).collect::<Vec<_>>();
+        assert_eq!(names, ["java.lang.ExceptionInInitializerError", "[Ljava.io.File;", "int", "void", "LiteralIdentityProbe$Inner"]);
+        let (ty, origin) = &literals[0];
+        let own = origin.original_site().unwrap().executable_context();
+        assert!(replay.class_literal_identity(&nominal("java.lang.String".into()), origin, own).is_err());
+        assert!(replay.class_literal_identity(ty, &ClassLiteralExprOrigin::default(), own).is_err());
+        let moved: &OriginalExecutableContext = literals[1].1.original_site().unwrap().executable_context();
+        assert!(replay.class_literal_identity(ty, origin, moved).is_err());
+
+        let symbols = crate::resolve::source_symbols_from_prepared_original_types(
+            &current, Arc::clone(&replay),
+        ).unwrap();
+        let resolved = crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
+            &current, crate::diagnostics::DiagnosticBag::new(), &symbols,
+            &crate::stdlib::rust_stdlib_signature_facts(),
+        );
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        assert!(replay.contains_exact_input(&current), "resolver publication cannot replace prepared input snapshots");
+        let (before_ty, nested_origin) = &literals[4];
+        let nested_site = nested_origin.original_site().unwrap();
+        let mut after = None;
+        crate::semantic_analysis::walk_program_exprs(&resolved.program, &mut |expr| {
+            if let Expr::ClassLiteral(ty, origin) = expr
+                && origin.original_site() == Some(nested_site)
+            { after = Some(ty.clone()); }
+        });
+        let after = after.expect("resolved nested literal retained original site");
+        assert_ne!(&after, before_ty, "exercise the real resolver nested-name rewrite");
+        assert_eq!(replay.class_literal_identity(&after, nested_origin, nested_site.executable_context())
+            .unwrap().unwrap().java_binary_name().unwrap(), "LiteralIdentityProbe$Inner");
+        assert!(replay.class_literal_identity(before_ty, nested_origin, nested_site.executable_context()).is_err(),
+            "published resolver schema cannot accept the stale prepared spelling");
+        assert!(replay.class_literal_identity(&nominal("java.lang.String".into()), nested_origin,
+            nested_site.executable_context()).is_err());
+        let mut changed_input = current.clone();
+        changed_input.package = Some("forged".into());
+        let rejected = crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
+            &changed_input, crate::diagnostics::DiagnosticBag::new(), &symbols,
+            &crate::stdlib::rust_stdlib_signature_facts(),
+        );
+        assert!(rejected.diagnostics.has_errors(), "post-resolver replay cannot widen exact input authority");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 

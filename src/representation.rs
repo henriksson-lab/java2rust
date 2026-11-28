@@ -2440,6 +2440,38 @@ impl RepresentationPlan {
             || self.abstract_owner_uses_runtime_carrier(owner)
     }
 
+    /// An abstract declaration's layout payload is never a Java reference
+    /// endpoint. This does not suppress its bodies or construction support:
+    /// concrete descendants and nominal hierarchy views own runtime dispatch.
+    pub(crate) fn abstract_source_payload_is_not_reference(
+        &self, owner: &TypeDecl, program: &Program,
+    ) -> bool {
+        if owner.kind != TypeKind::Class
+            || !owner.modifiers.contains(&Modifier::Abstract)
+            || !self.abstract_source_types.contains(&owner.name)
+            || self.types.get(&owner.name).is_none()
+        { return false; }
+        let current = all_types(program);
+        if current.iter().filter(|ty| ty.name == owner.name).count() != 1
+            || !current.iter().any(|ty| std::ptr::eq(*ty, owner))
+        { return false; }
+        let Some(original) = owner.original_declaration.as_ref() else { return false; };
+        if !original.matches_type_declaration(owner)
+            || owner.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) != Some(original)
+        { return false; }
+        // Current modifiers are mutable IR. Replay the private syntax identity
+        // before treating this payload as uninhabitable; a same-leaf name or a
+        // transplanted modifier is insufficient.
+        let raw = crate::parser::parse_java_source(&original.original_source_arc());
+        if raw.diagnostics.has_errors() { return false; }
+        let mut originals = all_types(&raw.program).into_iter().filter(|ty|
+            ty.original_declaration.as_ref() == Some(original));
+        let Some(declaration) = originals.next() else { return false; };
+        originals.next().is_none()
+            && declaration.kind == TypeKind::Class
+            && declaration.modifiers.contains(&Modifier::Abstract)
+    }
+
     pub(crate) fn abstract_owner_uses_runtime_carrier(&self, owner: &str) -> bool {
         self.type_representation(owner).is_some_and(|entry| {
             self.abstract_source_types.contains(entry.java_name())

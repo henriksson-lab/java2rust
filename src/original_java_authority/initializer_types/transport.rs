@@ -258,6 +258,26 @@ pub(crate) fn resolve(mut program:Program,mut diagnostics:crate::diagnostics::Di
 pub(crate) struct CurrentInitializerTypeScope<'a>{context:&'a InitializerTypeContext,init:&'a InstanceInitializerDecl}
 impl std::fmt::Debug for CurrentInitializerTypeScope<'_>{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.debug_struct("CurrentInitializerTypeScope").field("original",&self.context.selection.id).finish()}}
 impl<'a> CurrentInitializerTypeScope<'a>{
+    /// Join an actual current literal to this validated original block. The
+    /// saved site alone cannot authenticate a literal transplanted elsewhere.
+    pub(crate) fn class_literal_context(
+        &self, ty:&JavaType, origin:&crate::original_java_authority::ClassLiteralExprOrigin,
+    )->Option<crate::original_java_authority::OriginalExecutableContext>{
+        use crate::original_java_authority::OriginalExecutableContext;
+        let site=origin.original_site()?;
+        let OriginalExecutableContext::InitializerBlock{owner,span,is_static:false,..}=site.executable_context() else{return None;};
+        let original=&self.context.selection.id;
+        if original.named_owner()!=Some(owner)
+            ||site.original_source()!=original.original_source_arc().as_ref()
+            ||span.start()!=original.original_byte_range().start
+            ||span.end()!=original.original_byte_range().end {return None;}
+        let mut count=0;
+        crate::semantic_analysis::walk_block_exprs(self.init.body(),&mut|expr|{
+            if let Expr::ClassLiteral(actual_ty,actual_origin)=expr
+                &&std::ptr::eq(actual_ty,ty)&&std::ptr::eq(actual_origin,origin){count+=1;}
+        });
+        (count==1).then(||site.executable_context().clone())
+    }
     pub(crate) fn source(&self)->Arc<str>{self.context.selection.id.unit.clone()}
     pub(crate) fn install_aliases(&self,env:&mut crate::types::TypeEnv){for alias in &self.context.aliases{env.insert_static_type_alias(alias.token.clone(),alias.owner.clone());}}
     pub(crate) fn install_shape_aliases(&self,env:&mut crate::expr_shape::ShapeEnv){for alias in &self.context.aliases{env.insert_static_type_alias(alias.token.clone(),alias.owner.clone());}}

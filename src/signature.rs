@@ -2555,7 +2555,11 @@ fn solve_signatures_and_provider_storage_impl(
         );
     }
 
-    let mut requirements = BTreeMap::<String, crate::storage_strategy::StoragePlacement>::new();
+    // Preparation failures remain attached to the emission plan and are
+    // rejected by the translation boundary; they confer no executable ABI.
+    let mut requirements = emission.and_then(|scope|
+        scope.native_constructor_header_requirements(support_program).ok()).unwrap_or_default();
+    let mut reflection_storage_pending = !requirements.is_empty();
     let throwable_owners = crate::source_throwable_authority::plan(support_program, prepared, emission, facts);
     loop {
         let mut solved = solve_signatures_with_source_protocol_context(
@@ -2563,7 +2567,7 @@ fn solve_signatures_and_provider_storage_impl(
         );
         solved.plan.native_contracts.source_throwable_owners = throwable_owners.clone();
         let inventory = &solved.plan.native_contracts;
-        let mut grew = false;
+        let mut grew = std::mem::take(&mut reflection_storage_pending);
         for proof in &throwable_owners {
             let current = requirements.entry(proof.owner().to_owned()).or_default();
             let next = current.join(crate::storage_strategy::StoragePlacement::new(true, false, true));
@@ -38013,6 +38017,9 @@ fn local_plan(
     type_param_scope: TypeParamScope<'_>,
 ) -> LocalPlan {
     let effective_facts = EffectiveFacts::new(facts);
+    let native_constructor_local = crate::native_reflection_provider::selected_constructor(declared_java_ty, facts)
+        && !java_type_name(declared_java_ty).is_some_and(|name| type_param_scope.iter()
+            .any(|binder| binder == name || binder == name.split('.').next().unwrap_or(name)));
     let mut constraints =
         local_constraints_without_stale_nullable_call_result(initializer, constraints).into_owned();
     if !normalize_declared_native_string_local_constraints(java_ty, declared_java_ty, facts, &mut constraints) {
@@ -38029,7 +38036,7 @@ fn local_plan(
             .type_capability_overrides_for(java_ty)
             .any(|fact| fact.provenance == FactProvenance::ParsedSource);
     let mut java_ty = local_java_type_with_signature_constraints_and_nominal(
-        java_ty, declared_java_ty, &constraints,
+        if native_constructor_local { declared_java_ty } else { java_ty }, declared_java_ty, &constraints,
     );
     if constraints_require_nullable_storage(&constraints)
         && java_type_boxed_primitive_storage(&java_ty).is_some()
@@ -38043,7 +38050,13 @@ fn local_plan(
         // after which the nullability constraint cannot add `Option`.
         java_ty = crate::types::optional_java_type(java_ty);
     }
-    let mut shape = if builtin_boxed_primitive {
+    let mut shape = if native_constructor_local {
+        // This selected immutable native owner stores no Constructor<T>
+        // payload. Erased use-site constraints describe conversions at calls,
+        // not permission to replace a typed local with an opaque Any box.
+        // Independently solved nullability/domain demands are merged below.
+        RustSlotShape::for_storage(java_ty.clone())
+    } else if builtin_boxed_primitive {
         // JDK wrapper locals have a native scalar carrier.  Object-accepting
         // uses (for example DecimalFormat.format(Object)) are conversions at
         // that call boundary, not evidence that the local itself should be

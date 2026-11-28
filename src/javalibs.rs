@@ -839,6 +839,7 @@ fn is_broad_ioutils_type_name(name: &str) -> bool {
 const KNOWN_EXCEPTION_SUPERTYPES: &[&str] = &[
     "Throwable",
     "Exception",
+    "ReflectiveOperationException",
     "RuntimeException",
     "IllegalArgumentException",
     "IllegalStateException",

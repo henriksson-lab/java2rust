@@ -5056,7 +5056,9 @@ pub(crate) fn trait_impl_emissions_with_emitted_methods_and_canonical_results(
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Vec<String> {
     runtime_fragments.transaction_value(|runtime_fragments| {
 
-    if representations.abstract_owner_has_no_runtime_instances(&ty.name) {
+    if representations.abstract_owner_has_no_runtime_instances(&ty.name)
+        || representations.abstract_source_payload_is_not_reference(ty, program)
+    {
         return Vec::new();
     }
     if !matches!(ty.kind, TypeKind::Class | TypeKind::Enum) {
@@ -14132,7 +14134,7 @@ class PresentBytes implements Bytes {
     }
 
     #[test]
-    fn representation_lowering_emits_stubbed_trait_impls_for_abstract_classes() {
+    fn representation_lowering_keeps_abstract_surface_without_raw_reference_endpoint() {
         let parsed = parse_java_source(
             r#"
 interface Module {
@@ -14169,15 +14171,33 @@ abstract class AbstractModule implements Module {
             &FactSet::default(),
         );
 
-        assert_eq!(impls.len(), 1);
-        assert!(impls[0].contains("impl Module for AbstractModule"));
-        assert!(impls[0].contains(
-            "panic!(\"missing Java interface method implementation: AbstractModule.reset\")"
-        ));
-        assert!(impls[0].contains(
-            "panic!(\"missing Java interface method implementation: AbstractModule.name\")"
-        ));
-        assert!(!impls[0].contains("compile_error!"));
+        assert!(impls.is_empty(), "an abstract layout is not an interface reference: {impls:?}");
+        assert!(abstract_ty.members.iter().any(|member|
+            matches!(member, Member::Method(method) if method.name == "helper" && method.body.is_some())));
+        let interface = resolved.program.types.iter().find(|ty| ty.name == "Module").unwrap();
+        for name in ["reset", "name"] {
+            assert!(interface.members.iter().any(|member|
+                matches!(member, Member::Method(method) if method.name == name && method.body.is_none())));
+        }
+    }
+
+    #[test]
+    fn abstract_payload_reference_role_replays_original_modifier_and_exact_owner() {
+        let parsed = parse_java_source(
+            "abstract class Base { int state; int next() { return ++state; } } class Concrete { int state; }",
+        );
+        let resolved = resolve_program(&parsed.program, parsed.diagnostics);
+        let representations = plan_representations(&resolved.program, &resolved.facts);
+        let base = &resolved.program.types[0];
+        assert!(representations.abstract_source_payload_is_not_reference(base, &resolved.program));
+        let copy = base.clone();
+        assert!(!representations.abstract_source_payload_is_not_reference(&copy, &resolved.program),
+            "a detached declaration is not the emitted owner");
+        let mut changed = resolved.program.clone();
+        changed.types[1].modifiers.push(Modifier::Abstract);
+        let changed_plan = plan_representations(&changed, &resolved.facts);
+        assert!(!changed_plan.abstract_source_payload_is_not_reference(&changed.types[1], &changed),
+            "a mutated current modifier cannot erase an originally concrete reference endpoint");
     }
 
     #[test]

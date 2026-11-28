@@ -1,5 +1,35 @@
 NATIVE-ONLY CLI SCOPE CORRECTION — 2026-11-28 — GOAL UNFULFILLED
 
+Standing exclusion rule
+Every unsupported exclusion must identify the affected construct/source entry,
+the missing executable input or capability, the causal reason native execution
+cannot currently preserve it, and the native alternative. Keep three categories
+separate: missing input, missing native implementation, and unresolved evidence.
+Do not infer impossibility from compiler errors or implementation cost.
+
+Concrete justified restriction: executing arbitrary Java definitions supplied
+after translation without their native executable implementations. The binary
+lacks those constructors, initializers and dependency/resource closure. Include
+and translate that closure before building, or supply a separately translated
+native module with an explicit compatible interface. Executing arbitrary Java
+through a Java execution engine is excluded by the required delivery model.
+This is an AOT deployment boundary, not a proof that Rust cannot express Java.
+
+Known-class reflection, constructor publication, inheritance, generics, callbacks
+and missing JDK providers remain native repair tasks. A catalogue miss establishes
+neither Java class absence nor an inherent need for a JVM. Never turn that miss
+into a fabricated ClassNotFoundException. Genuine Java lookup failures require
+complete metadata supporting that conclusion.
+
+Current implementation audit (uncommitted native-reflection batch):
+src/lower_native_reflection_emission.rs emits executable entries and explicit
+catalogue-miss refusal; src/java_native_reflection.rs separates proved absent
+constructors from unproved lookup/allocation. Known generic constructor receipts
+and missing canonical Object publication remain implementation gaps. The A963
+implementation descriptions below are historical, not the current code census.
+No reviewed construct has been shown inherently to require a JVM. No full native
+CLI acceptance is established by this audit or by selected contract passes.
+
 User direction
 "there should be no JVM used; then translation task has failed"
 "if we cannot avoid using a jvm then that kind of constructs should be marked as

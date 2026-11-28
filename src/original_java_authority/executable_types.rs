@@ -39,6 +39,44 @@ impl VerifiedExecutableTypeSelection<'_> {
         &self.row.binder_kind
     }
 }
+
+impl OriginalTypeSelectionUnit<'_> {
+    /// Capture only TYPE observations from this validated raw unit. A missing
+    /// observation remains an explicit decline; it is never a name-resolution
+    /// fallback or permission to execute the selected class.
+    fn class_literal_identity_rows(
+        &self,
+        queries: &PlanningQueries<'_>,
+    ) -> Result<Vec<(OriginalExecutableTypeSiteId, Option<(OriginalJavaTypeSelection, String)>)>, String> {
+        self.environment.ok_or("original class literal unit has no owned TYPE environment")?;
+        let parsed = crate::parser::parse_java_source(&self.snapshot.source);
+        if parsed.diagnostics.has_errors() {
+            return Err("original class literal unit no longer parses".into());
+        }
+        parsed.original_syntax.executable_type_sites().iter().map(|site| {
+            let row = queries.class_literal_selection(
+                &self.snapshot.path, site.executable_context(), site,
+            )?;
+            Ok((site.clone(), row.map(|row| (row.selected().clone(), row.erasure_descriptor().to_owned()))))
+        }).collect()
+    }
+}
+impl OriginalTypeSelectionCensus<'_> {
+    /// One bookended planning scope for the complete validated census, rather
+    /// than rebuilding the original compilation snapshot for every unit/site.
+    pub(crate) fn class_literal_identity_rows(
+        &self,
+    ) -> Result<Vec<(OriginalExecutableTypeSiteId, Option<(OriginalJavaTypeSelection, String)>)>, String> {
+        self.context.environment.with_planning_queries(|queries| {
+            let mut rows = Vec::new();
+            for index in 0..self.association.len() {
+                let unit = self.unit(index).ok_or("class literal TYPE unit omitted from raw census")?;
+                rows.extend(unit.class_literal_identity_rows(queries)?);
+            }
+            Ok(rows)
+        })
+    }
+}
 pub(super) fn original_owner(
     unit: &crate::parser::ParsedProgram,
     s: Span,

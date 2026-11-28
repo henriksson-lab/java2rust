@@ -101,7 +101,6 @@ pub(crate) fn java_exception_support_item_with_facts(facts: &FactSet) -> RustIte
             ("IOException", "Exception"),
             ("InterruptedException", "Exception"),
             ("ExecutionException", "Exception"),
-            ("ClassNotFoundException", "Exception"),
             ("AssertionError", "Error"),
             ("OutOfMemoryError", "Error"),
             ("StackOverflowError", "Error"),

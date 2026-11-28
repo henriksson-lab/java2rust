@@ -1081,6 +1081,8 @@ pub enum NativeJavaInstanceMethod {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeJavaStaticMethod {
+    /// Positively selected compiled-source registry lookup; never metadata-only Class loading.
+    ClassForName,
     MathMax {
         primitive: PrimitiveType,
     },
@@ -1198,6 +1200,7 @@ pub enum NativeJavaStaticMethod {
         java_name: &'static str,
         rust_method: &'static str,
     },
+    SystemCurrentTimeMillis,
     SystemGc,
     SystemIdentityHashCode,
     SystemExit,
@@ -1496,7 +1499,8 @@ pub fn native_collection_lowered_type(
 /// of conservative Java effects attached to its spelling or declaring owner.
 pub(crate) fn intrinsic_call_result_abi(target: &CallTargetPlan<'_>) -> Option<ResultAbi> {
     match target {
-        CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::BoxedNumericTextFactory { .. } } => Some(ResultAbi::ResultWrapped),
+        CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::SystemCurrentTimeMillis } => Some(ResultAbi::Plain),
+        CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::ClassForName | NativeJavaStaticMethod::BoxedNumericTextFactory { .. } } => Some(ResultAbi::ResultWrapped),
 
         CallTargetPlan::NativeCollectionStatic {
             method:
@@ -1531,6 +1535,12 @@ pub(crate) fn intrinsic_call_result_abi(target: &CallTargetPlan<'_>) -> Option<R
 }
 
 pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<LoweredType> {
+    if matches!(target,CallTargetPlan::NativeJavaStatic {method:NativeJavaStaticMethod::SystemCurrentTimeMillis}) {
+        return Some(LoweredType::from_java(JavaType::Primitive(PrimitiveType::Long)));
+    }
+    if matches!(target,CallTargetPlan::NativeJavaStatic {method:NativeJavaStaticMethod::ClassForName}) {
+        return Some(LoweredType::from_java(crate::parser::parse_hierarchy_type("java.lang.Class<?>")));
+    }
     if matches!(target, CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterScalarValueOf }) {
         return Some(LoweredType::rust_scalar_return(crate::java_character_reference_plan::java_type(), "JavaCodeUnit".into()));
     }
@@ -4522,9 +4532,22 @@ fn plan_call_target_with_external_index_impl<'a>(
 
     if receiver.is_none()
         && let Some(owner) = static_member_import_owner_for_call(name, types)
-        && let Some(target) = plan_native_java_static_owner_call_with_facts(owner, name, args, types, facts)
     {
-        return target;
+        // A selected static import carries a declaration owner; a local VALUE
+        // named java cannot rebind the import's package qualifier.
+        if owner=="java.lang.System"
+            && args.is_some_and(|args|args.is_empty())
+            && matches!(name,"currentTimeMillis"|"current_time_millis")
+            && resolved.is_none_or(|call|call.kind==CallKind::Static&&call.invocation_is_consistent()&&matches!(call.declaring_type.as_str(),"System"|"java.lang.System")&&!java_type_owner_is_parsed_source(&call.declaring_type,types,facts))
+            && crate::native_process_clock::selected(owner,name,arg_count,facts)
+        {return CallTargetPlan::NativeJavaStatic {method:NativeJavaStaticMethod::SystemCurrentTimeMillis};}
+        if owner=="java.lang.Class"
+            && let Some(args)=args
+            && let Some(target)=native_class_for_name_operation(owner,name,args,resolved,types,facts)
+        {return target;}
+        if let Some(target)=plan_native_java_static_owner_call_with_facts(owner,name,args,types,facts) {
+            return target;
+        }
     }
 
     // A value receiver with a declared collection type outranks a colliding
@@ -6891,6 +6914,34 @@ pub(crate) fn native_objects_equals_operands<'a>(
     .then(|| (&args[0], &args[1]))
 }
 
+// This helper consumes an independently proved Java TYPE owner. It never
+// resolves a written qualifier or grants execution from a familiar leaf name.
+fn native_class_for_name_operation<'a>(
+    owner:&str,name:&str,args:&'a[Expr],resolved:Option<&ResolvedCall>,types:&TypeEnv,facts:&FactSet,
+)->Option<CallTargetPlan<'a>> {
+    if !crate::native_reflection_provider::selected_class(owner,facts)
+        || crate::native_reflection_provider::operation(owner,name,args.len(),facts)!=Some(crate::native_reflection_provider::Operation::ForName)
+        || global_native_member_override(facts,name,args.len())
+    {return None;}
+    let [argument]=args else{return None;};
+    let actual=infer_expr_type(argument,types);
+    if !crate::native_reflection_provider::for_name_argument(&actual,facts){return None;}
+    if resolved.is_some_and(|call| call.kind!=CallKind::Static || !call.invocation_is_consistent()
+        || !matches!(call.declaring_type.as_str(),"Class"|"java.lang.Class")
+        || java_type_owner_is_parsed_source(&call.declaring_type,types,facts)
+        || call.arg_target_types.len()!=1
+        || EffectiveFacts::new(facts).native_jdk_string_owner(crate::types::without_nullable(&call.arg_target_types[0])).is_none())
+    {return None;}
+    let abi=facts.facade_abi_for_external_call(owner,name,1,&[actual])?;
+    if abi.provenance!=crate::facts::FactProvenance::BuiltinExternalModel
+        || abi.rust_path!="JavaClass::<()>::for_native_name_result"
+        || abi.receiver!=ReceiverAbi::AssociatedFunction
+        || abi.args!=[FacadeSlot::Optional(Box::new(FacadeSlot::Owned))]
+        || abi.result!=ResultAbi::ResultWrapped
+    {return None;}
+    Some(CallTargetPlan::NativeJavaStatic {method:NativeJavaStaticMethod::ClassForName})
+}
+
 fn plan_native_java_static_call<'a>(
     receiver: Option<&'a Expr>,
     name: &str,
@@ -6901,6 +6952,16 @@ fn plan_native_java_static_call<'a>(
     resolved: Option<&ResolvedCall>,
 ) -> Option<CallTargetPlan<'a>> {
     if resolved.is_some_and(|call|types.scoped_type_prefix_bindings().is_some_and(|scope|scope.committed_source_static_call(call))){return None;}
+    if matches!(name,"currentTimeMillis"|"current_time_millis")
+        && resolved.is_some_and(|call|call.kind!=CallKind::Static||!call.invocation_is_consistent()
+            || !matches!(call.declaring_type.as_str(),"System"|"java.lang.System")
+            || !call.arg_target_types.is_empty()
+            || java_type_owner_is_parsed_source(&call.declaring_type,types,facts))
+    {return None;}
+    if matches!(name,"forName"|"for_name")
+        && native_utility_static_owner(receiver,resolved,types,facts,"Class").is_some()
+        && let Some(target)=native_class_for_name_operation("java.lang.Class",name,args?,resolved,types,facts)
+    {return Some(target);}
     let qualified_owner;
     let receiver_name = match receiver? {
         Expr::Var(name, _) => name.as_str(),
@@ -7125,6 +7186,7 @@ fn native_static_owner_qualified_names(native_owner: &str) -> &'static [&'static
         "System" => &["java.lang.System"],
         "Thread" => &["java.lang.Thread"],
         "String" => &["java.lang.String"],
+        "Class" => &["java.lang.Class"],
         "StringBuilder" => &["java.lang.StringBuilder"],
         "StringBuffer" => &["java.lang.StringBuffer"],
         "Optional" => &["java.util.Optional"],
@@ -7170,6 +7232,13 @@ pub(crate) fn native_system_identity_hash_code_allowed(owner:&str, method:&str, 
 pub(crate) fn plan_native_java_static_owner_call_with_facts<'a>(
     receiver_name:&str,name:&str,args:Option<&'a[Expr]>,types:&TypeEnv,facts:&FactSet,
 )->Option<CallTargetPlan<'a>> {
+    if matches!(name,"forName"|"for_name") {
+        let owner=native_static_namespace_owner(receiver_name,types,"Class")?;
+        if native_static_owner_matches(owner,"Class")
+            && !java_type_owner_is_parsed_source(owner,types,facts)
+            && let Some(target)=native_class_for_name_operation(owner,name,args?,None,types,facts)
+        {return Some(target);}
+    }
     let target=plan_native_java_static_owner_call(receiver_name,name,args,types)?;
     if let CallTargetPlan::NativeJavaStatic { method:
         NativeJavaStaticMethod::BoxedNumericTextFactory { primitive, .. }
@@ -7206,6 +7275,13 @@ pub(crate) fn plan_native_java_static_owner_call_with_facts<'a>(
             || !crate::java_character_reference_plan::member_backend("valueOf", &[JavaType::Primitive(PrimitiveType::Char)], facts)
         { return None; }
     }
+    if matches!(target,CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::SystemCurrentTimeMillis}) {
+        let owner=native_static_namespace_owner(receiver_name,types,"System")?;
+        if !native_static_owner_matches(owner,"System")
+            || java_type_owner_is_parsed_source(owner,types,facts)
+            || !crate::native_process_clock::selected(owner,name,args?.len(),facts)
+        {return None;}
+    }
     if matches!(target,CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::SystemIdentityHashCode}) {
         let owner=native_static_namespace_owner(receiver_name,types,"System")?;
         if !native_system_identity_hash_code_allowed(owner,name,facts){return None;}
@@ -7240,6 +7316,9 @@ pub(crate) fn plan_native_java_static_for_initializer<'a>(
             ||!native_static_owner_matches(&call.declaring_type,simple))
         ||!initializer_native_static_default_backend(&owner,simple,name,args.len(),facts)
     {return None;}
+    if simple=="Class" {
+        return native_class_for_name_operation(&owner,name,args,resolved,types,facts);
+    }
     let target=native_static_method_for_selected_owner(simple,name,Some(args),types)?;
     if matches!(target, CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterValueOf })
         && crate::java_character_reference_plan::legacy_scalar_value_of(
@@ -7252,6 +7331,8 @@ pub(crate) fn plan_native_java_static_for_initializer<'a>(
             if !crate::java_character_reference_plan::selected(&crate::java_character_reference_plan::java_type(), types, facts)
                 || !crate::java_character_reference_plan::member_backend("valueOf", &[JavaType::Primitive(PrimitiveType::Char)], facts)
                 || !args.first().is_some_and(|arg| crate::java_character_reference_plan::char_argument(&infer_expr_type(arg, types), types, facts)) => None,
+        CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::SystemCurrentTimeMillis}
+            if !crate::native_process_clock::selected(&owner,name,args.len(),facts)=>None,
         CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::SystemIdentityHashCode}
             if !native_system_identity_hash_code_allowed(&owner,name,facts)=>None,
         CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::StringFormat|NativeJavaStaticMethod::StringJoin|NativeJavaStaticMethod::StringValueOf}
@@ -7539,6 +7620,7 @@ fn native_static_method_for_selected_owner<'a>(
         ("Character", "toLowerCase" | "to_lower_case") => {
             character_transform("toLowerCase", "to_ascii_lowercase")
         }
+        ("System", "currentTimeMillis" | "current_time_millis") if args.is_some_and(|args|args.is_empty()) => NativeJavaStaticMethod::SystemCurrentTimeMillis,
         ("System", "identityHashCode" | "identity_hash_code") => NativeJavaStaticMethod::SystemIdentityHashCode,
         ("System", "gc") => NativeJavaStaticMethod::SystemGc,
         ("System", "exit") => NativeJavaStaticMethod::SystemExit,
@@ -13828,4 +13910,67 @@ pub(crate) fn plan_native_character_constructor(
     ty: &JavaType, resolved: Option<&ResolvedConstructor>, args: &[Expr], types: &TypeEnv, facts: &FactSet,
 ) -> Option<crate::java_character_reference_plan::NativeCharacterConstructor> {
     crate::java_character_reference_plan::constructor(ty, resolved, args, types, facts)
+}
+
+#[cfg(test)]
+mod native_compiled_class_for_name_contracts {
+    use super::*;
+    fn facts()->FactSet {
+        let mut f=crate::stdlib::rust_stdlib_signature_facts();
+        f.native_executable_class_profile=Some(crate::facts::NativeExecutableClassProfile::CompiledSourceClasspath);
+        f.native_process_launch_profile=Some(crate::facts::NativeProcessLaunchProfile::LinuxGnu64Utf8Classpath);
+        f.java_string_identity_representation=true;
+        crate::native_reflection_provider::install_profile_abis(&mut f);f
+    }
+    fn selected(owner:&str,args:&[Expr],env:&TypeEnv,f:&FactSet)->bool {
+        let receiver=crate::parser::parse_expr(owner);
+        let index=f.external_lookup_index();
+        matches!(plan_call_target_with_external_index_and_args(Some(&receiver),"forName",args,None,f,&index,env),CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::ClassForName})
+    }
+    #[test]
+    fn exact_native_for_name_uses_nullable_owned_string_and_result_channel() {
+        let f=facts();let env=TypeEnv::default();
+        for owner in ["Class","java.lang.Class"] {
+            for arg in [crate::parser::parse_expr("\"Known\""),crate::parser::parse_expr("null")] {
+                assert!(selected(owner,&[arg.clone()],&env,&f),"{owner}: {arg:?}");
+                let receiver=crate::parser::parse_expr(owner);
+                let plan=plan_call_arguments_with_facts_and_args(Some(&receiver),"forName",None,&[arg],&SignaturePlan::default(),&f,&env);
+                let ArgumentLoweringPlan::Shaped(shapes)=plan else{panic!("shaped native String argument")};
+                assert_eq!(shapes.len(),1);assert!(shapes[0].optional_element_type().is_some());assert_eq!(shapes[0].ownership,crate::slot_shape::OwnershipShape::Owned);
+            }
+        }
+        let target=CallTargetPlan::NativeJavaStatic {method:NativeJavaStaticMethod::ClassForName};
+        assert_eq!(intrinsic_call_result_abi(&target),Some(ResultAbi::ResultWrapped));
+        assert_eq!(native_java_call_lowered_type(&target).unwrap().java_ty(),Some(&crate::parser::parse_hierarchy_type("java.lang.Class<?>")));
+        assert!(!selected("Class",&[],&env,&f));
+        assert!(!selected("Class",&[crate::parser::parse_expr("7")],&env,&f));
+    }
+    #[test]
+    fn native_for_name_cannot_borrow_source_custom_or_value_prefix_authority() {
+        let f=facts();let arg=[crate::parser::parse_expr("\"Known\"")];
+        let mut absent=f.clone();absent.native_executable_class_profile=None;assert!(!selected("Class",&arg,&TypeEnv::default(),&absent));
+        let mut env=TypeEnv::default();env.insert_static_type_alias("Class","foreign.Class");assert!(!selected("Class",&arg,&env,&f));
+        let mut env=TypeEnv::default();env.insert_type_param_declaration("Class",None);assert!(!selected("Class",&arg,&env,&f));
+        let mut env=TypeEnv::default();env.insert_local("java",crate::parser::parse_hierarchy_type("Prefix"));assert!(!selected("java.lang.Class",&arg,&env,&f));
+        let parsed=crate::parser::parse_java_source("class Class{static String forName(String name){return name;}}");
+        let mut source=f.clone();source.extend_from(crate::resolve::declaration_facts_from_program(&parsed.program));assert!(!selected("Class",&arg,&TypeEnv::default(),&source));assert!(selected("java.lang.Class",&arg,&TypeEnv::default(),&source));
+    }
+}
+
+#[cfg(test)]
+mod native_process_clock_contracts {
+    use super::*;
+    fn facts()->FactSet {let mut f=crate::stdlib::rust_stdlib_signature_facts();f.native_process_launch_profile=Some(crate::facts::NativeProcessLaunchProfile::LinuxGnu64Utf8Classpath);f.java_string_identity_representation=true;crate::native_process_clock::install_profile_abis(&mut f);f}
+    fn selected(owner:&str,env:&TypeEnv,f:&FactSet)->bool {let receiver=crate::parser::parse_expr(owner);let index=f.external_lookup_index();matches!(plan_call_target_with_external_index_and_args(Some(&receiver),"currentTimeMillis",&[],None,f,&index,env),CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::SystemCurrentTimeMillis})}
+    #[test]
+    fn selected_process_wall_clock_has_plain_long_result_and_exact_namespace() {
+        let f=facts();let env=TypeEnv::default();
+        assert!(selected("System",&env,&f));assert!(selected("java.lang.System",&env,&f));
+        let target=CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::SystemCurrentTimeMillis};
+        assert_eq!(intrinsic_call_result_abi(&target),Some(ResultAbi::Plain));assert_eq!(native_java_call_lowered_type(&target).unwrap().java_ty(),Some(&JavaType::Primitive(PrimitiveType::Long)));
+        let mut absent=f.clone();absent.native_process_launch_profile=None;assert!(!selected("System",&env,&absent));
+        let parsed=crate::parser::parse_java_source("class System{static long currentTimeMillis(){return 47L;}}");let mut source=f.clone();source.extend_from(crate::resolve::declaration_facts_from_program(&parsed.program));assert!(!selected("System",&env,&source));assert!(selected("java.lang.System",&env,&source));
+        let mut env=TypeEnv::default();env.insert_local("java",crate::parser::parse_hierarchy_type("Prefix"));assert!(!selected("java.lang.System",&env,&f));
+        let mut env=TypeEnv::default();env.insert_static_type_alias("System","foreign.System");assert!(!selected("System",&env,&f));
+    }
 }

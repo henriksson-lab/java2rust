@@ -164,7 +164,7 @@ fn assembled_static_imports_execute_source_bodies_instead_of_facades() {
         "[package]\nname=\"static-import-probe\"\nversion=\"0.0.0\"\nedition=\"2024\"\n[dependencies]\ntranslated={{package=\"new-java2rust-focused-output\",path={:?}}}\n",
         out.join("generated-crate").to_str().unwrap(),
     )).unwrap();
-    fs::write(probe.join("src/main.rs"), "fn main() { assert_eq!(translated::Use::run(), 5); assert_eq!(translated::Use::text(), \"ok\"); assert_eq!(translated::Use::overloaded(), 3); assert_eq!(translated::Use::caught(), 9); }").unwrap();
+    fs::write(probe.join("src/main.rs"), "fn main() { assert_eq!(translated::Use::run(), 5); assert_eq!(translated::Use::text(), \"ok\".into()); assert_eq!(translated::Use::overloaded(), 3); assert_eq!(translated::Use::caught(), 9); }").unwrap();
     let mut command = Command::new(env!("CARGO"));
     command
         .args(["run", "--quiet", "--offline"])

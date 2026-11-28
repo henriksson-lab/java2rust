@@ -356,7 +356,10 @@ impl JavaException {
     }
 
     pub fn get_class(&self) -> JavaClass<()> {
-        JavaClass::<()>::for_name(self.binary_name)
+        // An actual Throwable proves this original runtime class is present.
+        // Retain its pooled Class reference, including SOURCE binary identity;
+        // the legacy name-only lookup does not establish a Class object birth.
+        JavaClass::<()>::literal(self.binary_name)
     }
 }
 

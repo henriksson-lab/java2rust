@@ -1608,6 +1608,15 @@ pub fn slot_rust_type_policy_with_effective_facts(
         };
     }
     if optional_element_type(&shape.java_ty).is_none()
+        && facts.native_reflection_constructor_reference_carrier(&shape.java_ty) {
+        let ty = RustType::Named("JavaNativeConstructor".into());
+        return match shape.ownership {
+            OwnershipShape::Owned | OwnershipShape::CopyValue => SlotRustTypePolicy::OwnedOrCopy { ty },
+            OwnershipShape::SharedBorrow => SlotRustTypePolicy::SharedBorrow { ty },
+            OwnershipShape::MutableBorrow => SlotRustTypePolicy::MutableBorrow { ty },
+        };
+    }
+    if optional_element_type(&shape.java_ty).is_none()
         && facts.native_url_reference_carrier(&shape.java_ty) {
         let ty = RustType::Named("JavaNetURL".into());
         return match shape.ownership {
@@ -2535,6 +2544,14 @@ fn rust_type_for_java_type_with_effective_facts_and_representations(
     if representations.world_plan().is_jvm() && crate::execution_world::is_java_reference(ty) {return crate::execution_world::jvm_reference_rust_type();}
     let source_view = representations.current_source_java_type(ty, effective_facts.base_facts());
     let ty = source_view.as_ref().unwrap_or(ty);
+    // This representation-aware entry also renders generic facade declarations
+    // directly. A Constructor phantom must not recreate the legacy generic
+    // facade after the selected native slot policy erased that phantom.
+    if optional_element_type(ty).is_none()
+        && effective_facts.native_reflection_constructor_reference_carrier(ty)
+    {
+        return RustType::Named("JavaNativeConstructor".into());
+    }
     if let Some(payload) = crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, &effective_facts) {
         let payload = crate::types::nullable_element_type(&payload).unwrap_or(payload);
         return RustType::Option(Box::new(rust_type_for_java_generic_arg_with_representations(
@@ -3080,6 +3097,12 @@ pub fn native_java_rust_type_policy_with_effective_facts(
 ) -> NativeJavaRustTypePolicy {
     if let JavaType::Nullable(inner) = ty {
         return NativeJavaRustTypePolicy::Optional { element_ty: (**inner).clone() };
+    }
+    // Declarations and generic arguments can render a Java TYPE directly,
+    // bypassing the ordinary slot policy. The reflected constructor's marker
+    // is not runtime payload; the selected immutable native handle owns it.
+    if facts.native_reflection_constructor_reference_carrier(ty) {
+        return NativeJavaRustTypePolicy::Direct {ty:RustType::Named("JavaNativeConstructor".into())};
     }
     if let Some(element) = facts.native_enumeration_element_type(ty) {
         return NativeJavaRustTypePolicy::Direct { ty: rust_generic_type("Enumeration", vec![
@@ -3782,7 +3805,7 @@ pub(crate) fn rust_type_for_java_generic_arg_with_effective_facts(
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
     let rendered = rust_type_for_java_generic_arg_unwrapped(ty, facts);
-    if facts.native_boxed_boolean(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || facts.native_url_reference_carrier(ty)) { return rendered; }
+    if facts.native_boxed_boolean(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_constructor_reference_carrier(ty))) { return rendered; }
     let JavaType::Named { name, .. } = ty else {
         return rendered;
     };
@@ -3806,7 +3829,7 @@ fn rust_type_for_java_generic_arg_unwrapped(ty: &JavaType, facts: &EffectiveFact
         )));
     }
     if facts.native_sequence_reference_carrier(ty) || facts.native_matcher_reference_carrier(ty)
-        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || facts.native_url_reference_carrier(ty)) {
+        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_constructor_reference_carrier(ty))) {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
     if let JavaType::Named { name, args } = ty
@@ -3888,7 +3911,7 @@ fn rust_type_for_optional_element_arg(ty: &JavaType, facts: &EffectiveFacts<'_>)
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
 
-    if facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || facts.native_url_reference_carrier(ty)) {
+    if facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_constructor_reference_carrier(ty))) {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
 
@@ -4031,7 +4054,7 @@ pub(crate) fn rust_type_for_java_generic_arg_with_representations(
         ));
     }
     if facts.native_sequence_reference_carrier(ty) || facts.native_matcher_reference_carrier(ty)
-        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || facts.native_url_reference_carrier(ty)) {
+        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_constructor_reference_carrier(ty))) {
         return rust_type_for_java_type_with_effective_facts_and_representations(ty, facts.clone(), representations);
     }
     if let Some(ty) =
@@ -4141,7 +4164,7 @@ fn rust_type_for_optional_element_arg_with_representations(
         return rust_type_for_java_type_with_effective_facts_and_representations(ty, *facts, representations);
     }
 
-    if facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || facts.native_url_reference_carrier(ty)) {
+    if facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_constructor_reference_carrier(ty))) {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
 
@@ -6530,5 +6553,54 @@ mod initializer_class_token_contracts {
         assert!(!native_class_token_backend_available(&EffectiveFacts::new(&facts)),"literal producer cannot silently construct the default backend for a selected custom ABI");
         let translated=crate::translate_source_with_facts("class ClassBackendProbe { static Object token(){return String.class;} }",&facts);
         assert!(translated.rust.contains("native Class literal backend requires a compatible selected mapping"), "literal construction must fail closed instead of constructing the default token for a custom backend");
+    }
+}
+
+#[cfg(test)]
+mod native_reflection_constructor_render_contracts {
+    use super::*;
+    fn facts()->FactSet {
+        let mut f=crate::stdlib::rust_stdlib_signature_facts();
+        f.native_executable_class_profile=Some(crate::facts::NativeExecutableClassProfile::CompiledSourceClasspath);
+        f.native_process_launch_profile=Some(crate::facts::NativeProcessLaunchProfile::LinuxGnu64Utf8Classpath);
+        f.java_string_identity_representation=true;
+        crate::native_reflection_provider::install_profile_abis(&mut f);f
+    }
+    #[test]
+    fn constructor_declarations_and_slots_share_the_marker_free_native_owner() {
+        let f=facts();
+        for name in ["Constructor", "java.lang.reflect.Constructor"] {
+            for descriptor in [name.to_owned(),format!("{name}<?>"),format!("{name}<java.lang.String>")] {
+                let java=crate::parser::parse_hierarchy_type(&descriptor);
+                assert_eq!(rust_type_for_java_type_with_effective_facts(&java,&EffectiveFacts::new(&f)),RustType::Named("JavaNativeConstructor".into()));
+                let reps=RepresentationPlan::default();
+                assert_eq!(rust_type_for_java_type_with_facts_and_representations(&java,&f,&reps),RustType::Named("JavaNativeConstructor".into()));
+                assert_eq!(rust_type_for_java_type_with_facts_representations_and_external_index(&java,&f,&reps,&f.external_lookup_index()),RustType::Named("JavaNativeConstructor".into()));
+                assert_eq!(rust_type_for_java_generic_arg_with_representations(&java,&EffectiveFacts::new(&f),&reps),RustType::Named("JavaNativeConstructor".into()));
+                assert_eq!(rust_type_for_optional_element_arg_with_representations(&java,&EffectiveFacts::new(&f),&reps),RustType::Named("JavaNativeConstructor".into()));
+                let nullable=crate::types::nullable_java_type(java.clone());
+                assert_eq!(rust_type_for_java_type_with_facts_and_representations(&nullable,&f,&reps),RustType::Option(Box::new(RustType::Named("JavaNativeConstructor".into()))));
+                let slot=RustSlotShape::for_storage(java.clone());
+                assert_eq!(rust_type_for_slot_with_facts(&slot,&f),RustType::Named("JavaNativeConstructor".into()));
+                assert_eq!(rust_type_for_slot_with_facts_and_representations(&slot,&f,&RepresentationPlan::default()),RustType::Named("JavaNativeConstructor".into()));
+                let mut borrowed=RustSlotShape::for_storage(crate::types::nullable_java_type(java));
+                borrowed.ownership=OwnershipShape::SharedBorrow;
+                assert_eq!(rust_type_for_slot_with_facts(&borrowed,&f),RustType::Option(Box::new(RustType::Ref{mutable:false,lifetime:None,inner:Box::new(RustType::Named("JavaNativeConstructor".into()))})));
+            }
+        }
+    }
+    #[test]
+    fn constructor_native_render_never_replaces_source_or_custom_layouts() {
+        let f=facts();let java=crate::parser::parse_hierarchy_type("Constructor<?>");
+        let mut absent=f.clone();absent.native_executable_class_profile=None;
+        assert_ne!(rust_type_for_java_type_with_effective_facts(&java,&EffectiveFacts::new(&absent)),RustType::Named("JavaNativeConstructor".into()));
+        assert_ne!(rust_type_for_java_type_with_facts_and_representations(&java,&absent,&RepresentationPlan::default()),RustType::Named("JavaNativeConstructor".into()));
+        let parsed=crate::parser::parse_java_source("class Constructor<T>{}");
+        let mut source=f.clone();source.extend_from(crate::resolve::declaration_facts_from_program(&parsed.program));
+        assert_ne!(rust_type_for_java_type_with_effective_facts(&java,&EffectiveFacts::new(&source)),RustType::Named("JavaNativeConstructor".into()));
+        assert_ne!(rust_type_for_java_type_with_facts_and_representations(&java,&source,&RepresentationPlan::default()),RustType::Named("JavaNativeConstructor".into()));
+        let mut custom=f;let mapping=custom.external_crate_type_mapping_facts.iter_mut().find(|r|r.type_name=="Constructor").unwrap();mapping.provenance=crate::facts::FactProvenance::UserOverride;mapping.rust_type_name="CustomConstructor".into();
+        assert_ne!(rust_type_for_java_type_with_effective_facts(&java,&EffectiveFacts::new(&custom)),RustType::Named("JavaNativeConstructor".into()));
+        assert_ne!(rust_type_for_java_type_with_facts_and_representations(&java,&custom,&RepresentationPlan::default()),RustType::Named("JavaNativeConstructor".into()));
     }
 }

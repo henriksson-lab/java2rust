@@ -1450,6 +1450,12 @@ macro_rules! jdk_exception_catalog {
 }
 jdk_exception_catalog! {
     parents {
+        ReflectiveOperationException => ("java.lang.ReflectiveOperationException", Exception),
+        ClassNotFoundException => ("java.lang.ClassNotFoundException", ReflectiveOperationException),
+        NoSuchMethodException => ("java.lang.NoSuchMethodException", ReflectiveOperationException),
+        IllegalAccessException => ("java.lang.IllegalAccessException", ReflectiveOperationException),
+        InstantiationException => ("java.lang.InstantiationException", ReflectiveOperationException),
+        InvocationTargetException => ("java.lang.reflect.InvocationTargetException", ReflectiveOperationException),
         MissingFormatArgumentException => ("java.util.MissingFormatArgumentException", IllegalFormatException),
         IllegalFormatArgumentIndexException => ("java.util.IllegalFormatArgumentIndexException", IllegalFormatException),
         IllegalFormatException => ("java.util.IllegalFormatException", IllegalArgumentException),
@@ -1514,7 +1520,6 @@ jdk_exception_catalog! {
         IOException => "java.io.IOException",
         InterruptedException => "java.lang.InterruptedException",
         ExecutionException => "java.util.concurrent.ExecutionException",
-        ClassNotFoundException => "java.lang.ClassNotFoundException",
         AssertionError => "java.lang.AssertionError",
         OutOfMemoryError => "java.lang.OutOfMemoryError",
         StackOverflowError => "java.lang.StackOverflowError",
@@ -9693,6 +9698,9 @@ impl<T> std::fmt::Display for JavaClass<T> {
     support.push_str(&crate::runtime_class::support(programs, facts));
     support = support.replace("__JAVA_CLASS_TEXT__", if facts.java_string_identity_representation { "JavaString" } else { "String" });
     support.push_str(classloader_shim);
+    if facts.native_executable_class_profile.is_some() {
+        if let crate::rust_ir::RustItem::Raw(fragment) = java_native_reflection_support_item() { support.push_str(&fragment); }
+    }
     if facts.native_process_launch_profile.is_some() {support=native_url_runtime::rewrite(support);}
     crate::rust_ir::RustItem::Raw(support)
 }
@@ -11537,6 +11545,10 @@ pub(crate) fn java_platform_facade_support_item() -> crate::rust_ir::RustItem {
 pub(crate) fn java_platform_facade_support_item_with_charset_text(lossless: bool, charset_alias: bool) -> crate::rust_ir::RustItem {
     java_platform_facade_support_item_with_profile(lossless,charset_alias,false)
 }
+pub(crate) fn java_native_reflection_support_item() -> crate::rust_ir::RustItem {
+    crate::rust_ir::RustItem::Raw(format!("// java2rust-runtime-component: native-reflection\n{}", include_str!("java_native_reflection.rs")))
+}
+
 pub(crate) fn java_native_url_runtime_support_item() -> crate::rust_ir::RustItem {native_url_runtime::support_item()}
 pub(crate) fn java_platform_facade_support_item_with_profile(lossless: bool, charset_alias: bool, native_url: bool) -> crate::rust_ir::RustItem {
     let mut text = [
@@ -17960,8 +17972,18 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
     source_optional_identity_downcasts.push_str("\n    if let Some(value) = value.downcast_ref::<JavaClass<()>>() { return value.original_reference_identity(); }");
     source_equals_downcasts.push_str("\n    if let Some(value) = left.downcast_ref::<JavaClass<()>>() { return JavaObjectEqualsDispatch::Ready(value.java_object_equals_result(right)); }");
     source_class_downcasts.push_str("\n    if let Some(value) = value.downcast_ref::<JavaClass<()>>() { return value.original_reference_identity().map(|_| JavaClass::<()>::literal(\"java.lang.Class\")); }");
-    let provider_local_headers = provider.local_header;
-    let provider_sync_headers = provider.sync_header;
+    let mut provider_local_headers = provider.local_header;
+    let mut provider_sync_headers = provider.sync_header;
+    if crate::native_reflection_provider::selected_constructor(
+        &crate::parser::parse_hierarchy_type("java.lang.reflect.Constructor<?>"), facts,
+    ) {
+        source_clone_downcasts.push_str("\n    if let Some(value) = value.downcast_ref::<JavaNativeConstructor>() { return Box::new(java_native_constructor_object_header(value.clone())); }");
+        source_identity_downcasts.push_str("\n    if let Some(value) = self.downcast_ref::<JavaNativeConstructor>() { return value.java_reference_identity(); }");
+        source_optional_identity_downcasts.push_str("\n    if let Some(value) = value.downcast_ref::<JavaNativeConstructor>() { return Some(value.java_reference_identity()); }");
+        source_class_downcasts.push_str("\n    if value.is::<JavaNativeConstructor>() { return Some(JavaClass::<()>::literal(\"java.lang.reflect.Constructor\")); }");
+        provider_local_headers.push_str("\n    if let Some(value) = value.downcast_ref::<JavaNativeConstructor>() { return Some(java_native_constructor_object_header(value.clone())); }");
+        provider_sync_headers.push_str("\n    if let Some(value) = value.downcast_ref::<JavaNativeConstructor>() { return Some(java_sync_native_constructor_object_header(value.clone())); }");
+    }
     let numeric_types = native_boxed_number_runtime_types();
     let mut numeric_text_protocols = String::new();
     for ty in &numeric_types {
@@ -28046,6 +28068,14 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             let Some(receiver_type) = fact.receiver_type.as_deref() else {
                 continue;
             };
+            if fact.provenance == FactProvenance::BuiltinExternalModel
+                && fact.arg_count == Some(0)
+                && crate::native_process_clock::selected(receiver_type, &fact.method_name, 0, facts)
+            {
+                // The selected intrinsic owns this runtime implementation;
+                // do not manufacture a nominal System method alongside it.
+                continue;
+            }
             // Logical binders are checked before the current source alias view:
             // normalizing a binder spelling must never turn it into an owner.
             let original_receiver_key = canonical_external_receiver_type_key(receiver_type);
@@ -29577,6 +29607,8 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         if used_calls
             .get("current_time_millis")
             .is_some_and(|arities| arities.contains(&0))
+            && !["System", "java.lang.System"].into_iter().any(|owner|
+                crate::native_process_clock::selected(owner, "currentTimeMillis", 0, facts))
         {
             self.add_opaque_type("System".to_string());
             self.add_method(
@@ -34140,6 +34172,34 @@ fn main() {{
         assert!(compile.status.success(), "{}", String::from_utf8_lossy(&compile.stderr));
         let run = std::process::Command::new(&binary).output().unwrap();
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    }
+
+    #[test]
+    fn native_constructor_object_transport_requires_the_selected_complete_profile() {
+        let program = crate::parser::parse_java_source("class ConstructorTransport {}").program;
+        let render = |facts: &FactSet| raw_support_item_text(
+            java_erased_object_runtime_support_item_with_source_programs_facts_and_representations(
+                &[&program], &[&program], facts, None, false,
+            ),
+        );
+        let mut facts = rust_stdlib_signature_facts();
+        assert!(!render(&facts).contains("downcast_ref::<JavaNativeConstructor>"));
+        facts.native_executable_class_profile = Some(
+            crate::facts::NativeExecutableClassProfile::CompiledSourceClasspath,
+        );
+        facts.native_process_launch_profile = Some(
+            crate::facts::NativeProcessLaunchProfile::LinuxGnu64Utf8Classpath,
+        );
+        facts.java_string_identity_representation = true;
+        crate::native_reflection_provider::install_profile_abis(&mut facts);
+        let support = render(&facts);
+        assert!(support.contains("return Box::new(java_native_constructor_object_header(value.clone()))"));
+        assert!(support.contains("return Some(java_sync_native_constructor_object_header(value.clone()))"));
+        assert!(support.contains("if value.is::<JavaNativeConstructor>() { return Some(JavaClass::<()>::literal(\"java.lang.reflect.Constructor\")); }"));
+        // Withdrawal of the executable profile must also withdraw references
+        // to its physical Constructor type from the generic erased runtime.
+        facts.native_executable_class_profile = None;
+        assert!(!render(&facts).contains("downcast_ref::<JavaNativeConstructor>"));
     }
 
     #[test]
@@ -48313,6 +48373,27 @@ class Child extends Base<String> {
 #[cfg(test)]
 mod jdk_exception_hierarchy_tests {
     use super::*;
+
+    #[test]
+    fn reflection_checked_exceptions_keep_binary_namespace_and_transitive_catch_family() {
+        for (short, binary) in [
+            ("ClassNotFoundException", "java.lang.ClassNotFoundException"),
+            ("NoSuchMethodException", "java.lang.NoSuchMethodException"),
+            ("IllegalAccessException", "java.lang.IllegalAccessException"),
+            ("InstantiationException", "java.lang.InstantiationException"),
+            ("InvocationTargetException", "java.lang.reflect.InvocationTargetException"),
+        ] {
+            assert_eq!(jdk_exception_binary_name(short), Some(binary));
+            assert_eq!(jdk_exception_binary_name(binary), Some(binary));
+            assert_eq!(JDK_EXCEPTION_BINARY_NAMES.iter().filter(|(name, _)| *name == short).count(), 1);
+            assert!(is_known_java_subtype(binary, "java.lang.ReflectiveOperationException"));
+            assert!(is_known_java_subtype(short, "Exception"));
+            assert!(is_known_java_subtype(binary, "java.lang.Throwable"));
+            assert!(!is_known_java_subtype(binary, "java.lang.RuntimeException"));
+        }
+        assert_eq!(jdk_exception_binary_name("java.lang.InvocationTargetException"), None);
+        assert!(!is_known_java_subtype("java.lang.InvocationTargetException", "java.lang.ReflectiveOperationException"));
+    }
 
     #[test]
     fn cause_folding_requires_a_transparent_native_constructor_not_just_a_throwable_name() {

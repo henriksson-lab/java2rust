@@ -18,6 +18,19 @@ from jvm_component_dep_info import capture_proof, recreate_proof
 
 ROOT = Path(__file__).resolve().parents[1]
 COHORTS = {
+    'native-reflection-production': {
+        'native_reflection_production_contracts': None,
+        'native_reflection_scope_contracts': None,
+        'header_original_reference_contracts': ['original_header_original_reference_standalone'],
+        'assignment_result_header_contracts': ['assignment_results_preserve_converted_callback_header_standalone'],
+        'native_url_production_contracts': None,
+        'numbers_contracts': [
+            'class_initializer_guard_does_not_discard_a_fallible_body_result',
+            'anonymous_adapters_call_the_lexical_static_owner_not_rust_self',
+        ],
+        'csv_enum_reflection_contracts': ['enum_reflection_preserves_initialization_arrays_and_original_constants'],
+        'source_static_imports': ['assembled_static_imports_execute_source_bodies_instead_of_facades'],
+    },
     'native-url-production': {
         'external_original_reference_runtime_contracts': None,
         'header_original_reference_contracts': ['original_header_original_reference_standalone'],
@@ -48,6 +61,17 @@ COHORTS = {
         'header_original_reference_contracts': ['original_header_original_reference_standalone'],
     },
 }
+
+# Continue only the remaining preservation hosts after a recipe-only repair;
+# this is not a substitute for the complete production cohort.
+COHORTS['native-reflection-preservation-tail'] = {
+    name: COHORTS['native-reflection-production'][name]
+    for name in ('numbers_contracts', 'csv_enum_reflection_contracts', 'source_static_imports')
+}
+COHORTS['native-reflection-static-import-preservation'] = {
+    'source_static_imports': COHORTS['native-reflection-production']['source_static_imports'],
+}
+
 
 def require_no_symlink_chain(path):
     for candidate in (path, *path.parents):
@@ -145,18 +169,20 @@ def main():
     parser.add_argument('--build-root', type=Path, required=True)
     parser.add_argument('--cohort', choices=COHORTS, required=True)
     parser.add_argument('--reuse-producer', type=Path, help='Authenticated normal pair; only reviewed test/recipe changes permitted')
-    parser.add_argument('--source-template', type=Path, help='Guarded terminal checkpoint; link identical frozen sources but build a fresh normal producer')
+    parser.add_argument('--check-only', action='store_true', help='Frozen cargo check only; produces no authenticated translator or runtime acceptance')
+    parser.add_argument('--source-template', type=Path, help='Guarded terminal checkpoint; link identical frozen sources independently of producer selection')
     args = parser.parse_args()
+    if args.check_only and args.reuse_producer:
+        parser.error('--check-only cannot reuse an executable producer')
     work = args.out.resolve(); build = args.build_root.resolve()
     if work.exists() or build.exists() or work == build or work.is_relative_to(build) or build.is_relative_to(work):
         parser.error('evidence and build directories must be distinct and fresh')
-    if args.source_template and args.reuse_producer:
-        parser.error('--source-template always builds fresh producers and cannot combine with --reuse-producer')
     template = read_source_template(args.source_template) if args.source_template else None
     template_manifest, template_linked, template_copied_bytes = source_template_plan(template, work) if template else (None, set(), 0)
     reserve = 2 * 1024**3
     source_budget = template_copied_bytes + 20 * 1024**2 if template else 180 * 1024**2
-    if shutil.disk_usage(ROOT).free < reserve + source_budget or shutil.disk_usage(build.parent).free < reserve + (400 if args.reuse_producer else 1100) * 1024**2:
+    build_budget_mib = 300 if args.check_only else (400 if args.reuse_producer else 1100)
+    if shutil.disk_usage(ROOT).free < reserve + source_budget or shutil.disk_usage(build.parent).free < reserve + build_budget_mib * 1024**2:
         parser.error('insufficient space for frozen sources and one normal compilation with 2GiB reserve')
     work.mkdir(parents=True); build.mkdir(parents=True)
     for name in ('hosts', 'tmp'): (build / name).mkdir()
@@ -177,6 +203,8 @@ def main():
         CARGO_PROFILE_DEV_OPT_LEVEL='1', CARGO_PROFILE_DEV_DEBUG='0', CARGO_PROFILE_DEV_DEBUG_ASSERTIONS='true',
         CARGO_PROFILE_DEV_OVERFLOW_CHECKS='true', TMPDIR=str(build/'tmp'), RUST_MIN_STACK='8388608',
         PYTHONDONTWRITEBYTECODE='1', LANG='C.UTF-8', LC_ALL='C.UTF-8', TZ='UTC')
+    if args.check_only:
+        env['CARGO_PROFILE_DEV_OPT_LEVEL'] = '0'
     result = dict(status='RUNNING', whole_cli_accepted=False, cohort=args.cohort,
         source=str(source), build_root=str(build), tools=tools, environment=env,
         roles={}, hosts={}, commands=[])
@@ -212,6 +240,22 @@ def main():
         if not lifecycle_ok(outcome):raise RuntimeError(label+' failed')
         return entry
     save()
+    if args.check_only:
+        result['scope'] = 'Frozen metadata-only compiler preflight; no executable producer or native acceptance'
+        try:
+            run('check', [str(tc/'cargo'), 'check', '--offline', '--locked', '--lib', '--message-format=json'], 300)
+            result['status'] = 'PASS_CHECK_ONLY'
+        except BaseException as error:
+            result.update(status='FAIL_PRESERVED', error=repr(error))
+        finally:
+            try:
+                guard(); result['final_guards_equal'] = True
+            except BaseException as error:
+                result.update(status='FAIL_PRESERVED', final_guard_error=repr(error))
+            result['all_started_children_reaped'] = all(c['outcome']['direct_child_reaped'] for c in result['commands'])
+            save()
+        print(json.dumps({k:result.get(k) for k in ('status','error','final_guards_equal','all_started_children_reaped')}, indent=2))
+        return 0 if result['status'] == 'PASS_CHECK_ONLY' else 1
     try:
         if args.reuse_producer:
             old=args.reuse_producer.resolve()
@@ -226,6 +270,10 @@ def main():
                 'tests/date_environment_runtime_contracts.rs','scripts/verify-native-url-runtime.py',
                 'scripts/verify-native-translator-contracts.py',
                 'scripts/translate-focused-package.sh','tests/native_url_production_contracts.rs',
+                'tests/native_reflection_production_contracts.rs',
+                'tests/numbers_contracts.rs',  # reviewed native entry-name / Result exception assertions only
+                'tests/source_static_imports.rs',  # reviewed UTF-16 caller expected-value type only
+                'docs/commons-cli-native-scope-correction.txt',  # policy documentation; no compiled input
                 'tests/fixtures/native_url/NativeUrlProductionProbe.java'}
             delta={rel for rel in set(old_manifest)|set(manifest) if old_manifest.get(rel)!=manifest.get(rel)}
             if not delta<=allowed:raise RuntimeError('producer reuse has unreviewed source changes: '+str(sorted(delta)))
@@ -235,6 +283,11 @@ def main():
             library=Path(result['roles']['regular-rlib']['path'])
             dependency_dir=library.parent if library.parent.name=='deps' else library.parent/'deps'
             result['producer_reuse']=dict(checkpoint=str(old),source=str(proof_source),reviewed_delta=sorted(delta),provenance=provenance_inputs)
+            if template:
+                # Source byte sharing grants no producer authority. The same
+                # dependency replay and reviewed-delta gates above still prove
+                # reuse; record the two independent choices without ambiguity.
+                result['source_template']['producer_reused'] = True
             guard();atomic_json(work/'ROLES.json',result['roles']);atomic_json(work/'DEP-INFO-PROOF.json',proof)
         else:
             run('build',[str(tc/'cargo'),'build','--offline','--locked','--lib','--bin','new-java2rust','--message-format=json'],1800)

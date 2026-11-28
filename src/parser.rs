@@ -111,9 +111,9 @@ fn parsed_conditional_origin(span: Span) -> crate::original_java_authority::Cond
     } else { Default::default() }
 }
 fn parsed_class_literal_origin(span: Span) -> crate::original_java_authority::ClassLiteralExprOrigin {
-    if CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get) {
-        crate::original_java_authority::ClassLiteralExprOrigin::parsed(span)
-    } else { Default::default() }
+    // A class literal's original TYPE site is needed by native Class identity
+    // too. Retaining that syntax grants no JVM execution or VALUE-origin ABI.
+    crate::original_java_authority::ClassLiteralExprOrigin::parsed(span)
 }
 fn parsed_enhanced_for_origin(span: Span) -> crate::original_java_authority::EnhancedForOrigin {
     if CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get) {

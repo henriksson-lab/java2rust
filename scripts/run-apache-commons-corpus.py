@@ -1,104 +1,474 @@
 #!/usr/bin/env python3
-"""Run a complete, pinned, audited corpus closure through the standard pipeline."""
+"""Run a complete pinned corpus; optionally compare guarded original/native callers.
+
+No generated Java/Rust algorithm is patched by this runner. A caller-provided Rust main owns the native Java entry/bootstrap recipe.
+"""
 import argparse
 import hashlib
 import json
+import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
+sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / 'scripts'))
+from checkpoint_process import run_child
+from checkpoint_support import (atomic_json, check_frozen_tree, lifecycle_ok,
+                                relative_rows, source_paths)
+from jvm_component_dep_info import recreate_proof
 
 
 def sha(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def files_below(root):
+    """Exact regular-file census; source/resource symlinks need explicit policy."""
+    result = {}
+    for folder, dirs, files in os.walk(root, followlinks=False):
+        for name in dirs + files:
+            require(not (Path(folder) / name).is_symlink(), 'symlink input: ' + str(Path(folder) / name))
+        for name in files:
+            path = Path(folder) / name
+            require(path.is_file(), 'nonregular input: ' + str(path))
+            result[str(path.relative_to(root))] = sha(path)
+    return result
+
+
+def deployment_source_audit(metadata, caller, generated):
+    """Targeted normal-dependency audit, not a ban on Java oracle/resource text."""
+    packages = {p['id']: p for p in metadata['packages']}
+    nodes = {p['id']: p for p in metadata['resolve']['nodes']}
+    pending, selected = [metadata['resolve']['root']], set()
+    while pending:
+        package = pending.pop()
+        if package in selected:
+            continue
+        selected.add(package)
+        pending.extend(dep['pkg'] for dep in nodes[package]['deps']
+                       if any(kind['kind'] is None for kind in dep['dep_kinds']))
+    known_names = {'jni', 'jni-sys', 'j4rs', 'java-locator', 'java2rust-jvm',
+                   'java2rust_jvm', 'jvm-rs', 'rjni', 'robusta_jni'}
+    patterns = {
+        'jvm_backend': r'\bjava2rust_jvm\s*::',
+        'jni_api': r'\b(?:jni|jni_sys|j4rs|java_locator)\s*::|\bJNI_(?:CreateJavaVM|GetCreatedJavaVMs|GetDefaultJavaVMInitArgs)\b',
+        'libjvm': r'libjvm(?:\.so|\.dylib|\b)',
+        'java_process': r'\bCommand\s*::\s*new\s*\(\s*"(?:java|[^"\n]*/java(?:\.exe)?)"',
+    }
+    review = r'\bCommand\s*::\s*new\s*\(|\blibloading\s*::|\b(?:dlopen|dlsym|LoadLibraryA|LoadLibraryW)\s*\('
+    sources, manifests, findings = {Path(caller)}, {}, []
+    for key in sorted(selected):
+        package = packages[key]
+        manifest = Path(package['manifest_path'])
+        manifests[str(manifest)] = sha(manifest)
+        if package.get('links') is not None:
+            findings.append(dict(kind='unresolved_native_linkage_requires_review', package=package['name'], links=package['links']))
+        if package['name'] in known_names:
+            findings.append(dict(kind='known_jvm_or_jni_dependency', package=package['name']))
+        for target in package['targets']:
+            if not set(target['kind']) & {'custom-build', 'test', 'example', 'bench'}:
+                sources.add(Path(target['src_path']))
+        source_root = manifest.parent / 'src'
+        if source_root.is_dir():
+            sources.update(source_root.rglob('*.rs'))
+    # Include the exported generated modules/runtime sources, not Java inputs,
+    # build.rs oracle generators, tests, examples, resources or license prose.
+    sources.update((Path(generated) / 'src').rglob('*.rs'))
+    source_rows = {}
+    for path in sorted(sources | {Path(path) for path in manifests}):
+        source_rows[str(path)] = sha(path)
+        for number, line in enumerate(path.read_text(errors='replace').splitlines(), 1):
+            hits = [name for name, pattern in patterns.items() if re.search(pattern, line)]
+            if not hits and re.search(review, line):
+                hits = ['unresolved_process_or_dynamic_loading_requires_review']
+            findings.extend(dict(kind=kind, path=str(path), line=number) for kind in hits)
+    return dict(selected_normal_dependencies=sorted(selected), manifest_sha256=manifests,
+                source_sha256=source_rows, findings=findings,
+                assurance='Targeted authored entry/deployment source and dependency audit; unknown process/dynamic loading requires review. Empty PATH alone is not proof.')
+
+
+class DiagnosticFailure(RuntimeError):
+    pass
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('corpus')
-    parser.add_argument('--out', type=Path, required=True, help='New evidence root; must not exist')
+    parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--extra-source', type=Path, action='append', default=[])
+    parser.add_argument('--facts', type=Path, action='append', default=[])
+    parser.add_argument('--jdk-home', type=Path, required=True)
+    parser.add_argument('--producer-checkpoint', type=Path, required=True,
+                        help='Published normal ROLES/SOURCE-ROWS/DEP-INFO-PROOF and source directory')
+    parser.add_argument('--diagnostic-allow-failed-component', action='store_true',
+                        help='Compile diagnostic only: allow a terminal failed component cohort with authenticated successful normal build')
+    parser.add_argument('--producer-build-log', type=Path,
+                        help='Normal Cargo JSON epoch; defaults to checkpoint/build.stdout')
+    parser.add_argument('--approved-recipe-delta', type=Path,
+                        help='Exact reviewed {path:{producer:SHA|null,current:SHA|null}}; scripts/docs only')
+    parser.add_argument('--original-main', help='Original Java binary main name, paired with --native-main')
+    parser.add_argument('--native-main', type=Path, help='Exact authored thin Rust main; copied unchanged')
+    parser.add_argument('--main-arg', action='append', default=[])
+    parser.add_argument('--expected-row', action='append', default=[],
+                        help='Optional exact stdout row-name sequence (prefix before =), nonempty parity required')
+    parser.add_argument('--timeout-sec', type=int, default=2400)
+    parser.add_argument('--growth-reserve-mib', type=int, default=1100,
+                        help='Additional free space beyond mandatory 2GiB on the output filesystem')
     args = parser.parse_args()
+    if bool(args.original_main) != bool(args.native_main):
+        parser.error('--original-main and --native-main must be supplied together')
+    if args.diagnostic_allow_failed_component and args.original_main:
+        parser.error('--diagnostic-allow-failed-component is forbidden with paired mains')
+    if args.jobs < 1 or args.timeout_sec < 1 or args.growth_reserve_mib < 0:
+        parser.error('jobs/timeout must be positive; growth reserve must be nonnegative')
+    if (args.main_arg or args.expected_row) and not args.original_main:
+        parser.error('--main-arg/--expected-row require the paired main options')
     registry = REPO / 'scripts/corpus-sweep-candidates.json'
     entries = json.loads(registry.read_text())
-    candidates = entries['first_sweep'] + entries['later_gathered']
-    row = next((row for row in candidates if row['id'] == args.corpus), None)
-    if row is None:
-        parser.error('Unknown Commons corpus')
-    if 'closure_files' not in row:
-        parser.error('Dependency closure must be audited and recorded before running this corpus')
+    row = next((r for r in entries['first_sweep'] + entries['later_gathered'] if r['id'] == args.corpus), None)
+    require(row is not None and 'closure_files' in row, 'Unknown/unaudited corpus closure')
     out = args.out.resolve()
+    require(not out.exists(), 'Evidence output must be fresh')
+    checkpoint = args.producer_checkpoint.resolve()
+    source = checkpoint / 'source'
+    build_log = (args.producer_build_log or checkpoint / 'build.stdout').resolve()
+    roles = json.loads((checkpoint / 'ROLES.json').read_text())
+    require(set(roles) == {'cli', 'regular-rlib'}, 'Need exact normal CLI + regular rlib roles')
+    old_rows = json.loads((checkpoint / 'SOURCE-ROWS.json').read_text())
+    proof = json.loads((checkpoint / 'DEP-INFO-PROOF.json').read_text())
+    component_result = json.loads((checkpoint / 'RESULT.json').read_text())
+    component_status = component_result.get('status', '')
+    require(component_result.get('final_guards_equal') is True
+            and component_result.get('all_started_children_reaped') is True,
+            'Producer component checkpoint requires terminal guards and complete process reaping')
+    component_pass = component_status.startswith('PASS_')
+    require(component_pass or (args.diagnostic_allow_failed_component and component_status.startswith('FAIL')),
+            'Component PASS required, except explicitly requested failed-component compile diagnostics')
+    live_paths = source_paths(REPO)
+    live_rows = relative_rows(REPO, live_paths)
+    # A reviewed script/doc delta must never waive an actual include_str! or
+    # other normal-producer dependency. Replay every frozen source dependency
+    # against the live Root path independently of recipe delta classification.
+    compiled_live_rows = {}
+    for entry in proof['roles'].values():
+        for raw, digest in entry['dependencies'].items():
+            dependency = Path(raw)
+            if dependency.is_relative_to(source):
+                relative = dependency.relative_to(source)
+                require(sha(REPO / relative) == digest, 'Live compiled producer input differs: ' + str(relative))
+                compiled_live_rows[str(relative)] = digest
+    require(bool(compiled_live_rows), 'Normal proof has no compiled source inputs')
+    delta = {p: {'producer': old_rows.get(p), 'current': live_rows.get(p)}
+             for p in sorted(old_rows.keys() | live_rows.keys()) if old_rows.get(p) != live_rows.get(p)}
+    if delta:
+        require(args.approved_recipe_delta is not None, 'Producer/live source delta needs explicit reviewed recipe receipt')
+        require(json.loads(args.approved_recipe_delta.read_text()) == delta, 'Reviewed recipe delta differs')
+        require(all(p.startswith(('scripts/', 'docs/')) for p in delta),
+                'Recipe reuse cannot waive compiler/runtime/Cargo/fixture/source changes')
+    for role in roles.values():
+        profile = role['cargo_artifact']['profile']
+        require(profile.get('test') is False and profile.get('opt_level') == '1'
+                and profile.get('debuginfo') == 0, 'Producer must be authenticated normal opt1/debug0')
+    jdk = args.jdk_home.resolve()
+    javac, java = jdk / 'bin/javac', jdk / 'bin/java'
+    cargo = Path(os.environ.get('CARGO') or shutil.which('cargo') or '').resolve()
+    rustc = Path(os.environ.get('RUSTC') or shutil.which('rustc') or '').resolve()
+    require(cargo.is_file() and rustc.is_file(), 'Explicit usable Cargo/rustc required')
+    require(cargo.name != 'rustup' and rustc.name != 'rustup', 'Use resolved real toolchain binaries, not rustup proxies')
+    producer_tools = component_result.get('tools', {})
+    for executable in [cargo, rustc]:
+        expected = {digest for path, digest in producer_tools.items() if Path(path).name == executable.name}
+        require(len(expected) == 1 and sha(executable) in expected,
+                'Selected native build tool differs from authenticated producer toolchain: ' + str(executable))
+    release = dict(line.split('=', 1) for line in (jdk / 'release').read_text().splitlines() if '=' in line)
+    require(release.get('JAVA_VERSION', '').strip('"').split('.')[0] == '19',
+            'This native/original compatibility profile requires an explicit pinned JDK19')
+    guarded = {}
+    def retain(path):
+        path = Path(path).resolve()
+        guarded[str(path)] = sha(path)
+        return path
+    for path in [Path(__file__), registry, REPO / 'scripts/checkpoint_process.py',
+                 REPO / 'scripts/checkpoint_support.py', REPO / 'scripts/jvm_component_dep_info.py',
+                 checkpoint / 'RESULT.json', checkpoint / 'ROLES.json', checkpoint / 'SOURCE-ROWS.json',
+                 checkpoint / 'DEP-INFO-PROOF.json', build_log, javac, java,
+                 jdk / 'lib/modules', jdk / 'lib/libjava.so', jdk / 'lib/server/libjvm.so',
+                 jdk / 'release', cargo, rustc]:
+        retain(path)
+    if args.approved_recipe_delta:
+        retain(args.approved_recipe_delta)
+    result = dict(schema=2, status='PREPARING', corpus=row, whole_cli_accepted=False,
+                  backend='Native', producer_roles=roles, producer_source=str(source),
+                  producer_live_recipe_delta=delta, compiled_live_source_rows=compiled_live_rows,
+                  component_checkpoint=dict(status=component_status, pass_required_for_execution=True,
+                      diagnostic_failed_component_explicitly_allowed=args.diagnostic_allow_failed_component),
+                  commands=[], sources={}, resources={}, extensions={},
+                  facts=[], native_translation_accepted=False,
+                  scope='Full production closure plus unchanged caller sources; selected main parity only',
+                  unsupported_policy='Missing known-class native code is implementation work; incomplete catalogue does not prove class absence. Later arbitrary untranslated Java requires executable inputs outside this finite deployment.')
+    snapshots = {}
+    pin_commands = []
+    def guard():
+        require(source_paths(REPO) == live_paths and relative_rows(REPO, live_paths) == live_rows, 'Live Root source drift')
+        check_frozen_tree(source, old_rows)
+        require(relative_rows(REPO, compiled_live_rows) == compiled_live_rows, 'Live compiled producer input drift')
+        require(recreate_proof(proof, roles, build_log, source, proof['waived_roots']), 'Normal producer dependency proof differs')
+        for role in roles.values():
+            require(sha(Path(role['path'])) == role['sha256'], 'Producer role drift')
+        for path, digest in guarded.items():
+            require(Path(path).is_file() and sha(Path(path)) == digest, 'Input/tool/recipe drift: ' + path)
+        for root, expected in snapshots.items():
+            require(files_below(Path(root)) == expected, 'Artifact census/content drift: ' + root)
+        for checkout, commit in pin_commands:
+            require(subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'HEAD'], text=True).strip() == commit, 'Pin commit drift')
+            require(not subprocess.check_output(['git', '-C', str(checkout), 'status', '--porcelain']), 'Pin checkout dirty')
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('JAVA2RUST_', 'NEW_JAVA2RUST_', 'CARGO_', 'RUST'))
+           and k not in ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'JDK_JAVAC_OPTIONS', '_JAVA_OPTIONS', 'CLASSPATH', 'LD_PRELOAD', 'LD_AUDIT')}
+    # Immutable offline Cargo inputs are caller-selected and remain distinct
+    # from the new output target. No Root target or source is overwritten.
+    if 'CARGO_HOME' in os.environ:
+        env['CARGO_HOME'] = os.environ['CARGO_HOME']
+    env.update(PATH=os.pathsep.join([str(jdk / 'bin'), str(cargo.parent), '/usr/bin', '/bin']),
+               CARGO=str(cargo), RUSTC=str(rustc), RUST_MIN_STACK='8388608',
+               JAVA_HOME=str(jdk), JAVA2RUST_ORIGINAL_ANALYSIS_JDK=str(jdk),
+               JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_JDK=str(jdk), PYTHONDONTWRITEBYTECODE='1',
+               CARGO_NET_OFFLINE='true', CARGO_INCREMENTAL='0', CARGO_BUILD_JOBS=str(args.jobs),
+               CARGO_PROFILE_DEV_OPT_LEVEL='0', CARGO_PROFILE_DEV_DEBUG='0',
+               CARGO_PROFILE_DEV_DEBUG_ASSERTIONS='true', CARGO_PROFILE_DEV_OVERFLOW_CHECKS='true',
+               CARGO_TARGET_DIR=str(out / 'target'), TMPDIR=str(out / 'tmp'),
+               NEW_JAVA2RUST_BIN=roles['cli']['path'], NEW_JAVA2RUST_BUILD_PROFILE='authenticated-normal-Native',
+               BATCH_TRANSLATE='1', JOBS=str(args.jobs), LANG='C.UTF-8', LC_ALL='C.UTF-8', TZ='UTC')
     out.mkdir(parents=True, exist_ok=False)
     (out / 'staged').mkdir()
-    originals = {}
-    resources = {}
-    source_paths = []
-    for component in [row, *row.get('dependencies', [])]:
-        checkout = REPO / component['checkout']
-        commit = subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'HEAD'], text=True).strip()
-        assert commit == component['commit'], (commit, component['commit'])
-        assert not subprocess.check_output(['git', '-C', str(checkout), 'status', '--porcelain']), checkout
-        prefix = Path() if component is row else Path('dependencies') / component['id']
-        for root in component['source_roots']:
-            for source in sorted((checkout / root).rglob('*')):
-                if not source.is_file():
-                    continue
-                relative = prefix / source.relative_to(checkout)
-                target = out / 'staged' / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, target)
-                assert sha(source) == sha(target)
-                if source.suffix == '.java':
-                    originals[str(relative)] = {'path': str(source), 'sha256': sha(source)}
-                    source_paths.append(str(source))
-            resource_root = checkout / root.replace('/java', '/resources')
-            if resource_root.is_dir():
-                for source in sorted(resource_root.rglob('*')):
-                    if source.is_file():
-                        relative = prefix / source.relative_to(checkout)
-                        resources[str(relative)] = {'path': str(source), 'sha256': sha(source)}
-                        target = out / 'resources' / relative
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(source, target)
-    assert len(originals) == row['closure_files'], len(originals)
-    if 'resource_files' in row:
-        assert len(resources) == row['resource_files'], len(resources)
-    extensions = {}
-    for source in args.extra_source:
-        source = source.resolve()
-        assert source.is_file() and source.suffix == '.java', source
-        target = out / 'staged/acceptance' / source.name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        assert not target.exists(), target
-        shutil.copy2(source, target)
-        extensions[str(target.relative_to(out / 'staged'))] = {'path': str(source), 'sha256': sha(source)}
-        source_paths.append(str(source))
-    javac = ['javac', '-encoding', row.get('source_encoding', 'UTF-8'), '-d', str(out / 'java-classes'), *source_paths]
-    with (out / 'javac.log').open('w') as stream:
-        result = subprocess.run(javac, stdout=stream, stderr=subprocess.STDOUT)
-    assert result.returncode == 0, out / 'javac.log'
-    (out / 'input-provenance.json').write_text(json.dumps({
-        'corpus': row, 'registry_sha256': sha(registry), 'runner_sha256': sha(Path(__file__)),
-        'sources': originals, 'resources': resources, 'extensions': extensions,
-        'javac_exit': result.returncode,
-    }, indent=2) + '\n')
-    command = ['bash', str(REPO / 'scripts/translate-focused-package.sh'),
-               '--primary', str(out / 'staged'), '--out', str(out / 'translation'),
-               '--jobs', str(args.jobs), '--skip-resolver-bench', '--offline-cargo',
-               '--external-pack-manifest', str(REPO / 'runtime/java-math/manifests/big-integer.facts')]
-    if 'source_encoding' in row:
-        command += ['--source-encoding', row['source_encoding']]
-    (out / 'translation-command.json').write_text(json.dumps(command, indent=2) + '\n')
-    with (out / 'translation-driver.log').open('w') as stream:
-        result = subprocess.run(command, cwd=REPO, stdout=stream, stderr=subprocess.STDOUT)
-    for relative, record in {**originals, **extensions}.items():
-        assert sha(Path(record['path'])) == record['sha256'] == sha(out / 'staged' / relative)
-    for relative, record in resources.items():
-        assert sha(Path(record['path'])) == record['sha256'] == sha(out / 'resources' / relative)
-    print(f'{args.corpus}: pipeline exit {result.returncode}; artifacts: {out}', flush=True)
-    return result.returncode
+    (out / 'tmp').mkdir()
+    result['environment'] = env
+    def save():
+        atomic_json(out / 'RESULT.json', result)
+    def stage_run(label, command, cwd, stage_env=None, heavy=False, allow_failure=False):
+        if heavy:
+            floor = 2 * 1024 ** 3
+            require(shutil.disk_usage(REPO).free >= floor, 'Root below mandatory 2GiB build reserve')
+            require(shutil.disk_usage(out).free >= floor + args.growth_reserve_mib * 1024 ** 2,
+                    'Output filesystem lacks 2GiB reserve plus predicted build growth')
+        guard()
+        outcome = run_child(command, cwd, stage_env or env, out / (label + '.stdout'),
+                            out / (label + '.stderr'), args.timeout_sec)
+        entry = dict(label=label, command=list(map(str, command)), cwd=str(cwd),
+                     environment=stage_env or env, outcome=outcome)
+        result['commands'].append(entry)
+        save()
+        guard()
+        entry['guards_equal'] = True
+        if not allow_failure:
+            require(lifecycle_ok(outcome), label + ' failed; inspect preserved logs')
+        return out / (label + '.stdout'), out / (label + '.stderr')
+    save()
+    try:
+        java_sources, resource_classpath = [], []
+        for component in [row, *row.get('dependencies', [])]:
+            checkout = (REPO / component['checkout']).resolve()
+            commit = subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'HEAD'], text=True).strip()
+            require(commit == component['commit'], 'Pin commit mismatch')
+            require(not subprocess.check_output(['git', '-C', str(checkout), 'status', '--porcelain']), 'Pin dirty')
+            pin_commands.append((checkout, commit))
+            prefix = Path() if component is row else Path('dependencies') / component['id']
+            for source_root in component['source_roots']:
+                snapshots[str(checkout / source_root)] = files_below(checkout / source_root)
+                for raw in sorted((checkout / source_root).rglob('*')):
+                    if not raw.is_file():
+                        continue
+                    require(not raw.is_symlink(), 'Source symlink requires explicit input policy')
+                    relative = prefix / raw.relative_to(checkout)
+                    target = out / 'staged' / relative
+                    require(not target.exists(), 'Staged source path collision: ' + str(relative))
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(raw, target)
+                    retain(raw); retain(target)
+                    if raw.suffix == '.java':
+                        result['sources'][str(relative)] = dict(path=str(raw), sha256=sha(raw))
+                        java_sources.append(str(target))
+                resource_root = checkout / source_root.replace('/java', '/resources')
+                if resource_root.is_dir():
+                    snapshots[str(resource_root)] = files_below(resource_root)
+                    destination = out / 'resources' / prefix / resource_root.relative_to(checkout)
+                    resource_classpath.append(str(destination))
+                    for raw in sorted(resource_root.rglob('*')):
+                        if raw.is_file():
+                            require(not raw.is_symlink(), 'Resource symlink requires explicit input policy')
+                            relative = prefix / raw.relative_to(checkout)
+                            target = out / 'resources' / relative
+                            require(not target.exists(), 'Resource path collision: ' + str(relative))
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(raw, target)
+                            retain(raw); retain(target)
+                            result['resources'][str(relative)] = dict(path=str(raw), sha256=sha(raw))
+        require(len(result['sources']) == row['closure_files'], 'Complete original production closure changed')
+        if 'resource_files' in row:
+            require(len(result['resources']) == row['resource_files'], 'Resource census changed')
+        for raw in args.extra_source:
+            raw = retain(raw)
+            require(raw.suffix == '.java', 'Extra source is not Java')
+            target = out / 'staged/acceptance' / raw.name
+            require(not target.exists(), 'Acceptance source name collision')
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(raw, target); retain(target)
+            result['extensions'][str(target.relative_to(out / 'staged'))] = dict(path=str(raw), sha256=sha(raw))
+            java_sources.append(str(target))
+        fact_arguments = []
+        for index, raw in enumerate(args.facts):
+            raw = retain(raw)
+            target = out / 'facts' / (str(index) + '-' + raw.name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(raw, target); retain(target)
+            result['facts'].append(dict(path=str(raw), staged=str(target), sha256=sha(raw)))
+            fact_arguments.extend(['--facts', str(target)])
+        manifest = retain(REPO / 'runtime/java-math/manifests/big-integer.facts')
+        snapshots[str(out / 'staged')] = files_below(out / 'staged')
+        if (out / 'resources').exists():
+            snapshots[str(out / 'resources')] = files_below(out / 'resources')
+        if args.native_main:
+            retain(args.native_main)
+        save(); guard(); result['initial_guards_equal'] = True
+        stage_run('javac', [str(javac), '-encoding', row.get('source_encoding', 'UTF-8'),
+                           '-d', str(out / 'java-classes'), *java_sources], out)
+        snapshots[str(out / 'java-classes')] = files_below(out / 'java-classes')
+        command = ['bash', str(REPO / 'scripts/translate-focused-package.sh'), '--primary',
+                   str(out / 'staged'), '--out', str(out / 'translation'), '--jobs', str(args.jobs),
+                   '--skip-resolver-bench', '--offline-cargo', '--external-pack-manifest', str(manifest), *fact_arguments]
+        if 'source_encoding' in row:
+            command += ['--source-encoding', row['source_encoding']]
+        stage_run('translation', command, REPO, heavy=True, allow_failure=True)
+        translation_outcome = result['commands'][-1]['outcome']
+        # Preserve every available diagnostic artifact before classifying a
+        # nonzero/timeout/compile failure. A failed pipeline is never executed.
+        summary_path = out / 'translation/summary.tsv'
+        summary = {}
+        if summary_path.is_file():
+            retain(summary_path)
+            summary = dict(line.split('\t', 1) for line in summary_path.read_text().splitlines() if '\t' in line)
+        result['pipeline_summary'] = summary
+        summary_producer_matches = bool(summary
+            and summary.get('translation_producer_sha256') == roles['cli']['sha256']
+            and summary.get('translation_producer_binary')
+            and Path(summary['translation_producer_binary']).resolve() == Path(roles['cli']['path']).resolve())
+        result['pipeline_summary_producer_matches_roles_cli'] = summary_producer_matches
+        status_path = out / 'translation/status.tsv'
+        status_census_valid = False
+        if status_path.is_file():
+            retain(status_path)
+            status_lines = status_path.read_text().splitlines()
+            status_census_valid = bool(status_lines and status_lines[0].startswith('source\t')
+                and {line.split('\t', 1)[0] for line in status_lines[1:]} == set(java_sources)
+                and len(status_lines) - 1 == len(java_sources))
+        result['pipeline_status_census_valid'] = status_census_valid
+        generated = out / 'translation/generated-crate'
+        if generated.is_dir():
+            snapshots[str(generated)] = files_below(generated)
+            result['generated_evidence'] = dict(path=str(generated), files=snapshots[str(generated)])
+        save(); guard()
+        if not lifecycle_ok(translation_outcome):
+            raise DiagnosticFailure('Translation pipeline failed; summary/status/generated evidence preserved')
+        if not summary or not summary_producer_matches or not status_census_valid or summary.get('cargo_check') != 'ok':
+            raise DiagnosticFailure('Pipeline exit zero lacks complete successful Cargo/census evidence')
+        require(generated.is_dir(), 'Missing generated crate after successful pipeline')
+        require(not any('java2rust_jvm::' in p.read_text(errors='replace') for p in generated.rglob('*.rs')),
+                'JVM execution backend is not Native acceptance')
+        require('java2rust-jvm' not in (generated / 'Cargo.toml').read_text(), 'JVM runtime dependency forbidden')
+        if not args.original_main:
+            result['status'] = ('COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE'
+                if component_pass else 'COMPLETE_DIAGNOSTIC_WITH_FAILED_COMPONENT_NOT_ACCEPTANCE')
+        else:
+            # A successful Cargo check alone permits silent placeholder bodies.
+            # Preserve all counters, and refuse parity acceptance if any such
+            # implementation gap remains in the generated complete packet.
+            for metric in ['unsupported_statements', 'unsupported_members', 'unsupported_expressions', 'unmodelled_types',
+                           'unmodelled_call_sites', 'noop_facade_methods', 'noop_facade_call_sites',
+                           'unmodelled_upcast_conversions', 'stubbed_constants']:
+                require(metric in summary, 'Missing pipeline correctness counter: ' + metric)
+                require(int(summary[metric]) == 0, 'Unresolved generated implementation scope: ' + metric)
+            probe = out / 'native-caller'
+            (probe / 'src').mkdir(parents=True)
+            (probe / 'Cargo.toml').write_text('[package]\nname="commons-native-parity-main"\nversion="0.0.0"\nedition="2024"\n[dependencies]\ntranslated={package="new-java2rust-focused-output",path=' + json.dumps(str(generated)) + '}\n')
+            shutil.copy2(args.native_main, probe / 'src/main.rs')
+            retain(probe / 'Cargo.toml'); retain(probe / 'src/main.rs')
+            stage_run('native-lock', [str(cargo), 'generate-lockfile', '--offline', '--manifest-path', str(probe / 'Cargo.toml')], probe)
+            retain(probe / 'Cargo.lock')
+            host_stdout, _ = stage_run('rustc-host', [str(rustc), '-vV'], probe)
+            hosts = [line.split(': ', 1)[1] for line in host_stdout.read_text().splitlines() if line.startswith('host: ')]
+            require(len(hosts) == 1, 'Missing/ambiguous native rustc host triple')
+            metadata_stdout, _ = stage_run('native-dependencies', [str(cargo), 'metadata', '--offline', '--locked',
+                '--format-version', '1', '--filter-platform', hosts[0], '--manifest-path', str(probe / 'Cargo.toml')], probe)
+            metadata = json.loads(metadata_stdout.read_text())
+            audit = deployment_source_audit(metadata, probe / 'src/main.rs', generated)
+            result['native_dependency_graph'] = dict(path=str(metadata_stdout), sha256=sha(metadata_stdout))
+            result['native_source_audit'] = audit
+            for path in [*audit['manifest_sha256'], *audit['source_sha256']]:
+                retain(path)
+            save()
+            if audit['findings']:
+                raise DiagnosticFailure('Deployment JVM/JNI/Java-launch markers or unresolved dynamic behavior require review before execution')
+            stage_run('native-build', [str(cargo), 'build', '--offline', '--locked', '--manifest-path', str(probe / 'Cargo.toml')], probe, heavy=True)
+            binary = retain(out / 'target/debug/commons-native-parity-main')
+            result['native_executable'] = dict(path=str(binary), sha256=sha(binary))
+            readelf = retain('/usr/bin/readelf')
+            linkage_stdout, _ = stage_run('native-linkage', [str(readelf), '-d', str(binary)], probe)
+            needed = re.findall(r'\(NEEDED\).*?\[([^]]+)\]', linkage_stdout.read_text())
+            result['native_linkage'] = dict(path=str(linkage_stdout), sha256=sha(linkage_stdout), needed=needed)
+            require(not any(re.search(r'^lib(?:jvm|java|jni)(?:[.\-_]|$)', name.lower()) for name in needed),
+                    'Native binary links a known JVM/JNI runtime library')
+            result['native_assurance'] = dict(source_audit_clear=True, actual_normal_dependency_graph_recorded=True,
+                readelf_needed_recorded=True, known_jvm_jni_linkage_absent=True,
+                authored_main_sha256=sha(probe / 'src/main.rs'),
+                caller_review='Supplied thin bootstrap/Source-entry caller must be manually reviewed; runner authenticates bytes, not algorithmic thinness',
+                empty_path_is_not_native_proof=True)
+            original_stdout, original_stderr = stage_run('original-main', [str(java), '-Xss8m', '-cp',
+                os.pathsep.join([str(out / 'java-classes'), *resource_classpath]), args.original_main, *args.main_arg], out)
+            native_env = dict(env, PATH='', JAVA_HOME='/__native_no_jvm__')
+            for key in list(native_env):
+                if key.startswith(('JAVA2RUST_', 'NEW_JAVA2RUST_', 'CARGO_', 'JAVA_TOOL_', 'JDK_')) or key in ('CARGO', 'RUSTC'):
+                    del native_env[key]
+            native_stdout, native_stderr = stage_run('native-main', [str(binary), *args.main_arg], out, native_env)
+            original_bytes = original_stdout.read_bytes()
+            require(bool(original_bytes.strip()), 'Empty oracle output is not parity')
+            require(original_bytes == native_stdout.read_bytes(), 'Original/native stdout bytes differ')
+            require(original_stderr.read_bytes() == native_stderr.read_bytes(), 'Original/native stderr bytes differ')
+            names = [line.partition('=')[0] for line in original_bytes.decode('utf-8').splitlines()]
+            if args.expected_row:
+                require(names == args.expected_row, 'Original/native row sequence differs from requested contract')
+            result['parity'] = dict(stdout_sha256=sha(original_stdout), stderr_sha256=sha(original_stderr),
+                                    rows=names, count=len(names), both_successful=True, byte_equal=True)
+            result['native_translation_accepted'] = True
+            result['status'] = 'PASS_NATIVE_FULL_CLOSURE_SELECTED_MAIN_PARITY_NOT_WHOLE_API'
+    except DiagnosticFailure as error:
+        result.update(status='FAIL_DIAGNOSTIC_NOT_ACCEPTANCE', error=repr(error), native_translation_accepted=False)
+    except BaseException as error:
+        result.update(status='FAIL_PRESERVED', error=repr(error), native_translation_accepted=False)
+    finally:
+        try:
+            guard(); result['final_guards_equal'] = True
+        except BaseException as error:
+            result.update(status='FAIL_PRESERVED', native_translation_accepted=False,
+                          final_guards_equal=False, final_guard_error=repr(error))
+        result['all_started_children_reaped'] = all(c['outcome']['direct_child_reaped']
+            and all(r.get('terminal_reaped') is True for r in c['outcome']['cleanup']) for c in result['commands'])
+        result['guarded_inputs_sha256'] = guarded
+        save()
+    print(f'{args.corpus}: {result["status"]}; artifacts: {out}', flush=True)
+    return 0 if result['status'].startswith(('PASS_', 'COMPLETE_')) else 1
 
 
 if __name__ == '__main__':

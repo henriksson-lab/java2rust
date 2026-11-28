@@ -80,3 +80,22 @@ fn java_native_process_properties_if_configured()
         installation.process.properties()
     })
 }
+
+/// Native epoch wall-clock milliseconds, shared by System and Date. This reads
+/// the clock only: no Date, URL, locale or process initialization is performed.
+pub fn java_native_process_current_time_millis() -> i64 {
+    java_native_process_clock_millis_at(std::time::SystemTime::now())
+}
+fn java_native_process_clock_millis_at(now: std::time::SystemTime) -> i64 {
+    match now.duration_since(std::time::UNIX_EPOCH) {
+        Ok(duration) => duration.as_millis() as i64,
+        Err(error) => {
+            let duration=error.duration();
+            // Java epoch milliseconds floor negative fractional milliseconds.
+            // SystemTimeError supplies an absolute positive duration, so ceil
+            // its millisecond magnitude before applying the negative sign.
+            let fraction=i64::from(duration.subsec_nanos()%1_000_000!=0);
+            (duration.as_millis() as i64).wrapping_add(fraction).wrapping_neg()
+        }
+    }
+}

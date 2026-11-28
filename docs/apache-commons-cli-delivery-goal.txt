@@ -1,3 +1,14 @@
+A975 NATIVE EXECUTABLE REFLECTION CHECKPOINT — GOAL ACTIVE / UNFULFILLED
+Read docs/commons-cli-native-reflection-checkpoint.txt. Fresh normalR8 pair and
+same-pair recipe recoveries prove36 selected contracts across guarded terminal
+R8/R11/R12; original failures remain failures. Native compiled-class lookup,
+public noarg handles, actual init/allocation, original Class identity, Throwable
+loans and shared wall clock verified. No JVM fallback. Latest whole27 R7 assembly
+succeeded, Rust failed2 Parser synthetic endpoint errors; no R8 fullCLI pass.
+Basic/Gnu/Posix constructor publication and known native intrinsics remain work.
+Parent-static-type->interface remains open. Next reviewed late empty-chain proof
+and generated state/identity contract; all fullCLI scope/gates/pins preserved.
+
 A972 NATIVE URL PRODUCTION CHECKPOINT — GOAL ACTIVE / UNFULFILLED
 Read docs/commons-cli-native-url-production-checkpoint.txt. Declared native process
 now binds actual URL(String), constructor SAM/generic/Object transport, real UTF16

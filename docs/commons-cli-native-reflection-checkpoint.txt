@@ -1,0 +1,86 @@
+A975 NATIVE EXECUTABLE REFLECTION CHECKPOINT — CLI GOAL ACTIVE / UNFULFILLED
+
+Verified compiler checkpoint
+Fresh ordinary opt1/debug0/nonincremental build in
+ .tmp/a975-reflection-production-r8/RESULT.json
+CLI .tmp/a975-reflection-normal-r8-target/target/debug/new-java2rust
+SHA256 8e8daa1a130a13c696e2458e59fe0b3ec6d6648c40bfdc5f1fafa63ee1a7dd8b
+regular rlib beside it: libnew_java2rust.rlib
+SHA256 a861e02f4d1bea32df517e9d9aa54cfe669deea042ca5782ee8582bc602b4ddc
+4260 frozen source rows;584 CLI /583 regular-rlib dependency observations.
+Same pair used for the following composite36 selected outer contract passes:
+ R8: production8, scope19, original-header1, assignment-result1, URL3 =32.
+ R11: Numbers2 and CSV enum1 =3.
+ R12: assembled static-import consumer1.
+Each terminal result retains equal guards and all started children reaped.
+Actual RUST_MIN_STACK=8388608, assertions/overflow checks enabled throughout.
+R8 and R11 remain FAIL_PRESERVED overall; R12 is
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE. Do not relabel failed runs.
+Composite receipt: .tmp/a975-reflection-composite-r1/RESULT.json.
+
+Recipe recoveries
+R8 Numbers caller omitted actual Java main-thread metadata. R9 registered it,
+but exposed that the initializer error now propagates as Result, not panic.
+R10 strengthened the assertion but used the wrong Rust expected text type.
+R11 checks actual Err(ExceptionInInitializerError), retained ArithmeticException
+cause and exact nullable "/ by zero" message; original Java algorithm unchanged.
+R11 static-import caller compared Java UTF16 text with Rust str. R12 only converts
+the expected "ok" to that actual text type; all four behavioral assertions stay.
+No translator change between these runs. Normal compiled-input dependency replay
+and CLI/regular-rlib hashes authenticate reuse; reviewed changes are test callers,
+verifier recipes and scope documentation. Historical failures remain preserved.
+
+General native translation changes
+An explicit compiled-source-classpath profile retains immutable original binary,
+package/nest/access/abstractness and complete noarg-constructor inventory before
+solving. Class lookup/constructor handles use the same ordinary initialization
+and solved allocation/publication as source construction. Real null, absence,
+access, abstractness, initializer and invocation-target cause behavior is separate
+from missing native capability; no spelling heuristic chooses an allocator.
+Class literals retain exact original executable context and resolved type schema,
+including static initializer qualification. Reflective/ordinary/literal Class
+identity joins the original pool. Constructor aliases retain owners across local
+borrows, rebinding and nulls. Throwable argument loans retain Result/effects before
+borrowing; Throwable.getClass uses the original pooled Class domain.
+System.currentTimeMillis uses a shared native wall clock also consumed by Date.
+Namespace/source/binder collisions cannot acquire builtin native ABI authority.
+The exact original abstract-payload guard removes only an uninhabitable raw
+payload interface endpoint, preserving source bodies and concrete alias state.
+Original Java oracles and generated native executions cover these concrete paths.
+
+Delivery/runner work
+Maintained corpus runner authenticates normal CLI/regular roles, exact source,
+dependency/resource census, pinned original javac and independent paired mains.
+Failed-component diagnostic mode cannot execute paired mains or claim acceptance.
+Native source/dependency/linked-library audits supplement native execution;
+the source scan is targeted and not exhaustive for out-of-tree/build-generated
+Rust. It alone does not prove absence of a JVM. No JVM backend is admitted.
+
+Actual whole-CLI evidence and remaining work
+A974 R7 emitted all26 pinned production units plus unchanged caller oracle with
+zero generation/parse/invalid/stub/unsupported-AST failures. Independent original
+javac passed. Full assembly succeeded after committed registry merger repair
+37885a1. Full Rust compilation failed with2 synthetic Parser interface-forwarder
+mutability errors. R8's general abstract guard addresses that family, but no fresh
+whole-CLI compilation/parity with R8 has been established.
+ .tmp/a974-cli-assembly-r2/RESULT.json remains FAIL_DIAGNOSTIC_NOT_ACCEPTANCE.
+Unmodelled types318/calls46/upcasts59 and noop facade methods62 are retained;
+reachable noop calls0 does not discharge the complete semantic support census.
+Separate per-class constructor ledger:31 source classes =9 invocable,18 proved
+absent public noarg,1 abstract,3 unsupported(BasicParser/GnuParser/PosixParser).
+Associated-constant refusals are not covered by ordinary unsupported counters.
+Native String/Object constructors and further known APIs remain implementation
+work. Generic/enum/record reflection inventories and other descriptors remain
+unproved. Concrete Child->interface alias coverage does not prove Base-static-
+type->interface; the latter still needs actual owning endpoint publication.
+No new whole Numbers/RNG/CSV corpus pass or full CLI parity is claimed.
+
+Next bounded batch
+Integrate reviewed late empty-chain canonical-header receipt for Basic/Gnu,
+with exact original owner/ancestor, real summary context and final child field
+slots. Verify four focused proof contracts plus actual ordinary/reflective
+construction, parent/Object aliases, state, defaults and allocation identity.
+Posix requires its selected ArrayList initializer/shadow-slot proof separately.
+Keep all production pins and generated bodies untouched; arbitrary untranslated
+later Java lacks executable input and remains unsupported for that exact reason.
+Known native gaps cannot be relabelled JVM-dependent. All full CLI gates remain.

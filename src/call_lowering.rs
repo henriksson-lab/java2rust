@@ -757,6 +757,12 @@ fn apply_native_java_static_method(
     facts: &FactSet,
 ) -> RustExpr {
     match method {
+        NativeJavaStaticMethod::ClassForName => {
+            if args.len()!=1 {return compile_error_call("native Class.forName requires the selected String descriptor");}
+            // The selected argument plan owns an Option<JavaString>; retain
+            // UTF16/null and the runtime's Result channel for caller policy.
+            function_call_projection(RustExpr::generic_path(["JavaClass"],vec![RustType::Unit],Some("for_native_name_result")),args)
+        }
         NativeJavaStaticMethod::MathMultiplyExact { .. }
         | NativeJavaStaticMethod::MathAddExact { .. }
         | NativeJavaStaticMethod::MathSubtractExact { .. }
@@ -1217,6 +1223,13 @@ fn apply_native_java_static_method(
                 return compile_error_call(&format!("Character.{java_name} requires one argument"));
             };
             receiver_method_call_projection(arg, rust_method, Vec::new())
+        }
+        NativeJavaStaticMethod::SystemCurrentTimeMillis => {
+            if !args.is_empty() {return compile_error_call("native System.currentTimeMillis requires zero arguments");}
+            RustExpr::WithRuntime {
+                expr:Box::new(function_call_projection(RustExpr::path([crate::native_process_clock::RUST_PATH]),vec![])),
+                needs:crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeProcess),
+            }
         }
         NativeJavaStaticMethod::SystemIdentityHashCode => compile_error_call("System.identityHashCode requires a proved canonical reference operand"),
         NativeJavaStaticMethod::SystemGc => unit_expr(),
@@ -5404,5 +5417,19 @@ mod selected_boxed_compare_operand_contracts {
         assert!(method.contains("java_primitive_compare_to"),"{method}");
         assert_eq!(method.matches("primitive_value()").count(),2,"both actual boxed operands unbox once: {method}");
         assert!(!method.contains("wrapping_sub"),"comparison cannot overflow: {method}");
+    }
+}
+
+#[cfg(test)]
+mod native_process_clock_emission_contracts {
+    use super::*;
+    #[test]
+    fn clock_commits_only_the_existing_native_process_runtime_need() {
+        let call=apply_native_java_static_method(NativeJavaStaticMethod::SystemCurrentTimeMillis,vec![],&FactSet::default());
+        let needs=crate::runtime_support::RuntimeNeeds::of_expr(&call).dependency_closure();
+        assert!(needs.contains(crate::runtime_support::RuntimeNeed::NativeProcess));
+        assert!(!needs.contains(crate::runtime_support::RuntimeNeed::NativeTextFacades));
+        assert!(!needs.contains(crate::runtime_support::RuntimeNeed::NativeStreams));
+        assert_eq!(crate::emit::emit_expr(&call),"java_native_process_current_time_millis()");
     }
 }

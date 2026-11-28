@@ -807,10 +807,14 @@ class Probe {
             rust: translation.rust,
             tests: r#"
 #[test] fn initialization_failure_is_not_ignored() {
-    let failure = std::panic::catch_unwind(|| Probe::run()).expect_err("initializer error was discarded");
-    let message = failure.downcast_ref::<String>().map(String::as_str)
-        .or_else(|| failure.downcast_ref::<&str>().copied()).unwrap_or("");
-    assert!(message.contains("ArithmeticException") && message.contains("/ by zero"), "{message}");
+    // This native test entry models the Java main thread. Initialization-error
+    // diagnostics retain that actual entry metadata rather than invent a name.
+    java_class_initialization_register_current_thread_name("main".into());
+    let failure = Probe::run().expect_err("initializer error was discarded");
+    assert!(failure.is_instance(&["java.lang.ExceptionInInitializerError"]), "{failure:?}");
+    let cause = failure.cause().expect("initializer error lost its cause");
+    assert!(cause.is_instance(&["java.lang.ArithmeticException"]), "{cause:?}");
+    assert_eq!(cause.get_message(), Some("/ by zero".into()));
 }
 "#,
         }],

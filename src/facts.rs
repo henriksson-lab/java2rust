@@ -16,12 +16,20 @@ pub enum NativeProcessLaunchProfile {
     LinuxGnu64Utf8Classpath,
 }
 
+/// Requests executable entries from the actual emitted native source packet.
+/// It supplies no definitions, constructor thunks, or proof of class absence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeExecutableClassProfile {
+    CompiledSourceClasspath,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FactSet {
     /// Packet-wide native process bootstrap selection. None preserves the
     /// existing embedding contract and never infers startup work from Date or
     /// URL names. A selected profile must reach every emitted source unit.
     pub native_process_launch_profile: Option<NativeProcessLaunchProfile>,
+    pub native_executable_class_profile: Option<NativeExecutableClassProfile>,
     /// Optional actual owned-Java binding universe. Public JSON cannot mint it.
     pub original_raw_collection_context: Option<crate::original_java_authority::VerifiedRawCollectionContext>,
     pub original_object_equals_context: Option<crate::original_java_authority::VerifiedObjectEqualsContext>,
@@ -112,6 +120,7 @@ impl Default for FactSet {
     fn default() -> Self {
         Self {
             native_process_launch_profile: None,
+            native_executable_class_profile: None,
             original_raw_collection_context: None,
             original_object_equals_context: None,
             original_object_hash_context: None,
@@ -2652,6 +2661,8 @@ impl FactSet {
         // necessarily agree; distinct future profiles need conflict handling.
         self.native_process_launch_profile = self.native_process_launch_profile
             .or(other.native_process_launch_profile);
+        self.native_executable_class_profile = self.native_executable_class_profile
+            .or(other.native_executable_class_profile);
         // Never union binding receipts from different original environments.
         // Plain stdlib/derived fact additions have no independent source
         // universe; public translation entries validate the complete inputs.

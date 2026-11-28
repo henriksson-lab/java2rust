@@ -1447,6 +1447,17 @@ pub fn resolve_program_with_source_symbols_and_facts(
 /// Preserve the completed whole-census TYPE interpretation for an exact
 /// recorded input. A stale/foreign frame is rejected BEFORE normalization;
 /// it never falls back to singleton rebinding or promotes Unknown to String.
+/// Minted only around the actual resolver output after its exact prepared
+/// input check. Sibling modules cannot authorize an arbitrary replacement AST.
+pub(crate) struct ResolvedClassLiteralPublication<'a> {
+    input: &'a Program,
+    resolved: &'a Program,
+}
+impl ResolvedClassLiteralPublication<'_> {
+    pub(crate) fn input(&self) -> &Program { self.input }
+    pub(crate) fn resolved(&self) -> &Program { self.resolved }
+}
+
 pub(crate) fn resolve_prepared_program_with_source_symbols_and_facts(
     program: &Program,
     mut diagnostics: DiagnosticBag,
@@ -1462,7 +1473,17 @@ pub(crate) fn resolve_prepared_program_with_source_symbols_and_facts(
             "current resolver input does not match its prepared original-census frame");
         return ResolvedProgram { program: rejected, diagnostics, facts: FactSet::default() };
     }
-    resolve_program_after_original_type_interpretation(program.clone(), diagnostics, source_symbols, external_facts)
+    let mut resolved = resolve_program_after_original_type_interpretation(
+        program.clone(), diagnostics, source_symbols, external_facts,
+    );
+    if let Some(prepared) = source_symbols.prepared_original_types.as_ref()
+        && let Err(reason) = prepared.publish_resolved_class_literal_schemas(
+            ResolvedClassLiteralPublication { input: program, resolved: &resolved.program },
+        )
+    {
+        resolved.diagnostics.error("original_class_literal_resolution_mismatch", reason);
+    }
+    resolved
 }
 
 fn resolve_program_after_original_type_interpretation(program:Program,mut diagnostics:DiagnosticBag,source_symbols:&SourceSymbols,external_facts:&FactSet)->ResolvedProgram {
@@ -2620,6 +2641,9 @@ fn rewrite_type_decl_references(
             }
             Member::Type(_) | Member::Unsupported { .. } => {}
         }
+    }
+    for block in &mut ty.static_init_blocks {
+        qualify_nested_block_types(&mut block.block, direct_nested, captured_type_params);
     }
 }
 
@@ -17067,6 +17091,39 @@ mod nullable_phase1_optional_factory_tests {
 #[cfg(test)]
 mod qualified_descriptor_authority_tests {
     use super::*;
+    #[test]
+    fn nested_class_literals_keep_canonical_static_blocks_equal_to_clinit_copies() {
+        let parsed = crate::parser::parse_java_source(
+            "class StaticLiteralMirror { static class Inner {} static Class<?> field = Inner.class; static { field = Inner.class; } }",
+        );
+        assert!(!parsed.diagnostics.has_errors());
+        let mut program = parsed.program;
+        // Exercise the actual resolver order: materialize genuine copies,
+        // then qualify both the canonical producers and their method copies.
+        crate::class_initialization::materialize(&mut program);
+        qualify_nested_type_names(&mut program);
+        let owner = &program.types[0];
+        let initializer = crate::class_initialization::initializer(owner).unwrap();
+        let statements = &initializer.body.as_ref().unwrap().statements;
+        assert!(crate::class_initialization::initializer_statement_field(owner, 0).is_some());
+        let Stmt::Block(copy) = &statements[1] else { panic!("static block copy"); };
+        assert_eq!(copy, &owner.static_init_blocks[0].block);
+        let mut sites = Vec::new();
+        crate::semantic_analysis::walk_program_exprs(&program, &mut |expr| {
+            if let Expr::ClassLiteral(ty, origin) = expr {
+                assert_eq!(ty, &JavaType::Named {
+                    name: "StaticLiteralMirror.Inner".into(), args: Vec::new(),
+                });
+                let site = origin.original_site().expect("genuine original literal site");
+                sites.push(site.clone());
+            }
+        });
+        assert_eq!(sites.len(), 4, "two original literals and their genuine copies");
+        for site in &sites {
+            assert_eq!(sites.iter().filter(|other| *other == site).count(), 2);
+        }
+        assert_ne!(sites[0], sites[3], "field and block retain distinct original sites");
+    }
     #[test]
     fn qualified_descriptor_native_owner_survives_lexical_source_collision() {
         let parsed=crate::parser::parse_java_source("class ParseException extends Exception {} interface Converter<T,E extends Throwable>{ T apply(String s) throws E; } class Host { static Converter<java.util.Date,java.text.ParseException> DATE; }");

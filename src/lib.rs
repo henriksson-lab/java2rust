@@ -80,6 +80,9 @@ mod java_charset_assets;
 mod java_text_case_assets;
 mod java_date_assets;
 mod java_net_url_assets;
+mod native_executable_classes;
+pub(crate) mod native_reflection_provider;
+mod native_process_clock;
 mod java_charset_emission;
 pub mod runtime_assets;
 
@@ -99,6 +102,7 @@ pub enum RuntimeSupport {
     NativePrintWriterCore,
     NativeProcess,
     NativeUrl,
+    NativeReflection,
     NativeDateEnvironment,
     NativeDate,
     ClassInitialization,
@@ -118,6 +122,7 @@ impl RuntimeSupport {
             "native-path" => Some(Self::NativePath),
             "native-print-writer-core" => Some(Self::NativePrintWriterCore),
             "native-url" => Some(Self::NativeUrl),
+            "native-reflection" => Some(Self::NativeReflection),
             "native-process" => Some(Self::NativeProcess),
             "native-date-environment" => Some(Self::NativeDateEnvironment),
             "native-date" => Some(Self::NativeDate),
@@ -140,6 +145,7 @@ impl RuntimeSupport {
             Self::NativePrintWriterCore => rust_ir::RustItem::Raw(format!(
                 "mod java_print_writer_core {{\n{}\n}}", include_str!("java_print_writer_core.rs"))),
             Self::NativeUrl => stdlib::java_native_url_runtime_support_item(),
+            Self::NativeReflection => stdlib::java_native_reflection_support_item(),
             Self::NativeProcess => stdlib::java_process_runtime_support_item(),
             Self::NativeDate => stdlib::java_date_runtime_support_item(),
             Self::ClassInitialization => rust_ir::RustItem::Raw(include_str!("java_class_initialization_state.rs").into()),
@@ -1484,6 +1490,8 @@ fn effective_external_facts_with_stdlib(
         effective.extend_from(summary_facts);
     }
     crate::native_url_original_provider::install_profile_abis(&mut effective);
+    crate::native_reflection_provider::install_profile_abis(&mut effective);
+    crate::native_process_clock::install_profile_abis(&mut effective);
     effective
 }
 
@@ -1710,6 +1718,9 @@ fn build_batch_translation_context_with_world(
         resolved_context.program.clone(),
         &resolved_context.facts,
     );
+    let mut source_emission = source_emission.clone();
+    source_emission.prepare_native_executable_classes(&support_program, external_facts);
+    let native_header_requirements = source_emission.native_constructor_header_requirements(&support_program);
     let mut semantic = semantic_analysis::analyze_program_with_config(
         &support_program,
         &resolved_context.facts,
@@ -1720,10 +1731,9 @@ fn build_batch_translation_context_with_world(
     // type-aware discovery of Java String reference comparisons.
     semantic.facts.java_string_identity_representation |=
         external_facts.java_string_identity_representation;
-    semantic.facts.storage_strategies = storage_strategy::plan_storage_strategies_from_facts(
-        &support_program,
-        &semantic.usage,
-        &resolved_context.facts,
+    semantic.facts.storage_strategies = storage_strategy::plan_storage_with_provider_requirements(
+        &support_program, &semantic.usage, &resolved_context.facts,
+        &native_header_requirements.as_ref().cloned().unwrap_or_default(), &[],
     );
     timings.global_semantic_ms = semantic_start.elapsed().as_millis();
     emit_batch_phase_progress(
@@ -1783,7 +1793,7 @@ fn build_batch_translation_context_with_world(
             &mut semantic.facts,
             &support_program,
             &summary_program,
-            source_emission,
+            &source_emission,
             event_sink.map(|_| &signature_progress as signature::SignatureSolverProgressSink<'_>),
             source_symbols.prepared_original_type_replay(),
         );
@@ -1796,7 +1806,7 @@ fn build_batch_translation_context_with_world(
         representations.record_certified_flattened_state_base_edges(&support_program, &summary_program, &semantic.facts);
         source_interface_projection::publish_with_signature_context_and_emission_plan(
             &support_program, &summary_program, &mut semantic.facts,
-            &representations, &signature_plan, source_emission,
+            &representations, &signature_plan, &source_emission,
         );
     }
     analysis_profile.signature = signature_profile;
@@ -1844,7 +1854,13 @@ fn build_batch_translation_context_with_world(
             signatures: signature_plan,
             callable_context,
         },
-        diagnostics: shared_batch_scope_diagnostics(&resolved_context.diagnostics),
+        diagnostics: {
+            let mut diagnostics = shared_batch_scope_diagnostics(&resolved_context.diagnostics);
+            if let Err(reason) = native_header_requirements {
+                diagnostics.error("native_executable_catalogue_preparation", reason);
+            }
+            diagnostics
+        },
         analysis_profile,
         timings,
     }
@@ -2233,7 +2249,7 @@ fn translate_parsed_source_with_context(
     if let Some(summary) = &mut summary_program_context {
         for reason in source_symbols.normalize_type_parameters(summary){parsed.diagnostics.error("original_binder_body_scope_pending",reason);}
     }
-    let resolved = resolve::resolve_prepared_program_with_source_symbols_and_facts(
+    let mut resolved = resolve::resolve_prepared_program_with_source_symbols_and_facts(
         &parsed.program,
         parsed.diagnostics,
         &source_symbols,
@@ -2253,28 +2269,6 @@ fn translate_parsed_source_with_context(
         };
     let semantic_program =
         program_with_synthetic_local_capture_types(semantic_program, &semantic_resolved_facts);
-    let mut semantic = semantic_analysis::analyze_program_with_config(
-        &semantic_program,
-        &semantic_resolved_facts,
-        external_facts,
-        semantic_analysis_config_from_facts(external_facts),
-    );
-    semantic.facts.java_string_identity_representation |=
-        external_facts.java_string_identity_representation;
-    // Step 3 of the 0002b design: the storage decision has to be visible to
-    // *every* place that renders a type, or a struct field and a parameter of
-    // the same Java type get different Rust spellings and the output does not
-    // compile. The fact set is the only thing all of them already have.
-    semantic.facts.storage_strategies = storage_strategy::plan_storage_strategies_from_facts(
-        &semantic_program,
-        &semantic.usage,
-        &semantic_resolved_facts,
-    );
-    let mut representations = representation::plan_representations_with_prepared_source_aliases(
-        &semantic_program, &semantic.facts,
-        source_symbols.current_prepared_source_aliases(&semantic_program).as_ref(),
-    );
-    representations.project_source_hierarchy_carriers_into_facts(&mut semantic.facts);
     let resolved_support_program =
         support_program_context
             .as_ref()
@@ -2290,12 +2284,38 @@ fn translate_parsed_source_with_context(
     let support_program = resolved_support_program
         .as_ref()
         .unwrap_or(&semantic_program);
+    let mut source_emission=source_emission_context.unwrap_or_default();
+    source_emission.add_program(&resolved.program);
+    source_emission.prepare_native_executable_classes(support_program, external_facts);
+    let native_header_requirements = source_emission.native_constructor_header_requirements(support_program);
+    if let Err(reason) = &native_header_requirements {
+        resolved.diagnostics.error("native_executable_catalogue_preparation", reason.clone());
+    }
+    let mut semantic = semantic_analysis::analyze_program_with_config(
+        &semantic_program,
+        &semantic_resolved_facts,
+        external_facts,
+        semantic_analysis_config_from_facts(external_facts),
+    );
+    semantic.facts.java_string_identity_representation |=
+        external_facts.java_string_identity_representation;
+    // Step 3 of the 0002b design: the storage decision has to be visible to
+    // *every* place that renders a type, or a struct field and a parameter of
+    // the same Java type get different Rust spellings and the output does not
+    // compile. The fact set is the only thing all of them already have.
+    semantic.facts.storage_strategies = storage_strategy::plan_storage_with_provider_requirements(
+        &semantic_program, &semantic.usage, &semantic_resolved_facts,
+        &native_header_requirements.unwrap_or_default(), &[],
+    );
+    let mut representations = representation::plan_representations_with_prepared_source_aliases(
+        &semantic_program, &semantic.facts,
+        source_symbols.current_prepared_source_aliases(&semantic_program).as_ref(),
+    );
+    representations.project_source_hierarchy_carriers_into_facts(&mut semantic.facts);
     let empty_summary_program = Program::default();
     let summary_program = summary_program_context
         .as_ref()
         .unwrap_or(&empty_summary_program);
-    let mut source_emission=source_emission_context.unwrap_or_default();
-    source_emission.add_program(&resolved.program);
     let signatures = signature::solve_signatures_and_provider_storage_with_original_types(
         &semantic_program, &mut representations, &semantic.usage,
         &mut semantic.facts, support_program, summary_program, &source_emission, None,
@@ -3258,7 +3278,7 @@ fn prepare_program_after_parse_with_scopes(
 /// binder-aware alpha-renaming before resolution so all later plans agree,
 /// without changing qualified references to the actual platform classes.
 fn platform_type_parameter_requires_distinct_identity(name:&str)->bool{
-    stdlib::boxed_primitive_type(name).is_some()||matches!(name,"Object"|"Properties"|"InputStream"|"FileInputStream"|"Path"|"Paths"|"PrintWriter")
+    stdlib::boxed_primitive_type(name).is_some()||matches!(name,"Object"|"Properties"|"InputStream"|"FileInputStream"|"Path"|"Paths"|"PrintWriter"|"Constructor")
 }
 
 fn unique_callable_type_param_name(original: &str, scope: &str, used: &BTreeSet<String>) -> String {

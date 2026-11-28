@@ -1093,6 +1093,35 @@ for name in sorted(names):print(name)
 PY_NATIVE_URL_NAMES
 fi
 
+# Executable reflection combines a reusable runtime with one authenticated
+# packet-specific catalogue. A generic runtime export cannot invent entries.
+if grep -R -q '^// java2rust-runtime-component: native-reflection$' "$generated_dir"; then
+  reflection_component="$out_dir/producer-runtime-native-reflection.rs"
+  focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" native-reflection "$reflection_component" >> "$shared_support_path" || exit 1
+  python3 - "$reflection_component" "$repo_root/scripts" "$generated_dir" "$shared_support_path" >> "$shared_support_types_path" <<'PY_NATIVE_REFLECTION_NAMES' || exit 1
+import sys,importlib.util
+from pathlib import Path
+sys.path.insert(0,sys.argv[2])
+spec=importlib.util.spec_from_file_location('reflection_items',Path(sys.argv[2])/'merge-shared-support-facades.py')
+items=importlib.util.module_from_spec(spec);spec.loader.exec_module(items)
+text=Path(sys.argv[1]).read_text()
+names=items.declared_type_names_from_text(text)|items.top_level_module_names_from_text(text)
+names.update(item['name'] for item in items.parse_top_level_functions_from_text(text))
+names.update(item['name'] for item in items.parse_top_level_values_from_text(text))
+lookup='java_native_executable_class_lookup'
+catalogues=[]
+for path in sorted(Path(sys.argv[3]).rglob('*.rs')):
+    found=[item['text'] for item in items.parse_top_level_functions_from_text(path.read_text()) if item['name']==lookup]
+    if len(found)>1:raise SystemExit('duplicate executable catalogue in '+str(path))
+    catalogues.extend(found)
+if not catalogues or len(set(catalogues))!=1:
+    raise SystemExit('native reflection packet needs one identical producer-owned executable catalogue')
+with Path(sys.argv[4]).open('a') as stream:stream.write('\n'+catalogues[0]+'\n')
+names.add(lookup)
+for name in sorted(names):print(name)
+PY_NATIVE_REFLECTION_NAMES
+fi
+
 # Native Date's private modules and reexported retained owner are one producer
 # component. Register the complete group before generic facade discovery, so
 # no opaque unit facade can substitute for its owning Date implementation.
