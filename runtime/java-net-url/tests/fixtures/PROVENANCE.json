@@ -20,7 +20,9 @@
     "getter-identities.tsv": "5c9c90575aa2a0a4fbc24b03fcb633c5dcacd54ea63376513368d44fef53bdef",
     "object-inputs.tsv": "dfb92ade808025029e1195b6885e1d2eab2a0502c981bbf6a02b3626f45cd721",
     "object-expected.tsv": "9dd59e7bc455e75c00a3e9063b5d776b8feb25ca71b5d844e493a97b9a13cc71",
-    "object-hosts.txt": "20ab8be3dac336f38859835c2aa773d37302e3e955a86ffc735fa47dc39216e9"
+    "object-hosts.txt": "20ab8be3dac336f38859835c2aa773d37302e3e955a86ffc735fa47dc39216e9",
+    "text-inputs.tsv": "8d2ae55e813c1358ec9f47a650be2b7ea8ff7d80414ef2816e4b5c7e8c5fb1b6",
+    "text-expected.tsv": "e06cb79d4d5bb15de5da1a84867e33b879fde1f5967ae28c5a3e6e7d079e5946"
   },
   "scope": "independent original observations, not implementation lookup data; no CLI acceptance",
   "getter_identity_oracle": {
@@ -34,7 +36,7 @@
       "fresh construction protocol sharing",
       "fresh external form"
     ],
-    "input_java_string_header_identity": "original-only observation; native bridge not implemented"
+    "input_java_string_header_identity": "real emitted JavaString bridge verifies original external-form/input identity column; no omitted field-header column is claimed"
   },
   "object_oracle": {
     "source": "tests/fixtures/native_url/UrlObjectOracle.java",
@@ -52,5 +54,13 @@
     "hosts_file": "object-hosts.txt",
     "locale": "ROOT",
     "scope": "bounded explicit host-file/numeric resolver world; no platform resolver/Unicode service/bridge verification"
+  },
+  "text_oracle": {
+    "source": "tests/fixtures/native_url/UrlTextOracle.java",
+    "source_sha256": "6be29ab8740e6d6fa6d52cc58b3c0747c02d42bd2f5d34e553bcbfe50b13318f",
+    "input_pairs": 14,
+    "observed_rows": 19,
+    "scalar_observations": 36,
+    "scope": "actual emitted String/case leaves and native LocaleDefaults kernel; no emitted Locale facade/process binding or platform resolver admission"
   }
 }

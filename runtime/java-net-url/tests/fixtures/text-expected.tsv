@@ -1,0 +1,19 @@
+root-i	true	0069
+tr-i	true	0131
+tr-dotted	true	0069
+tr-context	false	0069
+az-context	false	0069
+lt-context	false	0069,0307,0301
+greek	true	03bf,03c2
+sharp	false	00df
+micro	true	00b5
+kelvin	true	006b
+deseret	true	d801,dc28
+surrogate-different	false	d800
+surrogate-same	true	d800
+supplementary-prefix	true	d801,dc28,d800
+format-only	-654381909
+generic-tr	1982824219
+cached-tr	1982824219
+fresh-root	-654381909
+unicode-url	true	true	-540656319	-1240924298

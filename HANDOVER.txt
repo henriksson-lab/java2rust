@@ -1,3 +1,25 @@
+A966 — REAL STRING/TEXT BRIDGE VERIFIED / CLI ACTIVE, UNFULFILLED
+Read docs/commons-cli-native-url-constructor-checkpoint.txt top. New concrete
+src/java_net_url_native.rs owns kernel/services/eight realJavaString headers;
+private construction/materialization once, retained aliases, nullable getters,
+fresh external forms, shared kernel identity/monitor, explicit world mismatch.
+Native text services reuse pinned Unicode fold/casing and live generic-locale
+reader. Current tests use actual String/case leaves +sharedLocaleDefaults, NOT
+actual emitted Locale facade/process owner or platformresolver. No provider yet.
+Frozen .tmp/a966-native-url-bridge-r1/RESULT.json PASS34runtime+2doc;98successful
+realString identity+scalar vectors/201outcomes;402constructor/192Object and36text
+scalar observations. Actual8MiB/Java unavailable in3nativehosts;57sourceguards,
+tools/artifacts equal; children reaped. Bridgehost ec677540;corelib0f5058d3.
+Actual adapter compiled into authenticated bridgehost, not into core rlib/root
+producer. Root emission unchanged. LastfullCLI A962FAIL4; goal unfulfilled.
+Next larger batch: actual native resolution/startup/handler/IP state +sharedprocess
+locale; real throwable conversion and FALLIBLE provider ABI; alllegacyURL births
+andnullablefacts/SAM/generic/TypeHandler. Existing provider callbacksinfallible;
+sync_original!=Java monitor projection. No partialregistration/oldstringheaders.
+Read-only native_scope_diagnostic_review resolver audit requested; check mailbox.
+All A966 verification processes terminal; ~2.5GiBfree/reserve2GiB, oneheavybuild.
+Preserve pins/offlineCargo/A663 and acceptedNative evidence. No JVM campaign.
+
 A965 — NATIVE URL OBJECT KERNEL VERIFIED / CLI ACTIVE, UNFULFILLED
 Read docs/commons-cli-native-url-constructor-checkpoint.txt top. New Object kernel
 adds real ordered all8-handler equals/sameFile/hash, shared reentrant monitor,

@@ -1,3 +1,62 @@
+A966 — REAL JAVASTRING/NATIVE TEXT BRIDGE VERIFIED — CLI UNFULFILLED
+2026-11-28. Production provider/runtime-wrapper admission remains CLOSED.
+New src/java_net_url_native.rs compiles with the actual emitted String/UTF16,
+identity and pinned case leaves. Private construction creates one shared owner
+retaining kernel +service Arc +eight materialized String fields. Node aliases
+reuse headers; private equal texts remain distinct; only marked empty literals
+share the existing empty header. Getters clone retained headers, external forms
+are fresh, and kernel identity/monitor survive all aliases. No wrapping an old
+String-only URL or rewrapping one kernel into new String bindings is exposed.
+Constructors accept real nullable lossless JavaString input. Paths/files retain
+true null states. Different service Arcs produce an explicit world-mismatch
+capability error before sharing cached observations; no Java exception invented.
+
+JavaUrlNativeServices uses actual pinned equalsIgnoreCase and native locale-
+sensitive casing. Its reader takes the current GENERIC locale at operation time.
+Shared native LocaleDefaults integration tests distinguish FORMAT-only changes,
+deferred first hashing, Turkish cached hashes and fresh ROOT hashes. Tests also
+cover non-ASCII URL equality/hash, supplementary/unpaired UTF16, locale failure
+then recovery and successful DNS skipping locale reads entirely. These prove
+native leaves/default-state kernel, NOT the old emitted Locale facade/process
+owner connection. Actual platform resolver is still missing; test resolver
+outcomes are explicit bounded worlds or deliberate capability errors.
+
+Authoritative .tmp/a966-native-url-bridge-r1/RESULT.json:
+ PASS_NATIVE_URL_COMPONENT_NOT_CLI_ACCEPTANCE
+57 current/frozen source rows match, all source/tool/artifact guards equal, every
+started child reaped. Actual8MiB stack. Three native hosts run with PATHempty and
+JAVA_HOMEunavailable. 34 runtime tests (10constructor+15Object+9realbridge),2 doc
+compilefails PASS. Fresh independent original javac/observations PASS, including
+402 constructor cases,201 getter outcomes/98 successful actual String identity
+vectors AND all scalar getter/port/external values,32Object cases/192 results,
+19text/locale rows/36scalar observations. Getter fixtures assert complete201-row
+censuses before comparison. Input identity checks cover the ORIGINAL observer's
+external-form/input column; no absent field/input identity columns are claimed.
+Regular rlib 0f5058d316c8947b5fb3c3b97fd81d7bf20a451ba524a307b01df8f36ba96950
+Constructor host acb4495300b709671e6a7cdd62be9cce9d47a48b085d2baa0c96851856cb1c4a
+Object host b3f44d30839914b3135c143222106f5b55c9489a6037f61a9b1d06eb445a77df
+Bridge host ec677540450fffd08bec3dd47cf8f4b8c71f2c186acecda8af3d5c2bb40fcf8e
+Actual adapter is compiled INTO authenticated bridge host, not regular core rlib.
+Cargo JSON/retained dep-info prove the included leaves; fixtures stay test-only.
+Replay: python3 -B scripts/verify-native-url-runtime.py --out .tmp/url-fresh
+Preliminary .tmp/a966-url-original observations are not this frozen proof.
+Root producer emission/accepted behavior unchanged: no root build/fullCLI or
+Numbers/RNG/CSV rerun; no historical result promoted. Pins/A663 remain untouched.
+
+Remaining coherent production integration: actual native resolver +declared
+handler/IP/startup property state; one process generic-locale owner shared with
+ordinary Locale setters and date/runtime (current facade is separate stub);
+genuine retained malformed/cause/JAR-null throwable conversion; fallible canonical
+provider equals/hash ABI (current provider assumes infallible callbacks); all
+legacy URL births, nullable constructor/getter facts, direct-header admission and
+SAM/generic/TypeHandler consumers. sync_original is transport, not Object monitor
+projection; arbitrary erased synchronized(url)/wait/notify are still unfinished.
+Two stdlib URL definitions plus shell fallback and resource/CodeSource births
+remain unaccepted; do not register partly to get compilation. All26 declarations
+still in scope/audit. Latest fullCLI remains A962FAIL4 before A963diagnostics.
+Native compiled-class reflection remains implementation work; only arbitrary
+untranslated later Java code is the reasoned open-world unsupported boundary.
+
 A965 — NATIVE URL OBJECT-OPERATION KERNEL VERIFIED — CLI UNFULFILLED
 2026-11-28. Supersedes the component-status paragraph of A964 below, not its
 historical evidence. No JVM/JNI/Java production fallback or provider admission.

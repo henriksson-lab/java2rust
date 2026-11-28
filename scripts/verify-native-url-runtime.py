@@ -18,6 +18,9 @@ from jvm_component_dep_info import make_rules
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPES = ('runtime/java-net-url', 'runtime/java-text-case', 'tests/fixtures/native_url')
+EMITTED_LEAVES = ('src/java_text.rs', 'src/java_string_identity.rs', 'src/java_utf16_string.rs',
+                  'src/java_casefold_table.rs', 'src/java_case_insensitive_order.rs',
+                  'src/java_net_url_native.rs')
 RECIPES = ('scripts/verify-native-url-runtime.py', 'scripts/checkpoint_support.py',
            'scripts/checkpoint_process.py', 'scripts/jvm_component_dep_info.py')
 
@@ -34,7 +37,7 @@ def rows(root):
                 path = Path(folder) / name
                 if path.is_file():
                     result[str(path.relative_to(root))] = sha(path)
-    for rel in RECIPES:
+    for rel in RECIPES + EMITTED_LEAVES:
         result[rel] = sha(root / rel)
     return dict(sorted(result.items()))
 
@@ -86,6 +89,10 @@ def main():
                   scope='Native URL constructor/owner and Object kernel; explicit native services, no provider/translator admission',
                   source=str(source), tools=tools, environment=environment,
                   native_test_environment=native_environment, roles={}, commands=[])
+    provenance = json.loads((source / 'runtime/java-net-url/tests/fixtures/PROVENANCE.json').read_text())
+    for name, digest in provenance['sha256'].items():
+        if sha(source / 'runtime/java-net-url/tests/fixtures' / name) != digest:
+            raise RuntimeError('fixture provenance mismatch: ' + name)
     classes = work / 'original-classes'
     classes.mkdir()
     artifacts = {}
@@ -117,7 +124,7 @@ def main():
     try:
         java_sources = [source / 'tests/fixtures/native_url' / name
                         for name in ('UrlParserOracle.java', 'UrlCharacterProfile.java',
-                                     'UrlGetterIdentityOracle.java', 'UrlObjectOracle.java')]
+                                     'UrlGetterIdentityOracle.java', 'UrlObjectOracle.java', 'UrlTextOracle.java')]
         run('original-javac', [str(jdk / 'bin/javac'), '-J-Xss8m', '-encoding', 'UTF-8',
                                '-d', str(classes), *map(str, java_sources)])
         for path in classes.rglob('*.class'):
@@ -159,6 +166,17 @@ def main():
             raise RuntimeError('fresh original Object operations differ')
         if [row.split('\t')[0] for row in object_fixture.read_text().splitlines()] != object_ids:
             raise RuntimeError('original Object observation census differs')
+        text_inputs = source / 'runtime/java-net-url/tests/fixtures/text-inputs.tsv'
+        if len(text_inputs.read_text().splitlines()) != 14:
+            raise RuntimeError('native text input census changed')
+        run('original-text-services', [str(jdk / 'bin/java'), '-Xss8m',
+                '-Djdk.net.hosts.file=' + str(source / 'runtime/java-net-url/tests/fixtures/object-hosts.txt'),
+                '-cp', str(classes), 'UrlTextOracle', str(text_inputs)])
+        text_fixture = source / 'runtime/java-net-url/tests/fixtures/text-expected.tsv'
+        if (work / 'original-text-services.stdout').read_bytes() != text_fixture.read_bytes():
+            raise RuntimeError('fresh original text/locale observations differ')
+        if len(text_fixture.read_text().splitlines()) != 19:
+            raise RuntimeError('native text observation census changed')
         run('original-properties', [str(jdk / 'bin/java'), '-Xss8m', '-cp', str(classes),
                                     'UrlCharacterProfile'])
         properties = source / 'runtime/java-net-url/data/jdk19-url-characters.bin'
@@ -170,14 +188,15 @@ def main():
         cargo = [str(toolchain / 'cargo'), '--manifest-path', str(cargo_manifest)]
         # Cargo's subcommand precedes manifest options.
         run('native-build', [cargo[0], 'test', *cargo[1:], '--offline', '--locked',
-                             '--test', 'constructor', '--test', 'object', '--no-run', '--message-format=json'], timeout=600)
+                             '--test', 'constructor', '--test', 'object', '--test', 'bridge', '--no-run', '--message-format=json'], timeout=600)
         records = cargo_records(work / 'native-build.stdout')
         if {Path(r['manifest_path']).relative_to(source).as_posix() for r in records} != {
                 'runtime/java-net-url/Cargo.toml', 'runtime/java-text-case/Cargo.toml'}:
             raise RuntimeError('unexpected native component dependency closure')
         for role, kind, test, name in [('regular-rlib', ['lib'], False, 'java_net_url_runtime'),
                                       ('test-host', ['test'], True, 'constructor'),
-                                      ('object-host', ['test'], True, 'object')]:
+                                      ('object-host', ['test'], True, 'object'),
+                                      ('bridge-host', ['test'], True, 'bridge')]:
             choices = [r for r in records if Path(r['manifest_path']) == cargo_manifest
                        and r['target']['kind'] == kind and r['profile']['test'] is test
                        and r['target']['name'] == name]
@@ -214,11 +233,11 @@ def main():
             artifacts[str(dest)] = sha(dest)
         atomic_json(work / 'DEPENDENCIES.json', dependencies)
         cohorts = {}
-        for role, cohort in [('test-host', 'constructor'), ('object-host', 'object')]:
+        for role, cohort in [('test-host', 'constructor'), ('object-host', 'object'), ('bridge-host', 'bridge')]:
             host = result['roles'][role]['path']
             run('native-' + cohort + '-list', [host, '--list'], native_environment)
             names = catalogue((work / ('native-' + cohort + '-list.stdout')).read_text())
-            if len(names) != {'constructor': 10, 'object': 15}[cohort]:
+            if len(names) != {'constructor': 10, 'object': 15, 'bridge': 9}[cohort]:
                 raise RuntimeError('native ' + cohort + ' contract census changed')
             entry = run('native-' + cohort + '-contracts',
                         [host, '--exact', *names, '--nocapture', '--test-threads=1'], native_environment)
@@ -237,10 +256,14 @@ def main():
                       native_contract_cohorts=cohorts, original_object_cases=len(object_ids),
                       original_object_scalar_observations=6 * len(object_ids),
                       platform_resolver_and_unicode_services_verified=False,
+                      actual_string_carrier_bridge_verified=True,
+                      unicode_text_and_generic_locale_kernel_verified=True,
+                      actual_shared_process_locale_binding_verified=False,
+                      original_text_locale_cases=19, original_text_locale_scalar_observations=36,
                       native_field_node_checked_cases=len(case_ids),
                       native_field_node_success_vectors=sum(row.split('\t')[1] == 'OK'
                           for row in getter_fixture.read_text().splitlines()),
-                      input_java_string_header_bridge_verified=False,
+                      input_java_string_header_bridge_verified=True,
                       native_host_java_unavailable=True)
     except BaseException as error:
         result.update(status='FAIL_PRESERVED', error=repr(error))
