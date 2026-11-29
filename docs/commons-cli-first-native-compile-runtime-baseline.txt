@@ -1,0 +1,72 @@
+A1035 FULL NATIVE CLI CRATE COMPILES — BEHAVIOR STILL FAILS
+
+Complete pinned1.9.0 closure:26 production Java +3 unchanged oracle inputs,
+all declarations/dependencies/resources retained. Result:
+/tmp/java2rust-a1035-full-cli-native-baseline-r1/RESULT.json
+COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE.
+All29 emitted and whole Rust Cargo check PASS; original javac/census PASS;
+full29 status census valid, final guards equal, all children reaped. This is the
+first current complete compiling packet; priorA1034FAIL1 is historical.
+Generation/parse/unsupported/stub/invalid counts0. Broad unmodelled/facade/upcast
+inventory counters remain unadmitted; compile success does not waive them.
+Producer normal pair from .tmp/a1035-string-capture-green-r1:
+CLI81b579a3ff3294d62451a4a42f96e285f01758c2f850f373e6eb3527d39ec80f
+regular73c0035be2264dd0e49c62ed7568a2fca21af7e011d2cd62ed8cf3b3fed8a715.
+
+Native execution evidence (all diagnostic-only, failure preserved):
+/tmp/java2rust-a1035-full-cli-native-diagnostic-r1/RESULT.json
+Original independent30 output PASS; native24 boundary rows:22PASS/2FAIL, then
+original SOURCE boundary main throws its aggregate error, blocking generic6.
+/tmp/java2rust-a1036-full-cli-all-entries-diagnostic-r1/RESULT.json and
+/tmp/java2rust-a1036-full-cli-all-errors-diagnostic-r1/RESULT.json
+Thin test callers invoke both unchanged SOURCE oracle entries before reporting
+failure. Five generic rows exactly match original; sixth aborts in a checked
+runtime identity refusal. Combined observed output has29 rows:27 match original,
+two boundary failures are printed, and the final generic row is unprinted.
+Native failures are NOT parity passes. All runs use the exact immutable compiled
+crate, explicit native bootstrap, empty PATH/invalid JAVA_HOME, 8MiB recipe,
+readelf/no-JVM guards, same owned fixture reset and final manifest/role guards;
+all children reaped and final guards equal. No Java/generated algorithm edited.
+Each original comparison still executes original composite main and compares its
+30 rows against the retained twice-verified original reference.
+
+Three observed runtime failure points, not an exhaustive remaining-bug count:
+1 errors.payloads: AmbiguousOptionException retains UnrecognizedOptionException
+  runtime tag. Constructor replay initializes the native exception envelope with
+  lexical ancestor identity; later conditional with_source_class_info rightly
+  avoids overwriting already-derived tags, so cannot repair the wrong birth.
+  Plan: choose authenticated most-derived constructor_frame_owner at native
+  SOURCE Throwable initialization; preserve lexical field access, identity,
+  causes/suppressed data and upcast protection. Do not globally force retagging.
+  .tmp/a1036-ambiguous-runtime-class-audit/PLAN.txt
+2 converter.filePathOpen: System.getProperty(java.io.tmpdir) ignores the installed
+  Java property owner and reads OS TMPDIR at runtime. The correct fixture root
+  was installed; adjusting TMPDIR would hide the wrong-store bug. Shared installed
+  property headers need an explicit public read-domain contract: provided key,
+  declared absence or unsupported unknown. Internal sparse misses cannot become
+  public absence. Null/empty keys, optional default and evaluation order need the
+  real selected-kernel/effect contract; mutable public Properties is not required
+  by this pinned call closure. .tmp/a1037-system-property-filepath-audit.txt
+3 rawResultTiming: `(Object)wrong` planned as erased, but actual operand remains
+  Arc<Mutex<Wrong>>. Legacy identity snapshot applies .as_ref as if BoxAny and
+  passes Mutex payload to the runtime identity registry, which correctly refuses.
+  Plan: existing checked native_platform_object_upcast_operand normalization
+  before BOTH shape planning and snapshot, preserving original header authority,
+  effects and unknown-payload refusal. No new representation or unsafe registry
+  acceptance. .tmp/a1036-object-upcast-identity-transport-audit.txt
+Later assertions within failed rows remain unexecuted; more issues may emerge.
+
+Additional static evidence (not final body admission):
+.tmp/a1036-constructor-capability-inventory/ joins all45 original source types
+with raw decision definitions:17Allocate/27Absent/1NonInstantiable/0Unsupported
+orUnproved. Production31:12Allocate/18Absent/1NonInstantiable. Expected original
+constructor accessibility replayed, input/producer/raw hashes bookended; includes
+Posix's real ordinary constructor. Lexical observation is explicitly RAW_ONLY,
+not the producer-side/final-assembly capability proof still required.
+
+Next coherent general batch: the three contracts above with focused original/
+native regressions, then reuse this same compiled corpus for thin diagnostics
+where valid; reserve fresh broad translation for the verified batch boundary.
+Full source scope/native-only policy unchanged, no shim/corpus swap authorized.
+Body/declaration/call-target/final-assembly admission and final parity remain
+open. Do not mark the full CLI goal complete or equate27 matching rows with it.

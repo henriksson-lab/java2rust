@@ -1,3 +1,13 @@
+A1035 FULL CLI RUST COMPILES — NATIVE RUNTIME GAPS MEASURED
+Read docs/commons-cli-first-native-compile-runtime-baseline.txt. All29 emit,
+wholeCargo PASS, originaljavac/fullcensus/source/artifactguards/reapingTRUE.
+Native diagnostics match22/24 boundary +5 generic rows; two printedfailures and
+one finalgeneric identity refusal remain, with later assertions not reached.
+Whole-path plans cover most-derived Throwable birth tag, public System property
+owner/absence authority, and Object-cast identity operand transport. No shims or
+JVM runtime. Raw all45 ctor decisions have0Unsupported, but exact final body/
+capability admission and parity remain unproved. FullgoalACTIVE/all26pin intact.
+
 A1035 NATIVE QUALIFIED STRING CAPTURE VERIFIED — GOAL ACTIVE
 Read docs/commons-cli-native-string-capture-checkpoint.txt. Natural original-Java
 regression reproduced attributed String capture omission; existing native header

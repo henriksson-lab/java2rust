@@ -16,7 +16,7 @@ match retained original30-twice reference exactly (reference reuse only).
 All29 units emitted. Translation1722.919s, assembly290.436s, Cargo9.754s;
 pipeline total2028.303s. Generation/parse/unsupported statement/member/expression,
 stub constants and invalid-pattern counts0. Whole Rust FAIL1 E0382, in observer3:
-CliPublicBoundaryOracle.filePathBoundary, original line134. Captured
+CliPublicBoundaryOracle.filePathOpen, original line134. Captured
 Option<JavaString> missing moves into SOURCE Action closure, then is used in
 cause-message validation. It needs an outer retained reference capture; copying
 inside the closure does not retain the caller's binding. No production exclusion,
