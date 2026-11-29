@@ -3,6 +3,16 @@
 use super::*;
 
 fn path_type() -> JavaType { crate::parser::parse_hierarchy_type("java.nio.file.Path") }
+pub(super) fn native_string_type(ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx) -> bool {
+    let ty = crate::types::without_nullable(ty);
+    if java_type_is_in_scope_type_parameter(ty, ctx) { return false; }
+    if let JavaType::Named { name, .. } = ty
+        && crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), ctx.facts)
+    { return false; }
+    crate::native_jdk_string::owner(
+        ty, &crate::effective_facts::EffectiveFacts::new(ctx.facts),
+    ).is_some()
+}
 fn selected(ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx) -> bool {
     !java_type_is_in_scope_type_parameter(ty, ctx)
         && !crate::stdlib::programs_declare_java_platform_facade_support_type(&[
@@ -38,7 +48,7 @@ fn paths_target(target: &str, env: &ShapeEnv, ctx: LowerCtx) -> bool {
 pub(super) fn method_reference_lambda(arg: &Expr, inputs: &[JavaType], env: &ShapeEnv, ctx: LowerCtx) -> Option<Expr> {
     let Expr::MethodReference { target, method, receiver, .. } = arg else { return None; };
     if method != "get" || inputs.len() != 1
-        || crate::types::without_nullable(&inputs[0]) != &JavaType::String
+        || !native_string_type(&inputs[0], env, ctx)
         || !paths_target(target, env, ctx)
         || receiver.as_deref().is_some_and(|value| lexical_name(value).as_deref() != Some(target.as_str()))
     { return None; }
@@ -56,7 +66,7 @@ enum Tail { Expanded, Fixed }
 fn factory(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<Tail> {
     let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return None; };
     if name != "get" || args.is_empty() || !paths_target(&lexical_name(receiver)?, env, ctx) { return None; }
-    let string = |ty: &JavaType| crate::types::without_nullable(ty) == &JavaType::String;
+    let string = |ty: &JavaType| native_string_type(ty, env, ctx);
     let array = |ty: &JavaType| matches!(crate::types::without_nullable(ty), JavaType::Array(child) if string(child));
     if let Some(call) = resolved {
         if call.kind != crate::java_ir::CallKind::Static || !call.invocation_is_consistent()

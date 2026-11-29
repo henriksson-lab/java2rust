@@ -1,3 +1,12 @@
+A1006 NATIVE CALLBACK / PATHS IDENTITY VERIFIED — GOAL ACTIVE
+Read docs/commons-cli-native-callable-identity-checkpoint.txt. Exact prepared
+SOURCE identity retains selected callback input ABI; qualified original JDKString
+is accepted by default native Paths selection. Callable compiler3 and fresh
+normal native4 PASS, actual8MiB, final guards/reapingtrue. Mixed stream diagnostic
+R4 remains FAIL7pass2fail; no whole CLI pass. Latest full CLI is A1004FAIL9.
+Next stream birth/storage/emission and static/platform/equality repair; pins,
+fullscope/native-only and explicit unsupported reasons preserved.
+
 A1004 FRESH FULL CLI NINE ERRORS — GOAL ACTIVE
 Read docs/commons-cli-native-nine-error-baseline-checkpoint.txt. Exact26+3 corpus,
 independent originaljavac/census620+16derived pass; all29 emit with zero generation,
@@ -251,6 +260,17 @@ weaken tests. Preserve compilation/behavior/provenance gates for every supported
 native path, report all exclusions and their exact reasons, and do not claim full
 native semantic coverage when exclusions remain. No new Native full-corpus pass
 has yet been established after this correction.
+
+For each proposed unsupported construct, record the actual source path and
+operation, required Java behavior, specific missing executable code or runtime
+capability, native alternatives considered, and why those alternatives cannot
+preserve the behavior within the declared translation closure. Distinguish a
+fundamental boundary from an unimplemented or costly native feature. Unknown
+Java code supplied after translation is a boundary for a closed native executable
+unless that code is also translated or supplied as a compatible native module;
+reflection over known translated classes is not inherently such a boundary.
+Reject unsupported operations explicitly and report their coverage impact. Do
+not silently start a JVM or count the excluded behavior as successful delivery.
 
 ----- Historical strategy/checkpoints below; JVM delivery proposals superseded -----
 

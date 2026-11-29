@@ -34,6 +34,12 @@ mod native_throwable_ingress;
 #[cfg(test)]
 #[path = "lower_native_throwable_ingress_contracts.rs"]
 mod native_throwable_ingress_contracts;
+#[cfg(test)]
+#[path = "lower_native_path_original_contracts.rs"]
+mod native_path_original_contracts;
+#[cfg(test)]
+#[path = "lower_native_callback_ingress_diagnostics.rs"]
+mod native_callback_ingress_diagnostics;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[path = "enum_lowering.rs"]
@@ -47146,6 +47152,30 @@ fn lower_callback_lambda_expr_with_shapes(
     }
 }
 
+fn callback_source_input_alias_matches(
+    logical: &JavaType,
+    physical: &JavaType,
+    ctx: LowerCtx,
+) -> bool {
+    let (
+        JavaType::Named { name: logical_name, args: logical_args },
+        JavaType::Named { name: physical_name, args: physical_args },
+    ) = (logical, physical) else { return false; };
+    // Only a current prepared declaration can connect two SOURCE spellings.
+    // Generic arguments require their own identity proof; equal Rust names or
+    // a common leaf spelling do not establish the selected callback ABI.
+    logical_args.is_empty()
+        && physical_args.is_empty()
+        && !java_type_is_in_scope_type_parameter(logical, ctx)
+        && !java_type_is_in_scope_type_parameter(physical, ctx)
+        && ctx.representations.same_current_source_owner_in_program(
+            logical_name,
+            physical_name,
+            ctx.facts,
+            ctx.support_local_type_program,
+        )
+}
+
 fn callback_lambda_param_shape(
     param: &LambdaParam,
     index: usize,
@@ -47155,10 +47185,14 @@ fn callback_lambda_param_shape(
     if let Some(shape) = param_shapes.and_then(|shapes| shapes.get(index))
         && param.ty.as_ref().is_none_or(|ty| {
             same_concrete_java_type(ty, &shape.java_ty)
+                || callback_source_input_alias_matches(ty, &shape.java_ty, ctx)
                 || shape
                     .optional_element_type()
                     .as_ref()
-                    .is_some_and(|element| same_concrete_java_type(ty, element))
+                    .is_some_and(|element| {
+                        same_concrete_java_type(ty, element)
+                            || callback_source_input_alias_matches(ty, element, ctx)
+                    })
         })
     {
         // An explicit Java spelling does not supersede the selected SAM's

@@ -1,0 +1,75 @@
+A1006 NATIVE CALLBACK / PATHS IDENTITY CHECKPOINT — GOAL ACTIVE
+
+General repairs
+Imported SOURCE SAM parameters can retain a qualified original Java descriptor
+while the selected callback input names the prepared declaration. The old
+callback_lambda_param_shape comparison rejected that identity and fell back to
+a different borrowing contract despite the same rendered Rust type. The new
+bounded alias comparison requires two nongeneric Named types, excludes current
+type binders, and replays same_current_source_owner_in_program against the
+prepared original declaration/current census/backend authority. It preserves
+the entire selected input slot, including Carrier borrowing; it does not accept
+Rust-name equality, foreign same-leaf types, stale declarations or generic
+instantiations without further proof. Existing concrete-type behavior remains.
+
+Native Paths method-reference selection and factory descriptor/operand checks
+now share the exact default-native JDK String identity predicate, recognizing
+original java.lang.String descriptors as well as intrinsic String. Current
+binders, parsed SOURCE owners and replacement backends are excluded. Physical
+header conversion still belongs to the ordinary factory/callback boundary.
+
+Compiler evidence
+.tmp/a1005-cli-selection-units-r4 is terminal FAIL_PRESERVED, not an overall
+passing checkpoint: seven of nine tests pass, two unfinished stream receipt
+fixture assertions fail. The three callable selection tests all PASS:
+ lower::native_callback_ingress_diagnostics::imported_source_retained_callback_input_diagnostic
+ lower::native_path_original_contracts::original_paths_property_factory_reports_its_first_selected_predicate
+ lower::native_path_original_contracts::original_paths_method_reference_uses_its_actual_qualified_sam_input
+Callback regression checks every complete selected input shape in both source
+orders, and foreign owners, generic/shell mismatches, current type binders,
+changed namespaces, duplicate source census and same-Rust-name replacements.
+Paths regression uses actual owned original qualified SAM input, with foreign,
+Unknown/Object/URI, binder and direct/constructor replacement-backend negatives.
+The tiny property factory accepts with resolved=None; it does NOT reproduce the
+full CLI factory decline or identify the latter's original first failed gate.
+
+Fresh native evidence
+.tmp/a1006-cli-callable-runtime-r1:
+ PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE.
+Four exact outer cases across three maintained hosts PASS:
+ imported_source_inputs_preserve_retained_callback_identity_null_and_exception
+ object_backed_consumer_preserves_null_and_original_actor_reentry
+ stream_and_retained_inputs_preserve_null_capture_aliases_and_source_failure
+ original_qualified_paths_sam_preserves_native_path_behavior
+New imported two-unit fixture independently checks null inputs, original SOURCE
+object identity/mutation, retained callback identity/reuse, throwing Comparator
+inputs and exact exception identity. Original JDK19 oracle also independently
+passes; synthetic Option fixture is not modified pinned Commons production.
+The original-attributed Paths probe exercises actual Paths::get through a SOURCE
+SAM/erased converter, cached File.toPath identity, class/interfaces, Unicode,
+null/invalid input and exact error observations. The two existing callback cases
+provide affected-contract preservation. All native callers clear PATH and set an
+unavailable JAVA_HOME before generated execution. No JVM production fallback.
+
+Actual RUST_MIN_STACK=8388608 in both terminal verifier environments.
+final_guards_equal=true and all_started_children_reaped=true in both results.
+Fresh normal build222.15s; imported native host71.86s, callback host146.64s,
+Paths host75.52s. Roles, source rows, Cargo epoch/dep-info and logs retained.
+
+Authenticated normal producer
+/tmp/java2rust-a1006-cli-callable-runtime-r1/target/debug/new-java2rust
+63b71d20f0969b9ea333511045d51775f864976110b60015f5f3e78c57e36655
+/tmp/java2rust-a1006-cli-callable-runtime-r1/target/debug/libnew_java2rust.rlib
+af3b8b8a3c56987f3d518ca7eeb1f495d36b53b1d0b964e56994af3ea2a4d011
+
+Limits and next work
+No fresh whole CLI compile/parity, production callback admission or broad
+Numbers/RNG/CSV pass is claimed. Last complete CLI measurement remains A1004
+FAIL9. Stream birth/storage/emission integration is unfinished and excluded
+from this verified implementation batch. Two stream positives in R4 had asserted
+nullable item storage without storing null; the follow-up Java fixture now
+stores null, retains those assertions, and is unverified. Static imports,
+Files write/delete, Properties equality, complete body admission and full
+acceptance gates remain. Native feasibility of these known-code paths is not
+negated by their missing implementations. Explicit unsupported decisions require
+concrete reasons recorded in the delivery specification; no new exclusions here.

@@ -302,6 +302,20 @@ COHORTS['native-string-materialization-runtime'] = {
     'native_string_materialization_contracts': None,
     'native_source_conversion_contracts': None,
 }
+UNIT_ONLY_COHORTS.add('native-cli-callable-selection')
+COHORTS['native-cli-callable-selection'] = {}
+UNIT_CONTRACTS['native-cli-callable-selection'] = [
+    'lower::native_callback_ingress_diagnostics::imported_source_retained_callback_input_diagnostic',
+    'lower::native_path_original_contracts::original_paths_property_factory_reports_its_first_selected_predicate',
+    'lower::native_path_original_contracts::original_paths_method_reference_uses_its_actual_qualified_sam_input',
+]
+COHORTS['native-cli-callable-runtime'] = {
+    'native_imported_callback_inputs_contracts': None,
+    'native_callback_input_contracts': None,
+    'native_path_original_contracts': [
+        'original_qualified_paths_sam_preserves_native_path_behavior',
+    ],
+}
 UNIT_ONLY_COHORTS.add('native-string-search')
 COHORTS['native-string-search'] = {}
 UNIT_CONTRACTS['native-string-search'] = [
