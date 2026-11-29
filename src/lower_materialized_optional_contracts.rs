@@ -2,6 +2,54 @@
 //! These compile-unit checks do not replace independent original/native execution.
 use super::*;
 
+#[test]
+fn original_source_collection_mapper_preserves_optional_descriptor_at_materialization() {
+    let source = r#"
+import java.util.List;
+import java.util.ArrayList;
+class P {
+    static class Node { int value; }
+    static int maps;
+    static List<Node> values = new ArrayList<>();
+    static List<Node> source() { values.add(null); return values; }
+    static int run() {
+        return source().stream().map(node -> {
+            maps++;
+            if (node == null) return -100;
+            node.value++;
+            return node.value;
+        }).max(Integer::compareTo).orElse(-200);
+    }
+}
+"#;
+    let (ctx, env, expression) = super::native_path_original_contracts::prepared_return(source);
+    let Expr::Call { receiver: Some(extremum), .. } = expression else {
+        panic!("actual original orElse receiver");
+    };
+    let inferred = physical_call_value_shape(extremum, &env, ctx);
+    let plan = crate::stream::build_stream_plan_with_shape_context(
+        extremum, &env, ctx.expr_shape_context(), ctx.facts,
+    ).expect("actual selected original extremum plan");
+    eprintln!("ORIGINAL_STREAM_OPTIONAL planned={:#?} comparator_input={:#?}",
+        plan.actual(), plan.comparator_extremum_callback().map(|(_, input)| input));
+    let produced = lower_stream_expr(extremum, &env, ctx)
+        .expect("actual original mapper and extremum producer");
+    let materialized = produced.actual().clone().into_slot_shape();
+    eprintln!("ORIGINAL_STREAM_OPTIONAL inferred={inferred:#?} materialized={materialized:#?}");
+    assert!(
+        materialized_native_optional_nominal_matches(&inferred, &materialized, &env, ctx),
+        "complete producer must preserve original Optional descriptor: inferred={inferred:#?}; produced={materialized:#?}"
+    );
+    let (snapshot, actual) = lower_native_optional_receiver_snapshot(
+        extremum, &env, ctx, &ExprRefinements::default(),
+    ).expect("actual selected Optional receiver");
+    assert_eq!(actual, materialized);
+    let text = emit::emit_expr(&snapshot);
+    assert!(!text.contains("compile_error!"), "{text}");
+    assert_eq!(text.matches("P::source(").count(), 1, "one original getter: {text}");
+    assert_eq!(text.matches("java_stream_extremum_by_result(").count(), 1, "one terminal: {text}");
+}
+
 const BLOCK_MAPPER: &str = r#"
     import java.util.List;
     public class MaterializedOptionalProbe {

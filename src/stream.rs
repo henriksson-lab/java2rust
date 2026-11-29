@@ -2,6 +2,14 @@
 #[path = "stream_source_factory_tests.rs"]
 mod source_factory_boundary_contracts;
 
+#[cfg(test)]
+#[path = "stream_collection_birth_tests.rs"]
+mod collection_birth_boundary_contracts;
+
+#[cfg(test)]
+#[path = "stream_numeric_nominal_tests.rs"]
+pub(crate) mod numeric_nominal_contracts;
+
 use crate::conversion_plan::LoweredType;
 use crate::conversion_plan::effective_stream_item_shape;
 use crate::expr_shape::{ExprShapeContext, ShapeEnv, infer_expr_shape_with_context};
@@ -92,7 +100,7 @@ impl<'a> StreamPlan<'a> {
     /// owns the new terminal slot. This is an unfused fallback, not authority
     /// to rewrite a SOURCE factory or invent a native backend.
     pub(crate) fn with_produced_comparator_source(
-        &self, produced: &RustSlotShape, facts: &FactSet,
+        &self, produced: &RustSlotShape, env: &TypeEnv, facts: &FactSet,
         representations: &crate::representation::RepresentationPlan,
     ) -> Option<StreamPlan<'a>> {
         let receiver = self.comparator_receiver?;
@@ -106,7 +114,7 @@ impl<'a> StreamPlan<'a> {
         let mut stored = produced.clone(); stored.java_ty = required.clone();
         let child = crate::shape_projection::native_collection_stored_child_shape(&stored, 0, facts, representations)?;
         if matches!(crate::types::without_nullable(&child.java_ty), JavaType::Unknown(_) | JavaType::Void) { return None; }
-        let actual = LoweredType::Slot(Box::new(stream_reference_extremum_result_shape(child.clone())));
+        let actual = LoweredType::Slot(Box::new(stream_reference_extremum_result_shape_with_context(child.clone(), env, facts)));
         Some(StreamPlan {
             source: StreamSource { expr: receiver, optional_sequence: crate::types::nullable_element_type(&produced.java_ty).is_some(),
                 iteration: StreamSourceIteration::OwnedValue, range: None },
@@ -563,8 +571,13 @@ fn build_stream_plan_core<'a>(
     let chain_root = receiver;
     let source_spec = receiver_source_spec(chain_root)
         .filter(|spec| !stream_chain_has_source_operation(chain_root, spec.expr, env, facts));
-    let stored_stream =
-        source_spec.is_none() && native_stored_stream_source(chain_root, env, facts);
+    let stored_stream = source_spec.is_none() && native_stored_stream_source(chain_root, env, facts)
+        && match crate::types::without_nullable(&crate::types::infer_expr_type(chain_root, env)) {
+            JavaType::Named { name, .. }
+                if crate::stdlib::canonical_external_receiver_type_key(name) == "Stream" =>
+                    crate::native_collection_stream_birth::default_stream_backend(facts),
+            _ => true, // Primitive stream owners retain their own selection.
+        };
     let source_spec = source_spec.or_else(|| {
         stored_stream.then_some(StreamSourceSpec {
             expr: chain_root,
@@ -665,6 +678,8 @@ fn stream_call_is_source_implementation(expr: &Expr, env: &TypeEnv, facts: &Fact
 // source expression is lowered normally and must not lose a SOURCE getter's
 // call, effects, null checks or returned header. A SOURCE-controlled peeled
 // operation instead falls back to the complete native-stream result root.
+// A replaced collection birth likewise remains an ordinary call: peeling it
+// would otherwise reenter the retained native collection iterator renderer.
 fn stream_chain_has_source_operation(expr: &Expr, source: &Expr, env: &TypeEnv, facts: &FactSet) -> bool {
     if std::ptr::eq(expr, source) {
         // Range factories are themselves synthesized by the stream plan,
@@ -678,6 +693,33 @@ fn stream_chain_has_source_operation(expr: &Expr, source: &Expr, env: &TypeEnv, 
     if crate::call_plan::native_arrays_stream_factory_source(expr, env, facts)
         .is_some_and(|argument| std::ptr::eq(argument, source))
     { return false; }
+    if let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr
+        && name == "stream" && args.is_empty()
+    {
+        let ty = crate::types::infer_expr_type(receiver, env);
+        let JavaType::Named { name: owner, args } = crate::types::without_nullable(&ty)
+            else { return true; };
+        if args.len() != 1 || env.is_type_parameter_name(owner)
+            || crate::call_plan::java_type_owner_is_parsed_source(owner, env, facts)
+            || !crate::native_collection_stream_birth::default_collection_operation(owner, facts)
+        { return true; }
+        if let Some(call) = resolved {
+            if call.kind != crate::java_ir::CallKind::Instance
+                || !call.invocation_is_consistent() || !call.arg_target_types.is_empty()
+                || env.is_type_parameter_name(&call.declaring_type)
+                || crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type, env, facts)
+                || !crate::native_collection_stream_birth::default_collection_operation(&call.declaring_type, facts)
+            { return true; }
+            if let Some(invocation) = &call.invocation
+                && (invocation.declaration.java_name != "stream"
+                    || !invocation.declaration.declared_params.is_empty())
+            { return true; }
+            let JavaType::Named { name, args } = crate::types::without_nullable(&call.return_type)
+                else { return true; };
+            if !crate::call_plan::native_static_owner_matches(name, "Stream") || args.len() != 1
+            { return true; }
+        }
+    }
     match expr {
         Expr::Call { receiver: Some(receiver), .. } => stream_chain_has_source_operation(receiver, source, env, facts),
         _ => true, // a mismatching source cut grants no peeling authority
@@ -1522,7 +1564,7 @@ pub fn stream_terminal_actual(
         StreamTerminal::Join { .. } => LoweredType::from_java(JavaType::String),
         StreamTerminal::ToArray => stream_collect_actual(element_shape),
         StreamTerminal::FindFirst => LoweredType::Slot(Box::new(stream_find_first_result_shape(element_shape))),
-        StreamTerminal::ComparatorExtremum { .. } => LoweredType::Slot(Box::new(stream_reference_extremum_result_shape(element_shape))),
+        StreamTerminal::ComparatorExtremum { .. } => LoweredType::Slot(Box::new(stream_reference_extremum_result_shape_with_context(element_shape, env, facts))),
         StreamTerminal::AnyMatch(_) | StreamTerminal::AllMatch(_) => {
             LoweredType::from_java(JavaType::Primitive(PrimitiveType::Boolean))
         }
@@ -1530,6 +1572,54 @@ pub fn stream_terminal_actual(
 }
 
 /// Reference extrema retain the exact selected element carrier, never OptionalInt.
+pub(crate) fn stream_reference_extremum_result_shape_with_context(
+    mut element: RustSlotShape, env: &TypeEnv, facts: &FactSet,
+) -> RustSlotShape {
+    // The actual element can be boxed while a fused mapper is scalarized.
+    // Both still have the selected Java wrapper TYPE. Only an authenticated
+    // current TYPE frame can expand a short descriptor; value identifiers do
+    // not shadow this namespace. No physical payload is changed here.
+    let canonical = (|| {
+        let JavaType::Named { name, args } = element.nominal_java_type() else { return None; };
+        if !args.is_empty() || name.contains('.') || env.is_type_parameter_name(name)
+            || env.local_type_prefix_blocks(name)
+        { return None; }
+        let primitive = match name.as_str() {
+            "Byte" => PrimitiveType::Byte, "Short" => PrimitiveType::Short,
+            "Integer" => PrimitiveType::Int, "Long" => PrimitiveType::Long,
+            "Float" => PrimitiveType::Float, "Double" => PrimitiveType::Double,
+            _ => return None,
+        };
+        let canonical = crate::java_number_plan::numeric_wrapper_java_type(primitive)?;
+        let JavaType::Named { name: qualified, .. } = &canonical else { return None; };
+        let scope = env.scoped_type_prefix_bindings()?;
+        match scope.get(name) {
+            Some(Some(owner)) if owner == qualified && !scope.is_source_owner(owner) => {},
+            None => {}, // This current frame has no TYPE overriding java.lang.
+            _ => return None,
+        }
+        if env.static_type_alias(name).is_some_and(|owner| owner != qualified)
+            || crate::call_plan::java_type_owner_is_parsed_source(name, env, facts)
+            || crate::conversion_plan::native_boxed_numeric_default_owner(&canonical, facts) != Some(primitive)
+        { return None; }
+        let effective = crate::effective_facts::EffectiveFacts::new(facts);
+        let short = JavaType::Named { name: name.clone(), args: vec![] };
+        if crate::native_jdk_string::replacement_backend_selected(name, &effective)
+            || effective.type_capability_overrides_for(&short).any(|row|
+                matches!(row.provenance, crate::facts::FactProvenance::UserOverride
+                    | crate::facts::FactProvenance::ExternalLibraryPack))
+            || facts.hierarchy_overrides.iter().any(|row| row.type_name == *name
+                && matches!(row.provenance, crate::facts::FactProvenance::UserOverride
+                    | crate::facts::FactProvenance::ExternalLibraryPack))
+        { return None; }
+        Some(canonical)
+    })();
+    if let Some(canonical) = canonical { element.retain_nominal_java_type(&canonical); }
+    stream_reference_extremum_result_shape(element)
+}
+
+/// Context-free primitive boxing remains language-owned; a named short type
+/// keeps its descriptor until a caller supplies the current TYPE/backend proof.
 pub(crate) fn stream_reference_extremum_result_shape(mut element: RustSlotShape) -> RustSlotShape {
     // Reference Stream's generic result boxes a primitive mapper result in the
     // Java descriptor even when its selected physical slot stays scalar.

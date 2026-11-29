@@ -1,3 +1,13 @@
+A1009 NATIVE COLLECTION STREAM / OPTIONAL IDENTITY VERIFIED — GOAL ACTIVE
+Read docs/commons-cli-native-collection-stream-checkpoint.txt. Selected collection
+birth retains actual item ABI through SOURCE returns/locals/callbacks, with eager
+source/null checks and lazy traversal. Scoped JDK numeric nominal identity fixes
+actual inline Optional mismatch without changing boxed payload or weakening guard.
+Birth compiler17 (earlier epoch), current Optional/compiler12, fresh normal native2
+PASS; actual8MiB and final guards/reapingtrue. No full CLI pass: latest A1004FAIL9.
+Next fresh fullCLI boundary and actual remaining static/platform/equality/admission
+work; all26 pins/scope/native-only and explicit unsupported-reason policy retained.
+
 A1006 NATIVE CALLBACK / PATHS IDENTITY VERIFIED — GOAL ACTIVE
 Read docs/commons-cli-native-callable-identity-checkpoint.txt. Exact prepared
 SOURCE identity retains selected callback input ABI; qualified original JDKString

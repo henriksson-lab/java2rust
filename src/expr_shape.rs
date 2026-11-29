@@ -1809,6 +1809,14 @@ impl<'a> ExprShapeContext<'a> {
     pub(crate) fn external_index(self) -> Option<&'a ExternalFactLookupIndex<'a>> {
         self.external_index
     }
+
+    pub(crate) fn source_symbols(self) -> Option<&'a crate::resolve::SourceSymbols> {
+        self.source_symbols
+    }
+
+    pub(crate) fn current_type(self) -> Option<&'a str> {
+        self.current_type
+    }
 }
 
 pub fn infer_expr_shape(expr: &Expr, env: &ShapeEnv) -> RustSlotShape {
@@ -2259,6 +2267,9 @@ fn infer_expr_shape_with_context_and_external_index(
     external_index: Option<&ExternalFactLookupIndex<'_>>,
 ) -> RustSlotShape {
     if let Some(actual) = native_throwable_accessor_result_shape(expr, env, ctx) { return actual; }
+    if let Some(birth) = crate::native_collection_stream_birth::SelectedCollectionStreamBirth::select(expr, env, ctx) {
+        return birth.produced().clone();
+    }
 
     if let Some(shape)=native_array_stream_factory_shape(expr,env,ctx)
         .or_else(||native_reference_stream_of_shape(expr,env,ctx))

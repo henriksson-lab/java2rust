@@ -302,6 +302,18 @@ COHORTS['native-string-materialization-runtime'] = {
     'native_string_materialization_contracts': None,
     'native_source_conversion_contracts': None,
 }
+UNIT_ONLY_COHORTS.add('native-cli-selection-diagnostic')
+UNIT_ONLY_COHORTS.add('native-stream-optional-diagnostic')
+COHORTS['native-stream-optional-diagnostic'] = {}
+UNIT_CONTRACTS['native-stream-optional-diagnostic'] = [
+    'stream::numeric_nominal_contracts::current_native_numeric_type_unifies_scalar_and_boxed_extremum_descriptors',
+    'stream::numeric_nominal_contracts::numeric_nominal_expansion_requires_current_type_scope_and_default_wrapper_backend',
+    'stream::numeric_nominal_contracts::materialized_comparator_source_retains_boxed_payload_and_canonical_java_descriptor',
+    'stream_lowering::numeric_nominal_contracts::rendered_comparator_publication_uses_current_wrapper_type_without_reboxing',
+    'lower::materialized_optional_contracts::original_source_collection_mapper_preserves_optional_descriptor_at_materialization',
+    *(name for name in UNIT_CONTRACTS['native-callback-inputs-completion']
+      if '::materialized_optional_contracts::' in name),
+]
 UNIT_ONLY_COHORTS.add('native-cli-callable-selection')
 COHORTS['native-cli-callable-selection'] = {}
 UNIT_CONTRACTS['native-cli-callable-selection'] = [
@@ -316,6 +328,36 @@ COHORTS['native-cli-callable-runtime'] = {
         'original_qualified_paths_sam_preserves_native_path_behavior',
     ],
 }
+COHORTS['native-cli-selection-diagnostic'] = {}
+COHORTS['native-collection-stream-birth-runtime'] = {
+    'native_stream_birth_contracts': None,
+    'native_callback_input_contracts': [
+        'stream_and_retained_inputs_preserve_null_capture_aliases_and_source_failure',
+    ],
+}
+UNIT_CONTRACTS['native-cli-selection-diagnostic'] = [
+    'lower::materialized_optional_contracts::original_source_collection_mapper_preserves_optional_descriptor_at_materialization',
+    'stream::collection_birth_boundary_contracts::fused_retained_collection_birth_preserves_selected_backend_authority',
+    'stream::collection_birth_boundary_contracts::fused_collection_birth_rejects_foreign_source_binder_and_stale_descriptor',
+    'stream::collection_birth_boundary_contracts::collection_birth_gate_preserves_array_factory_and_existing_stream_routes',
+    'usage::collection_stream_birth_contracts::collection_stream_birth_retains_source_getter_separately_from_yielded_child',
+    'usage::collection_stream_birth_contracts::collection_stream_birth_copies_native_child_domain_without_promoting_stream_root',
+    'usage::collection_stream_birth_contracts::collection_stream_birth_refuses_source_foreign_binder_and_replaced_operations',
+    'lower::native_callback_ingress_diagnostics::imported_source_retained_callback_input_diagnostic',
+    'lower::native_path_original_contracts::original_paths_property_factory_reports_its_first_selected_predicate',
+    'lower::native_path_original_contracts::original_paths_method_reference_uses_its_actual_qualified_sam_input',
+    *('native_collection_stream_birth::tests::' + name for name in (
+        'source_getter_birth_retains_its_selected_stored_item',
+        'direct_local_replay_uses_current_storage_not_old_item_expectations',
+        'foreign_owner_and_same_rust_backend_cannot_borrow_native_birth',
+        'constructor_only_collection_and_stream_backends_cannot_reuse_native_birth',
+        'array_list_constructor_only_override_refuses_its_direct_retained_slot',
+        'owned_original_getter_result_is_the_stream_item_authority',
+        'owned_original_stream_birth_survives_source_return_local_alias_and_mapper',
+        'non_null_collection_storage_does_not_acquire_a_nullable_stream_item',
+    )),
+]
+
 UNIT_ONLY_COHORTS.add('native-string-search')
 COHORTS['native-string-search'] = {}
 UNIT_CONTRACTS['native-string-search'] = [

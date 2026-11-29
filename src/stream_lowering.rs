@@ -2,6 +2,10 @@
 #[path = "stream_comparator_extremum_tests.rs"]
 mod comparator_extremum_contracts;
 
+#[cfg(test)]
+#[path = "stream_lowering_numeric_nominal_tests.rs"]
+mod numeric_nominal_contracts;
+
 use crate::call_plan::{
     native_java_instance_receiver_type_hint, plan_native_java_static_owner_call_with_facts as plan_native_java_static_owner_call,
     resolved_call_arg_target_type,
@@ -1705,6 +1709,7 @@ pub(crate) fn render_stream_plan_with_optional_sequence_context(
         lowered_source.clone(),
         source_optional_sequence,
         materialization_target,
+        ctx,
     ) {
         return Some(lowered);
     }
@@ -1990,6 +1995,7 @@ fn render_stream_plan_structured(
         item_is_borrowed,
         &item_shape,
         materialization_target,
+        ctx,
     );
     let expr = if let Some(stmts) = extremum_prefix { RustExpr::Block { stmts, tail: Some(Box::new(expr)) } } else { expr };
     Some(LoweredExpr::new(expr, actual))
@@ -3060,6 +3066,7 @@ fn render_no_op_stream_plan_structured(
     lowered_source: RustExpr,
     source_optional_sequence: bool,
     materialization_target: Option<&RustSlotShape>,
+    ctx: StreamRenderContext<'_>,
 ) -> Option<LoweredExpr> {
     if !plan.ops().is_empty() || plan.source().range().is_some() || source_optional_sequence {
         return None;
@@ -3077,6 +3084,7 @@ fn render_no_op_stream_plan_structured(
         item_is_borrowed,
         &item_shape,
         materialization_target,
+        ctx,
     );
     Some(LoweredExpr::new(
         receiver_method_call_projection_exact(iter, &terminal_method, Vec::new()),
@@ -3152,12 +3160,17 @@ fn stream_terminal_actual_after_rendered_ops(
     item_is_borrowed: bool,
     item_shape: &RustSlotShape,
     materialization_target: Option<&RustSlotShape>,
+    ctx: StreamRenderContext<'_>,
 ) -> LoweredType {
     if let Some(shape) = plan.fresh_primitive_array_result() {
         return LoweredType::Slot(Box::new(shape.clone()));
     }
     if matches!(plan.terminal(), StreamTerminal::ComparatorExtremum { .. }) {
-        return LoweredType::Slot(Box::new(crate::stream::stream_reference_extremum_result_shape(item_shape.clone())));
+        let shape = match (ctx.env, ctx.facts) {
+            (Some(env), Some(facts)) => crate::stream::stream_reference_extremum_result_shape_with_context(item_shape.clone(), env.type_env(), facts),
+            _ => crate::stream::stream_reference_extremum_result_shape(item_shape.clone()),
+        };
+        return LoweredType::Slot(Box::new(shape));
     }
     if matches!(plan.terminal(), StreamTerminal::FindFirst) {
         return LoweredType::Slot(Box::new(crate::stream::stream_find_first_result_shape(item_shape.clone())));

@@ -1,0 +1,89 @@
+A1009 NATIVE COLLECTION STREAM BIRTH / OPTIONAL DESCRIPTOR CHECKPOINT
+Goal ACTIVE; this is not full Commons CLI acceptance.
+
+General implementation
+Selected retained native Collection.stream births now publish the actual complete
+stored child slot from the selected SOURCE getter signature, local or field.
+Inference and lowering share the receipt. Lowering completes the getter once,
+then checks/retains the collection now, with iterator creation and callbacks lazy.
+The returned LoweredExpr reports its produced contract before destination
+conversion; a requested Stream<Node> slot cannot relabel nullable stored items.
+
+Usage records collection-root retention separately from a directional child[0]
+value-domain edge into Stream child[0]. Existing return/local/alias/mapper flows
+carry the solved item contract onward. No blanket nullable reference-item rule,
+Stream root allocation classifier or collection/Stream outer alias was added.
+
+Collection and Stream backend, source/binder and selected-call checks are shared.
+A rejected retained birth cannot reenter the old vector fallback or fused
+terminal peeling, including same-Rust-name constructor backend replacements.
+Existing array factories and primitive-stream paths retain their own selection.
+No new claim about parallelStream execution is made.
+
+The unchanged full native fixture exposed an additional Optional mismatch:
+ inferred nominal Optional<java.lang.Integer>, physical Optional<i32>;
+ materialized nominal Optional<Integer>, physical Optional<Integer>.
+The producer now expands only six proven default-JDK numeric wrapper nominal
+names through the CURRENT TYPE scope. Binders, local/source/foreign/ambiguous
+TYPEs, conflicting aliases and backend replacements cannot borrow this proof.
+Initial planning, ordinary materialization and rendered publication share it.
+Actual boxed physical payloads remain boxed. No reboxing, Rust-name equivalence,
+forced destination relabelling or relaxed Optional descriptor check was added.
+The refusal now reports actual nominal/physical types for future diagnostics.
+
+Evidence
+.tmp/a1007-collection-stream-units-r2:
+ Historical PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE, 17 exact tests at the
+birth/schema source epoch before the later numeric nominal change. Complete
+SOURCE Node item slots and independently rendered ABI agree at born return,
+stored local, alias and mapper parameter. Actual null insertion and nonnullable
+String control are distinct. Backend/source/binder, constructor replacements,
+fused peeling and root-versus-child graph contracts pass. Its obsolete compiler
+executable was subsequently retired for space; frozen sources/results/logs remain.
+
+.tmp/a1008-numeric-nominal-units-r2:
+ PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE, 12 exact tests at current source.
+Eight Optional producer/consumer controls and four numeric nominal publication
+contracts pass, including all six numeric wrapper identities, unchanged boxed
+physical slots and scope/backend exclusions. Compiler149.83s; tests74.42s.
+
+.tmp/a1009-collection-stream-runtime-r1:
+ PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE, two outer native cases:
+ source_collection_stream_birth_preserves_stored_null_items_and_lazy_identity
+ stream_and_retained_inputs_preserve_null_capture_aliases_and_source_failure
+The unchanged new fixture independently requires original Java and generated
+Rust run()==0. It covers SOURCE getter evaluation once; born return and stored
+streams; inline fallback; nullable items delivered to callbacks; lazy callbacks
+and null dereference; original object identity and duplicate-alias mutation;
+empty fallback; eager collection-null failure; and exact source exception identity
+before null checking. Existing stream/capture/null/error behavior is preserved.
+Native callers clear PATH and set an unavailable JAVA_HOME before execution.
+Fresh normal build329.82s; new host111.61s; preservation106.73s.
+
+All named terminal verifier environments record RUST_MIN_STACK=8388608 and
+final_guards_equal=true / all_started_children_reaped=true. No launcher retry
+with a larger stack, generated-body edit, Java pin change or JVM fallback.
+Normal pair, host hashes, Cargo epoch/dep-info and frozen source evidence retained.
+
+Authenticated normal producer
+/tmp/java2rust-a1009-collection-stream-runtime-r1/target/debug/new-java2rust
+102679c513c20c85658ce1b7f5ec2d7ae317a06ae328fc98401eac1e9ce43e62
+/tmp/java2rust-a1009-collection-stream-runtime-r1/target/debug/libnew_java2rust.rlib
+d98ecfe94d155f6fa718853de0d3016ad19b977f58fe1abd830538b4d4f264ad
+
+Unsuccessful and reduced measurements
+A1007 runtime R1 failed the genuine Optional guard before execution. A1008
+production descriptor run reproduced it and reported the exact pair above.
+Both are failures, not native passes; their superseded executable artifacts were
+retired while immutable sources/results/logs/generated outputs remain.
+The reduced original-attributed P probe passed eight checks without reproducing
+the full fixture mismatch; it was never treated as resolving the actual failure.
+Compiler-only retries corrected test FactSet API and actual renderer context
+threading errors. No missing context was replaced with a fabricated default.
+
+Remaining delivery
+Last full 26+3 CLI measurement is still A1004 FAIL9; no fresh whole CLI compile,
+CLI behavioral parity, complete selected-body admission or broad Numbers/RNG/CSV
+preservation pass is claimed here. Next measure the complete pinned CLI again
+at a substantial boundary, then address actual static-import/platform/equality
+failures and verify all delivery gates. Old array candidate remains separate.

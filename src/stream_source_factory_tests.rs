@@ -178,7 +178,7 @@ fn produced_receiver_fallback_retains_scalar_physical_and_boxed_nominal_child() 
     let mut child = RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int));
     child.retain_nominal_java_type(&JavaType::Named { name: "java.lang.Integer".into(), args: vec![] });
     let produced = crate::shape_projection::native_cursor_shape_with_element("java.util.stream.Stream", child);
-    let unfused = plan.with_produced_comparator_source(&produced, &facts, &crate::representation::RepresentationPlan::default()).unwrap();
+    let unfused = plan.with_produced_comparator_source(&produced, &env, &facts, &crate::representation::RepresentationPlan::default()).unwrap();
     assert!(std::ptr::eq(unfused.source().expr(), receiver));
     assert!(unfused.ops().is_empty());
     assert_eq!(unfused.source_element().shape().java_ty, JavaType::Primitive(PrimitiveType::Int));
@@ -195,7 +195,7 @@ fn produced_receiver_fallback_preserves_retained_child_header_domain() {
     let mut child = RustSlotShape::for_storage(JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte))));
     child.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, false);
     let produced = crate::shape_projection::native_cursor_shape_with_element("java.util.stream.Stream", child.clone());
-    let unfused = plan.with_produced_comparator_source(&produced, &facts, &crate::representation::RepresentationPlan::default()).unwrap();
+    let unfused = plan.with_produced_comparator_source(&produced, &env, &facts, &crate::representation::RepresentationPlan::default()).unwrap();
     assert_eq!(unfused.source_element().shape().native_allocation, child.native_allocation);
     assert_eq!(unfused.source_element().shape().java_ty, child.java_ty);
 }
@@ -208,13 +208,13 @@ fn produced_receiver_fallback_does_not_grant_unknown_source_or_provider_carrier(
     let plan = build_stream_plan(&expression, &env, &facts).unwrap();
     let representations = crate::representation::RepresentationPlan::default();
     for ty in [crate::parser::parse_hierarchy_type("foreign.Stream<Integer>"), JavaType::Unknown("unproved".into()), crate::parser::parse_hierarchy_type("java.util.List<Integer>")] {
-        assert!(plan.with_produced_comparator_source(&RustSlotShape::for_storage(ty), &facts, &representations).is_none());
+        assert!(plan.with_produced_comparator_source(&RustSlotShape::for_storage(ty), &env, &facts, &representations).is_none());
     }
     let produced = RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("java.util.stream.Stream<Integer>"));
     let mut provider = facts.clone();
     provider.hierarchy_overrides.push(crate::facts::HierarchyOverride { type_name: "java.util.stream.Stream".into(), strategy: crate::facts::HierarchyStrategy::ErasedObject, provenance: crate::facts::FactProvenance::UserOverride });
-    assert!(plan.with_produced_comparator_source(&produced, &provider, &representations).is_none());
+    assert!(plan.with_produced_comparator_source(&produced, &env, &provider, &representations).is_none());
     let source = crate::parser::parse_java_source("class Stream<T> {} ");
     let source = crate::resolve::resolve_program(&source.program, source.diagnostics);
-    assert!(plan.with_produced_comparator_source(&produced, &source.facts, &representations).is_none());
+    assert!(plan.with_produced_comparator_source(&produced, &env, &source.facts, &representations).is_none());
 }

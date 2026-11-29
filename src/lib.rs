@@ -47,6 +47,7 @@ mod native_file_input_stream_original_provider;
 mod native_print_writer_original_provider;
 mod native_path_original_provider;
 mod native_stream_reference_plan;
+mod native_collection_stream_birth;
 mod java_character_reference_plan;
 mod reference_aggregate_join;
 mod primitive_conditional_type;

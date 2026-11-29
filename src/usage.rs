@@ -18,6 +18,10 @@ use crate::types::TypeEnv;
 #[path = "usage_native_bulk_contracts.rs"]
 mod native_bulk_child_transfer_contracts;
 
+#[cfg(test)]
+#[path = "usage_collection_stream_birth_tests.rs"]
+mod collection_stream_birth_contracts;
+
 #[path = "usage_reference_return_nullability.rs"]
 mod reference_return_nullability;
 #[path = "usage_class_initialization.rs"]
@@ -8532,6 +8536,84 @@ fn record_native_stream_backing_retention(
     }
 }
 
+/// Record only the selected collection birth relation. This is pre-solve
+/// storage demand; the final native birth receipt still checks the complete
+/// physical collection and yielded item before emission.
+fn record_collection_stream_birth_domains(
+    expr: &Expr,
+    destination: &NativeCollectionStorageSlot,
+    usage: &mut MethodUsageFacts,
+    owner: &str,
+    types: &TypeEnv,
+    context: &UsageAnalysisContext<'_>,
+) -> bool {
+    let Expr::Call { receiver: Some(source), name, args, resolved, .. } = expr else {
+        return false;
+    };
+    if name != "stream" || !args.is_empty() {
+        return false;
+    }
+    let storage_types = native_storage_type_env(&[source.as_ref()], usage, owner, types, context);
+    let source_ty = native_storage_expr_type(source, usage, owner, &storage_types, context);
+    let JavaType::Named { name: collection_owner, args: collection_args } =
+        crate::types::without_nullable(&source_ty) else { return false; };
+    let JavaType::Named { name: stream_owner, args: stream_args } =
+        crate::types::without_nullable(&destination.ty) else { return false; };
+    let source_or_binder = |name: &str| {
+        storage_types.is_type_parameter_name(name)
+            || usage.type_params_in_scope.iter().any(|binder| binder == name)
+            || crate::call_plan::java_type_owner_is_parsed_source(name, &storage_types, context.facts)
+            || context.source_symbols.as_ref().is_some_and(|symbols| symbols.has_source_type(name))
+    };
+    if collection_args.len() != 1 || stream_args.len() != 1
+        || source_or_binder(collection_owner) || source_or_binder(stream_owner)
+        || !crate::call_plan::native_static_owner_matches(stream_owner, "Stream")
+        || !crate::native_collection_stream_birth::default_collection_operation(collection_owner, context.facts)
+    {
+        return false;
+    }
+    if let Some(call) = resolved {
+        if call.kind != crate::java_ir::CallKind::Instance
+            || !call.invocation_is_consistent() || !call.arg_target_types.is_empty()
+            || source_or_binder(&call.declaring_type)
+            || !crate::native_collection_stream_birth::default_collection_operation(&call.declaring_type, context.facts)
+        {
+            return false;
+        }
+        if let Some(invocation) = &call.invocation
+            && (invocation.declaration.java_name != "stream"
+                || !invocation.declaration.declared_params.is_empty())
+        {
+            return false;
+        }
+        let JavaType::Named { name, args } = crate::types::without_nullable(&call.return_type)
+            else { return false; };
+        if !crate::call_plan::native_static_owner_matches(name, "Stream") || args.len() != 1 {
+            return false;
+        }
+    }
+    let Some(source) = native_collection_storage_slot(source, usage, owner, &storage_types, context)
+        else { return false; };
+    // An external signature has no SOURCE return node in the storage graph.
+    // Native view projections may instead resolve directly to a real backing
+    // binding/field endpoint, which remains an ordinary supported source.
+    if let NativeCollectionStorageRoot::Origin(CollectionArgumentOrigin::MethodReturn(call)) = &source.root
+        && (!call.invocation_is_consistent()
+            || !context.source_symbols.as_ref().is_some_and(|symbols| symbols.has_source_type(&call.declaring_type)))
+    {
+        return false;
+    }
+    let (Some(item), Some(target)) = (source.child(&[0]), destination.child(&[0]))
+        else { return false; };
+    // Retain the original collection separately from its yielded references.
+    // Collection and Stream outer allocations are never aliases of each other.
+    if !usage.native_collection_retention_requirements.contains(&source) {
+        usage.native_collection_retention_requirements.push(source);
+    }
+    record_functional_value_domain_transfer(item, target, usage, &storage_types, context);
+    true
+}
+
 /// Stored stream stages retain callback and yielded reference domains even
 /// when no terminal is present in the expression being assigned or returned.
 fn record_stored_stream_stage_domains(
@@ -9485,6 +9567,9 @@ fn record_native_value_domain_storage(
             }
             return;
         }
+    }
+    if record_collection_stream_birth_domains(expr, &destination, facts, owner, types, context) {
+        return;
     }
     if record_iterator_stream_factory_domains(expr, &destination, facts, owner, types, context) {
         return;

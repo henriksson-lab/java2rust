@@ -42869,8 +42869,12 @@ fn lower_native_optional_receiver_snapshot(
         let materialized = produced.actual().clone().into_slot_shape();
         if !materialized_native_optional_nominal_matches(&actual, &materialized, env, ctx)
         {
-            return Some((crate::unsupported::compile_error_expr(
-                "materialized native Optional requires its current nominal container contract"), actual));
+            let message = format!(
+                "materialized native Optional requires its current nominal container contract; inferred Java {:?}, produced Java {:?}; inferred physical {:?}, produced physical {:?}",
+                actual.nominal_java_type(), materialized.nominal_java_type(),
+                actual.java_ty, materialized.java_ty,
+            );
+            return Some((crate::unsupported::compile_error_expr(&message), actual));
         }
         return Some((produced.into_expr(), materialized));
     }
@@ -86209,11 +86213,39 @@ fn lower_unrepresented_reference_stream_array(expr: &Expr, env: &ShapeEnv, ctx: 
     )
 }
 
+fn lower_selected_collection_stream_birth(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+) -> Option<crate::coercion::LoweredExpr> {
+    let birth = crate::native_collection_stream_birth::SelectedCollectionStreamBirth::select(
+        expr, env, ctx.expr_shape_context(),
+    )?;
+    // Complete the selected producer once, including its checked Java result,
+    // before the stream birth checks/retains the collection header. Neither
+    // element traversal nor callback execution belongs at this boundary.
+    let source = lower_expr_for_slot(
+        birth.source(), env, Slot::Assignment(birth.collection().clone()), ctx,
+    );
+    let value = crate::coercion::retained_native_stream_projection(
+        source,
+        birth.collection(),
+        ctx.result_propagation_mode == ResultPropagationMode::Propagate,
+    );
+    // Publish the actual producer contract. The caller must separately adapt
+    // this value to its destination; the requested slot cannot relabel items.
+    Some(crate::coercion::LoweredExpr::new(
+        value,
+        crate::conversion_plan::LoweredType::Slot(Box::new(birth.produced().clone())),
+    ))
+}
+
 fn lower_stream_expr(
     expr: &Expr,
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<crate::coercion::LoweredExpr> {
+    if let Some(birth) = lower_selected_collection_stream_birth(expr, env, ctx) { return Some(birth); }
     if let Some(value)=array_factory_references::lower_stream_generator(expr,env,ctx,None) {return Some(value);}
     if let Some(rejected) = lower_unrepresented_reference_stream_array(expr, env, ctx) { return Some(rejected); }
     // Array-stream birth has eager evaluation/null semantics even when its
@@ -86316,6 +86348,7 @@ fn lower_stream_expr_for_slot(
     slot: &Slot,
     ctx: LowerCtx,
 ) -> Option<crate::coercion::LoweredExpr> {
+    if let Some(birth) = lower_selected_collection_stream_birth(expr, env, ctx) { return Some(birth); }
     if let Some(value)=array_factory_references::lower_stream_generator(expr,env,ctx,slot_target_shape(slot)) {return Some(value);}
     if let Some(rejected) = lower_unrepresented_reference_stream_array(expr, env, ctx) { return Some(rejected); }
     if let Some(lowered) = lower_escaping_stream_expr_for_slot(expr, env, slot, ctx) {
@@ -86639,6 +86672,20 @@ fn lower_escaping_stream_expr_for_slot(
     let iter = match (receiver.as_deref(), name.as_str(), args.as_slice()) {
         (Some(source), "stream" | "parallelStream" | "parallel_stream", []) => {
             let parent = infer_expr_shape_with_context(source, env, ctx.expr_shape_context());
+            if name == "stream" {
+                let JavaType::Named { name: owner, .. } = crate::types::without_nullable(&parent.java_ty) else { return None; };
+                if !crate::native_collection_stream_birth::default_collection_operation(owner, ctx.facts)
+                    || env.type_env().is_type_parameter_name(owner)
+                    || ctx.source_symbols.has_source_type(owner)
+                    || crate::call_plan::java_type_owner_is_parsed_source(owner, env.type_env(), ctx.facts)
+                    || crate::call_plan::retained_native_iteration_element_type(&parent, ctx.facts).is_some()
+                {
+                    // A retained birth is emitted only by its selected receipt
+                    // above. A rejected backend/source cannot reenter this
+                    // older plain-vector iterator fallback.
+                    return None;
+                }
+            }
             if crate::call_plan::retained_native_iteration_element_type(&parent, ctx.facts)
                 .is_some()
             {
@@ -86969,7 +87016,7 @@ fn lower_stream_plan(
         crate::conversion_plan::LoweredType::Slot(actual) => Some(actual.as_ref().clone()),
         _ => None,
     })?;
-    let opaque = plan.with_produced_comparator_source(&actual, ctx.facts, ctx.representations)?;
+    let opaque = plan.with_produced_comparator_source(&actual, env.type_env(), ctx.facts, ctx.representations)?;
     let source = RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(actual), produced.into_expr());
     let optional = opaque.source().optional_sequence();
     render_stream_plan_with_optional_sequence_context(&opaque, source, render_context, optional, materialization_target)

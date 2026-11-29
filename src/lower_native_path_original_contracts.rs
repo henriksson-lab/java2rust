@@ -2,7 +2,7 @@
 //! selection, not emitted execution or the full CLI packet's exact scope.
 use super::*;
 
-fn prepared_return(source: &str) -> (LowerCtx<'static>, ShapeEnv, &'static Expr) {
+pub(super) fn prepared_return(source: &str) -> (LowerCtx<'static>, ShapeEnv, &'static Expr) {
     let base = source_throwable::contracts::prepared(source);
     let usage = Box::leak(Box::new(crate::usage::analyze_usage_with_facts(
         base.program,
