@@ -53462,12 +53462,69 @@ fn static_storage_owner_for_field(
     )
 }
 
+/// Reuse the caller-selected SOURCE field identity instead of rediscovering
+/// its type from opaque qualified syntax in a mixed-package support Program.
+/// Declaration selection grants no storage/copy permission: the exact solved
+/// field slot, emitted declaration and ordinary conversion remain mandatory.
+fn lower_selected_source_static_storage_field_access(
+    receiver: &Expr,
+    field: &str,
+    env: &ShapeEnv,
+    slot: Option<&Slot>,
+    ctx: LowerCtx,
+) -> Option<RustExpr> {
+    let selected = env.type_env().scoped_type_prefix_bindings()?
+        .source_static_field(receiver, field, env.type_env())?;
+    let unsupported = || crate::unsupported::compile_error_expr(
+        "selected SOURCE static field requires its exact emitted declaration and solved storage slot",
+    );
+    // Dedicated enum/associated-constant routes do not require storage slots.
+    if lower_java_enum_static_field_access_with_owner(receiver, field, env, ctx).is_some() {
+        return None;
+    }
+    let Some((owner, declaration)) = find_static_storage_owner_field(
+        &selected.declaring_owner, &selected.java_name, ctx,
+    ) else { return Some(unsupported()); };
+    if crate::item_assembly::static_final_field_has_associated_const(owner, declaration)
+        || ctx.representations.java_enum_variant_path_for_label(
+            &owner.name, &declaration.name,
+        ).is_some()
+    { return None; }
+    if !selected.storage_key_unique { return Some(unsupported()); }
+    let Some(actual) = ctx.signatures.exact_source_field_shape(
+        &selected.declaring_owner, &selected.java_name,
+    ) else { return Some(unsupported()); };
+    if !ctx.source_emission.contains_exact_named_declaration(owner) {
+        return Some(unsupported());
+    }
+    let Some(getter) = lower_declared_static_storage_field_access(
+        &owner.name, &declaration.name, ctx,
+    ) else { return Some(unsupported()); };
+    let Some(slot) = slot else { return Some(getter); };
+    let access = static_storage_rust_field_name_for_owner(owner, &declaration.name);
+    let declared_source_shape = ctx.representations.current_source_owner_in_program(
+        &owner.name, ctx.facts, ctx.support_local_type_program,
+    ) == Some(owner.name.as_str())
+        && ctx.signatures.field_shape(&owner.name, &access)
+            .or_else(|| ctx.signatures.field_shape(&owner.name, &declaration.name))
+            == Some(&actual);
+    if declared_source_shape
+        && let Some(value) = lower_source_producer_same_header_value_for_slot(
+            getter.clone(), &actual, slot, ctx,
+        )
+    { return Some(value); }
+    Some(apply_expr_to_slot_via_plan(getter, actual.clone(), slot, ctx.facts))
+}
+
 fn lower_static_storage_field_access(
     receiver: &Expr,
     field: &str,
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
+    if let Some(value) = lower_selected_source_static_storage_field_access(
+        receiver, field, env, None, ctx,
+    ) { return Some(value); }
     let owner = static_storage_owner_for_field(receiver, field, env, ctx)?;
     // A source compile-time constant has no `__static_*` storage accessor.
     // `lower_declared_static_storage_field_access` deliberately declines it,
@@ -53525,6 +53582,9 @@ fn lower_static_storage_field_access_for_slot(
     slot: &Slot,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
+    if let Some(value) = lower_selected_source_static_storage_field_access(
+        receiver, field, env, Some(slot), ctx,
+    ) { return Some(value); }
     let owner = static_storage_owner_for_field(receiver, field, env, ctx)?;
     if static_field_access_is_associated_const(&owner, field, ctx) {
         return None;
@@ -96380,6 +96440,11 @@ fn lower_expr_for_slot_with_refinements_impl(
     if let Some((value, actual)) = native_date::lower_parse(expr, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
+    // A selected native factory owns both the produced header and its checked
+    // completion before generic external facade lowering considers the call.
+    if let Some((value, actual)) = native_path::lower_factory(expr, env, ctx) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some((value,actual))=lower_native_string_concat_with_actual(expr,env,ctx,refinements){
         return apply_expr_to_slot_via_plan(value,actual,&slot,ctx.facts);
     }
@@ -132146,6 +132211,24 @@ fn lower_fallible_ternary_expr_for_slot(
     )
 }
 
+/// Direct reuse needs identical Java spelling and Rust ABI. A failed reuse
+/// check does not make a nullable indexed producer present: let its existing
+/// read/ownership kernel transport the entire nullable destination instead.
+fn lower_nullable_indexed_branch_for_optional_target(
+    expr: &Expr, env: &ShapeEnv, actual: &RustSlotShape, target: &RustSlotShape,
+    ctx: LowerCtx, refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    if !matches!(expr, Expr::ArrayAccess(_, _))
+        || actual.optional_element_type().is_none()
+        || target.optional_element_type().is_none()
+    { return None; }
+    Some(lower_array_access_expr_for_slot(
+        expr, env, &Slot::Return(target.clone()), ctx, refinements,
+    ).unwrap_or_else(|| crate::unsupported::compile_error_expr(
+        "nullable indexed branch has no full nullable slot conversion",
+    )))
+}
+
 fn lower_present_expr_for_optional_target_with_result_propagation(
     expr: &Expr,
     env: &ShapeEnv,
@@ -132156,6 +132239,15 @@ fn lower_present_expr_for_optional_target_with_result_propagation(
     refinements: &ExprRefinements,
 ) -> RustExpr {
     let actual_element_shape = optional_branch_value_shape(expr, env, ctx);
+    #[cfg(test)]
+    nullable_array_result_contracts::record("optional-present", expr, env, &actual_element_shape, target, ctx);
+    if let Some(value) = lower_nullable_indexed_branch_for_optional_target(
+        expr, env, &actual_element_shape, target, ctx, refinements,
+    ) {
+        // The indexed read completes its own checked effects. Its Option is
+        // not a Result carrier, even when a sibling makes the ternary fallible.
+        return value;
+    }
     if optional_argument_already_matches_target(&actual_element_shape, target, ctx) {
         // The branch already produces the complete nullable carrier, behind
         // a Java-exception Result.  A null sibling does not prove this branch
@@ -132315,6 +132407,15 @@ fn lower_present_expr_for_optional_target(
         );
     }
     let actual_element_shape = optional_branch_value_shape(expr, env, ctx);
+    #[cfg(test)]
+    nullable_array_result_contracts::record("optional-present", expr, env, &actual_element_shape, target, ctx);
+    if let Some(value) = lower_nullable_indexed_branch_for_optional_target(
+        expr, env, &actual_element_shape, target, ctx, refinements,
+    ) {
+        // The indexed read completes its own checked effects. Its Option is
+        // not a Result carrier, even when a sibling makes the ternary fallible.
+        return value;
+    }
     if optional_argument_already_matches_target(&actual_element_shape, target, ctx) {
         return lower_expr_for_slot_with_refinements(
             expr,
@@ -159814,3 +159915,7 @@ mod jvm_world_contracts;
 #[cfg(test)]
 #[path = "lower_jvm_statement_world_tests.rs"]
 mod jvm_statement_world_contracts;
+
+#[cfg(test)]
+#[path = "lower_nullable_array_result_contracts.rs"]
+mod nullable_array_result_contracts;

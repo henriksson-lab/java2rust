@@ -1,0 +1,61 @@
+A1020/A1022 NATIVE VALUE PRODUCER CHECKPOINT
+This is focused verification, not complete Commons CLI acceptance.
+
+Coherent behavior changes:
+- Selected original SOURCE static field identity reaches exact emitted storage
+  accessor despite mixed-package support scope; dedicated constants/enum routes
+  remain separate. Getter fallibility and native header transport preserved.
+- Selected native Paths factory now reaches local/return/argument storage and
+  retains evaluation order, null/invalid-input faults and original path identity.
+- Nullable indexed ternary branches transport full nullable array-child carrier;
+  short/FQN native String mismatch no longer unwraps a null element before Some.
+  Required String consumers still perform genuine Java null checks.
+- Erased Object text omits generic nominal Display arms only for an EXACT
+  provider admitted to the actual runtime emission inventory. Provider text and
+  checked-text registry retain ownership; source/backend/collision/domain
+  refusals remain explicit. No type-spelling or broad Display waiver.
+
+Compiler evidence (separate epochs, do not advertise one current15-unit run):
+ .tmp/a1020-cli-value-producer-units-r2: PASS8, exact8/0/0, normal source/mixed
+ package static field, constant/deployment refusals, Paths slot and full method
+ routing, nullable array short/FQN borrowed/owned matrix. Guards/reapingtrue.
+ .tmp/a1022-provider-display-unit-recovery-r1: PASS7, exact7/0/0, recorded
+ RUST_MIN_STACK=8388608, guards/reapingtrue. Same compiled host recovered from
+ provider-display-units-r2; only reviewed Python selector recipe changed.
+ Includes selected Path ownership/domain, Source/same-backend negatives,
+ physical provider collision, mapped/Class/Date/current Source identity controls.
+ r1 build FAIL8 missing new function arguments remains preserved; r2 buildPASS
+ then test-selector census FAIL remains preserved. Neither is a semantic pass.
+
+Fresh normal/native evidence:
+ .tmp/a1022-cli-value-producer-runtime-r1 terminal
+ PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE, whole_cli_accepted=false.
+ Ordinary opt1 CLI +regular library built in253.47s; source guards/reapingtrue;
+ actual environment RUST_MIN_STACK=8388608. Exact4 outer contracts across3hosts:
+ source_static_imports2 PASS (145.80s), native_path_original_contracts1 PASS
+ (97.73s), native_nullable_array_child_contracts1 PASS (80.28s).
+ Java-owned algorithms/original checks retained; native thin callers exercise
+ lazy initialization, fresh array versus element-header identity, alias mutation,
+ path same-owner conversions, staged arguments/error precedence, null array/
+ child, bounds/counters and required-null consumption. No generated body patch.
+
+Authenticated current producer (before/after hashes rechecked for audit):
+ /tmp/java2rust-a1022-cli-value-producer-runtime-r1/target/debug/new-java2rust
+ 243b451bd44879523c3cac9cd3f7268d420a05c981210482804d6369f470d6fa
+ same directory/libnew_java2rust.rlib
+ 314861c2c81e3dfde8f13996b3e285904bf4c2a6836cc516bcf66cbb890da92c
+ Exact Cargo roles/dependency proof retained in normal checkpoint.
+
+.tmp/a1022-cli-value-preservation-r1 terminal PASS: callbacks2, Numbers2,
+ RNG1 and CSV1, exact6/0/0 across4hosts using the same authenticated pair.
+ Actual8MiB, finalguards/reapingtrue; times168.82/27.79/4.78/15.65s.
+ Older unrelated native_array_element_erasure candidate is outside this selected
+ cohort; its preserved source/evidence is not silently counted as passing.
+
+Remaining goal:
+No new fullCLI Rust/native/parity result exists for this batch. A1019 selected3
+ output was a full-input preparation diagnostic, never complete acceptance.
+ Fresh actual packet/body confirmation, remaining Files/Properties operations,
+ known-class reflective construction, complete native body admission and final
+ behavioral parity remain. Keep all26 production declarations/pins, originals,
+ native-only runtime and existing deployment/unsupported-reason gates intact.

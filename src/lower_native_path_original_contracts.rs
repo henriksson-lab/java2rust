@@ -456,7 +456,12 @@ pub(super) fn prepared_original_batch(rows: Vec<(&str, &str)>) -> &'static Prepa
         )
         .unwrap();
     let mut emission = crate::source_emission::SourceEmissionPlan::default();
-    emission.add_program(&program);
+    // Production records each emitted unit with its own package. The merged
+    // analysis program retains one package and is not declaration authority
+    // for the other units in a mixed-package packet.
+    for unit in &units {
+        emission.add_program(&unit.program);
+    }
     let external = crate::effective_external_facts_with_stdlib(&facts, None);
     let built = crate::build_batch_translation_context(
         program,

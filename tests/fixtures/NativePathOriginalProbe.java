@@ -11,6 +11,7 @@ public class NativePathOriginalProbe {
     interface Converter<T, E extends Throwable> { T apply(String input) throws E; }
     private static final Map<Class<?>, Converter<?, ? extends Throwable>> DEFAULTS = defaults();
     static int inputs;
+    static int evaluationOrder;
     private static Map<Class<?>, Converter<?, ? extends Throwable>> defaults() {
         Map<Class<?>, Converter<?, ? extends Throwable>> map = new HashMap<>();
         map.put(Path.class, Paths::get);
@@ -22,6 +23,64 @@ public class NativePathOriginalProbe {
     }
     static String input(String value) { inputs++; return value; }
     static Path converted(String value) throws Throwable { return converter(Path.class).apply(value); }
+    static String orderedInput(int marker, String value) {
+        inputs++;
+        evaluationOrder = evaluationOrder * 10 + marker;
+        return value;
+    }
+    static String failingTail(IllegalStateException failure) {
+        inputs++;
+        evaluationOrder = evaluationOrder * 10 + 2;
+        throw failure;
+    }
+    static Path directReturn(String value) throws Throwable { return Paths.get(value); }
+    static Path consumePath(Path value) { return value; }
+    static int directFactorySlots() throws Throwable {
+        // This exact nullable property operand exposed the real CLI slot bypass.
+        Path systemRoot = Paths.get(System.getProperty("java.io.tmpdir"));
+        if (!systemRoot.equals(Paths.get(System.getProperty("java.io.tmpdir")))) return 19;
+        Path returned = directReturn("direct//slot/");
+        Path argument = consumePath(Paths.get("direct", "slot"));
+        if (!returned.equals(argument) || returned == argument) return 20;
+        if (consumePath(argument) != argument) return 21;
+        Object erased = argument;
+        if ((Path) erased != argument) return 22;
+
+        inputs = 0;
+        evaluationOrder = 0;
+        Path ordered = Paths.get(orderedInput(1, "a"), orderedInput(2, "b"), orderedInput(3, "c"));
+        if (inputs != 3 || evaluationOrder != 123 || !ordered.toString().equals("a/b/c")) return 23;
+        inputs = 0;
+        evaluationOrder = 0;
+        try {
+            Path ignored = Paths.get(orderedInput(1, null), orderedInput(2, "tail"));
+            return 24;
+        } catch (NullPointerException expected) {
+            if (inputs != 2 || evaluationOrder != 12) return 25;
+        }
+        IllegalStateException sentinel = new IllegalStateException("tail before first null check");
+        inputs = 0;
+        evaluationOrder = 0;
+        try {
+            Path ignored = Paths.get(orderedInput(1, null), failingTail(sentinel));
+            return 26;
+        } catch (IllegalStateException actual) {
+            if (actual != sentinel || inputs != 2 || evaluationOrder != 12) return 27;
+        }
+        String invalid = "direct\0path";
+        try { Path ignored = Paths.get(invalid); return 28; }
+        catch (InvalidPathException expected) {
+            if (expected.getInput() != invalid || expected.getIndex() != -1
+                    || expected.getReason() != "Nul character not allowed") return 29;
+        }
+        String malformed = "direct\ud800";
+        try { Path ignored = Paths.get(malformed); return 30; }
+        catch (InvalidPathException expected) {
+            if (expected.getInput() != malformed || expected.getReason()
+                    != "Malformed input or input contains unmappable characters") return 31;
+        }
+        return 0;
+    }
     public static int run() throws Throwable {
         if (!Path.class.isInterface() || !Watchable.class.isInterface()) return 1;
         Converter<Path, ?> converter = converter(Path.class);
@@ -60,7 +119,7 @@ public class NativePathOriginalProbe {
             if (expected.getInput() != malformed || expected.getReason()
                     != "Malformed input or input contains unmappable characters") return 18;
         }
-        return 0;
+        return directFactorySlots();
     }
     public static void main(String[] args) throws Throwable { System.out.println(run()); }
 }

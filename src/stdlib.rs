@@ -18052,7 +18052,9 @@ impl JavaErasedOptionalDisplayElement for {ty} {{
     } else { String::new() };
     let java_class_to_string_downcast =
         java_class_erased_object_to_string_downcast(programs, facts);
-    let external_to_string_downcasts = external_erased_object_to_string_downcasts(programs, facts, representations);
+    let external_to_string_downcasts = external_erased_object_to_string_downcasts(
+        programs, facts, representations, native_text_runtime,
+    );
     let collection_to_string_downcasts = collection_erased_object_to_string_downcasts(programs);
     let typed_map_entry_to_string_downcasts =
         typed_map_entry_erased_object_to_string_downcasts(programs, facts, representations);
@@ -20961,8 +20963,14 @@ fn program_owns_external_java_identity(program: &Program, java_name: &str, facts
     matches!(found.as_slice(), [ty] if representations.matches_current_source_identity(ty, facts))
 }
 
-fn external_erased_object_to_string_downcasts(programs: &[&Program], facts: &FactSet, representations: Option<&RepresentationPlan>) -> String {
+fn external_erased_object_to_string_downcasts(
+    programs: &[&Program], facts: &FactSet, representations: Option<&RepresentationPlan>,
+    native_text_runtime: bool,
+) -> String {
     let mut arms = BTreeSet::new();
+    let providers = crate::external_original_reference_runtime::inventory_for_emission(
+        facts, native_text_runtime,
+    );
     for fact in &facts.external_api_effect_facts {
         if !external_api_effect_is_display_to_string_fact(fact) {
             continue;
@@ -20974,10 +20982,11 @@ fn external_erased_object_to_string_downcasts(programs: &[&Program], facts: &Fac
             &JavaType::Named { name: external_type.into(), args: vec![] },
             &TypeEnv::default(),
             facts,
-        ).is_some_and(|recipe| recipe.is_default_native_date() || recipe.is_default_native_url()) {
-            // Retained Date and URL providers own logical Object text. A second
-            // nominal/Display registry would invent a Date facade and discard
-            // its live timezone-dependent UTF-16 result.
+        ).is_some_and(|recipe| providers.contains(&recipe)) {
+            // This exact admitted provider already owns logical Object text.
+            // Do not also invent nominal value/reference/Rc/Arc carriers from
+            // its Java name. Selection alone is insufficient when this text
+            // domain or a physical-owner collision excluded the provider.
             continue;
         }
         if crate::native_class_header::owner(
@@ -49257,6 +49266,92 @@ class Probe {
         );
     }
 
+    fn original_path_display_facts() -> FactSet {
+        let mut facts = rust_stdlib_signature_facts();
+        facts.java_string_identity_representation = true;
+        for owner in ["Path", "java.nio.file.Path"] {
+            facts.external_api_effect_facts.push(jdk_instance_api_fact(owner, "toString", 0, JavaType::String));
+        }
+        facts
+    }
+
+    #[test]
+    fn selected_original_path_text_excludes_nominal_aliases_only_in_its_emission_domain() {
+        let parsed = crate::parser::parse_java_source(
+            "class Probe { java.nio.file.Path qualified; Path shortName; }",
+        );
+        let facts = original_path_display_facts();
+        let providers = crate::external_original_reference_runtime::inventory_for_emission(&facts, true);
+        for name in ["Path", "java.nio.file.Path"] {
+            let recipe = crate::external_original_reference_provider::selected(
+                &crate::parser::parse_hierarchy_type(name), &TypeEnv::default(), &facts,
+            ).expect("actual selected default native provider");
+            assert!(providers.contains(&recipe));
+        }
+        let nominal = external_erased_object_to_string_downcasts(&[&parsed.program], &facts, None, true);
+        assert!(nominal.is_empty(), "selected physical provider owns both spellings: {nominal}");
+        let provider = crate::external_original_reference_runtime::registries(&facts, true);
+        assert!(provider.text.contains("downcast_ref::<Path>()"), "{}", provider.text);
+        assert!(provider.text.contains("__java_provider_6a6176612e6e696f2e66696c652e50617468_text(value)"));
+        assert!(provider.checked_text.contains("__java_provider_6a6176612e6e696f2e66696c652e50617468_text(value)"));
+        assert!(!provider.text.contains("std::rc::Rc<Path>") && !provider.text.contains("std::sync::Arc<Path>"));
+        let no_platform = crate::external_original_reference_runtime::inventory_for_emission(&facts, false);
+        assert!(!no_platform.iter().any(|recipe| recipe.is_default_native_unix_path()));
+        assert!(!crate::external_original_reference_runtime::registries(&facts, false).text.contains("downcast_ref::<Path>()"));
+        // This is a registry ownership test, not publication of a native program
+        // without its runtime. No generic missing-domain output is compiled here.
+        assert!(!external_erased_object_to_string_downcasts(&[&parsed.program], &facts, None, false).is_empty(),
+            "a logical selected recipe alone must not suppress fallback in another emission domain");
+    }
+
+    #[test]
+    fn original_text_registry_exclusion_rechecks_source_and_same_path_backend_override() {
+        let parsed = crate::parser::parse_java_source("class Probe { java.nio.file.Path value; }");
+        let mut changed = original_path_display_facts();
+        let mut abi = changed.facade_abi_for_external_call("java.nio.file.Path", "toString", 0, &[]).unwrap().clone();
+        abi.provenance = FactProvenance::UserOverride;
+        changed.facade_abi_facts.push(abi);
+        assert!(crate::external_original_reference_provider::selected(
+            &crate::parser::parse_hierarchy_type("java.nio.file.Path"), &TypeEnv::default(), &changed,
+        ).is_none(), "same Rust spelling cannot certify a replaced original provider");
+        assert!(!external_erased_object_to_string_downcasts(&[&parsed.program], &changed, None, true).is_empty(),
+            "replacement backend has not earned provider-owned-text exclusion");
+        let parsed = crate::parser::parse_java_source(
+            "class Path { public String toString(){ return \"source\"; } } class Probe { Path value; }",
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut source_facts = original_path_display_facts();
+        source_facts.extend_from(resolved.facts);
+        assert!(crate::external_original_reference_provider::selected(
+            &crate::parser::parse_hierarchy_type("Path"), &TypeEnv::default(), &source_facts,
+        ).is_none(), "SOURCE Path cannot borrow default native text authority");
+        let nominal = external_erased_object_to_string_downcasts(&[&resolved.program], &source_facts, None, true);
+        assert!(!nominal.contains("downcast_ref::<Path>()"), "SOURCE registry owns its own header: {nominal}");
+    }
+
+    #[test]
+    fn original_text_registry_exclusion_requires_unambiguous_physical_provider_inventory() {
+        let manifest = ["A", "B"].into_iter().map(|name| format!(
+            "external-pack dep.{name} example.{name} rust-crate-mapping mapped target=provider_runtime rust-type=Shared string-abi=utf16 reference-identity=java_identity_eq\nexternal-pack-original-reference dep.{name} example.{name} target=provider_runtime rust-type=Shared string-abi=utf16 original=java_original_reference identity=java_reference_identity equals=java_object_equals hash=java_object_hash_code text=java_object_to_string_utf16 class=java_original_class_name parents=java_original_class_parents sync-original=java_sync_original_reference\nexternal-pack-api dep.{name} example.{name} toString mapped getter read-only definitely-non-null args=0 return=String\n"
+        )).collect::<String>();
+        let parsed_facts = crate::external_packs::parse_external_pack_manifest(&manifest);
+        assert!(!parsed_facts.diagnostics().has_errors(), "{:?}", parsed_facts.diagnostics());
+        let facts = parsed_facts.facts();
+        for name in ["example.A", "example.B"] {
+            assert!(crate::external_original_reference_provider::selected(
+                &crate::parser::parse_hierarchy_type(name), &TypeEnv::default(), facts,
+            ).is_some(), "individual selected contract is complete");
+        }
+        let inventory = crate::external_original_reference_runtime::inventory_for_emission(facts, true);
+        assert!(!inventory.iter().any(|recipe| recipe.physical_owner() == "provider_runtime::Shared"),
+            "distinct logical owners cannot both own one erased physical header");
+        let parsed = crate::parser::parse_java_source("class Probe { example.A left; example.B right; }");
+        let nominal = external_erased_object_to_string_downcasts(&[&parsed.program], facts, None, true);
+        assert!(nominal.contains("provider_runtime::Shared"),
+            "not-admitted provider inventory must not claim ownership over mapped fallback: {nominal}");
+        assert!(!crate::external_original_reference_runtime::registries(facts, true).text.contains("provider_runtime::Shared"));
+    }
+
     #[test]
     fn mapped_display_downcasts_reuse_the_canonical_runtime_carrier() {
         let parsed = crate::external_packs::parse_external_pack_manifest(
@@ -49273,7 +49368,7 @@ class Probe {
             parsed.facts(),
         );
         let rendered =
-            external_erased_object_to_string_downcasts(&[&resolved.program], parsed.facts(), None);
+            external_erased_object_to_string_downcasts(&[&resolved.program], parsed.facts(), None, false);
         assert!(
             rendered.contains("downcast_ref::<widget_runtime::Widget>"),
             "{rendered}"
@@ -49293,7 +49388,7 @@ class Probe {
         facts.external_api_effect_facts = ["Class", "java.lang.Class"].into_iter()
             .map(|owner| jdk_instance_api_fact(owner, "toString", 0, JavaType::String))
             .collect();
-        assert!(external_erased_object_to_string_downcasts(&[&parsed.program], &facts, None).is_empty());
+        assert!(external_erased_object_to_string_downcasts(&[&parsed.program], &facts, None, false).is_empty());
         assert!(java_class_erased_object_to_string_downcast(&[&parsed.program], &facts)
             .contains("downcast_ref::<JavaClass<()>>()"));
         // A separately selected external Class remains the mapping's carrier.
@@ -49303,7 +49398,7 @@ class Probe {
         assert!(!pack.diagnostics().has_errors());
         let mut mapped = facts.clone();
         mapped.extend_from(pack.facts().clone());
-        assert!(external_erased_object_to_string_downcasts(&[&parsed.program], &mapped, None)
+        assert!(external_erased_object_to_string_downcasts(&[&parsed.program], &mapped, None, false)
             .contains("downcast_ref::<class_runtime::Class>"));
     }
 

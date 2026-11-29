@@ -1,3 +1,12 @@
+A1020/A1022 NATIVE VALUE PRODUCERS VERIFIED — GOAL ACTIVE
+Read docs/commons-cli-native-value-producer-checkpoint.txt. Selected SOURCE
+static fields, native Paths storage, nullable array-child branches and exact
+provider-owned text dispatch repaired with general producer/runtime changes.
+Compiler8 (prior epoch) +7 (current provider epoch), freshnormal native4 and
+selected preservation6 PASS; actual8MiB, source/artifact guards/reapingtrue.
+No new fullCLI result yet; Files/Properties/reflection/body-admission and final
+acceptance gates remain open. All26/pins unchanged; no production JVM fallback.
+
 A1017/A1018 NULLABLE SOURCE RESULT STORAGE VERIFIED — GOAL ACTIVE
 Read docs/commons-cli-nullable-source-result-checkpoint.txt. Unresolved chained
 callback uses no longer fabricate nonnull storage evidence. Compiler14, fresh

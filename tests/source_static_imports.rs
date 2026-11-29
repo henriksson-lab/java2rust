@@ -182,3 +182,47 @@ fn assembled_static_imports_execute_source_bodies_instead_of_facades() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn mixed_package_static_array_import_preserves_initialization_and_live_headers() {
+    const MAIN: &str = include_str!("fixtures/source_static_imports/observer/Main.java");
+    const VALUES: &str = include_str!("fixtures/source_static_imports/library/Values.java");
+    const UTIL: &str = include_str!("fixtures/source_static_imports/library/Util.java");
+    // Observer FIRST deliberately makes aggregate support package differ from
+    // the package-private static field's authoritative declaring unit.
+    common::verify_java_sources_zero_contract(
+        "observer.Main",
+        &[
+            ("tests/fixtures/source_static_imports/observer/Main.java", MAIN),
+            ("tests/fixtures/source_static_imports/library/Values.java", VALUES),
+            ("tests/fixtures/source_static_imports/library/Util.java", UTIL),
+        ],
+    );
+    let (observed, _) = common::cargo_observe_translated_batch_sources_with_original_analysis(
+        "mixed_package_static_array_import",
+        &[
+            BatchSource::new("observer/Main.java", MAIN),
+            BatchSource::new("library/Values.java", VALUES),
+            BatchSource::new("library/Util.java", UTIL),
+        ],
+        r#"use translated::*;
+mod static_import_probe {
+    trait Exit { fn code(self) -> i32; }
+    impl Exit for i32 { fn code(self) -> i32 { self } }
+    impl<E: std::fmt::Debug> Exit for Result<i32, E> {
+        fn code(self) -> i32 { self.unwrap() }
+    }
+    pub fn check() {
+        assert_eq!(std::env::var("RUST_MIN_STACK").as_deref(), Ok("8388608"));
+        unsafe {
+            std::env::set_var("PATH", "");
+            std::env::set_var("JAVA_HOME", "/__static_import_native_no_jvm__");
+        }
+        assert_eq!(super::Main::run().code(), 0);
+    }
+}
+fn main() { static_import_probe::check(); println!("0"); }
+"#,
+    );
+    assert_eq!(observed.stdout, "0\n");
+}

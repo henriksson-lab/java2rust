@@ -16,7 +16,7 @@ fn canonical_source_display_uses_owned_protocol_not_external_facade() {
     let (program, mut facts, _symbols, reps) = planned("package p; class FP64 { public String toString(){return \"owned\";} p.FP64 self(p.FP64 x){return x;} }");
     facts.external_api_effect_facts.push(display_fact("p.FP64"));
     assert!(program_owns_external_java_identity(&program, "p.FP64", &facts, Some(&reps)));
-    assert!(external_erased_object_to_string_downcasts(&[&program], &facts, Some(&reps)).is_empty());
+    assert!(external_erased_object_to_string_downcasts(&[&program], &facts, Some(&reps), false).is_empty());
     let source = source_erased_object_to_string_downcasts(&[&program], &facts, Some(&reps));
     assert!(source.contains("FP64"), "source dispatch must remain available: {source}");
     assert!(!program_owns_external_java_identity(&program, "p.FP64", &facts, None),
@@ -31,7 +31,7 @@ fn source_display_identity_does_not_capture_foreign_leaf_or_binder() {
     assert!(!program_owns_external_java_identity(&parsed.program, "q.FP64", &facts, Some(&reps)));
     assert!(!program_owns_external_java_identity(&parsed.program, "Foreign", &facts, Some(&reps)));
     facts.external_api_effect_facts.push(display_fact("q.FP64"));
-    assert!(!external_erased_object_to_string_downcasts(&[&parsed.program], &facts, Some(&reps)).is_empty());
+    assert!(!external_erased_object_to_string_downcasts(&[&parsed.program], &facts, Some(&reps), false).is_empty());
 }
 
 #[test]
@@ -71,7 +71,7 @@ fn source_display_current_lease_rejects_changed_names_and_foreign_original_id() 
     assert!(!program_owns_external_java_identity(&foreign, "p.FP64", &facts, Some(&reps)),
         "an otherwise admitted QName cannot substitute another declaration's syntax identity");
     facts.external_api_effect_facts.push(display_fact("p.FP64"));
-    assert!(!external_erased_object_to_string_downcasts(&[&foreign], &facts, Some(&reps)).is_empty(),
+    assert!(!external_erased_object_to_string_downcasts(&[&foreign], &facts, Some(&reps), false).is_empty(),
         "stale identity cannot authorize the new canonical source exclusion");
 }
 
@@ -85,14 +85,14 @@ fn source_display_selected_mapping_and_hierarchy_override_keep_external_route() 
         provenance: FactProvenance::UserOverride,
     });
     assert!(!program_owns_external_java_identity(&program, "p.FP64", &mapped, Some(&reps)));
-    assert!(!external_erased_object_to_string_downcasts(&[&program], &mapped, Some(&reps)).is_empty());
+    assert!(!external_erased_object_to_string_downcasts(&[&program], &mapped, Some(&reps), false).is_empty());
     let mut overridden = facts.clone();
     overridden.hierarchy_overrides.push(crate::facts::HierarchyOverride {
         type_name: "p.FP64".into(), strategy: HierarchyStrategy::ErasedObject,
         provenance: FactProvenance::UserOverride,
     });
     assert!(!program_owns_external_java_identity(&program, "p.FP64", &overridden, Some(&reps)));
-    assert!(!external_erased_object_to_string_downcasts(&[&program], &overridden, Some(&reps)).is_empty());
+    assert!(!external_erased_object_to_string_downcasts(&[&program], &overridden, Some(&reps), false).is_empty());
 }
 
 #[test]

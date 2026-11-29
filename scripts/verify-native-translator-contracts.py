@@ -485,6 +485,48 @@ UNIT_CONTRACTS['native-cli-first-refusal-diagnostics'] = [
 ]
 
 
+UNIT_ONLY_COHORTS.add('native-cli-value-producer-contracts')
+COHORTS['native-cli-value-producer-contracts'] = {}
+UNIT_CONTRACTS['native-cli-value-producer-contracts'] = [
+    'lower::static_import_original_contracts::mixed_package_original_static_array_uses_selected_source_field_producer',
+    'lower::static_import_original_contracts::selected_source_static_constants_keep_dedicated_producers_and_arrays_require_emission',
+    *('lower::native_path::trace_contracts::' + name for name in (
+        'original_path_factory_slots_consume_the_selected_native_producer',
+        'original_path_local_declaration_uses_native_factory_in_actual_method_body',
+        'original_path_factory_slot_keeps_null_input_and_declines_uri_or_source_owner',
+    )),
+    'lower::nullable_array_result_contracts::original_nullable_array_child_ternary_full_method_diagnostic',
+    *UNIT_CONTRACTS['native-cli-primary-selection-diagnostics'],
+]
+
+
+COHORTS['native-cli-value-producer-runtime'] = {
+    'source_static_imports': [
+        'mixed_package_static_array_import_preserves_initialization_and_live_headers',
+        'assembled_static_imports_execute_source_bodies_instead_of_facades',
+    ],
+    'native_path_original_contracts': [
+        'original_qualified_paths_sam_preserves_native_path_behavior',
+    ],
+    'native_nullable_array_child_contracts': None,
+}
+
+COHORTS['native-cli-nullable-array-runtime'] = {'native_nullable_array_child_contracts': None}
+
+UNIT_ONLY_COHORTS.add('native-cli-provider-display-contracts')
+COHORTS['native-cli-provider-display-contracts'] = {}
+UNIT_CONTRACTS['native-cli-provider-display-contracts'] = [
+    'stdlib::external_facade_generic_carrier_tests::selected_original_path_text_excludes_nominal_aliases_only_in_its_emission_domain',
+    'stdlib::external_facade_generic_carrier_tests::original_text_registry_exclusion_rechecks_source_and_same_path_backend_override',
+    'stdlib::external_facade_generic_carrier_tests::original_text_registry_exclusion_requires_unambiguous_physical_provider_inventory',
+    'stdlib::external_facade_generic_carrier_tests::mapped_display_downcasts_reuse_the_canonical_runtime_carrier',
+    'stdlib::external_facade_generic_carrier_tests::native_class_display_uses_original_token_registry_without_nominal_facade',
+    'stdlib::native_date_facade_contracts::selected_native_date_text_uses_original_registry_without_nominal_display',
+    'stdlib::field_source_identity_contracts::canonical_source_display_uses_owned_protocol_not_external_facade',
+]
+
+
+
 UNIT_ONLY_COHORTS.add('diagnostic-output-selection')
 COHORTS['diagnostic-output-selection'] = {}
 UNIT_CONTRACTS['diagnostic-output-selection'] = [

@@ -120,7 +120,7 @@ fn selected_native_date_text_uses_original_registry_without_nominal_display() {
         .into_iter()
         .map(|owner| jdk_instance_api_fact(owner, "toString", 0, JavaType::String))
         .collect();
-    let nominal = external_erased_object_to_string_downcasts(&[&parsed.program], &current, None);
+    let nominal = external_erased_object_to_string_downcasts(&[&parsed.program], &current, None, true);
     assert!(
         nominal.is_empty(),
         "native Date must not acquire a Display facade: {nominal}"
@@ -145,7 +145,7 @@ fn selected_native_date_text_uses_original_registry_without_nominal_display() {
             JavaType::String,
         )];
         let rendered =
-            external_erased_object_to_string_downcasts(&[&source.program], &foreign, None);
+            external_erased_object_to_string_downcasts(&[&source.program], &foreign, None, true);
         assert!(
             rendered.contains(&format!("downcast_ref::<{rust_owner}>")),
             "non-native {owner} is not suppressed: {rendered}"
@@ -161,7 +161,7 @@ fn selected_native_date_text_uses_original_registry_without_nominal_display() {
     let mut replacement = current.clone();
     replacement.extend_from(pack.facts().clone());
     let rendered =
-        external_erased_object_to_string_downcasts(&[&parsed.program], &replacement, None);
+        external_erased_object_to_string_downcasts(&[&parsed.program], &replacement, None, true);
     assert!(
         rendered.contains("downcast_ref::<date_runtime::Date>"),
         "replacement Date text remains selected: {rendered}"

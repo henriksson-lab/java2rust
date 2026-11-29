@@ -144,7 +144,128 @@ fn original_static_array_import_reports_current_owner_and_storage_first_gate() {
         slotted.is_some(),
         "DIAGNOSTIC_FIRST slotted accessor name/shape/admission declined"
     );
+    assert!(!emit::emit_expr(direct.as_ref().unwrap()).contains("compile_error!"),
+        "declared accessor must be an admitted value");
+    assert!(!emit::emit_expr(slotted.as_ref().unwrap()).contains("compile_error!"),
+        "a refusal is not a successful slotted producer");
     eprintln!(
         "STATIC_IMPORT_DIAGNOSTIC NONREPRODUCTION all owner/declaration/slot/accessor gates passed in this exact two-unit packet; current primary is separate from Util support; default provider facts/full29 failure remain separate"
     );
+}
+
+#[test]
+fn mixed_package_original_static_array_uses_selected_source_field_producer() {
+    let batch = native_path_original_contracts::prepared_original_batch(vec![
+        ("observer/Boundary.java", r#"package observer;
+import org.apache.commons.cli.Option;
+public final class Boundary { public static String[] observe(Option value) { return value.getValues(); } }
+"#),
+        ("org/apache/commons/cli/Util.java", r#"package org.apache.commons.cli;
+final class Util { static final String[] EMPTY_STRING_ARRAY = {}; }
+"#),
+        ("org/apache/commons/cli/Option.java", r#"package org.apache.commons.cli;
+import static org.apache.commons.cli.Util.EMPTY_STRING_ARRAY;
+import java.util.ArrayList;
+import java.util.List;
+public class Option {
+ private final List<String> values = new ArrayList<>();
+ public boolean hasNoValues() { return values.isEmpty(); }
+ public String[] getValues() { return hasNoValues() ? null : values.toArray(EMPTY_STRING_ARRAY); }
+}
+"#),
+    ]);
+    let (ctx, env, method) = native_path_original_contracts::prepared_batch_method(
+        batch, "org.apache.commons.cli.Option", "get_values",
+    );
+    assert_eq!(ctx.program.package.as_deref(), Some("org.apache.commons.cli"));
+    assert_eq!(ctx.support_local_type_program.package.as_deref(), Some("observer"),
+        "merge keeps first nonempty package; observer unit is deliberately first");
+    assert_ne!(ctx.support_local_type_program.package, ctx.program.package,
+        "reducer must genuinely erase Util's own Program package context");
+    let Stmt::Return(Some(Expr::Ternary { else_expr, .. })) =
+        &method.body.as_ref().unwrap().statements[0]
+    else { panic!("actual original ternary return"); };
+    let plan = existing_collection_array_plan(else_expr, &env, ctx)
+        .expect("real existing-array destination plan");
+    let Expr::Call { args, .. } = else_expr.as_ref() else { panic!("actual toArray call"); };
+    assert!(std::ptr::eq(plan.array, &args[0]));
+    let Expr::FieldAccess(receiver, field, _) = plan.array
+    else { panic!("imported field must retain original expanded expression"); };
+    let selected = env.type_env().scoped_type_prefix_bindings().unwrap()
+        .source_static_field(receiver, field, env.type_env()).unwrap();
+    assert!(selected.storage_key_unique);
+    assert_eq!(selected.java_name, "EMPTY_STRING_ARRAY");
+    assert!(ctx.signatures.exact_source_field_shape(
+        &selected.declaring_owner, &selected.java_name,
+    ).is_some());
+    eprintln!("MIXED_STATIC owner={:?} supportpackage={:?} legacy_owner={:?} selected={:?}",
+        ctx.current_type, ctx.support_local_type_program.package,
+        static_storage_owner_type_name(receiver, &env, ctx), selected);
+    let value = lower_static_storage_field_access_for_slot(
+        receiver, field, &env, &Slot::Argument(plan.destination.clone()), ctx,
+    ).expect("positive selected SOURCE receipt reaches actual static producer");
+    let rendered = emit::emit_expr(&value);
+    assert!(rendered.contains("__static_"), "{rendered}");
+    assert!(!rendered.contains("compile_error!"), "{rendered}");
+    assert!(!rendered.contains("org.apache.commons.cli.util."), "{rendered}");
+    let owner = ctx.program.types.iter().find(|ty| Some(ty.name.as_str()) == ctx.current_type)
+        .expect("current original source owner");
+    let function = lower_method(ctx.program, owner, method, ctx);
+    let method_rust = emit::emit_file(&RustFile { items: vec![RustItem::Function(function)] });
+    assert!(method_rust.contains("__static_"), "{method_rust}");
+    assert!(!method_rust.contains("compile_error!"), "{method_rust}");
+    assert!(!method_rust.contains("org.apache.commons.cli.util."), "{method_rust}");
+}
+
+#[test]
+fn selected_source_static_constants_keep_dedicated_producers_and_arrays_require_emission() {
+    let batch = native_path_original_contracts::prepared_original_batch(vec![
+        ("observer/P.java", r#"package observer;
+import library.Constants;
+import library.Mode;
+public class P {
+ public static int constant() { return Constants.ANSWER; }
+ public static Mode mode() { return Mode.READY; }
+ public static String[] array() { return Constants.EMPTY; }
+}
+"#),
+        ("library/Constants.java", r#"package library;
+public class Constants {
+ public static final int ANSWER = 7;
+ public static final String[] EMPTY = {};
+}
+"#),
+        ("library/Mode.java", "package library; public enum Mode { READY }"),
+    ]);
+    let empty = std::sync::Arc::new(crate::source_emission::SourceEmissionPlan::default());
+    for name in ["constant", "mode", "array"] {
+        let (ctx, env, method) = native_path_original_contracts::prepared_batch_method(
+            batch, "observer.P", name,
+        );
+        let Stmt::Return(Some(Expr::FieldAccess(receiver, field, _))) =
+            &method.body.as_ref().unwrap().statements[0]
+        else { panic!("actual original qualified field read"); };
+        let unprovided = LowerCtx { source_emission: &empty, ..ctx };
+        if name == "array" {
+            let selected = env.type_env().scoped_type_prefix_bindings().unwrap()
+                .source_static_field(receiver, field, env.type_env()).unwrap();
+            assert!(selected.storage_key_unique);
+            let accepted = lower_selected_source_static_storage_field_access(receiver, field, &env, None, ctx)
+                .expect("actual emitted static array producer");
+            assert!(!emit::emit_expr(&accepted).contains("compile_error!"));
+            let refused = lower_selected_source_static_storage_field_access(receiver, field, &env, None, unprovided)
+                .expect("missing storage publication is explicit, not value fallback");
+            assert!(emit::emit_expr(&refused).contains("compile_error!"));
+            let no_slots = SignaturePlan::default();
+            let without_slot = LowerCtx { signatures: &no_slots, ..ctx };
+            let refused = lower_selected_source_static_storage_field_access(receiver, field, &env, None, without_slot)
+                .expect("selected declaration cannot fabricate missing solved storage");
+            assert!(emit::emit_expr(&refused).contains("compile_error!"));
+        } else {
+            for current in [ctx, unprovided] {
+                assert!(lower_selected_source_static_storage_field_access(receiver, field, &env, None, current).is_none(),
+                    "dedicated constant/enum producer keeps its own authority: {name}");
+            }
+        }
+    }
 }
