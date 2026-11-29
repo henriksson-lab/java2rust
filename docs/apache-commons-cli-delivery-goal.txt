@@ -1,3 +1,12 @@
+A1025 LIST EQUALITY FIRST REFUSAL MEASURED — GOAL ACTIVE
+Read docs/commons-cli-list-equals-first-refusal.txt. Original-backed method
+reproduces the fullCLI mismatch: both native operand conversions succeed, then
+Arc/Mutex versus Rc/RefCell equality storage is refused and invalid fallback
+emits. Compiler diagnostic2 PASS, actual8MiB/source guards/reapedtrue; not a fix
+or native acceptance. Next implement actual-call authority and backing-aware
+post-RHS String/null snapshot equality without migrating owners. Latest full
+crate remains A1022FAIL5; reflection/body admission and all final gates remain.
+
 A1022/A1024 FRESH FULL BASELINE AND ORACLE FIXTURES — GOAL ACTIVE
 Read docs/commons-cli-full-native-baseline-and-fixtures.txt. All29 emitted,
 independent original javac/census PASS; whole Rust FAIL5, all in observer3.

@@ -485,6 +485,14 @@ UNIT_CONTRACTS['native-cli-first-refusal-diagnostics'] = [
 ]
 
 
+UNIT_ONLY_COHORTS.add('native-list-equals-diagnostic')
+COHORTS['native-list-equals-diagnostic'] = {}
+UNIT_CONTRACTS['native-list-equals-diagnostic'] = [
+    'lower::native_list_equals_contracts::original_retained_list_equals_arrays_as_list_first_decline_diagnostic',
+    'lower::native_list_equals_contracts::original_list_equals_null_keeps_the_existing_early_receiver_check',
+]
+
+
 UNIT_ONLY_COHORTS.add('native-cli-value-producer-contracts')
 COHORTS['native-cli-value-producer-contracts'] = {}
 UNIT_CONTRACTS['native-cli-value-producer-contracts'] = [

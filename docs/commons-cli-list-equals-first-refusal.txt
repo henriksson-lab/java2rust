@@ -1,0 +1,45 @@
+A1025 ORIGINAL-BACKED LIST EQUALITY FIRST REFUSAL — GOAL ACTIVE
+
+Current full CLI result remains A1022FAIL5. No new native acceptance claim.
+The real comparison failure is List.equals(Arrays.asList("tail")), not Java==.
+The shared-builder identity assertion already uses java_reference_equals.
+
+Focused actual-method diagnostic:
+ .tmp/a1025-native-list-equals-units-r2/RESULT.json
+ PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE, exact2, actual8MiB stack,
+ final source/tool/host guards equal, all started children reaped.
+ This built a compiler unit host only, not a new CLI/regular-library producer.
+ A1025r1 remains failed: its comparison diagnostic reproduced the bug, but its
+ literal-null control incorrectly expected a container-selector observation.
+ R2 separates that existing early-null path and retains the original failure.
+
+An original-Java-backed static List<String> field/getter reproduces the exact
+ invalid Rust get()?.as_ref()==Some(&vec![tail]). Natural observations show:
+ - Both native container-kind and logical value-contract checks succeed.
+ - Both actual operand transports succeed, including Arrays.asList birth.
+ - The first refusal is physical compatibility: shared synchronous Arc/Mutex
+   JavaSyncNativeCollection<JavaString> versus local Rc/RefCell
+   JavaNativeCollection<JavaString>. The later fallback is invalid Rust equality.
+ - A Source getter returning an existing local list encounters the same mismatch.
+ - Literal-null argument handling already completes the receiver once, checks
+   null and returns false without entering the container selector.
+
+Hooks observe existing decisions, preserve short-circuit/factory laziness and
+ never lower an operand a second time for diagnostics. They are cfg(test) only.
+ No Java body or generated Rust was repaired by hand.
+
+Next coherent general repair:
+ Bind the actual equals call to positive default-native List/String operation
+ authority, including selected member/backend overrides. Reuse both successful
+ operand transports; do not migrate Rc/Arc or invent a new Java list owner.
+ Stage both operands before receiver-null checks or content reads. Snapshot
+ headers through each real backing after RHS evaluation, in separate scopes;
+ release guards before checked native String/null value comparison. Preserve
+ live Arrays.asList array backing and RHS-mutates-left behavior. Keep Java==
+ unchanged. Exact source/backend/leaf refusals and callback/error ordering need
+ focused regressions before native execution and another full-corpus cycle.
+
+This diagnostic checkpoint implements no new equality capability. Posix
+ completed-constructor publication/parent projection, whole declaration/body
+ admission, complete native crate/parity and preservation gates remain required.
+ All26 production files and the original pin remain unchanged; no runtime JVM.

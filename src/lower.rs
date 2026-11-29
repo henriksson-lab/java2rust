@@ -85253,6 +85253,9 @@ fn lower_native_comparison_operand(
     // A source <M> M identity result carries the argument's complete stored
     // children, including nullability absent from its Java nominal spelling.
     let produced = source_method_type_param_return_argument_shape(expr, env, ctx);
+    #[cfg(test)]
+    native_list_equals_contracts::record("operand-entry", || format!(
+        "expr_ptr={:p} expr={expr:?} supplied={shape:?} produced={produced:?}", expr));
     let shape = produced.as_ref().unwrap_or(shape);
     let mut owned = shape.clone();
     owned.ownership = OwnershipShape::Owned;
@@ -85293,8 +85296,17 @@ fn lower_native_comparison_operand(
         }
     } else {
         let slot = Slot::Assignment(owned.clone());
-        let fresh = lower_retained_collection_construction(expr, env, &slot, ctx, refinements)
-            .or_else(|| lower_retained_collection_factory(expr, env, &slot, ctx, refinements))?;
+        let constructed = lower_retained_collection_construction(expr, env, &slot, ctx, refinements);
+        #[cfg(test)]
+        native_list_equals_contracts::record("operand-construction", || format!(
+            "expr_ptr={:p} selected={} owned={owned:?}", expr, constructed.is_some()));
+        let fresh = constructed.or_else(|| {
+            let factory = lower_retained_collection_factory(expr, env, &slot, ctx, refinements);
+            #[cfg(test)]
+            native_list_equals_contracts::record("operand-factory", || format!(
+                "expr_ptr={:p} selected={} owned={owned:?}", expr, factory.is_some()));
+            factory
+        })?;
         option_some_projection(fresh)
     };
     let mut nullable = owned.clone();
@@ -85332,6 +85344,9 @@ fn lower_native_container_comparison(
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    #[cfg(test)]
+    native_list_equals_contracts::record("comparison-entry", || format!(
+        "value_equality={value_equality:?} left_ptr={:p} right_ptr={:p} left={left_shape:?} right={right_shape:?}", left, right));
     let left_null = reference_cast_null_literal(left).is_some();
     let right_null = reference_cast_null_literal(right).is_some();
     if value_equality.is_none() && (left_null || right_null) {
@@ -85360,8 +85375,16 @@ fn lower_native_container_comparison(
                 .is_some()
         });
     if !array_identity && !callback_identity {
-        effective.retained_native_container_kind(&left_shape.java_ty)?;
-        effective.retained_native_container_kind(&right_shape.java_ty)?;
+        if effective.retained_native_container_kind(&left_shape.java_ty).is_none() {
+            #[cfg(test)]
+            native_list_equals_contracts::record("refused-left-kind", || format!("{left_shape:?}"));
+            return None;
+        }
+        if effective.retained_native_container_kind(&right_shape.java_ty).is_none() {
+            #[cfg(test)]
+            native_list_equals_contracts::record("refused-right-kind", || format!("{right_shape:?}"));
+            return None;
+        }
     }
     let value_contract = |shape: &RustSlotShape| {
         let ty = shape
@@ -85373,26 +85396,47 @@ fn lower_native_container_comparison(
                 .any(|parent| crate::stdlib::is_known_java_platform_subtype(name, parent))
         })
     };
-    if value_equality.is_some() && (!value_contract(left_shape) || !value_contract(right_shape)) {
-        return None; // Collection/Queue alone do not promise List/Set value equality.
+    if value_equality.is_some() {
+        // Collection/Queue alone do not promise List/Set value equality.
+        if !value_contract(left_shape) {
+            #[cfg(test)]
+            native_list_equals_contracts::record("refused-left-value-contract", || format!("{left_shape:?}"));
+            return None;
+        }
+        if !value_contract(right_shape) {
+            #[cfg(test)]
+            native_list_equals_contracts::record("refused-right-value-contract", || format!("{right_shape:?}"));
+            return None;
+        }
     }
-    let (left_value, left_owned) =
-        lower_native_comparison_operand(left, left_shape, env, ctx, refinements)?;
-    let (right_value, right_owned) =
-        lower_native_comparison_operand(right, right_shape, env, ctx, refinements)?;
-    if value_equality.is_some()
-        && rust_type_for_slot_with_facts_and_representations(
-            &left_owned,
-            ctx.facts,
-            ctx.representations,
-        ) != rust_type_for_slot_with_facts_and_representations(
-            &right_owned,
-            ctx.facts,
-            ctx.representations,
-        )
-    {
-        return None;
+    let Some((left_value, left_owned)) =
+        lower_native_comparison_operand(left, left_shape, env, ctx, refinements) else {
+            #[cfg(test)]
+            native_list_equals_contracts::record("refused-left-operand", || format!("{left_shape:?}"));
+            return None;
+        };
+    let Some((right_value, right_owned)) =
+        lower_native_comparison_operand(right, right_shape, env, ctx, refinements) else {
+            #[cfg(test)]
+            native_list_equals_contracts::record("refused-right-operand", || format!("{right_shape:?}"));
+            return None;
+        };
+    if value_equality.is_some() {
+        let left_type = rust_type_for_slot_with_facts_and_representations(
+            &left_owned, ctx.facts, ctx.representations);
+        let right_type = rust_type_for_slot_with_facts_and_representations(
+            &right_owned, ctx.facts, ctx.representations);
+        if left_type != right_type {
+            #[cfg(test)]
+            native_list_equals_contracts::record("refused-physical-compatibility", || format!(
+                "left={left_type:?} right={right_type:?} left_owned={left_owned:?} right_owned={right_owned:?}"));
+            return None;
+        }
     }
+    #[cfg(test)]
+    native_list_equals_contracts::record(
+        if value_equality.is_some() { "selected-value" } else { "selected-identity" },
+        || format!("left={left_owned:?} right={right_owned:?}"));
     let value = crate::coercion::staged_instance_call_projection(
         left_value,
         vec![right_value],
@@ -159919,3 +159963,7 @@ mod jvm_statement_world_contracts;
 #[cfg(test)]
 #[path = "lower_nullable_array_result_contracts.rs"]
 mod nullable_array_result_contracts;
+
+#[cfg(test)]
+#[path = "lower_native_list_equals_contracts.rs"]
+mod native_list_equals_contracts;
