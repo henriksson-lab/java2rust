@@ -1633,6 +1633,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             ),
         );
         file.items.extend(crate::external_original_reference_runtime::support_items(facts, uses_java_platform_facades));
+        file.items.extend(source_interface_checked_cast::support(ctx));
     }
     if emits_erased_object_runtime && uses_java_platform_facades {
         file.items.push(RustItem::Raw(include_str!("java_erased_sequence.rs").into()));
@@ -3976,6 +3977,10 @@ fn lower_type(
         ));
         file.items
             .extend(source_hierarchy_dispatch_items_for_type(ty, ctx));
+        // The owning carrier still exists for this abstract declaration.
+        // Its concrete-variant interface conversions do not implement an
+        // interface on the uninstantiable raw abstract payload.
+        file.items.extend(parent_interface_projection::impls_for_type(ty, ctx));
         return;
     }
     if let Some(item) = raw_interface_trait_item_with_default_methods(ty, program, ctx, runtime_fragments) {
@@ -4275,6 +4280,7 @@ fn lower_type(
         // A captured base value still needs its dynamic dispatch carrier.
         file.items
             .extend(source_hierarchy_dispatch_items_for_type(ty, ctx));
+        file.items.extend(parent_interface_projection::impls_for_type(ty, ctx));
         return;
     }
     if let Some(inventory)=protocol_callables.as_ref(){
@@ -25982,7 +25988,11 @@ fn erased_object_source_hierarchy_cast_expr_for_plan(
                 mutable: false,
                 name: object_value_name.clone(),
                 ty: None,
-                value: Some(lowered),
+                // Recovery clones the original target header. Borrow the
+                // source owner rather than moving a live Java Object slot;
+                // this binding also keeps fresh temporaries alive to the
+                // end of the recovery block.
+                value: Some(force_shared_borrow_projection(lowered)),
             },
             RustStmt::Let {
                 mutable: false,
@@ -43576,6 +43586,9 @@ fn lower_cast_expr_variant_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some(value) = source_interface_checked_cast::lower(expr, env, ctx, refinements) {
+        return value;
+    }
     if let Some(value) = parent_interface_projection::lower_cast(expr, env, ctx, refinements) {
         return value;
     }
@@ -43877,6 +43890,9 @@ fn checked_source_reference_cast_actual_shape(
 }
 
 fn checked_reference_cast_actual_shape(target_ty: &JavaType, source: &RustSlotShape, ctx: LowerCtx) -> Option<RustSlotShape> {
+    if let Some(actual) = source_interface_checked_cast::actual_shape(target_ty, source, ctx) {
+        return Some(actual);
+    }
     if java_type_is_in_scope_type_parameter(target_ty, ctx) { return None; }
     let current = ctx.representations.current_source_java_type(target_ty, ctx.facts);
     let target_ty = current.as_ref().unwrap_or(target_ty);
@@ -43901,7 +43917,8 @@ fn lower_completed_native_string_cast_for_slot(
     let source_shape=refined_non_null_erased_source_shape(source_shape.clone(),source,refinements,ctx.facts)
         .unwrap_or(source_shape);
     checked_reference_cast_actual_shape(ty,&source_shape,ctx)?;
-    let value=lower_erased_object_cast_to_reference_carrier(ty,source,&source_shape,env,ctx,refinements)?;
+    let value=source_interface_checked_cast::lower(expr,env,ctx,refinements)
+        .or_else(|| lower_erased_object_cast_to_reference_carrier(ty,source,&source_shape,env,ctx,refinements))?;
     if value.recorded_shape()!=Some(RustExprShape::OwnedRecovery){return None;}
     let actual=value.recorded_slot_shape()?.clone();
     Some(apply_expr_to_slot_via_plan(value,actual,slot,ctx.facts))
@@ -160009,6 +160026,11 @@ mod source_parent_class_projection;
 mod source_parent_projection;
 #[path = "lower_parent_interface_projection.rs"]
 mod parent_interface_projection;
+#[path = "lower_source_interface_checked_cast.rs"]
+mod source_interface_checked_cast;
+#[cfg(test)]
+#[path = "lower_erased_parent_cast_contracts.rs"]
+mod erased_parent_cast_contracts;
 
 /// Reuse the owned-original preparation pipeline in publication contract tests.
 #[cfg(test)]
@@ -160023,4 +160045,19 @@ pub(crate) fn publication_test_context(
     let (ctx, _, _) = native_path_original_contracts::prepared_batch_method(batch, owner, method);
     (ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts,
         ctx.representations, ctx.signatures, ctx.source_emission.as_ref())
+}
+
+#[cfg(test)]
+pub(crate) fn publication_test_lower_owner(
+    rows: Vec<(&str, &str)>, context_owner: &str, method: &str, emitted_owner: &str,
+) -> String {
+    let batch = native_path_original_contracts::prepared_original_batch(rows);
+    let (ctx, _, _) = native_path_original_contracts::prepared_batch_method(batch, context_owner, method);
+    let owner = find_context_type_decl_by_erased_name(ctx, emitted_owner).expect("actual emitted source owner");
+    let mut file = RustFile::default();
+    let mut diagnostics = DiagnosticBag::default();
+    let mut equals = Vec::new();
+    lower_type(ctx.program, owner, &mut file, &mut diagnostics, ctx, &HashSet::new(), &mut equals);
+    assert!(!diagnostics.has_errors(), "{diagnostics:?}");
+    emit::emit_file(&file)
 }

@@ -1,3 +1,13 @@
+A1032 NATIVE PARENT/INTERFACE REFLECTION VERIFIED — GOAL ACTIVE
+Read docs/commons-cli-native-parent-runtime-checkpoint.txt. Fresh original/native
+fixture1 and old empty-constructor1 PASS; selected preservation6 PASS. Retained
+tested-source repeat2 PASS, actual8MiB, producer/source guards and reapingtrue.
+General cast provenance, positive interface recovery, parent conversion/forwarding
+and erased-object borrowing fixes joined. NULL Object-to-parent cast remains a
+measured correctness bug; next fix preserves optional cast result. Unknown
+negative interface membership remains implementation work. Latest fullCLI still
+A1022FAIL5; exact body admission and all final gates remain. Pins/scope unchanged.
+
 A1029 COMPLETED CONSTRUCTION/PARENT PROJECTION — COMPILER CHECKPOINT
 Read docs/commons-cli-completed-parent-checkpoint.txt. Translator compiles;
 focused15 contracts PASS including old empty-constructor/body/slot preservation.

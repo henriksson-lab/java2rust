@@ -535,6 +535,39 @@ COHORTS['native-completed-parent-reflection'] = {
     **COHORTS['native-late-empty-header-runtime'],
 }
 COHORTS['native-completed-parent-reflection-runtime'] = COHORTS['native-completed-parent-reflection']
+COHORTS['native-object-interface-cast'] = COHORTS['native-completed-parent-reflection-runtime']
+UNIT_CONTRACTS['native-object-interface-cast'] = [
+    'lower::source_interface_checked_cast::contracts::original_object_interface_cast_uses_positive_current_owned_factory_and_keeps_unknown_unsupported',
+    'lower::source_interface_checked_cast::contracts::original_nullable_checked_object_interface_cast_completes_once_without_npe',
+    'lower::source_interface_checked_cast::contracts::original_null_and_canonical_object_interface_casts_keep_source_storage_and_binder_authority',
+    'lower::source_interface_checked_cast::contracts::original_object_interface_cast_refuses_stale_catalogue_replaced_owner_and_detached_operator',
+    'lower::parent_interface_projection::contracts::original_parent_interface_cast_preserves_nullable_fallible_source_completion_once',
+    'lower::parent_interface_projection::contracts::original_abstract_parent_type_emission_retains_owning_interface_conversion',
+    'lower::parent_interface_projection::contracts::original_parent_interface_cast_preserves_reused_source_carrier',
+    'representation_lowering::parent_interface_forwarding::contracts::original_full_type_carrier_emits_interface_only_getter_with_actual_header_and_leaf_override',
+    'source_callbacks::late_empty_derived_producer_tests::late_empty_derived_producer_requires_real_published_body_context_and_same_header_endpoint',
+]
+UNIT_ONLY_COHORTS.add('native-object-interface-cast-diagnostic')
+COHORTS['native-object-interface-cast-diagnostic'] = {}
+UNIT_CONTRACTS['native-object-interface-cast-diagnostic'] = [
+    UNIT_CONTRACTS['native-object-interface-cast'][0],
+    'original_java_authority::type_operations::tests::explicit_operator_origin_is_native_syntax_kind_exact_and_sticky',
+]
+UNIT_CONTRACTS['native-object-interface-cast'].append(
+    'original_java_authority::type_operations::tests::explicit_operator_origin_is_native_syntax_kind_exact_and_sticky')
+UNIT_ONLY_COHORTS.add('native-parent-emission-contracts')
+COHORTS['native-parent-emission-contracts'] = {}
+UNIT_CONTRACTS['native-parent-emission-contracts'] = [
+    'lower::parent_interface_projection::contracts::original_abstract_parent_type_emission_retains_owning_interface_conversion',
+    'representation_lowering::parent_interface_forwarding::contracts::original_full_type_carrier_emits_interface_only_getter_with_actual_header_and_leaf_override',
+]
+UNIT_ONLY_COHORTS.add('native-erased-parent-cast-contracts')
+COHORTS['native-erased-parent-cast-contracts'] = {}
+UNIT_CONTRACTS['native-erased-parent-cast-contracts'] = [
+    'lower::erased_parent_cast_contracts::original_erased_parent_cast_borrows_live_object_before_carrier_recovery',
+    'lower::erased_parent_cast_contracts::original_erased_parent_cast_keeps_checked_temporary_alive_and_completes_once',
+    'lower::erased_parent_cast_contracts::original_erased_parent_cast_reports_actual_null_plan_without_false_parity_claim',
+]
 UNIT_CONTRACTS['native-completed-parent-reflection'] = [
     'completed_source_publication::contracts::completed_publication_replays_hidden_cells_and_native_empty_list',
     'completed_source_publication::contracts::completed_publication_rejects_backend_and_constructor_body_drift',
@@ -983,6 +1016,9 @@ def main():
         CARGO_PROFILE_DEV_OPT_LEVEL='1', CARGO_PROFILE_DEV_DEBUG='0', CARGO_PROFILE_DEV_DEBUG_ASSERTIONS='true',
         CARGO_PROFILE_DEV_OVERFLOW_CHECKS='true', TMPDIR=str(build/'tmp'), RUST_MIN_STACK='8388608',
         PYTHONDONTWRITEBYTECODE='1', LANG='C.UTF-8', LC_ALL='C.UTF-8', TZ='UTC')
+    # Retain the actual successful generated inputs and nested test streams;
+    # disposable Cargo targets are still removed by the common helper.
+    env['JAVA2RUST_TEST_KEEP_GENERATED_SOURCES'] = '1'
     if args.check_only:
         env['CARGO_PROFILE_DEV_OPT_LEVEL'] = '0'
     result = dict(status='RUNNING', whole_cli_accepted=False, cohort=args.cohort,

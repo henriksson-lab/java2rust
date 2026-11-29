@@ -121,9 +121,9 @@ fn parsed_enhanced_for_origin(span: Span) -> crate::original_java_authority::Enh
     } else { Default::default() }
 }
 fn parsed_type_operation_origin(span: Span, kind: crate::original_java_authority::TypeOperationKind) -> crate::original_java_authority::TypeOperationExprOrigin {
-    if CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get) {
-        crate::original_java_authority::TypeOperationExprOrigin::parsed(span, kind)
-    } else { Default::default() }
+    // Native checked casts need their original operator site too. Syntax
+    // provenance grants neither JVM VALUE capture nor an executable backend.
+    crate::original_java_authority::TypeOperationExprOrigin::parsed(span, kind)
 }
 /// Native parsing retains value-based name/member equality. Field-use identity
 /// is enabled explicitly by the JVM compiler and its independent source replay.

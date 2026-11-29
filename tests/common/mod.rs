@@ -515,7 +515,13 @@ fn verify_generated_crate_run(
             panic!("generated test census differs for {crate_name}: expected {expected}, passed {passed}\n{}",run.output.stdout);
         }
     }
-    let _ = fs::remove_dir_all(&run.crate_dir);
+    if std::env::var("JAVA2RUST_TEST_KEEP_GENERATED_SOURCES").as_deref() == Ok("1") {
+        fs::write(run.crate_dir.join("verified-cargo.stdout"), &run.output.stdout).unwrap();
+        fs::write(run.crate_dir.join("verified-cargo.stderr"), &run.output.stderr).unwrap();
+        keep_sources_discard_build_artifacts(&run.crate_dir);
+    } else {
+        let _ = fs::remove_dir_all(&run.crate_dir);
+    }
 }
 
 struct GeneratedCrateRun {

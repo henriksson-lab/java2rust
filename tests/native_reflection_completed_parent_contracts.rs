@@ -81,7 +81,13 @@ fn completed_native_initializer_retains_parent_interface_and_object_identity() {
         translated.diagnostics
     );
     assert!(!translated.rust.contains("java2rust_jvm::"));
-    assert!(!translated.rust.contains("compile_error!"));
+    assert!(
+        !translated.rust.contains("compile_error!"),
+        "{}",
+        translated.rust.lines()
+            .filter(|line| line.contains("compile_error!"))
+            .collect::<Vec<_>>().join("\n")
+    );
     common::cargo_verify_generated_modules_with_expected_tests(
         "native_reflection_completed_parent",
         vec![common::GeneratedCrateModule {

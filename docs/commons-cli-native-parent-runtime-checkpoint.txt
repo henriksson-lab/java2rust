@@ -1,0 +1,74 @@
+A1032 NATIVE PARENT/INTERFACE REFLECTION — VERIFIED COMPONENT
+
+The original-backed reflection fixture now compiles and runs as native Rust.
+Reflective construction calls the ordinary constructor once, retains distinct
+hidden parent/child fields and one initialized native list, and preserves the
+same object through concrete, parent, interface and Object views. The unchanged
+Java assertions check independent instances, class/hash/reference identity,
+mutable state, retained list/String headers and virtual dispatch.
+
+General compiler changes since the A1029 compiler checkpoint:
+- Retain original explicit cast/operator syntax in native parsing, independently
+  of JVM value-origin capture or execution. Positive interface recovery requires
+  current source scope, emitted body/header and owning catalogue evidence.
+- Exclude abstract payloads from executable interface recovery arms. A failed
+  positive interface query remains explicitly unsupported, not an invented Java
+  ClassCastException. Negative membership is still implementation work.
+- Emit owning parent-carrier/interface conversions in both abstract-owner early
+  return paths. Keep raw abstract payload interface adapters suppressed.
+- Forward inherited interface-only carrier methods using real interface solved
+  signatures and existing selected concrete payload endpoints.
+- Preserve live aliases when parent/interface conversion consumes a carrier;
+  borrow erased Object storage during parent recovery, including checked
+  producer temporaries. No parent payload or Java object is copied.
+
+Evidence (scratch artifacts deliberately excluded from commits):
+ .tmp/a1032-completed-parent-runtime-r1/RESULT.json: fresh ordinary build,
+ maintained original/native reflection1 PASS61.38s and old empty-constructor
+ preservation1 PASS21.95s. Final source/tool/artifact guards equal, children reaped.
+ .tmp/a1032-completed-parent-preservation-r1/RESULT.json: same authenticated
+ producer; callback2 PASS147.81s, Numbers2 PASS23.43s, RNG1 PASS4.17s,
+ CSV1 PASS12.10s. Final guards/reaping pass.
+ .tmp/a1032-completed-parent-retained-r1/RESULT.json: recipe-only repeat with
+ actual successful generated sources retained, reflection1 PASS68.38s and
+ empty-constructor1 PASS24.55s, final guards/reaping pass. Compiled translator
+ dep-info equality remains mandatory for producer reuse.
+
+Standalone hosts use RUST_MIN_STACK=8388608; the native fixture runs with PATH
+empty and JAVA_HOME invalid. JDK19 attribution and the independent original
+oracle are preparation/verification tools, never production execution backends.
+
+Ordinary producer:
+ /tmp/java2rust-a1032-completed-parent-runtime-r1/target/debug/new-java2rust
+ SHA256 9b186a4bd781129a56bc70a7e49a5afa3ea2e9dea589169d3553acee36fb5024
+ regular rlib SHA256 00f93914a9a77176d36df23cf5ad69f51ea176761111893ddbf31526ea8383dc
+
+Actually tested retained generated source:
+ /tmp/java2rust-a1032-completed-parent-retained-r1/tmp/new_java2rust_native_reflection_completed_parent_1795948668976241818/src/lib.rs
+ SHA256 efb187112b16d14c9348c01c0099840c40afc398313d172fbf12ef3345d7d793
+ .tmp/a1032-retained-native-parent-audit.txt and -hashes.json record the actual
+ constructor, conversion, forwarding and borrowing bodies plus nested test logs.
+ The first successful run deleted generated sources; it is runtime evidence,
+ not a substitute for this retained tested-source audit.
+
+Focused compiler evidence spans separate checkpoints, not one aggregate pass:
+ A1030 object/interface7 PASS; A1031 production batch8 PASS/2 over-specific test
+ assertions failed; corrected full-owner2 PASS in a later checkpoint; A1032
+ erased-parent3 PASS. The last includes an observational null diagnostic only.
+
+OPEN correctness issue: casting a null Object to a parent carrier currently
+throws NPE rather than preserving null. The diagnostic is NOT parity acceptance.
+Next repair: map existing recovery over the borrowed optional Object; the cast
+plan already preserves its optional target. Verify independent Java/native null,
+checked-null/throwing getter and alias controls before the next full CLI cycle.
+
+Latest full CLI measurement remains A1022FAIL5. This component does not prove
+all26 production files compile/run together, complete declaration/body admission,
+all reflection/class-loading behavior, or final behavioral parity. All pins and
+full goal scope remain intact; no JVM fallback or acceptance gate is waived.
+
+Repeatable focused recipes use verify-native-translator-contracts.py with
+native-completed-parent-reflection-runtime and the selected preservation cohort.
+Guarded native runners now explicitly set JAVA2RUST_TEST_KEEP_GENERATED_SOURCES=1:
+common tests retain actual successful source/manifests/nested test streams and
+discard disposable Cargo targets. Ordinary test cleanup remains the default.

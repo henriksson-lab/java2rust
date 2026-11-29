@@ -277,6 +277,12 @@ pub(super) fn lower_cast(
         refinements,
     );
     let value = apply_result_propagation_policy_from_ctx(value, source, env, ctx);
+    // Conversion consumes the carrier, but Java casts retain source aliases.
+    // Reuse the ordinary hierarchy-cast recovery rule after proving this
+    // carrier consists of the same existing owning concrete headers.
+    let value = if source_argument_needs_clone_before_subtype_conversion(source, &value, env, ctx) {
+        apply_clone_projection(value)
+    } else { value };
     let convert = |value| {
         function_call_projection(
             RustExpr::Raw(format!(
@@ -326,6 +332,7 @@ class Use {
  static Object erase(Child c){return c;}
  static API implicit(Base b){return b;}
  static API explicit(Base b){return (API)b;}
+ static int reuse(Base b){API alias=(API)b;return alias.read()+b.read();}
  static API absent(){Base b=null;return (API)b;}
  static Base readBase(boolean fail, boolean missing) throws Exception {
   if(fail) throw new Exception("checked");
@@ -340,6 +347,34 @@ class Use {
             native_path_original_contracts::prepared_original_batch(vec![("Use.java", SOURCE)]);
         native_path_original_contracts::prepared_batch_method(batch, "Use", name)
     }
+    #[test]
+    fn original_parent_interface_cast_preserves_reused_source_carrier() {
+        let (ctx, _, method) = context("reuse");
+        let owner = find_context_type_decl_by_erased_name(ctx, "Use").unwrap();
+        let text = emit::emit_file(&RustFile { items: vec![RustItem::Function(
+            lower_method(ctx.program, owner, method, ctx))] });
+        assert!(text.contains("Into::<") && text.contains("Clone::clone(&b)"), "{text}");
+        assert!(text.contains("b.read("), "the original parent alias remains used: {text}");
+    }
+
+    #[test]
+    fn original_abstract_parent_type_emission_retains_owning_interface_conversion() {
+        let (ctx, _, _) = context("run");
+        let parent = find_context_type_decl_by_erased_name(ctx, "Base").unwrap();
+        assert!(parent.modifiers.contains(&Modifier::Abstract));
+        let mut file = RustFile::default();
+        let mut diagnostics = DiagnosticBag::default();
+        let mut equals = Vec::new();
+        lower_type(ctx.program, parent, &mut file, &mut diagnostics, ctx,
+            &HashSet::new(), &mut equals);
+        assert!(!diagnostics.has_errors(), "{diagnostics:?}");
+        let text = emit::emit_file(&file);
+        assert!(text.contains("impl From<BaseValue> for"), "{text}");
+        assert!(text.contains("match &value") && text.contains("::Child(value)")
+            && text.contains("::OtherChild(value)"), "{text}");
+        assert!(!text.contains("impl API for Base {"), "raw abstract payload is not a reference: {text}");
+    }
+
     #[test]
     fn original_parent_carrier_interface_conversion_reuses_every_owning_leaf_adapter() {
         let (ctx, _, _) = context("run");

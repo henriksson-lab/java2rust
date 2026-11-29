@@ -118,7 +118,11 @@ pub(crate) fn plan(
         let owned_rust_type = crate::emit::emit_type(
             &crate::slot_render::rust_type_for_slot_with_facts_and_representations(&owned, facts, representations));
         let mut arms = Vec::new();
-        for source in all.iter().copied().filter(|ty| ty.kind != TypeKind::Interface) {
+        // Abstract declarations contribute contracts, never an executable
+        // payload instance. Their concrete descendants carry their own arms.
+        // Keep this inventory aligned with the canonical-copy publication.
+        for source in all.iter().copied().filter(|ty|
+            ty.kind != TypeKind::Interface && !ty.modifiers.contains(&Modifier::Abstract)) {
             let interfaces = crate::representation_lowering::implemented_interfaces_for_type(program, source);
             if !interfaces.iter().any(|name| symbols.source_type_name(name) == interface.name) { continue; }
             let placement = crate::storage_strategy::effective_storage_placement(

@@ -1,5 +1,7 @@
 #[path = "representation_phantom_interface_views.rs"]
 mod phantom_interface_views;
+#[path = "representation_parent_interface_forwarding.rs"]
+mod parent_interface_forwarding;
 pub(crate) use phantom_interface_views::{PhantomInterfaceViewPlan, phantom_interface_view_plan, phantom_interface_view_is_emittable};
 
 use std::cell::RefCell;
@@ -2335,7 +2337,7 @@ fn source_hierarchy_carrier_forwarding_methods(
     // ran several identical whole-program fixpoints at once.  Reuse the
     // authoritative plan for both primary and support lookups.
     let support_signatures = signatures;
-    ty.members
+    let mut methods = ty.members
         .iter()
         .filter_map(|member| {
             let Member::Method(method) = member else {
@@ -2385,7 +2387,13 @@ fn source_hierarchy_carrier_forwarding_methods(
                      runtime_fragments)
                 }),
         )
-        .collect()
+        .collect::<Vec<_>>();
+    methods.extend(parent_interface_forwarding::forwarding_methods(
+        enum_name, variants, representations, facts, signatures, exceptions,
+        ty, support_program, virtual_dispatch_trait, anonymous_sync, analysis,
+        runtime_fragments,
+    ));
+    methods
 
     })
 }

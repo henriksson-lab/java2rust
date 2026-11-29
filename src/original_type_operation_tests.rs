@@ -41,17 +41,15 @@ fn origins(parsed: &crate::parser::ParsedProgram) -> Vec<TypeOperationExprOrigin
     found
 }
 #[test]
-fn explicit_operator_origin_is_policy_scoped_kind_exact_and_sticky() {
+fn explicit_operator_origin_is_native_syntax_kind_exact_and_sticky() {
     let native = crate::parser::parse_java_source(SOURCE);
     let jvm = crate::parser::parse_java_source_for_jvm(SOURCE);
     assert!(!native.diagnostics.has_errors());
     assert!(!jvm.diagnostics.has_errors());
-    assert!(
-        origins(&native)
-            .iter()
-            .all(|origin| origin == &Default::default())
-    );
     let captured = origins(&jvm);
+    assert!(!captured.is_empty());
+    assert_eq!(origins(&native), captured,
+        "operator syntax provenance is shared without enabling JVM execution");
     let origin = captured
         .iter()
         .find(|origin| {
