@@ -1,0 +1,46 @@
+A1042 RANKING NATIVE ENTRY — COMPLETE FIVE-FILE SCOPE, NOT ACCEPTED
+
+User selected Ranking only as the next corpus. CLI is unfinished backlog at its
+A1040 full compile/native30 parity checkpoint. The new objective is saved in
+docs/commons-statistics-ranking-delivery-goal.txt; the goal API cannot replace
+the unfinished CLI goal until the user clears its registration.
+
+Clean Statistics1.3 pin 2937eb2e711483d8ea9dc216af45c16fd0066b77.
+Module POM production dependencies0 (RNG/Math dependencies are test-only), all5
+main Java sources included, resources0. Existing corpus runner now knows this
+complete module; no selected algorithm-only closure or source rewriting.
+
+Fresh baseline /big/temp/java2rust-a1042-ranking-native-baseline-r1/RESULT.json:
+FAIL_DIAGNOSTIC_NOT_ACCEPTANCE, finalguards/reaped/statuscensusTRUE.
+Independent javac and declaration census PASS: 60 explicit declarations
+(type6, constructor9, field26, method19), with derived entries separate.
+All5 emitted, generation/parse/
+unsupported statement/member/expression/stubbedconstant counts0. WholeRust FAIL3
+and invalidpatternfiles1. Unadmitted139types/18calls/9facades/59upcasts remain.
+Generation29.833s, assembly67.985s, Cargo5.538s, complete pipeline106.494s.
+Producer is the authenticated A1039r2 CLI89653361fbb5f2e49b0874e513609a7f6ede541ff51119ccd05c36d7d93a6a5b
+and regular-rlibfc058aa859d7d7c9285f2ba441eafdafc5007d252f1f6e0c70703abe7b539b8c.
+Historical207-row Ranking results are not fresh acceptance evidence.
+
+Actual generated failure families, before repairs:
+1. NaturalRanking initializer refuses unresolved java.util.function.UnaryOperator.
+   It inherits Function, which declares defaults but has no fields or clinit;
+   UnaryOperator itself declares no defaults. Preserve SOURCE own actions and
+   traverse the real hierarchy with current native-backend gates. Do not mark
+   arbitrary function interfaces startup-ready or skip initialization by name.
+2. NaturalRanking_IntList.shuffle invocation-only parameter legitimately uses
+   borrowed checked FnMut. Mutating-self argument staging rebuilds the cached
+   random callback from its structural storage slot, yielding raw optional
+   IntUnaryOperator instead of retaining the selected callback adaptation.
+   Preserve that selected ABI after staging; reuse the existing checked adapter,
+   retain callback state and defer null failure until invocation.
+
+Array/behavior audit: FIXED empty/allNaN returns the original input array;
+other empty strategies return fresh results. REMOVED compacts positions. Java
+Double.compare separates signedzeros for stable sorting, then tie detection
+uses >, so sequential [+0,-0,+0,-0] ranks [3,1,4,2]. Existing comparator kernel
+already models Java NaN/signedzero comparison; no speculative FP repair needed.
+Verify IntList resize/clear/field aliasing, all six constructor families, lazy
+default RNG, stateful/throwing/reentrant callbacks and inherited compose/andThen
+ordering/null/error boundaries. Plans show bounded repairs, no proven need for
+a representation redesign or JVM runtime. No generated body patches are allowed.

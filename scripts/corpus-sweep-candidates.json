@@ -2,6 +2,24 @@
   "direction": "All Apache Commons, smaller feasible dependency closures first. Gathered candidates; no translation acceptance implied.",
   "first_sweep": [
     {
+      "id": "commons-statistics-ranking-1.3",
+      "checkout": ".tmp/commons-statistics-1.3-src",
+      "repository": "https://github.com/apache/commons-statistics.git",
+      "tag": "rel/commons-statistics-1.3",
+      "commit": "2937eb2e711483d8ea9dc216af45c16fd0066b77",
+      "source_roots": [
+        "commons-statistics-ranking/src/main/java"
+      ],
+      "own_files": 5,
+      "closure_files": 5,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "scope": "complete Ranking module only; other Statistics modules excluded",
+      "translator_baseline": "measured-a1042-native-entry",
+      "javac": "pass",
+      "baseline_evidence": "/big/temp/java2rust-a1042-ranking-native-baseline-r1/translation/summary.tsv"
+    },
+    {
       "id": "commons-cli-1.9.0",
       "checkout": ".tmp/corpus-sweep-candidates/commons-cli-1.9.0",
       "repository": "https://github.com/apache/commons-cli.git",
