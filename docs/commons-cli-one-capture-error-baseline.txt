@@ -1,0 +1,59 @@
+A1034 COMPLETE FULL-SCOPE CLI COMPILER MEASUREMENT — GOAL ACTIVE
+
+Verified producer: .tmp/a1034-interface-transport-r1 (successful normal pair),
+CLI SHA256 556135934ddd62bf45fb52983e9b57802de9d5e0ce8de9992397d2e3f7ddba28,
+regular rlib f0013ed4df568e8d3b6119933d2f96ee7ff5966fecd0411a393adb9f6ace0eb3.
+Pinned source unchanged: Commons CLI1.9.0
+698b238276c0e22e97e4aec703a0b00201d29666; all26 production +3 observer inputs.
+
+Authoritative result:
+/tmp/java2rust-a1034-full-cli-native-baseline-r1/RESULT.json
+FAIL_DIAGNOSTIC_NOT_ACCEPTANCE, full29 status census valid, final guards equal,
+all started children reaped. Independent original javac/census PASS; production
+541 declarations, plus observer79/derived16. All45 generated Java class files
+match retained original30-twice reference exactly (reference reuse only).
+
+All29 units emitted. Translation1722.919s, assembly290.436s, Cargo9.754s;
+pipeline total2028.303s. Generation/parse/unsupported statement/member/expression,
+stub constants and invalid-pattern counts0. Whole Rust FAIL1 E0382, in observer3:
+CliPublicBoundaryOracle.filePathBoundary, original line134. Captured
+Option<JavaString> missing moves into SOURCE Action closure, then is used in
+cause-message validation. It needs an outer retained reference capture; copying
+inside the closure does not retain the caller's binding. No production exclusion,
+generated edit or native execution was performed. Previous completed full was
+historical A1022FAIL5; A1033 timeout21/29 is not a completed baseline.
+
+Important open gates: unmodelled types394, call-site scanner123, facade methods67,
+upcasts59, facade call-site scanner0. These broad inventory counters are NOT body
+admission or proof no fallback is reachable. Full declaration/body/final assembly
+admission remains open. Native CLI parity has NOT run; prepared diagnostic caller
+correctly refuses this failed crate. Focused A1034 compiler14/native2/preservation6
+passes remain narrow evidence recorded in the previous checkpoint.
+
+Concrete native progress in actual current Posix output:
+.tmp/a1034-posix-actual-allocation-audit.txt verifies its associated noarg const
+is Allocate, replacing historical Unsupported. The allocator executes ordinary
+PosixParser::new once, initializing the retained ArrayList and distinct hidden
+parent/child options cells, then publishes that original canonical Rc header.
+Source/producer hashes bookended; this is raw emission evidence, not native CLI
+execution or complete final-body admission. Parser/Basic/Gnu audit found no new
+concrete dispatch/hidden-field failure (.tmp/a1034-parser-owner-audit/REPORT.txt).
+
+Repair entry audit:
+The owned native String read is already typed Rust IR; the initial Raw-expression
+hypothesis was disproved. Original-Java capture analysis runs after a retained
+capture eligibility filter in lower_functional_callback_with_selected_inputs.
+Its string_reference predicate recognizes only intrinsic String/nullable String
+under the legacy flag, while native_jdk_string owner/header schema also accepts
+qualified java.lang.String. Exact actual missing shape still needs observational
+reproduction before attributing this specific error to that spelling gate.
+See .tmp/a1035-native-string-capture-first-refusal-plan.txt and
+.tmp/a1035-native-string-capture-producer-audit.txt. Smallest expected batch uses
+actual native header authority for capture creation and existing outer/invocation
+copy paths, preserving nullability/identity and Source/binder/backend rejection.
+Do not change capture behavior solely by Rust spelling or variable name.
+
+Next: bounded Java-backed capture reproduction, general correction and focused
+native use-after/two-invocation/null/identity regression; then one substantial
+verification boundary. No CLI shim or corpus swap selected. If substantial
+redesign is exposed, present its actual whole-path cost and discuss options.

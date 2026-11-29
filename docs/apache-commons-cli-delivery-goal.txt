@@ -1,3 +1,13 @@
+A1034 FRESH COMPLETE CLI BASELINE — ONE CAPTURE ERROR
+Read docs/commons-cli-one-capture-error-baseline.txt. All29 emit; originaljavac
+and full census PASS; zero generation/parse/unsupported/stub/invalid counts.
+WholeRust FAIL1 E0382: observer String moves into SOURCE callback before caller
+reuse. Finalguards/reaped/fullstatuscensus TRUE. Actual Posix now emits a real
+Allocate thunk through ordinary constructor/canonical header; priorUnsupported
+removed there. Native CLI parity and full body admission remain open. Next audit
+actual String capture eligibility, reproduce and repair general header capture.
+All26/pin/native-only fullgoal unchanged, no shim/corpusswap authorized.
+
 A1034 NULLABLE PARENT/INTERFACE NATIVE CHECKPOINT — GOAL ACTIVE
 Read docs/commons-cli-native-null-cast-checkpoint.txt. Focused14 compiler,
 original/native reflection2 and selected preservation6 PASS, actual8MiB,
