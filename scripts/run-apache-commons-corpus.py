@@ -32,6 +32,9 @@ REVIEWED_STANDALONE_TEST_RECIPES = frozenset({
     'tests/corpus/cli/CliPublicBoundaryOracle.java',
     'tests/corpus/cli/cli-boundary-fixture.json',
     'tests/corpus/cli/native-main.rs',
+    # Ranking observer-only constructor Result/bootstrap adaptation, independently
+    # checked by the 207-row oracle. Compiled producer inputs remain ineligible.
+    'tests/corpus/statistics/ranking-acceptance/ranking_oracle.rs',
 })
 
 

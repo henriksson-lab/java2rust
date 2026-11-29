@@ -1,0 +1,54 @@
+Ranking inherited functional boundary — measured diagnostic, 2026-11-29
+
+The complete production-only module still has its A1044 all-five-file Rust
+compile and 207-row Java/native parity checkpoint (bcff852). These do not
+prove inherited Function/UnaryOperator operations on a SOURCE ranker.
+
+Original observer:
+.tmp/a1043-ranking-functional-boundary/RankingFunctionalBoundaryOracle.java
+Independently javac/java19 passes, stdout0. Exercises a RankingAlgorithm
+reference assigned to UnaryOperator<double[]> and Function<double[],double[]>,
+apply through both views, noncommuting compose/andThen with mutation/order,
+and immediate null-argument failures when creating composed functions.
+
+Fresh full-module-plus-observer baseline:
+/big/temp/java2rust-a1045-ranking-functional-baseline-r1/RESULT.json
+Terminal FAIL_DIAGNOSTIC_NOT_ACCEPTANCE, final guards equal, all children
+reaped. Exact five production files plus one observer; independent original
+javac and declaration census pass. The batch refuses generation before real
+Rust body emission with native_contract_invalid_path. The six error files
+repeat the same global semantic refusal, not six independent implementation
+bugs. Actual malformed obligations include ranking[0], ranking[1], unary[1].
+
+Observed schema mismatch:
+Function<T,R> uses argument coordinates0 and1. UnaryOperator<T> has only
+argument0, and SOURCE RankingAlgorithm declares no type arguments; its
+inherited double[] input/result come from the parent invocation descriptor.
+Copying a Function child ordinal unchanged across these alias views makes
+invalid object-storage paths. Keep the structural-path validator intact.
+
+Audit direction, not an implemented or verified fix:
+Trace the first actual insertion at local-alias/selected requirement transfer.
+Map native parent roles using the existing native_functional_parent_type
+catalog; route SOURCE invocation demands to the authenticated selected apply
+parameter/return slots. Preserve native-view array domains, root source-header
+identity, source overrides and concrete implementation specialization. The
+existing result-only SOURCE producer receipt does not prove this inherited
+input/result transport. Existing lowering already has an identity-retaining
+SOURCE-object-to-native-SAM adapter, but this run has not reached that body;
+no downstream compilation or execution claim is made.
+
+Classification: cross-function protocol-coordinate transport. No evidence of
+an inherent JVM requirement or a necessary global representation redesign.
+Inspect actual generated failures after this generation boundary is repaired
+before extending the campaign. Do not remove constraints or patch generated
+bodies, pinned Java, or the production ranking algorithm.
+
+Producer reuse policy:
+The only new recipe exception is the maintained Rust Ranking caller's
+constructor Result/bootstrap adaptation, previously checked by all207 rows.
+An independent review replayed the exact four-path receipt and all602 compiled
+producer inputs. Every compiled dependency veto, role hash, full live/frozen
+source guard and original source pin/cleanliness check remains mandatory.
+The observer caller is not a compiled producer dependency. This allows fresh
+behavioral probes without rebuilding an unchanged translator.
