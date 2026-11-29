@@ -1,3 +1,12 @@
+A1010 FRESH FULL CLI SIX ERRORS — GOAL ACTIVE
+Read docs/commons-cli-native-six-error-baseline-checkpoint.txt. Independent
+original26+3 javac/census620+16derived pass; all29 emit with generation/parse/
+unsupported/stub counts0. FullRustFAIL6 vs prior9: static2,Paths1,Files1,
+Properties1,newSendcapture1; finalguards/reapedtrue. Scanner0 is not semantic
+admission or native parity. Known constructor/nullability/Character/platform/
+equality/admission work and full acceptance gates remain. Original scope,
+pins/native-only runtime and explicit unsupported reasons preserved.
+
 A1009 NATIVE COLLECTION STREAM / OPTIONAL IDENTITY VERIFIED — GOAL ACTIVE
 Read docs/commons-cli-native-collection-stream-checkpoint.txt. Selected collection
 birth retains actual item ABI through SOURCE returns/locals/callbacks, with eager

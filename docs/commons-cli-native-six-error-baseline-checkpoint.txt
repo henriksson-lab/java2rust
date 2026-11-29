@@ -1,0 +1,45 @@
+A1010 FRESH FULL CLI SIX ERRORS — GOAL ACTIVE
+
+Evidence: /tmp/java2rust-a1010-cli-native-baseline-r1/RESULT.json
+Terminal FAIL_DIAGNOSTIC_NOT_ACCEPTANCE; whole_cli_accepted=false.
+Final source guards equal and all started children reaped. Exec81430 terminal1.
+Frozen normal producer A1009:
+ CLI /tmp/java2rust-a1009-collection-stream-runtime-r1/target/debug/new-java2rust
+ SHA256 102679c513c20c85658ce1b7f5ec2d7ae317a06ae328fc98401eac1e9ce43e62
+ regular rlib same directory/libnew_java2rust.rlib
+ SHA256 d98ecfe94d155f6fa718853de0d3016ad19b977f58fe1abd830538b4d4f264ad
+Only approved documentation recipe delta; no compiled-source waiver.
+
+Untouched Apache Commons CLI 1.9.0 commit
+698b238276c0e22e97e4aec703a0b00201d29666: all26 production sources plus3
+unchanged observer sources. Independent original javac and declaration census
+PASS620 explicit declarations plus16 derived members; source spans replayed.
+No production resources found in the configured closure.
+All29 files generated; generation/parse/unsupported/stubbed-constant counts0.
+Invalid-pattern files0 (previous1 containing2 callback guard errors).
+Raw unmodelled types392/calls130/upcasts59; no-op facade methods68/calls0.
+These scanner counts are not full semantic admission of production bodies.
+
+Whole generated Rust crate compilation FAIL6, compared with prior A1004FAIL9:
+ static imported Util array storage E0425 twice;
+ Paths.get(System.getProperty(...)) selection E0433;
+ Files.write missing native operation / instance placeholder E0061;
+ Properties.equals missing native semantics E0369;
+ NEW Send capture E0277: synchronized Consumer captures CommandLine[] with
+ synchronized array storage but unsynchronized Rc<RefCell<CommandLine>> items.
+Earlier2 callback guard and2 stream item errors cleared; new capture failure
+was exposed. No assumption that the remaining work equals six local fixes.
+
+Translation1336.258s, assembly329.534s, Cargo13.048s, total1684.997s.
+Current archived raw and final assembled outputs are separate evidence.
+No native CLI parity was run. Independently original CLI observer30-row output
+is recorded separately in .tmp/a1010-original-cli-oracle, not native parity.
+
+Semantic work remains beyond compilation: Character.isJavaIdentifierPart(char),
+nullable CommandLine getter/default-Supplier behavior, known PosixParser native
+reflective construction, Files.delete, Properties equality effects, observer
+printStackTrace, complete selected-body admission, native behavioral parity,
+and justified preservation. Arbitrary untranslated Java has missing executable
+closure; no JVM fallback permitted. Known translated-class gaps remain work.
+Next batch: exact original-expression diagnostics and native Character kernel,
+then repair proven call/storage contracts. Goal scope and acceptance unchanged.
