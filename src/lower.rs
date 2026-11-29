@@ -5863,8 +5863,8 @@ fn source_java_object_equals_erasure_factory(
     let create=if ty.compiler_anonymous_origin.is_some(){create.replace("::from_native_reference(","::from_unprojected_source_reference(")}else{create};
     let hash_capture = if has_hash { "let hash_original = std::clone::Clone::clone(&original);" } else { "" };
     let original_factory = source_producer_object_factory::augment(ty, ctx, inventory, &header, create)?;
-    let create = original_factory.create;
-    let original_captures = original_factory.captures;
+    let (create, parent_captures) = source_parent_projection::augment_factory(ty, ctx, &header, original_factory.create);
+    let original_captures = format!("{}{parent_captures}", original_factory.captures);
     let mut item=format!("impl JavaCanonicalObjectEquals for {} {{ fn java_canonical_object_equals_result(&self, other: Option<&JavaErasedValue>) -> Result<bool,JavaException> {{ {body} }} }}\nimpl {owner} {{\n    pub fn {factory}(original: {}) -> JavaErasedValue {{ let operation_original = std::clone::Clone::clone(&original); {hash_capture} {original_captures} {create} }}\n}}",header.physical_header,header.physical_header);
     // Publish the same selected operation/header product in its genuine
     // synchronized domain. No local erased value is upgraded.
@@ -8596,6 +8596,7 @@ fn source_product_interface_conversions(ty: &TypeDecl, ctx: LowerCtx) -> Vec<Rus
 
 fn source_supertype_conversion_impls_for_type(ty: &TypeDecl, ctx: LowerCtx) -> Vec<RustItem> {
     let mut impls = source_product_interface_conversions(ty, ctx);
+    impls.extend(parent_interface_projection::impls_for_type(ty, ctx));
     let (mut owner_ty, mut owner_program) = SourceContextOwnerKey::new(&ty.name)
         .find_context_type_and_program(ctx)
         .unwrap_or((ty, ctx.program));
@@ -25970,10 +25971,11 @@ fn erased_object_source_hierarchy_cast_expr_for_plan(
     // producers erase its canonical payload handle. Both denote the same
     // Java reference; recover the carrier without inventing another wrapper.
     let carrier = crate::coercion::erased_owned_closed_enum_recovery_projection(
-        object,
+        object.clone(),
         &parameterized_carrier_name,
         carrier,
     );
+    let carrier = source_parent_projection::recover(declared_target, object, carrier, ctx);
     Some(RustExpr::Block {
         stmts: vec![
             RustStmt::Let {
@@ -43574,6 +43576,9 @@ fn lower_cast_expr_variant_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some(value) = parent_interface_projection::lower_cast(expr, env, ctx, refinements) {
+        return value;
+    }
     if let Some((value, _)) = native_stream::lower_cast(expr, env, ctx, refinements) { return value; }
     if let Expr::Cast { ty, expr: source, .. } = expr {
         if let Some((value, _)) = source_object_clone::cast(ty, source, env, ctx) { return value; }
@@ -159997,3 +160002,25 @@ mod native_string_list_equals;
 mod native_boolean_value;
 #[path = "lower_arrays_as_list_birth.rs"]
 mod arrays_as_list_birth;
+
+#[path = "source_parent_class_projection.rs"]
+mod source_parent_class_projection;
+#[path = "lower_source_parent_projection.rs"]
+mod source_parent_projection;
+#[path = "lower_parent_interface_projection.rs"]
+mod parent_interface_projection;
+
+/// Reuse the owned-original preparation pipeline in publication contract tests.
+#[cfg(test)]
+pub(crate) fn publication_test_context(
+    rows: Vec<(&str, &str)>, owner: &str, method: &str,
+) -> (
+    &'static Program, &'static Program, &'static FactSet,
+    &'static RepresentationPlan, &'static SignaturePlan,
+    &'static crate::source_emission::SourceEmissionPlan,
+) {
+    let batch = native_path_original_contracts::prepared_original_batch(rows);
+    let (ctx, _, _) = native_path_original_contracts::prepared_batch_method(batch, owner, method);
+    (ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts,
+        ctx.representations, ctx.signatures, ctx.source_emission.as_ref())
+}

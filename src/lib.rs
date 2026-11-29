@@ -275,6 +275,7 @@ mod source_emission;
 mod source_generic_allocations;
 mod source_interface_refs;
 mod source_interface_projection;
+mod completed_source_publication;
 mod source_interface_erasure;
 mod statement_render;
 pub mod stdlib;

@@ -530,6 +530,24 @@ UNIT_CONTRACTS['native-string-list-equals'] = [
     'lower::nullable_list_ingress_contracts::lone_untyped_null_is_a_null_varargs_array_not_a_nullable_element',
 ]
 
+COHORTS['native-completed-parent-reflection'] = {
+    'native_reflection_completed_parent_contracts': None,
+    **COHORTS['native-late-empty-header-runtime'],
+}
+COHORTS['native-completed-parent-reflection-runtime'] = COHORTS['native-completed-parent-reflection']
+UNIT_CONTRACTS['native-completed-parent-reflection'] = [
+    'completed_source_publication::contracts::completed_publication_replays_hidden_cells_and_native_empty_list',
+    'completed_source_publication::contracts::completed_publication_rejects_backend_and_constructor_body_drift',
+    'completed_source_publication::contracts::completed_publication_does_not_admit_arbitrary_initializers_or_early_escape',
+    'completed_source_publication::contracts::completed_publication_rejects_stale_final_child_slot_and_forged_noarg_origin',
+    'lower::source_parent_class_projection::contracts::original_parent_projection_requires_actual_emitted_owning_header_conversion',
+    'lower::source_parent_class_projection::contracts::original_parent_projection_rejects_stale_body_missing_emission_and_backend_override',
+    'lower::parent_interface_projection::contracts::original_parent_carrier_interface_conversion_reuses_every_owning_leaf_adapter',
+    'lower::parent_interface_projection::contracts::original_parent_carrier_interface_conversion_refuses_stale_catalogue_and_missing_variant',
+    'lower::parent_interface_projection::contracts::original_parent_interface_cast_preserves_nullable_fallible_source_completion_once',
+    *UNIT_CONTRACTS['native-late-empty-header'],
+]
+
 
 UNIT_ONLY_COHORTS.add('native-cli-value-producer-contracts')
 COHORTS['native-cli-value-producer-contracts'] = {}

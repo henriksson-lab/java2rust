@@ -1,0 +1,46 @@
+A1029 HANDOVER — COMPILER CHECKPOINT, NOT NATIVE CLI ACCEPTANCE
+
+Stopped at the user's request before starting the fresh native build.
+
+Implemented a separate postsolve receipt for completed ordinary construction
+with an original default empty ArrayList field initializer. Hidden fields keep
+declaring-owner-qualified physical keys; exact final slots, original constructor
+arguments and default backend authority are checked. Early construction admission
+and the old empty-constructor receipt remain separate.
+
+Positive parent-class projection reuses the actual emitted owning From conversion.
+Parent-to-interface conversion requires every executable named variant's existing
+owning interface adapter. Explicit casts preserve nullable values and complete
+checked source getters once. No parent payload copying or JVM fallback is added.
+
+Verification:
+- .tmp/a1029-completed-parent-units-r2/RESULT.json: compiler build and all15
+  focused contracts PASS, RUST_MIN_STACK=8388608, final guards equal, all children
+  reaped. Includes old empty-constructor, source-body and storage preservation.
+- First run r1 passed14/15 and exposed a stale completed-publication lease after
+  changed-summary republishing. Both late receipt families now refresh together;
+  the previously failing preservation test passes in r2.
+- .tmp/a1029-parent-fixture-original-r1/RESULT.json: independent JDK19 compilation
+  and original execution0 PASS. Fixture includes ordinary/reflected sibling
+  classes, hidden fields, parent/interface/Object aliases, identity and mutation.
+
+The new native fixture has NOT been compiled or executed. No fresh ordinary
+translator pair exists for this batch. The older a8a291/69c2 pair proves the
+previous list/Boolean batch only. Latest whole CLI remains A1022FAIL5.
+
+Next action:
+ Check /tmp space; preserve current unit r2 and prior verified normal artifacts.
+ Retire only authenticated terminal superseded build caches if necessary.
+ python3 scripts/verify-native-translator-contracts.py
+   --out .tmp/a1029-completed-parent-runtime-r1
+   --build-root /tmp/java2rust-a1029-completed-parent-runtime-r1
+   --cohort native-completed-parent-reflection-runtime
+   --source-template .tmp/a1029-completed-parent-units-r2
+ Then inspect actual generated failures, verify fresh producer hashes, and run
+ justified preservation before the next full CLI/admission measurement.
+
+Detailed scratch handover: .tmp/a981-current-handover.txt, newest entries first.
+Admission lookahead: .tmp/a1030-cli-authoritative-admission-gate-plan.txt.
+All26 pinned production files remain untouched; full goal remains unfulfilled.
+The unrelated native_array_element_erasure candidate remains unverified and
+outside this checkpoint commit.

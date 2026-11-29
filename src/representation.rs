@@ -57,6 +57,8 @@ pub struct RepresentationPlan {
     construction_headers: crate::construction_header::ConstructionHeaderPlan,
     /// Signature-finalized late publication for receiver-unobservable empty chains.
     late_empty_headers: HashMap<String, crate::flattened_state_base::LateEmptyHeaderReceipt>,
+    /// Completed ordinary construction, distinct from early header birth.
+    completed_source_headers: HashMap<String, crate::completed_source_publication::CompletedSourcePublicationReceipt>,
     /// Non-generic namespaces for statics of actual parsed source interfaces.
     source_interface_static_owners: HashMap<String, String>,
     /// Admitted canonical source-reference interfaces; bool selects Arc vs Rc.
@@ -2947,8 +2949,8 @@ impl RepresentationPlan {
         }
     }
 
-    /// Actual postsolve corpus context is mandatory at publication. Consumers
-    /// without summary parameters may use ONLY this validated body lease.
+    /// Refresh both late receipt families from one actual postsolve body
+    /// context. A changed summary cannot leave another family's old lease live.
     pub(crate) fn publish_late_empty_headers(
         &mut self, program: &Program, summaries: &Program, facts: &FactSet,
         signatures: &crate::signature::SignaturePlan,
@@ -2964,6 +2966,7 @@ impl RepresentationPlan {
             let current = receipt.owners().all(|name| self.current_source_owner_in_program(name, facts, program).is_some());
             current.then(|| (owner.name.clone(), receipt))
         }).collect();
+        self.publish_completed_source_headers(program, summaries, facts, signatures);
     }
 
     pub(crate) fn late_empty_header_construction(
@@ -2971,6 +2974,31 @@ impl RepresentationPlan {
         signatures: &crate::signature::SignaturePlan,
     ) -> Option<crate::flattened_state_base::FlattenedStateBaseCertificate> {
         let receipt = self.late_empty_headers.get(&owner.name)?;
+        if !receipt.owners().all(|name| self.current_source_owner_in_program(name, facts, program).is_some()) {
+            return None;
+        }
+        receipt.current_construction(owner, program, facts, signatures)
+    }
+
+    fn publish_completed_source_headers(
+        &mut self, program: &Program, summaries: &Program, facts: &FactSet,
+        signatures: &crate::signature::SignaturePlan,
+    ) {
+        self.completed_source_headers = all_types(program).into_iter().filter_map(|owner| {
+            let receipt = crate::completed_source_publication::receipt(owner, program, facts, signatures)?;
+            let construction = receipt.current_construction(owner, program, facts, signatures)?;
+            if !crate::flattened_state_base::replay_owners_have_body_context(&construction, program, summaries)
+                || !receipt.owners().all(|name| self.current_source_owner_in_program(name, facts, program).is_some())
+            { return None; }
+            Some((owner.name.clone(), receipt))
+        }).collect();
+    }
+
+    pub(crate) fn completed_source_header_construction(
+        &self, owner: &TypeDecl, program: &Program, facts: &FactSet,
+        signatures: &crate::signature::SignaturePlan,
+    ) -> Option<crate::flattened_state_base::FlattenedStateBaseCertificate> {
+        let receipt = self.completed_source_headers.get(&owner.name)?;
         if !receipt.owners().all(|name| self.current_source_owner_in_program(name, facts, program).is_some()) {
             return None;
         }
@@ -3456,7 +3484,9 @@ impl RepresentationPlan {
             let (_, construction) =
                 crate::flattened_state_base::canonical_header_with_late_empty_state_base(
                     ty, program, facts, self, signatures,
-                )?;
+                ).or_else(|| crate::flattened_state_base::canonical_header_with_completed_source(
+                    ty, program, facts, self, signatures,
+                ))?;
             crate::flattened_state_base::replay_owners_have_body_context(
                 &construction, program, summaries,
             ).then(|| (ty.name.clone(), parent.clone()))

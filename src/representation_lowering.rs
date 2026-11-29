@@ -15139,7 +15139,9 @@ pub(crate) fn source_canonical_header_from_published_body_receipt(
 ) -> Option<CanonicalSourceHeaderImpl> {
     crate::flattened_state_base::canonical_header_with_late_empty_state_base(
         ty, program, facts, representations, signatures,
-    ).map(|(header, _)| header)
+    ).or_else(|| crate::flattened_state_base::canonical_header_with_completed_source(
+        ty, program, facts, representations, signatures,
+    )).map(|(header, _)| header)
 }
 
 /// Slot-aware late publication. Existing direct/early/assignment proofs keep
@@ -15153,7 +15155,9 @@ pub(crate) fn source_interface_canonical_header_impl_policy_with_context_and_sig
     ) { return Some(header); }
     let (header, construction) = crate::flattened_state_base::canonical_header_with_late_empty_state_base(
         ty, program, facts, representations, signatures,
-    )?;
+    ).or_else(|| crate::flattened_state_base::canonical_header_with_completed_source(
+        ty, program, facts, representations, signatures,
+    ))?;
     crate::flattened_state_base::replay_owners_have_body_context(&construction, program, summaries)
         .then_some(header)
 }

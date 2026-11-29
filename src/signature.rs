@@ -46289,6 +46289,17 @@ mod character_signature_normalization_contracts;
 mod jvm_world_boundary_contracts;
 
 #[cfg(test)]
+impl SignaturePlan {
+    pub(crate) fn replace_exact_emitted_field_shape_for_test(
+        &mut self, owner: &str, name: &str, shape: RustSlotShape,
+    ) {
+        let current = self.fields.get_mut(&FieldKey::rust_identity(owner, name))
+            .expect("test must mutate an existing final emitted field slot");
+        *current = shape;
+    }
+}
+
+#[cfg(test)]
 mod late_empty_child_physical_slot_tests {
     use super::*;
     #[test]

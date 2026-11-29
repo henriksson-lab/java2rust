@@ -73,7 +73,7 @@ pub(crate) fn direct_root_declaration_with_body_context<'a>(
 
 /// Canonical resolved declaration identity only. Never select a constructor
 /// replay target by a short-name/suffix fallback across source contexts.
-fn exact_declaration<'a>(program: &'a Program, name: &str) -> Option<&'a TypeDecl> {
+pub(crate) fn exact_declaration<'a>(program: &'a Program, name: &str) -> Option<&'a TypeDecl> {
     fn visit<'a>(types: &'a [TypeDecl], name: &str, found: &mut Vec<&'a TypeDecl>) {
         for ty in types {
             if ty.name == name
@@ -96,7 +96,7 @@ fn exact_declaration<'a>(program: &'a Program, name: &str) -> Option<&'a TypeDec
     (found.len() == 1).then(|| found[0])
 }
 
-fn fields(owner: &TypeDecl) -> BTreeMap<&str, &crate::java_ir::FieldDecl> {
+pub(crate) fn fields(owner: &TypeDecl) -> BTreeMap<&str, &crate::java_ir::FieldDecl> {
     owner
         .members
         .iter()
@@ -108,7 +108,7 @@ fn fields(owner: &TypeDecl) -> BTreeMap<&str, &crate::java_ir::FieldDecl> {
         })
         .collect()
 }
-fn sole_constructor(owner: &TypeDecl) -> Option<Option<&ConstructorDecl>> {
+pub(crate) fn sole_constructor(owner: &TypeDecl) -> Option<Option<&ConstructorDecl>> {
     let mut constructors = owner.members.iter().filter_map(|m| {
         if let Member::Constructor(c) = m {
             Some(c)
@@ -191,7 +191,7 @@ fn assignment_only_constructor(owner: &TypeDecl, ctor: Option<&ConstructorDecl>)
         .iter()
         .all(|(name, f)| matches!(f.ty, JavaType::Primitive(_)) || assigned.contains(name))
 }
-fn selected_super_constructor_matches(
+pub(crate) fn selected_super_constructor_matches(
     child: &TypeDecl,
     parent: &TypeDecl,
     child_ctor: Option<&ConstructorDecl>,
@@ -247,7 +247,7 @@ fn selected_super_constructor_matches(
     args.iter().zip(parent_params).all(|(arg,param)|matches!(arg,Expr::Var(name, _) if params.get(name.as_str()).is_some_and(|ty| **ty==param.ty)))
 }
 
-fn enclosing_kind(types: &[TypeDecl], name: &str) -> Option<TypeKind> {
+pub(crate) fn enclosing_kind(types: &[TypeDecl], name: &str) -> Option<TypeKind> {
     for outer in types {
         for member in &outer.members {
             if let Member::Type(child) = member {
@@ -540,7 +540,22 @@ pub(crate) fn canonical_header_with_late_empty_state_base(
     canonical_header_for_construction(owner, facts, reps, construction)
 }
 
-fn canonical_header_for_construction(
+/// A completed publication cannot be used as constructor-frame birth proof.
+pub(crate) fn canonical_header_with_completed_source(
+    owner: &TypeDecl, program: &Program, facts: &FactSet,
+    reps: &RepresentationPlan, signatures: &crate::signature::SignaturePlan,
+) -> Option<(
+    crate::representation_lowering::CanonicalSourceHeaderImpl,
+    FlattenedStateBaseCertificate,
+)> {
+    if reps.world_plan().is_jvm() || signatures.execution_world() != reps.world_plan().world() {
+        return None;
+    }
+    let construction = reps.completed_source_header_construction(owner, program, facts, signatures)?;
+    canonical_header_for_construction(owner, facts, reps, construction)
+}
+
+pub(crate) fn canonical_header_for_construction(
     owner: &TypeDecl, facts: &FactSet, reps: &RepresentationPlan,
     construction: FlattenedStateBaseCertificate,
 ) -> Option<(

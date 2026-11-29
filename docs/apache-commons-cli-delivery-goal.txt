@@ -1,3 +1,11 @@
+A1029 COMPLETED CONSTRUCTION/PARENT PROJECTION — COMPILER CHECKPOINT
+Read docs/commons-cli-completed-parent-checkpoint.txt. Translator compiles;
+focused15 contracts PASS including old empty-constructor/body/slot preservation.
+Independent original fixture0 PASS. Fresh native build NOT started; no native
+reflection acceptance or fresh wholeCLI result. Next run maintained completed
+parent runtime cohort, then preservation and exact full-scope admission gates.
+Stopped gracefully at user request. Full goal remains unfulfilled, scope intact.
+
 A1028 NATIVE STRING LIST EQUALITY VERIFIED — GOAL ACTIVE
 Read docs/commons-cli-native-string-list-equality-checkpoint.txt. Actual-call
 native List/String equality preserves independent owners and live array backing;
