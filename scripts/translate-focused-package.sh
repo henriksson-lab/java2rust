@@ -3238,6 +3238,24 @@ RUST
   printf "OrgBroadinstituteHellbenderUtilsReadReadUtils\nOrgBroadinstituteHellbenderUtilsReadSAMRecordToGATKReadAdapter\n" >> "$shared_support_types_path"
 fi
 
+# Selected native String-list equality owns one pure snapshot comparator.
+# Its callers retain their actual collection/backing domains independently.
+if grep -R -q '^pub fn java_native_string_list_snapshot_equals(' "$generated_dir"; then
+  string_list_runtime_path="$out_dir/producer-runtime-native-string-list-equals.rs"
+  focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" \
+    native-string-list-equals "$string_list_runtime_path" > /dev/null || exit 1
+  if ! python3 - "$shared_support_path" "$string_list_runtime_path" <<'PYSTRINGLIST'
+from pathlib import Path
+import sys
+shared=Path(sys.argv[1]);kernel=Path(sys.argv[2]).read_text().strip()
+raise SystemExit(0 if shared.exists() and kernel in shared.read_text() else 1)
+PYSTRINGLIST
+  then
+    cat "$string_list_runtime_path" >> "$shared_support_path"
+  fi
+  printf '%s\n' java_native_string_list_snapshot_equals >> "$shared_support_types_path"
+fi
+
 # Properties is one producer-owned nominal kernel across source modules.
 # Seed independently of IO: constructor/signature-only support has the same
 # private core, state, Object operations and Enumeration dependencies.

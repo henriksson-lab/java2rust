@@ -1210,6 +1210,15 @@ fn native_character_value_result(receiver: Option<&str>, name: &str, arity: usiz
         .then_some(JavaType::Primitive(PrimitiveType::Char))
 }
 
+/// Logical result of Boolean's existing scalar value-read operation.
+/// This schema grants neither native backend admission nor reference identity.
+/// Source selection and selected replacement ABIs retain their own authority.
+fn native_boolean_value_result(receiver: Option<&str>, name: &str, arity: usize) -> Option<JavaType> {
+    (arity == 0 && matches!(name, "booleanValue" | "boolean_value")
+        && matches!(receiver, Some("Boolean" | "java.lang.Boolean")))
+        .then_some(JavaType::Primitive(PrimitiveType::Boolean))
+}
+
 fn number_value_method_return_type(name: &str, arg_count: usize) -> Option<PrimitiveType> {
     if arg_count != 0 {
         return None;
@@ -5931,6 +5940,9 @@ pub fn known_external_method_return_type(
         return Some(result);
     }
     if let Some(result) = native_character_value_result(receiver_type, name, arg_count) {
+        return Some(result);
+    }
+    if let Some(result) = native_boolean_value_result(receiver_type, name, arg_count) {
         return Some(result);
     }
     if arg_count == 0
@@ -10983,6 +10995,11 @@ fn java_iterator_methods_runtime_support() -> &'static str {
         while self.has_next() { f(self.next()); }
     }
 }"#
+}
+
+/// Pure nullable native-String snapshot equality for selected List calls.
+pub(crate) fn java_native_string_list_equals_support_item() -> crate::rust_ir::RustItem {
+    crate::rust_ir::RustItem::Raw(include_str!("java_native_string_list_equals.rs").into())
 }
 
 /// The owning native Properties kernel is a separate dependency item. The
@@ -46935,6 +46952,9 @@ pub(crate) fn external_api_method_role(
     if native_character_value_result(receiver_type, name, arg_count).is_some() {
         return ExternalApiRole::Getter;
     }
+    if native_boolean_value_result(receiver_type, name, arg_count).is_some() {
+        return ExternalApiRole::Getter;
+    }
     if receiver_type.is_some_and(is_known_throwable_carrier_type)
         && matches!(name, "addSuppressed" | "add_suppressed")
         && arg_count == 1
@@ -47215,6 +47235,9 @@ pub(crate) fn external_api_return_nullability(
     }
     // Join the exact native descriptor before legacy leaf normalization.
     if native_character_value_result(receiver_type, name, arg_count).is_some() {
+        return NullabilityState::DefinitelyNonNull;
+    }
+    if native_boolean_value_result(receiver_type, name, arg_count).is_some() {
         return NullabilityState::DefinitelyNonNull;
     }
     // The legacy table uses short receiver keys, but deriving a new logical
@@ -52385,10 +52408,19 @@ mod boxed_character_call_contracts {
             static int choose(char value){return value;}
             static int choose(Character value){return -1;}
             static int read(Character value){return choose(value.charValue());}
+            static int absent(){return read(null);}
         }"#;
         let translated=crate::translate_source(source);
         assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
-        assert!(!translated.rust.contains("char_value()"), "existing native unboxing recipe must be selected");
+        let owner = translated.rust.split_once("impl NativeCharProbe {")
+            .expect("actual Source owner implementation").1;
+        let read = owner.split_once("pub fn read").expect("actual Source read method").1
+            .split("\n    pub fn ").next().unwrap();
+        assert!(read.contains("Option<JavaBoxedCharacter>"), "real null flow keeps original header: {read}");
+        assert!(read.contains("NativeCharProbe::choose_char("), "primitive overload selected: {read}");
+        assert!(!read.contains("NativeCharProbe::choose_character("), "boxed overload must not win: {read}");
+        assert_eq!(read.matches(".char_value()").count(), 1, "owning header unboxes exactly once: {read}");
+        assert_eq!(read.matches("NullPointerException").count(), 1, "null check before header unbox: {read}");
     }
 
     #[test]
@@ -52584,3 +52616,7 @@ mod class_superclass_contracts;
 #[cfg(test)]
 #[path = "stdlib_url_symbol_tests.rs"]
 mod url_symbol_contracts;
+
+#[cfg(test)]
+#[path = "stdlib_boolean_value_contracts.rs"]
+mod boolean_value_contracts;

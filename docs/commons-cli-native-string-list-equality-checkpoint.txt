@@ -1,0 +1,60 @@
+A1028 NATIVE STRING LIST EQUALITY — VERIFIED COMPONENT, GOAL ACTIVE
+
+The actual CLI observer List.equals(Arrays.asList("tail")) failure now has a
+general native lowering. Each operand keeps its original Rc/Arc storage. The
+actual selected default List/String operation stages receiver and RHS once,
+checks receiver null after RHS completion, then snapshots each actual backing
+in a separate loan scope. A producer-owned pure kernel compares ordered nullable
+String UTF16 values. Java reference identity paths remain distinct.
+
+Whole-path repairs include actual nullable expanded Arrays.asList child birth,
+the default scalar Boolean.booleanValue consumer, and exact logical primitive
+Boolean return/getter/non-null metadata for enclosing overload resolution.
+Source/binder/foreign and selected replacement backends retain refusal gates.
+No Java corpus or generated body is patched. The maintained native fixture
+retains null elements, array backing mutation, identities, boxed Boolean,
+receiver/RHS effects, null receiver and original throwing-RHS identity checks.
+
+Evidence (local scratch, intentionally uncommitted):
+- .tmp/a1027-native-string-list-units-r2/RESULT.json: compiler16 PASS.
+- .tmp/a1028-native-string-list-units-r1/RESULT.json: compiler21 PASS/1 FAIL.
+  All16 above and new Boolean3 pass. The sole failure was a stale Character
+  test forbidding legitimate header char_value() anywhere in generated output.
+  Its correction selects the actual source owner/read method and checks primitive
+  overload, one header unbox and one null check; no Character runtime change.
+- .tmp/a1028-native-boxed-logical-units-r1/RESULT.json: corrected logical6 PASS,
+  21.27s. These are separate compiler checkpoints, not a claimed fresh22 pass.
+- .tmp/a1028-native-string-list-runtime-r1/RESULT.json: fresh ordinary build
+  plus maintained original-Java/native fixture1 PASS, 70.36s. Translation failures0,
+  generated Rust compile errors0. Actual runtime PATH empty/JAVA_HOME invalid.
+- .tmp/a1028-native-string-list-preservation-r1/RESULT.json: same authenticated
+  producer pair; callback2 PASS135.79s, Numbers2 PASS22.10s, RNG1 PASS3.79s,
+  CSV1 PASS10.81s. Every standalone host uses RUST_MIN_STACK=8388608.
+  All terminal source/tool/artifact guards equal; all started children reaped.
+  After verification, documentation was updated and one trailing blank line
+  removed from native_operation_backend.rs; no Rust tokens changed.
+- .tmp/a1028-fresh-native-string-list-audit.txt: independent actual emitted
+  source audit, producer hash bookends and fixture-scope evidence.
+
+Authenticated ordinary producer pair:
+ CLI /tmp/java2rust-a1028-native-string-list-runtime-r1/target/debug/new-java2rust
+ SHA256 a8a291a1b6eee3812461a076e99bc25e45a32da237a670395830806dc66ee647
+ regular rlib /tmp/java2rust-a1028-native-string-list-runtime-r1/target/debug/libnew_java2rust.rlib
+ SHA256 69c2da928ad5391b30d1750a4cf4511289247ba7fa0d2119b69549c76f7d5267
+
+Earlier A1026/A1027 failed native attempts and the separate bb24 diagnostic
+consumer are historical, not acceptance. They exposed the Boolean lowering,
+nullable producer and frontend applicability boundaries repaired here.
+
+Repeatable recipe: verify-native-translator-contracts.py --cohort
+native-string-list-equals --units-only; then a fresh ordinary build with
+--cohort native-string-list-equals-runtime; then reuse that authenticated
+checkpoint with --cohort native-cli-character-capture-preservation. Each command
+requires distinct fresh --out and --build-root; --source-template can share
+identical immutable sources without granting producer reuse authority.
+
+Latest complete CLI measurement remains A1022FAIL5. No fresh whole29 compile
+or complete CLI parity/admission pass follows from this component. PosixParser
+completed-constructor publication and parent-class projection remain planned
+native work, alongside exact declaration/body admission and final delivery gates.
+All26 production files and their pin remain unchanged. No production JVM fallback.

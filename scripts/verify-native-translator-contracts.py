@@ -488,8 +488,46 @@ UNIT_CONTRACTS['native-cli-first-refusal-diagnostics'] = [
 UNIT_ONLY_COHORTS.add('native-list-equals-diagnostic')
 COHORTS['native-list-equals-diagnostic'] = {}
 UNIT_CONTRACTS['native-list-equals-diagnostic'] = [
-    'lower::native_list_equals_contracts::original_retained_list_equals_arrays_as_list_first_decline_diagnostic',
+    'lower::native_list_equals_contracts::original_retained_string_list_equals_preserves_both_native_domains',
     'lower::native_list_equals_contracts::original_list_equals_null_keeps_the_existing_early_receiver_check',
+]
+
+
+COHORTS['native-string-list-equals'] = {'native_string_list_equals_contracts': None}
+COHORTS['native-string-list-equals-runtime'] = {'native_string_list_equals_contracts': None}
+UNIT_ONLY_COHORTS.add('native-boolean-value-diagnostic')
+COHORTS['native-boolean-value-diagnostic'] = {}
+UNIT_CONTRACTS['native-boolean-value-diagnostic'] = [
+    'lower::native_boolean_value::contracts::original_boolean_value_reads_complete_nullable_and_checked_receivers_once',
+]
+UNIT_ONLY_COHORTS.add('native-boxed-value-logical-contracts')
+COHORTS['native-boxed-value-logical-contracts'] = {}
+UNIT_CONTRACTS['native-boxed-value-logical-contracts'] = [
+    'stdlib::boolean_value_contracts::boolean_value_logical_metadata_is_exact_primitive_getter',
+    'stdlib::boolean_value_contracts::boolean_value_logical_result_selects_primitive_source_overload',
+    'stdlib::boolean_value_contracts::boolean_value_logical_schema_keeps_source_owner_and_replacement_admission_separate',
+    'stdlib::boxed_character_call_contracts::boxed_character_call_has_one_logical_value_contract',
+    'stdlib::boxed_character_call_contracts::boxed_character_call_resolves_the_primitive_source_overload',
+    'stdlib::boxed_character_call_contracts::boxed_character_call_keeps_source_character_member_selection',
+]
+
+UNIT_CONTRACTS['native-string-list-equals'] = [
+    *UNIT_CONTRACTS['native-list-equals-diagnostic'],
+    *UNIT_CONTRACTS['native-boxed-value-logical-contracts'],
+    'native_string_list_kernel_contracts::native_string_list_snapshot_kernel_preserves_null_order_utf16_and_headers',
+    'lower::native_string_list_equals::contracts::original_native_string_list_equals_uses_independent_owned_domains',
+    'lower::native_string_list_equals::contracts::original_native_string_list_equals_refuses_selected_method_type_and_constructor_replacements',
+    'lower::native_string_list_equals::contracts::original_native_string_list_equals_declines_source_string_list_and_binder_domains',
+    'lower::native_string_list_equals::contracts::original_native_string_list_equals_checks_nominal_and_declared_varargs_contracts',
+    'lower::native_boolean_value::contracts::original_boolean_value_reads_complete_nullable_and_checked_receivers_once',
+    'lower::native_boolean_value::contracts::original_boolean_value_rejects_same_bool_member_type_and_constructor_replacements',
+    'lower::native_boolean_value::contracts::original_boolean_value_rejects_source_and_type_binder_receivers',
+    'lower::arrays_as_list_birth::contracts::original_nullable_varargs_birth_preserves_actual_child_and_nominal_descriptor',
+    'lower::arrays_as_list_birth::contracts::original_inline_nullable_list_equals_uses_actual_nullable_factory_storage',
+    'lower::arrays_as_list_birth::contracts::original_nullable_varargs_birth_refuses_array_backing_null_array_and_backend_replacement',
+    'lower::nullable_list_ingress_contracts::cast_null_reference_list_ingress_preserves_nullable_elements_until_consumer',
+    'lower::nullable_list_ingress_contracts::reference_null_predicate_preserves_reference_array_and_source_selection_boundaries',
+    'lower::nullable_list_ingress_contracts::lone_untyped_null_is_a_null_varargs_array_not_a_nullable_element',
 ]
 
 

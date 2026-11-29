@@ -70,7 +70,7 @@ class P {
 "#;
 
 #[test]
-fn original_retained_list_equals_arrays_as_list_first_decline_diagnostic() {
+fn original_retained_string_list_equals_preserves_both_native_domains() {
     let batch = native_path_original_contracts::prepared_original_batch(vec![("P.java", SOURCE)]);
     for name in ["compare", "ordered"] {
         let (ctx, _uncompleted_env, method) =
@@ -84,16 +84,15 @@ fn original_retained_list_equals_arrays_as_list_first_decline_diagnostic() {
         let decisions = observe.take();
         let rust = emit::emit_file(&RustFile { items: vec![RustItem::Function(function)] });
         eprintln!("LIST_EQUALS_DIAGNOSTIC method={name} original={:?} rust={rust}\n decisions={decisions:#?}", method.span);
-        assert!(!decisions.is_empty(), "DIAGNOSTIC_NOT_WIRED: natural selector hooks required");
-        if name == "compare" {
-            // A pure syntax-only Vec/List packet is NOT the retained failure.
-            assert!(decisions.iter().any(|row| row.stage == "comparison-entry"
-                && row.detail.contains("shared: true")),
-                "NONREPRODUCTION: no actual retained producer; no fullCLI fix claim: {decisions:#?}");
-            assert!(decisions.iter().any(|row| row.stage.starts_with("refused-")
-                || row.stage == "selected-value"),
-                "must record an actual terminal natural decision, not inferred hypothetical refusal");
-        }
+        assert!(rust.contains("java_native_string_list_snapshot_equals"),
+            "the selected logical comparison must own a backing-aware kernel: {rust}");
+        assert!(!rust.contains("compile_error!"), "{rust}");
+        assert!(decisions.iter().any(|row| row.stage == "operand-entry"
+            && row.detail.contains("shared: true")),
+            "must retain the natural shared producer: {decisions:#?}");
+        assert!(decisions.iter().any(|row| row.stage == "selected-string-list-value"),
+            "must consume the selected String-list comparison receipt: {decisions:#?}");
+        assert!(!rust.contains(".as_ref() == Some(&vec!"), "{rust}");
     }
 }
 

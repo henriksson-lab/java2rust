@@ -1710,6 +1710,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             file.items.push(recipe);
         }
     }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeStringListEquals) {
+        file.items.push(crate::stdlib::java_native_string_list_equals_support_item());
+    }
     if uses_native_properties {
         // These are dependencies of the selected fixed native kernel, even
         // constructor-only programs require the method signature types.
@@ -40746,6 +40749,12 @@ fn lower_expr_with_refinements(
     }
     if let Some(reason)=invalid_invocation_expr(expr){return invalid_invocation_projection(&reason);}
 
+    if let Some(value) = native_boolean_value::lower(expr, env, ctx, refinements) {
+        return value;
+    }
+    if let Some(value) = native_string_list_equals::lower(BinaryOp::Eq, expr, env, ctx, refinements) {
+        return value;
+    }
     let diagnostic = source_parameter_null_diagnostic(expr, env, ctx);
     let ctx = LowerCtx {
         null_diagnostic: diagnostic.as_ref(),
@@ -70526,6 +70535,7 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = arrays_as_list_birth::nullable_varargs_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = source_object_clone::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = physical_source_erased_result_shape(expr, ctx) { return actual; }
     if let Some(actual) = crate::expr_shape::native_throwable_accessor_result_shape(expr, env, ctx.expr_shape_context()) { return actual; }
@@ -83638,6 +83648,9 @@ fn lower_negated_java_equality_call_expr(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if let Some(value) = native_string_list_equals::lower(BinaryOp::Ne, expr, env, ctx, refinements) {
+        return Some(value);
+    }
     let Expr::Call {
         receiver,
         name,
@@ -85252,7 +85265,8 @@ fn lower_native_comparison_operand(
 ) -> Option<(RustExpr, RustSlotShape)> {
     // A source <M> M identity result carries the argument's complete stored
     // children, including nullability absent from its Java nominal spelling.
-    let produced = source_method_type_param_return_argument_shape(expr, env, ctx);
+    let produced = source_method_type_param_return_argument_shape(expr, env, ctx)
+        .or_else(|| arrays_as_list_birth::nullable_varargs_shape(expr, env, ctx));
     #[cfg(test)]
     native_list_equals_contracts::record("operand-entry", || format!(
         "expr_ptr={:p} expr={expr:?} supplied={shape:?} produced={produced:?}", expr));
@@ -95011,6 +95025,14 @@ fn lower_expr_for_slot_with_refinements(
     }
     if let Some(bound) = current_self_field_read_with_explicit_receiver(expr, env, ctx) {
         return lower_expr_for_slot_with_refinements(&bound, env, slot, ctx, refinements);
+    }
+    if let Some(value) = native_boolean_value::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value,
+            RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Boolean)), &slot, ctx.facts);
+    }
+    if let Some(value) = native_string_list_equals::lower(BinaryOp::Eq, expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value,
+            RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Boolean)), &slot, ctx.facts);
     }
     let diagnostic = source_parameter_null_diagnostic(expr, env, ctx);
     let ctx = LowerCtx {
@@ -159967,3 +159989,11 @@ mod nullable_array_result_contracts;
 #[cfg(test)]
 #[path = "lower_native_list_equals_contracts.rs"]
 mod native_list_equals_contracts;
+
+#[path = "lower_native_string_list_equals.rs"]
+mod native_string_list_equals;
+
+#[path = "lower_native_boolean_value.rs"]
+mod native_boolean_value;
+#[path = "lower_arrays_as_list_birth.rs"]
+mod arrays_as_list_birth;

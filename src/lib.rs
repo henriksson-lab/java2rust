@@ -77,6 +77,7 @@ mod scoped_type_parameters;
 mod original_binder_body_scopes;
 mod original_string_type_binding;
 mod native_jdk_string;
+mod native_operation_backend;
 mod java_charset_assets;
 mod java_text_case_assets;
 mod java_date_assets;
@@ -96,6 +97,7 @@ pub enum RuntimeSupport {
     CheckedIterator,
     CheckedEnumeration,
     CheckedProperties,
+    NativeStringListEquals,
     JavaPathArgument,
     NativeFile,
     NativeFileReference,
@@ -117,6 +119,7 @@ impl RuntimeSupport {
             "checked-iterator" => Some(Self::CheckedIterator),
             "checked-enumeration" => Some(Self::CheckedEnumeration),
             "checked-properties" => Some(Self::CheckedProperties),
+            "native-string-list-equals" => Some(Self::NativeStringListEquals),
             "java-path-argument" => Some(Self::JavaPathArgument),
             "native-file" => Some(Self::NativeFile),
             "native-file-reference" => Some(Self::NativeFileReference),
@@ -139,6 +142,7 @@ impl RuntimeSupport {
             Self::CheckedIterator => stdlib::java_iterator_runtime_support_item(),
             Self::CheckedEnumeration => stdlib::java_enumeration_runtime_support_item(),
             Self::CheckedProperties => stdlib::java_properties_runtime_support_item(),
+            Self::NativeStringListEquals => stdlib::java_native_string_list_equals_support_item(),
             Self::JavaPathArgument => rust_ir::RustItem::Raw(include_str!("java_path_arg.rs").replace("__JAVA_FILE_STRING__", "JavaFilePathString")),
             Self::NativeFile => stdlib::java_file_runtime_support_item(false),
             Self::NativeFileReference => stdlib::java_file_runtime_support_item(true),
@@ -5253,3 +5257,7 @@ mod diagnostic_output_contracts {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "native_string_list_kernel_contracts.rs"]
+mod native_string_list_kernel_contracts;

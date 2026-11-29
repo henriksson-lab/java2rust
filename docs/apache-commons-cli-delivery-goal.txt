@@ -1,3 +1,13 @@
+A1028 NATIVE STRING LIST EQUALITY VERIFIED — GOAL ACTIVE
+Read docs/commons-cli-native-string-list-equality-checkpoint.txt. Actual-call
+native List/String equality preserves independent owners and live array backing;
+nullable factory birth, scalar Boolean consumer and frontend logical model joined.
+Compiler16 then21/22 (stale Character assertion), corrected logical6 PASS across
+separate checkpoints. Fresh ordinary native fixture1 and preservation6 PASS,
+actual8MiB, final guards/reapedtrue. No new fullCLI measurement or acceptance;
+latest whole crate remains A1022FAIL5. Posix publication/parent projection and
+exact admission/final gates remain. All26/pins/native-only scope preserved.
+
 A1025 LIST EQUALITY FIRST REFUSAL MEASURED — GOAL ACTIVE
 Read docs/commons-cli-list-equals-first-refusal.txt. Original-backed method
 reproduces the fullCLI mismatch: both native operand conversions succeed, then
