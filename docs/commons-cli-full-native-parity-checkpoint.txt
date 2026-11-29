@@ -1,0 +1,54 @@
+A1040 COMPLETE CLI COMPILES AND ORIGINAL/NATIVE30 MATCH — GOAL UNFULFILLED
+
+Fresh complete baseline:
+ /big/temp/java2rust-a1040-full-cli-native-baseline-r1/RESULT.json
+Status COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE.
+All26 production files remain at 698b238276c0e22e97e4aec703a0b00201d29666,
+plus unchanged observers3; source resources0. Independent original javac PASS.
+Exact declaration census: production541 (type31, constructor31, field155,
+method323, static_initializer1); observer79, with derived entries separately
+recorded. All29 emitted, whole Rust crate Cargo check PASS0 errors. Generation,
+parse, unsupported statement/member/expression, stubbed constant and invalid
+pattern counts are all0. Final guards, full status census and child reaping TRUE.
+
+Authenticated ordinary producer pair from the successful A1039r2 checkpoint:
+ CLI /tmp/java2rust-a1039-runtime-repair-green-r2/target/debug/new-java2rust
+ SHA256 89653361fbb5f2e49b0874e513609a7f6ede541ff51119ccd05c36d7d93a6a5b
+ regular-rlib SHA256
+ fc058aa859d7d7c9285f2ba441eafdafc5007d252f1f6e0c70703abe7b539b8c
+Only the two reviewed checkpoint documentation files differed from its frozen
+source. General fixes are committed in f57f028. Unverified array work stays out.
+
+Behavioral execution:
+ /big/temp/java2rust-a1040-full-cli-native-diagnostic-r1/RESULT.json
+Status DIAGNOSTIC_PARITY_ONLY_NOT_BODY_ADMISSION; accepted booleans remain false.
+Fresh original and generated CliNativeAcceptanceOracle entries both exit0;
+stdout byte-equal across all30 rows; both stderr streams empty. Stdout SHA256:
+ 025e3f998149a6f331b18ba4ba7bebf4a24cc4a4cd23265573fded9f5e73773a
+Coverage includes parsing, groups, builders, generic selectors, converters,
+errors/causes, nulls, mutable callbacks/aliases, constructor access and help text.
+The previously failing errors.payloads, converter.filePathOpen and rawResultTiming
+cases now pass. Java pins, observers and generated bodies were not patched.
+
+The reviewed thin native caller only installs declared process/security inputs,
+registers the main thread and enters translated SOURCE. Runtime fixture data is
+reset independently for original/native launches and removed after reaping.
+Actual RUST_MIN_STACK=8388608; native PATH empty, JAVA_HOME invalid. Readelf NEEDED
+contains libgcc_s, libm, libc and the platform loader, no JVM/JNI library. Source
+marker guards reject Java-launch/JNI references; these checks are recorded
+diagnostic assurance, not a substitute for final whole-scope admission.
+Final source/artifact guards, fixture cleanup and child reaping TRUE.
+
+Remaining acceptance work:
+Unmodelled types394, call sites123, facade methods67, upcast conversions59 remain
+unadmitted. Noop call scanner0 does not prove these definitions unreachable.
+Every production declaration/body/capability still needs exact final-output
+accounting. Static review also finds missing executable reflection/publication
+for some already native dependencies, including Properties and String. Local/
+synchronized Properties identity and String initialization need whole-path plans
+before a new repair campaign. This is missing implementation/evidence, not a
+demonstrated need for a JVM. No CLI shim or corpus switch is authorized.
+
+Measured pipeline time: generation2583.854s, assembly349.846s, Cargo11.092s,
+total2950.398s. These are current timings; historical A1035 was faster. Host
+conditions and code changed, so this alone does not isolate a performance cause.

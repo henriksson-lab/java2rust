@@ -1,3 +1,12 @@
+A1040 FRESH FULL CLI COMPILES AND ORIGINAL/NATIVE30 MATCH — GOAL ACTIVE
+Read docs/commons-cli-full-native-parity-checkpoint.txt. Exact26+3 scope,
+originaljavac/census PASS, wholeRust PASS0 errors and source/artifactguards/reaped
+TRUE. Fresh original/native30 stdout byte-equal, emptystderr, actual8MiB, thin
+caller and controlled filefixture. No JVM runtime. This is diagnostic parity,
+not full admission: 394types/123calls/67facades/59upcasts remain unadmitted;
+known native dependency reflection/publication gaps also remain. Fullscope/pin,
+explicit open-world boundary and no-autonomous-shim/corpus-switch rule intact.
+
 A1039 NATIVE RUNTIME REFERENCE CONTRACTS VERIFIED — GOAL ACTIVE
 Read docs/commons-cli-native-runtime-contract-checkpoint.txt. Focused15,
 original/native regressions3 and selected preservation6 PASS on a fresh ordinary
