@@ -14,7 +14,7 @@ use new_java2rust::original_java_authority::OriginalTypeUnitRole;
 fn main() -> ExitCode {
     let Some((args, source_policy)) = parse_args_with_source_inputs(env::args().skip(1)) else {
         eprintln!(
-            "usage: new-java2rust [--context-dir dir] [--context-dir-emitted] [--context-source-summary-dir dir] [--context-dir-package dir:package.prefix] [--facts facts.txt] [--external-pack-manifest pack.txt] <file.java>\n       new-java2rust translate-batch --primary dir [--primary-file relative/or/absolute.java ...] [--emit-primary-file relative/or/absolute.java ...] --out-dir dir [--generated-dir dir] [--jobs n, default 10] [--phase-events path] [--worker-events path] [--context-dir dir] [--context-dir-emitted] [--context-source-summary-dir dir] [--context-dir-package dir:package.prefix] [--facts facts.txt] [--external-pack-manifest pack.txt]\n       new-java2rust resolver-bench [--source-root mode:path] [--source-root-package mode:path:package.prefix] [--no-builtin-external-packs] [--builtin-external-pack name] [--facts facts.txt] [--external-pack-manifest pack.txt] <dir>\n       new-java2rust count-invalid-patterns <file.rs>"
+            "usage: new-java2rust [--context-dir dir] [--context-dir-emitted] [--context-source-summary-dir dir] [--context-dir-package dir:package.prefix] [--facts facts.txt] [--external-pack-manifest pack.txt] <file.java>\n       new-java2rust translate-batch --primary dir [--primary-file relative/or/absolute.java ...] [--emit-primary-file relative/or/absolute.java ...] [--diagnostic-output-primary-file relative/or/absolute.java ...] --out-dir dir [--generated-dir dir] [--jobs n, default 10] [--phase-events path] [--worker-events path] [--context-dir dir] [--context-dir-emitted] [--context-source-summary-dir dir] [--context-dir-package dir:package.prefix] [--facts facts.txt] [--external-pack-manifest pack.txt]\n       new-java2rust resolver-bench [--source-root mode:path] [--source-root-package mode:path:package.prefix] [--no-builtin-external-packs] [--builtin-external-pack name] [--facts facts.txt] [--external-pack-manifest pack.txt] <dir>\n       new-java2rust count-invalid-patterns <file.rs>"
         );
         eprintln!(
             "       new-java2rust emit-runtime-support <floating-point-display|lossless-java-text|checked-iterator|checked-enumeration|checked-properties|java-path-argument|native-file|native-file-reference|native-path|native-print-writer-core|native-process|native-url|native-reflection|native-date-environment|native-date|class-initialization>"
@@ -180,6 +180,7 @@ fn main() -> ExitCode {
         primary_path,
         primary_files,
         emit_primary_files,
+        diagnostic_output_primary_files,
         out_dir,
         generated_dir,
         external_inputs,
@@ -196,6 +197,7 @@ fn main() -> ExitCode {
             &primary_path,
             &primary_files,
             &emit_primary_files,
+            &diagnostic_output_primary_files,
             &out_dir,
             generated_dir.as_deref(),
             &external_inputs,
@@ -332,6 +334,7 @@ enum Args {
         primary_path: String,
         primary_files: Vec<String>,
         emit_primary_files: Vec<String>,
+        diagnostic_output_primary_files: Vec<String>,
         out_dir: String,
         generated_dir: Option<String>,
         external_inputs: ExternalInputPaths,
@@ -719,6 +722,7 @@ fn parse_args_inner(
         let mut primary_path = None;
         let mut primary_files = Vec::new();
         let mut emit_primary_files = Vec::new();
+        let mut diagnostic_output_primary_files = Vec::new();
         let mut out_dir = None;
         let mut generated_dir = None;
         let mut jobs = 10usize;
@@ -737,6 +741,8 @@ fn parse_args_inner(
                 primary_files.push(args.next()?);
             } else if arg == "--emit-primary-file" {
                 emit_primary_files.push(args.next()?);
+            } else if arg == "--diagnostic-output-primary-file" {
+                diagnostic_output_primary_files.push(args.next()?);
             } else if arg == "--out-dir" {
                 out_dir = Some(args.next()?);
             } else if arg == "--generated-dir" {
@@ -767,10 +773,12 @@ fn parse_args_inner(
                 return None;
             }
         }
+        if !emit_primary_files.is_empty() && !diagnostic_output_primary_files.is_empty() { return None; }
         return Some(Args::TranslateBatch {
             primary_path: primary_path?,
             primary_files,
             emit_primary_files,
+            diagnostic_output_primary_files,
             out_dir: out_dir?,
             generated_dir,
             external_inputs,
@@ -1006,6 +1014,7 @@ fn run_translate_batch(
     primary_path: &str,
     primary_files: &[String],
     emit_primary_files: &[String],
+    diagnostic_output_primary_files: &[String],
     out_dir: &str,
     generated_dir_override: Option<&str>,
     external_inputs: &ExternalInputPaths,
@@ -1018,6 +1027,9 @@ fn run_translate_batch(
     worker_events_path: Option<&str>,
     source_policy: &CliSourceInputPolicy,
 ) -> Result<(), String> {
+    if !emit_primary_files.is_empty() && !diagnostic_output_primary_files.is_empty() {
+        return Err("diagnostic output selector cannot be combined with --emit-primary-file".into());
+    }
     let command_start = Instant::now();
     fs::create_dir_all(out_dir).map_err(|err| format!("failed to create {out_dir}: {err}"))?;
     append_batch_phase_event(
@@ -1028,6 +1040,9 @@ fn run_translate_batch(
         primary_path,
     )?;
 
+    if diagnostic_output_primary_files.is_empty() && Path::new(out_dir).join("diagnostic-output-selection.json").exists() {
+        return Err("output directory contains a diagnostic-only marker; choose a fresh directory".into());
+    }
     let input_start = Instant::now();
     let primary_paths = selected_primary_paths(primary_path, primary_files)?;
     let mut primary_discovery = Vec::new();
@@ -1090,6 +1105,13 @@ fn run_translate_batch(
         .unwrap_or_else(|| Path::new(out_dir).join("generated"));
     fs::create_dir_all(&generated_dir)
         .map_err(|err| format!("failed to create {}: {err}", generated_dir.display()))?;
+    if !diagnostic_output_primary_files.is_empty() && fs::read_dir(&generated_dir)
+        .map_err(|error|error.to_string())?.next().is_some() {
+        return Err("diagnostic output requires an empty fresh generated directory".into());
+    }
+    if diagnostic_output_primary_files.is_empty() && generated_dir.join("diagnostic-output-selection.json").exists() {
+        return Err("generated directory is diagnostic-only; choose a fresh directory".into());
+    }
 
     append_batch_phase_event(
         phase_events_path,
@@ -1161,10 +1183,27 @@ fn run_translate_batch(
         }
         Some(paths)
     };
+    let diagnostic_paths = if diagnostic_output_primary_files.is_empty() { None } else {
+        let paths=cached_emission_paths(primary_path,diagnostic_output_primary_files,&primary_sources)?;
+        if paths.is_empty() { return Err("diagnostic output selection is empty".into()); }
+        if let Some(path)=paths.iter().find(|path|!primary_sources.iter().any(|source|source.path()==path.as_str())) {
+            return Err(format!("diagnostic output is not an analyzed primary: {path}"));
+        }
+        Some(paths.into_iter().collect::<std::collections::BTreeSet<_>>())
+    };
+    let diagnostic_marker_path=Path::new(out_dir).join("diagnostic-output-selection.json");
+    if let Some(paths)=&diagnostic_paths {
+        let marker=diagnostic_output_marker(&primary_sources,&context_units,&summary_units,context_dirs_are_emitted,paths,external_inputs,"PREPARING",None)?;
+        write_diagnostic_output_marker(&diagnostic_marker_path,&marker)?;
+        write_diagnostic_output_marker(&generated_dir.join("diagnostic-output-selection.json"),&marker)?;
+    }
     let mut translation_options = new_java2rust::BatchTranslationOptions::new(jobs, event_sink)
         .with_completion_sink(completion_sink);
     if let Some(emission_paths) = emission_paths {
         translation_options = translation_options.with_emission_paths(emission_paths);
+    }
+    if let Some(paths)=&diagnostic_paths {
+        translation_options=translation_options.with_diagnostic_output_paths(paths.iter().cloned());
     }
     let report = if let Some(binding) = type_binding {
         new_java2rust::translate_batch_sources_with_context_sources_summary_sources_and_options_and_original_type_context(
@@ -1177,6 +1216,12 @@ fn run_translate_batch(
             &external_facts, &translation_options,
         )
     };
+    if let Some(paths)=&diagnostic_paths {
+        assert!(report.output_scope().diagnostic_only());
+        let marker=diagnostic_output_marker(&primary_sources,&context_units,&summary_units,context_dirs_are_emitted,paths,external_inputs,"DIAGNOSTIC_PARTIAL_OUTPUT",Some(&report))?;
+        write_diagnostic_output_marker(&diagnostic_marker_path,&marker)?;
+        write_diagnostic_output_marker(&generated_dir.join("diagnostic-output-selection.json"),&marker)?;
+    }
     if let Some(err) = checkpoint_error
         .lock()
         .expect("batch checkpoint error lock poisoned")
@@ -1343,13 +1388,51 @@ fn run_translate_batch(
     append_batch_phase_event(
         phase_events_path,
         "batch_command_end",
-        "ok",
+        if report.output_scope().diagnostic_only() { "diagnostic_partial_output" } else { "ok" },
         command_start.elapsed().as_millis(),
         primary_path,
     )?;
     print_diagnostics(&fact_diagnostics);
     input_plan.validate_unchanged().map_err(|e| format!("source input changed: {e}"))?;
     Ok(())
+}
+
+fn diagnostic_output_marker(
+    sources:&[new_java2rust::BatchSource], context:&[(PathBuf,String)], summaries:&[(PathBuf,String)], contexts_are_emitted:bool, requested:&std::collections::BTreeSet<String>,
+    external:&ExternalInputPaths,status:&str,report:Option<&new_java2rust::BatchTranslationReport>,
+)->Result<serde_json::Value,String> {
+    use sha2::{Digest,Sha256};
+    let fingerprint=|path:&str|->Result<serde_json::Value,String>{
+        let bytes=fs::read(path).map_err(|error|format!("diagnostic input {path}: {error}"))?;
+        Ok(serde_json::json!({"path":path,"current_file_sha256":format!("{:x}",Sha256::digest(&bytes)),"provenance":"current file observation; not a retained loaded-provider snapshot"}))
+    };
+    let retained_text=|path:&str,source:&str|serde_json::json!({"path":path,"retained_decoded_utf8_sha256":format!("{:x}",Sha256::digest(source.as_bytes())),"provenance":"retained source text actually supplied to preparation; not original encoded bytes"});
+    let primary=sources.iter().map(|source|retained_text(source.path(),source.source())).collect::<Vec<_>>();
+    let facts=external.facts_paths.iter().map(|path|fingerprint(path)).collect::<Result<Vec<_>,_>>()?;
+    let manifests=external.pack_manifest_paths.iter().map(|path|fingerprint(path)).collect::<Result<Vec<_>,_>>()?;
+    let context_inputs=context.iter().map(|(path,source)|Ok(retained_text(path.to_str().ok_or_else(||"non UTF8 context path".to_owned())?,source))).collect::<Result<Vec<_>,String>>()?;
+    let summary_inputs=summaries.iter().map(|(path,source)|Ok(retained_text(path.to_str().ok_or_else(||"non UTF8 summary path".to_owned())?,source))).collect::<Result<Vec<_>,String>>()?;
+    let omitted=sources.iter().filter(|source|!requested.contains(source.path())).map(|source|source.path()).collect::<Vec<_>>();
+    Ok(serde_json::json!({
+        "schema":"java2rust.diagnostic-output-selection.v1", "status":status,
+        "purpose":"partial-output-original-context-diagnostic", "acceptance_eligible":false,
+        "whole_cli_accepted":false,"native_translation_accepted":false,
+        "analyzed_primary_inputs":primary,"declared_deployment_primary_paths":sources.iter().map(|source|source.path()).collect::<Vec<_>>(),
+        "requested_body_paths":requested,"not_lowered_in_diagnostic":omitted,
+        "output_selection_error":report.and_then(|report|report.output_selection_error()),
+        "actual_translation_record_paths":report.map(|report|report.translations().iter().map(|translation|translation.path()).collect::<Vec<_>>()),
+        "context_source_inputs":context_inputs,"summary_source_inputs":summary_inputs,"context_sources_declared_emitted":contexts_are_emitted,
+        "provider_fact_current_file_observations":facts,"external_pack_manifest_current_file_observations":manifests,
+        "builtin_pack_names":external.builtin_pack_names,"builtin_packs_enabled":external.enable_builtin_external_packs,
+        "provider_implementation_and_resource_census":"authenticated deployment recipe must bookend loaded-provider inputs, raw encoded source snapshots, implementation and resources; current file observations are not analyzed-byte authority",
+        "omitted_body_admission":"unproved; no delivered program is claimed",
+        "omitted_body_runtime_needs":"unproved; per-body lowering was not run"
+    }))
+}
+fn write_diagnostic_output_marker(path:&Path,marker:&serde_json::Value)->Result<(),String> {
+    let part=path.with_extension("json.part");
+    let bytes=serde_json::to_vec_pretty(marker).map_err(|error|error.to_string())?;
+    fs::write(&part,bytes).and_then(|()|fs::rename(&part,path)).map_err(|error|format!("diagnostic marker {}: {error}",path.display()))
 }
 
 fn stable_hash_hex(value: &str) -> String {
@@ -3345,6 +3428,7 @@ impl Other {
                 primary_path: "src/main/java".to_string(),
                 primary_files: vec!["pkg/A.java".to_string(), "/checkout/pkg/B.java".to_string(),],
                 emit_primary_files: vec!["pkg/A.java".to_string()],
+                diagnostic_output_primary_files: Vec::new(),
                 out_dir: "out".to_string(),
                 generated_dir: None,
                 external_inputs: ExternalInputPaths::default(),
@@ -4264,5 +4348,33 @@ mod jvm_component_cli_contracts {
         assert_eq!(fs::read(&manifest).unwrap(), b"retained output");
         assert!(!root.join("work").exists());
         fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_output_contracts {
+    use super::*;
+    #[test]
+    fn diagnostic_output_cli_rejects_deployment_filter_combination() {
+        let args=["translate-batch","--primary","src","--diagnostic-output-primary-file","A.java","--out-dir","out"];
+        assert!(matches!(parse_args(args.into_iter().map(str::to_owned)),Some(Args::TranslateBatch{diagnostic_output_primary_files,..})if diagnostic_output_primary_files==vec!["A.java"]));
+        let args=["translate-batch","--primary","src","--emit-primary-file","A.java","--diagnostic-output-primary-file","A.java","--out-dir","out"];
+        assert!(parse_args(args.into_iter().map(str::to_owned)).is_none());
+    }
+    #[test]
+    fn diagnostic_marker_is_ineligible_even_when_every_input_is_selected() {
+        let dir=std::env::temp_dir().join(format!("diagnostic-marker-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&dir).unwrap();let path=dir.join("A.java");fs::write(&path,"class A {}").unwrap();
+        let sources=vec![new_java2rust::BatchSource::new(path.to_str().unwrap(),"class A {}")];
+        let requested=sources.iter().map(|source|source.path().to_owned()).collect();
+        fs::write(&path,"class ChangedOnDisk {}").unwrap();
+        let marker=diagnostic_output_marker(&sources,&[],&[],false,&requested,&ExternalInputPaths::default(),"DIAGNOSTIC_PARTIAL_OUTPUT",None).unwrap();
+        assert_eq!(marker["acceptance_eligible"],false);assert_eq!(marker["native_translation_accepted"],false);
+        assert_eq!(marker["not_lowered_in_diagnostic"].as_array().unwrap().len(),0);
+        assert_eq!(marker["status"],"DIAGNOSTIC_PARTIAL_OUTPUT");
+        { use sha2::{Digest,Sha256};
+          assert_eq!(marker["analyzed_primary_inputs"][0]["retained_decoded_utf8_sha256"],format!("{:x}",Sha256::digest(b"class A {}")));
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 }

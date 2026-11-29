@@ -118,6 +118,30 @@ class DiagnosticFailure(RuntimeError):
     pass
 
 
+def observe_diagnostic_output_markers(translation_root, retain):
+    """Retain the original marker evidence before the runner saves/guards it.
+
+    Presence is authoritative for ineligibility; JSON contents are not parsed.
+    Keep the returned rows even if a later filesystem observation loses a file.
+    """
+    rows = []
+    for marker in sorted(Path(translation_root).rglob('diagnostic-output-selection.json')):
+        retain(marker)
+        rows.append(dict(path=str(marker), sha256=sha(marker)))
+    return rows
+
+
+def require_complete_output_scope(translation_root, summary, observed_markers=()):
+    """Reject partial output; returning does not establish any acceptance gate.
+
+    Historical observations cannot be erased by removing markers before this
+    check. A newly appearing marker or the actual summary flag also refuses.
+    """
+    if (observed_markers or summary.get('diagnostic_output_only') == 'true'
+            or any(Path(translation_root).rglob('diagnostic-output-selection.json'))):
+        raise DiagnosticFailure('Diagnostic-only output is ineligible for full Native acceptance')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('corpus')
@@ -424,7 +448,10 @@ def main():
         if generated.is_dir():
             snapshots[str(generated)] = files_below(generated)
             result['generated_evidence'] = dict(path=str(generated), files=snapshots[str(generated)])
+        result['diagnostic_output_markers'] = observe_diagnostic_output_markers(
+            out / 'translation', retain)
         save(); guard()
+        require_complete_output_scope(out / 'translation', summary, result['diagnostic_output_markers'])
         if not lifecycle_ok(translation_outcome):
             raise DiagnosticFailure('Translation pipeline failed; summary/status/generated evidence preserved')
         if not summary or not summary_producer_matches or not status_census_valid or summary.get('cargo_check') != 'ok':

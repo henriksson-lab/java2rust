@@ -376,6 +376,7 @@ pub struct BatchTranslationOptions {
     event_sink: Option<Arc<BatchTranslationEventSink>>,
     completion_sink: Option<Arc<BatchTranslationCompletionSink>>,
     emission_paths: Option<BTreeSet<String>>,
+    diagnostic_output_paths: Option<BTreeSet<String>>,
 }
 
 impl fmt::Debug for BatchTranslationOptions {
@@ -391,6 +392,7 @@ impl fmt::Debug for BatchTranslationOptions {
                 &self.completion_sink.as_ref().map(|_| "<completion-sink>"),
             )
             .field("emission_paths", &self.emission_paths)
+            .field("diagnostic_output_paths", &self.diagnostic_output_paths)
             .finish()
     }
 }
@@ -402,6 +404,7 @@ impl Default for BatchTranslationOptions {
             event_sink: None,
             completion_sink: None,
             emission_paths: None,
+            diagnostic_output_paths: None,
         }
     }
 }
@@ -413,6 +416,7 @@ impl BatchTranslationOptions {
             event_sink,
             completion_sink: None,
             emission_paths: None,
+            diagnostic_output_paths: None,
         }
     }
 
@@ -433,6 +437,42 @@ impl BatchTranslationOptions {
     pub fn with_emission_paths(mut self, emission_paths: impl IntoIterator<Item = String>) -> Self {
         self.emission_paths = Some(emission_paths.into_iter().collect());
         self
+    }
+
+    /// Diagnose selected bodies after preparing the complete deployment.
+    /// These outputs cannot establish delivery of the declared deployment.
+    /// Combining this selector with emission_paths is rejected before parsing.
+    pub fn with_diagnostic_output_paths(mut self, paths: impl IntoIterator<Item = String>) -> Self {
+        self.diagnostic_output_paths = Some(paths.into_iter().collect());
+        self
+    }
+
+    pub fn diagnostic_output_paths(&self) -> Option<&BTreeSet<String>> {
+        self.diagnostic_output_paths.as_ref()
+    }
+
+    fn validate_output_selection(&self, sources: &[BatchSource]) -> Result<(), String> {
+        let Some(paths) = &self.diagnostic_output_paths else { return Ok(()); };
+        if self.emission_paths.is_some() {
+            return Err("diagnostic output paths cannot be combined with deployment emission paths".into());
+        }
+        if paths.is_empty() { return Err("diagnostic output selection is empty".into()); }
+        if let Some(path) = paths.iter().find(|path| !sources.iter().any(|source| source.path() == path.as_str())) {
+            return Err(format!("diagnostic output is not an analyzed primary: {path}"));
+        }
+        Ok(())
+    }
+
+    fn output_scope(&self, sources: &[BatchSource]) -> BatchOutputScope {
+        let analyzed_primary_paths = sources.iter().map(|source| source.path().to_owned()).collect::<Vec<_>>();
+        let declared_primary_paths = analyzed_primary_paths.iter().filter(|path|self.emission_paths.as_ref().is_none_or(|paths|paths.contains(*path))).cloned().collect::<Vec<_>>();
+        let requested_output_paths = declared_primary_paths.iter().filter(|path|self.diagnostic_output_paths.as_ref().is_none_or(|paths|paths.contains(*path))).cloned().collect();
+        BatchOutputScope { diagnostic_only:self.diagnostic_output_paths.is_some(), analyzed_primary_paths, declared_primary_paths, requested_output_paths }
+    }
+
+    fn lowers_primary(&self, path: &str) -> bool {
+        self.emission_paths.as_ref().is_none_or(|paths|paths.contains(path))
+            && self.diagnostic_output_paths.as_ref().is_none_or(|paths|paths.contains(path))
     }
 
     pub fn emission_jobs(&self) -> usize {
@@ -597,8 +637,26 @@ impl BatchTranslationEvent {
     }
 }
 
+/// Output scope is carried even on preparation errors. Diagnostic output
+/// does not deliver all definitions in its declared deployment inventory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchOutputScope {
+    diagnostic_only: bool,
+    analyzed_primary_paths: Vec<String>,
+    declared_primary_paths: Vec<String>,
+    requested_output_paths: Vec<String>,
+}
+impl BatchOutputScope {
+    pub fn diagnostic_only(&self) -> bool { self.diagnostic_only }
+    pub fn analyzed_primary_paths(&self) -> &[String] { &self.analyzed_primary_paths }
+    pub fn declared_primary_paths(&self) -> &[String] { &self.declared_primary_paths }
+    pub fn requested_output_paths(&self) -> &[String] { &self.requested_output_paths }
+}
+
 #[derive(Debug, Clone)]
 pub struct BatchTranslationReport {
+    output_scope: BatchOutputScope,
+    output_selection_error: Option<String>,
     translations: Vec<BatchTranslation>,
     timings: BatchTranslationTimings,
     analysis_profile: BatchAnalysisProfile,
@@ -606,6 +664,9 @@ pub struct BatchTranslationReport {
 }
 
 impl BatchTranslationReport {
+    pub fn output_scope(&self) -> &BatchOutputScope { &self.output_scope }
+    pub fn output_selection_error(&self) -> Option<&str> { self.output_selection_error.as_deref() }
+
     pub fn translations(&self) -> &[BatchTranslation] {
         &self.translations
     }
@@ -1102,40 +1163,50 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
     options: &BatchTranslationOptions,
     original_type_binding: Option<OriginalTypeSelectionBinding<'_>>,
 ) -> BatchTranslationReport {
+    let output_scope = options.output_scope(primary_sources);
+    if let Err(reason) = options.validate_output_selection(primary_sources) {
+        let translations = primary_sources.iter().map(|source| {
+            let mut diagnostics=DiagnosticBag::new();
+            diagnostics.error("invalid_diagnostic_output_selection",reason.clone());
+            BatchTranslation::new(source.path().to_owned(),String::new(),diagnostics)
+        }).collect();
+        return BatchTranslationReport { output_scope, output_selection_error:Some(reason), translations, timings:Default::default(), analysis_profile:Default::default(), events:Vec::new() };
+    }
+
     if let Err(reason) = validate_original_type_route(original_type_binding, primary_sources.len(), context_sources.len(), summary_sources.len(), Some(primary_sources), external_facts) {
         let translations = primary_sources.iter().map(|source| {
             let mut diagnostics = DiagnosticBag::new();
             diagnostics.error("original_java_authority_mismatch", reason.clone());
             BatchTranslation::new(source.path().to_owned(), String::new(), diagnostics)
         }).collect();
-        return BatchTranslationReport { translations, timings: Default::default(), analysis_profile: Default::default(), events: Vec::new() };
+        return BatchTranslationReport { output_scope: output_scope.clone(), output_selection_error:None, translations, timings: Default::default(), analysis_profile: Default::default(), events: Vec::new() };
     }
     if let Some(context)=&external_facts.original_raw_collection_context {
         let sources=primary_sources.iter().map(BatchSource::source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
         if let Err(reason)=context.validate_original_sources(&sources){
             let translations=primary_sources.iter().map(|source|{let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason.clone());BatchTranslation::new(source.path().to_owned(),String::new(),diagnostics)}).collect();
-            return BatchTranslationReport{translations,timings:Default::default(),analysis_profile:Default::default(),events:Vec::new()};
+            return BatchTranslationReport{ output_scope: output_scope.clone(), output_selection_error:None,translations,timings:Default::default(),analysis_profile:Default::default(),events:Vec::new()};
         }
     }
     if let Some(context)=&external_facts.original_anonymous_class_context {
         let sources=primary_sources.iter().map(BatchSource::source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
         if let Err(reason)=context.validate_companion_contexts(external_facts).and_then(|_|context.validate_original_sources(&sources)){
             let translations=primary_sources.iter().map(|source|{let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason.clone());BatchTranslation::new(source.path().to_owned(),String::new(),diagnostics)}).collect();
-            return BatchTranslationReport{translations,timings:Default::default(),analysis_profile:Default::default(),events:Vec::new()};
+            return BatchTranslationReport{ output_scope: output_scope.clone(), output_selection_error:None,translations,timings:Default::default(),analysis_profile:Default::default(),events:Vec::new()};
         }
     }
     if let Some(context)=&external_facts.original_object_equals_context {
         let sources=primary_sources.iter().map(BatchSource::source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
         if let Err(reason)=context.validate_original_sources(&sources){
             let translations=primary_sources.iter().map(|source|{let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason.clone());BatchTranslation::new(source.path().to_owned(),String::new(),diagnostics)}).collect();
-            return BatchTranslationReport{translations,timings:Default::default(),analysis_profile:Default::default(),events:Vec::new()};
+            return BatchTranslationReport{ output_scope: output_scope.clone(), output_selection_error:None,translations,timings:Default::default(),analysis_profile:Default::default(),events:Vec::new()};
         }
     }
     if let Some(context)=&external_facts.original_object_hash_context {
         let sources=primary_sources.iter().map(BatchSource::source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
         if let Err(reason)=context.validate_companion_contexts(external_facts).and_then(|_|context.validate_original_sources(&sources)){
             let translations=primary_sources.iter().map(|source|{let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason.clone());BatchTranslation::new(source.path().to_owned(),String::new(),diagnostics)}).collect();
-            return BatchTranslationReport{translations,timings:Default::default(),analysis_profile:Default::default(),events:Vec::new()};
+            return BatchTranslationReport{ output_scope: output_scope.clone(), output_selection_error:None,translations,timings:Default::default(),analysis_profile:Default::default(),events:Vec::new()};
         }
     }
     let batch_start = Instant::now();
@@ -1218,7 +1289,7 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
                     let mut diagnostics=parsed.diagnostics;diagnostics.extend(context_diagnostics.clone());
                     BatchTranslation::new(path,String::new(),diagnostics)
                 }).collect();
-                return BatchTranslationReport{translations,timings,analysis_profile:Default::default(),events:Vec::new()};
+                return BatchTranslationReport{ output_scope: output_scope.clone(), output_selection_error:None,translations,timings,analysis_profile:Default::default(),events:Vec::new()};
             }
         }
     };
@@ -1248,7 +1319,7 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
             let mut diagnostics = parsed.diagnostics; diagnostics.extend(context_diagnostics.clone());
             BatchTranslation::new(path, String::new(), diagnostics)
         }).collect();
-        return BatchTranslationReport { translations, timings, analysis_profile: Default::default(), events: Vec::new() };
+        return BatchTranslationReport { output_scope: output_scope.clone(), output_selection_error:None, translations, timings, analysis_profile: Default::default(), events: Vec::new() };
     }
     emit_batch_phase_progress(
         event_sink, "batch_anonymous_preparation", "ok",
@@ -1376,20 +1447,9 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
         "resolver/semantic/representation/signature",
     );
     let global_analysis_start = Instant::now();
-    let mut source_emission=source_emission::SourceEmissionPlan::default();
-    for (path, parsed) in &parsed_primary {
-        if options
-            .emission_paths()
-            .is_none_or(|paths| paths.contains(path))
-        {
-            source_emission.add_program(&parsed.program);
-        }
-    }
-    if context_sources_are_emitted {
-        for parsed in &parsed_context {
-            source_emission.add_program(&parsed.program);
-        }
-    }
+    let source_emission = batch_source_emission_plan(
+        &parsed_primary, &parsed_context, context_sources_are_emitted, options,
+    );
     let prepared_types_result = {
         let inputs = parsed_primary.iter().map(|(_,unit)| &unit.program).chain(parsed_context.iter().map(|unit| &unit.program)).chain(prepared_summary_inputs.iter()).collect::<Vec<_>>();
         type_census.seal_prepared(&source_program, &inputs, original_string_type_binding::PreparedNamespaceMerge::Empty)
@@ -1402,7 +1462,7 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
                 let mut diagnostics=parsed.diagnostics;diagnostics.extend(context_diagnostics.clone());
                 BatchTranslation::new(path,String::new(),diagnostics)
             }).collect();
-            return BatchTranslationReport{translations,timings,analysis_profile:Default::default(),events:Vec::new()};
+            return BatchTranslationReport{ output_scope: output_scope.clone(), output_selection_error:None,translations,timings,analysis_profile:Default::default(),events:Vec::new()};
         }
     };
     let mut context_build = build_batch_translation_context(
@@ -1441,10 +1501,7 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
         .into_iter()
         .enumerate()
         .filter_map(|(index, (path, parsed))| {
-            options
-                .emission_paths()
-                .is_none_or(|emission_paths| emission_paths.contains(&path))
-                .then_some((index, path, parsed))
+            options.lowers_primary(&path).then_some((index, path, parsed))
         })
         .collect::<Vec<_>>();
     let emitted_primary_count = parsed_primary.len();
@@ -1471,7 +1528,7 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
     analysis_profile.primary_files = primary_sources.len();
     analysis_profile.context_files = context_sources.len();
     analysis_profile.summary_files = summary_sources.len();
-    BatchTranslationReport {
+    BatchTranslationReport { output_scope: output_scope.clone(), output_selection_error:None,
         translations,
         timings,
         analysis_profile,
@@ -2213,6 +2270,20 @@ fn emit_batch_translations(
         events.extend(item_events);
     }
     (translations, events)
+}
+
+/// Diagnostic output filtering is intentionally absent here: the full
+/// deployment inventory must reach global representations/signatures/catalogue.
+fn batch_source_emission_plan(
+    primary: &[(String, parser::ParsedProgram)], contexts: &[parser::ParsedProgram],
+    contexts_are_emitted: bool, options: &BatchTranslationOptions,
+) -> source_emission::SourceEmissionPlan {
+    let mut plan=source_emission::SourceEmissionPlan::default();
+    for(path,parsed)in primary {
+        if options.emission_paths().is_none_or(|paths|paths.contains(path)) { plan.add_program(&parsed.program); }
+    }
+    if contexts_are_emitted { for parsed in contexts { plan.add_program(&parsed.program); } }
+    plan
 }
 
 /// Only caller-selected, body-bearing source units own emitted definitions.
@@ -5107,3 +5178,78 @@ mod java_text_parse_exception_tests;
 mod java_class_initialization_state_tests;
 
 pub(crate) mod native_url_original_provider;
+
+#[cfg(test)]
+mod diagnostic_output_contracts {
+    use super::*;
+    fn inputs()->Vec<BatchSource>{vec![
+        BatchSource::new("B.java","class B { static int value() { return 5; } }"),
+        BatchSource::new("A.java","class A { static int run() { return B.value(); } }"),
+    ]}
+    #[test]
+    fn diagnostic_inventory_equals_full_while_legacy_emission_stays_restricted() {
+        let sources=inputs();
+        let parsed=sources.iter().map(|source|(source.path().to_owned(),parser::parse_java_source(source.source()))).collect::<Vec<_>>();
+        let full=BatchTranslationOptions::default();
+        let diagnostic=BatchTranslationOptions::default().with_diagnostic_output_paths(["A.java".into()]);
+        let legacy=BatchTranslationOptions::default().with_emission_paths(["A.java".into()]);
+        let owners=|options:&BatchTranslationOptions|batch_source_emission_plan(&parsed,&[],false,options).java_owners().map(str::to_owned).collect::<BTreeSet<_>>();
+        assert_eq!(owners(&full),BTreeSet::from(["A".into(),"B".into()]));
+        assert_eq!(owners(&diagnostic),owners(&full));assert_eq!(owners(&legacy),BTreeSet::from(["A".into()]));
+        let scope=diagnostic.output_scope(&sources);assert!(scope.diagnostic_only());assert_eq!(scope.declared_primary_paths().len(),2);assert_eq!(scope.requested_output_paths(),&["A.java".to_owned()]);
+    }
+    #[test]
+    fn diagnostic_selected_body_matches_fresh_full_context_serial_and_parallel() {
+        for jobs in [1,2] {
+            let sources=inputs();
+            let run=|options:&BatchTranslationOptions|translate_batch_sources_with_context_sources_summary_sources_and_options(&sources,&[],&[],false,&FactSet::default(),options);
+            let full=run(&BatchTranslationOptions::new(jobs,None));
+            let filtered=run(&BatchTranslationOptions::new(jobs,None).with_diagnostic_output_paths(["A.java".into()]));
+            assert_eq!(full.translations().len(),2);assert_eq!(filtered.translations().len(),1);
+            let a=full.translations().iter().find(|translation|translation.path()=="A.java").unwrap();
+            let selected=&filtered.translations()[0];assert!(!a.diagnostics().has_errors(),"{:?}",a.diagnostics());assert!(!a.rust().is_empty());
+            assert_eq!(a.rust(),selected.rust(),"fresh contexts must not depend on earlier B lowering, jobs={jobs}");
+            assert_eq!(format!("{:?}",a.diagnostics()),format!("{:?}",selected.diagnostics()));
+            assert!(filtered.events().iter().any(|event|event.phase()=="emit_start"&&event.index()==2&&event.path()=="A.java"));
+            assert!(!filtered.events().iter().any(|event|event.phase()=="emit_start"&&event.path()=="B.java"));
+            assert!(filtered.output_scope().diagnostic_only());assert_eq!(filtered.analysis_profile().primary_files(),2);
+        }
+    }
+    #[test]
+    fn diagnostic_invalid_selection_and_all_inputs_never_erase_scope() {
+        let sources=inputs();
+        for options in [
+            BatchTranslationOptions::default().with_diagnostic_output_paths(Vec::<String>::new()),
+            BatchTranslationOptions::default().with_diagnostic_output_paths(["foreign.java".into()]),
+            BatchTranslationOptions::default().with_emission_paths(["A.java".into()]).with_diagnostic_output_paths(["A.java".into()]),
+        ] {
+            let report=translate_batch_sources_with_context_sources_summary_sources_and_options(&sources,&[],&[],false,&FactSet::default(),&options);
+            assert!(report.output_scope().diagnostic_only());assert!(report.output_selection_error().is_some());assert!(!report.translations().is_empty());
+            assert!(report.translations().iter().all(|translation|translation.diagnostics().iter().any(|diagnostic|diagnostic.code()=="invalid_diagnostic_output_selection")));
+            assert!(report.events().is_empty());
+        }
+        let empty=translate_batch_sources_with_context_sources_summary_sources_and_options(&[],&[],&[],false,&FactSet::default(),&BatchTranslationOptions::default().with_diagnostic_output_paths(Vec::<String>::new()));
+        assert!(empty.output_scope().diagnostic_only());assert!(empty.output_selection_error().is_some(),"empty source set cannot hide a selection failure");
+        let options=BatchTranslationOptions::default().with_diagnostic_output_paths(sources.iter().map(|source|source.path().to_owned()));
+        let scope=options.output_scope(&sources);assert!(scope.diagnostic_only());assert_eq!(scope.requested_output_paths().len(),2);
+        // Real owned original metadata for a different source census must
+        // fail validation before preparation, while preserving report scope.
+        use crate::original_java_authority::{OriginalEncoding,OwnedOriginalAnalysisRequest,VerifiedOriginalEnvironment};
+        let dir=std::env::temp_dir().join(format!("diagnostic-original-mismatch-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&dir).unwrap();
+        let original="class AuthenticatedOriginal {}";
+        let path=dir.join("AuthenticatedOriginal.java");std::fs::write(&path,original).unwrap();
+        let parsed=parser::parse_java_source(original);assert!(!parsed.diagnostics.has_errors());
+        let owned=Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{
+            jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:vec![path.clone()],encoding:OriginalEncoding::Utf8,workspace:dir.join("analysis"),
+        }).unwrap());
+        let context=owned.object_equals_context(&[(path,&parsed)]).unwrap();
+        let mut facts=FactSet::default();facts.original_object_equals_context=Some(context);
+        let report=translate_batch_sources_with_context_sources_summary_sources_and_options(&sources,&[],&[],false,&facts,&options);
+        assert!(report.output_scope().diagnostic_only());
+        assert!(report.output_selection_error().is_none(),"this is an authority failure, not a selector failure");
+        assert!(report.translations().iter().all(|translation|translation.diagnostics().iter().any(|diagnostic|diagnostic.code()=="original_java_authority_mismatch" && diagnostic.message().contains("source census/content mismatch"))));
+        assert!(report.events().is_empty(),"authority rejected before global preparation");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

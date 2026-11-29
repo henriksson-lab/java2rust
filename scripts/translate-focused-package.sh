@@ -477,6 +477,16 @@ else
 fi
 crate_dir="$out_dir/generated-crate"
 generated_dir="$crate_dir/src/generated"
+
+# Refuse diagnostic artifacts before resume prerequisites or any output cleanup.
+# Keep the later check too, in case translation itself produced a marker.
+if [[ -e "$out_dir/diagnostic-output-selection.json" || -e "$generated_dir/diagnostic-output-selection.json" ]]; then
+  printf 'diagnostic_output_only\ttrue\n'
+  printf 'assembly\tskipped-diagnostic-output\n'
+  printf 'cargo_check\tskipped-diagnostic-output\n'
+  echo "Diagnostic output cannot be assembled or classified as full delivery" >&2
+  exit 2
+fi
 status_path="$out_dir/status.tsv"
 batch_manifest_path="$out_dir/batch-manifest.tsv"
 analysis_profile_path="$out_dir/analysis-profile.tsv"
@@ -970,6 +980,14 @@ if [[ "${#emit_java_files[@]}" -gt 0 ]]; then
   # Resume skips the translation branch above, but must retain the same
   # emitted-subset indexing during assembly.
   java_files=("${emit_java_files[@]}")
+fi
+
+if [[ -e "$out_dir/diagnostic-output-selection.json" || -e "$generated_dir/diagnostic-output-selection.json" ]]; then
+  printf 'diagnostic_output_only\ttrue\n'
+  printf 'assembly\tskipped-diagnostic-output\n'
+  printf 'cargo_check\tskipped-diagnostic-output\n'
+  echo "Diagnostic output cannot be assembled or classified as full delivery" >&2
+  exit 2
 fi
 
 if [[ "${#emit_java_files[@]}" -gt 0 ]]; then

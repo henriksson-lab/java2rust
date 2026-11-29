@@ -420,4 +420,75 @@ class NormalSyntaxDependencyContracts(unittest.TestCase):
                 self.native.main()
         self.assertEqual(error.exception.code, 2)
 
+
+
+class CorpusDiagnosticOutputScopeContracts(unittest.TestCase):
+    """UNIT negative fixtures only; these are not production Cargo measurements."""
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location(
+            'commons_corpus_output_scope', Path(__file__).with_name('run-apache-commons-corpus.py'))
+        cls.corpus = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.corpus)
+
+    def test_any_root_or_nested_marker_refuses_despite_complete_unit_census(self):
+        import hashlib
+        for relative in ['diagnostic-output-selection.json',
+                         'generated-crate/src/generated/diagnostic-output-selection.json']:
+            for content in [b'', b'not JSON', b'{"acceptance_eligible":true}']:
+                with self.subTest(relative=relative, content=content), tempfile.TemporaryDirectory() as temporary:
+                    root = Path(temporary)
+                    # Actual temporary status rows cover every UNIT fixture input.
+                    # cargo_check is deliberately successful-looking unit data,
+                    # never a statement that Cargo was run.
+                    paths = [str(root / 'A.java'), str(root / 'B.java')]
+                    status = root / 'status.tsv'
+                    status.write_text('source\ttranslate_status\n' + ''.join(path + '\tok\n' for path in paths))
+                    self.assertEqual({line.split('\t')[0] for line in status.read_text().splitlines()[1:]}, set(paths))
+                    summary = {'cargo_check':'ok', 'source_files':'2'}
+                    marker = root / relative
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.write_bytes(content)
+                    retained = []
+                    observed = self.corpus.observe_diagnostic_output_markers(root, retained.append)
+                    self.assertEqual(retained, [marker])
+                    self.assertEqual(observed, [{'path':str(marker), 'sha256':hashlib.sha256(content).hexdigest()}])
+                    with self.assertRaisesRegex(self.corpus.DiagnosticFailure, 'Diagnostic-only output'):
+                        self.corpus.require_complete_output_scope(root, summary, observed)
+
+    def test_retained_observation_survives_marker_removal_before_recheck(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            marker = root / 'diagnostic-output-selection.json'
+            marker.write_text('original diagnostic evidence')
+            retained = []
+            observed = self.corpus.observe_diagnostic_output_markers(root, retained.append)
+            evidence = [dict(row) for row in observed]
+            marker.unlink()
+            self.assertFalse(list(root.rglob('diagnostic-output-selection.json')))
+            with self.assertRaises(self.corpus.DiagnosticFailure):
+                self.corpus.require_complete_output_scope(root, {'cargo_check':'ok'}, observed)
+            self.assertEqual(observed, evidence)
+            self.assertEqual(retained, [marker])
+
+    def test_summary_flag_and_later_marker_each_refuse_without_prior_observation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            observed = self.corpus.observe_diagnostic_output_markers(root, lambda path: self.fail(str(path)))
+            self.assertEqual(observed, [])
+            with self.assertRaises(self.corpus.DiagnosticFailure):
+                self.corpus.require_complete_output_scope(root, {'diagnostic_output_only':'true', 'cargo_check':'ok'}, observed)
+            marker = root / 'later' / 'diagnostic-output-selection.json'
+            marker.parent.mkdir()
+            marker.write_bytes(b'')
+            with self.assertRaises(self.corpus.DiagnosticFailure):
+                self.corpus.require_complete_output_scope(root, {'cargo_check':'ok'}, observed)
+
+    def test_markerless_packet_only_passes_scope_guard_not_native_acceptance(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'diagnostic-output-selection.json.bak').write_text('ordinary unrelated file')
+            self.assertIsNone(self.corpus.require_complete_output_scope(root, {'cargo_check':'failed'}, []))
+            # This helper intentionally does not decide Cargo/census/body gates.
+
 if __name__=='__main__':unittest.main()

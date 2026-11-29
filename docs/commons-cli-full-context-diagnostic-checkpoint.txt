@@ -1,0 +1,67 @@
+A1015/A1016 FULL-CONTEXT DIAGNOSTIC OUTPUT VERIFIED — GOAL ACTIVE
+
+Purpose: inspect selected bodies after the authentic whole deployment analysis.
+This is not whole-crate compilation, body admission, native execution or parity.
+
+Implementation
+Separate diagnostic-output-primary-file CLI selector / library output scope.
+All declared primary SourceEmission entries reach original/global preparation;
+only the final lowering queue is filtered. Original input ordinals retained.
+Existing deployment-emission selector is unchanged and cannot be combined.
+Diagnostic scope survives preparation errors and selecting every input; empty
+or foreign selections are errors. Dual durable markers label acceptance false.
+Markers hash retained decoded source text; current provider-file observations
+are labeled separately, never substituted for loaded-input guard authority.
+Fresh generated directory required. Assembly refuses before output mutation or
+resume prerequisites and again after translation. Corpus acceptance retains and
+rejects any observed marker, new marker, or explicit diagnostic summary flag.
+Omitted bodies and their RuntimeNeeds remain unverified.
+
+Normal pair: .tmp/a1015-diagnostic-output-cli-r1, normal opt1/testfalse.
+ CLI /tmp/java2rust-a1015-diagnostic-output-cli-r1/target/debug/new-java2rust
+ SHA256 313165dd3858609712239559a168de37c71fb4f08453e0d3cc1d63b975e0fffb
+ regular rlib same directory/libnew_java2rust.rlib
+ SHA256 a352faaf0ec2ba274272cee4f09aeef28b90b9515657fae7ec7c6dbb28594bb4
+
+Verification
+ .tmp/a1015-diagnostic-output-units-r1: compiler library3 PASS (119s build,
+ 27.29s tests), including full-vs-diagnostic deployment inventory/selected byte
+ equality at jobs1/2, ordinal stability and genuine original-authority mismatch.
+ .tmp/a1015-diagnostic-output-cli-r1: normal build221s +actual main2 PASS,
+ linked to same normal regular library/serde/serde_json/sha2 Cargo epoch.
+ .tmp/a1015-diagnostic-output-cli-r2: main2 +REAL all-input tiny CLI smoke PASS:
+ both bodies emitted with false markers; stale output retry refused without
+ altered body/marker/status/worker evidence; actual shell resume refused before
+ Cargo; maintained corpus guard rejected actual markers. Final guards/reapedtrue.
+ Python scope/early-shell guard5 PASS (including2 marker-location subcases).
+ All compiler/main/CLI recipes use RUST_MIN_STACK=8388608.
+
+Actual pinned CLI diagnosis
+ /tmp/java2rust-a1016-cli-selected-diagnostic-r2/RESULT.json
+ PASS_SELECTED_DIAGNOSTIC_NOT_ACCEPTANCE, acceptance_eligible=false;
+ initial/final guards equal and all started children reaped.
+ Untouched CLI commit698b238276c0e22e97e4aec703a0b00201d29666: production26 plus
+ unchanged observer3. Exact Java SHA/census29 and pinned overview.html Javadoc
+ are guarded separately; runtime-resource census0. Historical independent
+ original declaration census620+16derived revalidated against identical bytes,
+ not claimed as a new metadata run or generated-body admission.
+ Same native CLI facts, absolute math manifest/package closure and JDK19.
+ No deployment/focus subset. Deployed29/requested3/omitted26 diagnostic marker.
+ Global analysis420.026s, output emission337.792s; no assembly/Cargo/parity.
+
+Raw finalized selected bodies (never patched):
+ CommandLine index8 SHA752cc8e18f1d8f40ac502e2a24f42749003c1707926c16513c0545454f6929d6
+ Option index17 SHA3d81f0db71462ed07269b8d8ba881319330029f434452cbe9fc519ce68becfbe
+ PublicBoundary index3 SHA8fcf33f38556499c01f2a4147173daa1a0499018983d088be5acde16cc0e8808
+ Current findings: Option normal/outer getValues still emit invalid dotted Util
+ static field chains. CommandLine nullable getter becomes required res before
+ try and a constant-false null branch; getter also unwraps nullable array child.
+ PublicBoundary still has missing Paths/Files native operations and Properties
+ equality. Captured CommandLine[] child now uses Arc/Mutex, unlike old Rc child;
+ no whole compilation claim follows. First losing selector/constraint remains
+ to be observed before choosing a general rewrite; earlier tiny probes did not
+ reproduce these actual contexts.
+
+Latest full all-body/Rust compile measurement remains pre-batch A1010 FAIL6.
+Original pins, all26 production scope, native-only runtime, no-op/stub/admission
+and independent parity/preservation acceptance gates remain unchanged.

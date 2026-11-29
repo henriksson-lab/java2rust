@@ -1,3 +1,14 @@
+A1015/A1016 AUTHENTIC FULL-CONTEXT DIAGNOSIS VERIFIED — GOAL ACTIVE
+Read docs/commons-cli-full-context-diagnostic-checkpoint.txt. New diagnostic-only
+output selection retains all29 preparation/deployment inputs; lib3/main2 and
+actual CLI/stale/assembly/acceptance-refusal smoke PASS with actual8MiB/guards.
+Pinned full29 analysis then emitted only3/8/17, finalguards/reapingtrue, strictly
+NOT acceptance. Actual static Util, nullable result/array-child, Paths/Files and
+Properties gaps remain. CommandLine captured child now shared; no crate-pass
+claim. Next observe exact failing selector/constraint and implement coherent
+whole-path native fixes. Latest full compile older A1010FAIL6. All pins/fullscope,
+no-JVM runtime and complete acceptance gates preserved.
+
 A1013/A1014 NATIVE CHARACTER / CALLBACK TARGETS VERIFIED — GOAL ACTIVE
 Read docs/commons-cli-native-character-capture-checkpoint.txt. Exact char-only
 JDK19 identifier kernel and selected Source argument capture targets verified;

@@ -7,6 +7,8 @@ outputs and standalone hosts may be placed on a separate writable filesystem.
 import sys
 sys.dont_write_bytecode = True
 import argparse
+import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -459,6 +461,22 @@ UNIT_CONTRACTS['native-cli-primary-selection-diagnostics'] = [
 ]
 
 
+UNIT_ONLY_COHORTS.add('diagnostic-output-selection')
+COHORTS['diagnostic-output-selection'] = {}
+UNIT_CONTRACTS['diagnostic-output-selection'] = [
+    'diagnostic_output_contracts::diagnostic_inventory_equals_full_while_legacy_emission_stays_restricted',
+    'diagnostic_output_contracts::diagnostic_selected_body_matches_fresh_full_context_serial_and_parallel',
+    'diagnostic_output_contracts::diagnostic_invalid_selection_and_all_inputs_never_erase_scope',
+]
+COHORTS['diagnostic-output-cli'] = {}
+CLI_UNIT_CONTRACTS = {
+    'diagnostic-output-cli': [
+        'diagnostic_output_contracts::diagnostic_output_cli_rejects_deployment_filter_combination',
+        'diagnostic_output_contracts::diagnostic_marker_is_ineligible_even_when_every_input_is_selected',
+    ],
+}
+
+
 def require_no_symlink_chain(path):
     for candidate in (path, *path.parents):
         if candidate.is_symlink():
@@ -562,6 +580,155 @@ def normal_syntax_dependency(build_log, dependency_dir, name):
         raise RuntimeError('normal syntax dependency has an invalid artifact path: ' + name)
     return paths[0]
 
+def process_matches_exit(outcome, expected_exit):
+    """Accept an intentional refusal without changing the recorded outcome."""
+    return (outcome.get('started') is True
+        and outcome.get('exit_code') == expected_exit
+        and outcome.get('direct_child_reaped') is True
+        and outcome.get('error') is None and outcome.get('pending_signal') is None
+        and all(row.get('terminal_reaped') is True for row in outcome.get('cleanup', [])))
+
+
+def diagnostic_output_cli_smoke(source, build, work, cli, env, tools, result, run, save, guard):
+    """Real current CLI/shell/runner boundaries; no Cargo or native pass claims."""
+    smoke = build / 'diagnostic-output-smoke'
+    primary = smoke / 'java'
+    primary.mkdir(parents=True)
+    texts = {
+        'A.java': 'class A { static int value() { return 7; } }\n',
+        'B.java': 'class B { static int run() { return A.value(); } }\n',
+    }
+    inputs = []
+    for name, text in texts.items():
+        path = primary / name
+        path.write_text(text, encoding='utf-8')
+        inputs.append(path)
+    result['guarded_smoke_inputs'] = {str(path): sha(path) for path in inputs}
+    receipt = result['diagnostic_output_smoke'] = dict(
+        scope='Actual diagnostic CLI/assembly-refusal/acceptance-guard smoke only; no generated Cargo or native program execution',
+        whole_cli_accepted=False, native_translation_accepted=False,
+        input_sha256=dict(result['guarded_smoke_inputs']), retained_evidence={})
+    jdk = Path('/usr/lib/jvm/java-19-openjdk-amd64')
+    for relative in ('bin/java', 'bin/javac', 'lib/modules', 'lib/libjava.so', 'lib/server/libjvm.so', 'release'):
+        path = jdk / relative
+        if not path.is_file():
+            raise RuntimeError('diagnostic smoke requires pinned JDK19: ' + str(path))
+        tools[str(path)] = sha(path)
+    output = smoke / 'translation'
+    generated = output / 'generated-crate/src/generated'
+    phases = output / 'phase-events.tsv'
+    workers = output / 'worker-events.tsv'
+    command = [cli, 'translate-batch', '--primary', str(primary), '--out-dir', str(output),
+        '--generated-dir', str(generated), '--jobs', '2',
+        '--phase-events', str(phases), '--worker-events', str(workers)]
+    for path in inputs:
+        command += ['--diagnostic-output-primary-file', str(path)]
+
+    def original_environment(name):
+        workspace = smoke / name
+        return dict(JAVA_HOME=str(jdk), JAVA2RUST_ORIGINAL_ANALYSIS_JDK=str(jdk),
+            JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_JDK=str(jdk),
+            JAVA2RUST_ORIGINAL_ANALYSIS_WORKSPACE=str(workspace),
+            JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_WORKSPACE=str(workspace))
+
+    save()
+    run('diagnostic-cli-smoke', command, env_overrides=original_environment('original-first'))
+    markers = [output / 'diagnostic-output-selection.json', generated / 'diagnostic-output-selection.json']
+    marker_bytes = [path.read_bytes() for path in markers]
+    if marker_bytes[0] != marker_bytes[1]:
+        raise RuntimeError('actual diagnostic dual markers differ')
+    marker = json.loads(marker_bytes[0])
+    if marker.get('status') != 'DIAGNOSTIC_PARTIAL_OUTPUT':
+        raise RuntimeError('actual CLI did not retain diagnostic-only status')
+    for flag in ('acceptance_eligible', 'whole_cli_accepted', 'native_translation_accepted'):
+        if marker.get(flag) is not False:
+            raise RuntimeError('selecting all inputs lost diagnostic refusal: ' + flag)
+    wanted = {str(path) for path in inputs}
+    for field in ('requested_body_paths', 'declared_deployment_primary_paths', 'actual_translation_record_paths'):
+        if set(marker.get(field, [])) != wanted or len(marker[field]) != len(inputs):
+            raise RuntimeError('actual diagnostic CLI selection/census differs: ' + field)
+    if marker.get('not_lowered_in_diagnostic') != []:
+        raise RuntimeError('all-input diagnostic unexpectedly omitted an input')
+    retained = marker.get('analyzed_primary_inputs', [])
+    if len(retained) != len(inputs) or {row.get('path') for row in retained} != wanted:
+        raise RuntimeError('actual diagnostic retained-source census differs')
+    for row in retained:
+        expected = hashlib.sha256(texts[Path(row['path']).name].encode('utf-8')).hexdigest()
+        if row.get('retained_decoded_utf8_sha256') != expected:
+            raise RuntimeError('actual diagnostic marker lost retained text identity')
+    status = output / 'status.tsv'
+    lines = status.read_text().splitlines()
+    if not lines or not lines[0].startswith('source\t'):
+        raise RuntimeError('actual diagnostic status header missing')
+    rows = [line.split('\t') for line in lines[1:]]
+    if len(rows) != 2 or {row[0] for row in rows} != wanted or any(len(row) < 3 or row[2] not in ('ok', 'diagnostics') for row in rows):
+        raise RuntimeError('actual diagnostic status does not contain both non-error source records')
+    rust = sorted(generated.glob('*.rs'))
+    if len(rust) != 2 or {str(path) for path in rust} != {row[1] for row in rows}:
+        raise RuntimeError('actual diagnostic generated-source census differs')
+    for path in rust:
+        if not path.read_bytes():
+            raise RuntimeError('actual diagnostic Rust file is empty')
+    events = workers.read_text().splitlines()
+    for phase in ('emit_start', 'emit_end'):
+        selected = [line.split('\t') for line in events if line.startswith(phase + '\t')]
+        if len(selected) != 2 or {row[2] for row in selected} != {'1', '2'}:
+            raise RuntimeError('actual diagnostic did not lower both original input ordinals')
+    stable_paths = [*markers, *rust, status, workers]
+    stable = {str(path): sha(path) for path in stable_paths}
+    result['guarded_smoke_inputs'].update(stable)
+    receipt.update(marker=json.loads(marker_bytes[0]), status_rows=rows,
+        retained_evidence=dict(stable), emit_event_count=4)
+    save()
+
+    # Reuse the actual generated directory. The refusal must happen before a
+    # second emission, not because an analysis workspace was reused.
+    run('diagnostic-cli-stale-retry', command, expected_exit=1,
+        env_overrides=original_environment('original-stale-retry'))
+    stderr = (work / 'diagnostic-cli-stale-retry.stderr').read_text()
+    if 'diagnostic output requires an empty fresh generated directory' not in stderr:
+        raise RuntimeError('stale retry failed at a different boundary')
+    if sorted(generated.glob('*.rs')) != rust or stable != {str(path): sha(path) for path in stable_paths}:
+        raise RuntimeError('stale retry changed Rust census/bytes, marker, status or emit events')
+    receipt['stale_retry_rejected_before_emission'] = True
+
+    # Invoke the REAL assembly script with the REAL markers. No fake Cargo
+    # executable/results or fabricated completed-assembly prerequisites.
+    run('diagnostic-shell-resume-refusal', ['bash', str(source / 'scripts/translate-focused-package.sh'),
+        '--primary', str(primary), '--out', str(output), '--resume-assembly',
+        '--skip-resolver-bench', '--offline-cargo'], expected_exit=2,
+        env_overrides=dict(NEW_JAVA2RUST_BIN=cli, NEW_JAVA2RUST_BUILD_PROFILE='authenticated-normal-Native'))
+    stderr = (work / 'diagnostic-shell-resume-refusal.stderr').read_text()
+    stdout = (work / 'diagnostic-shell-resume-refusal.stdout').read_text()
+    if 'Diagnostic output cannot be assembled or classified as full delivery' not in stderr:
+        raise RuntimeError('actual shell did not refuse the diagnostic marker')
+    if 'cargo_check\tskipped-diagnostic-output' not in stdout or 'assembly\tskipped-diagnostic-output' not in stdout:
+        raise RuntimeError('actual shell did not report pre-Cargo refusal')
+    if (output / 'compile.log').exists() or (output / 'generated-crate/Cargo.toml').exists():
+        raise RuntimeError('actual shell unexpectedly entered assembly/Cargo preparation')
+    if sorted(generated.glob('*.rs')) != rust or stable != {str(path): sha(path) for path in stable_paths}:
+        raise RuntimeError('assembly refusal altered diagnostic evidence or Rust census')
+    receipt['shell_resume_rejected_before_cargo'] = True
+
+    # Use maintained acceptance code on the actual output artifacts, including
+    # the all-input status census above. Marker presence remains decisive.
+    spec = importlib.util.spec_from_file_location('native_smoke_corpus_guards', source / 'scripts/run-apache-commons-corpus.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    observed = module.observe_diagnostic_output_markers(output, lambda path: receipt['retained_evidence'].update({str(path): sha(path)}))
+    if {row['path'] for row in observed} != {str(path) for path in markers}:
+        raise RuntimeError('actual corpus marker observation missed real artifacts')
+    try:
+        module.require_complete_output_scope(output, {}, observed)
+    except module.DiagnosticFailure as error:
+        receipt['actual_corpus_guard_refusal'] = str(error)
+    else:
+        raise RuntimeError('maintained acceptance guard admitted actual diagnostic output')
+    receipt['observed_markers'] = observed
+    guard()
+    save()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
@@ -629,6 +796,8 @@ def main():
             if sha(path) != digest: raise RuntimeError('tool changed: '+path)
         for row in [*result['roles'].values(), *result['hosts'].values(), *result.get('standalone_dependencies', {}).values()]:
             if sha(row['path']) != row['sha256']: raise RuntimeError('artifact changed')
+        for path,digest in result.get('guarded_smoke_inputs', {}).items():
+            if sha(path)!=digest:raise RuntimeError('diagnostic smoke evidence changed: '+path)
         for path,digest in provenance_inputs.items():
             if sha(path)!=digest:raise RuntimeError('producer provenance changed: '+path)
         if old_manifest is not None:check_frozen_tree(proof_source,old_manifest)
@@ -639,17 +808,25 @@ def main():
                 for path,digest in role['dependencies'].items():
                     relative=Path(path).relative_to(proof_source)
                     if sha(source/relative)!=digest or sha(ROOT/relative)!=digest:raise RuntimeError('current compiled input differs: '+str(relative))
-    def run(label, command, timeout=1200):
-        guard(); outcome=run_child(command,source,env,work/(label+'.stdout'),work/(label+'.stderr'),timeout)
-        entry=dict(label=label,command=command,outcome=outcome);result['commands'].append(entry)
+    def run(label, command, timeout=1200, expected_exit=0, env_overrides=None):
+        command_env = dict(env)
+        if env_overrides:
+            command_env.update(env_overrides)
+        guard(); outcome=run_child(command,source,command_env,work/(label+'.stdout'),work/(label+'.stderr'),timeout)
+        entry=dict(label=label,command=command,outcome=outcome,expected_exit_code=expected_exit)
+        if env_overrides:
+            entry['environment_overrides'] = dict(env_overrides)
+        result['commands'].append(entry)
         guard();entry['guards_equal']=True;save()
-        if not lifecycle_ok(outcome):raise RuntimeError(label+' failed')
+        if not process_matches_exit(outcome, expected_exit):raise RuntimeError(label+' failed')
         return entry
     save()
     if args.check_only or args.units_only:
         success = 'PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE' if args.units_only else 'PASS_CHECK_ONLY'
         result['scope'] = ('Frozen compiler unit diagnostic; no normal CLI/library pair or native acceptance'
             if args.units_only else 'Frozen metadata-only compiler preflight; no executable producer or native acceptance')
+        if args.units_only and args.cohort == 'diagnostic-output-selection':
+            result['deferred_cli_contracts'] = CLI_UNIT_CONTRACTS['diagnostic-output-cli']
         try:
             if args.units_only:
                 run('compiler-unit-build', [str(tc/'cargo'), 'test', '--offline', '--locked',
@@ -710,7 +887,9 @@ def main():
             allowed={'tests/common/mod.rs','tests/external_original_reference_runtime_contracts.rs',
                 'tests/date_environment_runtime_contracts.rs','scripts/verify-native-url-runtime.py',
                 'scripts/verify-native-translator-contracts.py',
-                'scripts/test_checkpoint_verifier.py',  # reviewed dependency-selector regression contracts only
+                'scripts/test_checkpoint_verifier.py',  # reviewed dependency-selector / diagnostic-scope regression contracts only
+                'scripts/run-apache-commons-corpus.py',  # reviewed diagnostic marker observe/refusal helpers; not compiled translator input
+                'scripts/test_diagnostic_output_guards.py',  # reviewed pure guard tests; not compiled translator input
                 # Reviewed outer-semicolon extraction repair; these are not
                 # compiled translator inputs. Compiled dep-info equality below
                 # remains mandatory even for every allowed recipe delta.
@@ -762,6 +941,35 @@ def main():
         for dependency in ('tree_sitter', 'tree_sitter_rust'):
             path = normal_syntax_dependency(proof_log, dependency_dir, dependency)
             result['standalone_dependencies'][dependency] = dict(path=str(path), sha256=sha(path))
+        if args.cohort in CLI_UNIT_CONTRACTS:
+            result['scope'] = 'Diagnostic output compiler/CLI contracts only; no full corpus compilation or parity'
+            host = build / 'hosts' / 'compiler-cli-unit'
+            command = [str(tc/'rustc'), '--edition=2024', '--test', str(source/'src/main.rs'),
+                '--crate-name', 'new_java2rust_cli_contracts',
+                '--extern', 'new_java2rust='+result['roles']['regular-rlib']['path'],
+                '-L', 'dependency='+str(dependency_dir), '-C', 'opt-level=0',
+                '-C', 'debuginfo=0', '-C', 'debug-assertions=on', '-C', 'overflow-checks=on',
+                '-o', str(host)]
+            for dependency in ('serde', 'serde_json', 'sha2'):
+                path = normal_syntax_dependency(proof_log, dependency_dir, dependency)
+                result['standalone_dependencies'][dependency] = dict(path=str(path), sha256=sha(path))
+                command += ['--extern', dependency+'='+str(path)]
+            save()
+            run('compiler-cli-unit-build', command)
+            result['hosts']['compiler-cli-unit'] = dict(path=str(host), sha256=sha(host),
+                source=str(source/'src/main.rs'), source_sha256=sha(source/'src/main.rs'),
+                host_opt_level='0', producer_opt_level='1')
+            save()
+            run('compiler-cli-unit-list', [str(host), '--list'])
+            wanted = CLI_UNIT_CONTRACTS[args.cohort]
+            if not wanted or not set(wanted) <= set(catalogue((work/'compiler-cli-unit-list.stdout').read_text())):
+                raise RuntimeError('CLI unit test census changed')
+            entry = run('compiler-cli-units', [str(host), '--exact', *wanted, '--nocapture', '--test-threads=1'])
+            entry['verdict'] = verdict((work/'compiler-cli-units.stdout').read_text(), wanted)
+            save()
+            if not entry['verdict']['exact_nonzero_pass']:
+                raise RuntimeError('CLI unit contract verdict failed')
+            diagnostic_output_cli_smoke(source, build, work, cli, env, tools, result, run, save, guard)
         save()
         for name, selection in COHORTS[args.cohort].items():
             host=build/'hosts'/name
