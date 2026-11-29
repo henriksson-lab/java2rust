@@ -60,12 +60,23 @@ fn deterministic() -> IntUnaryOperator {
     IntUnaryOperator::from_fn(|_| 0)
 }
 fn main() {
+    assert_eq!(std::env::var("RUST_MIN_STACK").as_deref(), Ok("8388608"));
+    assert_eq!(std::env::var("PATH").as_deref(), Ok(""));
+    assert_eq!(
+        std::env::var("JAVA_HOME").as_deref(),
+        Ok("/__native_ranking_no_jvm__")
+    );
+    translated::java_native_process_install_classpath_properties(vec![])
+        .expect("native ranking bootstrap");
+    let _ = translated::java_class_initialization_register_current_thread_name("main".into());
     for nan in NaNStrategy::values() {
         for ties in TiesStrategy::values() {
             let mut rank = if ties == TiesStrategy::RANDOM {
                 NaturalRanking::new_na_n_strategy_int_unary_operator(nan, deterministic())
+                    .expect("nonnull ranking constructor")
             } else {
                 NaturalRanking::new_na_n_strategy_ties_strategy(nan, ties)
+                    .expect("nonnull ranking constructor")
             };
             for k in 0..8 {
                 row(
@@ -77,20 +88,23 @@ fn main() {
         }
     }
     let mut constructors = [
-        NaturalRanking::new(),
-        NaturalRanking::new_na_n_strategy(NaNStrategy::MINIMAL),
-        NaturalRanking::new_ties_strategy(TiesStrategy::MINIMUM),
+        NaturalRanking::new().expect("ranking constructor"),
+        NaturalRanking::new_na_n_strategy(NaNStrategy::MINIMAL).expect("ranking constructor"),
+        NaturalRanking::new_ties_strategy(TiesStrategy::MINIMUM).expect("ranking constructor"),
         NaturalRanking::new_na_n_strategy_ties_strategy(
             NaNStrategy::FIXED,
             TiesStrategy::SEQUENTIAL,
-        ),
-        NaturalRanking::new_int_unary_operator(deterministic()),
-        NaturalRanking::new_na_n_strategy_int_unary_operator(NaNStrategy::MINIMAL, deterministic()),
+        )
+        .expect("ranking constructor"),
+        NaturalRanking::new_int_unary_operator(deterministic()).expect("ranking constructor"),
+        NaturalRanking::new_na_n_strategy_int_unary_operator(NaNStrategy::MINIMAL, deterministic())
+            .expect("ranking constructor"),
     ];
     for (i, rank) in constructors.iter_mut().enumerate() {
         row(&format!("ctor:{i}"), rank, vec![5.0, 2.0, 2.0]);
     }
-    let mut random = NaturalRanking::new_ties_strategy(TiesStrategy::RANDOM);
+    let mut random =
+        NaturalRanking::new_ties_strategy(TiesStrategy::RANDOM).expect("ranking constructor");
     let mut valid = true;
     for _ in 0..16 {
         let input = Rc::new(RefCell::new(vec![3.0; 8]));

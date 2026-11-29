@@ -1,0 +1,79 @@
+Commons Statistics Ranking native repair checkpoint — 2026-11-29
+
+Scope remains the complete five-file Ranking module at untouched Statistics
+commit 2937eb2e711483d8ea9dc216af45c16fd0066b77. No non-JDK production
+dependencies or resources. CLI is unfinished deferred backlog.
+
+General repairs
+- Preserve the selected SOURCE callable key and callback argument ABI when a
+  mutating-self argument is completed into a temporary. Reapply the existing
+  checked SAM adapter to that stored carrier; do not eagerly unwrap null or
+  change invoking-only formals into owning callback parameters.
+- Require selected native facade authority before synthesizing a stored-SAM
+  adapter. Same-Rust-name type/constructor replacements, SOURCE owners and
+  lexical binders do not lend builtin constructors. Analysis-only erased-object
+  demand retains the actual native carrier.
+- Traverse UnaryOperator's immediate Function parent using selected facts.
+  JDK19 Function declares defaults but has no fields or class initializer;
+  discharge that finite empty prerequisite, not arbitrary SAM initialization
+  or startup readiness. Keep SOURCE initialization bodies and ordering.
+
+Frozen general-contract verification
+/big/temp/java2rust-a1043-ranking-entry-repair-r3/RESULT.json
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE; 19 exact compiler units
+and seven native/preservation tests: callback3, Numbers2, RNG1, CSV1.
+Actual RUST_MIN_STACK=8388608. The new original-Java/native fixture exercises
+null with zero/one invocation, getter-once and getter failure, retained state,
+callback exception identity, reuse, and guarded same-owner/same-worker reentry.
+Final guards equal and all started children reaped.
+
+Authenticated normal CLI/regular-rlib pair (opt1/debug0):
+/big/temp/java2rust-a1043-ranking-entry-repair-build-r3/target/debug/new-java2rust
+SHA256 b269e261a5eec8ed40f4b5ada44727e9a2a14be4b5ef17ec53383d9c34fe7d6c
+/big/temp/java2rust-a1043-ranking-entry-repair-build-r3/target/debug/libnew_java2rust.rlib
+SHA256 6402ea556164a8c8b6773bf02511370e62070a1c84329a8bfa51a89f97b4cc1e
+
+Fresh full-module translation
+/big/temp/java2rust-a1044-ranking-native-baseline-r1/RESULT.json
+COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE.
+Original javac and independent census pass: 60 explicit declarations
+(type6/field26/constructor9/method19), with derived members counted separately.
+All five files emit and the whole generated Rust crate compiles: zero Rust
+errors, generation/parse failures, unsupported statements/members/expressions,
+stubbed constants or invalid-pattern files. The original three Rust errors
+are gone. Generation 28.317s, assembly 74.530s, complete pipeline 112.969s.
+Final guards/reaping, status census and CLI producer role match all pass.
+
+Independent selected behavior
+/big/temp/java2rust-a1044-ranking-native-parity-r3/RESULT.json
+PASS_RANKING207_DIAGNOSTIC_NOT_BODY_ADMISSION. All 207 stdout rows byte-equal,
+both stderr empty. Stdout SHA256:
+f1f7121bd05b20ec7e853ba685c2eb88634a570ca665ab5237a26f74cd06ef68
+Covers five NaN x five tie strategies x eight datasets, six constructor
+families, input/result aliasing, raw bits/errors and an unseeded-random
+permutation invariant. No cross-runtime unseeded sequence equality required.
+Native execution uses actual 8MiB stack, empty PATH and invalid JAVA_HOME;
+readelf dependencies are only libgcc_s, libm, libc and the ELF loader.
+Three copied java-text-case original-Java oracle tests are inventoried as
+independent tests and verified absent from native Cargo source dependencies;
+all other process/JNI source markers remain rejected. Final guards/reaping pass.
+
+Maintained rerun entry: scripts/verify-commons-statistics-ranking.py --baseline
+<terminal full-module packet> --component <authenticated producer checkpoint>
+--out <fresh directory> --jdk-home <JDK19> --rust-tools <real Rust tool bin>
+--expected-cli-sha256 <CLI SHA above> --expected-regular-sha256 <rlib SHA above>.
+The caller preserves the existing test inputs and production apply calls;
+only constructor Result handling and native bootstrap were updated. The
+measured run used the scratch candidate; promotion changes only repository
+path selection to the installed script and maintained caller locations.
+
+Not delivery acceptance
+The 60 original declarations still need explicit selected-body/storage/abstract
+mapping. Shared-kernel unmodelled/no-op regex counts remain reported, not
+waived or converted into acceptance. Inherited SOURCE RankingAlgorithm to
+UnaryOperator/Function views and noncommuting compose/andThen need actual
+observer translation and execution. A small original-Java observer passes,
+but has not been translated; a missing unused bridge alone proves no failure.
+Retained/throwing/random callbacks also need Ranking-specific behavioral cases
+beyond the general native fixture. Arbitrary outside Object/display clients
+are not proved by these 207 rows. The full delivery goal remains unfulfilled.

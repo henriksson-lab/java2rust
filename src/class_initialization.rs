@@ -52,6 +52,57 @@ pub(crate) fn native_external_interface_descriptor(owner: &str) -> Option<plan::
     Some(plan::ExternalInterfaceDescriptor { superinterfaces: Vec::new(), declares_default_methods })
 }
 
+// JDK19 java.base metadata: UnaryOperator.class SHA256
+// e0f5ddc7a208db97f36c91858497a436284095a1843172e5282a68c82adbb0d1;
+// Function.class SHA256
+// af3bbc8f884c0a747c4a2d6ae6c704d9d3ed5f58252e9221afe8ddb026036777.
+// UnaryOperator declares no default methods; its immediate parent Function
+// declares compose/andThen. Neither classfile has fields or <clinit>. This is
+// an empty-initializer proof, not startup readiness or a SAM-prefix rule.
+fn native_function_initialization_backend(owner: &str, facts: &crate::facts::FactSet) -> bool {
+    let owners: &[&str] = match owner {
+        "java.util.function.UnaryOperator" => &[
+            "java.util.function.UnaryOperator", "java.util.function.Function",
+        ],
+        "java.util.function.Function" => &["java.util.function.Function"],
+        _ => return false,
+    };
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    owners.iter().all(|owner| {
+        crate::native_operation_backend::default_owner(owner, facts)
+            && effective.native_functional_carrier(&JavaType::Named {
+                name: (*owner).into(), args: Vec::new(),
+            }).is_some()
+    })
+}
+
+/// The graph's actual selected facts own native prerequisite discharge. Pure
+/// metadata helpers above retain their previous finite surface for callers
+/// that do not provide a selected backend.
+pub(crate) fn native_external_interface_descriptor_with_facts(
+    owner: &str, facts: &crate::facts::FactSet,
+) -> Option<plan::ExternalInterfaceDescriptor> {
+    if matches!(owner, "java.util.function.UnaryOperator" | "java.util.function.Function") {
+        if !native_function_initialization_backend(owner, facts) { return None; }
+        return Some(plan::ExternalInterfaceDescriptor {
+            superinterfaces: if owner == "java.util.function.UnaryOperator" {
+                vec!["java.util.function.Function".into()]
+            } else { Vec::new() },
+            declares_default_methods: owner == "java.util.function.Function",
+        });
+    }
+    native_external_interface_descriptor(owner)
+}
+
+pub(crate) fn native_prerequisite_has_empty_initializer_with_facts(
+    owner: &str, facts: &crate::facts::FactSet,
+) -> bool {
+    // UnaryOperator is traversed for ancestry but is not itself a declared
+    // default-method prerequisite of implementing classes.
+    owner == "java.util.function.Function" && native_function_initialization_backend(owner, facts)
+        || native_prerequisite_has_empty_initializer(owner)
+}
+
 pub(crate) fn is_initializer(method: &MethodDecl) -> bool {
     method.name == INITIALIZER_NAME
 }

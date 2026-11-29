@@ -1,117 +1,245 @@
 #!/usr/bin/env python3
-"""Compare independent Java/Rust callers of the complete Ranking core closure."""
+"""Compare unchanged Ranking algorithm callers against authenticated full5 output.
 
+Diagnostic selected behavior only: no declaration/body admission or whole API claim.
+"""
 import argparse
-import csv
 import difflib
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
-import subprocess
+import sys
 
 
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+def sha(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for part in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(part)
+    return digest.hexdigest()
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def tree(root):
+    rows = {}
+    for folder, dirs, files in os.walk(root, followlinks=False):
+        for name in dirs + files:
+            require(not (Path(folder) / name).is_symlink(), 'Guarded symlink')
+        for name in files:
+            path = Path(folder) / name
+            require(path.is_file(), 'Guarded nonregular file')
+            rows[path.relative_to(root).as_posix()] = sha(path)
+    return rows
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--translation", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--target-dir", type=Path)
+    parser.add_argument('--baseline', type=Path, required=True)
+    parser.add_argument('--component', type=Path, required=True, help='Exact normal producer checkpoint')
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--repo', type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument('--jdk-home', type=Path, required=True)
+    parser.add_argument('--rust-tools', type=Path, required=True, help='Directory containing real Cargo/Rustc, not rustup proxies')
+    parser.add_argument('--expected-cli-sha256', required=True)
+    parser.add_argument('--expected-regular-sha256', required=True)
     args = parser.parse_args()
-    repo = Path(__file__).resolve().parent.parent
-    translation = args.translation.resolve()
-    out = args.out.resolve()
-    if out.exists():
-        parser.error("output already exists; select a fresh evidence directory")
-    scope = json.loads((translation / "scope/production-scope.json").read_text())
-    assert scope["selected"] == ["commons-statistics-ranking"], scope["selected"]
-    summary = dict(csv.reader((translation / "summary.tsv").open(), delimiter="\t"))
-    for key in (
-        "translate_failed_files", "parse_failures", "cargo_check_errors",
-        "unsupported_statements", "unsupported_members", "unsupported_expressions",
-        "stubbed_constants", "noop_facade_call_sites", "invalid_pattern_files",
-    ):
-        assert summary[key] == "0", (key, summary[key])
-    rows = [row for row in csv.DictReader(
-        (translation / "scope/production-sources.tsv").open(), delimiter="\t"
-    ) if row["module"] in scope["selected"]]
-    assert len(rows) == scope["closures"]["ranking"]["java_files"] == int(summary["files"])
-    for row in rows:
-        assert digest(row["source"]) == row["sha256"], row["source"]
-    emitted = list(csv.DictReader((translation / "batch-manifest.tsv").open(), delimiter="\t"))
-    assert sorted(digest(row["source"]) for row in emitted) == sorted(row["sha256"] for row in rows)
-    out.mkdir(parents=True)
-    (out / "callers").mkdir()
-    fixture = repo / "tests/corpus/statistics/ranking-acceptance"
-    for name in ("RankingOracle.java", "ranking_oracle.rs"):
-        shutil.copyfile(fixture / name, out / "callers" / name)
-    crate = translation / "generated-crate"
-    inputs = {row["source"]: row["sha256"] for row in rows}
-    inputs.update({row["source"]: digest(row["source"]) for row in emitted})
-    for path in [*crate.joinpath("src").rglob("*.rs"), crate / "Cargo.toml", crate / "Cargo.lock",
-                 *out.joinpath("callers").iterdir(), Path(__file__).resolve()]:
-        inputs[str(path)] = digest(path)
-    evidence = {"scope": "Ranking core behavior", "translation": str(translation),
-                "producer_sha256": summary["translation_producer_sha256"], "pins": scope["pins"],
-                "inputs": inputs, "commands": [], "status": "running"}
-    provenance = out / "input-provenance.json"
-    provenance.write_text(json.dumps(evidence, indent=2) + "\n")
-    env = os.environ.copy()
-    env.pop("CARGO_MAKEFLAGS", None)
-    env.pop("MAKEFLAGS", None)
-    env.update(CARGO_INCREMENTAL="0", CARGO_NET_OFFLINE="true")
-    env["CARGO_TARGET_DIR"] = str((args.target_dir or repo / ".tmp/statistics-behavior-target").resolve())
-
-    def run(command, name, cwd=repo):
-        evidence["commands"].append({"args": list(map(str, command)), "cwd": str(cwd)})
-        result = subprocess.run(list(map(str, command)), cwd=cwd, env=env, capture_output=True, timeout=180)
-        (out / f"{name}.stdout").write_bytes(result.stdout)
-        (out / f"{name}.stderr").write_bytes(result.stderr)
-        if result.returncode:
-            raise RuntimeError(f"{name} failed ({result.returncode}); see {out / (name + '.stderr')}")
-        return result.stdout
-
+    repo, base, out = args.repo.resolve(), args.baseline.resolve(), args.out.absolute()
+    sys.path.insert(0, str(repo / 'scripts'))
+    from checkpoint_process import run_child
+    from checkpoint_support import lifecycle_ok, source_paths, relative_rows, check_frozen_tree
+    baseline = json.loads((base / 'RESULT.json').read_text())
+    require(baseline['status'] not in ('PREPARING', 'RUNNING') and baseline['final_guards_equal'] is True
+            and baseline['all_started_children_reaped'] is True, 'Terminal guarded baseline required')
+    corpus = baseline['corpus']
+    require(corpus['id'] == 'commons-statistics-ranking-1.3'
+            and corpus['commit'] == '2937eb2e711483d8ea9dc216af45c16fd0066b77', 'Wrong complete Ranking pin')
+    require(len(baseline['sources']) == 5 and not baseline['extensions'] and not baseline['resources'], 'Exact production5 closure required')
+    require(baseline['pipeline_status_census_valid'] is True
+            and baseline['pipeline_summary']['cargo_check'] == 'ok', 'Complete generated Rustcheck required')
+    for key in ('translate_failed_files', 'parse_failures', 'cargo_check_errors', 'unsupported_statements',
+                'unsupported_members', 'unsupported_expressions', 'stubbed_constants', 'invalid_pattern_files'):
+        require(baseline['pipeline_summary'][key] == '0', 'Rejected generated packet: ' + key)
+    require(baseline['original_declarations']['input_count'] == 5, 'Original declaration census missing')
+    require(not list((base / 'translation').rglob('diagnostic-output-selection.json')), 'Partial output forbidden')
+    roles = baseline['producer_roles']
+    require(all(re.fullmatch('[0-9a-f]{64}', x) for x in [args.expected_cli_sha256, args.expected_regular_sha256]), 'Explicit SHA256 required')
+    require(roles['cli']['sha256'] == args.expected_cli_sha256
+            and roles['regular-rlib']['sha256'] == args.expected_regular_sha256, 'Producer epoch mismatch')
+    generated = Path(baseline['generated_evidence']['path'])
+    expected_generated = baseline['generated_evidence']['files']
+    require(generated.resolve() == (base / 'translation/generated-crate').resolve()
+            and tree(generated) == expected_generated, 'Final generated manifest mismatch')
+    require('java2rust-jvm' not in (generated / 'Cargo.toml').read_text()
+            and not any('java2rust_jvm::' in p.read_text() for p in generated.rglob('*.rs')), 'JVM backend forbidden')
+    # Copied independent oracle tests are retained inputs, not library code.
+    # Keep the complete marker census and verify exclusion from native .d below.
+    oracle_test_paths = {
+        'java-runtime-java-text-case/runtime/java-text-case/tests/defaults_oracle.rs',
+        'java-runtime-java-text-case/runtime/java-text-case/tests/locale_oracle.rs',
+        'java-runtime-java-text-case/runtime/java-text-case/tests/oracle.rs',
+    }
+    process_pattern = re.compile(r'\b(?:std::process::Command|Command::new|JNIEnv|JavaVM|libjvm)\b')
+    process_markers = []
+    for path in generated.rglob('*.rs'):
+        relative = path.relative_to(generated).as_posix()
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            for hit in process_pattern.finditer(line):
+                process_markers.append(dict(path=relative, line=number, marker=hit.group(),
+                    sha256=expected_generated[relative], source_role=(
+                        'independent_java_oracle_test' if relative in oracle_test_paths else 'production_or_unknown')))
+    require(all(row['source_role'] == 'independent_java_oracle_test' for row in process_markers),
+            'Native source process/JNI marker outside exact declared oracle tests')
+    jdk, tools = args.jdk_home.resolve(), args.rust_tools.resolve()
+    require(re.search(r'^JAVA_VERSION="19(?:[.+-][^"]*)?"$', (jdk / 'release').read_text(), re.M), 'Explicit JDK19 required')
+    java_source = repo / 'tests/corpus/statistics/ranking-acceptance/RankingOracle.java'
+    rust_source = repo / 'tests/corpus/statistics/ranking-acceptance/ranking_oracle.rs'
+    guarded = dict(baseline['guarded_inputs_sha256'])
+    for role in roles.values():
+        guarded[role['path']] = role['sha256']
+    for row in baseline['sources'].values():
+        guarded[row['path']] = row['sha256']
+    for path in [base / 'RESULT.json', java_source, rust_source, Path(__file__),
+                 jdk / 'bin/java', jdk / 'bin/javac', jdk / 'lib/modules', jdk / 'release',
+                 tools / 'cargo', tools / 'rustc', Path('/usr/bin/readelf')]:
+        guarded[str(path)] = sha(path)
+    source = Path(baseline['producer_source'])
+    component = args.component.resolve()
+    component_result = json.loads((component / 'RESULT.json').read_text())
+    require(component_result['status'].startswith('PASS_')
+            and component_result['final_guards_equal'] is True
+            and component_result['all_started_children_reaped'] is True, 'Guarded passing component required')
+    component_roles = json.loads((component / 'ROLES.json').read_text())
+    require(all(component_roles[key]['path'] == roles[key]['path'] and component_roles[key]['sha256'] == roles[key]['sha256']
+                for key in ('cli', 'regular-rlib')), 'Component/baseline roles differ')
+    frozen = json.loads((component / 'SOURCE-ROWS.json').read_text())
+    for path in [component / name for name in ('RESULT.json', 'ROLES.json', 'SOURCE-ROWS.json', 'DEP-INFO-PROOF.json')]:
+        guarded[str(path)] = sha(path)
+    live = relative_rows(repo, source_paths(repo))
+    def guard():
+        require(relative_rows(repo, source_paths(repo)) == live, 'Root source drift')
+        require(relative_rows(repo, baseline['compiled_live_source_rows']) == baseline['compiled_live_source_rows'], 'Compiled producer source drift')
+        check_frozen_tree(source, frozen)
+        require(all(sha(Path(p)) == value for p, value in guarded.items()), 'Input/tool/role drift')
+        require(tree(generated) == expected_generated, 'Generated output drift')
+    guard()
+    out.mkdir(parents=True, exist_ok=False)
+    (out / 'classes').mkdir()
+    (out / 'probe/src').mkdir(parents=True)
+    (out / 'callers').mkdir()
+    shutil.copyfile(java_source, out / 'callers/RankingOracle.java')
+    shutil.copyfile(rust_source, out / 'probe/src/main.rs')
+    cargo_header = """[package]
+name="statistics-ranking-core-probe"
+version="0.0.0"
+edition="2024"
+[dependencies]
+"""
+    (out / 'probe/Cargo.toml').write_text(cargo_header + 'translated={package="new-java2rust-focused-output",path=' + json.dumps(str(generated)) + '}\n')
+    for path in [out / 'callers/RankingOracle.java', out / 'probe/src/main.rs', out / 'probe/Cargo.toml']:
+        guarded[str(path)] = sha(path)
+    env = dict(baseline['environment'])
+    for key in list(env):
+        if key.startswith(('JAVA2RUST_', 'NEW_JAVA2RUST_', 'CARGO_', 'RUST', 'JDK_')) or key in (
+                'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'CLASSPATH', 'LD_PRELOAD', 'LD_AUDIT'):
+            env.pop(key)
+    # The authenticated baseline selects the offline cache; never fall back
+    # to ambient HOME/.cargo after stripping inherited Cargo options.
+    selected_cargo_home = component_result['environment'].get('CARGO_HOME')
+    require(isinstance(selected_cargo_home, str) and bool(selected_cargo_home),
+            'Authenticated component must declare its offline CARGO_HOME')
+    cargo_home = Path(selected_cargo_home).resolve()
+    require(cargo_home.is_dir(), 'Baseline offline CARGO_HOME missing')
+    env['CARGO_HOME'] = str(cargo_home)
+    env.update(CARGO_TARGET_DIR=str(out / 'target'), CARGO_NET_OFFLINE='true', CARGO_INCREMENTAL='0',
+               CARGO_BUILD_JOBS='2', CARGO_PROFILE_DEV_OPT_LEVEL='0', CARGO_PROFILE_DEV_DEBUG='0',
+               CARGO_PROFILE_DEV_DEBUG_ASSERTIONS='true', CARGO_PROFILE_DEV_OVERFLOW_CHECKS='true',
+               CARGO=str(tools / 'cargo'), RUSTC=str(tools / 'rustc'), RUST_MIN_STACK='8388608', JAVA_HOME=str(jdk))
+    result = dict(status='RUNNING_DIAGNOSTIC', scope='RANKING207_DIAGNOSTIC_NOT_BODY_ADMISSION',
+                  baseline=str(base), roles=roles, guarded_inputs=guarded, environment=env,
+                  offline_cargo_home=dict(selected=selected_cargo_home, resolved=str(cargo_home),
+                      source='authenticated baseline environment; cache directory required, no ambient fallback'),
+                  generated_manifest=expected_generated, process_marker_inventory=process_markers,
+                  declared_oracle_test_inputs={name: expected_generated[name] for name in oracle_test_paths
+                                               if name in expected_generated},
+                  commands=[], native_translation_accepted=False)
+    def save():
+        (out / 'RESULT.json').write_text(json.dumps(result, indent=2) + '\n')
+    def run(label, command, launch_env=env, timeout=300):
+        guard()
+        outcome = run_child(command, out, launch_env, out / (label + '.stdout'), out / (label + '.stderr'), timeout)
+        result['commands'].append(dict(label=label, command=command, environment=launch_env, outcome=outcome))
+        save(); guard()
+        require(lifecycle_ok(outcome), label + ' failed: ' + repr(outcome))
     try:
-        for program in ("java", "javac", "rustc"):
-            run([program, "-version" if program != "rustc" else "--version"], program + "-version")
-        classes = out / "classes"
-        classes.mkdir()
-        run(["javac", "-d", classes, *[row["source"] for row in rows], out / "callers/RankingOracle.java"], "javac")
-        java = run(["java", "-cp", classes, "RankingOracle"], "java")
-        probe = out / "probe"
-        (probe / "src").mkdir(parents=True)
-        shutil.copyfile(out / "callers/ranking_oracle.rs", probe / "src/main.rs")
-        (probe / "Cargo.toml").write_text(
-            '[package]\nname="statistics-ranking-core-probe"\nversion="0.0.0"\nedition="2021"\n'
-            '[dependencies]\ntranslated={package="new-java2rust-focused-output",path='
-            + json.dumps(str(crate)) + '}\n'
-        )
-        rust = run(["cargo", "run", "--quiet", "--offline"], "rust", probe)
-        evidence["probe_inputs"] = {
-            str(path): digest(path) for path in
-            (probe / "Cargo.toml", probe / "Cargo.lock", probe / "src/main.rs")
-        }
-        evidence["cargo_target_dir"] = env["CARGO_TARGET_DIR"]
-        (out / "java.tsv").write_bytes(java)
-        (out / "rust.tsv").write_bytes(rust)
-        diff = "".join(difflib.unified_diff(java.decode().splitlines(True), rust.decode().splitlines(True), "Java", "Rust"))
-        (out / "diff.txt").write_text(diff)
-        assert java == rust and len(java.splitlines()) == 207, "Ranking behavior differs; inspect diff.txt"
-        # Inputs are immutable throughout the run, including staged production.
-        for name, expected in inputs.items():
-            assert digest(name) == expected, name
-        evidence.update(status="passed", exact_rows=207)
-        print("207 exact Ranking core behavior rows passed")
-    except Exception:
-        evidence["status"] = "failed"
-        raise
+        require(shutil.disk_usage(repo).free >= 2 * 1024**3 and shutil.disk_usage(out).free >= 3100 * 1024**2, 'Build reserves insufficient')
+        sources = [str(base / 'staged' / name) for name in baseline['sources']]
+        require(all(sha(path) == baseline['sources'][name]['sha256'] for name, path in zip(baseline['sources'], sources)), 'Staged source drift')
+        run('javac', [str(jdk / 'bin/javac'), '-proc:none', '-encoding', 'UTF-8', '-d', str(out / 'classes'), *sources, str(out / 'callers/RankingOracle.java')])
+        class_rows = tree(out / 'classes')
+        for name, value in class_rows.items():
+            guarded[str(out / 'classes' / name)] = value
+        result['java_classes'] = class_rows
+        run('original', [str(jdk / 'bin/java'), '-Xss8m', '-cp', str(out / 'classes'), 'RankingOracle'])
+        run('native-lock', [str(tools / 'cargo'), 'generate-lockfile', '--offline', '--manifest-path', str(out / 'probe/Cargo.toml')])
+        guarded[str(out / 'probe/Cargo.lock')] = sha(out / 'probe/Cargo.lock')
+        run('native-build', [str(tools / 'cargo'), 'build', '--offline', '--locked', '--manifest-path', str(out / 'probe/Cargo.toml')], timeout=600)
+        from jvm_component_dep_info import make_rules
+        dep_info_rows = {}
+        production_dependencies = set()
+        for dep_info in sorted((out / 'target').rglob('*.d')):
+            require(not dep_info.is_symlink(), 'Symlink Cargo dep-info')
+            rules, _environment = make_rules(dep_info.read_bytes())
+            dep_info_rows[str(dep_info)] = sha(dep_info)
+            for _targets, dependencies in rules:
+                for dependency in dependencies:
+                    candidate = Path(dependency)
+                    # Absolute Cargo source paths can be compared exactly.
+                    if candidate.is_absolute():
+                        production_dependencies.add(str(candidate.resolve()))
+                    else:
+                        # Cargo cwd can be workspace/probe/target; test ALL
+                        # plausible roots, conservatively rejecting a match.
+                        for cwd in (out, out / 'probe', generated, dep_info.parent):
+                            production_dependencies.add(str((cwd / candidate).resolve()))
+        require(bool(dep_info_rows), 'Native build has no source dep-info')
+        forbidden = {str((generated / name).resolve()) for name in oracle_test_paths}
+        require(not production_dependencies.intersection(forbidden),
+                'Independent Java oracle source entered production native dependency graph')
+        result['native_dep_info'] = dict(files=dep_info_rows,
+            oracle_test_paths_absent=True, declared_oracle_tests=sorted(forbidden),
+            dependency_path_count=len(production_dependencies))
+        binary = out / 'target/debug/statistics-ranking-core-probe'
+        guarded[str(binary)] = sha(binary)
+        run('native-linkage', ['/usr/bin/readelf', '-d', str(binary)])
+        needed = re.findall(r'\(NEEDED\).*?\[([^]]+)\]', (out / 'native-linkage.stdout').read_text())
+        result['needed'] = needed
+        require(not any(re.search(r'^lib(?:jvm|java|jni)(?:[.\-_]|$)', x.lower()) for x in needed), 'JVM linkage')
+        run('native', [str(binary)], dict(env, PATH='', JAVA_HOME='/__native_ranking_no_jvm__'))
+        original = (out / 'original.stdout').read_bytes(); native = (out / 'native.stdout').read_bytes()
+        (out / 'diff.txt').write_text(''.join(difflib.unified_diff(original.decode().splitlines(True), native.decode().splitlines(True), 'Java', 'Native')))
+        require(original == native and len(original.splitlines()) == 207, 'Exact207 Ranking rows differ')
+        require((out / 'original.stderr').read_bytes() == (out / 'native.stderr').read_bytes(), 'Execution stderr differs')
+        result.update(status='PASS_RANKING207_DIAGNOSTIC_NOT_BODY_ADMISSION', exact_rows=207)
+    except BaseException as error:
+        result.update(status='FAIL_RANKING_DIAGNOSTIC_PRESERVED', error=repr(error))
     finally:
-        provenance.write_text(json.dumps(evidence, indent=2) + "\n")
+        result['all_started_children_reaped'] = all(c['outcome']['direct_child_reaped']
+            and all(row.get('terminal_reaped') is True for row in c['outcome']['cleanup']) for c in result['commands'])
+        try:
+            guard(); result['final_guards_equal'] = True
+        except BaseException as error:
+            result.update(status='FAIL_RANKING_DIAGNOSTIC_PRESERVED', final_guards_equal=False, guard_error=repr(error))
+        save()
+    print(result['status'])
+    return 0 if result['status'].startswith('PASS_') else 1
 
 
-if __name__ == "__main__":
-    main()
+if __name__ == '__main__':
+    raise SystemExit(main())

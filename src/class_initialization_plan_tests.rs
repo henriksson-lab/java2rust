@@ -383,3 +383,134 @@ fn static_copy_refresh_rejects_stale_original_reordering_and_duplicate_headers_a
         );
     }
 }
+
+#[test]
+fn native_unary_operator_traverses_function_declared_defaults_with_empty_initialization() {
+    let facts = crate::facts::FactSet::default();
+    let select = |name: &str| crate::class_initialization::native_external_interface_descriptor_with_facts(name, &facts);
+    let unary = select("java.util.function.UnaryOperator").unwrap();
+    assert_eq!(unary.superinterfaces, ["java.util.function.Function"]);
+    assert!(!unary.declares_default_methods, "inherited defaults are not declared methods");
+    let function = select("java.util.function.Function").unwrap();
+    assert!(function.superinterfaces.is_empty() && function.declares_default_methods);
+    assert!(crate::class_initialization::native_prerequisite_has_empty_initializer_with_facts("java.util.function.Function", &facts));
+    assert!(!crate::class_initialization::native_prerequisite_is_ready("java.util.function.Function"));
+    assert!(!crate::class_initialization::native_prerequisite_has_empty_initializer_with_facts("java.util.function.UnaryOperator", &facts));
+    let program = parsed("interface RankingAlgorithm extends java.util.function.UnaryOperator<double[]> { double[] apply(double[] data); } class Ranking implements RankingAlgorithm { public double[] apply(double[] data){return data;} }");
+    let plan = plan_for_with_external_interfaces(&program.types[1], &program, select).unwrap();
+    assert_eq!(names(&plan), ["java.lang.Object", "java.util.function.Function"]);
+    assert!(matches!(&plan.dependencies[1], InitializationDependency::ExternalDefaultMethodInterface(name) if name == "java.util.function.Function"));
+    let graph = crate::usage::build_call_graph_with_facts(&program, &facts);
+    assert!(graph.class_initialization_unresolved().is_empty());
+    assert!(!graph.class_initialization_required("Ranking"));
+}
+
+#[test]
+fn native_function_empty_prerequisite_preserves_source_default_marker_order_and_body() {
+    let source = r#"
+        class Counter { static int mark(){return 7;} }
+        interface Own extends java.util.function.UnaryOperator<double[]> {
+            int MARK = Counter.mark();
+            default int marker(){return MARK;}
+        }
+        class Actor implements Own {
+            static int MARK = Counter.mark();
+            public double[] apply(double[] data){return data;}
+            static int run(){return MARK;}
+        }
+    "#;
+    let program = parsed(source);
+    let facts = crate::facts::FactSet::default();
+    let select = |name: &str| crate::class_initialization::native_external_interface_descriptor_with_facts(name, &facts);
+    let plan = plan_for_with_external_interfaces(&program.types[2], &program, select).unwrap();
+    assert_eq!(names(&plan), ["java.lang.Object", "java.util.function.Function", "Own"]);
+    assert!(plan_for_with_external_interfaces(&program.types[1], &program, select).unwrap().dependencies.is_empty(), "initializing an interface itself does not initialize superinterfaces");
+    let graph = crate::usage::build_call_graph_with_facts(&program, &facts);
+    assert!(graph.class_initialization_unresolved().is_empty());
+    assert!(graph.class_initialization_required("Own"));
+    assert!(graph.class_initialization_required("Actor"));
+    assert_eq!(graph.class_initialization_dependencies("Actor"), ["Own"]);
+    // Actual owned-original analysis and whole owner lowering, rather than a
+    // hand-written initializer or an assertion on just descriptor metadata.
+    let text = crate::lower::publication_test_lower_owner(vec![("Actor.java", source)], "Actor", "run", "Actor");
+    fn owner_method<'a>(text: &'a str, owner: &str, name: &str) -> &'a str {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_rust::LANGUAGE.into()).unwrap();
+        let tree = parser.parse(text, None).expect("emitted owner Rust");
+        assert!(!tree.root_node().has_error(), "{text}");
+        let mut matches = Vec::new();
+        let mut cursor = tree.root_node().walk();
+        for item in tree.root_node().named_children(&mut cursor) {
+            if item.kind() != "impl_item" || item.child_by_field_name("trait").is_some()
+                || !item.child_by_field_name("type").is_some_and(|ty|
+                    ty.utf8_text(text.as_bytes()).ok() == Some(owner))
+            { continue; }
+            let body = item.child_by_field_name("body").expect("inherent impl body");
+            let mut cursor = body.walk();
+            for method in body.named_children(&mut cursor) {
+                if method.kind() == "function_item"
+                    && method.child_by_field_name("name").is_some_and(|method_name|
+                        method_name.utf8_text(text.as_bytes()).ok() == Some(name))
+                { matches.push(method.byte_range()); }
+            }
+        }
+        assert_eq!(matches.len(), 1, "unique actual owner method {owner}::{name}: {text}");
+        &text[matches.pop().unwrap()]
+    }
+    let body = owner_method(&text, "Actor", "__java_class_init_body");
+    assert!(!body.contains("compile_error!"), "{body}");
+    assert_eq!(body.matches("Counter::mark(").count(), 1,
+        "SOURCE own effect remains in the original raw initializer body: {body}");
+    let ensure = owner_method(&text, "Actor", "__java_class_init");
+    assert!(!ensure.contains("compile_error!"), "{ensure}");
+    assert_eq!(ensure.matches("ensure_initialized_result(").count(), 1, "{ensure}");
+    let prerequisite = "__JavaInterfaceStaticsOwn::__java_class_init(";
+    let own_body = "Self::__java_class_init_body(";
+    assert_eq!(ensure.matches(prerequisite).count(), 1, "{ensure}");
+    assert_eq!(ensure.matches(own_body).count(), 1, "{ensure}");
+    assert!(ensure.find(prerequisite).unwrap() < ensure.find(own_body).unwrap(),
+        "SOURCE default interface initializes before Actor's own effects: {ensure}");
+}
+
+#[test]
+fn function_initialization_refuses_source_foreign_stale_and_replaced_backends() {
+    use crate::facts::{ExternalCrateConstructorMappingFact, ExternalCrateTypeMappingFact, FactProvenance, FactSet};
+    let source = "class Counter { static int mark(){return 1;} } interface Function<T,R> {int MARK=Counter.mark();default R apply(T value){return null;}} interface UnaryOperator<T> extends Function<T,T> {} class Actor implements UnaryOperator<double[]> {}";
+    let program = parsed(source);
+    let facts = FactSet::default();
+    let select = |name: &str| crate::class_initialization::native_external_interface_descriptor_with_facts(name, &facts);
+    let plan = plan_for_with_external_interfaces(&program.types[3], &program, select).unwrap();
+    assert_eq!(names(&plan), ["java.lang.Object", "Function"]);
+    assert!(matches!(&plan.dependencies[1], InitializationDependency::DefaultMethodInterface(owner) if owner.name == "Function"));
+    let graph = crate::usage::build_call_graph_with_facts(&program, &facts);
+    assert!(graph.class_initialization_required("Function") && graph.class_initialization_required("Actor"));
+    for name in ["Function", "UnaryOperator", "foreign.Function", "foreign.UnaryOperator"] {
+        assert!(select(name).is_none());
+        assert!(!crate::class_initialization::native_prerequisite_has_empty_initializer_with_facts(name, &facts));
+    }
+    let foreign = parsed("class Actor implements foreign.UnaryOperator<double[]> {} ");
+    assert!(!crate::usage::build_call_graph_with_facts(&foreign, &facts).class_initialization_unresolved().is_empty());
+    let mut stale = parsed("interface Ranking extends java.util.function.UnaryOperator<double[]> {} class Actor implements Ranking {} ");
+    stale.types[0].extends = Some("java.util.function.Function<double[],double[]>".into());
+    assert!(plan_for_with_external_interfaces(&stale.types[1], &stale, select).is_err());
+    let native = parsed("interface Ranking extends java.util.function.UnaryOperator<double[]> {} class Actor implements Ranking {} ");
+    for owner in ["java.util.function.UnaryOperator", "java.util.function.Function"] {
+        for provenance in [FactProvenance::UserOverride, FactProvenance::ExternalLibraryPack] {
+            for constructor_only in [false, true] {
+                let mut replaced = facts.clone();
+                if constructor_only {
+                    replaced.external_crate_constructor_mapping_facts.push(ExternalCrateConstructorMappingFact {
+                        pack_name: None, type_name: owner.into(), arg_count: 0,
+                        rust_type_name: Some("__JavaFunction".into()), rust_name: "new".into(), provenance,
+                    });
+                } else {
+                    replaced.external_crate_type_mapping_facts.push(ExternalCrateTypeMappingFact {
+                        type_name: owner.into(), rust_type_name: "__JavaFunction".into(), reference_identity_method: None, provenance,
+                    });
+                }
+                assert!(crate::class_initialization::native_external_interface_descriptor_with_facts("java.util.function.UnaryOperator", &replaced).is_none());
+                assert!(!crate::usage::build_call_graph_with_facts(&native, &replaced).class_initialization_unresolved().is_empty(), "graph must use actual selected facts: {owner} {provenance:?} ctor={constructor_only}");
+            }
+        }
+    }
+}

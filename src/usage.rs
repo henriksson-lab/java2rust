@@ -2540,7 +2540,7 @@ pub(crate) fn build_call_graph_with_source_callback_symbols(
         }
     });
     let mut graph = CallGraph::default();
-    graph.initialization = class_initialization_effects::InitializationEffects::build(program);
+    graph.initialization = class_initialization_effects::InitializationEffects::build(program, facts);
     for key in graph.initialization.ensures.clone() { graph.nodes.insert(key); }
     class_initialization_effects::install_plan_edges(&mut graph);
     graph.source_lambda_frame = Some(SourceLambdaFrame {

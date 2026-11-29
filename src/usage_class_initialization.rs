@@ -21,7 +21,7 @@ impl InitializationEffects {
     }
     pub(super) fn required(&self, owner: &str) -> bool { self.owners.contains_key(owner) }
     pub(super) fn owner_key(&self,owner:&str)->Option<&CallableKey>{self.owners.get(owner)}
-    pub(super) fn build(program: &Program) -> Self {
+    pub(super) fn build(program: &Program, facts: &FactSet) -> Self {
         use crate::class_initialization::plan::{plan_for_with_external_interfaces,InitializationDependency as Dependency};
         let mut result=Self::default();
         let owners=types(program);
@@ -29,13 +29,14 @@ impl InitializationEffects {
         let mut required=HashSet::new();
         for owner in &owners {
             if crate::class_initialization::requires_initialization(owner) {required.insert(owner.name.clone());}
-            match plan_for_with_external_interfaces(owner,program,crate::class_initialization::native_external_interface_descriptor) {
+            match plan_for_with_external_interfaces(owner,program,|name|
+                crate::class_initialization::native_external_interface_descriptor_with_facts(name,facts)) {
                 Ok(plan)=>for dependency in plan.dependencies {
                     match dependency {
                         Dependency::SourceSuperclass(parent)|Dependency::DefaultMethodInterface(parent)=>dependencies.entry(owner.name.clone()).or_default().push(parent.name.clone()),
                         Dependency::ExternalSuperclass(name)|Dependency::ExternalDefaultMethodInterface(name)=>{
                             if crate::class_initialization::native_prerequisite_is_ready(&name)
-                                || crate::class_initialization::native_prerequisite_has_empty_initializer(&name)
+                                || crate::class_initialization::native_prerequisite_has_empty_initializer_with_facts(&name,facts)
                             {continue;}
                             // Only finite native readiness or a proved empty
                             // initializer discharges it. Unknown is not absent.

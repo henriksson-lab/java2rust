@@ -58186,6 +58186,28 @@ enum CallbackArgumentAbi {
     NativeValue,
 }
 
+// Argument staging must preserve this selected callable ABI in addition to
+// the structural storage slot: a native SAM header is not a borrowed FnMut.
+fn callback_argument_abi_for_call_target(
+    target: &CallTargetPlan<'_>, arity: usize, env: &ShapeEnv, ctx: LowerCtx,
+) -> CallbackArgumentAbi {
+    if matches!(target, CallTargetPlan::NativeCollectionMethod { .. })
+        || matches!(target, CallTargetPlan::ExternalFacadeReceiver { receiver, method_name, .. }
+            if crate::call_plan::native_list_cursor_written_child(
+                &physical_call_value_shape(receiver, env, ctx).java_ty,
+                method_name, arity, env.type_env(), ctx.facts,
+            ).is_some())
+    { CallbackArgumentAbi::NativeValue } else { CallbackArgumentAbi::SourceContract }
+}
+
+fn source_callback_argument_keys(
+    resolved: Option<&ResolvedCall>, arity: usize, ctx: LowerCtx,
+) -> Vec<Option<crate::usage::CallableKey>> {
+    (0..arity).map(|index| resolved.filter(|call| call.invocation_is_consistent())
+        .and_then(|call| ctx.signatures.source_callback_plan().callable_key_for_call(call, index)))
+        .collect()
+}
+
 fn lower_constructor_delegation_args_with_plan(
     args: &[Expr],
     env: &ShapeEnv,
@@ -60115,6 +60137,8 @@ fn lower_args_for_call_target_with_java_temporaries(
     let plan = retained_native_map_query_argument_plan(
         target, call_receiver, args, env, ctx,
     ).unwrap_or(plan);
+    let callback_abi = callback_argument_abi_for_call_target(target, args.len(), env, ctx);
+    let callback_keys = source_callback_argument_keys(resolved, args.len(), ctx);
     let rust_args = lower_args_for_call_target(
         target,
         call_receiver,
@@ -60225,6 +60249,8 @@ fn lower_args_for_call_target_with_java_temporaries(
         shapes.as_slice(),
         rust_args,
         resolved,
+        &callback_keys,
+        callback_abi,
         env,
         ctx,
     );
@@ -60386,6 +60412,8 @@ fn introduce_mutating_self_argument_temporaries(
     shapes: &[RustSlotShape],
     mut rust_args: Vec<RustExpr>,
     resolved: Option<&ResolvedCall>,
+    callback_keys: &[Option<crate::usage::CallableKey>],
+    callback_abi: CallbackArgumentAbi,
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> LoweredCallArgs {
@@ -60774,12 +60802,23 @@ fn introduce_mutating_self_argument_temporaries(
             mutable: target_shape.ownership == OwnershipShape::MutableBorrow,
         });
         staged_env.insert_local_shape(temp_name.clone(), staged_shape);
-        rust_args[index] = lower_argument_for_explicit_slot(
-            &Expr::Var(temp_name, Default::default()),
-            &staged_env,
-            argument_slot(target_shape.clone()),
-            ctx,
-        );
+        let staged_source = Expr::Var(temp_name, Default::default());
+        // Reapply the SAME selected argument contract to this completed owner.
+        // A storage-only conversion would lose the inline SOURCE callback ABI,
+        // forwarding Option<SAM> to a parameter emitted as &mut dyn FnMut.
+        rust_args[index] = if callback_abi == CallbackArgumentAbi::SourceContract
+            && let Some(Some(key)) = callback_keys.get(index)
+        {
+            lower_source_callback_argument(&staged_source, target_shape, key, &staged_env, ctx)
+        } else if callback_abi == CallbackArgumentAbi::NativeValue
+            && let Some(value) = lower_native_sam_value_argument(&staged_source, &staged_env, target_shape, ctx)
+        {
+            value
+        } else {
+            lower_argument_for_explicit_slot(
+                &staged_source, &staged_env, argument_slot(target_shape.clone()), ctx,
+            )
+        };
     }
     LoweredCallArgs {
         args: rust_args,
@@ -63870,12 +63909,7 @@ fn lower_args_for_call_target_impl(
     ctx: LowerCtx,
     fallback_signature: Option<&crate::signature::MethodSignaturePlan>,
 ) -> Vec<RustExpr> {
-    let native_value_arguments = matches!(target, CallTargetPlan::NativeCollectionMethod { .. })
-        || matches!(target, CallTargetPlan::ExternalFacadeReceiver { receiver, method_name, .. }
-            if crate::call_plan::native_list_cursor_written_child(
-                &physical_call_value_shape(receiver, env, ctx).java_ty,
-                method_name, args.len(), env.type_env(), ctx.facts,
-            ).is_some());
+    let callback_abi = callback_argument_abi_for_call_target(target, args.len(), env, ctx);
     let mut native_composition_value_arguments = false;
     if let Some(index) = target.checked_identity_argument_index() {
         // Native checked identities accept the argument's physical carrier,
@@ -64661,22 +64695,8 @@ fn lower_args_for_call_target_impl(
                 env,
                 plan,
                 ctx,
-                resolved
-                    .map(|call| {
-                        (0..args.len())
-                            .map(|index| {
-                                ctx.signatures
-                                    .source_callback_plan()
-                                    .callable_key_for_call(call, index)
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .as_deref(),
-                if native_value_arguments {
-                    CallbackArgumentAbi::NativeValue
-                } else {
-                    CallbackArgumentAbi::SourceContract
-                },
+                Some(source_callback_argument_keys(resolved, args.len(), ctx).as_slice()),
+                callback_abi,
             ),
             native_collection_arg_shapes.as_deref(),
             ctx,
@@ -69634,6 +69654,36 @@ fn lower_bound_functional_method_reference(
 /// effects occur only when the callee invokes the adapter. Reuse the regular
 /// typed lambda/invocation lowering so source objects, optional facades and
 /// arbitrary SAM arities share the same return and exception ABI.
+// This adapter emits constructors/methods of the default owning SAM facade.
+// A logical functional descriptor alone does not authorize those operations.
+fn native_functional_adapter_owner(
+    ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<String> {
+    let ty = crate::types::without_nullable(ty);
+    let JavaType::Named { name, .. } = ty else { return None; };
+    let canonical = crate::stdlib::canonical_external_receiver_type_key(name);
+    let key = crate::stdlib::native_functional_owner(&canonical);
+    if key.contains('.')
+        || env.type_env().is_type_parameter_name(name)
+        || java_type_is_in_scope_type_parameter(ty, ctx)
+        || crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), ctx.facts)
+    { return None; }
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    effective.native_functional_carrier(ty)?;
+    let qualified = if key == "Comparator" { "java.util.Comparator".to_string() }
+        else if matches!(key, "Iterable" | "Runnable" | "Comparable") { format!("java.lang.{key}") }
+        else { format!("java.util.function.{key}") };
+    for owner in [name.as_str(), canonical.as_str(), key, qualified.as_str()] {
+        if !effective.allows_platform_hierarchy_fallback(owner)
+            || crate::native_jdk_string::replacement_backend_selected(owner, &effective)
+            || ctx.facts.type_capability_overrides.iter().any(|fact|
+                fact.provenance == crate::facts::FactProvenance::UserOverride
+                && crate::facts::external_type_name_matches(&fact.type_name, owner))
+        { return None; }
+    }
+    Some(key.to_string())
+}
+
 fn lower_native_functional_value_as_callback(
     arg: &Expr,
     callback_shape: &RustSlotShape,
@@ -69648,10 +69698,22 @@ fn lower_native_functional_value_as_callback(
     {
         return None;
     }
+    let owner = native_functional_adapter_owner(&callback_shape.java_ty, env, ctx)?;
+    if native_functional_adapter_owner(callback_shape.nominal_java_type(), env, ctx)? != owner {
+        return None;
+    }
     let sam = crate::effective_facts::EffectiveFacts::new(ctx.facts)
         .native_functional_carrier(&callback_shape.java_ty)?;
     let actual = preferred_planned_or_external_call_result_shape(arg, env, ctx)
         .unwrap_or_else(|| infer_expr_shape_with_context(arg, env, ctx.expr_shape_context()));
+    // A concrete SOURCE implementation can use the existing checked conversion
+    // to the selected facade. An already-native SAM carrier must independently
+    // select the same default owner; its physical spelling is not permission.
+    if crate::effective_facts::EffectiveFacts::new(ctx.facts)
+        .native_functional_carrier(&actual.java_ty).is_some()
+        && (native_functional_adapter_owner(&actual.java_ty, env, ctx)? != owner
+            || native_functional_adapter_owner(actual.nominal_java_type(), env, ctx)? != owner)
+    { return None; }
     let mut capture_shape = callback_shape.clone();
     capture_shape.ownership = OwnershipShape::Owned;
     capture_shape.dispatch = DispatchShape::Concrete;
@@ -160147,3 +160209,7 @@ pub(crate) fn publication_test_lower_owner(
 #[cfg(test)]
 #[path = "lower_native_string_borrowed_call_contracts.rs"]
 mod native_string_borrowed_call_contracts;
+
+#[cfg(test)]
+#[path = "lower_staged_callback_argument_contracts.rs"]
+mod staged_callback_argument_contracts;

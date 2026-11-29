@@ -609,6 +609,21 @@ COHORTS['native-cli-runtime-repair'] = {
     **COHORTS['native-cli-character-capture-preservation'],
 }
 UNIT_CONTRACTS['native-cli-runtime-repair'] = UNIT_CONTRACTS['native-cli-runtime-repair-contracts']
+COHORTS['native-ranking-entry-repair'] = {
+    **COHORTS['native-cli-character-capture-preservation'],
+}
+UNIT_CONTRACTS['native-ranking-entry-repair'] = [
+    'class_initialization::plan::tests::native_unary_operator_traverses_function_declared_defaults_with_empty_initialization',
+    'class_initialization::plan::tests::native_function_empty_prerequisite_preserves_source_default_marker_order_and_body',
+    'class_initialization::plan::tests::function_initialization_refuses_source_foreign_stale_and_replaced_backends',
+    'lower::staged_callback_argument_contracts::original_self_getter_staging_preserves_selected_inline_callback_argument_contract',
+    'lower::staged_callback_argument_contracts::staged_callback_keys_preserve_fixed_varargs_position_and_refuse_stale_or_foreign_selection',
+    'lower::staged_callback_argument_contracts::stored_callback_adapter_keeps_native_backend_authority_and_noninvoked_null_policy',
+    *UNIT_CONTRACTS['native-callback-inputs'],
+    'class_initialization::plan::tests::native_consumer_empty_initialization_retains_its_default_interface_dependency',
+    'class_initialization::plan::tests::source_consumer_cannot_borrow_the_native_empty_initialization_proof',
+    'class_initialization::plan::tests::source_default_interface_after_native_consumer_keeps_order_and_own_initialization',
+]
 COHORTS['native-cli-property-preservation'] = {
     'native_system_property_contracts': None,
     **COHORTS['native-cli-character-capture-preservation'],
