@@ -328,3 +328,332 @@ class P { static Function<java.lang.String,Path> run() { return Paths::get; } }
         );
     }
 }
+
+/// Shared original-attributed batch preparation for selection diagnostics only.
+/// Inputs are actual independent compilation units, never forged selected calls.
+pub(super) struct PreparedOriginalBatch {
+    context: crate::BatchTranslationContext,
+    // Keep the prepared compilation units, not the aggregate as a substitute
+    // primary. Production resolves each of these against the shared context.
+    units: Vec<crate::parser::ParsedProgram>,
+}
+
+pub(super) fn prepared_original_batch(rows: Vec<(&str, &str)>) -> &'static PreparedOriginalBatch {
+    use crate::original_java_authority::{
+        OriginalEncoding, OriginalTypeUnitRole, OwnedOriginalAnalysisRequest,
+        VerifiedOriginalEnvironment,
+    };
+    use crate::original_string_type_binding::{OriginalTypeContextBinding, PreparedNamespaceMerge};
+    let root = std::env::temp_dir().join(format!(
+        "native-original-selection-diagnostic-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let files = rows
+        .iter()
+        .map(|(path, text)| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, text).unwrap();
+            file
+        })
+        .collect::<Vec<_>>();
+    let mut units = rows
+        .iter()
+        .map(|(_, text)| crate::parser::parse_java_source(text))
+        .collect::<Vec<_>>();
+    assert!(units.iter().all(|unit| !unit.diagnostics.has_errors()));
+    let original = std::sync::Arc::new(
+        VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: "/usr/lib/jvm/java-19-openjdk-amd64".into(),
+            source_files: files.clone(),
+            encoding: OriginalEncoding::Utf8,
+            workspace: root.join("analysis"),
+        })
+        .unwrap(),
+    );
+    let selections = files
+        .iter()
+        .zip(&units)
+        .map(|(file, unit)| (file.clone(), OriginalTypeUnitRole::Primary, unit))
+        .collect::<Vec<_>>();
+    let context = original.type_selection_context(&selections).unwrap();
+    let mut facts = FactSet::default();
+    facts.java_string_identity_representation = true;
+    let original_rows = files
+        .iter()
+        .zip(&units)
+        .map(|(file, unit)| (file.clone(), unit))
+        .collect::<Vec<_>>();
+    facts.original_object_equals_context =
+        Some(original.object_equals_context(&original_rows).unwrap());
+    facts.original_object_hash_context =
+        Some(original.object_hash_context(&original_rows).unwrap());
+    facts.original_raw_collection_context =
+        Some(original.raw_collection_context(&original_rows).unwrap());
+    let identities = files
+        .iter()
+        .map(|file| (Some(file.as_path()), OriginalTypeUnitRole::Primary))
+        .collect::<Vec<_>>();
+    let census = {
+        let mut raw = units
+            .iter_mut()
+            .zip(&rows)
+            .map(|(unit, (_, text))| (&mut unit.program, *text))
+            .collect::<Vec<_>>();
+        crate::original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(
+            &mut raw,
+            Some(OriginalTypeContextBinding {
+                context: &context,
+                units: &identities,
+            }),
+        )
+        .unwrap()
+    };
+    let scopes = crate::scoped_type_parameters::original_scopes_for_programs(
+        &units.iter().map(|unit| &unit.program).collect::<Vec<_>>(),
+    );
+    let mut names = std::collections::BTreeSet::new();
+    if let Ok(scopes) = &scopes {
+        scopes.reserve_identifiers(&mut names);
+    }
+    for (unit, (_, text)) in units.iter_mut().zip(&rows) {
+        assert!(
+            crate::prepare_program_after_parse_with_scopes(
+                &mut unit.program,
+                text,
+                &scopes,
+                &mut names
+            )
+            .is_empty()
+        );
+    }
+    {
+        let mut programs = units
+            .iter_mut()
+            .map(|unit| &mut unit.program)
+            .collect::<Vec<_>>();
+        crate::qualify_duplicate_program_type_names(&mut programs);
+        let binders = crate::scoped_type_parameters::BinderCatalog::collect_many(&mut programs);
+        for program in &mut programs {
+            assert!(binders.normalize(program).is_empty());
+        }
+        crate::resolve::normalize_native_optional_units(&mut programs);
+    }
+    let mut program = Program::default();
+    for unit in &units {
+        crate::merge_program_context(&mut program, unit.program.clone());
+    }
+    let prepared = census
+        .seal_prepared(
+            &program,
+            &units.iter().map(|unit| &unit.program).collect::<Vec<_>>(),
+            PreparedNamespaceMerge::Empty,
+        )
+        .unwrap();
+    let mut emission = crate::source_emission::SourceEmissionPlan::default();
+    emission.add_program(&program);
+    let external = crate::effective_external_facts_with_stdlib(&facts, None);
+    let built = crate::build_batch_translation_context(
+        program,
+        Program::default(),
+        true,
+        &external,
+        &emission,
+        None,
+        std::time::Instant::now(),
+        Some(prepared),
+    );
+    assert!(!built.diagnostics.has_errors(), "{:?}", built.diagnostics);
+    std::fs::remove_dir_all(root).unwrap();
+    Box::leak(Box::new(PreparedOriginalBatch {
+        context: built.context,
+        units,
+    }))
+}
+
+/// Keep original methods/expressions by reference and seed the actual callable
+/// import scope, solved slots and production fallibility context.
+pub(super) fn prepared_batch_method(
+    prepared: &'static PreparedOriginalBatch,
+    original_owner: &str,
+    method_name: &str,
+) -> (LowerCtx<'static>, ShapeEnv, &'static MethodDecl) {
+    let batch = &prepared.context;
+    let selected_owner = batch.source_symbols.source_type_name(original_owner);
+    let mut units = prepared.units.iter().filter(|unit| {
+        unit.program
+            .types
+            .iter()
+            .flat_map(type_decl_and_nested_types)
+            .any(|ty| ty.name == selected_owner)
+    });
+    let unit = units.next().expect("actual prepared PRIMARY unit");
+    assert!(
+        units.next().is_none(),
+        "SOURCE owner occurs in more than one original unit"
+    );
+    // Match translate_parsed_source_with_batch_context: no Java reparse, and
+    // current PRIMARY remains separate from global support declarations.
+    let resolved = crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
+        &unit.program,
+        unit.diagnostics.clone(),
+        &batch.source_symbols,
+        &batch.external_facts,
+    );
+    assert!(
+        !resolved.diagnostics.has_errors(),
+        "{:?}",
+        resolved.diagnostics
+    );
+    let program = Box::leak(Box::new(resolved.program));
+    assert!(!std::ptr::eq(program, &batch.support_program));
+    let owner = program
+        .types
+        .iter()
+        .flat_map(type_decl_and_nested_types)
+        .find(|ty| ty.name == selected_owner)
+        .expect("actual original SOURCE owner");
+    let method = owner
+        .members
+        .iter()
+        .find_map(|member| match member {
+            Member::Method(method) if crate::parser::to_snake_case(&method.name) == method_name => {
+                Some(method)
+            }
+            _ => None,
+        })
+        .expect("actual original method declaration");
+    let signature = batch.signatures.required_method_signature(owner, method);
+    let index = Box::leak(Box::new(batch.semantic.facts.external_lookup_index()));
+    let analysis = Box::leak(Box::new(CallableAnalysis::new(
+        &batch.semantic.usage,
+        &batch.callable_context.exceptions,
+        &batch.callable_context.fallibility,
+    )));
+    let mut emission = batch.callable_context.source_emission.as_ref().clone();
+    emission.add_program(program);
+    for local in &emittable_local_capture_types(program, &batch.semantic.facts) {
+        emission.add_emitted_local_tree(
+            local,
+            program.package.as_deref(),
+            &batch.callable_context.source_symbols,
+        );
+    }
+    let emission = Box::leak(Box::new(std::sync::Arc::new(emission)));
+    let ctx = LowerCtx {
+        program,
+        support_local_type_program: &batch.support_program,
+        source_summary_type_program: &batch.summary_program,
+        context_sources_are_emitted: batch.context_sources_are_emitted,
+        current_type: Some(&owner.name),
+        current_method: Some(&method.name),
+        current_method_decl: Some(method),
+        current_stmt: method
+            .body
+            .as_ref()
+            .and_then(|body| body.statements.first()),
+        current_local_shapes: signature.locals(),
+        facts: &batch.semantic.facts,
+        external_index: index,
+        representations: &batch.representations,
+        signatures: &batch.signatures,
+        source_symbols: &batch.callable_context.source_symbols,
+        prepared_original_types: batch.callable_context.prepared_original_types(),
+        source_emission: emission,
+        source_context_fallback_signature_cache: Box::leak(Box::new(
+            SourceContextFallbackSignatureCache::default(),
+        )),
+        call_graph: &batch.callable_context.call_graph,
+        exceptions: &batch.callable_context.exceptions,
+        callable_analysis: analysis,
+        result_propagation_mode: ResultPropagationMode::Propagate,
+        ..tests::lower_test_ctx_with_facts(FactSet::default())
+    };
+    let mut env = shape_env_for_method(owner, method, signature, &batch.signatures);
+    seed_live_native_map_instance_fields(&mut env, owner, ctx.representations);
+    seed_imported_static_type_aliases(&mut env, program);
+    seed_context_imported_static_type_aliases(&mut env, ctx.support_local_type_program);
+    seed_context_imported_static_type_aliases(&mut env, ctx.source_summary_type_program);
+    seed_context_static_type_aliases(&mut env, ctx);
+    (ctx, env, method)
+}
+
+#[test]
+fn original_imported_paths_property_batch_reports_exact_invocation_first_gate() {
+    let batch = prepared_original_batch(vec![
+        (
+            "org/apache/commons/cli/Converter.java",
+            r#"package org.apache.commons.cli;
+import java.nio.file.*;
+import java.util.function.Function;
+public interface Converter { Function<String,Path> PATH=Paths::get; }
+"#,
+        ),
+        (
+            "oracle/P.java",
+            r#"package oracle;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.function.*;
+import org.apache.commons.cli.*;
+public class P { public static Path run(){return Paths.get(System.getProperty("java.io.tmpdir"));} }
+"#,
+        ),
+    ]);
+    let (ctx, env, method) = prepared_batch_method(batch, "oracle.P", "run");
+    assert_eq!(
+        ctx.program.types.len(),
+        1,
+        "current primary is P's original unit"
+    );
+    assert!(ctx.support_local_type_program.types.len() > ctx.program.types.len());
+    assert!(
+        !ctx.program
+            .types
+            .iter()
+            .any(|ty| ty.name.ends_with("Converter"))
+    );
+    let Stmt::Return(Some(expr)) = &method.body.as_ref().unwrap().statements[0] else {
+        panic!("actual original return")
+    };
+    let Expr::Call {
+        receiver,
+        args,
+        resolved,
+        ..
+    } = expr
+    else {
+        panic!("actual original call")
+    };
+    let first = first_factory_refusal(expr, &env, ctx);
+    eprintln!(
+        "PATHS_BATCH_DIAGNOSTIC first={first}; owner={:?}; receiver={receiver:?}; resolved={resolved:#?}; inferred={:?}; physical={:?}; type_scope_imports={:?}; primary_types={:?}; summary_types={:?}",
+        ctx.current_type,
+        crate::types::infer_expr_type(&args[0], env.type_env()),
+        physical_call_value_shape(&args[0], &env, ctx),
+        native_shape_type_scope(ctx).and_then(|scope| scope.imports()),
+        ctx.program
+            .types
+            .iter()
+            .map(|ty| &ty.name)
+            .collect::<Vec<_>>(),
+        ctx.source_summary_type_program
+            .types
+            .iter()
+            .map(|ty| &ty.name)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        native_path::factory_shape(expr, &env, ctx).is_some(),
+        "DIAGNOSTIC_FIRST {first}"
+    );
+    eprintln!(
+        "PATHS_BATCH_DIAGNOSTIC NONREPRODUCTION this separately resolved primary in a two-unit original-import/wildcard packet selects; default provider facts are not the full29 receipt"
+    );
+}

@@ -1,0 +1,70 @@
+A1013/A1014 NATIVE CHARACTER / SELECTED CALLBACK TARGETS VERIFIED
+Native component PASS2 and selected preservation PASS6; goal active.
+This is not full CLI compilation, body admission or behavioral acceptance.
+
+Normal producer: .tmp/a1013-cli-character-capture-runtime-r1, ordinary opt1
+CLI /tmp/java2rust-a1013-cli-character-capture-runtime-r1/target/debug/new-java2rust
+SHA256 cd1eb21a22669041472a3343c041a1281cfc52cbc2f30ead1258458baa5dc365
+regular rlib in same directory/libnew_java2rust.rlib
+SHA256 96828daa4fee67bc5bdb98cf77c68d0064884d26902180033f86af2196de6b6a
+Normal build242s. R3 reused the authenticated pair after reviewed noncompiled
+packaging/test recipe changes; compiled dependency contents/provenance unchanged.
+
+General implementation:
+- Character.isJavaIdentifierPart(char) selected by current JDK namespace, exact
+  char/static/boolean signature and default owner/member/constructor backend.
+  Lossless UTF16 JavaCodeUnit kernel uses the embedded complete JDK19 bitmap.
+  int code-point overload is not silently narrowed. Native code never calls Java.
+  All65536 bits prepared by pinned JDK19;8192 bytes/50889 true. Data SHA256
+  4139375572c911fc60e56a047ae250dfa8540c30494730a7133f5c479e491fe4.
+  Maintained provenance/oracle/regeneration script and no-Java check included.
+- Capture analysis uses consistent selected invocation per-ACTUAL targets for
+  source method/constructor arguments, including expanded varargs. Preserve
+  exact targets across nested callbacks, cast/ternary branches and expression
+  returns. Bound method references retain their actual receiver once. Existing
+  source storage reachability now sees captured Source array children through
+  the selected stored callback; no unsafe Send/Sync or dropped guards.
+- Shared runtime value extraction uses the existing outer-semicolon scanner.
+  Array type/repeat semicolons, nested blocks, literals/comments cannot truncate
+  promoted constants. The actual bitmap exposed this previously hidden bug.
+
+Evidence:
+ .tmp/a1011-cli-contract-units-r2 PASS12 compiler units; actual8MiB;
+ .tmp/a1012-cli-primary-units-r1 PASS2 corrected-primary diagnostics;
+ .tmp/a1013-shared-value-regressions.json PASS80 Python packaging regressions;
+ both new extraction regressions FAIL against the old scanner;
+ .tmp/a1013-cli-character-capture-runtime-r3 PASS2 native outer cases/2 hosts,
+ actual8MiB, finalguards/reapingtrue. Character outer case69.12s (independent original
+ and native all-char domain, boxed/null unbox, evaluation counts). Builder
+ retained callback outer case67.64s (captured array child identity, aliases, repeated mutation,
+ reentry, exact exception identity). Thin native launchers have absent Java PATH;
+ common native execution/dependency checks retained.
+
+ .tmp/a1014-cli-preservation-r1 PASS6 across4 hosts, actual8MiB and final
+ source guards/reapingtrue: callback inputs/nulls/capture aliases/reentry2;
+ Numbers initializer-failure/anonymous lexical-owner2; RNG sampling retained
+ array constructor1; CSV erased-array ownership1. These are selected existing
+ compiler/runtime contracts, not fresh full-corpus passes for those libraries.
+
+Boundary findings retained:
+R1 native case failed shared bitmap assembly, not Character kernel; general
+scanner fix above. R2 Character passed78.40s but extra enclosing-static Consumer
+initializer case failed its identity-adapter guard. The intended SourceLine[]
+child was already correctly Arc/Mutex in that artifact. Two audits of actual26
+production sources found same-owner or qualified static handlers. New probe was
+corrected to CLI's same-owner Builder static while preserving all target checks.
+The separate enclosing-static lookup/producer-slot gap is NOT claimed fixed;
+exact failing Java and source/slot plan remain in .tmp/a1014-outer-static-
+functional-initializer-audit/ and .tmp/a1014-outer-static-consumer-initializer-audit.txt.
+
+Paths/static-import tiny models still NONREPRODUCTION even with primary/support
+units separated. Nullable String/generic Supplier models naturally retain Option;
+no actual stale-filter loss shown, so no speculative nullability repair applied.
+Next authentic full29 diagnostic must retain deployment/preparation inputs and
+select output only afterward; partial diagnostics must be acceptance-ineligible.
+
+Latest whole CLI remains A1010 FAIL6 with finalguards/reapingtrue. All26+3 source
+pins unchanged. Remaining compilation/platform/equality and semantic constructor,
+nullable-default, body-admission/parity/preservation work is explicit in the goal.
+No JVM runtime fallback, missing-class fabrication, production exclusion, generated
+body patch or acceptance waiver introduced. Goal active and unfulfilled.

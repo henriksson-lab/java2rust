@@ -11,6 +11,9 @@ pub(crate) use method_generic_projection::HeaderMaterialization;
 mod erased_forwarding_flow;
 #[path = "signature_reference_return_nullability.rs"]
 mod reference_return_nullability;
+#[cfg(test)]
+#[path = "signature_nullable_source_result_diagnostics.rs"]
+mod nullable_source_result_diagnostics;
 
 use crate::binding_id::{BindingId, BindingKind};
 use crate::call_plan::{nullable_collection_element_argument_index, resolved_call_arg_target_type};
@@ -38115,8 +38118,12 @@ fn local_plan(
     let native_constructor_local = crate::native_reflection_provider::selected_constructor(declared_java_ty, facts)
         && !java_type_name(declared_java_ty).is_some_and(|name| type_param_scope.iter()
             .any(|binder| binder == name || binder == name.split('.').next().unwrap_or(name)));
-    let mut constraints =
-        local_constraints_without_stale_nullable_call_result(initializer, constraints).into_owned();
+    let filtered_constraints = local_constraints_without_stale_nullable_call_result(initializer, constraints);
+    #[cfg(test)]
+    nullable_source_result_diagnostics::record_local_filter(
+        &binding, name, initializer, constraints, filtered_constraints.as_ref(),
+    );
+    let mut constraints = filtered_constraints.into_owned();
     if !normalize_declared_native_string_local_constraints(java_ty, declared_java_ty, facts, &mut constraints) {
     normalize_declared_object_representation_local_constraints(
         &java_ty,

@@ -38,6 +38,9 @@ mod native_throwable_ingress_contracts;
 #[path = "lower_native_path_original_contracts.rs"]
 mod native_path_original_contracts;
 #[cfg(test)]
+#[path = "lower_static_import_original_contracts.rs"]
+mod static_import_original_contracts;
+#[cfg(test)]
 #[path = "lower_native_callback_ingress_diagnostics.rs"]
 mod native_callback_ingress_diagnostics;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -65121,7 +65124,7 @@ fn native_numeric_parse_argument_plan(
                 JavaType::Primitive(*primitive),
             )]))
         }
-        crate::call_plan::NativeJavaStaticMethod::CharacterValueOf | crate::call_plan::NativeJavaStaticMethod::CharacterScalarValueOf if arg_count == 1 => {
+        crate::call_plan::NativeJavaStaticMethod::CharacterValueOf | crate::call_plan::NativeJavaStaticMethod::CharacterScalarValueOf | crate::call_plan::NativeJavaStaticMethod::CharacterIsJavaIdentifierPartChar if arg_count == 1 => {
             Some(ArgumentLoweringPlan::Shaped(vec![value_shape(JavaType::Primitive(PrimitiveType::Char))]))
         }
         crate::call_plan::NativeJavaStaticMethod::BooleanParseBoolean if arg_count == 1 => {

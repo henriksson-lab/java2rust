@@ -1211,6 +1211,16 @@ fn apply_native_java_static_method(
             };
             function_call_projection(RustExpr::path(["java_character_is_whitespace"]), vec![arg])
         }
+        NativeJavaStaticMethod::CharacterIsJavaIdentifierPartChar => {
+            let mut arguments = args.into_iter();
+            let Some(arg) = arguments.next() else {
+                return compile_error_call("Character.isJavaIdentifierPart(char) requires one argument");
+            };
+            if arguments.next().is_some() {
+                return compile_error_call("Character.isJavaIdentifierPart(char) requires one argument");
+            }
+            function_call_projection(RustExpr::path(["java_character_is_java_identifier_part_char"]), vec![arg])
+        }
         NativeJavaStaticMethod::CharacterPredicate {
             java_name,
             rust_method,

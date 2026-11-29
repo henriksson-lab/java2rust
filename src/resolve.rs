@@ -13265,6 +13265,20 @@ pub(crate) fn captures_for_lambda<'a>(
     captures
 }
 
+// Original SOURCE invocation targets are per actual argument. Formal array
+// slots cannot identify expanded varargs lambdas, and absent receipts grant no
+// new capture-domain authority.
+fn selected_call_capture_target(call: &ResolvedCall, index: usize, actual_count: usize) -> Option<&JavaType> {
+    let receipt=call.invocation.as_deref()?;
+    (call.invocation_is_consistent() && receipt.argument_targets.len()==actual_count)
+        .then(||receipt.argument_targets.get(index)).flatten()
+}
+fn selected_constructor_capture_target(call: &crate::java_ir::ResolvedConstructor, index: usize, actual_count: usize) -> Option<&JavaType> {
+    let receipt=call.invocation.as_deref()?;
+    (call.invocation_is_consistent() && receipt.argument_targets.len()==actual_count)
+        .then(||receipt.argument_targets.get(index)).flatten()
+}
+
 #[derive(Debug, Default)]
 struct CaptureAnalyzer<'a> {
     next_id: usize,
@@ -13650,9 +13664,11 @@ impl CaptureAnalyzer<'_> {
                 }
             }
             Stmt::LocalType(local) => self.analyze_local_type(local, ctx),
-            Stmt::ConstructorInvocation { args, .. } => {
-                for arg in args {
-                    self.analyze_expr(arg, ctx);
+            Stmt::ConstructorInvocation { args, resolved, .. } => {
+                for (index,arg) in args.iter().enumerate() {
+                    if let Some(target)=resolved.as_ref().and_then(|call|selected_constructor_capture_target(call,index,args.len())) {
+                        self.analyze_expr_with_target(arg,ctx,target);
+                    } else { self.analyze_expr(arg, ctx); }
                 }
             }
             Stmt::Block(block) | Stmt::LabeledBlock { body: block, .. } => {
@@ -13768,16 +13784,21 @@ impl CaptureAnalyzer<'_> {
         captures: &mut Vec<Capture>,
     ) {
         match stmt {
-            Stmt::VarDecl { initializer, .. } => {
+            Stmt::VarDecl { ty, initializer, .. } => {
                 if let Some(expr) = initializer {
-                    self.collect_expr_captures(expr, ctx, captures);
+                    self.collect_expr_captures_with_target(expr, ctx, captures, ty);
                 }
             }
             Stmt::Assign { target, value } => {
                 self.collect_expr_captures(target, ctx, captures);
                 self.collect_expr_captures(value, ctx, captures);
             }
-            Stmt::Expr(expr) | Stmt::Return(Some(expr)) | Stmt::Throw(expr) => {
+            Stmt::Return(Some(expr)) => {
+                if let Some(target)=ctx.return_type.clone() {
+                    self.collect_expr_captures_with_target(expr,ctx,captures,&target);
+                } else { self.collect_expr_captures(expr,ctx,captures); }
+            }
+            Stmt::Expr(expr) | Stmt::Throw(expr) => {
                 self.collect_expr_captures(expr, ctx, captures);
             }
             Stmt::If {
@@ -13809,13 +13830,16 @@ impl CaptureAnalyzer<'_> {
                 args,
                 body,
                 ty,
+                resolved,
                 ..
             } => {
                 if let Some(qualifier) = qualifier {
                     self.analyze_expr(qualifier, ctx);
                 }
-                for arg in args {
-                    self.analyze_expr(arg, ctx);
+                for (index,arg) in args.iter().enumerate() {
+                    if let Some(target)=resolved.as_ref().and_then(|call|selected_constructor_capture_target(call,index,args.len())) {
+                        self.analyze_expr_with_target(arg,ctx,target);
+                    } else { self.analyze_expr(arg, ctx); }
                 }
                 if let Some(members) = body {
                     self.analyze_anonymous_class(ty, members, ctx);
@@ -13843,12 +13867,14 @@ impl CaptureAnalyzer<'_> {
                 self.analyze_expr(then_expr, ctx);
                 self.analyze_expr(else_expr, ctx);
             }
-            Expr::Call { receiver, args, .. } => {
+            Expr::Call { receiver, args, resolved, .. } => {
                 if let Some(receiver) = receiver {
                     self.analyze_expr(receiver, ctx);
                 }
-                for arg in args {
-                    self.analyze_expr(arg, ctx);
+                for (index,arg) in args.iter().enumerate() {
+                    if let Some(target)=resolved.as_ref().and_then(|call|selected_call_capture_target(call,index,args.len())) {
+                        self.analyze_expr_with_target(arg,ctx,target);
+                    } else { self.analyze_expr(arg, ctx); }
                 }
             }
             _ => {}
@@ -13870,14 +13896,7 @@ impl CaptureAnalyzer<'_> {
                 receiver: source,
                 ..
             } => {
-                let previous_owners = self.owners.len();
-                self.analyze_method_reference(receiver, source.as_deref(), ctx);
-                if self.owners.len() > previous_owners
-                    && let Some(owner) = self.owners.last_mut()
-                    && owner.kind == CaptureOwnerKind::MethodReference
-                {
-                    owner.target_type = Some(target.clone());
-                }
+                self.analyze_method_reference_with_target(receiver, source.as_deref(), ctx, Some(target));
             }
             Expr::Ternary {
                 origin: _,
@@ -13899,6 +13918,13 @@ impl CaptureAnalyzer<'_> {
         target: &str,
         receiver: Option<&Expr>,
         ctx: &CaptureContext,
+    ) {
+        self.analyze_method_reference_with_target(target,receiver,ctx,None);
+    }
+
+    fn analyze_method_reference_with_target(
+        &mut self, target: &str, receiver: Option<&Expr>, ctx: &CaptureContext,
+        selected_target: Option<&JavaType>,
     ) {
         // Receiver evaluation belongs to the creator. Reuse its resolved
         // frontend tree, including calls nested in casts and constructor args.
@@ -13951,7 +13977,7 @@ impl CaptureAnalyzer<'_> {
             id,
             kind: CaptureOwnerKind::MethodReference,
             name: None,
-            target_type: None,
+            target_type: selected_target.cloned(),
             origin: current_origin(ctx),
             captures,
         });
@@ -13986,7 +14012,9 @@ impl CaptureAnalyzer<'_> {
         let mut captures = Vec::new();
         match body {
             LambdaBody::Expr(expr) => {
-                self.collect_expr_captures(expr, &mut lambda_ctx, &mut captures);
+                if let Some(target)=lambda_ctx.return_type.clone() {
+                    self.collect_expr_captures_with_target(expr, &mut lambda_ctx, &mut captures, &target);
+                } else { self.collect_expr_captures(expr, &mut lambda_ctx, &mut captures); }
             }
             LambdaBody::Block(block) => {
                 self.collect_block_captures(block, &mut lambda_ctx, &mut captures);
@@ -14048,6 +14076,31 @@ impl CaptureAnalyzer<'_> {
         });
     }
 
+    fn collect_expr_captures_with_target(
+        &mut self, expr: &Expr, ctx: &mut CaptureContext, captures: &mut Vec<Capture>, target: &JavaType,
+    ) {
+        match expr {
+            Expr::Lambda {params,body,..}=>self.analyze_lambda_with_target(params,body,ctx,Some(target)),
+            Expr::MethodReference {target:receiver,receiver:source,..}=>{
+                self.analyze_method_reference_with_target(receiver,source.as_deref(),ctx,Some(target));
+                // A bound reference also requires its enclosing closure to
+                // retain the receiver evaluated at the creation boundary.
+                let fallback=match receiver.as_str(){
+                    "this"|"self"=>Expr::This,"super"=>Expr::Super,
+                    _=>Expr::Var(receiver.clone(),Default::default()),
+                };
+                self.collect_expr_captures(source.as_deref().unwrap_or(&fallback),ctx,captures);
+            }
+            Expr::Ternary {condition,then_expr,else_expr,..}=>{
+                self.collect_expr_captures(condition,ctx,captures);
+                self.collect_expr_captures_with_target(then_expr,ctx,captures,target);
+                self.collect_expr_captures_with_target(else_expr,ctx,captures,target);
+            }
+            Expr::Cast {ty,expr,..}=>self.collect_expr_captures_with_target(expr,ctx,captures,ty),
+            _=>self.collect_expr_captures(expr,ctx,captures),
+        }
+    }
+
     fn collect_expr_captures(
         &mut self,
         expr: &Expr,
@@ -14094,13 +14147,16 @@ impl CaptureAnalyzer<'_> {
                 qualifier,
                 args,
                 body,
+                resolved,
                 ..
             } => {
                 if let Some(qualifier) = qualifier {
                     self.collect_expr_captures(qualifier, ctx, captures);
                 }
-                for arg in args {
-                    self.collect_expr_captures(arg, ctx, captures);
+                for (index,arg) in args.iter().enumerate() {
+                    if let Some(target)=resolved.as_ref().and_then(|call|selected_constructor_capture_target(call,index,args.len())) {
+                        self.collect_expr_captures_with_target(arg,ctx,captures,target);
+                    } else { self.collect_expr_captures(arg, ctx, captures); }
                 }
                 if let Some(members) = body {
                     self.analyze_anonymous_class(ty, members, ctx);
@@ -14178,8 +14234,10 @@ impl CaptureAnalyzer<'_> {
                 if let Some(receiver) = receiver {
                     self.collect_expr_captures(receiver, ctx, captures);
                 }
-                for arg in args {
-                    self.collect_expr_captures(arg, ctx, captures);
+                for (index,arg) in args.iter().enumerate() {
+                    if let Some(target)=resolved.as_ref().and_then(|call|selected_call_capture_target(call,index,args.len())) {
+                        self.collect_expr_captures_with_target(arg,ctx,captures,target);
+                    } else { self.collect_expr_captures(arg, ctx, captures); }
                 }
             }
             _ => {}
@@ -18650,3 +18708,7 @@ mod primitive_conditional_argument_contracts {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "resolve_callback_argument_target_contracts.rs"]
+mod callback_argument_target_contracts;

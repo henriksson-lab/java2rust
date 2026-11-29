@@ -1,3 +1,14 @@
+A1013/A1014 NATIVE CHARACTER / CALLBACK TARGETS VERIFIED — GOAL ACTIVE
+Read docs/commons-cli-native-character-capture-checkpoint.txt. Exact char-only
+JDK19 identifier kernel and selected Source argument capture targets verified;
+shared assembly retains multiline array constants. Compiler12 +primary-unit
+2 diagnostics, packaging80, freshnormal native2 and selected preservation6 PASS;
+actual8MiB and finalguards/reapingtrue. Tiny Paths/static/nullable models remain
+NONREPRODUCTION; no speculative repairs. Latest fullCLI measurement is older
+A1010FAIL6, no current fullCLI acceptance. Next authentic all29 preparation with
+selected diagnostic output, then actual source/platform/equality/admission fixes.
+Original pins/fullscope/native-only runtime and all acceptance gates preserved.
+
 A1010 FRESH FULL CLI SIX ERRORS — GOAL ACTIVE
 Read docs/commons-cli-native-six-error-baseline-checkpoint.txt. Independent
 original26+3 javac/census620+16derived pass; all29 emit with generation/parse/

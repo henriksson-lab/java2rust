@@ -1,5 +1,9 @@
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+#[path = "call_plan_character_identifier_tests.rs"]
+mod character_identifier_contracts;
+
 pub(crate) fn native_map_entry_accessor_index(name: &str) -> Option<usize> {
     match name {
         "getKey" | "get_key" => Some(0),
@@ -1192,6 +1196,7 @@ pub enum NativeJavaStaticMethod {
     CharacterToChars,
     CharacterToString,
     CharacterIsWhitespace,
+    CharacterIsJavaIdentifierPartChar,
     CharacterPredicate {
         java_name: &'static str,
         rust_method: &'static str,
@@ -1700,6 +1705,7 @@ pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<Lowe
                 | NativeJavaStaticMethod::FloatingIsNaN
                 | NativeJavaStaticMethod::CharacterPredicate { .. }
                 | NativeJavaStaticMethod::CharacterIsWhitespace
+                | NativeJavaStaticMethod::CharacterIsJavaIdentifierPartChar
                 | NativeJavaStaticMethod::ObjectsEquals
                 | NativeJavaStaticMethod::ObjectsNonNull
                 | NativeJavaStaticMethod::ObjectsIsNull,
@@ -6952,6 +6958,15 @@ fn plan_native_java_static_call<'a>(
     resolved: Option<&ResolvedCall>,
 ) -> Option<CallTargetPlan<'a>> {
     if resolved.is_some_and(|call|types.scoped_type_prefix_bindings().is_some_and(|scope|scope.committed_source_static_call(call))){return None;}
+    if matches!(name, "isJavaIdentifierPart" | "is_java_identifier_part")
+        && resolved.is_some_and(|call| call.kind != CallKind::Static
+            || !call.invocation_is_consistent()
+            || !matches!(call.declaring_type.as_str(), "Character" | "java.lang.Character")
+            || call.arg_target_types != [JavaType::Primitive(PrimitiveType::Char)]
+            || call.return_type != JavaType::Primitive(PrimitiveType::Boolean)
+            || call.invocation.as_ref().is_some_and(|invocation|
+                invocation.declaration.java_name != "isJavaIdentifierPart"))
+    { return None; }
     if matches!(name,"currentTimeMillis"|"current_time_millis")
         && resolved.is_some_and(|call|call.kind!=CallKind::Static||!call.invocation_is_consistent()
             || !matches!(call.declaring_type.as_str(),"System"|"java.lang.System")
@@ -7240,6 +7255,18 @@ pub(crate) fn plan_native_java_static_owner_call_with_facts<'a>(
         {return Some(target);}
     }
     let target=plan_native_java_static_owner_call(receiver_name,name,args,types)?;
+    if matches!(target, CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterIsJavaIdentifierPartChar }) {
+        let owner = native_static_namespace_owner(receiver_name, types, "Character")?;
+        let ty = JavaType::Named { name: owner.into(), args: vec![] };
+        let [argument] = args? else { return None; };
+        if !native_static_owner_matches(owner, "Character")
+            || !crate::java_character_reference_plan::selected(&ty, types, facts)
+            || !crate::java_character_reference_plan::char_argument(&infer_expr_type(argument, types), types, facts)
+            || ["isJavaIdentifierPart", "is_java_identifier_part"].into_iter().any(|method|
+                !crate::java_character_reference_plan::member_backend(method,
+                    &[JavaType::Primitive(PrimitiveType::Char)], facts))
+        { return None; }
+    }
     if let CallTargetPlan::NativeJavaStatic { method:
         NativeJavaStaticMethod::BoxedNumericTextFactory { primitive, .. }
         | NativeJavaStaticMethod::BoxedPrimitiveValueOf { primitive } } = &target
@@ -7613,6 +7640,15 @@ fn native_static_method_for_selected_owner<'a>(
         ("Character", "isLetter" | "is_letter") => character_predicate("isLetter", "is_alphabetic"),
         ("Character", "isWhitespace" | "is_whitespace") => {
             NativeJavaStaticMethod::CharacterIsWhitespace
+        }
+        ("Character", "isJavaIdentifierPart" | "is_java_identifier_part")
+            if args.is_some_and(|args| matches!(args, [argument]
+                if infer_expr_type(argument, types) == JavaType::Primitive(PrimitiveType::Char)
+                    || matches!(crate::types::without_nullable(&infer_expr_type(argument, types)),
+                        JavaType::Named { name, args } if args.is_empty()
+                            && matches!(name.as_str(), "Character" | "java.lang.Character")))) =>
+        {
+            NativeJavaStaticMethod::CharacterIsJavaIdentifierPartChar
         }
         ("Character", "toUpperCase" | "to_upper_case") => {
             character_transform("toUpperCase", "to_ascii_uppercase")

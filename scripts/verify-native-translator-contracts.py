@@ -411,6 +411,54 @@ COHORTS['native-source-conversion-runtime'] = {
 }
 
 
+COHORTS['native-character-identifier-runtime'] = {
+    'native_character_identifier_contracts': None,
+}
+COHORTS['native-cli-character-capture-runtime'] = {
+    'native_character_identifier_contracts': None,
+    'native_callback_capture_array_contracts': None,
+}
+
+COHORTS['native-cli-character-capture-preservation'] = {
+    'native_callback_input_contracts': None,
+    'numbers_contracts': [
+        'class_initializer_guard_does_not_discard_a_fallible_body_result',
+        'anonymous_adapters_call_the_lexical_static_owner_not_rust_self',
+    ],
+    'sampling_value_contracts': ['retained_array_field_can_lend_its_existing_handle_to_a_constructor'],
+    'csv_erased_storage_contracts': ['erased_array_producers_retain_the_original_owner_through_fields_and_returns'],
+}
+
+UNIT_ONLY_COHORTS.add('native-cli-current-contract-diagnostics')
+COHORTS['native-cli-current-contract-diagnostics'] = {}
+UNIT_CONTRACTS['native-cli-current-contract-diagnostics'] = [
+    *('resolve::callback_argument_target_contracts::' + name for name in (
+        'original_source_call_argument_captures_array_child_in_sync_callback_graph',
+        'original_nested_constructor_and_poly_branch_targets_are_recorded_once',
+        'original_varargs_targets_are_per_actual_and_invalid_receipts_grant_nothing',
+        'original_expression_lambda_results_preserve_nested_lambda_and_bound_reference_targets',
+    )),
+    'lower::native_path_original_contracts::original_imported_paths_property_batch_reports_exact_invocation_first_gate',
+    'lower::static_import_original_contracts::original_static_array_import_reports_current_owner_and_storage_first_gate',
+    'signature::nullable_source_result_diagnostics::original_nullable_source_getter_local_result_diagnostic',
+    'java_character_identifier_tests::jdk19_char_identifier_part_matches_all_prepared_oracle_units',
+    'java_character_identifier_tests::jdk19_char_identifier_part_keeps_ignorable_controls_and_surrogate_units',
+    *('call_plan::character_identifier_contracts::' + name for name in (
+        'native_identifier_char_selects_bool_and_emits_one_lossless_operand',
+        'native_identifier_char_refuses_integer_overload_and_stale_descriptor',
+        'native_identifier_char_requires_current_type_and_default_class_member_backend',
+    )),
+]
+
+
+UNIT_ONLY_COHORTS.add('native-cli-primary-selection-diagnostics')
+COHORTS['native-cli-primary-selection-diagnostics'] = {}
+UNIT_CONTRACTS['native-cli-primary-selection-diagnostics'] = [
+    'lower::native_path_original_contracts::original_imported_paths_property_batch_reports_exact_invocation_first_gate',
+    'lower::static_import_original_contracts::original_static_array_import_reports_current_owner_and_storage_first_gate',
+]
+
+
 def require_no_symlink_chain(path):
     for candidate in (path, *path.parents):
         if candidate.is_symlink():
@@ -663,6 +711,11 @@ def main():
                 'tests/date_environment_runtime_contracts.rs','scripts/verify-native-url-runtime.py',
                 'scripts/verify-native-translator-contracts.py',
                 'scripts/test_checkpoint_verifier.py',  # reviewed dependency-selector regression contracts only
+                # Reviewed outer-semicolon extraction repair; these are not
+                # compiled translator inputs. Compiled dep-info equality below
+                # remains mandatory even for every allowed recipe delta.
+                'scripts/merge-shared-support-facades.py',
+                'scripts/test_shared_value_items.py',
                 'scripts/translate-focused-package.sh','tests/native_url_production_contracts.rs',
                 'tests/native_reflection_production_contracts.rs',
                 'tests/numbers_contracts.rs',  # reviewed native entry-name / Result exception assertions only
@@ -670,6 +723,7 @@ def main():
                 'tests/csv_erased_storage_contracts.rs',  # reviewed synchronized-header caller projections only
                 'tests/owning_source_producer_ingress_contracts.rs',  # reviewed original-analysis production recipe only
                 'tests/constructor_staging_contracts.rs',  # reviewed exact fixture/oracle recipe correction only
+                'tests/fixtures/native_callback_capture_array/NativeCallbackCaptureArrayProbe.java',  # reviewed CLI same-owner builder static fixture correction only
                 'tests/fixtures/OrderedFrozenInitializerProbe.java',  # new oracle input, no producer source change
                 'tests/fixtures/DependentFrozenInitializerProbe.java',  # new oracle input, no producer source change
                 'docs/commons-cli-native-scope-correction.txt',  # policy documentation; no compiled input

@@ -1,0 +1,26 @@
+{
+  "format": "65536 Java char values; little bit within byte, byte index=u16>>3",
+  "jdk": "19.0.2+7-Ubuntu-0ubuntu322.04",
+  "java_specification_version": "19",
+  "operation": "java.lang.Character.isJavaIdentifierPart(char)",
+  "data_sha256": "4139375572c911fc60e56a047ae250dfa8540c30494730a7133f5c479e491fe4",
+  "data_bytes": 8192,
+  "inputs_examined": 65536,
+  "true_count": 50889,
+  "generator_source": "runtime/java-character/tools/CharacterIdentifierOracle.java",
+  "generator_source_sha256": "b12bede104efc641b209fcd52100da6c711ded6e5c428a65c8235479cc5eb415",
+  "jdk_class_sha256": {
+    "classes/java/lang/Character.class": "7b9b67d0f985c0c0d36466089af027546c2c5192b8028d22f455ddc0d76d8834",
+    "classes/java/lang/CharacterData.class": "2d4b9614019d4f87a79016b6feb04f9c63567709c676580db67a6d93970567f4",
+    "classes/java/lang/CharacterData00.class": "398acda325cfc9c8f18d6e0d99d50325490018a40816da900247fd2edfc336aa",
+    "classes/java/lang/CharacterData01.class": "a8c04c3cdb17dcb7ddf9ac37febef5d4ff07d6fcbd7413f36da6b0f40b8dbd08",
+    "classes/java/lang/CharacterData02.class": "a3120b978b5c95e31ecb8caaf892130ec82660f59f4e6d25f4260847abbee22b",
+    "classes/java/lang/CharacterData03.class": "1c3428a74ce7758b44afc4807240a99208f0142e2d0de80ae15fb95b3b16630c",
+    "classes/java/lang/CharacterData0E.class": "b7b6a65029c39929aab619bde6ade587824eb382460a767b8f8285fd885dd7e2",
+    "classes/java/lang/CharacterDataLatin1.class": "684dd4817fb0f2512e4b9193e8f118b06da51b87ae7d3c992f2fa4f9caba2c30",
+    "classes/java/lang/CharacterDataPrivateUse.class": "e8bf67e5bddb23b11176946c071abc878a6c58d5d38adf954826d0a9461ab1ed",
+    "classes/java/lang/CharacterDataUndefined.class": "e8726d51f7ff6c1cc6715b80591ebcfca6b368c0757ba1cecae142aec5a99567"
+  },
+  "runtime_requires_jvm": false,
+  "preparation": "Original JDK19 exhaustive oracle; native implementation verification is a separate contract."
+}

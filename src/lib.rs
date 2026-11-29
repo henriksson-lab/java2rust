@@ -215,6 +215,8 @@ mod java_string_identity_tests;
 mod java_text;
 #[cfg(test)]
 mod java_text_tests;
+#[cfg(test)]
+mod java_character_identifier_tests;
 #[allow(dead_code)]
 mod java_utf16_string {
     use crate::java_string_identity::JavaStringIdentity;

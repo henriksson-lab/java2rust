@@ -5,7 +5,7 @@ from collections import defaultdict
 from functools import cache
 from pathlib import Path
 
-from rust_item_utils import rust_type_alias_declaration_parts, rust_semicolon_assembly_lines, rust_type_alias_line_extents, rust_type_alias_item_end, attached_outer_item_start, compiler_owned_source_types, expand_inherent_impl_alias, has_associated_definitions, impl_target_name, split_rust_type_arguments, inherent_impl_target_name, is_dyn_trait_target, rust_delimiter_scan, top_level_macro_items
+from rust_item_utils import rust_semicolon_item_span, rust_type_alias_declaration_parts, rust_semicolon_assembly_lines, rust_type_alias_line_extents, rust_type_alias_item_end, attached_outer_item_start, compiler_owned_source_types, expand_inherent_impl_alias, has_associated_definitions, impl_target_name, split_rust_type_arguments, inherent_impl_target_name, is_dyn_trait_target, rust_delimiter_scan, top_level_macro_items
 from rust_item_utils import rust_code_mask_lines
 
 
@@ -1006,12 +1006,9 @@ def function_item_end(lines: list[str], start: int) -> int:
 
 
 def value_item_end(lines: list[str], start: int) -> int:
-    depth = 0
-    for index in range(start, len(lines)):
-        depth += brace_delta(lines[index])
-        if depth <= 0 and ";" in lines[index]:
-            return index + 1
-    return len(lines)
+    # Array types/repeat expressions and nested blocks contain semicolons too.
+    # Share the literal/comment-safe outer item scanner used for type aliases.
+    return rust_semicolon_item_span(lines, start)[0] + 1
 
 
 @cache
