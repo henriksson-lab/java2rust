@@ -35,6 +35,8 @@ REVIEWED_STANDALONE_TEST_RECIPES = frozenset({
     # Ranking observer-only constructor Result/bootstrap adaptation, independently
     # checked by the 207-row oracle. Compiled producer inputs remain ineligible.
     'tests/corpus/statistics/ranking-acceptance/ranking_oracle.rs',
+    'tests/corpus/statistics/ranking-acceptance/ranking_boundary.rs',
+    'tests/corpus/statistics/ranking-acceptance/ranking_reentry.rs',
 })
 
 

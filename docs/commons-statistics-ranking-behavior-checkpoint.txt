@@ -1,0 +1,80 @@
+Ranking behavioral checkpoint — 2026-11-30; delivery unfinished
+
+Pinned scope remains all five production files of Statistics1.3 Ranking at
+2937eb2e711483d8ea9dc216af45c16fd0066b77. No external production dependencies
+or resources; no pinned Java or generated algorithm edits.
+
+Verified general translator repairs: commit b4609e7, documented in
+commons-statistics-ranking-composition-checkpoint.txt. Fresh19 compiler units,
+normal producer build and ten native/preservation cases pass with actual
+RUST_MIN_STACK=8388608, final guards equal and all children reaped.
+
+Fresh complete compilation packets (all production5, plus exact selected observer):
+/big/temp/java2rust-a1061-ranking-matrix-baseline-r1
+/big/temp/java2rust-a1061-ranking-functional-baseline-r1
+/big/temp/java2rust-a1061-ranking-random-baseline-r1
+/big/temp/java2rust-a1062-ranking-boundary-baseline-r1
+/big/temp/java2rust-a1062-ranking-reentry-baseline-r1
+Every packet independently compiles original Java, validates the original census,
+generates the complete Rust crate and compiles it. Zero generation/parse failures,
+unsupported statements/members/expressions, stubbed constants or invalid patterns.
+Each terminal RESULT records matching guards and complete child reaping.
+
+Behavior evidence: replace -baseline- with -parity- in those paths.
+matrix: PASS_RANKING207_DIAGNOSTIC_NOT_BODY_ADMISSION, exact207 output rows.
+functional: PASS_RANKING_FUNCTIONAL_DIAGNOSTIC_NOT_BODY_ADMISSION, exact0 row.
+random: PASS_RANKING_RANDOM_DIAGNOSTIC_NOT_BODY_ADMISSION, exact0 row.
+boundary: PASS_RANKING_BOUNDARY_DIAGNOSTIC_NOT_BODY_ADMISSION, exact0 row.
+reentry: PASS_RANKING_REENTRY_DIAGNOSTIC_NOT_BODY_ADMISSION, two exact0 rows,
+  independently launched primitive and ranking cases on Java and native.
+All executions have empty stderr. Native PATH is empty, JAVA_HOME invalid and
+ELF dependencies contain no JVM/JNI/Java library. Java is only the independent
+oracle/build-time analysis. Caller adapters bootstrap/dispatch/print only.
+
+Coverage includes all NaN/tie strategies, signed zeros/infinities, empty and
+repeated inputs, aliases, supplied/default random behavior, callback state/order/
+draw bounds, exception identity/reuse, constructor validation messages/precedence,
+inherited functional views, composition creation nulls and same-owner reentry.
+Unseeded default RNG is tested by permutation invariants, not sequence equality.
+
+Repeatable entry points
+run-apache-commons-corpus.py commons-statistics-ranking-1.3 prepares each exact
+packet using --producer-checkpoint, explicit JDK19, fresh --out and at most one
+--extra-source. It must remain compile-only until its strict admission gates pass.
+verify-commons-statistics-ranking.py --probe matrix|functional|random|boundary|reentry
+compares the selected original/native caller with explicit producer SHA arguments.
+Reentry requires both fixed cases; incomplete/extra cases, altered arguments,
+nonzero/mismatched output or any stderr fail. Seven Python guard tests pass.
+Recipe deltas require exact receipts and never waive compiled source dependencies.
+
+All packets use the A1061 normal pair documented in the composition checkpoint:
+CLI8ef2b883d2992ee0383ec8be23601efe2be6d0876ec6df947ef14c85b09538bd
+rlib46994cc29ea8e5ad52513dbb2dab0b06bf41710b390c18b3aa1a1de898d1089c
+
+Static review and limitations
+Scratch reviewed ledger .tmp/a1061-ranking-reviewed-ledger.json accounts for
+exact60 original IDs:6types/26fields/9constructors/19methods. Separate original
+derived enum members are retained. Full constructor/method/accessor/initializer
+bodies and selected runtime bindings were reviewed;57 raw/final item links and
+original span digests were replayed. Production-only205 artifacts match the
+historical reviewed packet exactly. Functional/random worlds change only imports
+in production modules;52 selected runtime blocks also match. Boundary world
+widens constructor/array types for nulls and received a separate body review.
+These are reviewed evidence artifacts, not an automatic admission certificate.
+Native sorting remains stable insertion sort O(n^2): correct selected comparator
+behavior, but a practical large-array performance limitation.
+
+UNRESOLVED: boundary-world generation adds unused NaturalRanking compose/and_then
+unimplemented stubs and IntUnaryOperator/UnaryOperator equals methods returning
+false. Actual tested calls use real composition/identity paths; passing parity
+does not waive these fake synthetic surfaces. General source is global call-name
+propagation into inherited/opaque facade emission in stdlib.rs:
+add_emitted_external_super_method_surfaces_for_type and
+add_known_object_inherited_surfaces_from_used_calls. Next batch must use positive
+selected native operation/receiver authority, preserve SOURCE overrides/backend
+replacements/unsupported diagnostics, and add meaningful negative regressions.
+Exact audit/repair plan: .tmp/a1062-ranking-boundary-body-review.{json,txt}.
+
+Raw unmodelled/no-op counters remain visible and strict runner gates unchanged.
+No native_translation_accepted or whole-module completion claim. Reentry-world
+body/closure replay and repeatable final admission/reporting also remain required.

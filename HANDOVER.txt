@@ -1,3 +1,22 @@
+A1062 RANKING — VERIFIED BEHAVIOR, DELIVERY STILL UNFINISHED
+Current user-authorized goal is full Statistics1.3 Ranking5 only; old CLI goal
+service objective is stale. Read docs/commons-statistics-ranking-delivery-goal.txt,
+commons-statistics-ranking-composition-checkpoint.txt and
+commons-statistics-ranking-behavior-checkpoint.txt.
+General fixes committed b4609e7:19 units+normalproducer+native10 PASS,8MiB.
+Fresh full module matrix, functional, random, boundary, reentry packets compile
+and Java/native comparisons PASS207/1/1/1/2 rows; guards/reaping true, native
+Java unavailable. All current jobs terminal; no heavy compilation running.
+Do NOT mark complete: boundary exposes unused synthetic composition stubs and
+alwaysfalse callback equals via global name-based facade emission. Actual tested
+paths use real algorithms; next general repair seams/negative tests are recorded
+in .tmp/a1062-ranking-boundary-body-review.{json,txt}. Preserve strict gates.
+Fresh60-ID static ledger .tmp/a1061-ranking-reviewed-ledger.json; selected bodies/
+kernels reviewed. Need reentry-world replay and final repeatable admission.
+Unrelated native_array_element_erasure candidate stays OUT of commits. No JVM
+runtime or pinned/generated-body edits. Use parallel read-only semantic reviews
+and one heavy compilation at a time. Scratch live details .tmp/a1061-ranking-live.txt.
+
 A972 NATIVE URL PRODUCTION CHECKPOINT — GOAL ACTIVE / UNFULFILLED
 Read docs/commons-cli-native-url-production-checkpoint.txt. Declared native process
 now binds actual URL(String), constructor SAM/generic/Object transport, real UTF16

@@ -43,6 +43,8 @@ PROBES = {
     'matrix': ('RankingOracle', 'ranking_oracle.rs', 'RANKING207'),
     'functional': ('RankingFunctionalBoundaryOracle', 'ranking_functional_boundary.rs', 'RANKING_FUNCTIONAL'),
     'random': ('RankingRandomBoundaryOracle', 'ranking_random_boundary.rs', 'RANKING_RANDOM'),
+    'boundary': ('RankingBoundary', 'ranking_boundary.rs', 'RANKING_BOUNDARY'),
+    'reentry': ('RankingReentry', 'ranking_reentry.rs', 'RANKING_REENTRY'),
 }
 
 
@@ -74,13 +76,39 @@ def probe_inputs(repo, base, baseline, probe):
     return name, java_source, rust_source, label
 
 
+def probe_launches(probe):
+    """Fixed cases only; production entry arguments are never caller supplied."""
+    require(probe in PROBES, 'Unknown Ranking probe')
+    if probe == 'reentry':
+        return (('primitive', ('primitive',)), ('ranking', ('ranking',)))
+    return (('default', ()),)
+
+
+def verify_case_outputs(outputs, probe):
+    expected = dict(probe_launches(probe))
+    require(set(outputs) == set(expected), 'Incomplete or extra Ranking launch cases')
+    original, native = [], []
+    for case, arguments in expected.items():
+        row = outputs[case]
+        require(tuple(row['arguments']) == arguments, 'Ranking launch arguments differ: ' + case)
+        require(row['original'] == row['native'], 'Ranking case output differs: ' + case)
+        require(row['original_stderr'] == row['native_stderr'], 'Ranking case stderr differs: ' + case)
+        require(row['original_stderr'] == b'', 'Ranking case stderr must be empty: ' + case)
+        if probe != 'matrix':
+            require(row['original'] == b'0\n', 'Ranking case must report exactly zero: ' + case)
+        original.append(row['original'])
+        native.append(row['native'])
+    return b''.join(original), b''.join(native)
+
+
 def verify_probe_output(original, native, probe):
     require(probe in PROBES, 'Unknown Ranking probe')
     require(original == native, 'Exact Ranking output differs')
     if probe == 'matrix':
         require(len(original.splitlines()) == 207, 'Exact207 Ranking rows differ')
     else:
-        require(original == b'0\n', 'Observer must report exactly one successful zero row')
+        expected = b'0\n' * len(probe_launches(probe))
+        require(original == expected, 'Observer must report exactly one successful zero row per fixed case')
     return len(original.splitlines())
 
 
@@ -209,6 +237,8 @@ edition="2024"
                CARGO=str(tools / 'cargo'), RUSTC=str(tools / 'rustc'), RUST_MIN_STACK='8388608', JAVA_HOME=str(jdk))
     result = dict(status='RUNNING_DIAGNOSTIC', scope=probe_label + '_DIAGNOSTIC_NOT_BODY_ADMISSION',
                   probe=args.probe, original_main=java_main, observer_extensions=baseline['extensions'],
+                  launch_cases=[dict(name=name, arguments=list(arguments))
+                                for name, arguments in probe_launches(args.probe)],
                   baseline=str(base), roles=roles, guarded_inputs=guarded, environment=env,
                   offline_cargo_home=dict(selected=selected_cargo_home, resolved=str(cargo_home),
                       source='authenticated baseline environment; cache directory required, no ambient fallback'),
@@ -233,7 +263,9 @@ edition="2024"
         for name, value in class_rows.items():
             guarded[str(out / 'classes' / name)] = value
         result['java_classes'] = class_rows
-        run('original', [str(jdk / 'bin/java'), '-Xss8m', '-cp', str(out / 'classes'), java_main])
+        for case, arguments in probe_launches(args.probe):
+            label = 'original' if case == 'default' else 'original-' + case
+            run(label, [str(jdk / 'bin/java'), '-Xss8m', '-cp', str(out / 'classes'), java_main, *arguments])
         run('native-lock', [str(tools / 'cargo'), 'generate-lockfile', '--offline', '--manifest-path', str(out / 'probe/Cargo.toml')])
         guarded[str(out / 'probe/Cargo.lock')] = sha(out / 'probe/Cargo.lock')
         run('native-build', [str(tools / 'cargo'), 'build', '--offline', '--locked', '--manifest-path', str(out / 'probe/Cargo.toml')], timeout=600)
@@ -268,11 +300,30 @@ edition="2024"
         needed = re.findall(r'\(NEEDED\).*?\[([^]]+)\]', (out / 'native-linkage.stdout').read_text())
         result['needed'] = needed
         require(not any(re.search(r'^lib(?:jvm|java|jni)(?:[.\-_]|$)', x.lower()) for x in needed), 'JVM linkage')
-        run('native', [str(binary)], dict(env, PATH='', JAVA_HOME='/__native_ranking_no_jvm__'))
-        original = (out / 'original.stdout').read_bytes(); native = (out / 'native.stdout').read_bytes()
+        outputs = {}
+        result['verified_cases'] = []
+        for case, arguments in probe_launches(args.probe):
+            original_label = 'original' if case == 'default' else 'original-' + case
+            native_label = 'native' if case == 'default' else 'native-' + case
+            run(native_label, [str(binary), *arguments], dict(env, PATH='', JAVA_HOME='/__native_ranking_no_jvm__'))
+            outputs[case] = dict(arguments=list(arguments),
+                original=(out / (original_label + '.stdout')).read_bytes(),
+                native=(out / (native_label + '.stdout')).read_bytes(),
+                original_stderr=(out / (original_label + '.stderr')).read_bytes(),
+                native_stderr=(out / (native_label + '.stderr')).read_bytes())
+        # Retain the diff even when a per-case output guard rejects the run.
+        original = b''.join(outputs[case]['original'] for case, _ in probe_launches(args.probe))
+        native = b''.join(outputs[case]['native'] for case, _ in probe_launches(args.probe))
+        if args.probe == 'reentry':
+            (out / 'original.stdout').write_bytes(original)
+            (out / 'native.stdout').write_bytes(native)
         (out / 'diff.txt').write_text(''.join(difflib.unified_diff(original.decode().splitlines(True), native.decode().splitlines(True), 'Java', 'Native')))
+        verify_case_outputs(outputs, args.probe)
         exact_rows = verify_probe_output(original, native, args.probe)
-        require((out / 'original.stderr').read_bytes() == (out / 'native.stderr').read_bytes(), 'Execution stderr differs')
+        result['verified_cases'] = [dict(name=case, arguments=list(arguments), exact_rows=len(outputs[case]['original'].splitlines()),
+                                       stdout_sha256=hashlib.sha256(outputs[case]['original']).hexdigest(),
+                                       stderr_sha256=hashlib.sha256(outputs[case]['original_stderr']).hexdigest())
+                                    for case, arguments in probe_launches(args.probe)]
         result.update(status='PASS_' + probe_label + '_DIAGNOSTIC_NOT_BODY_ADMISSION', exact_rows=exact_rows)
     except BaseException as error:
         result.update(status='FAIL_RANKING_DIAGNOSTIC_PRESERVED', error=repr(error))

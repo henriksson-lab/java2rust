@@ -62,7 +62,7 @@ class RankingProbeGuards(unittest.TestCase):
                         self.select(packet, probe)
 
     def test_observer_cannot_use_missing_extra_changed_or_other_probe_input(self):
-        for probe in ('functional', 'random'):
+        for probe in ('functional', 'random', 'boundary', 'reentry'):
             for change in ('missing', 'extra', 'name', 'path', 'hash', 'staged', 'census'):
                 with self.subTest(probe=probe, change=change):
                     packet = self.packet(probe)
@@ -83,17 +83,22 @@ class RankingProbeGuards(unittest.TestCase):
                         packet['original_declarations']['counts'].pop('observer')
                     with self.assertRaises(RuntimeError):
                         self.select(packet, probe)
-        with self.assertRaises(RuntimeError):
-            self.select(self.packet('functional'), 'random')
+        for actual in ('functional', 'random', 'boundary', 'reentry'):
+            for requested in ('functional', 'random', 'boundary', 'reentry'):
+                if actual != requested:
+                    with self.subTest(actual=actual, requested=requested), self.assertRaises(RuntimeError):
+                        self.select(self.packet(actual), requested)
 
     def test_matrix_remains_production_only(self):
         with self.assertRaises(RuntimeError):
             self.select(self.packet('functional'), 'matrix')
 
     def test_output_equality_does_not_admit_nonzero_or_additional_observer_rows(self):
-        for probe in ('functional', 'random'):
-            self.assertEqual(VERIFIER.verify_probe_output(b'0\n', b'0\n', probe), 1)
-            for output in (b'1\n', b'0\n0\n', b'0', b''):
+        for probe in ('functional', 'random', 'boundary', 'reentry'):
+            valid = b'0\n0\n' if probe == 'reentry' else b'0\n'
+            self.assertEqual(VERIFIER.verify_probe_output(valid, valid, probe), len(VERIFIER.probe_launches(probe)))
+            invalid = (b'1\n', b'0\n', b'0', b'', b'0\n0\n0\n') if probe == 'reentry' else (b'1\n', b'0\n0\n', b'0', b'')
+            for output in invalid:
                 with self.subTest(probe=probe, output=output):
                     with self.assertRaises(RuntimeError):
                         VERIFIER.verify_probe_output(output, output, probe)
@@ -103,6 +108,55 @@ class RankingProbeGuards(unittest.TestCase):
             VERIFIER.verify_probe_output(b'0\n', b'0\n', 'matrix')
         with self.assertRaises(RuntimeError):
             VERIFIER.verify_probe_output(rows, rows + b'wrong\n', 'matrix')
+
+    def test_fixed_launches_preserve_existing_modes_and_require_both_reentry_cases(self):
+        for probe in ('matrix', 'functional', 'random', 'boundary'):
+            self.assertEqual(VERIFIER.probe_launches(probe), (('default', ()),))
+        self.assertEqual(VERIFIER.probe_launches('reentry'),
+            (('primitive', ('primitive',)), ('ranking', ('ranking',))))
+        with self.assertRaises(RuntimeError):
+            VERIFIER.probe_launches('custom')
+
+    def test_each_case_arguments_output_and_stderr_are_validated_before_aggregation(self):
+        def good(probe):
+            return {case: dict(arguments=list(arguments), original=b'0\n', native=b'0\n',
+                               original_stderr=b'', native_stderr=b'')
+                    for case, arguments in VERIFIER.probe_launches(probe)}
+        for probe in ('functional', 'random', 'boundary', 'reentry'):
+            rows = len(VERIFIER.probe_launches(probe))
+            self.assertEqual(VERIFIER.verify_case_outputs(good(probe), probe), (b'0\n' * rows, b'0\n' * rows))
+            for change in ('missing', 'extra', 'arguments', 'native', 'equal_nonzero', 'stderr', 'equal_stderr', 'extra_rows'):
+                with self.subTest(probe=probe, change=change):
+                    outputs = good(probe)
+                    case = next(iter(outputs))
+                    if change == 'missing':
+                        outputs.pop(case)
+                    elif change == 'extra':
+                        outputs['unchecked'] = outputs[case].copy()
+                    elif change == 'arguments':
+                        outputs[case]['arguments'] = ['unchecked']
+                    elif change == 'native':
+                        outputs[case]['native'] = b'1\n'
+                    elif change == 'equal_nonzero':
+                        outputs[case].update(original=b'1\n', native=b'1\n')
+                    elif change == 'stderr':
+                        outputs[case]['native_stderr'] = b'unexpected'
+                    elif change == 'equal_stderr':
+                        outputs[case].update(original_stderr=b'warning', native_stderr=b'warning')
+                    else:
+                        outputs[case].update(original=b'0\n0\n', native=b'0\n0\n')
+                    with self.assertRaises(RuntimeError):
+                        VERIFIER.verify_case_outputs(outputs, probe)
+        # Equal concatenations cannot conceal which reentry half failed.
+        outputs = good('reentry')
+        outputs['primitive']['native'] = b''
+        outputs['ranking']['native'] = b'0\n0\n'
+        with self.assertRaises(RuntimeError):
+            VERIFIER.verify_case_outputs(outputs, 'reentry')
+        outputs = good('reentry')
+        outputs['primitive']['arguments'], outputs['ranking']['arguments'] = ['ranking'], ['primitive']
+        with self.assertRaises(RuntimeError):
+            VERIFIER.verify_case_outputs(outputs, 'reentry')
 
     def test_unknown_selection_is_rejected(self):
         with self.assertRaises(RuntimeError):
