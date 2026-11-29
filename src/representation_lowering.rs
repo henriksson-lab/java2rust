@@ -4910,6 +4910,7 @@ pub(crate) fn source_interface_requires_sync(
     interface: &TypeDecl,
     facts: &FactSet,
 ) -> bool {
+    if facts.storage_strategies.source_callback_requires_sync(&interface.name) { return true; }
     let effective = crate::effective_facts::EffectiveFacts::new(facts);
     std::iter::once(interface)
         .chain(

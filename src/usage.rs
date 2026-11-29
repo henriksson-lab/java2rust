@@ -33,6 +33,7 @@ pub(crate) use reference_return_nullability::{
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsageFacts {
+    source_sam_views: Vec<crate::source_native_sam_view::Selected>,
     methods: HashMap<UsageMethodKey, MethodUsageFacts>,
     methods_by_rust_name: HashMap<UsageMethodKey, MethodUsageFacts>,
     methods_by_java_key: HashMap<JavaCallableKey, MethodUsageFacts>,
@@ -44,6 +45,8 @@ pub struct UsageFacts {
 /// usage-analysis pass. Large external packs make rebuilding the index at each
 /// expression an accidental quadratic operation.
 struct UsageAnalysisContext<'a> {
+    program: Option<&'a Program>,
+    source_sam_views: Vec<crate::source_native_sam_view::Selected>,
     facts: &'a FactSet,
     external_lookup: ExternalFactLookupIndex<'a>,
     source_symbols: Option<crate::resolve::SourceSymbols>,
@@ -55,6 +58,8 @@ struct UsageAnalysisContext<'a> {
 impl<'a> UsageAnalysisContext<'a> {
     fn new(facts: &'a FactSet) -> Self {
         Self {
+            program: None,
+            source_sam_views: Vec::new(),
             facts,
             external_lookup: facts.external_lookup_index(),
             source_symbols: None,
@@ -792,6 +797,13 @@ struct SelfArgumentUse {
 }
 
 impl UsageFacts {
+    pub(crate) fn source_sam_view(&self, ty:&JavaType, scope:&[String], program:&Program,
+        facts:&FactSet)->Option<&crate::source_native_sam_view::Selected> {
+        let JavaType::Named{name,args}=crate::types::without_nullable(ty) else{return None;};
+        if !args.is_empty()||scope.iter().any(|binder|binder==name){return None;}
+        self.source_sam_views.iter().find(|view| (view.wire_owner()==name||view.owner().canonical==*name||view.owner().binary==*name)
+            &&view.matches_current(program,facts))
+    }
     fn method_usage_by_key(&self, key: &UsageMethodKey) -> Option<&MethodUsageFacts> {
         self.methods.get(key)
     }
@@ -2034,13 +2046,40 @@ pub fn analyze_usage(program: &Program) -> UsageFacts {
 }
 
 pub fn analyze_usage_with_facts(program: &Program, semantic_facts: &FactSet) -> UsageFacts {
+    analyze_usage_with_optional_source_symbols(program, semantic_facts, None)
+}
+
+pub(crate) fn analyze_usage_with_facts_and_source_symbols(
+    program: &Program, facts: &FactSet, symbols: &crate::resolve::SourceSymbols,
+) -> UsageFacts {
+    analyze_usage_with_optional_source_symbols(program, facts, Some(symbols))
+}
+
+fn analyze_usage_with_optional_source_symbols(
+    program: &Program, semantic_facts: &FactSet, symbols: Option<&crate::resolve::SourceSymbols>,
+) -> UsageFacts {
     let mut semantic_facts = UsageAnalysisContext::new(semantic_facts);
-    semantic_facts.source_symbols = Some(crate::resolve::source_symbols_from_program(program));
+    semantic_facts.program = Some(program);
+    semantic_facts.source_symbols = Some(symbols.cloned().unwrap_or_else(|| crate::resolve::source_symbols_from_program(program)));
+    if let Some(symbols) = symbols {
+        fn collect(program:&Program, items:&[TypeDecl], symbols:&crate::resolve::SourceSymbols,
+            facts:&FactSet, out:&mut Vec<crate::source_native_sam_view::Selected>) {
+            for ty in items {
+                if let Some(view)=crate::source_native_sam_view::Selected::select(
+                    &JavaType::Named{name:ty.name.clone(),args:Vec::new()},program,symbols,facts,&[]) {out.push(view);}
+                for member in &ty.members {if let Member::Type(child)=member {
+                    collect(program,std::slice::from_ref(child),symbols,facts,out);
+                }}
+            }
+        }
+        collect(program,&program.types,symbols,semantic_facts.facts,&mut semantic_facts.source_sam_views);
+    }
     semantic_facts.raw_storage=crate::erased_reference_storage::RawStorageIndex::new(program,semantic_facts.facts);
     for ty in &program.types {
         semantic_facts.collect_source_return_tables(ty);
     }
     let mut facts = UsageFacts::default();
+    facts.source_sam_views = semantic_facts.source_sam_views.clone();
     for ty in &program.types {
         analyze_type_usage(program, ty, &mut facts, &semantic_facts);
     }
@@ -7236,7 +7275,12 @@ fn record_native_call_input_domains(
         }
         return;
     }
-    let receiver_ty = native_storage_expr_type(receiver, facts, owner, types, context);
+    let receiver_is_composition = matches!(receiver.as_ref(), Expr::Call { name, args, .. }
+        if crate::stdlib::NativeFunctionalComposition::for_call(name, args.len()).is_some());
+    let receiver_ty = if receiver_is_composition {
+        let Some(native) = ephemeral_functional_invocation_type(receiver,name,args,resolved.as_ref(),facts,owner,types,context) else { return; };
+        native
+    } else { native_storage_expr_type(receiver, facts, owner, types, context) };
     if matches!(args.as_slice(), [_])
         && native_storage_method_for_type(receiver, name, args, &receiver_ty, types, context)
             == Some(crate::call_plan::NativeCollectionMethod::ToArray {
@@ -7486,9 +7530,24 @@ fn record_native_call_input_domains(
         return;
     }
     let storage_types = native_storage_type_env(&[expr], facts, owner, types, context);
-    let Some(receiver) =
-        native_collection_storage_slot(receiver, facts, owner, &storage_types, context)
-    else {
+    let Some(receiver) = native_collection_storage_slot(receiver, facts, owner, &storage_types, context) else {
+        if !receiver_is_composition { return; }
+        let Some(targets) = args.iter().enumerate().map(|(index,_)|
+            functional_expr_domains(receiver,Some(index),Some(&receiver_ty),facts,owner,&storage_types,context)
+                .and_then(|domains| domains.into_iter().map(|domain| match domain {
+                    FunctionalExprDomain::Stored(slot) => Some(slot), _ => None,
+                }).collect::<Option<Vec<_>>>())
+        ).collect::<Option<Vec<_>>>() else { return; };
+        for (argument, targets) in args.iter().zip(targets) { for mut target in targets {
+            if expr_is_null_literal(argument) {
+                target.ty=crate::types::optional_java_type(target.ty);
+                facts.nullable_collection_storage_flows.push((target.clone(),target));
+            } else if let Some(source)=native_collection_storage_slot(argument,facts,owner,&storage_types,context) {
+                record_functional_projected_transfer(source,target,&receiver_ty,facts,&storage_types,context);
+            } else if native_storage_value_type(&target.ty,&storage_types,context) {
+                facts.native_collection_retention_requirements.push(target);
+            }
+        }}
         return;
     };
     for (index, argument) in args.iter().enumerate() {
@@ -8232,6 +8291,260 @@ fn functional_value_input_types(
         .input_types(args)
 }
 
+// Query invocation-value origins of an ACTUAL composition expression. These
+// are declaration/binding domains, not aliases of the fresh callback object.
+#[derive(Clone)]
+enum FunctionalExprDomain<'a> {
+    Stored(NativeCollectionStorageSlot),
+    LambdaResult(&'a LambdaBody),
+}
+fn owned_source_sam_view<'a>(ty:&JavaType, types:&TypeEnv, context:&'a UsageAnalysisContext<'_>)
+    ->Option<&'a crate::source_native_sam_view::Selected> {
+    let JavaType::Named{name,args}=crate::types::without_nullable(ty) else{return None;};
+    if !args.is_empty()||types.is_type_parameter_name(name){return None;}
+    context.source_sam_views.iter().find(|view|
+        (view.wire_owner()==name||view.owner().canonical==*name||view.owner().binary==*name)
+        &&context.program.is_some_and(|program|view.matches_current(program,context.facts)))
+}
+fn functional_actual_default_call(call:Option<&ResolvedCall>,name:&str,arity:usize,context:&UsageAnalysisContext<'_>)->bool {
+    call.is_none_or(|call| call.invocation_is_consistent()
+        && call.kind==crate::java_ir::CallKind::Instance
+        && call.arg_target_types.len()==arity
+        && call.rust_name==crate::parser::to_snake_case(name)
+        && crate::native_operation_backend::default_owner(&call.declaring_type,context.facts)
+        && crate::native_operation_backend::default_member(&call.declaring_type,name,arity,&call.arg_target_types,context.facts))
+}
+// Backend vetoes are not positive owner selection. Accept only the exact
+// modeled SAM/default-declaring names supplied by the selected native types.
+fn functional_actual_owner_matches(call:Option<&ResolvedCall>,selected:&[&JavaType])->bool {
+    call.is_none_or(|call| selected.iter().any(|ty| {
+        let JavaType::Named { name, .. } = crate::types::without_nullable(ty) else { return false; };
+        let owner=crate::stdlib::native_functional_owner(name);
+        !owner.contains('.') && (call.declaring_type==owner
+            ||call.declaring_type==format!("java.util.function.{owner}"))
+    }))
+}
+fn functional_expr_native_type(expr:&Expr, expected:Option<&JavaType>, facts:&MethodUsageFacts,
+    owner:&str, types:&TypeEnv, context:&UsageAnalysisContext<'_>)->Option<JavaType> {
+    if let Expr::Call{receiver:Some(receiver),name,args,resolved,..}=expr
+        && crate::stdlib::NativeFunctionalComposition::for_call(name,args.len()).is_some() {
+        if !functional_actual_default_call(resolved.as_ref(),name,args.len(),context){return None;}
+        let actual=native_storage_expr_type(receiver,facts,owner,types,context);
+        if let Some(view)=owned_source_sam_view(&actual,types,context)
+            &&view.dispatch(name)!=crate::source_native_sam_view::Dispatch::Default{return None;}
+        let receiver=functional_expr_native_type(receiver,None,facts,owner,types,context)?;
+        let contract=crate::stdlib::NativeGenericCompositionContract::for_call(&receiver,name,args.len())?;
+        let declaring = crate::stdlib::native_functional_parent_type(&receiver).unwrap_or_else(|| receiver.clone());
+        crate::source_native_sam_view::native_type(&declaring,&types.type_parameter_names(),context.facts)?;
+        if !functional_actual_owner_matches(resolved.as_ref(),&[&receiver,&declaring]) { return None; }
+        let JavaType::Named { name: declaring_owner, .. } = &declaring else { return None; };
+        for owner in [declaring_owner.clone(),format!("java.util.function.{}",crate::stdlib::native_functional_owner(declaring_owner))] {
+            if !crate::native_operation_backend::default_owner(&owner,context.facts)
+                || !crate::native_operation_backend::default_member(&owner,name,args.len(),&[],context.facts) { return None; }
+        }
+        let inferred=native_storage_expr_type(expr,facts,owner,types,context);
+        let target=expected.filter(|target|contract.argument_type_for_result(crate::types::without_nullable(target)).is_some())
+            .or_else(||contract.argument_type_for_result(crate::types::without_nullable(&inferred)).is_some().then_some(&inferred));
+        let argument_expected=target.and_then(|target|contract.argument_type_for_result(crate::types::without_nullable(target)))
+            .or_else(|| {
+                // For compose, the explicitly written lambda input determines
+                // V; the selected receiver determines its required output T.
+                // This does not infer V from the receiver output R, nor infer
+                // an andThen output from its input parameter.
+                if expected.is_some() { return None; }
+                if crate::stdlib::NativeFunctionalComposition::for_call(name,args.len())?
+                    != crate::stdlib::NativeFunctionalComposition::Before { return None; }
+                let Expr::Lambda { params, .. } = &args[0] else { return None; };
+                let [parameter] = params.as_slice() else { return None; };
+                parameter.binding.as_ref()?;
+                let input = parameter.ty.as_ref()?;
+                if matches!(input, JavaType::Unknown(_) | JavaType::Wildcard(_)) { return None; }
+                Some(contract.instantiate(input).0)
+            });
+        let argument=functional_expr_native_type(&args[0],argument_expected.as_ref(),facts,owner,types,context)?;
+        return contract.result_type_for_argument(&argument);
+    }
+    if let Expr::Lambda{params,..}=expr {
+        let expected=expected?;
+        let native=crate::source_native_sam_view::native_type(expected,&types.type_parameter_names(),context.facts)?;
+        let sam=crate::effective_facts::EffectiveFacts::new(context.facts).native_functional_carrier(&native)?;
+        let JavaType::Named{args,..}=&native else{return None;};
+        let inputs=sam.input_types(args)?;
+        if params.len()!=inputs.len()||params.iter().zip(inputs).any(|(param,ty)|param.binding.is_none()||param.ty.as_ref()!=Some(&ty)){return None;}
+        return Some(native);
+    }
+    if let Expr::Cast{ty,expr,..}=expr
+        &&matches!(expr.as_ref(),Expr::Lambda{..}) {
+        return functional_expr_native_type(expr,Some(ty),facts,owner,types,context);
+    }
+    let ty=native_storage_expr_type(expr,facts,owner,types,context);
+    crate::source_native_sam_view::native_type(&ty,&types.type_parameter_names(),context.facts)
+        .or_else(||owned_source_sam_view(&ty,types,context).map(|view|view.native_type().clone()))
+}
+// An invocation on a fresh selected composition has real operand value
+// endpoints even though the callback object has no named storage slot.
+fn ephemeral_functional_invocation_type(receiver:&Expr,name:&str,args:&[Expr],resolved:Option<&ResolvedCall>,
+    facts:&MethodUsageFacts,owner:&str,types:&TypeEnv,context:&UsageAnalysisContext<'_>)->Option<JavaType> {
+    let Expr::Call{name:operation,args:operands,..}=receiver else{return None;};
+    crate::stdlib::NativeFunctionalComposition::for_call(operation,operands.len())?;
+    if !functional_actual_default_call(resolved,name,args.len(),context){return None;}
+    let native=functional_expr_native_type(receiver,None,facts,owner,types,context)?;
+    if !functional_actual_owner_matches(resolved,&[&native]) { return None; }
+    let sam=crate::effective_facts::EffectiveFacts::new(context.facts).native_functional_carrier(&native)?;
+    let JavaType::Named{name:native_owner,args:native_args}=&native else{return None;};
+    let inputs=sam.input_types(native_args)?;
+    if sam.method()!=name||inputs.len()!=args.len(){return None;}
+    for candidate in [native_owner.clone(),format!("java.util.function.{}",crate::stdlib::native_functional_owner(native_owner))] {
+        if !crate::native_operation_backend::default_owner(&candidate,context.facts)
+            ||!crate::native_operation_backend::default_member(&candidate,name,args.len(),&inputs,context.facts){return None;}
+    }
+    Some(native)
+}
+fn functional_expr_domains<'a>(expr:&'a Expr,input:Option<usize>,expected:Option<&JavaType>,facts:&MethodUsageFacts,
+    owner:&str,types:&TypeEnv,context:&UsageAnalysisContext<'_>)->Option<Vec<FunctionalExprDomain<'a>>> {
+    if let Expr::Call{receiver:Some(receiver),name,args,..}=expr
+        &&crate::stdlib::NativeFunctionalComposition::for_call(name,args.len()).is_some() {
+        let result=functional_expr_native_type(expr,expected,facts,owner,types,context)?;
+        let receiver_type=functional_expr_native_type(receiver,None,facts,owner,types,context)?;
+        let contract=crate::stdlib::NativeGenericCompositionContract::for_call(&receiver_type,name,args.len())?;
+        let argument_type=contract.argument_type_for_result(&result)?;
+        let before=crate::stdlib::NativeFunctionalComposition::for_call(name,args.len())?==crate::stdlib::NativeFunctionalComposition::Before;
+        return if before==input.is_some() {
+            functional_expr_domains(&args[0],input,Some(&argument_type),facts,owner,types,context)
+        }else{functional_expr_domains(receiver,input,Some(&receiver_type),facts,owner,types,context)};
+    }
+    if let Expr::Cast{expr,ty,..}=expr && matches!(expr.as_ref(),Expr::Lambda{..}) {
+        return functional_expr_domains(expr,input,Some(ty),facts,owner,types,context);
+    }
+    if let Expr::Lambda{params,body,..}=expr {
+        functional_expr_native_type(expr,expected,facts,owner,types,context)?;
+        return match input {
+            None=>Some(vec![FunctionalExprDomain::LambdaResult(body)]),
+            Some(index)=>{let param=params.get(index)?;let ty=param.ty.clone()?;
+                Some(vec![FunctionalExprDomain::Stored(NativeCollectionStorageSlot{
+                    root:NativeCollectionStorageRoot::Binding(param.binding.clone()?),path:vec![],ty:ty.clone(),root_ty:ty})])},
+        };
+    }
+    let ty=native_storage_expr_type(expr,facts,owner,types,context);
+    if let Some(view)=owned_source_sam_view(&ty,types,context) {
+        let call=view.contract_call().clone();
+        let (root,ty)=match input {
+            Some(index)=>{let ty=call.arg_target_types.get(index)?.clone();(NativeCollectionStorageRoot::MethodArgument{call,index},ty)},
+            None=>{let ty=call.return_type.clone();(NativeCollectionStorageRoot::Origin(CollectionArgumentOrigin::MethodReturn(call)),ty)},
+        };
+        return Some(vec![FunctionalExprDomain::Stored(NativeCollectionStorageSlot{root,path:vec![],ty:ty.clone(),root_ty:ty})]);
+    }
+    let slot=native_collection_storage_slot(expr,facts,owner,types,context)?;
+    let domains=functional_value_domain_slots(&slot,input,context).into_iter().filter_map(|(slot,path)|{
+        if path.is_empty(){Some(FunctionalExprDomain::Stored(slot))}else{None}
+    }).collect::<Vec<_>>();
+    (!domains.is_empty()).then_some(domains)
+}
+fn connect_functional_expr_domains(from:Vec<FunctionalExprDomain<'_>>,to:Vec<FunctionalExprDomain<'_>>,facts:&mut MethodUsageFacts,
+    types:&TypeEnv,context:&UsageAnalysisContext<'_>)->bool {
+    for source in from {for target in &to {match (&source,target) {
+        (FunctionalExprDomain::Stored(source),FunctionalExprDomain::Stored(target))=>
+            record_functional_value_domain_transfer(source.clone(),target.clone(),facts,types,context),
+        (FunctionalExprDomain::LambdaResult(body),FunctionalExprDomain::Stored(target))=>{
+            let key=SourceLambdaBodyKey::for_lambda(body).domain_key();
+            if let Some(previous)=facts.callback_value_domains.get(&key).and_then(|domain|domain.result.clone()) {
+                if previous!=*target {record_functional_value_domain_transfer(previous,target.clone(),facts,types,context);}
+            } else {facts.callback_value_domains.entry(key).or_insert_with(||NativeCallbackValueDomains{result:None,inputs:Vec::new()}).result=Some(target.clone());}
+        },
+        (FunctionalExprDomain::LambdaResult(a),FunctionalExprDomain::LambdaResult(b))if std::ptr::eq(*a,*b)=>{},
+        _=>return false,
+    }}}
+    true
+}
+fn record_recursive_composition_storage(expr:&Expr,destination:Option<&NativeCollectionStorageSlot>,facts:&mut MethodUsageFacts,
+    owner:&str,types:&TypeEnv,context:&UsageAnalysisContext<'_>)->bool {
+    fn record(expr:&Expr,expected:&JavaType,destination:Option<&NativeCollectionStorageSlot>,facts:&mut MethodUsageFacts,
+        owner:&str,types:&TypeEnv,context:&UsageAnalysisContext<'_>)->Option<()> {
+        use crate::stdlib::NativeCompositionValueEndpoint::*;
+        let Expr::Call{receiver:Some(receiver),name,args,..}=expr else{return None;};
+        let result=functional_expr_native_type(expr,Some(expected),facts,owner,types,context)?;
+        let receiver_type=functional_expr_native_type(receiver,None,facts,owner,types,context)?;
+        let contract=crate::stdlib::NativeGenericCompositionContract::for_call(&receiver_type,name,args.len())?;
+        let argument_type=contract.argument_type_for_result(&result)?;
+        let endpoint=|role,facts:&MethodUsageFacts|->Option<Vec<FunctionalExprDomain<'_>>>{match role {
+            ReceiverInput(index)=>functional_expr_domains(receiver,Some(index),Some(&receiver_type),facts,owner,types,context),
+            ReceiverResult=>functional_expr_domains(receiver,None,Some(&receiver_type),facts,owner,types,context),
+            ArgumentInput(index)=>functional_expr_domains(&args[0],Some(index),Some(&argument_type),facts,owner,types,context),
+            ArgumentResult=>functional_expr_domains(&args[0],None,Some(&argument_type),facts,owner,types,context),
+            ResultInput(_)|ResultResult=>{
+                let input=if let ResultInput(index)=role{Some(index)}else{None};
+                if let Some(destination)=destination {
+                    let out=functional_value_domain_slots(destination,input,context).into_iter()
+                        .filter_map(|(slot,path)|path.is_empty().then_some(FunctionalExprDomain::Stored(slot))).collect::<Vec<_>>();
+                    (!out.is_empty()).then_some(out)
+                }else{functional_expr_domains(expr,input,Some(&result),facts,owner,types,context)}
+            },
+        }};
+        for(from,to)in contract.value_transfers(){
+            let from=endpoint(from,facts)?;let to=endpoint(to,facts)?;
+            if !connect_functional_expr_domains(from,to,facts,types,context){return None;}
+        }
+        for(operand,expected)in[(receiver.as_ref(),&receiver_type),(&args[0],&argument_type)]{
+            if matches!(operand,Expr::Call{name,args,..}if crate::stdlib::NativeFunctionalComposition::for_call(name,args.len()).is_some()) {
+                record(operand,expected,None,facts,owner,types,context)?;
+            }
+        }
+        Some(())
+    }
+    fn capture(expr:&Expr,destination:&NativeCollectionStorageSlot,expected:&JavaType,facts:&mut MethodUsageFacts,
+        owner:&str,types:&TypeEnv,context:&UsageAnalysisContext<'_>)->Option<()> {
+        if let Expr::Call{receiver:Some(receiver),name,args,..}=expr
+            &&crate::stdlib::NativeFunctionalComposition::for_call(name,args.len()).is_some() {
+            let result=functional_expr_native_type(expr,Some(expected),facts,owner,types,context)?;
+            let receiver_type=functional_expr_native_type(receiver,None,facts,owner,types,context)?;
+            let contract=crate::stdlib::NativeGenericCompositionContract::for_call(&receiver_type,name,args.len())?;
+            let argument_type=contract.argument_type_for_result(&result)?;
+            capture(receiver,destination,&receiver_type,facts,owner,types,context)?;
+            capture(&args[0],destination,&argument_type,facts,owner,types,context)?;
+        }else if let Expr::Lambda{params,body,..}=expr {
+            record_native_lambda_environment(params,body,destination,facts,types,context);
+        }else if let Expr::Cast{expr,ty,..}=expr&&matches!(expr.as_ref(),Expr::Lambda{..}) {
+            capture(expr,destination,ty,facts,owner,types,context)?;
+        }else if let Some(captured)=native_collection_storage_slot(expr,facts,owner,types,context) {
+            facts.native_callback_environment_domains.push((captured,destination.clone()));
+        }else if matches!(expr,Expr::New{body:None,..})
+            &&owned_source_sam_view(&native_storage_expr_type(expr,facts,owner,types,context),types,context).is_some() {
+            // A fresh selected SOURCE birth has no preexisting storage alias.
+            // Its real apply domains were recorded above; actual header birth
+            // and retention stay obligations of the existing owning adapter.
+        }else{return None;}
+        Some(())
+    }
+    let Expr::Call{name,args,..}=expr else{return false;};
+    if crate::stdlib::NativeFunctionalComposition::for_call(name,args.len()).is_none(){return false;}
+    let storage_types=native_storage_type_env(&[expr],facts,owner,types,context);
+    // This recorder only appends these five edge vectors and edits callback
+    // result annotations. Roll back precisely those products on late refusal.
+    let lengths=(facts.native_collection_storage_flows.len(),facts.nullable_collection_storage_flows.len(),
+        facts.native_collection_reference_transfers.len(),facts.native_callback_environment_domains.len(),
+        facts.native_collection_retention_requirements.len());
+    let callbacks=facts.callback_value_domains.clone();
+    let inferred;
+    let result = if let Some(destination) = destination {
+        crate::types::without_nullable(&destination.ty)
+    } else {
+        let Some(result) = functional_expr_native_type(expr,None,facts,owner,&storage_types,context) else { return false; };
+        inferred = result;
+        &inferred
+    };
+    let accepted=record(expr,result,destination,facts,owner,&storage_types,context).is_some()
+        && destination.is_none_or(|destination| capture(expr,destination,result,facts,owner,&storage_types,context).is_some());
+    if !accepted {
+        facts.native_collection_storage_flows.truncate(lengths.0);
+        facts.nullable_collection_storage_flows.truncate(lengths.1);
+        facts.native_collection_reference_transfers.truncate(lengths.2);
+        facts.native_callback_environment_domains.truncate(lengths.3);
+        facts.native_collection_retention_requirements.truncate(lengths.4);
+        facts.callback_value_domains=callbacks;
+    }
+    accepted
+}
+
 fn record_native_generic_composition_storage(
     expr: &Expr,
     destination: &NativeCollectionStorageSlot,
@@ -8240,6 +8553,7 @@ fn record_native_generic_composition_storage(
     types: &TypeEnv,
     context: &UsageAnalysisContext<'_>,
 ) -> bool {
+    if record_recursive_composition_storage(expr,Some(destination),facts,owner,types,context){return true;}
     use crate::stdlib::NativeCompositionValueEndpoint::*;
     let Expr::Call {
         receiver: Some(receiver),
@@ -9976,6 +10290,13 @@ fn record_native_value_domain_storage(
     {
         let storage_types = native_storage_type_env(&[receiver.as_ref()], facts, owner, types, context);
         let receiver_ty = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
+        if let Some(native)=ephemeral_functional_invocation_type(receiver,name,args,resolved.as_ref(),facts,owner,&storage_types,context)
+            && let Some(domains)=functional_expr_domains(receiver,None,Some(&native),facts,owner,&storage_types,context)
+        {
+            // Every returned value reaches this real assignment/return/field
+            // destination. The fresh composed callback itself is not aliased.
+            if connect_functional_expr_domains(domains,vec![FunctionalExprDomain::Stored(destination.clone())],facts,&storage_types,context){return;}
+        }
         if functional_value_invocation_matches(
             &receiver_ty,
             name,
@@ -12413,6 +12734,9 @@ fn analyze_expr_with_context(
         }
     }
     if matches!(expr, Expr::Call { .. }) {
+        // Even an ephemeral/discarded selected composition invokes the same
+        // operand value domains. No fresh callback identity/root is invented.
+        record_recursive_composition_storage(expr,None,facts,current_type,type_env,semantic_facts);
         record_nullable_source_callback_calls(expr, facts, current_type, semantic_facts, type_env);
         record_native_call_input_domains(expr, facts, current_type, type_env, semantic_facts);
         record_native_ordering_input_domains(expr, facts, current_type, type_env, semantic_facts);
@@ -20215,3 +20539,7 @@ mod list_existing_binding_domain_contracts;
 #[cfg(test)]
 #[path = "usage_stored_source_callback_tests.rs"]
 mod stored_source_callback_contracts;
+
+#[cfg(test)]
+#[path = "usage_source_composition_contracts.rs"]
+mod source_composition_contracts;

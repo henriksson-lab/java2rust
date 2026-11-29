@@ -1768,6 +1768,7 @@ pub struct SignatureConstraintState {
     generic_allocation_edges: Arc<Vec<crate::source_generic_allocations::GenericAllocationEdge>>,
     native_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
     source_producer_allocation_coordinates: Arc<source_producer_allocation::Coordinates>,
+    sam_view_coordinates: Arc<sam_view_coordinates::Catalog>,
     native_properties_slots: Arc<HashSet<SignatureDependencyNode>>,
     native_properties_object_results: Arc<HashSet<SignatureDependencyNode>>,
     immutable_string_allocation_projection: Arc<ImmutableStringAllocationProjection>,
@@ -2613,6 +2614,16 @@ fn solve_signatures_and_provider_storage_impl(
                 *current = next;
             }
         }
+        for header in &inventory.source_sam_header_domains {
+            if !header.interface { continue; }
+            for required in inventory.requirements.iter().filter(|required| required.slot == header.slot) {
+                // Interface capability is carried by the emitted SOURCE trait,
+                // independently of every implementing class allocation tier.
+                let current = requirements.entry(header.wire_owner.clone()).or_default();
+                let next = current.join(crate::storage_strategy::StoragePlacement::new(true, false, required.placement.sync()));
+                grew |= next != *current; *current = next;
+            }
+        }
         if !grew { return solved; }
         let storage = crate::storage_strategy::plan_storage_with_provider_requirements(
             support_program, usage, facts, &requirements, &inventory.source_storage_instances,
@@ -3391,7 +3402,13 @@ fn install_source_generic_allocation_edges_with_representations(
             .map(|slot| slot.node.clone())
             .collect(),
     );
-    let edges = crate::source_generic_allocations::constraint_edges(program, &slots);
+    let mut edges = crate::source_generic_allocations::constraint_edges(program, &slots);
+    constraints.sam_view_coordinates = Arc::new(representations
+        .map(|reps| sam_view_coordinates::Catalog::collect(program, usage, facts, reps, &slots, constraints))
+        .unwrap_or_default());
+    for edge in &constraints.sam_view_coordinates.edges {
+        if !edges.contains(edge) { edges.push(edge.clone()); }
+    }
     constraints.method_allocation_slots = Arc::new(
         slots
             .into_iter()
@@ -9001,6 +9018,12 @@ fn call_result_storage_edges(
 
 #[path = "signature_source_producer_allocation.rs"]
 mod source_producer_allocation;
+#[path = "signature_sam_view_coordinates.rs"]
+mod sam_view_coordinates;
+
+#[cfg(test)]
+#[path = "signature_source_sam_header_retention_contracts.rs"]
+mod source_sam_header_retention_contracts;
 
 #[cfg(test)]
 struct SourceAllocationTrace {
@@ -9014,7 +9037,7 @@ std::thread_local! {
     static SOURCE_ALLOCATION_TRACE:std::cell::RefCell<Option<SourceAllocationTrace>>=const{std::cell::RefCell::new(None)};
 }
 #[cfg(test)]
-fn with_source_allocation_trace<T>(local:&str,path:&[usize],class_leaf:&str,run:impl FnOnce()->T)->T {
+pub(crate) fn with_source_allocation_trace<T>(local:&str,path:&[usize],class_leaf:&str,run:impl FnOnce()->T)->T {
     struct Restore(Option<SourceAllocationTrace>);
     impl Drop for Restore {fn drop(&mut self){SOURCE_ALLOCATION_TRACE.with(|state|*state.borrow_mut()=self.0.take());}}
     let _restore=Restore(SOURCE_ALLOCATION_TRACE.with(|state|state.replace(Some(SourceAllocationTrace{
@@ -9034,7 +9057,11 @@ fn source_allocation_trace_class(class:&str)->bool {
 }
 #[cfg(test)]
 fn trace_source_allocation_insert(node:&SignatureDependencyNode,requirement:&SignatureConstraint) {
-    let SignatureConstraint::RequiredNestedNativeAllocation{path,..}=requirement else{return;};
+    let path: &[usize] = match requirement {
+        SignatureConstraint::RequiredNativeAllocation(_) => &[],
+        SignatureConstraint::RequiredNestedNativeAllocation { path, .. } => path,
+        _ => return,
+    };
     if !source_allocation_trace_matches(node,path){return;}
     let first=SOURCE_ALLOCATION_TRACE.with(|state|state.borrow_mut().as_mut().unwrap().inserted.insert(format!("{node:?}:{path:?}")));
     eprintln!("SOURCE_ALLOCATION_TRACE insertion first={first} node={node:?} requirement={requirement:?}");
@@ -9078,6 +9105,10 @@ fn source_value_allocation_transfer_from_optional(
         eprintln!("SOURCE_ALLOCATION_TRACE transfer source={source:?} target={target:?} requirement={requirement:?} native_target_policy={} coordinates={}",
             native_reference_allocation_transfer_allowed(constraints,target,requirement),
             constraints.source_producer_allocation_coordinates.trace_reason(source,target,path));
+    }
+    // Positive mapped edges retain the obligation on actual invocation slots.
+    if source.is_some_and(|source| constraints.sam_view_coordinates.redirects(source, target, requirement)) {
+        return false;
     }
     // Preserve the preexisting target policy even when no origin can be
     // selected. Missing binding/field authority never widens a transfer.
@@ -9828,7 +9859,11 @@ fn propagate_source_generic_allocations(
         constraints.generic_allocation_schedule = Some(schedule);
         pending
     };
+    let pending_paths = constraints.sam_view_coordinates.pending_paths(constraints);
     let mut changed = false;
+    for (target, requirement) in pending_paths {
+        changed |= add_collection_storage_constraint_scoped(constraints, &target, requirement, scope);
+    }
     for (target, requirement) in pending {
         if !native_reference_allocation_transfer_allowed(constraints, &target, &requirement) {
             continue;
@@ -14674,6 +14709,106 @@ fn project_selected_properties_result_slots(program:&Program,constraints:&Signat
     for ty in &program.types{mirror(ty,plan);}
 }
 
+fn source_sam_header_retention_inventory(
+    program: &Program, constraints: &SignatureConstraintState,
+    representations: &RepresentationPlan, facts: &FactSet, usage: &UsageFacts,
+    slots: &[crate::source_generic_allocations::GenericAllocationSlot],
+    inventory: &mut crate::plan_contracts::NativeContractInventory,
+) {
+    use crate::plan_contracts::{NativeRequirement, NativeSlotKey, SourceProtocolProviderPlacement, SourceSamHeaderDomain};
+    fn declarations<'a>(items: &'a [TypeDecl], out: &mut Vec<&'a TypeDecl>) {
+        for ty in items { out.push(ty); for member in &ty.members {
+            if let Member::Type(child) = member { declarations(std::slice::from_ref(child), out); }
+        }}
+    }
+    let mut all = Vec::new(); declarations(&program.types, &mut all);
+    let mut relations = Vec::new();
+    // Named view assignments retain the original owner. They are not fresh
+    // composition-result identities, and child invocation domains stay apart.
+    for (key, body) in usage.method_entries() {
+        let Some(method) = method_key_for_usage(constraints, key) else { continue; };
+        for binding in body.all_binding_facts() { for site in binding.uses() {
+            let BindingUse::AssignedToLocal { local_name, local_binding } = site else { continue; };
+            let Some(source) = method_binding_fact_dependency_node(constraints, &method, binding) else { continue; };
+            let target = SignatureDependencyNode::MethodLocal { method: method.clone(), name: local_name.clone(), binding: local_binding.clone() };
+            relations.push((source, target));
+        }}
+    }
+    // Capturing a SOURCE owner in a fresh callback couples only retained
+    // domains. No object-identity or nullability alias is created here.
+    for (left, right, _, projection) in native_collection_storage_edges(constraints, usage) {
+        if left.1.is_empty() && right.1.is_empty()
+            && matches!(projection, CollectionStorageProjection::CallbackEnvironment) {
+            relations.push((left.0, right.0));
+        }
+    }
+    for (source, target) in relations {
+        let Some(slot) = slots.iter().find(|slot| slot.node == source) else { continue; };
+        let Some(target_slot) = slots.iter().find(|slot| slot.node == target) else { continue; };
+        let Some(selected) = usage.source_sam_view(&slot.ty, &slot.scope, program, facts) else { continue; };
+        let Some(native) = crate::source_native_sam_view::native_type(&target_slot.ty, &target_slot.scope, facts) else { continue; };
+        let parent = crate::stdlib::native_functional_parent_type(selected.native_type());
+        if native != *selected.native_type() && parent.as_ref() != Some(&native) { continue; }
+        let Some(owner) = all.iter().copied().find(|ty| ty.source_names.as_ref() == Some(selected.owner())) else { continue; };
+        let interface = owner.kind == crate::java_ir::TypeKind::Interface;
+        let mut providers = Vec::new();
+        let mut provider_selections = Vec::new();
+        let mut provider_identities = Vec::new();
+        let mut complete = true;
+        for candidate in all.iter().copied().filter(|ty| ty.kind != crate::java_ir::TypeKind::Interface
+            && !ty.modifiers.contains(&crate::java_ir::Modifier::Abstract)) {
+            let implements = if interface {
+                crate::representation_lowering::implemented_interfaces_for_type(program, candidate).iter()
+                    .any(|name| name == selected.wire_owner() || name == &selected.owner().canonical || name == &selected.owner().binary)
+            } else {
+                crate::inherited_members::source_class_ancestor_type_arguments(program, candidate, owner).is_some()
+            };
+            if !implements { continue; }
+            let ty = JavaType::Named { name: candidate.name.clone(), args: vec![] };
+            let proof = usage.source_sam_view(&ty, &[], program, facts);
+            if candidate.kind != crate::java_ir::TypeKind::Class || !candidate.type_params.is_empty()
+                || proof.is_none_or(|proof| proof.contract_call() != selected.contract_call()
+                    || proof.native_type() != selected.native_type()) {
+                complete = false; break;
+            }
+            providers.push(candidate.name.clone());
+            provider_selections.push(proof.expect("validated exact provider").clone());
+            let mut identity = candidate.clone(); identity.members.clear(); provider_identities.push(identity);
+        }
+        if !complete || providers.is_empty() { continue; }
+        providers.sort(); providers.dedup();
+        let mut domain = crate::storage_strategy::StoragePlacement::new(true, false, false);
+        for node in [&source, &target] {
+            for requirement in collection_storage_node_constraints(constraints, node).unwrap_or_default() {
+                if let SignatureConstraint::RequiredNativeAllocation(placement) = requirement {
+                    domain = domain.join(crate::storage_strategy::StoragePlacement::new(true, false, placement.sync()));
+                }
+            }
+        }
+        if let JavaType::Named { name, .. } = &native {
+            domain = domain.join(crate::storage_strategy::StoragePlacement::new(true, false,
+                facts.storage_strategies.native_callback_requires_sync(name)));
+        }
+        let key = NativeSlotKey { node: source, path: vec![] };
+        let target = NativeSlotKey { node: target, path: vec![] };
+        if !inventory.retained_source_providers.contains(&(key.clone(), target.clone())) {
+            inventory.retained_source_providers.push((key.clone(), target));
+        }
+        for provider in &providers {
+            if !inventory.source_protocol_providers.iter().any(|row| row.slot == key && row.type_name == *provider) {
+                inventory.source_protocol_providers.push(SourceProtocolProviderPlacement { slot: key.clone(), type_name: provider.clone(),
+                    physical: crate::storage_strategy::effective_storage_placement(facts.storage_placement_for(provider), representations.storage_placement_for(provider)) });
+            }
+        }
+        let mut owner_identity = owner.clone(); owner_identity.members.clear();
+        let evidence = SourceSamHeaderDomain { slot: key.clone(), owner_identity, wire_owner: selected.wire_owner().to_owned(), interface, providers, provider_selections, provider_identities,
+            carrier_sync: interface && crate::representation_lowering::source_interface_requires_sync(program, owner, facts) };
+        if !inventory.source_sam_header_domains.contains(&evidence) { inventory.source_sam_header_domains.push(evidence); }
+        let requirement = NativeRequirement { slot: key, placement: domain };
+        if !inventory.requirements.contains(&requirement) { inventory.requirements.push(requirement); }
+    }
+}
+
 fn native_contract_inventory(
     program: &Program,
     constraints: &SignatureConstraintState,
@@ -14717,6 +14852,7 @@ fn native_contract_inventory(
     inventory.source_storage_instances = slots.iter().map(|slot| (slot.owner.clone(), slot.ty.clone())).collect();
     inventory.symbolic_occurrences =
         crate::source_generic_allocations::symbolic_occurrence_paths(program, &slots);
+    source_sam_header_retention_inventory(program, constraints, representations, facts, usage, &slots, &mut inventory);
     // A constructor or `this` erased straight into Object has no separate
     // source-valued binding. Its destination still owns a concrete producer
     // proof, so use that same solved domain in the joint source-storage loop.

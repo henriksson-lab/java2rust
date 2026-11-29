@@ -624,6 +624,123 @@ UNIT_CONTRACTS['native-ranking-entry-repair'] = [
     'class_initialization::plan::tests::source_consumer_cannot_borrow_the_native_empty_initialization_proof',
     'class_initialization::plan::tests::source_default_interface_after_native_consumer_keeps_order_and_own_initialization',
 ]
+COHORTS['native-ranking-sam-view-repair'] = {
+    **COHORTS['native-ranking-entry-repair'],
+    'statistics_lowering_contracts': [
+        'native_functional_parent_views_preserve_identity_nulls_and_array_domains',
+        'functional_array_domains_preserve_source_inputs_results_and_retained_aliases',
+    ],
+}
+UNIT_CONTRACTS['native-ranking-sam-view-repair'] = [
+    *UNIT_CONTRACTS['native-ranking-entry-repair'],
+    *(name for name in UNIT_CONTRACTS['native-source-producer-result-domain']
+      if name.startswith('signature::source_producer_allocation_contracts::')),
+    'generic_allocation_schedule::tests::transfer_preserves_paths_and_both_argument_guards',
+    'generic_allocation_schedule::tests::mixed_legacy_and_indexed_rounds_reach_the_same_cyclic_closure',
+    *('signature::source_producer_allocation_contracts::' + name for name in (
+        'inherited_native_sam_alias_projects_demands_to_invocation_slots',
+        'native_sam_view_coordinates_preserve_backend_ancestry_and_binder_authority',
+        'native_sam_view_nullable_permission_targets_inputs_not_source_produced_results',
+        'native_sam_view_distinguishes_java_case_and_original_method_identity',
+        'native_sam_view_refuses_stale_original_sam_signature',
+        'native_sam_view_replays_original_ancestry_and_explicit_native_import',
+        'native_sam_view_does_not_borrow_another_original_units_import',
+    )),
+]
+UNIT_ONLY_COHORTS.add('native-generic-null-composition-contracts')
+COHORTS['native-generic-null-composition-contracts'] = {}
+UNIT_CONTRACTS['native-generic-null-composition-contracts'] = [
+    'lower::native_generic_null_composition::contracts::' + name for name in (
+        'original_discarded_null_composition_is_abrupt_without_result_type_guess',
+        'original_typed_null_and_effectful_receiver_preserve_single_completion',
+        'null_composition_declines_nonliteral_argument_and_replacement_backend',
+        'original_source_composition_method_is_not_native_abrupt_creation',
+        'abrupt_creation_completion_is_idempotent_in_full_methods_and_outer_policy',
+        'inherited_generic_composition_rejects_declaring_parent_member_replacements',
+    )
+]
+UNIT_CONTRACTS['native-ranking-sam-view-repair'].extend(
+    UNIT_CONTRACTS['native-generic-null-composition-contracts'])
+UNIT_CONTRACTS['native-ranking-sam-view-repair'].extend(
+    'lower::source_native_generic_composition_contracts::' + name for name in (
+        'source_default_generic_composition_uses_solved_managed_input_and_result_domains',
+        'source_default_literal_null_creation_stages_original_owner_without_native_placeholder',
+        'source_composition_completes_getter_and_constructor_before_owner_capture_once',
+        'source_generic_composition_declines_declaring_parent_backend_replacements',
+        'callable_planning_retains_owned_symbols_without_promoting_legacy_replay',
+    ))
+UNIT_CONTRACTS['native-ranking-sam-view-repair'].extend(
+    'source_native_sam_view::contracts::' + name for name in (
+        'prepared_interface_and_concrete_views_share_exact_declaring_contract_without_claiming_layout',
+        'selected_view_rejects_stale_signature_namespace_and_same_rust_backend',
+        'default_dispatch_rejects_inherited_class_override_and_tracks_original_override_inventory',
+        'default_dispatch_refuses_provider_ancestry_changed_before_selection',
+    ))
+UNIT_CONTRACTS['native-ranking-sam-view-repair'].extend(
+    'usage::source_composition_contracts::' + name for name in (
+        'owned_source_composition_routes_direct_and_nested_result_domains_to_real_slots',
+        'literal_lambda_composition_uses_original_bindings_and_body_result_targets',
+        'recursive_composition_keeps_terminal_environments_and_rolls_back_late_refusal',
+    ))
+UNIT_ONLY_COHORTS.add('native-ranking-source-composition-diagnostics')
+COHORTS['native-ranking-source-composition-diagnostics'] = {}
+UNIT_CONTRACTS['native-ranking-source-composition-diagnostics'] = [
+    'lower::source_native_generic_composition_contracts::callable_planning_retains_owned_symbols_without_promoting_legacy_replay',
+    'lower::source_native_generic_composition_contracts::source_default_generic_composition_uses_solved_managed_input_and_result_domains',
+    'usage::source_composition_contracts::literal_lambda_composition_uses_original_bindings_and_body_result_targets',
+]
+UNIT_ONLY_COHORTS.add('native-ranking-source-capture-contracts')
+COHORTS['native-ranking-source-capture-contracts'] = {}
+UNIT_CONTRACTS['native-ranking-source-capture-contracts'] = [
+    'signature::source_sam_header_retention_contracts::' + name for name in (
+        'source_sam_alias_root_retains_local_and_synchronized_owning_source_headers',
+        'source_sam_root_requires_every_provider_and_actual_source_trait_capability',
+        'original_source_composition_capture_root_has_complete_source_provider_domain',
+    )
+]
+UNIT_CONTRACTS['native-ranking-sam-view-repair'].extend(
+    UNIT_CONTRACTS['native-ranking-source-capture-contracts'])
+UNIT_CONTRACTS['native-ranking-sam-view-repair'].extend(
+    'lower::source_native_generic_composition_contracts::' + name for name in (
+        'source_literal_composition_shares_distinct_input_and_managed_alias_result_schema',
+        'source_literal_composition_refuses_missing_solved_binding_and_stale_source_authority',
+    ))
+UNIT_CONTRACTS['native-ranking-sam-view-repair'].extend(
+    'usage::source_composition_contracts::' + name for name in (
+        'ephemeral_composition_links_nested_and_discarded_real_invocation_domains',
+        'ephemeral_terminal_invocation_projects_real_input_and_return_without_callback_root_alias',
+    ))
+COHORTS['native-ranking-composition-values'] = {
+    **COHORTS['native-ranking-sam-view-repair'],
+}
+UNIT_ONLY_COHORTS.add('native-ranking-literal-composition-contracts')
+COHORTS['native-ranking-literal-composition-contracts'] = {}
+UNIT_CONTRACTS['native-ranking-literal-composition-contracts'] = [
+    'lower::source_native_generic_composition_contracts::' + name for name in (
+        'source_literal_composition_shares_distinct_input_and_managed_alias_result_schema',
+        'source_literal_composition_refuses_missing_solved_binding_and_stale_source_authority',
+    )
+]
+UNIT_CONTRACTS['native-ranking-composition-values'] = [
+    name for name in UNIT_CONTRACTS['native-ranking-sam-view-repair']
+    if name.startswith(('lower::source_native_generic_composition_contracts::',
+                        'usage::source_composition_contracts::'))
+]
+COHORTS['native-ranking-concrete-sam'] = {
+    **COHORTS['native-ranking-sam-view-repair'],
+}
+UNIT_CONTRACTS['native-ranking-concrete-sam'] = [
+    *UNIT_CONTRACTS['native-ranking-composition-values'],
+    *('source_native_sam_view::contracts::' + name for name in (
+        'prepared_interface_and_concrete_views_share_exact_declaring_contract_without_claiming_layout',
+        'selected_view_rejects_stale_signature_namespace_and_same_rust_backend',
+        'default_dispatch_rejects_inherited_class_override_and_tracks_original_override_inventory',
+        'default_dispatch_refuses_provider_ancestry_changed_before_selection',
+        'direct_native_class_sam_selects_exact_source_implementation_and_domains',
+        'direct_native_class_overload_and_inherited_declaring_owner_are_preserved',
+        'direct_native_class_sam_refuses_stale_signature_parent_and_backend',
+    )),
+]
 COHORTS['native-cli-property-preservation'] = {
     'native_system_property_contracts': None,
     **COHORTS['native-cli-character-capture-preservation'],

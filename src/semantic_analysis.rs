@@ -144,6 +144,20 @@ pub fn analyze_program_with_config(
     external_facts: &FactSet,
     config: SemanticAnalysisConfig,
 ) -> SemanticFacts {
+    analyze_program_with_optional_source_symbols(program,resolved_facts,external_facts,config,None)
+}
+
+pub(crate) fn analyze_program_with_config_and_source_symbols(
+    program:&Program, resolved_facts:&FactSet, external_facts:&FactSet,
+    config:SemanticAnalysisConfig, symbols:&crate::resolve::SourceSymbols,
+)->SemanticFacts {
+    analyze_program_with_optional_source_symbols(program,resolved_facts,external_facts,config,Some(symbols))
+}
+
+fn analyze_program_with_optional_source_symbols(
+    program:&Program,resolved_facts:&FactSet,external_facts:&FactSet,
+    config:SemanticAnalysisConfig,symbols:Option<&crate::resolve::SourceSymbols>,
+)->SemanticFacts {
     let mut facts = resolved_facts.clone();
     facts.extend_from(external_facts.clone());
     facts.source_interface_upcast_facts =
@@ -164,7 +178,10 @@ pub fn analyze_program_with_config(
             config.builtin_external_packs_enabled(),
         );
     }
-    let usage = usage::analyze_usage_with_facts(program, &facts);
+    let usage = match symbols {
+        Some(symbols)=>usage::analyze_usage_with_facts_and_source_symbols(program,&facts,symbols),
+        None=>usage::analyze_usage_with_facts(program,&facts),
+    };
     collect_usage_dispatch_requirement_facts(&usage, &mut facts);
     let field_nullability_iterations =
         collect_field_nullability_facts(program, &mut facts, &mut diagnostics);

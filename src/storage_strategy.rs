@@ -765,6 +765,9 @@ pub struct StoragePlan {
 }
 
 impl StoragePlan {
+    pub(crate) fn source_callback_requires_sync(&self, name: &str) -> bool {
+        self.source_callback_sync.contains(name)
+    }
     pub(crate) fn native_callback_requires_sync(&self, name: &str) -> bool {
         self.native_callback_sync
             .contains(&native_callback_owner_key(name))
@@ -1217,6 +1220,11 @@ fn plan_storage_strategies_with_provider_requirements(
         .filter(|name| callback_reachable.contains(&native_callback_graph_key(name)))
         .map(|name| native_callback_owner_key(name))
         .collect();
+    // A proved SOURCE owner retained by a native view uses this same SOURCE
+    // interface -> implementor -> field graph; it is not a native callback
+    // node or a fictitious class allocation for the interface itself.
+    source_callbacks.extend(requirements.iter().filter_map(|(name, placement)|
+        (placement.sync() && interfaces.contains(name)).then_some(name.clone())));
     let source_callback_sync = source_callbacks.into_iter()
         .filter(|name| callback_reachable.contains(name)).collect();
     for (name, facts) in types.iter_mut() {

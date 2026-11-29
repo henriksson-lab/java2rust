@@ -16,7 +16,8 @@ fn prepared(source: &str) -> (Program, FactSet, RepresentationPlan, UsageFacts) 
     assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
     facts.extend_from(resolved.facts);
     let program=resolved.program;
-    let semantic=crate::semantic_analysis::analyze_program(&program,&facts,&FactSet::default());
+    let semantic=crate::semantic_analysis::analyze_program_with_config_and_source_symbols(
+        &program,&facts,&FactSet::default(),crate::semantic_analysis::SemanticAnalysisConfig::default(),&symbols);
     facts=semantic.facts;
     facts.storage_strategies=crate::storage_strategy::plan_storage_strategies_from_facts(&program,&semantic.usage,&facts);
     let aliases=symbols.current_prepared_source_aliases(&program).unwrap();
@@ -281,7 +282,8 @@ fn diagnostic_prepared_units(sources:&[&str])->(Program,FactSet,RepresentationPl
     assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
     facts.extend_from(resolved.facts);
     let program=resolved.program;
-    let semantic=crate::semantic_analysis::analyze_program(&program,&facts,&FactSet::default());
+    let semantic=crate::semantic_analysis::analyze_program_with_config_and_source_symbols(
+        &program,&facts,&FactSet::default(),crate::semantic_analysis::SemanticAnalysisConfig::default(),&symbols);
     facts=semantic.facts;
     facts.storage_strategies=crate::storage_strategy::plan_storage_strategies_from_facts(&program,&semantic.usage,&facts);
     let aliases=symbols.current_prepared_source_aliases(&program).unwrap();
@@ -446,4 +448,334 @@ fn prepared_nested_result_declaration_retrieval_preserves_census_scope_and_backe
         assert!(reps.current_source_declaration_in_program("Holder.Producer",&replaced,&program).is_none());
         assert!(!header.matches(&ty,&[0],&replaced,&reps));
     }
+}
+
+const SAM_VIEW_SOURCE: &str = r#"
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
+interface Rank extends UnaryOperator<double[]> {
+    double[] apply(double[] values);
+}
+class RankImpl implements Rank {
+    public double[] apply(double[] values) { return values; }
+}
+class RankBoundary {
+    static Function<double[],double[]> retain(Rank ranking) { return ranking; }
+    static double run() {
+        Rank ranking = new RankImpl();
+        UnaryOperator<double[]> unary = ranking;
+        Function<double[], double[]> function = ranking;
+        double[] values = {3, 1, 2};
+        double[] first = unary.apply(values);
+        double[] second = function.apply(values);
+        Function<double[], double[]> before = x -> { x[0] = 7; return x; };
+        Function<double[], double[]> after = x -> { x[1] = 9; return x; };
+        Function<double[], double[]> composed = function.compose(before).andThen(after);
+        return composed.apply(values)[0] + ranking.apply(values)[1] + first[0] + second[1];
+    }
+}
+"#;
+
+#[test]
+fn inherited_native_sam_alias_projects_demands_to_invocation_slots() {
+    let (program, facts, reps, usage) = prepared(SAM_VIEW_SOURCE);
+    let owner = program.types.iter().find(|ty| ty.name == "RankBoundary").unwrap();
+    let method = owner.members.iter().find_map(|member| match member {
+        Member::Method(method) if method.name == "run" => Some(method), _ => None,
+    }).unwrap();
+    // This is the prepared original AST, including actual selected calls. No
+    // ResolvedCall or requirement is synthesized for the observation.
+    eprintln!("SAM_VIEW_CONTRACT original_selected_body={:?}", method.body);
+    for (_key, body) in usage.method_entries() {
+        for binding in body.all_binding_facts() {
+            let assignments = binding.uses().iter().filter(|site|
+                matches!(site, BindingUse::AssignedToLocal { .. })).collect::<Vec<_>>();
+            if !assignments.is_empty() {
+                eprintln!("SAM_VIEW_CONTRACT binding={:?} type={:?} assignments={assignments:?}",
+                    binding.binding(), binding.java_ty());
+            }
+        }
+    }
+    for (local, path) in [("ranking", vec![0]), ("ranking", vec![1]), ("unary", vec![1])] {
+        with_source_allocation_trace(local, &path, "RankImpl", || {
+            let collected = collect_signature_constraints_with_representations(&program, &reps, &usage, &facts);
+            trace_source_allocation_constraints("sam_alias_collected", &collected);
+            for slot in collected.method_allocation_slots.values().filter(|slot|
+                matches!(&slot.node, SignatureDependencyNode::MethodLocal { method, name, .. }
+                    if method.owner.as_str() == "RankBoundary" && ["ranking", "unary", "function"].contains(&name.as_str()))) {
+                eprintln!("SAM_VIEW_CONTRACT actual_slot={slot:?}");
+            }
+            let (state, _) = solve_signature_constraints_to_fixpoint(collected, &usage);
+            trace_source_allocation_constraints("sam_alias_solved", &state);
+            let inventory = native_contract_inventory(&program, &state, &reps, &facts, &usage);
+            let found = inventory.requirements.iter().any(|requirement|
+                requirement.slot.path == path && matches!(&requirement.slot.node,
+                    SignatureDependencyNode::MethodLocal { method, name, .. }
+                        if method.owner.as_str() == "RankBoundary" && name == local));
+            eprintln!("SAM_VIEW_CONTRACT local={local} path={path:?} malformed_reproduced={found}");
+            assert!(!found, "invocation role was copied into nonexistent owner storage: {local}{path:?}");
+            let role_edges = &state.sam_view_coordinates.edges;
+            assert!(role_edges.iter().any(|edge| matches!(&edge.target,
+                SignatureDependencyNode::MethodParam { method, index: 0, .. }
+                    if method.owner.as_str() == "Rank" && method.rust_name == "apply") && edge.target_path.is_empty()),
+                "input obligation must reach the selected SOURCE SAM parameter");
+            assert!(role_edges.iter().any(|edge| matches!(&edge.target,
+                SignatureDependencyNode::MethodReturn { method }
+                    if method.owner.as_str() == "Rank" && method.rust_name == "apply") && edge.target_path.is_empty()),
+                "result obligation must reach the selected SOURCE SAM return");
+            for result in [false, true] {
+                assert!(inventory.requirements.iter().any(|required| required.slot.path.is_empty()
+                    && match &required.slot.node {
+                        SignatureDependencyNode::MethodParam { method, index: 0, .. } if !result => method.owner.as_str() == "Rank" && method.rust_name == "apply",
+                        SignatureDependencyNode::MethodReturn { method } if result => method.owner.as_str() == "Rank" && method.rust_name == "apply",
+                        _ => false,
+                    }), "mapped allocation demand was lost for result={result}");
+            }
+        });
+    }
+    let mut final_facts = facts.clone();
+    let mut final_reps = reps.clone();
+    let plan = solve_signatures_and_provider_storage(&program, &mut final_reps, &usage,
+        &mut final_facts, &program, None).into_parts().0;
+    let report = plan.resolved_native_contracts(&final_facts).with_representations(&final_reps).check();
+    assert!(!report.diagnostics.iter().any(|diagnostic| diagnostic.code == "native_contract_invalid_path"),
+        "{:?}", report.diagnostics);
+    let implementation = program.types.iter().find(|ty| ty.name == "RankImpl").unwrap();
+    let apply = implementation.members.iter().find_map(|member| match member {
+        Member::Method(method) if method.name == "apply" => Some(method), _ => None,
+    }).unwrap();
+    let signature = plan.required_method_signature(implementation, apply);
+    assert!(signature.params[0].shape.native_allocation.shared()
+        && signature.return_shape().unwrap().native_allocation.shared(),
+        "selected implementation's real array input/result must retain their owning headers");
+}
+
+#[test]
+fn native_sam_view_coordinates_preserve_backend_ancestry_and_binder_authority() {
+    let (program, facts, reps, usage) = prepared(SAM_VIEW_SOURCE);
+    let state = collect_signature_constraints_with_representations(&program, &reps, &usage, &facts);
+    assert!(!state.sam_view_coordinates.edges.is_empty());
+    for owner in ["Rank", "java.util.function.Function", "java.util.function.UnaryOperator"] {
+        let mut replaced = facts.clone();
+        replaced.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: owner.into(), rust_type_name: owner.rsplit('.').next().unwrap().into(),
+            reference_identity_method: None, provenance: FactProvenance::UserOverride,
+        });
+        let changed = collect_signature_constraints_with_representations(&program, &reps, &usage, &replaced);
+        assert!(changed.sam_view_coordinates.edges.iter().all(|edge|
+            !matches!(&edge.source, SignatureDependencyNode::MethodLocal { name, .. }
+                if name == if owner == "Rank" { "ranking" } else if owner.ends_with("UnaryOperator") { "unary" } else { "function" })),
+            "replacement owner {owner} must not publish invocation-coordinate edges");
+    }
+    let mut stale = program.clone();
+    let owner = stale.types.iter_mut().find(|ty| ty.name == "Rank").unwrap();
+    if owner.extends.is_some() { owner.extends = Some("UnaryOperator<int[]>".into()); }
+    else { owner.implements = vec!["UnaryOperator<int[]>".into()]; }
+    let stale_state = collect_signature_constraints_with_representations(&stale, &reps, &usage, &facts);
+    assert!(stale_state.sam_view_coordinates.edges.iter().all(|edge|
+        !matches!(&edge.target, SignatureDependencyNode::MethodParam { method, .. }
+            | SignatureDependencyNode::MethodReturn { method } if method.owner.as_str() == "Rank")),
+        "changed current ancestry cannot borrow the original selected declaration");
+    let mut slots = source_generic_allocation_slots(&program, &state);
+    for slot in &mut slots {
+        if matches!(&slot.node, SignatureDependencyNode::MethodLocal { name, .. } if name == "function") {
+            slot.ty = crate::parser::parse_hierarchy_type("Function<double[],double[]>");
+            slot.scope.push("Function".into());
+        }
+    }
+    let binder = sam_view_coordinates::Catalog::collect(&program, &usage, &facts, &reps, &slots, &state);
+    assert!(binder.edges.iter().all(|edge|
+        !matches!(&edge.source, SignatureDependencyNode::MethodLocal { name, .. } if name == "function")),
+        "scoped binder remains an opaque owner, even with a native-looking slot spelling");
+}
+
+#[test]
+fn native_sam_view_nullable_permission_targets_inputs_not_source_produced_results() {
+    let (program, facts, reps, usage) = prepared(SAM_VIEW_SOURCE);
+    let mut state = collect_signature_constraints_with_representations(&program, &reps, &usage, &facts);
+    let function = state.method_allocation_slots.keys().find(|node|
+        matches!(node, SignatureDependencyNode::MethodLocal { name, .. } if name == "function")).unwrap().clone();
+    // Axis test against authenticated existing relation: caller input-null and
+    // native optional-result permission are distinct from produced-null proof.
+    for path in [vec![0], vec![1]] {
+        assert!(add_collection_storage_constraint_scoped(&mut state, &function,
+            SignatureConstraint::NullableValueAtPath(path), None));
+    }
+    let pending = state.sam_view_coordinates.pending_paths(&state);
+    assert!(pending.iter().any(|(node, constraint)| matches!(node,
+        SignatureDependencyNode::MethodParam { method, index: 0, .. } if method.owner.as_str() == "Rank")
+        && matches!(constraint, SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull))));
+    assert!(!pending.iter().any(|(node, constraint)| matches!(node,
+        SignatureDependencyNode::MethodReturn { method } if method.owner.as_str() == "Rank")
+        && matches!(constraint, SignatureConstraint::RequiredStorageNullability(_))),
+        "optional native result ABI must not invent a nullable SOURCE producer result");
+    let ranking = state.method_allocation_slots.keys().find(|node|
+        matches!(node, SignatureDependencyNode::MethodLocal { name, .. } if name == "ranking")).unwrap().clone();
+    for requirement in [
+        SignatureConstraint::RequiredNestedNativeAllocation { path: vec![0,99], placement: crate::storage_strategy::StoragePlacement::new(true,false,false) },
+        SignatureConstraint::NullableValueAtPath(vec![0,99]),
+        SignatureConstraint::RequiredCanonicalErasedHeaderAt(vec![0,99]),
+    ] {
+        assert!(!state.sam_view_coordinates.redirects(&function, &ranking, &requirement),
+            "unmapped malformed suffix must remain checker-visible: {requirement:?}");
+    }
+    let source_return = method_node(&program, "Rank", "apply");
+    assert!(add_collection_storage_constraint_scoped(&mut state, &source_return,
+        SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull), None));
+    assert!(add_collection_storage_constraint_scoped(&mut state, &source_return,
+        SignatureConstraint::RequiredCanonicalErasedHeaderAt(vec![]), None));
+    let produced = state.sam_view_coordinates.pending_paths(&state);
+    for canonical in [false, true] {
+        assert!(produced.iter().any(|(node, constraint)| matches!(node,
+            SignatureDependencyNode::MethodReturn { method }
+                if method.owner.as_str() == "RankBoundary" && method.rust_name == "retain")
+            && if canonical { matches!(constraint, SignatureConstraint::RequiredCanonicalErasedHeaderAt(path) if path == &[1]) }
+               else { matches!(constraint, SignatureConstraint::NullableValueAtPath(path) if path == &[1]) }),
+            "native-view storage MethodReturn must retain produced result qualifier canonical={canonical}");
+    }
+    let expected = crate::generic_allocation_schedule::reference_pending(&state.generic_allocation_edges,
+        |node| collection_storage_node_constraints(&state, node).unwrap_or_default().to_vec());
+    let mut schedule = crate::generic_allocation_schedule::GenericAllocationSchedule::new(state.generic_allocation_edges.clone());
+    assert_eq!(schedule.pending(|node| collection_storage_node_constraints(&state, node).unwrap_or_default().to_vec()), expected,
+        "new positive edges retain the indexed/reference allocation projection contract");
+}
+
+#[test]
+fn native_sam_view_distinguishes_java_case_and_original_method_identity() {
+    const CASE: &str = r#"
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
+interface CaseRank extends UnaryOperator<double[]> { double[] Apply(double[] x); }
+class CaseImpl implements CaseRank {
+    public double[] Apply(double[] x) { return x; }
+    public double[] apply(double[] x) { return x; }
+}
+class CaseUse { static Function<double[],double[]> view(CaseRank rank) { return rank; } }
+"#;
+    let (program, facts, reps, usage) = prepared(CASE);
+    let state = collect_signature_constraints_with_representations(&program, &reps, &usage, &facts);
+    assert!(state.sam_view_coordinates.edges.is_empty(),
+        "Java Apply is not the inherited apply override, despite identical Rust snake spelling");
+    let mut stale = program.clone();
+    let owner = stale.types.iter_mut().find(|ty| ty.name == "CaseRank").unwrap();
+    let method = owner.members.iter_mut().find_map(|member| match member {
+        Member::Method(method) => Some(method), _ => None,
+    }).unwrap();
+    let original = method.original_type_context.as_ref().unwrap()
+        .named_declaration_at(method.span, "method_declaration").unwrap();
+    assert_eq!(original.original_name(), "Apply");
+    method.name = "apply".into();
+    let changed = collect_signature_constraints_with_representations(&stale, &reps, &usage, &facts);
+    assert!(changed.sam_view_coordinates.edges.is_empty(),
+        "changing current emitted name cannot change immutable original Java method identity");
+}
+
+#[test]
+fn native_sam_view_refuses_stale_original_sam_signature() {
+    const OTHER: &str = r#"
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
+interface OtherRank extends UnaryOperator<double[]> { long apply(long x); }
+class OtherImpl implements OtherRank {
+    public long apply(long x) { return x; }
+    public double[] apply(double[] x) { return x; }
+}
+class OtherUse { static Function<double[],double[]> view(OtherRank rank) { return rank; } }
+"#;
+    let (mut program, facts, reps, usage) = prepared(OTHER);
+    let owner = program.types.iter_mut().find(|ty| ty.name == "OtherRank").unwrap();
+    let method = owner.members.iter_mut().find_map(|member| match member {
+        Member::Method(method) => Some(method), _ => None,
+    }).unwrap();
+    method.name = "apply".into();
+    method.params[0].ty = JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Double)));
+    method.return_type = method.params[0].ty.clone();
+    let changed = collect_signature_constraints_with_representations(&program, &reps, &usage, &facts);
+    assert!(changed.sam_view_coordinates.edges.is_empty(),
+        "an unchanged original span cannot certify changed apply(long)->long as apply(double[])->double[]");
+}
+
+#[test]
+fn native_sam_view_replays_original_ancestry_and_explicit_native_import() {
+    fn replace_parent(program: &mut Program, facts: &mut FactSet, owner_name: &str) {
+        let owner = program.types.iter_mut().find(|owner| owner.name == owner_name).unwrap();
+        if owner.extends.is_some() { owner.extends = Some("java.util.function.UnaryOperator<double[]>".into()); }
+        else { owner.implements = vec!["java.util.function.UnaryOperator<double[]>".into()]; }
+        for fact in facts.type_capability_overrides.iter_mut().filter(|fact|
+            fact.provenance == FactProvenance::ParsedSource && fact.type_name == owner_name) {
+            fact.extends = owner.extends.as_ref().map(|parent| crate::parser::parse_hierarchy_type(parent));
+            fact.implements = owner.implements.iter().map(|parent| crate::parser::parse_hierarchy_type(parent)).collect();
+        }
+    }
+    const HEADER: &str = r#"
+import java.util.function.UnaryOperator;
+interface HeaderRank extends UnaryOperator<long[]> { double[] apply(double[] x); }
+class HeaderImpl implements HeaderRank {
+    public double[] apply(double[] x) { return x; }
+    public long[] apply(long[] x) { return x; }
+}
+class HeaderUse { static HeaderRank view(HeaderRank rank) { return rank; } }
+"#;
+    let (mut program, mut facts, reps, usage) = prepared(HEADER);
+    let state = collect_signature_constraints_with_representations(&program, &reps, &usage, &facts);
+    let slot = source_generic_allocation_slots(&program, &state).into_iter().find(|slot|
+        matches!(&slot.node, SignatureDependencyNode::MethodParam { method, .. }
+            if method.owner.as_str() == "HeaderUse")).unwrap();
+    assert!(!sam_view_coordinates::has_source_view_for_test(&slot, &program, &facts, &reps, &usage));
+    replace_parent(&mut program, &mut facts, "HeaderRank");
+    assert!(!sam_view_coordinates::has_source_view_for_test(&slot, &program, &facts, &reps, &usage),
+        "changing BOTH current header and parsed facts cannot replace immutable long[] ancestry with double[]");
+
+    const FOREIGN: &str = "package foreign; public interface UnaryOperator<T> { T apply(T x); }";
+    const USE: &str = r#"package probe;
+import foreign.UnaryOperator;
+interface ForeignRank extends UnaryOperator<double[]> { double[] apply(double[] x); }
+class ForeignUse { static ForeignRank view(ForeignRank rank) { return rank; } }
+"#;
+    let (mut program, mut facts, reps, usage) = diagnostic_prepared_units(&[FOREIGN, USE]);
+    let state = collect_signature_constraints_with_representations(&program, &reps, &usage, &facts);
+    let slot = source_generic_allocation_slots(&program, &state).into_iter().find(|slot|
+        matches!(&slot.node, SignatureDependencyNode::MethodParam { method, .. }
+            if method.owner.as_str().ends_with("ForeignUse"))).unwrap();
+    let owner = program.types.iter().find(|owner| owner.name.ends_with("ForeignRank")).unwrap().name.clone();
+    replace_parent(&mut program, &mut facts, &owner);
+    assert!(!sam_view_coordinates::has_source_view_for_test(&slot, &program, &facts, &reps, &usage),
+        "a foreign explicit import is not the native parent, even after current/fact spelling changes");
+}
+
+#[test]
+fn native_sam_view_does_not_borrow_another_original_units_import() {
+    const WILDCARD: &str = r#"
+import java.util.function.*;
+interface WildRank extends UnaryOperator<double[]> { double[] apply(double[] values); }
+class WildUse { static WildRank view(WildRank value) { return value; } }
+"#;
+    const OTHER: &str = r#"
+import java.util.function.UnaryOperator;
+class ImportDonor { static int unrelated() { return 0; } }
+"#;
+    let (program, facts, reps, usage) = diagnostic_prepared_units(&[WILDCARD, OTHER]);
+    assert!(program.imports.iter().any(|import| !import.is_wildcard
+        && import.path == "java.util.function.UnaryOperator"),
+        "the merged namespace deliberately contains another unit's native single import");
+    let state = collect_signature_constraints_with_representations(&program, &reps, &usage, &facts);
+    let slot = source_generic_allocation_slots(&program, &state).into_iter().find(|slot|
+        matches!(&slot.node, SignatureDependencyNode::MethodParam { method, .. }
+            if method.owner.as_str() == "WildUse")).unwrap();
+    assert!(!sam_view_coordinates::has_source_view_for_test(&slot, &program, &facts, &reps, &usage),
+        "a wildcard-only original unit lacks this slice's exact parent-owner proof; aggregate imports cannot supply it");
+    let owner = program.types.iter().find(|owner| owner.name == "WildRank").unwrap();
+    let original = owner.source_names.as_ref().unwrap().original_declaration.as_ref().unwrap();
+    let method = owner.members.iter().find_map(|member| match member {
+        Member::Method(method) => Some(method), _ => None,
+    }).unwrap();
+    let imports = method.original_type_context.as_ref().unwrap().written_imports_for(original).unwrap();
+    assert_eq!(imports.len(), 1);
+    assert!(imports[0].is_wildcard && imports[0].path == "java.util.function");
+    let donor = program.types.iter().find(|owner| owner.name == "ImportDonor").unwrap();
+    let method = donor.members.iter().find_map(|member| match member {
+        Member::Method(method) => Some(method), _ => None,
+    }).unwrap();
+    assert!(method.original_type_context.as_ref().unwrap().written_imports_for(original).is_none(),
+        "read-only namespace accessor requires exact original owner/unit identity");
 }

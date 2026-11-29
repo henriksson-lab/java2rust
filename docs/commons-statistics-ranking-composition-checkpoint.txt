@@ -1,0 +1,65 @@
+Ranking SOURCE/native composition checkpoint — 2026-11-29
+
+Scope: complete Statistics 1.3 Ranking module, five untouched production files
+at 2937eb2e711483d8ea9dc216af45c16fd0066b77. CLI remains unfinished backlog.
+This checkpoint proves general repairs, not full Ranking delivery acceptance.
+
+General changes
+SOURCE SAM views retain sealed original hierarchy/import/method identity and
+the actual prepared symbol table through analysis and lowering. Invocation
+input/result demands use real method slots, separately from the owning SOURCE
+header. Header retention includes every concrete provider and independently
+proved SOURCE interface synchronization capability.
+
+Recursive, discarded and ephemeral composition connects actual invocation
+domains with rollback on refusal. Literal callback shape inference and emission
+share physical input/result schemas, exact solved bindings and fresh-array
+placement; returning an existing alias preserves its carrier and identity.
+Getter/constructor completion precedes capture once. Literal-null composition
+preserves creation-time exceptions without fabricated result carriers.
+
+Direct concrete classes implementing Function/UnaryOperator select the real
+public instance apply method using the actual root receiver. Overloads, inherited
+declaring owners and subclass overrides remain distinct. Immutable method replay,
+backend, exact signature and access guards remain required; interface selection
+still requires its real abstract contract. No JVM execution is introduced.
+
+Fresh frozen evidence
+/big/temp/java2rust-a1061-ranking-concrete-sam-r1/RESULT.json
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE.
+19 exact compiler tests PASS; normal CLI/regular library build PASS; ten native
+cases PASS: callback4, Numbers2, RNG1, CSV1, Statistics2. Includes original-Java/
+native callback composition, aliasing/null timing, state/reentry, direct concrete
+Function array domains and inherited native parent views.
+Actual RUST_MIN_STACK=8388608; final guards equal; all started children reaped.
+
+Authenticated normal producer directory:
+/big/temp/java2rust-a1061-ranking-concrete-sam-build-r1/target/debug/
+new-java2rust SHA256:
+8ef2b883d2992ee0383ec8be23601efe2be6d0876ec6df947ef14c85b09538bd
+libnew_java2rust.rlib SHA256:
+46994cc29ea8e5ad52513dbb2dab0b06bf41710b390c18b3aa1a1de898d1089c
+Exact roles and compiled-input proof are retained beside RESULT.json.
+
+Rerun using verify-native-translator-contracts.py --cohort
+native-ranking-concrete-sam with fresh --out/--build-root directories and the
+guarded terminal checkpoint as --source-template. This builds fresh producers.
+
+Historical failure retained
+A1060 ended FAIL_PRESERVED: its12 units and9/10 native cases passed, but the
+concrete Mutator Function path failed generation. A1061 repairs that selected
+endpoint. A1056's59 unit passes belong to its historical failed native epoch;
+they are not fresh A1061 measurements.
+
+Next gates
+Run fresh production5 compilation and matrix207 comparison, then separate
+functional and random observer packets using the maintained Ranking verifier.
+Its --probe matrix/functional/random checks retain exact fixed packet censuses,
+source/producer manifests, native process checks and explicit diagnostic labels.
+The new observer fixtures and verifier guards do not themselves prove execution.
+
+Replay all60 original declarations against fresh owner-scoped generated bodies,
+including full field initializer/accessor bodies and selected runtime kernels.
+Review actual default RNG creation/caching and bounded draws, constructor/null
+boundaries and reentry. Retain raw no-op/unmodelled counters and strict gates;
+neither this checkpoint nor historical207-row parity is whole-body admission.

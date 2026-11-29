@@ -1,3 +1,4 @@
+mod source_native_sam_view;
 pub mod execution_world;
 mod jvm_class_metadata;
 mod jvm_cast_helpers;
@@ -1788,11 +1789,12 @@ fn build_batch_translation_context_with_world(
     let mut source_emission = source_emission.clone();
     source_emission.prepare_native_executable_classes(&support_program, external_facts);
     let native_header_requirements = source_emission.native_constructor_header_requirements(&support_program);
-    let mut semantic = semantic_analysis::analyze_program_with_config(
+    let mut semantic = semantic_analysis::analyze_program_with_config_and_source_symbols(
         &support_program,
         &resolved_context.facts,
         external_facts,
         semantic_analysis_config_from_facts(external_facts),
+        &source_symbols,
     );
     // Keep a caller-selected carrier, while preserving the semantic pass's
     // type-aware discovery of Java String reference comparisons.
@@ -1893,14 +1895,14 @@ fn build_batch_translation_context_with_world(
         "lower::plan_lowering_callable_context_with_original_types",
     );
     let callable_context_start = Instant::now();
-    let mut callable_context = lower::plan_lowering_callable_context_with_original_types(
+    let mut callable_context = lower::plan_lowering_callable_context_with_source_symbols(
         &support_program,
         &summary_program,
         context_sources_are_emitted,
         &semantic.facts,
         &signature_plan,
         &representations,
-        source_symbols.prepared_original_type_replay().cloned(),
+        &source_symbols,
     );
 
     callable_context.source_emission=std::sync::Arc::new(source_emission.clone());
@@ -2372,11 +2374,12 @@ fn translate_parsed_source_with_context(
     if let Err(reason) = &native_header_requirements {
         resolved.diagnostics.error("native_executable_catalogue_preparation", reason.clone());
     }
-    let mut semantic = semantic_analysis::analyze_program_with_config(
+    let mut semantic = semantic_analysis::analyze_program_with_config_and_source_symbols(
         &semantic_program,
         &semantic_resolved_facts,
         external_facts,
         semantic_analysis_config_from_facts(external_facts),
+        &source_symbols,
     );
     semantic.facts.java_string_identity_representation |=
         external_facts.java_string_identity_representation;
@@ -2410,7 +2413,7 @@ fn translate_parsed_source_with_context(
         support_program, summary_program, &mut semantic.facts,
         &representations, &signatures, &source_emission,
     );
-    let mut callable_context=lower::plan_lowering_callable_context_with_original_types(support_program,summary_program,context_sources_are_emitted,&semantic.facts,&signatures,&representations,source_symbols.prepared_original_type_replay().cloned());
+    let mut callable_context=lower::plan_lowering_callable_context_with_source_symbols(support_program,summary_program,context_sources_are_emitted,&semantic.facts,&signatures,&representations,&source_symbols);
     callable_context.source_emission=std::sync::Arc::new(source_emission);
     let mut lowered = lower::lower_program_with_semantic_plans_support_context_and_callable_context(
         &resolved.program,

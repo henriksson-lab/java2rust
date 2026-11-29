@@ -514,6 +514,8 @@ impl<'a> LowerCtx<'a> {
         .with_external_index(self.external_index)
         .with_source_context(self.source_symbols, self.current_type)
         .with_native_type_scope(native_shape_type_scope(self))
+        .with_source_program(self.support_local_type_program)
+        .with_solved_locals(self.current_local_shapes)
     }
 }
 
@@ -737,6 +739,31 @@ pub(crate) fn plan_lowering_callable_context_with_original_types(
     representations: &RepresentationPlan,
     prepared_original_types: Option<crate::original_string_type_binding::PreparedOriginalTypeReplay>,
 ) -> LoweringCallableContext {
+    plan_lowering_callable_context_with_owned_symbols(
+        support_local_type_program,source_summary_type_program,context_sources_are_emitted,
+        facts,signatures,representations,prepared_original_types,None)
+}
+
+/// Retain the actual prepared resolver table; a replay snapshot alone cannot
+/// reconstruct its owned namespace capabilities. Raw legacy callers stay raw.
+pub(crate) fn plan_lowering_callable_context_with_source_symbols(
+    support_local_type_program: &Program, source_summary_type_program: &Program,
+    context_sources_are_emitted: bool, facts: &FactSet, signatures: &SignaturePlan,
+    representations: &RepresentationPlan, symbols: &crate::resolve::SourceSymbols,
+) -> LoweringCallableContext {
+    let prepared=symbols.prepared_original_type_replay().cloned();
+    let owned=prepared.as_ref().map(|_|symbols);
+    plan_lowering_callable_context_with_owned_symbols(
+        support_local_type_program,source_summary_type_program,context_sources_are_emitted,
+        facts,signatures,representations,prepared,owned)
+}
+fn plan_lowering_callable_context_with_owned_symbols(
+    support_local_type_program: &Program, source_summary_type_program: &Program,
+    context_sources_are_emitted: bool, facts: &FactSet, signatures: &SignaturePlan,
+    representations: &RepresentationPlan,
+    prepared_original_types: Option<crate::original_string_type_binding::PreparedOriginalTypeReplay>,
+    owned_symbols: Option<&crate::resolve::SourceSymbols>,
+) -> LoweringCallableContext {
     // Source-owned prepared entry points supply the complete current
     // namespace, including summaries. Never append another copy or repair an
     // incomplete supplied universe from a separate summary argument. The same
@@ -748,7 +775,8 @@ pub(crate) fn plan_lowering_callable_context_with_original_types(
         context_analysis_program(support_local_type_program,
             source_summary_type_program, context_sources_are_emitted)
     };
-    let source_symbols = crate::resolve::source_symbols_from_program(&context_program);
+    let source_symbols = owned_symbols.cloned()
+        .unwrap_or_else(||crate::resolve::source_symbols_from_program(&context_program));
     let mut call_graph = crate::usage::build_call_graph_with_source_callback_symbols(
         &context_program,
         facts,
@@ -40984,6 +41012,7 @@ fn lower_expr_with_refinements_impl(
     {
         return value;
     }
+    if let Some(value) = native_generic_null_composition::lower(expr, env, ctx) { return value; }
     if let Some(value) = lower_erased_sequence_cast(expr, env, None, ctx, refinements) { return value; }
     if let Some(value) = lower_erased_iterable_cast(expr, env, None, ctx, refinements) {
         return value;
@@ -95660,7 +95689,17 @@ fn lower_native_generic_composition_for_slot(
     crate::stdlib::NativeFunctionalComposition::for_call(name, args.len())?;
     let target = slot_target_shape(slot)?;
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
-    let mut receiver_shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
+    let source_receiver_shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
+    let source_view = crate::expr_shape::source_native_sam_view_shape(
+        &source_receiver_shape,name,env,ctx.expr_shape_context());
+    if source_view.is_some() {
+        if let Expr::Call { resolved: Some(call), .. } = expr {
+            if !crate::native_operation_backend::default_owner(&call.declaring_type, ctx.facts)
+                || !crate::native_operation_backend::default_member(&call.declaring_type, name, args.len(),
+                    &call.arg_target_types, ctx.facts) { return None; }
+        }
+    }
+    let mut receiver_shape = source_view.clone().unwrap_or_else(|| source_receiver_shape.clone());
     let receiver_ty = receiver_shape
         .optional_element_type()
         .unwrap_or_else(|| receiver_shape.java_ty.clone());
@@ -95672,6 +95711,13 @@ fn lower_native_generic_composition_for_slot(
         name,
         args.len(),
     )?;
+    let literal_shapes = if matches!(&args[0], Expr::Lambda { .. }) {
+        let selected = crate::expr_shape::literal_generic_composition_shapes(
+            &args[0], &receiver_shape, operation, &contract, env, ctx.expr_shape_context(),
+        );
+        if source_view.is_some() && selected.is_none() { return None; }
+        selected
+    } else { None };
     let result_ty = target
         .optional_element_type()
         .unwrap_or_else(|| target.java_ty.clone());
@@ -95679,14 +95725,19 @@ fn lower_native_generic_composition_for_slot(
     let argument_ty = contract
         .instantiate(&contract.method_type_for_result(&result_ty)?)
         .0;
-    let mut produced = target.clone();
-    produced.java_ty = result_ty;
+    let mut produced = if let Some(shapes) = &literal_shapes {
+        shapes.produced.clone()
+    } else if source_view.is_some() {
+        crate::expr_shape::native_functional_call_result_shape(expr,env,ctx.expr_shape_context())?
+    } else { target.clone() };
+    if source_view.is_none() && literal_shapes.is_none() { produced.java_ty = result_ty; }
     produced.ownership = OwnershipShape::Owned;
     produced.dispatch = DispatchShape::Concrete;
     produced.view = ViewShape::Native;
     receiver_shape.ownership = OwnershipShape::Owned;
     let mut argument_shape =
-        if matches!(&args[0], Expr::Lambda { .. } | Expr::MethodReference { .. })
+        if let Some(shapes) = literal_shapes { shapes.argument }
+        else if matches!(&args[0], Expr::Lambda { .. } | Expr::MethodReference { .. })
             || reference_cast_null_literal(&args[0]).is_some()
         {
             let mut shape = RustSlotShape::for_storage(argument_ty.clone());
@@ -95758,8 +95809,15 @@ fn lower_native_generic_composition_for_slot(
         (second_name, &args[0], &argument_shape),
     ] {
         let actual = infer_expr_shape_with_context(operand, env, ctx.expr_shape_context());
-        let value = lower_expr_for_slot(operand, env, Slot::Assignment(shape.clone()), ctx);
-        let value = adapt_reused_owned_argument(value, operand, shape, Some(&actual), env, ctx);
+        let value = if name == first_name && source_view.is_some() {
+            lower_native_functional_object_for_slot(operand,env,&Slot::Assignment(shape.clone()),ctx)?
+        } else {
+            let value=lower_expr_for_slot(operand,env,Slot::Assignment(shape.clone()),ctx);
+            adapt_reused_owned_argument(value,operand,shape,Some(&actual),env,ctx)
+        };
+        let value=if source_view.is_some() {
+            apply_result_propagation_policy_from_ctx(value,operand,env,ctx)
+        } else {value};
         statements.push(RustStmt::Let {
             mutable: false,
             name: name.into(),
@@ -96842,6 +96900,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     if let Some(value) = lower_native_generic_composition_for_slot(expr, env, &slot, ctx) {
         return value;
     }
+    if let Some(value) = native_generic_null_composition::lower(expr, env, ctx) { return value; }
     if let Some(actual) = physical_native_functional_result_shape(expr, env, ctx) {
         // The callback's stored child ABI owns its result domain, including a
         // synchronized CharSequence produced by an escaping checked cast.
@@ -107580,6 +107639,9 @@ fn lower_native_functional_object_for_slot(
     source_slot.ownership = OwnershipShape::Owned;
     let source = lower_expr_for_slot(expr, env, Slot::Assignment(source_slot.clone()), ctx);
     let source = adapt_reused_owned_argument(source, expr, &source_slot, Some(&actual), env, ctx);
+    // Complete the SOURCE producer before mapping a nullable owner or storing
+    // it in a callback capture. The resulting facade itself is a plain value.
+    let source = apply_result_propagation_policy_from_ctx(source, expr, env, ctx);
     let (adapted, produced_ty) = if actual.optional_element_type().is_some() {
         // Interface conversion of null is null, unlike creation of a bound
         // method reference. Construct the callback only for a present object.
@@ -160213,3 +160275,10 @@ mod native_string_borrowed_call_contracts;
 #[cfg(test)]
 #[path = "lower_staged_callback_argument_contracts.rs"]
 mod staged_callback_argument_contracts;
+
+#[path = "lower_native_generic_null_composition.rs"]
+mod native_generic_null_composition;
+
+#[cfg(test)]
+#[path = "lower_source_native_generic_composition_contracts.rs"]
+mod source_native_generic_composition_contracts;

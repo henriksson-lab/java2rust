@@ -1751,6 +1751,8 @@ pub struct ExprShapeContext<'a> {
     source_symbols: Option<&'a crate::resolve::SourceSymbols>,
     current_type: Option<&'a str>,
     native_type_scope: Option<NativeTypeScope<'a>>,
+    source_program: Option<&'a Program>,
+    solved_locals: Option<&'a [LocalPlan]>,
 }
 
 impl<'a> ExprShapeContext<'a> {
@@ -1767,6 +1769,8 @@ impl<'a> ExprShapeContext<'a> {
             source_symbols: None,
             current_type: None,
             native_type_scope: None,
+            source_program: None,
+            solved_locals: None,
         }
     }
 
@@ -1786,6 +1790,15 @@ impl<'a> ExprShapeContext<'a> {
     ) -> Self {
         self.source_symbols = Some(symbols);
         self.current_type = current_type;
+        self
+    }
+
+    pub(crate) fn with_source_program(mut self, program: &'a Program) -> Self {
+        self.source_program = Some(program); self
+    }
+
+    pub(crate) fn with_solved_locals(mut self, locals: &'a [LocalPlan]) -> Self {
+        self.solved_locals = Some(locals);
         self
     }
 
@@ -3424,6 +3437,342 @@ pub(crate) fn native_enum_constants_result_shape(
 /// Native SAM invocation uses the instantiated carrier's result contract,
 /// not the resolver's nominal compatibility signature. In particular a
 /// nullable result is independent of a nullable callback receiver.
+/// Physical native view of a current selected SOURCE SAM declaration. This
+/// uses solved invocation endpoints, never the destination's guessed children.
+pub(crate) fn source_native_sam_view_shape(
+    actual: &RustSlotShape,
+    operation: &str,
+    env: &ShapeEnv,
+    ctx: ExprShapeContext<'_>,
+) -> Option<RustSlotShape> {
+    let facts = ctx.facts?;
+    let symbols = ctx.source_symbols?;
+    let program = ctx.source_program?;
+    if let JavaType::Named { name, .. } = crate::types::without_nullable(actual.nominal_java_type())
+    {
+        if env.type_env().is_type_parameter_name(name) {
+            return None;
+        }
+    }
+    let mut scope = Vec::new();
+    if let Some(current) = ctx.current_type {
+        if let Some(owner) =
+            crate::inherited_members::find_type_decl_for_owner_context(program, current, current)
+        {
+            scope.extend(owner.type_params.clone());
+        }
+    }
+    let selected = crate::source_native_sam_view::Selected::select(
+        crate::types::without_nullable(actual.nominal_java_type()),
+        program,
+        symbols,
+        facts,
+        &scope,
+    )?;
+    if !matches!(
+        selected.dispatch(operation),
+        crate::source_native_sam_view::Dispatch::Default
+    ) {
+        return None;
+    }
+    let native = selected.declaring_parent_type(operation)?;
+    let JavaType::Named { name: declaring_name, .. } = &native else { return None; };
+    let declaring_owner = crate::stdlib::native_functional_owner(declaring_name);
+    for owner in [declaring_name.as_str(), declaring_owner,
+        &format!("java.util.function.{declaring_owner}")] {
+        if !crate::native_operation_backend::default_owner(owner, facts)
+            || !crate::native_operation_backend::default_member(owner, operation, 1, &[], facts) {
+            return None;
+        }
+    }
+    let call = selected.contract_call();
+    let signatures = ctx.signatures?;
+    let mut values = Vec::new();
+    for index in 0..call.arg_target_types.len() {
+        values.push(signatures.method_arg_shape_by_rust_name(
+            &call.declaring_type,
+            &call.rust_name,
+            index,
+        )?);
+    }
+    values
+        .push(signatures.method_return_shape_by_rust_name(&call.declaring_type, &call.rust_name)?);
+    let sam =
+        crate::effective_facts::EffectiveFacts::new(facts).native_functional_carrier(&native)?;
+    let mut shape = RustSlotShape::for_storage(native.clone());
+    shape.nominal_java_ty = Some(native);
+    shape.ownership = crate::slot_shape::OwnershipShape::Owned;
+    shape.dispatch = crate::slot_shape::DispatchShape::Concrete;
+    let mut roles = std::collections::HashMap::new();
+    for (role, value) in sam
+        .inputs()
+        .iter()
+        .copied()
+        .chain(sam.returns())
+        .zip(values)
+    {
+        let index = role.type_argument_index()?;
+        if let Some(previous) = roles.insert(index, value.clone()) {
+            if previous != value {
+                return None;
+            }
+        }
+        if let JavaType::Named { args, .. } = &mut shape.java_ty {
+            *args.get_mut(index)? = value.java_ty.clone();
+        }
+        shape.require_native_allocation_at(&[index], value.native_allocation);
+        for (path, placement) in &value.nested_native_allocations {
+            let mut p = vec![index];
+            p.extend(path);
+            shape.require_native_allocation_at(&p, *placement);
+        }
+        for path in value.erased_reference_storage.paths() {
+            let mut p = vec![index];
+            p.extend(path);
+            shape.erased_reference_storage.require_canonical_at(&p);
+        }
+        shape.inherit_nested_collection_views(&value);
+    }
+    if actual.optional_element_type().is_some() {
+        shape.java_ty = crate::types::optional_java_type(shape.java_ty);
+    }
+    Some(shape)
+}
+
+/// The physical ABI of a literal generic composition operand and its product.
+/// The query is shared with emission; a destination never supplies a carrier.
+#[derive(Clone, Debug)]
+pub(crate) struct LiteralCompositionShapes {
+    pub argument: RustSlotShape,
+    pub produced: RustSlotShape,
+}
+
+fn functional_role_shape(
+    parent: &RustSlotShape,
+    role: crate::stdlib::FunctionalTypeSource,
+    ctx: ExprShapeContext<'_>,
+) -> Option<RustSlotShape> {
+    let (index, suffix) = role.type_argument_projection()?;
+    let mut path = vec![index];
+    path.extend_from_slice(suffix);
+    let ty = RustSlotShape::native_child_type_at_path(&parent.java_ty, &path)?;
+    let mut child = crate::shape_projection::storage_arg_shape_with_effective_facts(
+        ty,
+        &crate::effective_facts::EffectiveFacts::new(ctx.facts?),
+    );
+    crate::shape_projection::inherit_native_functional_value_domain(&mut child, parent, role);
+    child.ownership = OwnershipShape::Owned;
+    child.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    Some(child)
+}
+
+fn install_functional_child(parent: &mut RustSlotShape, index: usize, child: &RustSlotShape) {
+    parent.require_native_allocation_at(&[index], child.native_allocation);
+    for (path, placement) in &child.nested_native_allocations {
+        let mut target = vec![index];
+        target.extend(path);
+        parent.require_native_allocation_at(&target, *placement);
+    }
+    for path in child.erased_reference_storage.paths() {
+        let mut target = vec![index];
+        target.extend(path);
+        parent
+            .erased_reference_storage
+            .require_canonical_at(&target);
+    }
+    parent.inherit_nested_collection_views(child);
+}
+
+pub(crate) fn literal_generic_composition_shapes(
+    callback: &Expr,
+    receiver: &RustSlotShape,
+    operation: crate::stdlib::NativeFunctionalComposition,
+    contract: &crate::stdlib::NativeGenericCompositionContract,
+    env: &ShapeEnv,
+    ctx: ExprShapeContext<'_>,
+) -> Option<LiteralCompositionShapes> {
+    use crate::java_ir::LambdaBody;
+    let Expr::Lambda { params, body, .. } = callback else {
+        return None;
+    };
+    let [param] = params.as_slice() else {
+        return None;
+    };
+    let binding = param.binding.as_ref()?;
+    let declared = param.ty.as_ref()?;
+    let input = ctx
+        .signatures?
+        .local_shape_by_binding(ctx.solved_locals?, binding)?
+        .clone();
+    if crate::types::without_nullable(declared) != crate::types::without_nullable(&input.java_ty) {
+        return None;
+    }
+    let receiver_ty = receiver
+        .optional_element_type()
+        .unwrap_or_else(|| receiver.java_ty.clone());
+    let JavaType::Named {
+        name: native_owner, ..
+    } = &receiver_ty
+    else {
+        return None;
+    };
+    let method = if operation == crate::stdlib::NativeFunctionalComposition::Before {
+        "compose"
+    } else {
+        "andThen"
+    };
+    for owner in [
+        native_owner.clone(),
+        format!(
+            "java.util.function.{}",
+            crate::stdlib::native_functional_owner(native_owner)
+        ),
+    ] {
+        if env.type_env().is_type_parameter_name(&owner)
+            || !crate::native_operation_backend::default_owner(&owner, ctx.facts?)
+            || !crate::native_operation_backend::default_member(&owner, method, 1, &[], ctx.facts?)
+        {
+            return None;
+        }
+    }
+    let sam = crate::effective_facts::EffectiveFacts::new(ctx.facts?)
+        .native_functional_carrier(&receiver_ty)?;
+    let required_output = if operation == crate::stdlib::NativeFunctionalComposition::Before {
+        functional_role_shape(receiver, *sam.inputs().first()?, ctx)?
+    } else {
+        // The lambda receives the receiver's actual output. Its solved local
+        // must describe that same allocation, independently of its return.
+        let actual = functional_role_shape(receiver, sam.returns()?, ctx)?;
+        if input.native_allocation != actual.native_allocation
+            || input.nested_native_allocations != actual.nested_native_allocations
+            || input.java_ty != actual.java_ty
+        {
+            return None;
+        }
+        actual
+    };
+    let mut locals = env.clone();
+    locals.insert_param_shape_with_access_name_java_type_and_binding(
+        param.source_name.clone(),
+        param.name.clone(),
+        input.clone(),
+        input.java_ty.clone(),
+        Some(binding.clone()),
+    );
+    if param.name != param.source_name {
+        locals.insert_local_shape(param.name.clone(), input.clone());
+    }
+    let value = match body {
+        LambdaBody::Expr(value) => value.as_ref(),
+        LambdaBody::Block(block) => {
+            let (last, prefix) = block.statements.split_last()?;
+            for stmt in prefix {
+                match stmt {
+                    Stmt::Expr(_) | Stmt::Assign { .. } => {}
+                    Stmt::VarDecl {
+                        binding: Some(id),
+                        name,
+                        source_name,
+                        ty,
+                        ..
+                    } => {
+                        let shape = ctx
+                            .signatures?
+                            .local_shape_by_binding(ctx.solved_locals?, id)?
+                            .clone();
+                        if crate::types::without_nullable(ty)
+                            != crate::types::without_nullable(&shape.java_ty)
+                        {
+                            return None;
+                        }
+                        locals.insert_param_shape_with_access_name_java_type_and_binding(
+                            source_name.clone(),
+                            name.clone(),
+                            shape.clone(),
+                            shape.java_ty.clone(),
+                            Some(id.clone()),
+                        );
+                        if name != source_name {
+                            locals.insert_local_shape(name.clone(), shape);
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            let Stmt::Return(Some(value)) = last else {
+                return None;
+            };
+            value
+        }
+    };
+    let mut output = infer_expr_shape_with_context(value, &locals, ctx);
+    if operation == crate::stdlib::NativeFunctionalComposition::Before {
+        if crate::types::without_nullable(&output.java_ty)
+            != crate::types::without_nullable(&required_output.java_ty) { return None; }
+        // Allocation selection is legal only at the actual fresh birth.
+        // Existing aliases/calls retain their independently solved carrier.
+        if matches!(value, Expr::ArrayCreation { .. })
+            && crate::types::without_nullable(&output.java_ty)
+                == crate::types::without_nullable(&required_output.java_ty)
+        {
+            output = required_output.clone();
+        } else if output.native_allocation != required_output.native_allocation
+            || output.nested_native_allocations != required_output.nested_native_allocations
+        {
+            return None;
+        }
+    }
+    if matches!(
+        crate::types::without_nullable(&output.java_ty),
+        JavaType::Unknown(_) | JavaType::Void
+    ) {
+        return None;
+    }
+    let logical_argument = if operation == crate::stdlib::NativeFunctionalComposition::Before {
+        contract.instantiate(declared).0
+    } else {
+        contract.instantiate(&output.java_ty).0
+    };
+    let mut argument = RustSlotShape::for_storage(logical_argument);
+    if let JavaType::Named { args, .. } = &mut argument.java_ty {
+        if args.len() != 2 {
+            return None;
+        }
+        *args = vec![input.java_ty.clone(), output.java_ty.clone()];
+    } else {
+        return None;
+    }
+    install_functional_child(&mut argument, 0, &input);
+    install_functional_child(&mut argument, 1, &output);
+    let result_ty = contract.result_type_for_argument(&argument.java_ty)?;
+    let mut produced = RustSlotShape::for_storage(result_ty);
+    let result_sam = crate::effective_facts::EffectiveFacts::new(ctx.facts?)
+        .native_functional_carrier(&produced.java_ty)?;
+    if operation == crate::stdlib::NativeFunctionalComposition::Before {
+        install_functional_child(&mut produced, 0, &input);
+        let original_output = functional_role_shape(receiver, sam.returns()?, ctx)?;
+        install_functional_child(
+            &mut produced,
+            result_sam.returns()?.type_argument_index()?,
+            &original_output,
+        );
+    } else {
+        for role in sam.inputs() {
+            install_functional_child(
+                &mut produced,
+                role.type_argument_index()?,
+                &functional_role_shape(receiver, *role, ctx)?,
+            );
+        }
+        install_functional_child(
+            &mut produced,
+            result_sam.returns()?.type_argument_index()?,
+            &output,
+        );
+    }
+    Some(LiteralCompositionShapes { argument, produced })
+}
+
 pub(crate) fn native_functional_call_result_shape(
     expr: &Expr,
     env: &ShapeEnv,
@@ -3443,12 +3792,20 @@ pub(crate) fn native_functional_call_result_shape(
     // A compatibility getter may expose E/V rather than the stored callback
     // descriptor. Recover that descriptor only from a selected native stored
     // read; do not eagerly infer arbitrary non-SAM call chains.
-    let receiver = if effective.native_functional_carrier(
+    // A nested composition already publishes its physical product. Query
+    // that strict AST subtree before nominal inference, which may still be
+    // Unknown for inherited generic calls. This never evaluates the receiver.
+    let receiver = if let Some(produced) = native_functional_call_result_shape(receiver, env, ctx) {
+        produced
+    } else if effective.native_functional_carrier(
         &infer_expr_type(receiver, env.type_env()),
     ).is_some() {
         infer_expr_shape_with_context(receiver, env, ctx)
     } else {
-        native_stored_call_result_shape(receiver, env, ctx)?
+        native_stored_call_result_shape(receiver, env, ctx).or_else(|| {
+            let actual=infer_expr_shape_with_context(receiver,env,ctx);
+            source_native_sam_view_shape(&actual,name,env,ctx)
+        })?
     };
     let ty = receiver
         .optional_element_type()
@@ -3457,6 +3814,13 @@ pub(crate) fn native_functional_call_result_shape(
     if let Some(contract) =
         crate::stdlib::NativeGenericCompositionContract::for_call(&ty, name, args.len())
     {
+        if matches!(&args[0], Expr::Lambda { .. }) {
+            let operation = crate::stdlib::NativeFunctionalComposition::generic_for_call(
+                match &ty { JavaType::Named { name, .. } => name, _ => return None }, name, args.len(),
+            )?;
+            return literal_generic_composition_shapes(&args[0], &receiver, operation, &contract, env, ctx)
+                .map(|shapes| shapes.produced);
+        }
         let argument = infer_expr_shape_with_context(&args[0], env, ctx);
         let argument_ty = argument
             .optional_element_type()

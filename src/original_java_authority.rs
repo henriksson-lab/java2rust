@@ -256,6 +256,7 @@ pub struct OriginalSyntaxIndex {
     initializers: Vec<OriginalInitializerId>,
     formals: Vec<OriginalFormalTypeUse>,
     hierarchy_uses: Vec<OriginalHierarchyTypeUse>,
+    written_imports: Vec<crate::java_ir::ImportDecl>,
 }
 impl OriginalSyntaxIndex {
     pub(crate) fn original_source_text(&self) -> &str { &self.unit }
@@ -296,6 +297,24 @@ impl OriginalSyntaxIndex {
     pub(crate) fn named_declaration_at(&self,span:crate::diagnostics::Span,kind:&str)->Option<&OriginalDeclarationId>{
         let mut matches=self.named_declarations.iter().filter(|value|value.start==span.start()&&value.end==span.end()&&value.kind==kind);
         let value=matches.next()?;matches.next().is_none().then_some(value)
+    }
+    /// Immutable written hierarchy coordinates for one exact original owner.
+    /// This reports syntax only: it grants no selected type or native authority.
+    pub(crate) fn written_hierarchy_uses_for(
+        &self, owner: &OriginalDeclarationId,
+    ) -> Vec<(OriginalHierarchyRelation, usize, &OriginalTypeUseId)> {
+        if !self.valid_syntax { return Vec::new(); }
+        self.hierarchy_uses.iter().filter(|entry| entry.original.declaration() == owner)
+            .map(|entry| (entry.relation, entry.ordinal, &entry.original)).collect()
+    }
+    /// Original-unit header metadata only; an aggregate batch's imports do not
+    /// establish this owner's lexical namespace or any selected type authority.
+    pub(crate) fn written_imports_for(
+        &self, owner: &OriginalDeclarationId,
+    ) -> Option<&[crate::java_ir::ImportDecl]> {
+        (self.valid_syntax && owner.unit == self.unit
+            && self.named_declarations.iter().filter(|declaration| *declaration == owner).count() == 1)
+            .then_some(self.written_imports.as_slice())
     }
     pub(crate) fn return_at(&self, span: crate::diagnostics::Span) -> Option<&OriginalTypeUseId> {
         self.uses.iter().find(|u| {
@@ -488,6 +507,20 @@ impl OriginalSyntaxIndex {
             }
             if lambda_frame{owners.pop();}
         }
+        // Capture immutable namespace syntax from the same original tree; do
+        // not later reparse a prepared expression or borrow another unit's imports.
+        let mut import_cursor = root.walk();
+        let written_imports = root.named_children(&mut import_cursor)
+            .filter(|node| node.kind() == "import_declaration")
+            .filter_map(|node| source.get(node.start_byte()..node.end_byte()))
+            .map(|raw| {
+                let raw = raw.trim().trim_start_matches("import").trim()
+                    .trim_end_matches(';').trim();
+                let (is_static, path) = raw.strip_prefix("static ")
+                    .map(|path| (true, path.trim())).unwrap_or((false, raw));
+                crate::java_ir::ImportDecl { path: path.trim_end_matches(".*").to_string(),
+                    is_static, is_wildcard: path.ends_with(".*") }
+            }).collect();
         let mut result = Self {
             unit: Arc::from(source),
             valid_syntax: !root.has_error(),
@@ -502,6 +535,7 @@ impl OriginalSyntaxIndex {
             initializers: Vec::new(),
             formals: Vec::new(),
             hierarchy_uses: Vec::new(),
+            written_imports,
         };
         walk(root, &result.unit, &mut Vec::new(), &mut result.uses, &mut result.named_declarations, &mut result.anonymous_classes, &mut result.formals, &mut result.hierarchy_uses);
         result.functional_sites = functional_sites::capture(root, &result.unit);

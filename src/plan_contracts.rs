@@ -30,6 +30,21 @@ pub(crate) struct SourceProtocolProviderPlacement {
     pub physical: StoragePlacement,
 }
 
+/// A selected SOURCE SAM view retains an existing SOURCE owner. Its trait
+/// carrier and every concrete allocation are separate physical obligations.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SourceSamHeaderDomain {
+    pub slot: NativeSlotKey,
+    /// Identity-only declaration snapshots: members are deliberately absent.
+    pub owner_identity: crate::java_ir::TypeDecl,
+    pub wire_owner: String,
+    pub interface: bool,
+    pub providers: Vec<String>,
+    pub provider_selections: Vec<crate::source_native_sam_view::Selected>,
+    pub provider_identities: Vec<crate::java_ir::TypeDecl>,
+    pub carrier_sync: bool,
+}
+
 /// A selected Object query temporarily owns the original SOURCE receiver
 /// header used by its equals operation. This is a unary SOURCE allocation
 /// obligation, not a native shell, stored value or escaping-call alias edge.
@@ -71,6 +86,7 @@ pub(crate) struct NativeContractInventory {
     /// Source protocol providers retain their canonical source allocation;
     /// these are domain obligations, never native array/container shells.
     pub source_protocol_providers: Vec<SourceProtocolProviderPlacement>,
+    pub source_sam_header_domains: Vec<SourceSamHeaderDomain>,
     /// Consumed original-unit native witnesses with explicit pending ownership
     /// and operation contracts. They do not authorize an executable adapter.
     pub source_spliterator_plans: Vec<crate::java_spliterator_plan::SourceSpliteratorProtocolPlan>,
@@ -498,7 +514,47 @@ impl<'a> ResolvedNativeContracts<'a> {
                 let producer_result_evidence=inventory.source_producer_result_domains.iter().any(|domain|
                     domain.result==required.slot && source_producer_result_domain_matches(self,domain)
                         && satisfies(domain.placement,required_domain));
-                if !satisfies(placement_at(shape, &required.slot.path), required.placement) && !retained_evidence && !map_header_evidence && !list_header_evidence && !array_header_evidence && !properties_header_evidence && !query_header_evidence && !producer_result_evidence {
+                let source_sam_header = inventory.source_sam_header_domains.iter().find(|header| header.slot == required.slot);
+                let source_sam_header_evidence = source_sam_header.is_some_and(|header| {
+                    use crate::slot_shape::DispatchShape;
+                    let owner_matches = self.representations.is_some_and(|representations|
+                        representations.matches_current_source_identity(&header.owner_identity, self.facts)
+                        && match crate::types::without_nullable(shape.nominal_java_type()) {
+                            crate::java_ir::JavaType::Named { name, args } if args.is_empty() =>
+                                representations.current_parsed_source_owner_with_facts(name, self.facts) == Some(header.wire_owner.as_str()),
+                            _ => false,
+                        });
+                    let complete = !header.providers.is_empty()
+                        && header.provider_selections.len() == header.providers.len()
+                        && header.provider_identities.len() == header.providers.len()
+                        && header.providers.iter().all(|name|
+                            header.provider_selections.iter().any(|selection| selection.wire_owner() == name && selection.matches_backend(self.facts))
+                            && header.provider_identities.iter().any(|identity| identity.name == *name
+                                && self.representations.is_some_and(|representations| representations.matches_current_source_identity(identity,self.facts)))
+                            && inventory.source_protocol_providers.iter().any(|provider| provider.slot == required.slot && provider.type_name == *name));
+                    let trait_name = crate::java_naming::rust_name_for_java_named_type(&header.wire_owner);
+                    let carrier = if header.interface {
+                        match &shape.dispatch {
+                            DispatchShape::BoxedDynTrait { trait_name: actual } =>
+                                crate::java_naming::rust_name_for_java_named_type(actual) == trait_name
+                                    && (!required_domain.sync() || (header.carrier_sync
+                                        && self.facts.storage_strategies.source_callback_requires_sync(&header.wire_owner))),
+                            DispatchShape::ReferenceDynTrait { trait_name: actual, sync } =>
+                                crate::java_naming::rust_name_for_java_named_type(actual) == trait_name
+                                    && (!required_domain.sync() || *sync)
+                                    && self.representations.is_some_and(|representations|
+                                        representations.source_interface_reference_sync(&header.wire_owner) == Some(*sync)),
+                            _ => false,
+                        }
+                    } else { matches!(shape.dispatch, DispatchShape::Concrete) };
+                    required.slot.path.is_empty() && owner_matches && complete && carrier
+                });
+                // A selected SOURCE SAM cannot borrow generic native-shell
+                // bits or an unrelated retained-view policy as carrier proof.
+                if source_sam_header.is_some() && !source_sam_header_evidence {
+                    diagnostic(&mut report, &required.slot, None, "source_sam_header",
+                        "native_contract_source_sam_carrier", "selected SOURCE SAM requires its actual owning SOURCE trait/header capability and every concrete provider");
+                } else if !source_sam_header_evidence && !satisfies(placement_at(shape, &required.slot.path), required.placement) && !retained_evidence && !map_header_evidence && !list_header_evidence && !array_header_evidence && !properties_header_evidence && !query_header_evidence && !producer_result_evidence {
                     diagnostic(&mut report, &required.slot, None, "source_protocol_provider",
                         "native_contract_missing_requirement", "source provider slot lacks accumulated domain evidence");
                 } else if !all_producers_satisfy {
