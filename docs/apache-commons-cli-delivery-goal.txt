@@ -1,3 +1,15 @@
+A1022/A1024 FRESH FULL BASELINE AND ORACLE FIXTURES — GOAL ACTIVE
+Read docs/commons-cli-full-native-baseline-and-fixtures.txt. All29 emitted,
+independent original javac/census PASS; whole Rust FAIL5, all in observer3.
+Actual source/artifact guards/reapingtrue, actual8MiB; no acceptance claim.
+Prior Paths/static/nullable fixes confirmed in full context. New observer
+fixture boundary preserves CLI checks; original24 twice and fixture9 PASS.
+Native List.equals retained/temporary storage remains a general translator gap.
+All45 native constructor capabilities audited: Posix sole unsupported valid
+publicnoarg target. Publication/parentprojection and exact body-admission gates
+remain. Latest full measurement is now A1022FAIL5, not historical A1010.
+All26/pins unchanged; no production JVM fallback.
+
 A1020/A1022 NATIVE VALUE PRODUCERS VERIFIED — GOAL ACTIVE
 Read docs/commons-cli-native-value-producer-checkpoint.txt. Selected SOURCE
 static fields, native Paths storage, nullable array-child branches and exact

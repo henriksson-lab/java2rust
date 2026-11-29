@@ -21,12 +21,17 @@ from checkpoint_support import (atomic_json, check_frozen_tree, lifecycle_ok,
                                 relative_rows, source_paths)
 from jvm_component_dep_info import recreate_proof
 from source_declaration_census import validate_census
+from runtime_fixture import RuntimeFixture, load_manifest, launch_commands, run_observed_launch
 
 
 REVIEWED_STANDALONE_TEST_RECIPES = frozenset({
     # Production assembly now requests the same original-Java analysis as the
     # standalone lane. Java inputs, native assertions and compiler code stay fixed.
     'tests/owning_source_producer_ingress_contracts.rs',
+    # Reviewed observer/bootstrap recipe only; compiled dependency exclusion remains mandatory.
+    'tests/corpus/cli/CliPublicBoundaryOracle.java',
+    'tests/corpus/cli/cli-boundary-fixture.json',
+    'tests/corpus/cli/native-main.rs',
 })
 
 
@@ -160,6 +165,8 @@ def main():
                         help='Exact reviewed {path:{producer:SHA|null,current:SHA|null}}; scripts/docs only')
     parser.add_argument('--original-main', help='Original Java binary main name, paired with --native-main')
     parser.add_argument('--native-main', type=Path, help='Exact authored thin Rust main; copied unchanged')
+    parser.add_argument('--runtime-fixture', type=Path,
+                        help='Version1 input-file manifest; paired mains only; caller must consume final --java2rust-runtime-fixture-root=ABS and explicitly install java.io.tmpdir before SOURCE entry')
     parser.add_argument('--main-arg', action='append', default=[])
     parser.add_argument('--expected-row', action='append', default=[],
                         help='Optional exact stdout row-name sequence (prefix before =), nonempty parity required')
@@ -171,6 +178,10 @@ def main():
     args = parser.parse_args()
     if bool(args.original_main) != bool(args.native_main):
         parser.error('--original-main and --native-main must be supplied together')
+    if args.runtime_fixture and not args.original_main:
+        parser.error('--runtime-fixture requires paired mains; unavailable for compile-only')
+    if any(arg.startswith('--java2rust-runtime-fixture-root=') for arg in args.main_arg):
+        parser.error('Runtime fixture root argument is reserved for the runner')
     if args.diagnostic_allow_failed_component and args.original_main:
         parser.error('--diagnostic-allow-failed-component is forbidden with paired mains')
     if args.jobs < 1 or args.timeout_sec < 1 or args.growth_reserve_mib < 0:
@@ -245,6 +256,7 @@ def main():
     for path in [Path(__file__), registry, REPO / 'scripts/checkpoint_process.py',
                  REPO / 'scripts/checkpoint_support.py', REPO / 'scripts/jvm_component_dep_info.py',
                  REPO / 'scripts/source_declaration_census.py', REPO / 'scripts/SourceDeclarationCensus.java',
+                 REPO / 'scripts/runtime_fixture.py',
                  checkpoint / 'RESULT.json', checkpoint / 'ROLES.json', checkpoint / 'SOURCE-ROWS.json',
                  checkpoint / 'DEP-INFO-PROOF.json', build_log, javac, java,
                  jdk / 'lib/modules', jdk / 'lib/libjava.so', jdk / 'lib/server/libjvm.so',
@@ -319,6 +331,7 @@ def main():
         if not allow_failure:
             require(lifecycle_ok(outcome), label + ' failed; inspect preserved logs')
         return out / (label + '.stdout'), out / (label + '.stderr')
+    fixture = None
     save()
     try:
         java_sources, resource_classpath = [], []
@@ -383,7 +396,32 @@ def main():
         snapshots[str(out / 'staged')] = files_below(out / 'staged')
         if (out / 'resources').exists():
             snapshots[str(out / 'resources')] = files_below(out / 'resources')
+        if args.runtime_fixture:
+            retained_manifest = retain(args.runtime_fixture)
+            archived_manifest = out / 'inputs/runtime-fixture.json'
+            archived_manifest.parent.mkdir(parents=True, exist_ok=True)
+            archived_manifest.write_bytes(retained_manifest.read_bytes())
+            retain(archived_manifest)
+            require(sha(archived_manifest) == guarded[str(retained_manifest)], 'Runtime fixture manifest changed during archive')
+            specification = load_manifest(archived_manifest)
+            result['runtime_fixture'] = dict(manifest_path=str(retained_manifest), archived_manifest_path=str(archived_manifest),
+                manifest_sha256=specification['manifest_sha256'],
+                native_contract='Final --java2rust-runtime-fixture-root=ABS argument must be consumed by authored caller and explicitly installed as java.io.tmpdir before SOURCE entry; environment is not automatic installation')
         if args.native_main:
+            # Provenance for the authored launcher's explicit selected catalogue.
+            # Archive exact bytes; do not parse/emulate Java Security here.
+            security_source = retain(jdk / 'conf/security/java.security')
+            security_snapshot = out / 'inputs/jdk-java.security'
+            security_snapshot.parent.mkdir(parents=True, exist_ok=True)
+            security_snapshot.write_bytes(security_source.read_bytes())
+            retain(security_snapshot)
+            require(sha(security_snapshot) == guarded[str(security_source)],
+                    'JDK security configuration changed during archive')
+            result['jdk_security_configuration'] = dict(
+                selected_path=str(jdk / 'conf/security/java.security'),
+                resolved_path=str(security_source), archived_path=str(security_snapshot),
+                sha256=guarded[str(security_source)],
+                use='Exact input provenance for authored native startup catalogue; no automatic Security parsing/emulation')
             retain(args.native_main)
         save(); guard(); result['initial_guards_equal'] = True
         stage_run('javac', [str(javac), '-encoding', row.get('source_encoding', 'UTF-8'),
@@ -507,13 +545,28 @@ def main():
                 authored_main_sha256=sha(probe / 'src/main.rs'),
                 caller_review='Supplied thin bootstrap/Source-entry caller must be manually reviewed; runner authenticates bytes, not algorithmic thinness',
                 empty_path_is_not_native_proof=True)
-            original_stdout, original_stderr = stage_run('original-main', [str(java), '-Xss8m', '-cp',
-                os.pathsep.join([str(out / 'java-classes'), *resource_classpath]), args.original_main, *args.main_arg], out)
+            original_command = [str(java), '-Xss8m', '-cp',
+                os.pathsep.join([str(out / 'java-classes'), *resource_classpath]), args.original_main, *args.main_arg]
+            native_command = [str(binary), *args.main_arg]
+            if args.runtime_fixture:
+                fixture = RuntimeFixture(out / 'runtime-fixture', specification)
+                result['runtime_fixture']['root'] = str(fixture.root)
+                result['runtime_fixture']['events'] = fixture.events
+                original_command, native_command = launch_commands(original_command, native_command, fixture.root)
+            def run_main(label, command, launch_env=None):
+                def is_reaped():
+                    launches = [entry for entry in result['commands'] if entry['label'] == label]
+                    return bool(launches) and all(entry['outcome']['direct_child_reaped']
+                        and all(row.get('terminal_reaped') is True for row in entry['outcome']['cleanup']) for entry in launches)
+                observation_errors = result.setdefault('runtime_fixture_observation_errors', {}) if fixture else {}
+                return run_observed_launch(fixture, label,
+                    lambda: stage_run(label, command, out, launch_env), is_reaped, save, observation_errors)
+            original_stdout, original_stderr = run_main('original-main', original_command)
             native_env = dict(env, PATH='', JAVA_HOME='/__native_no_jvm__')
             for key in list(native_env):
                 if key.startswith(('JAVA2RUST_', 'NEW_JAVA2RUST_', 'CARGO_', 'JAVA_TOOL_', 'JDK_')) or key in ('CARGO', 'RUSTC'):
                     del native_env[key]
-            native_stdout, native_stderr = stage_run('native-main', [str(binary), *args.main_arg], out, native_env)
+            native_stdout, native_stderr = run_main('native-main', native_command, native_env)
             original_bytes = original_stdout.read_bytes()
             require(bool(original_bytes.strip()), 'Empty oracle output is not parity')
             require(original_bytes == native_stdout.read_bytes(), 'Original/native stdout bytes differ')
@@ -537,6 +590,13 @@ def main():
                           final_guards_equal=False, final_guard_error=repr(error))
         result['all_started_children_reaped'] = all(c['outcome']['direct_child_reaped']
             and all(r.get('terminal_reaped') is True for r in c['outcome']['cleanup']) for c in result['commands'])
+        if fixture:
+            try:
+                fixture.cleanup(result['all_started_children_reaped'])
+                result['runtime_fixture']['cleaned_after_reaping'] = True
+            except BaseException as error:
+                result.update(status='FAIL_PRESERVED', native_translation_accepted=False,
+                              runtime_fixture_cleanup_error=repr(error))
         result['guarded_inputs_sha256'] = guarded
         save()
     print(f'{args.corpus}: {result["status"]}; artifacts: {out}', flush=True)

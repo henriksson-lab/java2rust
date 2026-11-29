@@ -16,10 +16,15 @@ import subprocess
 import time
 import traceback
 
+from checkpoint_process import run_child
+from checkpoint_support import lifecycle_ok
+from runtime_fixture import RuntimeFixture, load_manifest, run_observed_launch
+
 PIN = "698b238276c0e22e97e4aec703a0b00201d29666"
 ROOT = Path(__file__).resolve().parents[1]
 CALLER = ROOT / "tests/corpus/cli/CliPublicBoundaryOracle.java"
 EXPECTED = ROOT / "tests/corpus/cli/boundary-expected.tsv"
+FIXTURE = ROOT / "tests/corpus/cli/cli-boundary-fixture.json"
 
 
 def record(path):
@@ -95,12 +100,20 @@ def main():
     if len(cases) != len(set(cases)) or len(cases) != 24 or [r[0] for r in rows] != cases or not all(len(r) == 2 and r[1].startswith("PASS|") for r in rows):
         raise ValueError("Caller and complete 24-row expected output disagree")
     protected = {str(path): record(path) for path in [
-        Path(__file__).resolve(), CALLER, EXPECTED, jdk / "bin/java", jdk / "bin/javac", jdk / "lib/modules", jdk / "release",
+        Path(__file__).resolve(), CALLER, EXPECTED, FIXTURE,
+        ROOT / "scripts/runtime_fixture.py", ROOT / "scripts/checkpoint_process.py", ROOT / "scripts/checkpoint_support.py", jdk / "bin/java", jdk / "bin/javac", jdk / "lib/modules", jdk / "release",
     ]}
     output.mkdir(parents=True)
     for name in ["classes", "logs", "tmp", "empty"]:
         (output / name).mkdir()
-    result = {"status": "RUNNING_ORIGINAL_CLI_BOUNDARY24", "pin": PIN, "checkout": str(checkout),
+    archived_manifest = output / "runtime-fixture.json"
+    archived_manifest.write_bytes(FIXTURE.read_bytes())
+    if record(archived_manifest)["sha256"] != protected[str(FIXTURE)]["sha256"]:
+        raise ValueError("Runtime fixture manifest changed during archive")
+    protected[str(archived_manifest)] = record(archived_manifest)
+    specification = load_manifest(archived_manifest)
+    result = {"runtime_fixture": {"manifest_path": str(FIXTURE), "archived_path": str(archived_manifest),
+              "sha256": specification["manifest_sha256"], "runs": []}, "status": "RUNNING_ORIGINAL_CLI_BOUNDARY24", "pin": PIN, "checkout": str(checkout),
               "source_count": 26, "expected_cases": cases, "inputs": protected,
               "pin_files": tracked, "commands": [], "guards": [], "runs": [],
               "translator": None, "Rust_parity": False, "full_CLI_acceptance": False,
@@ -119,14 +132,16 @@ def main():
 
     def run(label, command):
         stdout, stderr = output / "logs" / (label + ".stdout"), output / "logs" / (label + ".stderr")
-        started = time.monotonic()
-        with stdout.open("wb") as out, stderr.open("wb") as err:
-            process = subprocess.run(command, cwd=output, env=env, stdout=out, stderr=err)
-        result["commands"].append({"label": label, "command": command, "exit": process.returncode,
-            "terminal_reaped": True, "seconds": time.monotonic() - started,
+        outcome = run_child(command, output, env, stdout, stderr, 240)
+        result["commands"].append({"label": label, "command": command, "exit": outcome["exit_code"],
+            "outcome": outcome, "terminal_reaped": outcome["direct_child_reaped"]
+                and all(row.get("terminal_reaped") is True for row in outcome["cleanup"]),
+            "seconds": outcome["seconds"],
             "stdout": {"path": str(stdout), **record(stdout)}, "stderr": {"path": str(stderr), **record(stderr)}})
         save()
-        return process.returncode, stdout.read_bytes()
+        if not lifecycle_ok(outcome):
+            raise ValueError("Original child failed: " + label + "; outcome=" + repr(outcome))
+        return outcome["exit_code"], stdout.read_bytes()
 
     failed = False
     try:
@@ -141,12 +156,36 @@ def main():
         if not classes:
             raise ValueError("No original class files produced")
         for index in [1, 2]:
-            temporary = output / "tmp" / str(index)
-            temporary.mkdir()
+            fixture = RuntimeFixture(output / "tmp" / str(index), specification)
+            fixture_row = {"index": index, "root": str(fixture.root), "events": fixture.events,
+                           "observation_errors": {}}
+            result["runtime_fixture"]["runs"].append(fixture_row)
+            label = f"jvm{index}"
             guard(f"before-jvm{index}")
-            code, actual = run(f"jvm{index}", [str(jdk / "bin/java"), "-Duser.language=en", "-Duser.country=US",
-                "-Duser.timezone=UTC", "-Djava.io.tmpdir=" + str(temporary), "-cp", str(output / "classes"),
-                "oracle.CliPublicBoundaryOracle"])
+            command = [str(jdk / "bin/java"), "-Xss8m", "-Duser.language=en", "-Duser.country=US",
+                "-Duser.timezone=UTC", "-Djava.io.tmpdir=" + str(fixture.root), "-cp", str(output / "classes"),
+                "oracle.CliPublicBoundaryOracle"]
+            def reaped():
+                launched = [row for row in result["commands"] if row["label"] == label]
+                return bool(launched) and all(row["terminal_reaped"] for row in launched)
+            primary_failed = False
+            try:
+                code, actual = run_observed_launch(fixture, label, lambda: run(label, command),
+                    reaped, save, fixture_row["observation_errors"])
+            except BaseException:
+                primary_failed = True
+                raise
+            finally:
+                try:
+                    # Empty launch set means no process was started, safe to clean.
+                    fixture.cleanup(all(row["terminal_reaped"] for row in result["commands"]))
+                    fixture_row["cleaned_after_reaping"] = True
+                except BaseException as error:
+                    fixture_row["cleanup_error"] = repr(error)
+                    if not primary_failed:
+                        raise
+                finally:
+                    save()
             result["runs"].append({"index": index, "exit": code, "exact_expected": actual == golden})
             if inventory(output / "classes") != classes:
                 raise ValueError("Original class files changed during execution")

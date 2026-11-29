@@ -1,0 +1,90 @@
+A1022/A1024 FULL NATIVE BASELINE AND ORACLE FIXTURES — GOAL ACTIVE
+
+Fresh full baseline, not acceptance:
+ /tmp/java2rust-a1022-full-cli-native-baseline-r1/RESULT.json
+ Terminal FAIL_DIAGNOSTIC_NOT_ACCEPTANCE, final guards equal, all children reaped.
+ All26 untouched production files at698b238276c0e22e97e4aec703a0b00201d29666
+ plus3 original observer units emitted. Independent javac/census passed:
+ 620 explicit declarations (541 production),16 derived members, resources0.
+ Actual RUST_MIN_STACK=8388608. Generation failures0, parse failures0,
+ invalid-pattern files0, unsupported statement/member/expression counters0,
+ stubbed constants0. Whole generated crate check FAIL5; no native execution.
+ Total1990.93s: translation1631.92, assembly341.29, Cargo10.83.
+
+Authenticated normal producer from the preceding verified batch:
+ /tmp/java2rust-a1022-cli-value-producer-runtime-r1/target/debug/new-java2rust
+ 243b451bd44879523c3cac9cd3f7268d420a05c981210482804d6369f470d6fa
+ same directory/libnew_java2rust.rlib
+ 314861c2c81e3dfde8f13996b3e285904bf4c2a6836cc516bcf66cbb890da92c
+ Cargo roles/dependency proof/source rows retained in its checkpoint.
+
+Actual fresh failures (all in the Public Boundary observer):
+ - Properties.equals emits Rust p==q, without JavaProperties equality support.
+ - List.equals(Arrays.asList("tail")) compares retained nullable native list
+   storage with a temporary Vec via Rust equality. This is a genuine general
+   translator gap. The separate Java list reference-identity assertion already
+   uses java_reference_equals correctly; do not replace or remove it.
+ - Two Path.resolve calls lack native methods, and fixture Files.write has a
+   declaration/expanded-varargs mismatch. Files.write/delete also retain missing
+   bodies. These calls prepare/clean a test file; production CLI never calls
+   Files.write/delete or Path.resolve. No generated-body correction was made.
+
+Whole-scope admission remains open:
+ unmodelled_types392, unmodelled_call_sites130, unmodelled_upcasts59,
+ noop_facade_methods68, noop_facade_call_sites0. Counters are diagnostic,
+ not omission-free body proof; zero call-site count did not detect the observed
+ fixture placeholders. Strict final gates are unchanged. Exact production
+ declaration/dependency dispositions and actual fallback paths need audit.
+
+Fresh raw-to-final source audits confirmed the preceding general fixes:
+ - Public Boundary Paths.get uses the native producer in actual full context.
+ - Both CommandLine nullable child return paths keep the full optional header;
+   parsed supplier overloads keep lazy fallback and original catch boundaries.
+ - Both Option getValues paths call Util's selected static accessor. Actual Util
+   initializes one empty-array owner and clones its header without reallocating.
+ These source audits supplement focused native passes; they are not full parity.
+
+Native reflection census (all45 compiled source types):
+ Production31: Allocate11, legitimately Absent18, abstract Parser1, Unsupported1.
+ Observers14: Allocate5, legitimately Absent9. All16 Allocate targets have real
+ ordinary-constructor/native-header allocation thunks. Posix is the sole valid
+ public noarg target with Unsupported: no canonical Object publication.
+ Its ordinary constructor already allocates the real tokens list once and
+ preserves distinct child/parent options fields; interface adapters retain owner
+ identity. Completed publication and positive parent-class projection remain a
+ coherent cross-function repair. Known-class reflection does not require a JVM.
+ Arbitrary later untranslated code still lacks executable input and is unsupported.
+
+Revised observer/runner fixture boundary (a NEW packet, not the baseline above):
+ - Files.write/delete are removed from observer setup/cleanup. A finite binary
+   fixture manifest supplies bytes65,0 and an absent path in an owned fresh root.
+   Both process launches reset/check identical inputs; cleanup follows reaping.
+ - Fixture paths use already supported Paths.get(root,filename), replacing
+   observer-only Path.resolve. Actual CLI File/Path conversion, openFile,
+   reads65/0/EOF, resource closing and missing-file exception checks remain.
+ - Both getOptionProperties overloads are checked independently for own size,
+   keys, values and two-way mutation/detachment. No Properties.equals adapter or
+   replacement CLI algorithm is introduced. General Map equality and Files APIs
+   remain unimplemented where otherwise demanded; no support claim is made.
+ - The general paired runner requires an authored native caller to consume the
+   explicit fixture-root argument and install java.io.tmpdir before SOURCE entry.
+   No automatic property installation or native parity is inferred from a flag.
+ - Manifest bytes and selected JDK security input are archived/guarded; process
+   errors remain primary and fixture errors are recorded separately.
+
+Verification of the integrated harness revision:
+ scripts/test_runtime_fixture.py:9 PASS; diagnostic-output guard test1 PASS.
+ Python syntax4 PASS. Independent real Python-child lifecycle4 cases exercised
+ success/failure/timeout and cleanup refusal before reaping in scratch review;
+ that review exposed error precedence subsequently fixed and covered by tests.
+ /tmp/java2rust-a1024-integrated-original-boundary-r1/results.json:
+ PASS_ORIGINAL_CLI_BOUNDARY24_TWICE_NOT_RUST_PARITY, both exact24 rows,
+ pristine116-file pin/all26, Java -Xss8m, completed controller/reaped children.
+ An earlier revised combined original-Java check also passed30 rows, first24
+ exactly golden. The integrated observer's native translation/execution remains
+ unverified. A thin native caller is still a scratch draft, not a delivery pass.
+
+Next: general native List.equals storage/producer repair, complete constructor
+ publication/projection and body admission; batch meaningful native regressions
+ before another expensive full closure measurement. Preserve all26 scope and all
+ final gates. No production JVM/JNI/Java-launch fallback.

@@ -63,8 +63,11 @@ public final class CliPublicBoundaryOracle {
         Option d=Option.builder("D").longOpt("define").hasArgs().valueSeparator('=').build();
         CommandLine c=new DefaultParser().parse(new Options().addOption(d),new String[]{"-Dkey=value","-Dflag"});
         Properties p=c.getOptionProperties("define"),q=c.getOptionProperties(d);
-        require(p.equals(q)&&p.size()==2&&"value".equals(p.getProperty("key"))&&"true".equals(p.getProperty("flag")),"property pairs and odd flag");
-        p.setProperty("key","changed");require("value".equals(c.getOptionProperties(d).getProperty("key")),"Properties result detached");return "key=value|flag=true|detached";
+        require(p.size()==2&&p.containsKey("key")&&p.containsKey("flag")&&"value".equals(p.getProperty("key"))&&"true".equals(p.getProperty("flag")),"String selector own property pairs and odd flag");
+        require(q.size()==2&&q.containsKey("key")&&q.containsKey("flag")&&"value".equals(q.getProperty("key"))&&"true".equals(q.getProperty("flag")),"Option selector own property pairs and odd flag");
+        p.setProperty("key","changed");require("changed".equals(p.getProperty("key"))&&"value".equals(q.getProperty("key")),"selector Properties detached");
+        Properties fresh=c.getOptionProperties(d);require(fresh.size()==2&&fresh.containsKey("key")&&fresh.containsKey("flag")&&"value".equals(fresh.getProperty("key"))&&"true".equals(fresh.getProperty("flag")),"Properties result detached");
+        q.setProperty("flag","other");require("true".equals(p.getProperty("flag"))&&"true".equals(fresh.getProperty("flag")),"other selector independently detached");return "key=value|flag=true|detached";
     }
     static String snapshotVsList(){
         CommandLine c=CommandLine.builder().addArg("first").build();String[] a=c.getArgs();a[0]="changed";
@@ -126,9 +129,9 @@ public final class CliPublicBoundaryOracle {
         require(TypeHandler.<Byte>createValue("127",Byte.class)==127&&TypeHandler.<Short>createValue("-32768",Short.class)==-32768,"numeric boundaries");Throwable overflow=failure(()->TypeHandler.createValue("128",Byte.class));require(overflow instanceof ParseException&&overflow.getCause()instanceof NumberFormatException,"overflow wrapped");Throwable empty=failure(()->TypeHandler.createValue("",Character.class));require(empty instanceof ParseException&&empty.getCause()instanceof StringIndexOutOfBoundsException,"empty Character cause");return "127|-32768|NumberFormatException|StringIndexOutOfBoundsException";
     }
     static String filePathOpen()throws Exception{
-        Path root=Paths.get(System.getProperty("java.io.tmpdir"));Path f=root.resolve("cli-boundary-input.bin");Files.write(f,new byte[]{65,0});
+        String root=System.getProperty("java.io.tmpdir");Path f=Paths.get(root,"cli-boundary-input.bin");
         File file=TypeHandler.createValue(f.toString(),File.class);Path path=TypeHandler.createValue(f.toString(),Path.class);require(file.toPath().equals(f)&&path.equals(f),"File/Path conversion");try(FileInputStream in=TypeHandler.openFile(f.toString())){require(in.read()==65&&in.read()==0&&in.read()==-1,"actual opened bytes");}
-        String missing=root.resolve("does-not-exist.bin").toString();Throwable t=failure(()->TypeHandler.openFile(missing));require(t instanceof ParseException&&t.getCause()instanceof FileNotFoundException&&t.getCause().getMessage().contains(missing),"missing file wrapped with actualpath");Files.delete(f);return "sameFilePath|65,0,EOF|FileNotFoundException";
+        String missing=Paths.get(root,"does-not-exist.bin").toString();Throwable t=failure(()->TypeHandler.openFile(missing));require(t instanceof ParseException&&t.getCause()instanceof FileNotFoundException&&t.getCause().getMessage().contains(missing),"missing file wrapped with actualpath");return "sameFilePath|65,0,EOF|FileNotFoundException";
     }
     static String dateUTC()throws Exception{
         Date date=TypeHandler.createValue("Thu Jan 01 00:00:00 UTC 1970",Date.class);require(date.getTime()==0,"date epoch in recorded locale");Throwable t=failure(()->TypeHandler.createValue("not a date",Date.class));require(t instanceof ParseException&&t.getCause()instanceof java.text.ParseException,"date parser cause");return "0|java.text.ParseException";
