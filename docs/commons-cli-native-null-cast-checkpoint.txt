@@ -1,0 +1,56 @@
+A1034 NULLABLE PARENT/INTERFACE CAST CHECKPOINT — GOAL ACTIVE
+
+Java reference casts now preserve null through the existing parent carrier and
+positive SOURCE-interface projection. Interface casts lower the actual producer
+ABI, complete checked results once, and borrow the completed owner through the
+query. Nullable locals no longer materialize an owned erased payload merely to
+request a borrow. Existing shared-field producer transport remains intact.
+Required values, reused Object storage, original headers and exception identity
+are preserved; an unproved interface capability remains explicitly unsupported,
+not a fabricated ClassCastException. No JVM execution backend or CLI shim.
+
+Current header proofs are replayed once per declaration within the existing
+interface query/catalogue lease, then every arm still requires exactly one
+matching emitted header. Duplicate/stale authorities still refuse. No cross-call
+cache or new authority. Four opt-in child profile spans separate erased hash,
+object, external-provider and SOURCE-interface support. Speedup is not measured.
+
+Verified same-source checkpoints:
+- .tmp/a1034-interface-transport-r1/RESULT.json: compiler contracts14 PASS;
+  independent original/native completed-parent fixture1 PASS99.03s;
+  old empty-constructor reflection fixture1 PASS19.94s.
+- .tmp/a1034-interface-transport-preservation-r1/RESULT.json: callback2 PASS
+  132.84s; Numbers2 PASS21.44s; RNG1 PASS3.73s; CSV1 PASS10.85s.
+Both statuses PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE, final source
+and artifact guards equal, all children reaped. Actual RUST_MIN_STACK=8388608;
+native fixture runs with empty PATH and invalid JAVA_HOME. Normal producer build
+opt-level1/testfalse, explicit stable Cargo/rustc, offline dependencies.
+
+Authenticated normal pair:
+CLI /tmp/java2rust-a1034-interface-transport-r1/target/debug/new-java2rust
+SHA256 556135934ddd62bf45fb52983e9b57802de9d5e0ce8de9992397d2e3f7ddba28
+regular rlib same directory/libnew_java2rust.rlib
+SHA256 f0013ed4df568e8d3b6119933d2f96ee7ff5966fecd0411a393adb9f6ace0eb3
+
+Actual tested source retained:
+/tmp/java2rust-a1034-interface-transport-r1/tmp/new_java2rust_native_reflection_completed_parent_1795953181954707131/src/lib.rs
+SHA256 5d70c46aaa919ba91fceeec90c80f9e59b12ec10cb49916a3f9078f36dcfda23
+Independent read-only audit .tmp/a1034-actual-parent-interface-native-audit.txt
+bookended source/producer hashes. Owner run retains all28 substantive checks,
+including previous20 allocation/state/list/identity checks and new nullable,
+checked-completion/counter/exception checks21..28. No generated edits.
+
+Latest whole-scope attempt, not a completed baseline:
+/tmp/java2rust-a1033-full-cli-native-baseline-r1/RESULT.json timed out after
+2400.005s with21/29 units emitted. All children reaped and final guards equal;
+no complete status census, assembly or whole Rust compile. Original26+3 javac
+and independent declaration census passed; original30 behavior passed twice in
+/tmp/java2rust-a1033-full-cli-original-behavior-r1/RESULT.json. This does not prove
+native CLI parity. Last completed full measurement remains historical A1022FAIL5.
+
+Next: fresh full26+3 compilation using this successful authenticated pair and a
+3600-second limit, followed by original/native behavior and exact declaration/
+body admission. All26 production sources, pin and full delivery scope unchanged.
+No corpus swap/shim authorized; user approval is required for a CLI shim. If a
+substantial new redesign emerges, present concrete costs and propose another
+corpus first. Unverified array-erasure candidate remains unstaged/unpromoted.

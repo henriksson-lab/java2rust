@@ -74,17 +74,22 @@ fn selected<'a>(
     )?;
     // support(plan) also contains direct positive leaf arms. Every referenced
     // header must belong to an actual emitted current source definition.
-    for arm in &plan.arms {
-        let mut matching=ctx.support_local_type_program.types.iter().flat_map(type_decl_and_nested_types)
-            .filter_map(|leaf|{
-                if !ctx.source_emission.contains_exact_named_declaration(leaf){return None;}
-                let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
-                    leaf,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations,ctx.signatures)?;
-                (header.physical_header==arm.carrier).then_some(leaf)
-            });
-        matching.next()?;
-        if matching.next().is_some() {
-            return None;
+    if !plan.arms.is_empty() {
+        // Replay each current declaration's header proof once within this
+        // catalogue lease. Keep multiplicity: two authorities for the same
+        // physical header must still refuse every matching arm.
+        let mut header_counts = std::collections::BTreeMap::new();
+        for leaf in ctx.support_local_type_program.types.iter().flat_map(type_decl_and_nested_types) {
+            if !ctx.source_emission.contains_exact_named_declaration(leaf) { continue; }
+            if let Some(header) = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+                leaf, ctx.support_local_type_program, ctx.source_summary_type_program,
+                ctx.facts, ctx.representations, ctx.signatures,
+            ) {
+                *header_counts.entry(header.physical_header).or_insert(0usize) += 1;
+            }
+        }
+        for arm in &plan.arms {
+            if header_counts.get(&arm.carrier) != Some(&1) { return None; }
         }
     }
     Some(plan)
@@ -198,17 +203,12 @@ pub(super) fn lower(
     let plan = selected(ty, ctx)?;
     // Borrow the actual transport carrier. Moving Box<dyn Any> or cloning its
     // payload would change subsequent Object reads or Java reference identity.
-    let mut borrowed = actual.clone();
-    borrowed.ownership = OwnershipShape::SharedBorrow;
-    borrowed.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
-    let value = lower_expr_for_slot_with_refinements(
-        source,
-        env,
-        Slot::Argument(borrowed),
-        ctx,
-        refinements,
-    );
-    let value = apply_result_propagation_policy_from_ctx(value, source, env, ctx);
+    // A requested optional borrow slot may materialize an owned erased
+    // payload. Lower the producer in its actual ABI instead, complete it
+    // once, and keep its owner alive while querying the owning interface.
+    let completed = lower_expr_with_refinements(source, env, ctx, refinements);
+    let completed = apply_result_propagation_policy_from_ctx(completed, source, env, ctx);
+    let owner = RustExpr::Var("__java_interface_owner".into());
     let positive = format!("{}_positive", plan.factory);
     let query = |value| {
         let call = function_call_projection(RustExpr::path([positive.as_str()]), vec![value]);
@@ -220,7 +220,7 @@ pub(super) fn lower(
     };
     let value = if actual.optional_element_type().is_some() {
         receiver_method_call_projection_exact(
-            value,
+            receiver_method_call_projection_exact(owner.clone(), "as_ref", vec![]),
             "map",
             vec![RustExpr::Closure {
                 is_move: false,
@@ -235,12 +235,20 @@ pub(super) fn lower(
             }],
         )
     } else {
-        query(value)
+        query(owner)
     };
     Some(RustExpr::shaped_as(
         RustExprShape::OwnedRecovery,
         Some(produced),
-        value,
+        RustExpr::Block {
+            stmts: vec![RustStmt::Let {
+                mutable: false,
+                name: "__java_interface_owner".into(),
+                ty: None,
+                value: Some(force_shared_borrow_projection(RustExpr::Grouped(Box::new(completed)))),
+            }],
+            tail: Some(Box::new(value)),
+        },
     ))
 }
 
@@ -316,6 +324,8 @@ class P {
         let text = emit::emit_expr(&value);
         assert_eq!(text.matches("::checked(").count(), 1, "{text}");
         assert!(text.contains('?') && !text.contains("??"), "{text}");
+        assert!(text.contains("let __java_interface_owner = &("), "{text}");
+        assert!(!text.contains("java_clone_erased_object_ref"), "a checked temporary must be borrowed in its actual ABI: {text}");
         assert!(text.contains(".map(|__java_interface_source|"), "{text}");
         assert!(!text.contains("NullPointerException"), "{text}");
         assert!(
@@ -363,6 +373,8 @@ class P {
             );
             if name == "local_null" {
                 assert!(text.contains(".map(|__java_interface_source|"), "{text}");
+                assert!(text.contains("let __java_interface_owner = &("), "{text}");
+                assert!(!text.contains("java_clone_erased_object_ref"), "a nullable local must not materialize an owned erased clone: {text}");
             }
         }
         let (ctx, env, method) = context("binder");
@@ -422,6 +434,13 @@ class P {
                 &ExprRefinements::default()
             )
             .is_none()
+        );
+        let mut repeated = ctx.support_local_type_program.clone();
+        repeated.types.extend(ctx.support_local_type_program.types.iter().cloned());
+        assert!(
+            lower(expr, &env, LowerCtx { support_local_type_program: &repeated, ..ctx },
+                &ExprRefinements::default()).is_none(),
+            "repeated source authorities cannot grant an unambiguous current header"
         );
     }
 }

@@ -39,6 +39,15 @@ public class NativeReflectionCompletedParentProbe {
         @Override public List<String> getTokens() { return tokens; }
     }
 
+    static int castEvents;
+    static final IllegalStateException castFailure = new IllegalStateException("cast-source");
+
+    static Object checkedObject(Child value, int mode) throws IllegalStateException {
+        castEvents++;
+        if (mode == 2) throw castFailure;
+        return mode == 0 ? null : value;
+    }
+
     public static int run() throws Exception {
         Child ordinary = new Child();
         Object object = Class.forName("NativeReflectionCompletedParentProbe$Child")
@@ -110,6 +119,39 @@ public class NativeReflectionCompletedParentProbe {
                 || implicitOrdinary.getBaseOptions() != null || implicitOrdinary.getChildOptions() != null) return 19;
         if (implicitParent.bump() != 1 || implicitAPI.value() != 101
                 || implicitParent.getTokens().get(0) != retained || implicitOrdinary.getTokens().size() != 0) return 20;
+        Object absentObject = null;
+        Base absentParent = (Base) absentObject;
+        API absentAPI = (API) absentObject;
+        API absentParentAPI = (API) absentParent;
+        if (absentParent != null || absentAPI != null || absentParentAPI != null) return 21;
+
+        castEvents = 0;
+        Base checkedAbsent = (Base) checkedObject(child, 0);
+        if (checkedAbsent != null || castEvents != 1) return 22;
+        castEvents = 0;
+        Base checkedPresent = (Base) checkedObject(child, 1);
+        if (castEvents != 1 || checkedPresent != child || checkedPresent.getClass() != Child.class
+                || checkedPresent.getCount() != 2 || checkedPresent.getTokens() != tokens) return 23;
+        API checkedParentAPI = (API) checkedPresent;
+        if (checkedParentAPI != child || checkedParentAPI.value() != 102) return 24;
+        castEvents = 0;
+        boolean sameCastFailure = false;
+        try { Base ignored = (Base) checkedObject(child, 2); }
+        catch (IllegalStateException failure) { sameCastFailure = failure == castFailure; }
+        if (!sameCastFailure || castEvents != 1) return 25;
+
+        castEvents = 0;
+        API checkedAbsentAPI = (API) checkedObject(child, 0);
+        if (checkedAbsentAPI != null || castEvents != 1) return 26;
+        castEvents = 0;
+        API checkedPresentAPI = (API) checkedObject(child, 1);
+        if (castEvents != 1 || checkedPresentAPI != child || checkedPresentAPI.value() != 102
+                || checkedPresentAPI.getTokens() != tokens) return 27;
+        castEvents = 0;
+        boolean sameAPIFailure = false;
+        try { API ignored = (API) checkedObject(child, 2); }
+        catch (IllegalStateException failure) { sameAPIFailure = failure == castFailure; }
+        if (!sameAPIFailure || castEvents != 1) return 28;
         return 0;
     }
 

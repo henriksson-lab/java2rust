@@ -1609,6 +1609,8 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         ));
     }
     if emits_erased_object_runtime {
+        let mut erased_profile_start = std::time::Instant::now();
+        let profile_owner = program.types.first().map(|ty| ty.name.as_str()).unwrap_or("<no type>");
         file.items
             .push(crate::stdlib::java_erased_hash_runtime_support_item(
                 &[source_downcast_type_program],
@@ -1618,6 +1620,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
                 ctx.signatures,
                 uses_java_platform_facades,
             ));
+        record_lowering_profile_detail(profile_lowering, &mut erased_profile_start, "runtime_erased_hash", profile_owner);
         file.items.push(
             crate::stdlib::java_erased_object_runtime_support_item_with_source_programs_facts_representations_and_equals_emissions(
                 &[
@@ -1632,8 +1635,11 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
                 Some(&source_equals_emissions),
             ),
         );
+        record_lowering_profile_detail(profile_lowering, &mut erased_profile_start, "runtime_erased_object", profile_owner);
         file.items.extend(crate::external_original_reference_runtime::support_items(facts, uses_java_platform_facades));
+        record_lowering_profile_detail(profile_lowering, &mut erased_profile_start, "runtime_erased_external_providers", profile_owner);
         file.items.extend(source_interface_checked_cast::support(ctx));
+        record_lowering_profile_detail(profile_lowering, &mut erased_profile_start, "runtime_erased_source_interfaces", profile_owner);
     }
     if emits_erased_object_runtime && uses_java_platform_facades {
         file.items.push(RustItem::Raw(include_str!("java_erased_sequence.rs").into()));
@@ -25920,14 +25926,12 @@ fn erased_object_source_hierarchy_cast_expr_for_plan(
     let object = RustExpr::Var(object_name.clone());
     let borrowed_object =
         erased_object_borrow_for_recovery(RustExpr::Var(object_value_name.clone()));
-    let borrowed_object = if plan.actual().optional_element_type().is_some() {
-        make_java_null_expect_catchable_in_propagating_ctx(
-            unwrap_java_null_receiver_projection(borrowed_object),
-            ctx,
-        )
-    } else {
-        borrowed_object
-    };
+    let source_optional = plan.actual().optional_element_type().is_some();
+    let target_optional = plan.target().optional_element_type().is_some();
+    // Java reference casts preserve null. The cast planner already carries
+    // that result contract; an inconsistent required target is not authority
+    // to dereference a nullable operand here.
+    if source_optional && !target_optional { return None; }
     let parameterized_carrier_name =
         crate::slot_render::parameterized_closed_enum_type_name_with_representations(
             carrier_name,
@@ -25982,26 +25986,35 @@ fn erased_object_source_hierarchy_cast_expr_for_plan(
         carrier,
     );
     let carrier = source_parent_projection::recover(declared_target, object, carrier, ctx);
+    let (statements, result) = if source_optional {
+        (Vec::new(), receiver_method_call_projection_exact(
+            borrowed_object, "map", vec![RustExpr::Closure {
+                is_move: false,
+                params: vec![RustClosureParam { pattern: object_name.clone(), ty: None }],
+                return_type: None,
+                body: RustClosureBody::Expr(Box::new(carrier)),
+            }],
+        ))
+    } else {
+        let result = if target_optional {
+            function_call_projection(RustExpr::path(["Some"]), vec![carrier])
+        } else { carrier };
+        (vec![RustStmt::Let {
+            mutable: false, name: object_name, ty: None, value: Some(borrowed_object),
+        }], result)
+    };
+    let mut prelude = vec![RustStmt::Let {
+        mutable: false,
+        name: object_value_name,
+        ty: None,
+        // Recovery clones the original target header. Borrow the source
+        // owner and keep fresh temporaries alive through the whole block.
+        value: Some(force_shared_borrow_projection(lowered)),
+    }];
+    prelude.extend(statements);
     Some(RustExpr::Block {
-        stmts: vec![
-            RustStmt::Let {
-                mutable: false,
-                name: object_value_name.clone(),
-                ty: None,
-                // Recovery clones the original target header. Borrow the
-                // source owner rather than moving a live Java Object slot;
-                // this binding also keeps fresh temporaries alive to the
-                // end of the recovery block.
-                value: Some(force_shared_borrow_projection(lowered)),
-            },
-            RustStmt::Let {
-                mutable: false,
-                name: object_name,
-                ty: None,
-                value: Some(borrowed_object),
-            },
-        ],
-        tail: Some(Box::new(carrier)),
+        stmts: prelude,
+        tail: Some(Box::new(result)),
     })
 }
 

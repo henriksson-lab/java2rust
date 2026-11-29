@@ -1,3 +1,13 @@
+A1034 NULLABLE PARENT/INTERFACE NATIVE CHECKPOINT — GOAL ACTIVE
+Read docs/commons-cli-native-null-cast-checkpoint.txt. Focused14 compiler,
+original/native reflection2 and selected preservation6 PASS, actual8MiB,
+finalguards/reapingtrue. Actual retained fixture audit confirms all28 checks.
+Null casts preserve original owners and checked completion; repeated interface
+header scans factored without weakening proof. Speedup not yet measured.
+Latest full-scope A1033 timed out21/29 before wholeRust; not a semantic failure
+or acceptance. Fresh full26+3 with current successful producer is next. Full
+body/declaration/parity gates and original native-only scope remain unchanged.
+
 A1032 NATIVE PARENT/INTERFACE REFLECTION VERIFIED — GOAL ACTIVE
 Read docs/commons-cli-native-parent-runtime-checkpoint.txt. Fresh original/native
 fixture1 and old empty-constructor1 PASS; selected preservation6 PASS. Retained

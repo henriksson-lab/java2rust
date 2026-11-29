@@ -567,7 +567,10 @@ UNIT_CONTRACTS['native-erased-parent-cast-contracts'] = [
     'lower::erased_parent_cast_contracts::original_erased_parent_cast_borrows_live_object_before_carrier_recovery',
     'lower::erased_parent_cast_contracts::original_erased_parent_cast_keeps_checked_temporary_alive_and_completes_once',
     'lower::erased_parent_cast_contracts::original_erased_parent_cast_reports_actual_null_plan_without_false_parity_claim',
+    'lower::erased_parent_cast_contracts::original_nullable_erased_parent_cast_preserves_checked_null_present_and_live_alias',
 ]
+UNIT_CONTRACTS['native-object-interface-cast'].extend(
+    UNIT_CONTRACTS['native-erased-parent-cast-contracts'])
 UNIT_CONTRACTS['native-completed-parent-reflection'] = [
     'completed_source_publication::contracts::completed_publication_replays_hidden_cells_and_native_empty_list',
     'completed_source_publication::contracts::completed_publication_rejects_backend_and_constructor_body_drift',

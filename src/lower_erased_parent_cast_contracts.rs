@@ -6,6 +6,23 @@ class P {
  static class Child extends Base { public Child(){} }
  static Object make(){return new Child();}
  static int calls;
+ static final IllegalStateException sentinel = new IllegalStateException("checked-nullable");
+ static Object nullableChecked(boolean fail,boolean missing) {
+  calls++;if(fail)throw sentinel;return missing?null:new Child();
+ }
+ static Base nullableTemporary(boolean fail,boolean missing){return (Base)nullableChecked(fail,missing);}
+ static int nullableReuse(boolean missing){
+  Object object=nullableChecked(false,missing);Base parent=(Base)object;
+  return object==null?(parent==null?0:1):parent.read();
+ }
+ static int nullableContract(){
+  calls=0;
+  if(nullableTemporary(false,true)!=null||calls!=1)return 1;
+  if(nullableTemporary(false,false)==null||calls!=2)return 2;
+  try{nullableTemporary(true,false);return 3;}
+  catch(IllegalStateException error){if(error!=sentinel||calls!=3)return 4;}
+  return nullableReuse(true)+nullableReuse(false);
+ }
  static Object checked(boolean fail) throws Exception {
   calls++;if(fail)throw new Exception("checked");return new Child();
  }
@@ -72,20 +89,68 @@ fn original_erased_parent_cast_keeps_checked_temporary_alive_and_completes_once(
 }
 #[test]
 fn original_erased_parent_cast_reports_actual_null_plan_without_false_parity_claim() {
-    let (ctx, env, method) = context("absent");
-    let statement = &method.body.as_ref().unwrap().statements[0];
+    let (ctx, _, method) = context("absent");
     let text = method_text(ctx, method);
-    // Actual null local must be inferred through full method scope. This
-    // observational control records the existing behavior rather than inventing
-    // a required carrier or silently asserting Java-null casts already work.
-    eprintln!("ERASED_PARENT_NULL original_first={statement:?} initial_env={env:?} emitted={text}");
     assert!(
-        !text.contains("compile_error!"),
-        "natural cast plan required: {text}"
+        text.contains("Option<P_BaseValue>"),
+        "natural nullable target ABI: {text}"
     );
-    eprintln!(
-        "ERASED_PARENT_NULL null_deref={} optional_map={}",
-        text.contains("NullPointerException") || text.contains("Java null receiver"),
-        text.contains(".map(")
+    assert!(
+        text.contains(".map("),
+        "null cast joins existing complete nullable carrier: {text}"
     );
+    assert!(
+        !text.contains("NullPointerException")
+            && !text.contains("Java null receiver")
+            && !text.contains("compile_error!"),
+        "null must not dereference or be refused: {text}"
+    );
+    assert!(
+        text.contains("let __java_erased_object_value = &object;"),
+        "borrow nullable original: {text}"
+    );
+}
+
+#[test]
+fn original_nullable_erased_parent_cast_preserves_checked_null_present_and_live_alias() {
+    let batch = native_path_original_contracts::prepared_original_batch(vec![("P.java", SOURCE)]);
+    for name in ["nullable_temporary", "nullable_reuse", "nullable_contract"] {
+        let (ctx, _, method) =
+            native_path_original_contracts::prepared_batch_method(batch, "P", name);
+        let text = method_text(ctx, method);
+        assert!(!text.contains("compile_error!"), "{text}");
+        if name == "nullable_temporary" {
+            assert!(
+                text.contains("Option<P_BaseValue>"),
+                "full nullable ABI: {text}"
+            );
+            assert_eq!(
+                text.matches("::nullable_checked(").count(),
+                1,
+                "producer once: {text}"
+            );
+            assert!(
+                text.contains('?') && !text.contains("??"),
+                "complete real failure once: {text}"
+            );
+            assert!(
+                text.contains(".map("),
+                "null bypasses present recovery: {text}"
+            );
+            assert!(
+                !text.contains("NullPointerException") && !text.contains("Java null receiver"),
+                "{text}"
+            );
+        }
+        if name == "nullable_reuse" {
+            assert!(
+                text.contains("let __java_erased_object_value = &object;"),
+                "{text}"
+            );
+            assert!(
+                !text.contains("let __java_erased_object_value = object;"),
+                "live nullable alias: {text}"
+            );
+        }
+    }
 }
