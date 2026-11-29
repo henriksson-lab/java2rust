@@ -68686,6 +68686,19 @@ fn native_throwable_callback_capture_reference(
 #[path = "lower_native_throwable_capture_tests.rs"]
 mod native_throwable_capture_contracts;
 
+#[cfg(test)]
+#[path = "lower_native_string_capture_tests.rs"]
+mod native_string_capture_contracts;
+
+/// Capture the complete default-native String reference, independent of
+/// whether attribution retained its qualified Java spelling. A rendered
+/// type name alone is not authority for copying a replacement backend.
+fn native_string_callback_capture_reference(shape: &RustSlotShape, ctx: LowerCtx) -> bool {
+    crate::native_jdk_string::header_slot_schema(
+        shape, &crate::effective_facts::EffectiveFacts::new(ctx.facts),
+    ) && native_string_materialization_has_header(shape, ctx)
+}
+
 #[path = "lower_native_callback_inputs.rs"]
 mod native_callback_inputs;
 
@@ -68729,11 +68742,7 @@ fn lower_functional_callback_with_selected_inputs(
     let Expr::Lambda { params, body, ..} = arg else {
         return lower_functional_callback_with_contract_impl(arg, shape, returns_result, env, ctx, selected);
     };
-    let string_reference = |shape: &RustSlotShape| {
-        ctx.facts.java_string_identity_representation
-            && (shape.java_ty == JavaType::String
-                || shape.optional_element_type() == Some(JavaType::String))
-    };
+    let string_reference = |shape: &RustSlotShape| native_string_callback_capture_reference(shape, ctx);
     let interface_reference = |shape: &RustSlotShape| {
         let ty = shape
             .optional_element_type()

@@ -1,0 +1,54 @@
+A1035 NATIVE QUALIFIED STRING CAPTURE VERIFIED — GOAL ACTIVE
+
+Default-native String captures now use the existing semantic header schema and
+actual physical-header materialization proof. This recognizes attributed
+java.lang.String, including nullable headers, instead of accepting only the
+intrinsic String enum under the legacy flag. Original nominal/source/binder,
+backend, null-shell, loan and CopyValue exclusions remain. Existing creation and
+per-invocation header copies are unchanged; no payload recreation or new ABI.
+Fields/statics are outside the local binding census and keep invocation-time
+reads; receiver retention remains separate.
+
+Observed first refusal before repair:
+.tmp/a1035-string-capture-red-r1/RESULT.json FAIL_PRESERVED (intentional new
+regression), final guards/reaping true. Original-JDK19 test observed nullable
+Named(java.lang.String), matching nominal owner, Owned/Native/Concrete, original
+Local binding missing0, legacy flag true, native schema/header true. Emitted
+SOURCE Action moved missing into the callback with no outer retained copy, then
+caller reused it. Typed owned-String read IR was intact; the earlier Raw-IR
+hypothesis was disproved. Test failed in7.92s after successful unit-host build.
+
+Current verified batch:
+.tmp/a1035-string-capture-green-r1/RESULT.json
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE, final guards equal and all
+children reaped. Compiler contracts3 PASS25.46s (build+run137.87s); ordinary
+producer build204.11s. Independent original/native capture fixture1 PASS64.04s;
+callback preservation2 PASS133.94s; Numbers2 PASS21.49s; RNG1 PASS3.73s;
+CSV1 PASS10.90s. Actual RUST_MIN_STACK=8388608, explicit stable tools/offline
+build; native probe uses empty PATH, invalid JAVA_HOME and main-thread metadata.
+
+The Java fixture checks qualified/nullable capture, caller reuse, repeated
+invocations, original String identity, getter timing, getter failure before
+creation, sentinel exception identity and successful callback reuse after failure.
+Thin Rust adapter invokes SOURCE run only. Independent retained-source audit
+.tmp/a1035-actual-string-capture-native-audit.txt confirms creation copies outside
+move, invocation copies inside, current static state reads and substantive checks
+1..7. The final nonnull guard8 correctly folds from the original new String proof;
+it is not described as an additional dynamic condition.
+
+Authenticated normal pair (opt1/testfalse):
+/tmp/java2rust-a1035-string-capture-green-r1/target/debug/new-java2rust
+SHA256 81b579a3ff3294d62451a4a42f96e285f01758c2f850f373e6eb3527d39ec80f
+regular rlib same directory/libnew_java2rust.rlib
+SHA256 73c0035be2264dd0e49c62ed7568a2fca21af7e011d2cd62ed8cf3b3fed8a715
+Actual tested owner source:
+/tmp/java2rust-a1035-string-capture-green-r1/tmp/new_java2rust_batch_native_string_capture_1795957059587829114/out/generated-crate/src/generated/00001_NativeSourceStringCaptureProbe.rs
+SHA256 07f5a5c71b9d588c2fc8ab4da8f601fd663175218a863a824921427b7e5773cc
+Source/producer hashes bookended; no generated edits.
+
+Full CLI scope remains all26 original production files plus3 observers at the
+untouched1.9.0 pin. Last complete whole packet remains A1034FAIL1, not a current
+pass. Fresh whole compilation with this pair, native30 behavior, all original
+body/declaration/final assembly admission and explicit inventory limitations are
+still required. No shim or corpus swap selected; unverified array candidate
+remains unstaged. Do not execute the diagnostic caller on the failed A1034 crate.

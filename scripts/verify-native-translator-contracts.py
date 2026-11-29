@@ -571,6 +571,18 @@ UNIT_CONTRACTS['native-erased-parent-cast-contracts'] = [
 ]
 UNIT_CONTRACTS['native-object-interface-cast'].extend(
     UNIT_CONTRACTS['native-erased-parent-cast-contracts'])
+UNIT_ONLY_COHORTS.add('native-string-capture-contracts')
+COHORTS['native-string-capture-contracts'] = {}
+UNIT_CONTRACTS['native-string-capture-contracts'] = [
+    'lower::native_string_capture_contracts::attributed_string_capture_retains_the_callers_header_before_move',
+    'lower::native_string_capture_contracts::nullable_checked_string_capture_completes_once_and_retains_null',
+    'lower::native_string_capture_contracts::string_capture_requires_the_default_nominal_owner_and_actual_header',
+]
+COHORTS['native-string-capture-runtime'] = {
+    'native_string_capture_contracts': None,
+    **COHORTS['native-cli-character-capture-preservation'],
+}
+UNIT_CONTRACTS['native-string-capture-runtime'] = UNIT_CONTRACTS['native-string-capture-contracts']
 UNIT_CONTRACTS['native-completed-parent-reflection'] = [
     'completed_source_publication::contracts::completed_publication_replays_hidden_cells_and_native_empty_list',
     'completed_source_publication::contracts::completed_publication_rejects_backend_and_constructor_body_drift',

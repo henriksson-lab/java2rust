@@ -1,3 +1,13 @@
+A1035 NATIVE QUALIFIED STRING CAPTURE VERIFIED — GOAL ACTIVE
+Read docs/commons-cli-native-string-capture-checkpoint.txt. Natural original-Java
+regression reproduced attributed String capture omission; existing native header
+authority now selects outer/invocation reference copies without spelling gates.
+Compiler3, original/native fixture1 and preservation6 PASS, actual8MiB/source
+and artifact guards/reapingtrue. Actual compiled-source audit confirms nullable,
+identity/once/exception behavior. Fresh full26+3 is next; last whole remains
+A1034FAIL1, native CLI parity and exact body admission unproved. Full scope/pin,
+no-JVM runtime requirement and no autonomous shim/corpus-swap policy unchanged.
+
 A1034 FRESH COMPLETE CLI BASELINE — ONE CAPTURE ERROR
 Read docs/commons-cli-one-capture-error-baseline.txt. All29 emit; originaljavac
 and full census PASS; zero generation/parse/unsupported/stub/invalid counts.
