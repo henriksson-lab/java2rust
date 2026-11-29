@@ -39790,11 +39790,51 @@ fn outer_this_captured_field_projection(
     }
 }
 
+/// Optional observational trace. OWNER::CALLABLE::FIELD components accept
+/// `*`; owner is the current wire/declaring owner, not guessed from a path.
+/// No semantic lookup or expression lowering is performed to enable a trace.
+fn static_source_field_trace_enabled(field: &str, ctx: LowerCtx) -> bool {
+    let Ok(filter)=std::env::var("NEW_JAVA2RUST_TRACE_STATIC_SOURCE_FIELD") else { return false; };
+    let parts=filter.split("::").collect::<Vec<_>>();
+    let [owner,callable,wanted]=parts.as_slice() else {return false;};
+    let declaring=ctx.current_field_initializer.map(|(ty,_)|ty)
+        .or(ctx.inherited_method_declaring_type).or(ctx.constructor_frame_owner);
+    let owner_name=declaring.and_then(|ty|ty.source_names.as_ref().map(|names|names.canonical.as_str()))
+        .or_else(||declaring.map(|ty|ty.name.as_str())).or(ctx.current_type).unwrap_or("");
+    let callable_name=ctx.current_field_initializer.map(|(_,field)|field.name.as_str())
+        .or_else(||ctx.current_method_decl.map(|method|method.name.as_str()))
+        .or(ctx.current_method).or(ctx.current_constructor).unwrap_or("");
+    let matches=|expected:&str,actual:&str|expected=="*" || expected==actual;
+    matches(owner,owner_name)
+        && (matches(callable,callable_name)||crate::parser::to_snake_case(callable)==crate::parser::to_snake_case(callable_name))
+        && matches(wanted,field)
+}
+fn trace_static_source_field(field:&str,ctx:LowerCtx,stage:&str,detail:impl FnOnce()->String) {
+    if !static_source_field_trace_enabled(field,ctx){return;}
+    eprintln!("new_java2rust_static_source_field_trace\t{stage}\tfield={field:?} current_owner={:?} inherited_owner={:?} method={:?} initializer={:?} constructor={:?} detail={}",
+        ctx.current_type,ctx.inherited_method_declaring_type.map(|ty|&ty.name),
+        ctx.current_method_decl.map(|method|(&method.name,method.span)),
+        ctx.current_field_initializer.map(|(ty,field)|(&ty.name,&field.name,field.span,&field.original_type_use)),
+        ctx.current_constructor,detail());
+}
+fn trace_static_source_field_expr(expr:&Expr,ctx:LowerCtx,stage:&str,detail:impl FnOnce()->String) {
+    let field=match expr {Expr::FieldAccess(_,field,_)|Expr::Var(field,_)=>field,_=>return,};
+    trace_static_source_field(field,ctx,stage,||format!("expr_ptr={:p} expr={expr:?} {}",expr,detail()));
+}
+
 fn selected_source_field_missing_slot(expr:&Expr,env:&ShapeEnv,ctx:LowerCtx)->bool{
     let Expr::FieldAccess(receiver,name, _)=expr else{return false;};
-    let Some(field)=env.type_env().scoped_type_prefix_bindings()
-        .and_then(|scope|scope.source_static_field(receiver,name,env.type_env())) else{return false;};
-    !field.storage_key_unique || ctx.signatures.exact_source_field_shape(&field.declaring_owner,&field.java_name).is_none()
+    let selected=env.type_env().scoped_type_prefix_bindings()
+        .and_then(|scope|scope.source_static_field(receiver,name,env.type_env()));
+    trace_static_source_field_expr(expr,ctx,"selected-source-field",||format!("scope_present={} selected={selected:?}",env.type_env().scoped_type_prefix_bindings().is_some()));
+    let Some(field)=selected else{return false;};
+    if !field.storage_key_unique {
+        trace_static_source_field(name,ctx,"selected-source-field-refused",||"ambiguous storage key".into());
+        return true;
+    }
+    let actual=ctx.signatures.exact_source_field_shape(&field.declaring_owner,&field.java_name);
+    trace_static_source_field(name,ctx,"selected-source-field-slot",||format!("selected={field:?} exact_slot={actual:?}"));
+    actual.is_none()
 }
 
 fn lower_expr(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustExpr {
@@ -41493,6 +41533,7 @@ fn lower_field_access_expr_variant_with_refinements(
                     };
                 return field_projection(lowered_receiver, &rust_field_name);
             }
+            trace_static_source_field_expr(expr,ctx,"ordinary-value-field-fallback",||format!("receiver_ptr={:p} receiver={receiver:?} origin={:?}",receiver.as_ref(),match expr {Expr::FieldAccess(_,_,origin)=>Some(origin),_=>None}));
             // A receiver expression consumes the callback result, rather
             // than its Result carrier. Use the same value-slot discharge as
             // arguments and scalar operands before projecting the field.
@@ -44860,6 +44901,7 @@ fn existing_collection_array_plan<'a>(
     destination.ownership = OwnershipShape::Owned;
     destination.view = ViewShape::Native;
     result.native_allocation = destination.native_allocation;
+    trace_static_source_field_expr(array,ctx,"existing-array-destination-selected",||format!("parent={parent:?} destination={destination:?} component={component:?}"));
     Some(ExistingCollectionArrayPlan {
         receiver,
         array,
@@ -53408,8 +53450,9 @@ fn static_storage_owner_for_field(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<String> {
-    let owner = static_storage_owner_type_name(receiver, env, ctx)?;
+    let owner = static_storage_owner_type_name_traced(receiver, env, ctx, Some(field))?;
     if lower_java_enum_static_field_access_with_owner(receiver, field, env, ctx).is_some() {
+        trace_static_source_field(field,ctx,"static-owner-refused",||"enum variant owns this access".into());
         return None;
     }
     Some(
@@ -53437,6 +53480,7 @@ fn lower_static_storage_field_access(
         return None;
     }
     lower_declared_static_storage_field_access(&owner, field, ctx).or_else(|| {
+        trace_static_source_field(field,ctx,"static-getter-declared-declined",||format!("owner={owner:?} receiver={receiver:?}"));
         let field_name = static_storage_access_name_for_owner(&owner, field, env, ctx)?;
         let rust_owner = emitted_static_storage_rust_owner(&owner, ctx);
         Some(apply_static_initialization_result(qualified_static_storage_accessor_projection(
@@ -53467,6 +53511,7 @@ fn lower_declared_static_storage_field_access(
     }
     let field_name = static_storage_rust_field_name_for_owner(owner_ty, &field_decl.name);
     let rust_owner = emitted_static_storage_rust_owner(&owner_ty.name, ctx);
+    trace_static_source_field(field,ctx,"static-getter-declared-selected",||format!("owner={} original={:?} accessor={field_name:?} rust_owner={rust_owner:?}",owner_ty.name,owner_ty.original_declaration));
     Some(apply_static_initialization_result(qualified_static_storage_accessor_projection(
         &rust_owner,
         &field_name,
@@ -53490,6 +53535,7 @@ fn lower_static_storage_field_access_for_slot(
     let getter = apply_static_initialization_result(
         qualified_static_storage_accessor_projection(&rust_owner, &field_name), &owner, ctx,
     );
+    trace_static_source_field(field,ctx,"static-getter-slot-selected",||format!("owner={owner:?} accessor={field_name:?} actual={actual:?} slot={slot:?}"));
     // Cross-owner static reads bypass the general value-lowering tail. Their
     // selected getter still owns the same settled producer header; adapt that
     // header here without invoking its SAM or replaying the static read.
@@ -53534,15 +53580,14 @@ fn static_storage_access_name_for_owner(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<String> {
-    preferred_static_storage_context_type(owner, ctx)
-        .and_then(|owner_ty| {
-            crate::java_naming::source_static_field_decl(owner_ty, field)
-                .map(|decl| static_storage_rust_field_name_for_owner(owner_ty, &decl.name))
-        })
-        .or_else(|| {
-            env.type_static_storage_field_access_name(owner, field)
-                .map(str::to_string)
-        })
+    let declared=preferred_static_storage_context_type(owner,ctx).and_then(|ty|{
+        let field_decl=crate::java_naming::source_static_field_decl(ty,field);
+        trace_static_source_field(field,ctx,"static-access-declaration",||format!("owner={} original={:?} field={:?}",ty.name,ty.original_declaration,field_decl.map(|field|(&field.name,field.span,&field.modifiers))));
+        field_decl.map(|decl|static_storage_rust_field_name_for_owner(ty,&decl.name))
+    });
+    if declared.is_some(){return declared;}
+    let indexed=env.type_static_storage_field_access_name(owner,field).map(str::to_string);
+    trace_static_source_field(field,ctx,"static-access-index",||format!("owner={owner:?} access={indexed:?}"));indexed
 }
 
 /// Resolve static storage against the same authoritative emitted declaration
@@ -53565,12 +53610,12 @@ fn static_storage_field_shape_for_owner(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
-    ctx.signatures
-        .field_shape(owner, name)
-        .or_else(|| ctx.signatures.field_shape(owner, field))
-        .cloned()
-        .or_else(|| env.field_shape(name).cloned())
-        .or_else(|| env.field_shape(field).cloned())
+    let selected=if let Some(shape)=ctx.signatures.field_shape(owner,name){Some(("signature-access",shape))}
+        else if let Some(shape)=ctx.signatures.field_shape(owner,field){Some(("signature-field",shape))}
+        else if let Some(shape)=env.field_shape(name){Some(("env-access",shape))}
+        else {env.field_shape(field).map(|shape|("env-field",shape))};
+    trace_static_source_field(field,ctx,"static-access-actual-slot",||format!("owner={owner:?} access={name:?} selected={selected:?}"));
+    selected.map(|(_,shape)|shape.clone())
 }
 
 fn lower_local_assignment_value_expr(
@@ -54115,19 +54160,13 @@ fn find_static_storage_owner_field<'a>(
     // A primary type can also be present in a support/summary context.  That
     // makes the cross-context lookup intentionally ambiguous, but it must not
     // hide a static field declared by the program we are currently emitting.
-    let ty = preferred_static_storage_context_type(owner_name, ctx)?;
-    let (declaring, field, _) = lexical_source_field_decl(
-        static_name,
-        LowerCtx {
-            current_type: Some(&ty.name),
-            inherited_method_declaring_type: None,
-            ..ctx
-        },
-    )?;
-    field
-        .modifiers
-        .contains(&Modifier::Static)
-        .then_some((declaring, field))
+    let preferred=preferred_static_storage_context_type(owner_name,ctx);
+    trace_static_source_field(static_name,ctx,"static-declaration-owner",||format!("requested={owner_name:?} preferred={:?}",preferred.map(|ty|(&ty.name,&ty.original_declaration))));
+    let ty=preferred?;
+    let selected=lexical_source_field_decl(static_name,LowerCtx{current_type:Some(&ty.name),inherited_method_declaring_type:None,..ctx});
+    trace_static_source_field(static_name,ctx,"static-declaration-field",||format!("requested={owner_name:?} selected={:?}",selected.map(|(owner,field,_)|(&owner.name,&owner.original_declaration,&field.name,field.span,&field.modifiers,&field.original_type_use))));
+    let(declaring,field,_)=selected?;
+    field.modifiers.contains(&Modifier::Static).then_some((declaring,field))
 }
 
 fn lower_static_storage_assignment_value_expr(
@@ -54319,39 +54358,37 @@ fn lower_static_storage_assigned_value(
     wrap_optional_assignment_value_if_needed(value, env, assignment_slot, lowered_value, ctx)
 }
 
-fn static_storage_owner_type_name(
-    receiver: &Expr,
-    env: &ShapeEnv,
-    ctx: LowerCtx,
-) -> Option<String> {
-    let Expr::Var(receiver_name, _) = receiver else {
-        return source_type_name_from_expr(receiver, env, ctx);
+fn static_storage_owner_type_name(receiver:&Expr,env:&ShapeEnv,ctx:LowerCtx)->Option<String>{
+    static_storage_owner_type_name_traced(receiver,env,ctx,None)
+}
+fn static_storage_owner_type_name_traced(
+    receiver:&Expr,env:&ShapeEnv,ctx:LowerCtx,trace_field:Option<&str>,
+)->Option<String>{
+    macro_rules! trace { ($stage:expr,$($detail:tt)*)=>{if let Some(field)=trace_field {trace_static_source_field(field,ctx,$stage,||format!($($detail)*));}}; }
+    let Expr::Var(receiver_name,_) = receiver else {
+        let owner=source_type_name_from_expr(receiver,env,ctx);
+        trace!("static-owner-tree","receiver={receiver:?} selected={owner:?}");return owner;
     };
-    if env.local_type(receiver_name).is_some() {
-        return None;
+    if env.local_type(receiver_name).is_some(){
+        trace!("static-owner-refused-local","receiver={receiver:?}");return None;
     }
-    if env
-        .static_storage_field_access_name(receiver_name)
-        .is_some()
-        && let Some(shape) = static_storage_field_shape(receiver_name, env, ctx)
-        && let Some(name) = concrete_java_type_name(&shape.java_ty)
-    {
-        return Some(name.to_string());
+    if env.static_storage_field_access_name(receiver_name).is_some()
+        && let Some(shape)=static_storage_field_shape(receiver_name,env,ctx)
+        && let Some(name)=concrete_java_type_name(&shape.java_ty) {
+        trace!("static-owner-from-stored-type","receiver={receiver:?} shape={shape:?} owner={name}");return Some(name.to_string());
     }
-    if env.field_type(receiver_name).is_some() {
-        return None;
+    if env.field_type(receiver_name).is_some(){
+        trace!("static-owner-refused-field","receiver={receiver:?}");return None;
     }
-    env.type_env()
-        .static_type_alias(receiver_name)
-        .map(str::to_string)
-        .or_else(|| {
-            find_preferred_emitted_context_type_by_key(ctx, receiver_name).map(|ty| ty.name.clone())
-        })
-        .or_else(|| {
-            SourceContextOwnerKey::new(receiver_name)
-                .find_context_type(ctx)
-                .map(|ty| ty.name.clone())
-        })
+    if let Some(alias)=env.type_env().static_type_alias(receiver_name){
+        trace!("static-owner-alias","receiver={receiver:?} owner={alias}");return Some(alias.to_owned());
+    }
+    if let Some(owner)=find_preferred_emitted_context_type_by_key(ctx,receiver_name){
+        trace!("static-owner-emitted","receiver={receiver:?} owner={} original={:?}",owner.name,owner.original_declaration);return Some(owner.name.clone());
+    }
+    let owner=SourceContextOwnerKey::new(receiver_name).find_context_type(ctx);
+    trace!("static-owner-context","receiver={receiver:?} selected={:?}",owner.map(|ty|(&ty.name,&ty.original_declaration)));
+    owner.map(|ty|ty.name.clone())
 }
 
 fn source_type_name_from_expr(expr:&Expr,env:&ShapeEnv,ctx:LowerCtx)->Option<String>{
@@ -61700,6 +61737,7 @@ fn lower_argument_for_explicit_slot(
     slot: Slot,
     ctx: LowerCtx,
 ) -> RustExpr {
+    trace_static_source_field_expr(arg,ctx,"explicit-argument-entry",||format!("slot={slot:?}"));
     if let Slot::BorrowedCarrier(declared) = &slot {
         return lower_whole_carrier_argument(arg, env, declared, ctx);
     }
@@ -61733,6 +61771,7 @@ fn lower_argument_for_explicit_slot(
     if slot_target_shape(&slot).is_some_and(|shape|
         crate::effective_facts::EffectiveFacts::new(ctx.facts).native_sequence_reference_carrier(&shape.java_ty))
     {
+        trace_static_source_field_expr(arg,ctx,"explicit-argument-native-sequence-selected",||format!("slot={slot:?}"));
         return lower_expr_for_slot(arg, env, slot, ctx);
     }
     if let Some(value) =
@@ -61790,9 +61829,11 @@ fn lower_argument_for_explicit_slot(
             ctx,
             &ExprRefinements::default(),
         ) {
+            trace_static_source_field_expr(arg,ctx,"explicit-argument-field-handle-selected",||format!("slot={slot:?}"));
             return value;
         }
         if let Some(value) = lower_retained_native_carrier(arg, env, &slot, ctx) {
+            trace_static_source_field_expr(arg,ctx,"explicit-argument-retained-carrier-selected",||format!("slot={slot:?}"));
             return value;
         }
         // Factory construction must see the whole solved argument slot before
@@ -98365,6 +98406,7 @@ fn lower_expr_for_slot_with_refinements_impl(
         .or_else(|| optional_slot_non_optional_expr_shape(expr, env, &slot, shape_ctx))
         .unwrap_or_else(|| actual_shape_for_slot_expr_with_slot(expr, env, shape_ctx, &slot));
     actual = ctx.representations.current_source_slot_view(&actual, ctx.facts).unwrap_or(actual);
+    trace_static_source_field_expr(expr,ctx,"generic-slot-actual",||format!("actual={actual:?} slot={slot:?}"));
     if let Some(refined_actual) =
         refined_non_null_optional_element_shape_for_slot(expr, &actual, &slot, refinements)
     {
@@ -98718,7 +98760,9 @@ fn lower_expr_for_slot_with_refinements_impl(
         && slot_target_shape(&slot).is_some_and(|target| target.ownership == OwnershipShape::Owned);
     let copy_erased_source = copy_source_before_conversion
         && slot_target_shape(&slot).is_some_and(|target| target.ownership == OwnershipShape::Owned);
+    trace_static_source_field_expr(expr,ctx,"generic-slot-conversion-input",||format!("actual={actual:?} slot={slot:?}"));
     let plan = plan_slot_conversion(actual, slot, ctx.facts);
+    trace_static_source_field_expr(expr,ctx,"generic-slot-conversion-selected",||format!("conversion={:?}",plan.conversion()));
     if let Some(copied) = lower_live_source_parent_wrap(
         lowered_expr.clone(), &plan, copy_source_before_conversion, ctx,
     ) { return copied; }
@@ -113116,6 +113160,7 @@ fn lower_shared_native_field_handle_for_slot(
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
     let target = slot_target_shape(slot)?;
+    trace_static_source_field_expr(expr,ctx,"field-handle-consumer-entry",||format!("slot={slot:?} target={target:?}"));
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
     let target_native_reference = effective.native_shared_reference_carrier(&target.java_ty);
     if target.ownership != OwnershipShape::Owned
@@ -113123,10 +113168,13 @@ fn lower_shared_native_field_handle_for_slot(
         || !(matches!(expr, Expr::FieldAccess(_, _, _))
             || shared_self_field_read_name_with_ctx(expr, env, ctx).is_some())
     {
+        trace_static_source_field_expr(expr,ctx,"field-handle-consumer-refused",||"ownership/shared-header/field-expression precondition".into());
         return None;
     }
     let mut actual = infer_expr_shape_with_context(expr, env, ctx.expr_shape_context());
+    trace_static_source_field_expr(expr,ctx,"field-handle-consumer-actual",||format!("inferred_actual={actual:?} target={target:?}"));
     if actual.native_allocation != target.native_allocation {
+        trace_static_source_field_expr(expr,ctx,"field-handle-consumer-refused",||"actual/target allocation mismatch".into());
         return None;
     }
     let target_payload = target
@@ -113154,6 +113202,7 @@ fn lower_shared_native_field_handle_for_slot(
     // capability alone does not prove Rust Clone: legacy Object is an opaque
     // box, whose retained reference must be copied by its runtime protocol.
     let value = lower_expr_with_refinements(expr, env, ctx, refinements);
+    trace_static_source_field_expr(expr,ctx,"field-handle-child-lowered",||format!("child={:?} completion={:?} recorded_slot={:?}",emit::emit_expr(&value).chars().take(800).collect::<String>(),value.recorded_shape(),value.recorded_slot_shape()));
     let value = make_java_null_expect_catchable_in_propagating_ctx(value, ctx);
     let mut element = actual.clone();
     element.java_ty = payload;
@@ -113180,6 +113229,7 @@ fn lower_shared_native_field_handle_for_slot(
     };
     actual.ownership = OwnershipShape::Owned;
     let value = RustExpr::shaped_as(RustExprShape::OwnedRecovery, Some(actual.clone()), value);
+    trace_static_source_field_expr(expr,ctx,"field-handle-consumer-selected",||format!("copied_actual={actual:?} slot={slot:?}"));
     Some(apply_expr_to_slot_via_plan(value, actual, slot, ctx.facts))
 }
 

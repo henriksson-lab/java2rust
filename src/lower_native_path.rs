@@ -13,14 +13,20 @@ pub(super) fn native_string_type(ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx) -
         ty, &crate::effective_facts::EffectiveFacts::new(ctx.facts),
     ).is_some()
 }
-fn selected(ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx) -> bool {
-    !java_type_is_in_scope_type_parameter(ty, ctx)
-        && !crate::stdlib::programs_declare_java_platform_facade_support_type(&[
-            ctx.program, ctx.support_local_type_program, ctx.source_summary_type_program,
-        ])
-        && crate::external_original_reference_provider::selected(ty, env.type_env(), ctx.facts)
-            .is_some_and(|recipe| recipe.is_default_native_unix_path())
+fn selected_path_receipt(ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx) -> Result<(), &'static str> {
+    if java_type_is_in_scope_type_parameter(ty, ctx) { return Err("path_type_parameter"); }
+    if crate::stdlib::programs_declare_java_platform_facade_support_type(&[
+        ctx.program, ctx.support_local_type_program, ctx.source_summary_type_program,
+    ]) { return Err("source_platform_facade_support"); }
+    if !crate::external_original_reference_provider::selected(ty, env.type_env(), ctx.facts)
+        .is_some_and(|recipe| recipe.is_default_native_unix_path())
+    { return Err("default_native_path_receipt_absent"); }
+    Ok(())
 }
+fn selected(ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx) -> bool {
+    selected_path_receipt(ty, env, ctx).is_ok()
+}
+
 fn lexical_name(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Var(name, _) => Some(name.clone()),
@@ -28,19 +34,41 @@ fn lexical_name(expr: &Expr) -> Option<String> {
         _ => None,
     }
 }
-fn paths_target(target: &str, env: &ShapeEnv, ctx: LowerCtx) -> bool {
+fn paths_target_selection(target: &str, env: &ShapeEnv, ctx: LowerCtx) -> Result<(), &'static str> {
     let types = env.type_env();
     let first = target.split('.').next().unwrap_or(target);
-    if types.local_type(first).is_some() || types.is_type_parameter_name(first)
-        || types.local_type_prefix_blocks(target)
-        || crate::call_plan::java_type_owner_is_parsed_source(target, types, ctx.facts)
-    { return false; }
-    let scoped = types.scoped_type_prefix_bindings().and_then(|scope| scope.get(first));
-    if scoped.is_some_and(|binding| binding.is_none()) { return false; }
-    let owner = types.static_type_alias(target).or_else(|| scoped.flatten()).unwrap_or(target);
-    matches!(owner, "Paths" | "java.nio.file.Paths")
-        && !crate::call_plan::java_type_owner_is_parsed_source(owner, types, ctx.facts)
-        && selected(&path_type(), env, ctx)
+    if types.local_type(first).is_some() {
+        return Err("receiver_local_value");
+    }
+    if types.is_type_parameter_name(first) {
+        return Err("receiver_type_parameter");
+    }
+    if types.local_type_prefix_blocks(target) {
+        return Err("receiver_blocked_type_prefix");
+    }
+    if crate::call_plan::java_type_owner_is_parsed_source(target, types, ctx.facts) {
+        return Err("receiver_source_owner");
+    }
+    let scoped = types
+        .scoped_type_prefix_bindings()
+        .and_then(|scope| scope.get(first));
+    if scoped.is_some_and(|binding| binding.is_none()) {
+        return Err("receiver_ambiguous_type_prefix");
+    }
+    let owner = types
+        .static_type_alias(target)
+        .or_else(|| scoped.flatten())
+        .unwrap_or(target);
+    if !matches!(owner, "Paths" | "java.nio.file.Paths") {
+        return Err("receiver_foreign_owner");
+    }
+    if crate::call_plan::java_type_owner_is_parsed_source(owner, types, ctx.facts) {
+        return Err("selected_receiver_source_owner");
+    }
+    selected_path_receipt(&path_type(), env, ctx)
+}
+fn paths_target(target: &str, env: &ShapeEnv, ctx: LowerCtx) -> bool {
+    paths_target_selection(target, env, ctx).is_ok()
 }
 
 /// Synthetic ordinary Java call: all selected SOURCE callback result coercions
@@ -61,39 +89,215 @@ pub(super) fn method_reference_lambda(arg: &Expr, inputs: &[JavaType], env: &Sha
     })) })
 }
 
-#[derive(Clone, Copy)]
-enum Tail { Expanded, Fixed }
-fn factory(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<Tail> {
-    let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return None; };
-    if name != "get" || args.is_empty() || !paths_target(&lexical_name(receiver)?, env, ctx) { return None; }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tail {
+    Expanded,
+    Fixed,
+}
+
+/// The natural selector alone determines admission. Diagnostics consume its
+/// result; they never substitute inferred operands or a different context.
+fn factory_selection(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Result<Tail, &'static str> {
+    let Expr::Call {
+        receiver: Some(receiver),
+        name,
+        args,
+        resolved,
+        ..
+    } = expr
+    else {
+        return Err("not_receiver_call");
+    };
+    if name != "get" {
+        return Err("written_method_not_get");
+    }
+    if args.is_empty() {
+        return Err("missing_first_operand");
+    }
+    let target = lexical_name(receiver).ok_or("nonlexical_receiver")?;
+    paths_target_selection(&target, env, ctx)?;
     let string = |ty: &JavaType| native_string_type(ty, env, ctx);
     let array = |ty: &JavaType| matches!(crate::types::without_nullable(ty), JavaType::Array(child) if string(child));
     if let Some(call) = resolved {
-        if call.kind != crate::java_ir::CallKind::Static || !call.invocation_is_consistent()
-            || !matches!(call.declaring_type.as_str(), "Paths" | "java.nio.file.Paths")
-            || crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type, env.type_env(), ctx.facts)
-        { return None; }
+        if call.kind != crate::java_ir::CallKind::Static {
+            return Err("resolved_not_static");
+        }
+        if !call.invocation_is_consistent() {
+            return Err("resolved_invocation_inconsistent");
+        }
+        if !matches!(
+            call.declaring_type.as_str(),
+            "Paths" | "java.nio.file.Paths"
+        ) {
+            return Err("resolved_foreign_declaring_owner");
+        }
+        if crate::call_plan::java_type_owner_is_parsed_source(
+            &call.declaring_type,
+            env.type_env(),
+            ctx.facts,
+        ) {
+            return Err("resolved_source_declaring_owner");
+        }
         if let Some(invocation) = &call.invocation {
             let params = &invocation.declaration.declared_params;
-            if invocation.declaration.java_name != "get" || params.len() != 2
-                || !string(&params[0].ty) || !array(&params[1].ty) || !params[1].is_varargs { return None; }
+            if invocation.declaration.java_name != "get" {
+                return Err("original_declaration_method_not_get");
+            }
+            if params.len() != 2 {
+                return Err("original_declaration_arity_not_two");
+            }
+            if !string(&params[0].ty) {
+                return Err("original_first_formal_not_native_string");
+            }
+            if !array(&params[1].ty) {
+                return Err("original_second_formal_not_native_string_array");
+            }
+            if !params[1].is_varargs {
+                return Err("original_second_formal_not_varargs");
+            }
             return match &invocation.layout {
-                crate::java_ir::InvocationLayout::Fixed if args.len() == 2 => Some(Tail::Fixed),
-                crate::java_ir::InvocationLayout::ExpandedVarargs { fixed_count: 1, component_type, .. }
-                    if string(component_type) => Some(Tail::Expanded),
-                _ => None,
+                crate::java_ir::InvocationLayout::Fixed if args.len() == 2 => Ok(Tail::Fixed),
+                crate::java_ir::InvocationLayout::ExpandedVarargs {
+                    fixed_count: 1,
+                    component_type,
+                    ..
+                } if string(component_type) => Ok(Tail::Expanded),
+                _ => Err("original_invocation_layout_or_component"),
             };
         }
-        // An arity-only selection must still identify the exact factory descriptor.
-        if call.arg_target_types.len() != 2 || !string(&call.arg_target_types[0])
-            || !array(&call.arg_target_types[1]) { return None; }
+        if call.arg_target_types.len() != 2 {
+            return Err("arity_only_formals_not_two");
+        }
+        if !string(&call.arg_target_types[0]) {
+            return Err("arity_only_first_formal_not_native_string");
+        }
+        if !array(&call.arg_target_types[1]) {
+            return Err("arity_only_second_formal_not_native_string_array");
+        }
     }
-    // The selected builtin recipe proves the only String factory descriptor.
-    // URI is a distinct unary overload; unknown/null scalar types are not String.
-    if !string(&crate::types::infer_expr_type(&args[0], env.type_env())) { return None; }
-    if args.len() == 2 && (array(&crate::types::infer_expr_type(&args[1], env.type_env())) || matches!(args[1], Expr::Literal(Literal::Null))) { return Some(Tail::Fixed); }
-    args[1..].iter().all(|arg| string(&crate::types::infer_expr_type(arg, env.type_env()))
-        || matches!(arg, Expr::Literal(Literal::Null))).then_some(Tail::Expanded)
+    if !string(&crate::types::infer_expr_type(&args[0], env.type_env())) {
+        return Err("inferred_first_operand_not_native_string");
+    }
+    if args.len() == 2
+        && (array(&crate::types::infer_expr_type(&args[1], env.type_env()))
+            || matches!(args[1], Expr::Literal(Literal::Null)))
+    {
+        return Ok(Tail::Fixed);
+    }
+    if !args[1..].iter().all(|arg| {
+        string(&crate::types::infer_expr_type(arg, env.type_env()))
+            || matches!(arg, Expr::Literal(Literal::Null))
+    }) {
+        return Err("expanded_operand_not_native_string");
+    }
+    Ok(Tail::Expanded)
+}
+
+const FACTORY_TRACE_ENV: &str = "NEW_JAVA2RUST_TRACE_NATIVE_PATH_FACTORY";
+thread_local! {
+    static FACTORY_TRACE_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    #[cfg(test)]
+    static FACTORY_TRACE_OVERRIDE: std::cell::RefCell<Option<Option<String>>> = const { std::cell::RefCell::new(None) };
+}
+fn factory_trace_filter() -> Option<String> {
+    #[cfg(test)]
+    if let Some(value) = FACTORY_TRACE_OVERRIDE.with(|value| value.borrow().clone()) {
+        return value;
+    }
+    std::env::var(FACTORY_TRACE_ENV).ok()
+}
+/// Literal substring filters: owner#method[#lexical_receiver]. Empty components
+/// match any value, but an entirely empty filter is deliberately disabled.
+fn factory_trace_matches(filter: &str, expr: &Expr, ctx: LowerCtx) -> bool {
+    let fields = filter.split('#').collect::<Vec<_>>();
+    if !(2..=3).contains(&fields.len()) || fields.iter().all(|field| field.is_empty()) {
+        return false;
+    }
+    let Expr::Call { receiver, .. } = expr else {
+        return false;
+    };
+    ctx.current_type.unwrap_or("").contains(fields[0])
+        && ctx.current_method.unwrap_or("").contains(fields[1])
+        && fields.get(2).is_none_or(|filter| {
+            receiver
+                .as_deref()
+                .and_then(lexical_name)
+                .is_some_and(|name| name.contains(filter))
+        })
+}
+fn factory_trace_record(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    selection: Result<Tail, &'static str>,
+) -> serde_json::Value {
+    let types = env.type_env();
+    let Expr::Call {
+        receiver,
+        name,
+        args,
+        resolved,
+        ..
+    } = expr
+    else {
+        unreachable!("filtered actual call");
+    };
+    let target = receiver.as_deref().and_then(lexical_name);
+    let first = target
+        .as_deref()
+        .map(|target| target.split('.').next().unwrap_or(target));
+    let scoped = first.and_then(|first| {
+        types
+            .scoped_type_prefix_bindings()
+            .and_then(|scope| scope.get(first))
+    });
+    let actual_first = args.first().map(|arg| {
+        let inferred = crate::types::infer_expr_type(arg, types);
+        let physical = physical_call_value_shape(arg, env, ctx);
+        serde_json::json!({"expression":format!("{arg:?}"), "inferred_java_type":format!("{inferred:?}"),
+            "physical_shape":format!("{physical:?}"), "nominal_java_type":format!("{:?}",physical.nominal_java_type()),
+            "inferred_native_string_selected":native_string_type(&inferred,env,ctx)})
+    });
+    serde_json::json!({"schema":"java2rust.native-path-factory-observation.v1",
+        "authority":"observation only; natural selector result unchanged",
+        "current_owner":ctx.current_type,"current_method":ctx.current_method,
+        "current_declared_method":ctx.current_method_decl.map(|method|method.name.as_str()),
+        "current_declared_rust_method":ctx.current_method_decl.and_then(|method|method.rust_name.as_deref()),
+        "expression":format!("{expr:?}"),"written_name":name,"lexical_receiver":target,
+        "receiver_local_type":first.and_then(|name|types.local_type(name)).map(|ty|format!("{ty:?}")),
+        "receiver_type_parameter":first.is_some_and(|name|types.is_type_parameter_name(name)),
+        "receiver_blocked_prefix":target.as_deref().is_some_and(|name|types.local_type_prefix_blocks(name)),
+        "receiver_scoped_type_prefix":format!("{scoped:?}"),
+        "receiver_static_type_alias":target.as_deref().and_then(|name|types.static_type_alias(name)),
+        "receiver_source_owner":target.as_deref().is_some_and(|name|crate::call_plan::java_type_owner_is_parsed_source(name,types,ctx.facts)),
+        "path_type_parameter":java_type_is_in_scope_type_parameter(&path_type(),ctx),
+        "source_platform_facade":crate::stdlib::programs_declare_java_platform_facade_support_type(&[ctx.program,ctx.support_local_type_program,ctx.source_summary_type_program]),
+        "default_native_unix_path_receipt":crate::external_original_reference_provider::selected(&path_type(),types,ctx.facts).is_some_and(|recipe|recipe.is_default_native_unix_path()),
+        "resolved_call":resolved.as_ref().map(|call|format!("{call:?}")),
+        "resolved_invocation_consistent":resolved.as_ref().map(|call|call.invocation_is_consistent()),
+        "actual_first_operand":actual_first,
+        "outcome":match selection {Ok(Tail::Fixed)=>"accepted_fixed",Ok(Tail::Expanded)=>"accepted_expanded",Err(reason)=>reason}
+    })
+}
+struct FactoryTraceLease;
+impl Drop for FactoryTraceLease {
+    fn drop(&mut self) {
+        FACTORY_TRACE_ACTIVE.with(|active| active.set(false));
+    }
+}
+fn factory(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<Tail> {
+    let selection = factory_selection(expr, env, ctx);
+    if matches!(expr, Expr::Call { .. })
+        && !FACTORY_TRACE_ACTIVE.with(|active| active.get())
+        && let Some(filter) = factory_trace_filter()
+        && factory_trace_matches(&filter, expr, ctx)
+    {
+        FACTORY_TRACE_ACTIVE.with(|active| active.set(true));
+        let _lease = FactoryTraceLease;
+        let observation = factory_trace_record(expr, env, ctx, selection);
+        eprintln!("native_path_factory_observation\t{observation}");
+    }
+    selection.ok()
 }
 
 pub(super) fn factory_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<RustSlotShape> {
@@ -337,3 +541,7 @@ mod contracts {
         assert!(getter_shape(&crate::parser::parse_expr("path.toUri()"), &env, ctx).is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "lower_native_path_trace_contracts.rs"]
+mod trace_contracts;

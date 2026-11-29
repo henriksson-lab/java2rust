@@ -1,3 +1,13 @@
+A1017/A1018 NULLABLE SOURCE RESULT STORAGE VERIFIED — GOAL ACTIVE
+Read docs/commons-cli-nullable-source-result-checkpoint.txt. Unresolved chained
+callback uses no longer fabricate nonnull storage evidence. Compiler14, fresh
+normal original/native converter1, static trace equality3 and selected
+preservation6 PASS, actual8MiB and final guards/reapingtrue. Explicit external
+contracts and nonnull factories preserved; no blanket nullable-filter removal.
+Actual full-packet CLI confirmation, array-child/static/platform/equality/
+reflection/admission work and all final acceptance gates remain open. Latest
+full crate compile remains historical A1010FAIL6. No JVM runtime fallback.
+
 A1015/A1016 AUTHENTIC FULL-CONTEXT DIAGNOSIS VERIFIED — GOAL ACTIVE
 Read docs/commons-cli-full-context-diagnostic-checkpoint.txt. New diagnostic-only
 output selection retains all29 preparation/deployment inputs; lib3/main2 and

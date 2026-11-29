@@ -461,6 +461,30 @@ UNIT_CONTRACTS['native-cli-primary-selection-diagnostics'] = [
 ]
 
 
+UNIT_ONLY_COHORTS.add('native-cli-first-refusal-diagnostics')
+COHORTS['native-cli-first-refusal-diagnostics'] = {}
+UNIT_CONTRACTS['native-cli-first-refusal-diagnostics'] = [
+    'signature::tests::external_argument_constraints_require_a_contract_for_unknown_slots',
+    'signature::tests::external_constructor_argument_facts_shape_source_bindings',
+    'signature::tests::external_argument_unknown_nullability_fact_keeps_non_null_default',
+    'signature::tests::external_argument_nullable_fact_overrides_non_null_default',
+    'signature::tests::native_callback_argument_effects_reuse_builtin_evidence_without_materialized_pack',
+    *('lower::native_path::trace_contracts::' + name for name in (
+        'original_path_factory_trace_preserves_selected_shape_and_rust_output',
+        'original_path_factory_trace_records_first_refusal_without_admitting_uri',
+        'path_factory_trace_filters_current_owner_method_and_receiver_without_global_env_mutation',
+    )),
+    *('signature::nullable_source_result_diagnostics::' + name for name in (
+        'original_nullable_source_converter_argument_result_diagnostic',
+        'original_nullable_source_guarded_string_consumer_result_diagnostic',
+        'original_nullable_source_converter_direct_return_control',
+        'original_nonnull_source_string_factory_control',
+        'content_read_without_external_contract_does_not_prove_binding_nonnull',
+        'source_string_argument_does_not_borrow_builtin_char_at_contract',
+    )),
+]
+
+
 UNIT_ONLY_COHORTS.add('diagnostic-output-selection')
 COHORTS['diagnostic-output-selection'] = {}
 UNIT_CONTRACTS['diagnostic-output-selection'] = [
@@ -469,6 +493,7 @@ UNIT_CONTRACTS['diagnostic-output-selection'] = [
     'diagnostic_output_contracts::diagnostic_invalid_selection_and_all_inputs_never_erase_scope',
 ]
 COHORTS['diagnostic-output-cli'] = {}
+COHORTS['native-cli-static-field-trace'] = {'native_nullable_source_converter_contracts': None}
 CLI_UNIT_CONTRACTS = {
     'diagnostic-output-cli': [
         'diagnostic_output_contracts::diagnostic_output_cli_rejects_deployment_filter_combination',
@@ -729,6 +754,82 @@ def diagnostic_output_cli_smoke(source, build, work, cli, env, tools, result, ru
     save()
 
 
+def static_source_field_trace_observational_contract(build, cli, run, result, save):
+    from pathlib import Path
+    import hashlib
+    root = build / 'static-source-field-trace-contract'
+    primary = root / 'java/trace'
+    primary.mkdir(parents=True)
+    sources = {
+        'Util.java': 'package trace; final class Util { static final String[] EMPTY = {}; }\n',
+        'Probe.java': '''package trace;
+import static trace.Util.EMPTY;
+import java.util.ArrayList;
+import java.util.List;
+public class Probe {
+ private final List<String> values = new ArrayList<>();
+ public String[] getValues() { return values.isEmpty() ? null : values.toArray(EMPTY); }
+ public String[] local(String[] EMPTY) { return EMPTY; }
+}
+''',
+    }
+    for name, text in sources.items():
+        (primary / name).write_text(text, encoding='utf-8')
+    input_rows = {str(primary / name): hashlib.sha256(text.encode()).hexdigest() for name, text in sources.items()}
+    result.setdefault('guarded_smoke_inputs', {}).update(input_rows)
+    jdk = '/usr/lib/jvm/java-19-openjdk-amd64'
+    observations = {}
+    for label, selector in [('off', ''), ('on', '*::getValues::EMPTY'), ('nonmatch', '*::otherMethod::EMPTY')]:
+        output = root / label
+        workspace = root / ('original-' + label)
+        command = [cli, 'translate-batch', '--primary', str(primary), '--out-dir', str(output),
+                   '--diagnostic-output-primary-file', str(primary / 'Probe.java'), '--jobs', '1']
+        overrides = dict(JAVA_HOME=jdk, JAVA2RUST_ORIGINAL_ANALYSIS_JDK=jdk,
+            JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_JDK=jdk,
+            JAVA2RUST_ORIGINAL_ANALYSIS_WORKSPACE=str(workspace),
+            JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_WORKSPACE=str(workspace),
+            NEW_JAVA2RUST_TRACE_STATIC_SOURCE_FIELD=selector)
+        entry = run('static-source-field-trace-' + label, command, env_overrides=overrides)
+        log = Path(result['source']).parent / ('static-source-field-trace-' + label + '.stderr')
+        trace = [line for line in log.read_text().splitlines()
+                 if line.startswith('new_java2rust_static_source_field_trace\t')]
+        rust = {path.name: path.read_bytes() for path in (output / 'generated').glob('*.rs')}
+        if len(rust) != 1:
+            raise RuntimeError('trace contract did not lower exactly original Probe')
+        statuses = (output / 'status.tsv').read_text().splitlines()[1:]
+        if len(statuses) != 1:
+            raise RuntimeError('trace contract actual status census differs')
+        # Paths differ per run; preserve and compare all diagnostics/counters.
+        diagnostics = [row.split('\t')[2:] for row in statuses]
+        observations[label] = dict(rust=rust, diagnostics=diagnostics, trace=trace)
+        entry['trace_line_count'] = len(trace)
+    if not observations['on']['trace']:
+        raise RuntimeError('positive filtered natural-decision trace did not run')
+    if observations['off']['trace'] or observations['nonmatch']['trace']:
+        raise RuntimeError('disabled/nonmatching trace emitted targeted observations')
+    for label in ('on', 'nonmatch'):
+        if observations[label]['rust'] != observations['off']['rust']:
+            raise RuntimeError('observational tracing changed emitted Rust')
+        if observations[label]['diagnostics'] != observations['off']['diagnostics']:
+            raise RuntimeError('observational tracing changed diagnostics/counters')
+    stages = {line.split('\t')[1] for line in observations['on']['trace']}
+    if 'existing-array-destination-selected' not in stages or 'explicit-argument-entry' not in stages:
+        raise RuntimeError('trace did not cover actual original destination/consumer handoff')
+    if not ({'field-handle-consumer-selected', 'generic-slot-conversion-selected',
+             'static-getter-slot-selected', 'explicit-argument-native-sequence-selected',
+             'explicit-argument-retained-carrier-selected', 'explicit-argument-field-handle-selected'} & stages):
+        raise RuntimeError('trace did not reach a natural selected consumer')
+    for path, expected in input_rows.items():
+        if hashlib.sha256(Path(path).read_bytes()).hexdigest() != expected:
+            raise RuntimeError('trace test altered original input')
+    result['static_source_field_trace_contract'] = dict(
+        scope='Observational emission equality only; no native/corpus acceptance',
+        source_sha256=input_rows, trace_on_stages=sorted(stages),
+        generated_sha256={name: hashlib.sha256(data).hexdigest()
+                          for name, data in observations['off']['rust'].items()},
+        trace_off_on_nonmatch_rust_and_diagnostics_equal=True)
+    save()
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
@@ -970,6 +1071,9 @@ def main():
             if not entry['verdict']['exact_nonzero_pass']:
                 raise RuntimeError('CLI unit contract verdict failed')
             diagnostic_output_cli_smoke(source, build, work, cli, env, tools, result, run, save, guard)
+        if args.cohort == 'native-cli-static-field-trace':
+            result['scope'] = 'Static Source field trace emission equality only; no native or full CLI acceptance'
+            static_source_field_trace_observational_contract(build, cli, run, result, save)
         save()
         for name, selection in COHORTS[args.cohort].items():
             host=build/'hosts'/name

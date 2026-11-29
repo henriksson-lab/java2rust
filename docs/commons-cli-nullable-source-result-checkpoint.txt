@@ -1,0 +1,59 @@
+A1017/A1018 NULLABLE SOURCE RESULT STORAGE VERIFIED — GOAL ACTIVE
+Compiler contracts PASS14; original/native converter case PASS1; selected
+preservation PASS6. This is not complete Commons CLI acceptance.
+
+Problem and general repair:
+A nullable Source getter result became a required String local when subsequently
+passed to a chained Source Converter.apply call. The resulting eager null error
+occurred before the Java try block, making the lazy fallback unreachable.
+The measured usage record identifies apply's receiver as absent/Unknown, not a
+KnownContentRead receiver. An ownerless external-argument default invented
+DefinitelyNonNull evidence; the local filter then removed genuine MaybeNull.
+Require an actual external/native contract before adding that argument evidence.
+Preserve explicit ownerless facts and nonnull factories. Native charAt and raw
+builtin effect fallback also obey existing Source-owner precedence. The local
+factory filter itself is unchanged; this does not prove all possible consumer
+constraints are initializer evidence.
+
+Evidence:
+ .tmp/a1017-cli-first-refusal-units-r4: PASS14, actual RUST_MIN_STACK=8388608,
+ final source guards equal and all started children reaped. Exact Source
+ converter/direct-return/guarded-consumer cases retain nullable storage; genuine
+ factory stays required. Include ownerless/unmodeled and Source String shadow
+ negatives, explicit external nullable/nonnull controls, and Path trace tests.
+ Earlier failed diagnostics remain preserved. Compiler host artifacts retired
+ for space; immutable sources, results and logs remain.
+
+ .tmp/a1018-cli-nullable-static-runtime-r1: fresh ordinary opt1 CLI/library,
+ guarded PASS. Static Source field tracing off/on/nonmatch produces identical
+ Rust and diagnostic counts. Enabled trace records actual selection/accessor/
+ array-destination/argument-consumer decisions; it does not admit new constructs.
+ NativeNullableSourceConverterProbe independently passes original Java and
+ generated Rust (native outer case93.84s): lazy fallback, original owner/String
+ identity, mutation/call counts, null converter result and precise getter/
+ fallback/converter exception boundaries. Thin native launcher has empty PATH
+ and invalid JAVA_HOME. The fixture uses a nullable String field getter; it
+ does not stand in for the production array-element getter.
+
+ CLI /tmp/java2rust-a1018-cli-nullable-static-runtime-r1/target/debug/new-java2rust
+ SHA256 15afcd9e57e7aa9117638a75cfc311c52111a8e60ba60cc49ff86ee86061555b
+ regular rlib in the same directory/libnew_java2rust.rlib
+ SHA256 279ef974b93fb9f4b44558754150e5c9c847ebc93eadc745613d07b55fedd761
+ Cargo role/profile and compiled dependency provenance retained. Older A1013
+ and A1015 producer targets retired; their measurements are historical.
+
+ .tmp/a1018-cli-preservation-r1: same authenticated pair, PASS6 across4 hosts:
+ callback nulls/captured aliases/reentry2, Numbers initializer failure/lexical
+ owner2, RNG retained array constructor1, CSV erased array owner1. These are
+ selected contract checks, not fresh complete passes for those libraries.
+ Both normal checkpoints record actual8MiB, final guards equal and reapingtrue.
+ Closed native Cargo libraries retired and immutable data deduplicated without
+ changing Java/Rust bodies, native executable or producer/host bytes.
+
+Remaining delivery gates:
+Fresh full-packet CLI confirmation is still required. Latest full generated
+crate measurement remains historical A1010FAIL6; A1016 selected output was
+diagnostic only. Source static arrays, Paths/Files, Properties equality,
+nullable array-child transport, known-class reflective construction and final
+body admission/parity remain open. All26 production files, pinned inputs,
+native-only runtime requirement and original acceptance gates remain intact.
