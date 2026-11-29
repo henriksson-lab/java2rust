@@ -30096,7 +30096,7 @@ class BulkAddAllBorrowed {
     }
 
     #[test]
-    fn external_argument_constraints_default_unknown_slots_to_non_null() {
+    fn external_argument_constraints_require_a_contract_for_unknown_slots() {
         let binding = BindingUseFacts::new(
             "callback",
             None,
@@ -30116,7 +30116,7 @@ class BulkAddAllBorrowed {
         let constraints = external_argument_binding_constraints(&binding, &FactSet::default());
 
         assert!(
-            constraints.contains(&SignatureConstraint::RequiredStorageNullability(
+            !constraints.contains(&SignatureConstraint::RequiredStorageNullability(
                 NullabilityState::DefinitelyNonNull
             ))
         );
@@ -37225,8 +37225,10 @@ pub(crate) fn external_argument_binding_constraints(
             external_constructor_argument_effect_constraints_for_binding(&effect, binding.java_ty())
         })
         .unwrap_or_default();
-        if *boundary == CallArgumentBoundary::Unknown
-            && effect.is_none()
+        // A content-read classification describes a use, not a nonnull
+        // producer. SOURCE calls also carry this classification. Require an
+        // actual external/native contract before assigning binding evidence.
+        if effect.is_none()
             && native_collection_constraints.is_empty()
             && constructor_constraints.is_empty()
             && !native_java_argument_is_modeled_by_lowering(
@@ -37235,6 +37237,7 @@ pub(crate) fn external_argument_binding_constraints(
                 *arg_count,
                 *arg_index,
                 binding.java_ty(),
+                facts,
             )
             && !unknown_external_argument_default_non_null_applies(
                 receiver_type.as_ref(),
@@ -37280,9 +37283,12 @@ fn native_java_argument_is_modeled_by_lowering(
     arg_count: usize,
     arg_index: usize,
     binding_java_ty: &JavaType,
+    facts: &FactSet,
 ) -> bool {
     matches!((name, arg_count, arg_index), ("charAt" | "char_at", 1, 0))
-        && receiver_type.is_some_and(signature_java_type_is_string_type)
+        && receiver_type.is_some_and(|ty| signature_java_type_is_string_type(ty)
+            && external_api_receiver_type_key_without_type_env(ty).is_some_and(|owner|
+                facts.model_fact_applies_to_owner(&owner, FactProvenance::BuiltinExternalModel)))
         && java_type_boxed_primitive_storage(binding_java_ty) == Some(PrimitiveType::Int)
 }
 
@@ -37427,7 +37433,9 @@ fn unknown_external_argument_default_non_null_applies(
     facts: &FactSet,
 ) -> bool {
     let Some(receiver_type) = receiver_type else {
-        return true;
+        // An unresolved/chained receiver supplies no external owner contract.
+        // Explicit ownerless argument facts were already considered above.
+        return false;
     };
     let Some(receiver_key) = external_api_receiver_type_key_without_type_env(receiver_type) else {
         return false;
@@ -37435,8 +37443,9 @@ fn unknown_external_argument_default_non_null_applies(
     facts
         .external_api_effect_for_receiver(Some(&receiver_key), name)
         .is_some()
-        || crate::external_packs::external_api_effect_for_receiver(Some(&receiver_key), name)
-            .is_some()
+        || (facts.model_fact_applies_to_owner(&receiver_key, FactProvenance::BuiltinExternalModel)
+            && crate::external_packs::external_api_effect_for_receiver(Some(&receiver_key), name)
+                .is_some())
 }
 
 fn facade_abi_argument_binding_constraints(
