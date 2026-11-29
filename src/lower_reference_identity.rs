@@ -397,6 +397,12 @@ pub(super) fn lower(
     if !matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
         return None;
     }
+    // A selected default Object upcast changes the Java view, not its
+    // physical reference owner. Plan and snapshot the SAME actual operand;
+    // otherwise a real Rc/Arc can enter the legacy Box<Any> consumer and its
+    // as_ref projection discards precisely the owning header we must retain.
+    let left = native_platform_object_upcast_operand(left, env, ctx);
+    let right = native_platform_object_upcast_operand(right, env, ctx);
     let left_null = matches!(left, Expr::Literal(Literal::Null));
     let right_null = matches!(right, Expr::Literal(Literal::Null));
     // Null comparisons retain the peer too: its read can throw or reenter.
@@ -612,5 +618,132 @@ mod native_file_identity_contracts {
         }
         let foreign = RustSlotShape::for_storage(crate::parser::parse_type("foreign.File"));
         assert!(plan(&foreign, &env, ctx).is_none());
+    }
+}
+
+#[cfg(test)]
+mod object_upcast_contracts {
+    use super::*;
+    const SOURCE: &str = r#"
+interface Producer<T,E extends Throwable>{T apply(String text)throws E;}
+class Owner implements Producer<Object,RuntimeException>{
+ final String value=new String("retained");int calls;
+ public Object apply(String text){calls++;return value;}
+}
+class P {
+ static Owner current;
+ static int reads;
+ static Owner read(boolean fail){reads++;if(fail)throw new IllegalStateException();return current;}
+ static boolean required(Producer<Object,RuntimeException> producer,Owner owner){return producer==(Object)owner;}
+ static boolean nullable(Producer<Object,RuntimeException> producer,Owner owner){return producer==(Object)(Object)owner;}
+ static boolean checked(Producer<Object,RuntimeException> producer){return producer==(Object)read(false);}
+ static boolean absent(Producer<Object,RuntimeException> producer){return producer==(Object)null;}
+ static int run(){Owner owner=new Owner();current=owner;Producer<Object,RuntimeException> p=owner;owner.calls++;return required(p,owner)?owner.calls:0;}
+}
+"#;
+    fn prepared(
+        source: &str,
+        name: &str,
+    ) -> (LowerCtx<'static>, ShapeEnv, &'static Expr, &'static Expr) {
+        let batch =
+            native_path_original_contracts::prepared_original_batch(vec![("P.java", source)]);
+        let (ctx, env, method) =
+            native_path_original_contracts::prepared_batch_method(batch, "P", name);
+        let Stmt::Return(Some(Expr::Binary { left, right, .. })) =
+            &method.body.as_ref().unwrap().statements[0]
+        else {
+            panic!("original reference comparison")
+        };
+        (ctx, env, left, right)
+    }
+    #[test]
+    fn original_object_upcast_identity_uses_actual_managed_header_before_legacy_planning() {
+        for name in ["required", "nullable", "checked"] {
+            let (ctx, env, left, right) = prepared(SOURCE, name);
+            let normalized = native_platform_object_upcast_operand(right, &env, ctx);
+            assert!(
+                !std::ptr::eq(normalized, right),
+                "genuine default Object cast normalizes: {name}"
+            );
+            let value = lower(
+                BinaryOp::Eq,
+                left,
+                right,
+                &env,
+                ctx,
+                &ExprRefinements::default(),
+            )
+            .expect("actual source header comparison");
+            let text = emit::emit_expr(&value);
+            assert!(
+                text.contains("java_reference_equals") && text.contains("Clone>::clone"),
+                "{name}: {text}"
+            );
+            assert!(
+                !text.contains("java_try_retain_reference_identity")
+                    && !text.contains("compile_error!"),
+                "native managed owner cannot use legacy Any/payload identity: {name}: {text}"
+            );
+            if name == "checked" {
+                assert_eq!(text.matches("::read(").count(), 1, "{text}");
+            }
+        }
+        let (ctx, env, left, right) = prepared(SOURCE, "absent");
+        let value = lower(
+            BinaryOp::Eq,
+            left,
+            right,
+            &env,
+            ctx,
+            &ExprRefinements::default(),
+        )
+        .expect("Object null remains Java null");
+        let text = emit::emit_expr(&value);
+        assert!(
+            text.contains("__java_null_reference") && !text.contains("NullPointerException"),
+            "{text}"
+        );
+    }
+    #[test]
+    fn original_object_upcast_normalization_refuses_source_binder_and_same_rust_backend() {
+        let (ctx, env, _, right) = prepared(SOURCE, "required");
+        for provenance in [
+            crate::facts::FactProvenance::UserOverride,
+            crate::facts::FactProvenance::ExternalLibraryPack,
+        ] {
+            let mut facts = ctx.facts.clone();
+            facts.external_crate_type_mapping_facts.push(
+                crate::facts::ExternalCrateTypeMappingFact {
+                    type_name: "java.lang.Object".into(),
+                    rust_type_name: "Box<dyn std::any::Any>".into(),
+                    reference_identity_method: None,
+                    provenance,
+                },
+            );
+            assert!(std::ptr::eq(
+                native_platform_object_upcast_operand(
+                    right,
+                    &env,
+                    LowerCtx {
+                        facts: &facts,
+                        ..ctx
+                    }
+                ),
+                right
+            ));
+        }
+        for source in [
+            "class Object{}class Child extends Object{}class P{static boolean compare(Child a,Child b){return a==(Object)b;}}",
+            "class P{static <Object>boolean compare(Object a,Object b){return a==(Object)b;}}",
+        ] {
+            let (ctx, env, _, right) = prepared(source, "compare");
+            assert!(
+                std::ptr::eq(
+                    native_platform_object_upcast_operand(right, &env, ctx),
+                    right
+                ),
+                "SOURCE or binder Object is not a native upcast"
+            );
+        }
     }
 }

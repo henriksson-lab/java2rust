@@ -141,6 +141,47 @@ pub fn run() {
 }
 fn main(){reference_identity_snapshot_probe::run();}
 "#;
+    run_emitted_reference_probe(body);
+}
+
+#[test]
+fn reference_identity_retention_reuses_exact_source_header_and_enum_inventory() {
+    let parsed=crate::parser::parse_java_source("enum RetainedEnum { ONLY } class RetainedOwner { int value; }");
+    assert!(!parsed.diagnostics.has_errors());
+    let inventory=source_erased_object_reference_types(&[&parsed.program],&FactSet::default(),None);
+    assert!(inventory.contains("RetainedEnum"),"enum wrappers already expose original singleton identity");
+    assert!(inventory.contains("std::rc::Rc<RetainedOwner>"));
+    assert!(inventory.contains("std::sync::Arc<RetainedOwner>"));
+    assert!(!inventory.contains("RetainedOwner"),"Clone on a plain SOURCE payload grants no retention capability");
+    assert!(!inventory.contains("String"));
+    assert!(!inventory.contains("i32"));
+}
+
+#[test]
+fn numeric_identity_retention_uses_same_eight_header_inventory_as_legacy_dispatch() {
+    let actual=native_number_reference_runtime_types().collect::<Vec<_>>();
+    assert_eq!(actual,vec!["JavaBoxedByte","JavaBoxedShort","JavaBoxedInteger","JavaBoxedLong","JavaBoxedFloat","JavaBoxedDouble","JavaLocalNumber","JavaSyncNumber"]);
+    let item=java_erased_object_runtime_support_item_with_source_programs_facts_and_representations(&[],&[],&FactSet::default(),None,false);
+    let crate::rust_ir::RustItem::Raw(text)=item else{panic!("actual runtime support item")};
+    let retained=text.split("// java2rust: exact-native-reference-retention-begin").nth(1).unwrap()
+        .split("// java2rust: exact-native-reference-retention-end").next().unwrap();
+    let body=text.split("pub fn java_try_retain_reference_identity(").nth(1).unwrap();
+    let native=body.find("// java2rust: exact-native-reference-retention-begin").unwrap();
+    assert!(body.find("let identity = original.reference_identity?").unwrap() < native,
+        "opaque erased headers must decline before exact native carrier lookup");
+    assert!(body.find("if let Some(inner) = java_erased_reference_transport_inner(value)").unwrap() < native,
+        "owning transport shells must be unwrapped before exact native carrier lookup");
+    assert!(native < body.find("if let Some(original) = java_erased_known_reference_header(value)").unwrap(),
+        "native identity must not ask a SOURCE projection to supply another header");
+    for ty in actual {
+        assert!(retained.contains(&format!("downcast_ref::<{ty}>()")),"missing existing native header {ty}");
+    }
+    assert!(!retained.contains("downcast_ref::<JavaBoxedNumber>()"),"do not expand exact old inventory");
+    assert!(!retained.contains("primitive_value"));
+    assert!(!retained.contains("number_original_reference"));
+}
+
+fn run_emitted_reference_probe(body: &str) {
     let translation = crate::translate_source("import java.util.*; class SnapshotOwner { int value; void set(int v){value=v;} } class SnapshotAnchor { static final List<String> values=new ArrayList<String>(); static final SnapshotOwner owner=new SnapshotOwner(); static boolean contains(String query){ return values.contains(query); } }");
     assert!(!translation.diagnostics.has_errors(), "{:?}", translation.diagnostics);
     let source=format!("{}\n{body}",translation.rust);
@@ -166,30 +207,52 @@ fn main(){reference_identity_snapshot_probe::run();}
 }
 
 #[test]
-fn reference_identity_retention_reuses_exact_source_header_and_enum_inventory() {
-    let parsed=crate::parser::parse_java_source("enum RetainedEnum { ONLY } class RetainedOwner { int value; }");
-    assert!(!parsed.diagnostics.has_errors());
-    let inventory=source_erased_object_reference_types(&[&parsed.program],&FactSet::default(),None);
-    assert!(inventory.contains("RetainedEnum"),"enum wrappers already expose original singleton identity");
-    assert!(inventory.contains("std::rc::Rc<RetainedOwner>"));
-    assert!(inventory.contains("std::sync::Arc<RetainedOwner>"));
-    assert!(!inventory.contains("RetainedOwner"),"Clone on a plain SOURCE payload grants no retention capability");
-    assert!(!inventory.contains("String"));
-    assert!(!inventory.contains("i32"));
-}
-
-#[test]
-fn numeric_identity_retention_uses_same_eight_header_inventory_as_legacy_dispatch() {
-    let actual=native_number_reference_runtime_types().collect::<Vec<_>>();
-    assert_eq!(actual,vec!["JavaBoxedByte","JavaBoxedShort","JavaBoxedInteger","JavaBoxedLong","JavaBoxedFloat","JavaBoxedDouble","JavaLocalNumber","JavaSyncNumber"]);
-    let item=java_erased_object_runtime_support_item_with_source_programs_facts_and_representations(&[],&[],&FactSet::default(),None,false);
-    let crate::rust_ir::RustItem::Raw(text)=item else{panic!("actual runtime support item")};
-    let retained=text.split("// java2rust: additive-registry-begin reference_identity_retain").nth(1).unwrap()
-        .split("// java2rust: additive-registry-end reference_identity_retain").next().unwrap();
-    for ty in actual {
-        assert!(retained.contains(&format!("downcast_ref::<{ty}>()")),"missing existing native header {ty}");
+fn native_throwable_erased_transport_retains_class_identity_cause_and_shared_state() {
+    run_emitted_reference_probe(r#"
+mod native_throwable_erased_probe {
+    use super::*;
+    pub fn run() {
+        let cause = JavaException::new("IOException", "cause");
+        let original = JavaException::with_cause("IllegalStateException", "state", cause.clone());
+        let identity = original.reference_identity();
+        let separate = JavaException::with_cause("IllegalStateException", "state", cause.clone());
+        assert_ne!(separate.reference_identity(), identity, "equal payloads are not one live Throwable");
+        let weak = std::sync::Arc::downgrade(&original.suppressed);
+        let legacy: Box<dyn std::any::Any> = Box::new(original.clone());
+        assert_eq!(java_erased_any_class(legacy.as_ref()).get_name(), "java.lang.IllegalStateException");
+        assert_eq!(JavaReferenceIdentity::java_reference_identity(legacy.as_ref()), identity);
+        assert_eq!(java_erased_reference_identity(legacy.as_ref()), Some(identity));
+        let copied = java_clone_erased_object_ref(&legacy);
+        assert!(copied.is::<JavaException>(), "copy retains exact internal header carrier");
+        let kept = java_try_retain_reference_identity(&legacy).expect("actual native Throwable header");
+        assert!(kept._owner.is::<JavaException>());
+        assert_eq!(kept.java_reference_identity(), identity);
+        drop(original);
+        drop(legacy);
+        assert!(weak.upgrade().is_some(), "copy/snapshot retain original state");
+        let header = kept._owner.downcast_ref::<JavaException>().unwrap();
+        let copy = copied.downcast_ref::<JavaException>().unwrap();
+        assert_eq!(header.get_class().get_name(), "java.lang.IllegalStateException");
+        assert_eq!(header.get_cause().unwrap().reference_identity(), cause.reference_identity());
+        assert_eq!(copy.get_cause().unwrap().reference_identity(), cause.reference_identity());
+        let suppressed = JavaException::new("Exception", "suppressed");
+        header.add_suppressed_result(suppressed.clone()).unwrap();
+        let seen = copy.get_suppressed();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].as_ref().unwrap().reference_identity(), suppressed.reference_identity());
+        let nested: Box<dyn std::any::Any> = Box::new(copied);
+        assert_eq!(java_erased_any_class(&nested).get_name(), "java.lang.IllegalStateException");
+        assert_eq!(java_erased_reference_identity(&nested), Some(identity));
+        assert_eq!(java_try_retain_reference_identity(&nested).unwrap().java_reference_identity(), identity);
+        drop(nested);
+        drop(kept);
+        assert!(weak.upgrade().is_none(), "transport owns state without leaking it");
+        struct ForeignException;
+        assert!(java_erased_any_class_known(&ForeignException).is_none());
+        assert!(java_erased_reference_identity(&ForeignException).is_none());
+        assert!(java_try_retain_reference_identity(&ForeignException).is_none());
     }
-    assert!(!retained.contains("downcast_ref::<JavaBoxedNumber>()"),"do not expand exact old inventory");
-    assert!(!retained.contains("primitive_value"));
-    assert!(!retained.contains("number_original_reference"));
+}
+fn main() { native_throwable_erased_probe::run(); }
+"#);
 }

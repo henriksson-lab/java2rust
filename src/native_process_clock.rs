@@ -26,6 +26,9 @@ fn requested(facts: &FactSet) -> bool {
             .is_some()
 }
 fn current(owner: &str, facts: &FactSet) -> bool {
+    system_backend_is_current(owner, &MEMBERS, facts)
+}
+pub(crate) fn system_backend_is_current(owner: &str, members: &[&str], facts: &FactSet) -> bool {
     let controls = |name: &str, p| {
         OWNERS.contains(&name)
             && !(owner == OWNERS[1] && name == OWNERS[0] && p == FactProvenance::ParsedSource)
@@ -37,7 +40,7 @@ fn current(owner: &str, facts: &FactSet) -> bool {
         )
     };
     let op = |receiver: Option<&str>, name: &str, p| {
-        member(name)
+        members.contains(&name)
             && (receiver.is_some_and(|name| controls(name, p))
                 || (receiver.is_none() && p == FactProvenance::UserOverride))
     };

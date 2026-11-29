@@ -10,6 +10,9 @@ impl java_process_locale::JavaProcessText for JavaString {
 }
 pub struct JavaNativeProcessInstallation {
     process: java_native_process::JavaNativeProcess<JavaString>,
+    // Public read authority is separate from internal Locale/Date defaults.
+    // true denotes an explicitly provided value, false an explicit absence.
+    public_read_domain: std::collections::BTreeMap<Vec<u16>, bool>,
 }
 static JAVA_NATIVE_PROCESS_INSTALLATION: std::sync::OnceLock<JavaNativeProcessInstallation> =
     std::sync::OnceLock::new();
@@ -20,7 +23,14 @@ static JAVA_NATIVE_PROCESS_INSTALLATION: std::sync::OnceLock<JavaNativeProcessIn
 pub fn java_native_process_install_classpath_properties(
     initial: Vec<(Vec<u16>, JavaString)>,
 ) -> Result<(), java_process_locale::JavaProcessBootError> {
-    java_native_process_install_selected_properties(initial, None)
+    java_native_process_install_selected_properties(initial, None, Vec::new())
+}
+/// Declare public read authority without guessing absence from a sparse map.
+/// Provided entries retain their original headers in the same process store.
+pub fn java_native_process_install_classpath_properties_with_absent(
+    initial: Vec<(Vec<u16>, JavaString)>, absent: Vec<Vec<u16>>,
+) -> Result<(), java_process_locale::JavaProcessBootError> {
+    java_native_process_install_selected_properties(initial, None, absent)
 }
 /// Declares one builtin URL handler/resolver deployment with no Java SPI,
 /// custom factory or SecurityManager. Both selected property catalogues are
@@ -29,15 +39,25 @@ pub fn java_native_process_install_classpath_builtin_url_properties(
     initial: Vec<(Vec<u16>, JavaString)>,
     security: Vec<(Vec<u16>, JavaString)>,
 ) -> Result<(), java_process_locale::JavaProcessBootError> {
-    java_native_process_install_selected_properties(initial, Some(security))
+    java_native_process_install_selected_properties(initial, Some(security), Vec::new())
 }
 fn java_native_process_install_selected_properties(
     initial: Vec<(Vec<u16>, JavaString)>,
     security: Option<Vec<(Vec<u16>, JavaString)>>,
+    absent: Vec<Vec<u16>>,
 ) -> Result<(), java_process_locale::JavaProcessBootError> {
     let properties = java_process_locale::JavaProcessProperties::new();
+    let mut public_read_domain = std::collections::BTreeMap::new();
     for (key, value) in initial {
+        public_read_domain.insert(key.clone(), true);
         properties.set(key, value);
+    }
+    for key in absent {
+        if public_read_domain.insert(key, false).is_some() {
+            return Err(java_process_locale::JavaProcessBootError::NativeDiscovery(
+                "conflicting public property declarations",
+            ));
+        }
     }
     let process = if let Some(entries) = security {
         let security = java_process_locale::JavaProcessProperties::new();
@@ -49,7 +69,7 @@ fn java_native_process_install_selected_properties(
         java_native_process::JavaNativeProcess::new(properties)
     };
     JAVA_NATIVE_PROCESS_INSTALLATION
-        .set(JavaNativeProcessInstallation { process })
+        .set(JavaNativeProcessInstallation { process, public_read_domain })
         .map_err(|_| {
             java_process_locale::JavaProcessBootError::NativeDiscovery(
                 "native launch already configured",
@@ -79,6 +99,37 @@ fn java_native_process_properties_if_configured()
         java_native_process_bootstrap();
         installation.process.properties()
     })
+}
+
+fn java_native_system_property_read(key: Option<JavaString>) -> Result<Option<JavaString>, JavaException> {
+    let key = key.ok_or_else(|| JavaException::new("NullPointerException", "key can't be null"))?;
+    if key.units().is_empty() {
+        return Err(JavaException::new("IllegalArgumentException", "key can't be empty"));
+    }
+    let installation = JAVA_NATIVE_PROCESS_INSTALLATION.get()
+        .expect("unsupported public System property read: native launch configuration required");
+    java_native_process_bootstrap();
+    match installation.public_read_domain.get(key.units()) {
+        Some(true) => Ok(Some(installation.process.properties().get(key.units())
+            .expect("unsupported public System property read: provided header is missing"))),
+        Some(false) => {
+            if installation.process.properties().get(key.units()).is_some() {
+                panic!("unsupported public System property read: declared absence conflicts with native bootstrap");
+            }
+            Ok(None)
+        },
+        None => panic!("unsupported public System property read: no declared property input authority"),
+    }
+}
+
+pub fn java_native_system_get_property(key: Option<JavaString>) -> Result<Option<JavaString>, JavaException> {
+    java_native_system_property_read(key)
+}
+pub fn java_native_system_get_property_or_default(
+    key: Option<JavaString>, default_value: Option<JavaString>,
+) -> Result<Option<JavaString>, JavaException> {
+    // Both owned inputs have already completed before entering this kernel.
+    Ok(java_native_system_property_read(key)?.or(default_value))
 }
 
 /// Native epoch wall-clock milliseconds, shared by System and Date. This reads

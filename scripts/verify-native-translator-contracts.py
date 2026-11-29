@@ -583,6 +583,36 @@ COHORTS['native-string-capture-runtime'] = {
     **COHORTS['native-cli-character-capture-preservation'],
 }
 UNIT_CONTRACTS['native-string-capture-runtime'] = UNIT_CONTRACTS['native-string-capture-contracts']
+UNIT_ONLY_COHORTS.add('native-cli-runtime-repair-contracts')
+COHORTS['native-cli-runtime-repair-contracts'] = {}
+UNIT_CONTRACTS['native-cli-runtime-repair-contracts'] = [
+    'lower::native_string_borrowed_call_contracts::original_system_facade_owns_completed_borrowed_string_defaults',
+    'stdlib::reference_identity_snapshot_contracts::numeric_identity_retention_uses_same_eight_header_inventory_as_legacy_dispatch',
+    'lower::native_string_borrowed_call_contracts::original_borrowed_string_call_completes_before_owned_nullable_argument_conversion',
+    'lower::native_string_borrowed_call_contracts::borrowed_string_call_recovery_refuses_same_rust_backend_and_non_call_places',
+    'stdlib::reference_identity_snapshot_contracts::native_throwable_erased_transport_retains_class_identity_cause_and_shared_state',
+    'stdlib::reference_identity_snapshot_contracts::legacy_reference_identity_snapshots_retain_actual_owner_without_payload_copy',
+    'lower::reference_identity::object_upcast_contracts::original_object_upcast_identity_uses_actual_managed_header_before_legacy_planning',
+    'lower::reference_identity::object_upcast_contracts::original_object_upcast_normalization_refuses_source_binder_and_same_rust_backend',
+    'lower::source_throwable_birth_identity::contracts::inherited_throwable_birth_replays_most_derived_current_constructor_identity',
+    'lower::source_throwable_birth_identity::contracts::inherited_throwable_birth_refuses_unrelated_stale_or_replaced_constructor_authority',
+    'lower::source_throwable_birth_identity::contracts::original_three_level_throwable_constructor_stamps_leaf_before_ancestor_observation',
+    'native_system_property::tests::property_profile_has_nullable_checked_header_abi_and_is_idempotent',
+    'native_system_property::tests::property_profile_does_not_borrow_source_or_replacement_authority',
+    'native_process_clock::tests::process_clock_is_plain_long_and_does_not_request_reflection_or_date',
+    'native_process_clock::tests::source_and_user_clock_authority_cannot_lend_builtin_abi',
+]
+COHORTS['native-cli-runtime-repair'] = {
+    'native_object_upcast_identity_contracts': None,
+    'native_source_throwable_birth_contracts': None,
+    'native_system_property_contracts': None,
+    **COHORTS['native-cli-character-capture-preservation'],
+}
+UNIT_CONTRACTS['native-cli-runtime-repair'] = UNIT_CONTRACTS['native-cli-runtime-repair-contracts']
+COHORTS['native-cli-property-preservation'] = {
+    'native_system_property_contracts': None,
+    **COHORTS['native-cli-character-capture-preservation'],
+}
 UNIT_CONTRACTS['native-completed-parent-reflection'] = [
     'completed_source_publication::contracts::completed_publication_replays_hidden_cells_and_native_empty_list',
     'completed_source_publication::contracts::completed_publication_rejects_backend_and_constructor_body_drift',

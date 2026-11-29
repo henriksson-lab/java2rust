@@ -4766,7 +4766,8 @@ fn lower_native_string_reference_read_for_owned_slot(
             &crate::effective_facts::EffectiveFacts::new(ctx.facts))
         || !native_string_materialization_has_header(target, ctx)
     { return None; }
-    let (value, actual) = lower_native_string_owned_reference_read(expr, env, ctx, refinements)?;
+    let (value, actual) = lower_native_string_owned_reference_read(expr, env, ctx, refinements)
+        .or_else(|| lower_borrowed_native_string_call_owner(expr, env, ctx, refinements))?;
     // The source receipt describes the header we really copied; ordinary
     // conversion still owns target qualification, nullability and all effects.
     Some(apply_expr_to_slot_via_plan(value, actual, slot, ctx.facts))
@@ -15530,14 +15531,19 @@ fn source_super_constructor_fields_and_trailing<'a>(
                 nested_ctx,
                 &ExprRefinements::default(),
             );
+            let Some(identity_owner) = source_throwable_birth_identity::owner(ty, nested_ctx) else {
+                return crate::unsupported::compile_error_expr(
+                    "SOURCE Throwable birth requires its authenticated most-derived constructor frame",
+                );
+            };
             let value = receiver_method_call_projection_exact(
                 value,
                 "with_runtime_class_info",
                 vec![
-                    RustExpr::Literal(format!("{:?}", ty.name)),
+                    RustExpr::Literal(format!("{:?}", identity_owner.name)),
                     RustExpr::Literal(format!(
                         "{:?}",
-                        source_object_java_class_name(ty, nested_ctx)
+                        source_object_java_class_name(identity_owner, nested_ctx)
                     )),
                 ],
             );
@@ -68690,6 +68696,9 @@ mod native_throwable_capture_contracts;
 #[path = "lower_native_string_capture_tests.rs"]
 mod native_string_capture_contracts;
 
+#[path = "lower_source_throwable_birth_identity.rs"]
+mod source_throwable_birth_identity;
+
 /// Capture the complete default-native String reference, independent of
 /// whether attribution retained its qualified Java spelling. A rendered
 /// type name alone is not authority for copying a replacement backend.
@@ -75175,6 +75184,16 @@ fn lower_non_optional_argument_for_optional_target(
     if !same_concrete_java_type(&actual_shape.java_ty, &target_element_ty) {
         return None;
     }
+    // Shaped facade arguments reach this nullable construction directly,
+    // bypassing ordinary slot lowering. A selected SOURCE String call can
+    // already return a header loan: complete and copy that physical header
+    // before constructing the owned nullable argument, just as slot lowering
+    // does. Keep declared local/place recovery on its existing path below.
+    if matches!(arg, Expr::Call { .. })
+        && let Some(value) = lower_native_string_reference_read_for_owned_slot(
+            arg, env, &argument_slot(target_shape.clone()), ctx, &ExprRefinements::default(),
+        )
+    { return Some(value); }
     if matches!(arg, Expr::ArrayCreation { .. } | Expr::ArrayInitializer(_)) {
         // A fresh array has no existing allocation to adapt. Its destination
         // selects the canonical retained carrier before the optional shell is
@@ -84069,6 +84088,44 @@ fn native_string_conditional_has_headers(expr: &Expr, env: &ShapeEnv, ctx: Lower
     }
 }
 
+/// A completed call's checked physical ABI already supplies its header loan.
+/// Borrowing the Result expression before `?` would constrain that result to an
+/// owning JavaString. Keep this distinct from refined local/place reads.
+fn lower_borrowed_native_string_call_owner(
+    expr: &Expr, env: &ShapeEnv, ctx: LowerCtx, refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    if !matches!(expr, Expr::Call { .. }) { return None; }
+    let actual = physical_call_value_shape(expr, env, ctx);
+    if !matches!(actual.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
+        || !crate::native_jdk_string::header_slot_schema(
+            &actual, &crate::effective_facts::EffectiveFacts::new(ctx.facts),
+        )
+        || !native_string_materialization_has_header(&actual, ctx)
+        || native_string_array_type_is_in_scope_parameter(&actual.java_ty, ctx)
+        || actual.nominal_java_ty.as_ref().is_some_and(|ty|
+            native_string_array_type_is_in_scope_parameter(ty, ctx))
+    { return None; }
+    let value = lower_expr_with_refinements(expr, env, ctx, refinements);
+    let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
+    let completion = if crate::coercion::expr_is_result_propagated(&value) {
+        Some(RustExprShape::ResultPropagated)
+    } else if crate::coercion::rust_expr_is_result_panic_recovered(&value) {
+        Some(RustExprShape::ResultPanicRecovered)
+    } else { None };
+    let value = crate::coercion::clone_reference_carrier_for_evaluation(
+        value, &actual, RustExpr::path(["JavaString", "clone"]),
+    );
+    let value = match completion {
+        Some(completion) => RustExpr::shaped(completion, value),
+        None => value,
+    };
+    let mut produced = actual;
+    produced.ownership = OwnershipShape::Owned;
+    produced.view = ViewShape::Native;
+    produced.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    Some((RustExpr::shaped_as(RustExprShape::OwnedRecovery, Some(produced.clone()), value), produced))
+}
+
 fn lower_owned_native_string_reference_value(
     expr: &Expr,
     actual: &RustSlotShape,
@@ -84076,6 +84133,9 @@ fn lower_owned_native_string_reference_value(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> (RustExpr, RustSlotShape) {
+    if let Some(value) = lower_borrowed_native_string_call_owner(expr, env, ctx, refinements) {
+        return value;
+    }
     // Callers have proved the native String descriptor. A refined nullable
     // owning local still lowers to a loan, even when its unrefined storage
     // view was Native. Copy that canonical header explicitly rather than
@@ -160083,3 +160143,7 @@ pub(crate) fn publication_test_lower_owner(
     assert!(!diagnostics.has_errors(), "{diagnostics:?}");
     emit::emit_file(&file)
 }
+
+#[cfg(test)]
+#[path = "lower_native_string_borrowed_call_contracts.rs"]
+mod native_string_borrowed_call_contracts;

@@ -17960,11 +17960,15 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
             representations,
             true,
         );
+    let retain_header_downcast = |rust_type: String| format!(
+        "    if let Some(original) = value.downcast_ref::<{rust_type}>() {{ return Some(JavaReferenceIdentitySnapshot::__from_retained(Box::new(std::clone::Clone::clone(original)), JavaReferenceIdentity::java_reference_identity(original))); }}"
+    );
     let source_identity_retain_downcasts = source_erased_object_reference_types(
         source_downcast_programs, facts, representations,
-    ).into_iter().chain(native_number_reference_runtime_types().map(str::to_owned)).map(|rust_type| format!(
-        "    if let Some(original) = value.downcast_ref::<{rust_type}>() {{ return Some(JavaReferenceIdentitySnapshot::__from_retained(Box::new(std::clone::Clone::clone(original)), JavaReferenceIdentity::java_reference_identity(original))); }}"
-    )).collect::<Vec<_>>().join("\n");
+    ).into_iter().map(retain_header_downcast).collect::<Vec<_>>().join("\n");
+    let native_identity_retain_downcasts = native_number_reference_runtime_types()
+        .map(str::to_owned).chain(std::iter::once("JavaException".to_owned()))
+        .map(retain_header_downcast).collect::<Vec<_>>().join("\n");
     let string_identity_retain_downcast = if facts.java_string_identity_representation {
         "    if let Some(original) = value.downcast_ref::<JavaString>() { return Some(JavaReferenceIdentitySnapshot::__from_retained(Box::new(<JavaString as std::clone::Clone>::clone(original)), JavaReferenceIdentity::java_reference_identity(original))); }"
     } else { "" };
@@ -17983,6 +17987,15 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
     source_optional_identity_downcasts.push_str(&provider.optional_identity);
     source_equals_downcasts.push_str(&provider.equals);
     source_class_downcasts.push_str(&provider.class);
+    // This exact internal carrier already owns its native or authenticated
+    // SOURCE Throwable identity. These consumers read/copy that header; they
+    // grant no Java type/backend, constructor, equals or display authority.
+    // In particular an Exception backend replacement does not change the
+    // internal carrier of unrelated native NPE/IOException completions.
+    source_clone_downcasts.push_str("\n    if let Some(value) = value.downcast_ref::<JavaException>() { return Box::new(std::clone::Clone::clone(value)); }");
+    source_identity_downcasts.push_str("\n    if let Some(value) = self.downcast_ref::<JavaException>() { return JavaReferenceIdentity::java_reference_identity(value); }");
+    source_optional_identity_downcasts.push_str("\n    if let Some(value) = value.downcast_ref::<JavaException>() { return Some(JavaReferenceIdentity::java_reference_identity(value)); }");
+    source_class_downcasts.push_str("\n    if let Some(value) = value.downcast_ref::<JavaException>() { return Some(value.get_class()); }");
     source_to_string_result_downcasts.push_str("\n    if let Some(value) = value.downcast_ref::<JavaClass<()>>() { value.original_reference_identity().expect(\"unsupported metadata-only Class Object.toString\"); return Some(Ok(Some(java_class_object_text(value)))); }");
     source_clone_downcasts.push_str("\n    if let Some(value) = value.downcast_ref::<JavaClass<()>>() { return Box::new(java_class_object_header(value.clone())); }");
     source_identity_downcasts.push_str("\n    if let Some(value) = self.downcast_ref::<JavaClass<()>>() { return JavaReferenceIdentity::java_reference_identity(value); }");
@@ -18574,6 +18587,12 @@ pub fn java_try_retain_reference_identity(mut value: &dyn std::any::Any) -> Opti
         if let Some(inner) = java_erased_reference_transport_inner(value) {{ value = inner; continue; }}
         break;
     }}
+    // These exact native headers already retain their original owner.
+    // Provider discovery may inspect a Number's SOURCE projection; identity
+    // must not invoke that operation when its actual wrapper is sufficient.
+    // java2rust: exact-native-reference-retention-begin
+{native_identity_retain_downcasts}
+    // java2rust: exact-native-reference-retention-end
     if let Some(original) = java_erased_known_reference_header(value) {{
         let identity = original.reference_identity? as *const ();
         return Some(JavaReferenceIdentitySnapshot::__from_retained(Box::new(original), identity));
@@ -28095,6 +28114,9 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 continue;
             };
             if fact.provenance == FactProvenance::BuiltinExternalModel
+                && fact.arg_count.is_some_and(|arity| crate::native_system_property::selected(receiver_type, &fact.method_name, arity, facts))
+            { continue; }
+            if fact.provenance == FactProvenance::BuiltinExternalModel
                 && fact.arg_count == Some(0)
                 && crate::native_process_clock::selected(receiver_type, &fact.method_name, 0, facts)
             {
@@ -29584,6 +29606,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         if used_calls
             .get("get_property")
             .is_some_and(|arities| arities.contains(&1) || arities.contains(&2))
+            && !["System", "java.lang.System"].into_iter().any(|owner| crate::native_system_property::selected(owner, "getProperty", 1, facts))
         {
             self.add_opaque_type("System".to_string());
             self.add_modelled_static_method(

@@ -85,6 +85,7 @@ mod java_net_url_assets;
 mod native_executable_classes;
 pub(crate) mod native_reflection_provider;
 mod native_process_clock;
+mod native_system_property;
 mod java_charset_emission;
 pub mod runtime_assets;
 
@@ -1557,6 +1558,7 @@ fn effective_external_facts_with_stdlib(
     crate::native_url_original_provider::install_profile_abis(&mut effective);
     crate::native_reflection_provider::install_profile_abis(&mut effective);
     crate::native_process_clock::install_profile_abis(&mut effective);
+    crate::native_system_property::install_profile_abis(&mut effective);
     effective
 }
 

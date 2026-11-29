@@ -1,0 +1,45 @@
+A1039 NATIVE RUNTIME REFERENCE CONTRACTS — GOAL UNFULFILLED
+
+General repairs, without changing pinned Java or generated bodies:
+- Normalize checked Object-upcast operands before identity planning so the
+  actual managed header is retained instead of borrowing its Mutex payload.
+- Stamp a SOURCE Throwable's inherited native header with its authenticated
+  most-derived constructor owner before ancestor code observes getClass().
+- Preserve the existing JavaException header through erased class lookup,
+  cloning and identity retention. This grants no blanket equals/display policy.
+- Retain exact native Number headers before provider discovery, avoiding
+  unnecessary SOURCE projection callbacks. The old runtime regression was
+  independently reproduced on the earlier producer before repairing its order.
+- Native-process System property reads use the installed process store and its
+  original String headers, with explicit provided/absent input authority.
+  Unknown keys are refused rather than guessed absent or read from the host
+  environment. Mutable public System properties are not newly admitted.
+- Complete borrowed native String calls before copying their headers into owned
+  nullable arguments. Cover ordinary slots, staging and the actual shaped
+  facade argument path; generic coercion and refined place reads are unchanged.
+
+Verified checkpoint: .tmp/a1039-runtime-repair-green-r2/RESULT.json
+Status PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE.
+Fresh ordinary CLI/regular-rlib pair, focused15 PASS, original/native regressions3
+PASS and selected callback2/Numbers2/RNG1/CSV1 preservation PASS. Actual standalone
+RUST_MIN_STACK=8388608; final source/artifact guards and child reaping TRUE.
+Native fixture callers have empty PATH and invalid JAVA_HOME. Their adapters
+only configure native inputs and enter translated SOURCE methods.
+
+CLI producer:
+ /tmp/java2rust-a1039-runtime-repair-green-r2/target/debug/new-java2rust
+ SHA256 89653361fbb5f2e49b0874e513609a7f6ede541ff51119ccd05c36d7d93a6a5b
+Regular rlib, same directory:
+ SHA256 fc058aa859d7d7c9285f2ba441eafdafc5007d252f1f6e0c70703abe7b539b8c
+Repeat through scripts/verify-native-translator-contracts.py with cohort
+ native-cli-runtime-repair and fresh --out/--build-root directories.
+
+Limits and next work:
+No fresh full CLI generation or native CLI parity has been measured with this
+pair. Latest whole-crate baseline remains historical A1035. Full declaration,
+body and capability admission remains unresolved. Native reflection also lacks
+entries/publication for some already implemented dependencies, including
+Properties; this is missing native implementation, not a demonstrated JVM need.
+Measure complete26+observer3 again before expanding the campaign. All26 sources
+remain at 698b238276c0e22e97e4aec703a0b00201d29666. No autonomous CLI shim or corpus
+switch is authorized. Unverified array candidate files remain outside this batch.

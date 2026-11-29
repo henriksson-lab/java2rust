@@ -150,6 +150,14 @@ pub(crate) fn cargo_observe_translated_batch_sources_with_original_analysis(
     .expect("batch probe output")
 }
 
+pub(crate) fn cargo_observe_translated_batch_sources_with_original_analysis_and_facts(
+    name: &str, sources: &[new_java2rust::BatchSource], probe_main: &str, facts: &str,
+) -> (WatchedOutput, PathBuf) {
+    verify_translated_batch_sources_with_authority(
+        name, sources, Some(probe_main), Some(facts), None, true, true,
+    ).expect("batch probe output")
+}
+
 fn verify_translated_batch_sources(
     name: &str,
     sources: &[new_java2rust::BatchSource],

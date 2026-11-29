@@ -1,3 +1,12 @@
+A1039 NATIVE RUNTIME REFERENCE CONTRACTS VERIFIED — GOAL ACTIVE
+Read docs/commons-cli-native-runtime-contract-checkpoint.txt. Focused15,
+original/native regressions3 and selected preservation6 PASS on a fresh ordinary
+producer pair, actual8MiB, finalguards/reapingTRUE. Object identity transport,
+derived Throwable birth/erased identity, native process properties and actual
+facade String argument completion repaired generally. Fresh full26+3/native CLI
+parity and exact body/capability admission remain unproved; native JDK reflection
+provider coverage also remains open. Fullscope/pin/no-JVM/no-autonomous-shim intact.
+
 A1035 FULL CLI RUST COMPILES — NATIVE RUNTIME GAPS MEASURED
 Read docs/commons-cli-first-native-compile-runtime-baseline.txt. All29 emit,
 wholeCargo PASS, originaljavac/fullcensus/source/artifactguards/reapingTRUE.
