@@ -1,3 +1,10 @@
+USER CORPUS SWITCH — 2026-11-29
+The user selected a smaller corpus as the next priority. Continue with
+docs/commons-statistics-ranking-delivery-goal.txt, Ranking only. CLI remains
+unfinished backlog at its A1040 full-compile/native30 diagnostic checkpoint;
+do not resume its admission/reflection expansion unless requested. Preserve
+all source pins, general fixes and evidence. This is not CLI completion.
+
 A1040 FRESH FULL CLI COMPILES AND ORIGINAL/NATIVE30 MATCH — GOAL ACTIVE
 Read docs/commons-cli-full-native-parity-checkpoint.txt. Exact26+3 scope,
 originaljavac/census PASS, wholeRust PASS0 errors and source/artifactguards/reaped
