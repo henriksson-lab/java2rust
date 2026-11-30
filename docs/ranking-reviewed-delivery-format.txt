@@ -8,10 +8,10 @@ An explicit manual review is the semantic input. The exact approved JSON and
 checker/helper sources are bound by SHA256. Unknown future producer review is
 NOT supplied here. review-template.json is intentionally unusable/unapproved.
 
-Installed files
+Candidate files
 scripts/verify_ranking_delivery.py — replay checker, no nonstandard dependencies.
-scripts/test_ranking_review_replay.py — adversarial evidence fixtures, not a final review.
-docs/ranking-reviewed-delivery-template.json — v1 shape, intentionally unapproved.
+scripts/test_ranking_review_replay.py — small adversarial evidence fixtures, not a final review.
+docs/ranking-reviewed-delivery-template.json — versioned v1 shape; all artifact/producer fields unresolved.
 
 Cheap validation (no compiler or corpus execution)
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_ranking_review_replay.py
@@ -164,3 +164,18 @@ Current legacy patterns covered: type/full enum items; concrete/abstract method
 members+ctor producers; static storage+class-init/accessors; constants+real uses;
 derived values/valueOf helpers and enum constructor representation. Any unfamiliar
 locator shape remains explicitly pending rather than being inferred by name.
+
+Actual incomplete real-packet smoke (A1064, no approval)
+A terminal boundary packet plus four explicitly pending A1064 paths produced
+.tmp/a1064-ranking-review-proposal-incomplete.json. Explicit pending modes are
+skipped BEFORE even opening their RESULT/live artifacts. A terminal nonmatrix
+packet can supply the original-row clerical reference, while missing matrix
+item-change comparisons stay null/pending. Actual60 explicit and6 derived rows
+mapped to118 full boundary artifacts; every ref replayed with current checker.
+Forty-four exact rows/items carry historical rationale candidates;16 changed
+Rust item-mapping rows correctly remain pending. All300 original-world approvals
+and every derived/global approval remain false; runtime closure stays empty.
+Corrected actual schema issues: pub(crate) fields, &'static str lifetime token
+misidentified as storage, and a pending first world aborting remaining derived
+mappings. Checker now also refuses a lifetime token, middle-of-declaration span,
+and nested local storage/type/function as a complete associated/top-level item.

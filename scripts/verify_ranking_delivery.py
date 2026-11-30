@@ -154,6 +154,9 @@ def artifact(ref, packet_roots, expected_source_owner=None):
     char_start, char_end = len(prefix), len(raw[:end].decode('utf-8'))
     code = masked(text)
     item = code[char_start:char_end]
+    require(char_start == 0 or code[char_start-1] != "'", 'Rust lifetime token is not an item declaration')
+    previous_code = code[:char_start].rstrip()
+    require(not previous_code or previous_code[-1] in '{};]', 'span starts inside another declaration/item')
     symbol = re.escape(ref['symbol'])
     kind = ref['kind']
     if kind in ('method', 'trait_method'):

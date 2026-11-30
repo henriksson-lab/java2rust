@@ -303,6 +303,26 @@ class ReplayGuards(unittest.TestCase):
         derived['artifacts'] = [ref for ref in derived['artifacts'] if ref['packet']=='matrix']
         with self.assertRaises(RuntimeError): CHECK.world_mappings(derived, roots, {'derived'})
 
+    def test_static_lifetime_cannot_be_sliced_into_fake_storage_item(self):
+        self.text += "impl A { pub const LABEL: &'static str = \"a\"; }\n"
+        (self.root/'source.rs').write_text(self.text)
+        ref=self.ref('static str = "a";',owner='A',kind='storage',symbol='str')
+        with self.assertRaises(RuntimeError):CHECK.artifact(ref,{'matrix':self.root},'p.A')
+
+    def test_nested_storage_types_and_middle_of_const_are_not_complete_root_items(self):
+        self.text += 'pub fn wrapper() {\n static HIDDEN: i32 = 1;\n struct Hidden { value: i32 }\n}\n'
+        self.text += "impl A { pub const LABEL: &'static str = \"a\"; }\n"
+        (self.root/'source.rs').write_text(self.text)
+        for selected,kind,symbol,owner in [
+            ('static HIDDEN: i32 = 1;','storage','HIDDEN',None),
+            ('struct Hidden { value: i32 }','type','Hidden',None),
+            ('const LABEL: &\'static str = "a";','const','LABEL','A'),
+        ]:
+            with self.subTest(selected=selected), self.assertRaises(RuntimeError):
+                CHECK.artifact(self.ref(selected,owner=owner,kind=kind,symbol=symbol),{'matrix':self.root},'p.A')
+        # Selecting the real complete declaration remains valid.
+        CHECK.artifact(self.ref('pub const LABEL: &\'static str = "a";',owner='A',kind='const',symbol='LABEL'),{'matrix':self.root},'p.A')
+
     def test_nested_local_function_is_not_an_associated_source_method(self):
         self.text += 'impl A {\n    pub fn wrapper() {\n        fn run() -> i32 { 1 }\n    }\n}\n'
         (self.root / 'source.rs').write_text(self.text)
