@@ -444,6 +444,19 @@ pub(super) fn prepared_original_batch(rows: Vec<(&str, &str)>) -> &'static Prepa
         }
         crate::resolve::normalize_native_optional_units(&mut programs);
     }
+    // Match production's original per-unit native ancestry collection before
+    // merging namespaces. A prepared emission test must not silently replace
+    // these census-scoped receipts with FactSet::default().
+    let original_spliterator_ancestry = {
+        let original_units = units.iter().map(|unit| &unit.program).collect::<Vec<_>>();
+        let owner_inputs = original_units.iter().zip(&rows)
+            .map(|(program, (_, source))| (*program, *source, OriginalTypeUnitRole::Primary))
+            .collect::<Vec<_>>();
+        let owner_scope = census.hierarchy_owner_scope(&owner_inputs);
+        crate::java_spliterator_plan::collect_original_units_with_owner_scope(
+            &original_units, owner_scope.as_ref(),
+        )
+    };
     let mut program = Program::default();
     for unit in &units {
         crate::merge_program_context(&mut program, unit.program.clone());
@@ -462,7 +475,8 @@ pub(super) fn prepared_original_batch(rows: Vec<(&str, &str)>) -> &'static Prepa
     for unit in &units {
         emission.add_program(&unit.program);
     }
-    let external = crate::effective_external_facts_with_stdlib(&facts, None);
+    let mut external = crate::effective_external_facts_with_stdlib(&facts, None);
+    external.source_spliterator_ancestry = original_spliterator_ancestry;
     let built = crate::build_batch_translation_context(
         program,
         Program::default(),

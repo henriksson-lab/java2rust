@@ -21,12 +21,12 @@ class RecipeDeltaContracts(unittest.TestCase):
             self.assertFalse(runner.recipe_only_path(path, {}), path)
 
     def test_compiled_dependency_always_prevents_recipe_reuse(self):
-        for path in ('scripts/recipe.py', 'docs/checkpoint.txt',
+        for path in ('scripts/recipe.py', 'docs/checkpoint.txt', 'HANDOVER.txt',
                      'tests/owning_source_producer_ingress_contracts.rs'):
             self.assertFalse(runner.recipe_only_path(path, {path: 'recorded digest'}), path)
 
     def test_existing_script_and_document_recipes_remain_allowed(self):
-        for path in ('scripts/recipe.py', 'docs/checkpoint.txt'):
+        for path in ('scripts/recipe.py', 'docs/checkpoint.txt', 'HANDOVER.txt'):
             self.assertTrue(runner.recipe_only_path(path, {}), path)
 
 

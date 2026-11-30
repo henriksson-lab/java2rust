@@ -32,12 +32,80 @@ pub(crate) struct KnownSourceFactorySite {
 }
 
 impl KnownSourceFactorySite {
+    /// The item is captured from the original declared primitive Stream
+    /// result, not inferred from the spelling of the factory invocation.
+    pub(crate) fn declared_primitive_stream_item(&self) -> Option<crate::java_ir::PrimitiveType> {
+        use crate::java_ir::PrimitiveType;
+        let expected = match self.factory_method.as_str() {
+            "intStream" => PrimitiveType::Int,
+            "longStream" => PrimitiveType::Long,
+            "doubleStream" => PrimitiveType::Double,
+            _ => return None,
+        };
+        matches!(self.native_stream_item.as_ref(), Some(BoundType::Atom(JavaType::Primitive(actual))) if *actual == expected)
+            .then_some(expected)
+    }
     pub(crate) fn declared_stream_item_owner(&self)->Option<&str>{
         match self.native_stream_item.as_ref()? {
             BoundType::Named{owner:BoundOwner::Source(owner),args} if args.is_empty()=>Some(owner),
             _=>None,
         }
     }
+}
+
+/// Backend vetoes only; original factory/return ownership and the current
+/// source protocol are independently replayed at each executable use.
+pub(crate) fn primitive_factory_default_backend(
+    primitive: crate::java_ir::PrimitiveType, facts: &crate::facts::FactSet,
+) -> bool {
+    use crate::java_ir::PrimitiveType;
+    let (stream, action, facet, factory) = match primitive {
+        PrimitiveType::Int => ("IntStream", "IntConsumer", "OfInt", "intStream"),
+        PrimitiveType::Long => ("LongStream", "LongConsumer", "OfLong", "longStream"),
+        PrimitiveType::Double => ("DoubleStream", "DoubleConsumer", "OfDouble", "doubleStream"),
+        _ => return false,
+    };
+    let owners = [
+        "StreamSupport".to_owned(), "java.util.stream.StreamSupport".to_owned(),
+        stream.to_owned(), format!("java.util.stream.{stream}"),
+        action.to_owned(), format!("java.util.function.{action}"),
+        "Spliterator".to_owned(), "java.util.Spliterator".to_owned(),
+        "Spliterator.OfPrimitive".to_owned(), "java.util.Spliterator.OfPrimitive".to_owned(),
+        format!("Spliterator.{facet}"), format!("java.util.Spliterator.{facet}"),
+    ];
+    owners.iter().all(|owner|crate::native_operation_backend::default_owner(owner,facts))
+        && ["StreamSupport", "java.util.stream.StreamSupport"].into_iter().all(|owner|
+            crate::native_operation_backend::default_member(owner,factory,2,&[],facts))
+        && [action.to_owned(),format!("java.util.function.{action}")].iter().all(|owner|
+            crate::native_operation_backend::default_member(owner,"accept",1,&[JavaType::Primitive(primitive)],facts))
+        && ["Spliterator".to_owned(),"java.util.Spliterator".to_owned(),
+            "Spliterator.OfPrimitive".to_owned(),"java.util.Spliterator.OfPrimitive".to_owned(),
+            format!("Spliterator.{facet}"),format!("java.util.Spliterator.{facet}")].iter().all(|owner|
+            [("tryAdvance",1),("forEachRemaining",1),("trySplit",0),("estimateSize",0),
+             ("characteristics",0),("getExactSizeIfKnown",0),("hasCharacteristics",1),("getComparator",0)].into_iter()
+                .all(|(method,arity)|crate::native_operation_backend::default_member(owner,method,arity,&[],facts)))
+}
+
+/// Replay the entire selected primitive protocol, including closed original
+/// Action uses. The source provider is the immutable header/census anchor;
+/// primitive Item authority comes separately from its native facet descriptor.
+pub(crate) fn primitive_factory_protocol_is_current(
+    primitive: crate::java_ir::PrimitiveType,
+    plan: &crate::java_spliterator_plan::SourceSpliteratorProtocolPlan,
+    program: &Program, facts: &crate::facts::FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+) -> bool {
+    use crate::java_spliterator_plan::SpliteratorOperation as Op;
+    use crate::java_spliterator_shape::NativeSpliteratorKind as Kind;
+    use crate::java_ir::PrimitiveType;
+    let expected = match primitive { PrimitiveType::Int=>Kind::Int, PrimitiveType::Long=>Kind::Long,
+        PrimitiveType::Double=>Kind::Double,_=>return false };
+    if prepared.is_none() || !primitive_factory_default_backend(primitive,facts)
+        || plan.native_split.as_ref().and_then(Kind::for_java_type)!=Some(expected)
+        || plan.native_item.as_ref()!=Some(&JavaType::Primitive(primitive)) {return false;}
+    let Some(keys)=[Op::Advance,Op::Bulk,Op::Split].iter().map(|op|
+        plan.selected_operation(*op).map(|selected|selected.declaration.clone())).collect::<Option<Vec<_>>>() else{return false;};
+    selected_original_bodies_match_with_original_types(&keys,&plan.ancestry.original_owner,program,facts,prepared)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,8 +116,13 @@ enum StableArgument {
     Long(i64),
     Bool(bool),
     Null,
+    /// Syntax identity only. The independently reconstructed complete caller
+    /// body and selected constructor are still replayed before use; callback
+    /// target, capture and physical ABI authority belong to callback lowering.
+    Functional(crate::original_java_authority::OriginalFunctionalSiteId),
 }
-fn stable_argument(expr: &Expr) -> Option<StableArgument> {
+fn stable_argument(expr: &Expr, context: Option<&crate::original_java_authority::OriginalSyntaxIndex>,
+    constructor_span: crate::diagnostics::Span) -> Option<StableArgument> {
     Some(match expr {
         Expr::This => StableArgument::This,
         Expr::Var(name, _) => StableArgument::Variable(name.clone()),
@@ -57,6 +130,16 @@ fn stable_argument(expr: &Expr) -> Option<StableArgument> {
         Expr::Literal(Literal::Long(value)) => StableArgument::Long(*value),
         Expr::Literal(Literal::Bool(value)) => StableArgument::Bool(*value),
         Expr::Literal(Literal::Null) => StableArgument::Null,
+        Expr::Lambda { origin, .. } | Expr::MethodReference { origin, .. } => {
+            let kind=if matches!(expr,Expr::Lambda{..}) {
+                crate::original_java_authority::FunctionalSiteKind::Lambda
+            }else{crate::original_java_authority::FunctionalSiteKind::MethodReference};
+            if !origin.matches_syntax(context?){return None;}
+            let site=origin.original_site()?;
+            let span=site.source_span();
+            if site.kind()!=kind || span.start()<constructor_span.start() || span.end()>constructor_span.end(){return None;}
+            StableArgument::Functional(site.clone())
+        }
         _ => return None,
     })
 }
@@ -251,6 +334,15 @@ fn collect_method(
         native_stream_item: match hierarchy.bind_original_method_type(unit, original_owner, method, &method.return_type).ok() {
             Some(BoundType::Named { owner: BoundOwner::External(owner), mut args })
                 if owner=="java.util.stream.Stream" && args.len()==1 => Some(args.remove(0)),
+            Some(BoundType::Named { owner: BoundOwner::External(owner), args }) if args.is_empty() => {
+                use crate::java_ir::PrimitiveType;
+                match (name.as_str(), owner.as_str()) {
+                    ("intStream", "java.util.stream.IntStream") => Some(BoundType::Atom(JavaType::Primitive(PrimitiveType::Int))),
+                    ("longStream", "java.util.stream.LongStream") => Some(BoundType::Atom(JavaType::Primitive(PrimitiveType::Long))),
+                    ("doubleStream", "java.util.stream.DoubleStream") => Some(BoundType::Atom(JavaType::Primitive(PrimitiveType::Double))),
+                    _ => None,
+                }
+            }
             _=>None,
         },
         callable: JavaCallableKey::source_method_in_program(unit, owner, method),
@@ -260,7 +352,8 @@ fn collect_method(
         static_receiver: written.clone(),
         constructor_start: ctor.span.start(),
         constructor_end: ctor.span.end(),
-        replay_arguments: constructor_args.iter().map(stable_argument).collect(),
+        replay_arguments: constructor_args.iter().map(|arg|
+            stable_argument(arg,method.original_type_context.as_deref(),span)).collect(),
         factory_method: name.clone(),
         provider_owner,
         new_start: span.start(),
@@ -298,7 +391,8 @@ pub(crate) fn closed_action_uses(
     else {
         return false;
     };
-    if native != "java.util.function.Consumer" || args.len() != 1 {
+    if !((native == "java.util.function.Consumer" && args.len() == 1)
+        || (matches!(native.as_str(), "java.util.function.IntConsumer" | "java.util.function.LongConsumer" | "java.util.function.DoubleConsumer") && args.is_empty())) {
         return false;
     }
     let all: Vec<_> = units.iter().flat_map(|unit| all_types(unit)).collect();
@@ -335,7 +429,8 @@ pub(crate) fn closed_action_uses(
     let mut allowed = std::collections::HashSet::new();
     let mut unsupported = false;
     crate::semantic_analysis::walk_block_exprs(body, &mut |expr| match expr {
-        Expr::Lambda { .. } | Expr::New { body: Some(_), .. } => unsupported = true,
+        Expr::Lambda { .. } | Expr::New { body: Some(_), .. }
+        | Expr::Raw(_) | Expr::Unsupported { .. } => unsupported = true,
         Expr::Call {
             receiver: Some(receiver),
             name,
@@ -385,7 +480,7 @@ pub(crate) fn closed_action_uses(
         _ => {}
     });
     crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
-        if matches!(stmt, Stmt::LocalType(_)) {
+        if matches!(stmt, Stmt::LocalType(_) | Stmt::Unsupported(_)) {
             unsupported = true;
         }
     });
@@ -1305,9 +1400,18 @@ impl KnownSourceFactorySite {
             || expected.body != method.body
             || expected.params != method.params
             || expected.return_type != method.return_type
+            || expected.type_params != method.type_params
+            || expected.type_param_bounds != method.type_param_bounds
+            || expected.modifiers != method.modifiers
+            || expected.throws != method.throws
         {
             return None;
         }
+        // Syntax identity alone cannot authorize a detached edited argument
+        // tree passed beside the unchanged MethodDecl. Join this exact use
+        // back to the complete current body already replayed above.
+        let Stmt::Return(Some(current_return))=method.body.as_ref()?.statements.last()? else{return None;};
+        if current_return!=expression{return None;}
         let Expr::Call {
             receiver: Some(receiver),
             name,
@@ -1342,7 +1446,7 @@ impl KnownSourceFactorySite {
         if (span.start(), span.end()) != (self.new_start, self.new_end)
             || actual_args
                 .iter()
-                .map(stable_argument)
+                .map(|arg|stable_argument(arg,method.original_type_context.as_deref(),span))
                 .collect::<Option<Vec<_>>>()
                 .as_ref()
                 != Some(self.replay_arguments.as_ref()?)
@@ -1447,7 +1551,8 @@ pub(crate) fn install_eager_birth_effects_with_original_types(
     use crate::java_spliterator_plan::SpliteratorOperation as Op;
     let declarations=all_types(program);
     let sites=facts.source_spliterator_ancestry.declarations.values()
-        .flat_map(|decl|decl.known_factory_sites.iter()).filter(|site|site.factory_method=="stream").collect::<Vec<_>>();
+        .flat_map(|decl|decl.known_factory_sites.iter()).filter(|site|site.factory_method=="stream"
+            ||site.declared_primitive_stream_item().is_some()).collect::<Vec<_>>();
     for (owner,method) in effective_methods_for_metadata(program,&sites) {
             let Some(body)=select_body_for_emission(owner,&method,program,&[program],facts,prepared)else{continue;};
             let Some(Stmt::Return(Some(expr)))=method.body.as_ref().and_then(|body|body.statements.last())else{continue;};
@@ -1455,18 +1560,27 @@ pub(crate) fn install_eager_birth_effects_with_original_types(
             let Some(birth)=selected.next()else{continue;};if selected.next().is_some(){continue;}
             let mut plans=signatures.native_contract_inventory().source_spliterator_plans.iter().filter(|plan|plan.owner==birth.provider.name);
             let Some(plan)=plans.next()else{continue;};if plans.next().is_some(){continue;}
+            let primitive=birth.site.declared_primitive_stream_item();
+            if primitive.is_some_and(|primitive|!primitive_factory_protocol_is_current(primitive,plan,program,facts,prepared)){continue;}
             let Some(split)=plan.selected_operation(Op::Split)else{continue;};
             let mut split_methods=declarations.iter().flat_map(|(ty,_)|ty.members.iter().filter_map(move|member|match member{
                 Member::Method(method) if JavaCallableKey::source_method_for_type(ty,method)==split.declaration=>Some((*ty,method)),_=>None,
             }));
             let Some((split_owner,split_method))=split_methods.next()else{continue;};if split_methods.next().is_some(){continue;}
             let Some(split_slot)=signatures.method_signature(split_owner,split_method).and_then(|signature|signature.return_shape())else{continue;};
-            if !crate::java_consumer_write::source_view_matches_selected_provider_with_original_types(split_slot,plan,program,facts,prepared){continue;}
+            if primitive.is_none() && !crate::java_consumer_write::source_view_matches_selected_provider_with_original_types(split_slot,plan,program,facts,prepared){continue;}
             let Some(item)=plan.native_item_slot.as_ref()else{continue;};
+            let kind=match primitive {
+                Some(crate::java_ir::PrimitiveType::Int)=>crate::java_spliterator_shape::NativeSpliteratorKind::Int,
+                Some(crate::java_ir::PrimitiveType::Long)=>crate::java_spliterator_shape::NativeSpliteratorKind::Long,
+                Some(crate::java_ir::PrimitiveType::Double)=>crate::java_spliterator_shape::NativeSpliteratorKind::Double,
+                Some(_)=>continue,
+                None=>crate::java_spliterator_shape::NativeSpliteratorKind::Object,
+            };
             let Some(shapes)=crate::java_spliterator_shape::native_view_protocol_shapes_for_source_split(
-                crate::java_spliterator_shape::NativeSpliteratorKind::Object,item,split_slot,facts,representations,
+                kind,item,split_slot,facts,representations,
             )else{continue;};
-            if crate::java_consumer_write::checked_input_contract(&shapes.action,facts,representations).is_none(){continue;}
+            if primitive.is_none() && crate::java_consumer_write::checked_input_contract(&shapes.action,facts,representations).is_none(){continue;}
             let Some(characteristics)=plan.selected_operation(Op::Characteristics)else{continue;};
             let mut methods=declarations.iter().flat_map(|(ty,_)|ty.members.iter().filter_map(move|member|match member{
                 Member::Method(method) if JavaCallableKey::source_method_for_type(ty,method)==characteristics.declaration=>Some((*ty,method)),_=>None,
@@ -1490,6 +1604,232 @@ mod tests {
             .values()
             .flat_map(|d| d.known_factory_sites.clone())
             .collect()
+    }
+    fn primitive_factory_source(stream: &str, action: &str, facet: &str, scalar: &str, factory: &str) -> String {
+        format!(r#"
+import java.util.Objects;
+import java.util.Spliterator;
+import java.util.function.{action};
+import java.util.stream.{stream};
+import java.util.stream.StreamSupport;
+class CursorState {{
+    long position;
+    final long end;
+    CursorState(long end) {{ this.end=end; }}
+}}
+class Cursor extends CursorState implements Spliterator.{facet} {{
+    Cursor(long end) {{ super(end); }}
+    public boolean tryAdvance({action} action) {{
+        Objects.requireNonNull(action);
+        if(position>=end) return false;
+        long value=position++;
+        action.accept(({scalar})value);
+        return true;
+    }}
+    public void forEachRemaining({action} action) {{
+        Objects.requireNonNull(action);
+        long value=position;
+        position=end;
+        while(value<end) {{ action.accept(({scalar})value); value++; }}
+    }}
+    public Spliterator.{facet} trySplit() {{ return null; }}
+    public long estimateSize() {{ return end-position; }}
+    public int characteristics() {{
+        Api.flags++;
+        if(end<0) throw new IllegalStateException("flags");
+        return Spliterator.SIZED|Spliterator.SUBSIZED|Spliterator.NONNULL;
+    }}
+}}
+class Api {{
+    static int flags;
+    static {stream} make(long n) {{ return StreamSupport.{factory}(new Cursor(n),false); }}
+}}
+"#)
+    }
+
+    pub(super) fn primitive_poly_factory_source(stream: &str, action: &str, facet: &str,
+        scalar: &str, factory: &str, function: &str, operation: &str) -> String {
+        format!(r#"
+import java.util.Objects;
+import java.util.Spliterator;
+import java.util.function.{action};
+import java.util.function.{function};
+import java.util.stream.{stream};
+import java.util.stream.StreamSupport;
+interface BaseProvider {{
+    {scalar} {operation}();
+    {scalar} {operation}({scalar} origin, {scalar} bound);
+}}
+interface Provider extends BaseProvider {{
+    default {stream} make(long n) {{
+        return StreamSupport.{factory}(new Cursor(0,n,this,BaseProvider::{operation}),false);
+    }}
+    default {stream} bounded(long n, {scalar} origin, {scalar} bound) {{
+        return StreamSupport.{factory}(new Cursor(0,n,this,rng -> rng.{operation}(origin,bound)),false);
+    }}
+}}
+class CursorState {{
+    long position;
+    final long end;
+    CursorState(long start,long end) {{ position=start;this.end=end; }}
+}}
+class Cursor extends CursorState implements Spliterator.{facet} {{
+    final Provider source;
+    final {function}<Provider> gen;
+    Cursor(long start,long end,Provider source,{function}<Provider> gen) {{
+        super(start,end);this.source=source;this.gen=gen;
+    }}
+    public boolean tryAdvance({action} action) {{
+        Objects.requireNonNull(action);
+        if(position>=end) return false;
+        position++;
+        action.accept(gen.{operation}(source));
+        return true;
+    }}
+    public void forEachRemaining({action} action) {{
+        Objects.requireNonNull(action);
+        long p=position;position=end;
+        while(p<end) {{ action.accept(gen.{operation}(source)); p++; }}
+    }}
+    public Spliterator.{facet} trySplit() {{return null;}}
+    public long estimateSize() {{return end-position;}}
+    public int characteristics() {{return Spliterator.SIZED|Spliterator.NONNULL;}}
+}}
+"#).replace(&format!("gen.{operation}("),&format!("gen.{}(",match scalar{"int"=>"applyAsInt","long"=>"applyAsLong",_=>"applyAsDouble"}))
+    }
+
+    fn assert_primitive_provider_certificate(source:&str,context_owner:&str,method:&str) {
+        let (program,_,facts,_,_,_)=crate::lower::publication_test_context(
+            vec![("PrimitiveFactory.java",source)],context_owner,method);
+        let cursor=crate::flattened_state_base::exact_declaration(program,"Cursor").expect("actual prepared SOURCE Cursor");
+        let certificate=crate::flattened_state_base::flattened_state_base_certificate(cursor,program,facts)
+            .expect("pure constructor and actual primitive state base must certify owning provider publication");
+        assert_eq!(certificate.ancestors,vec!["CursorState".to_string()]);
+        assert!(facts.storage_placement_for(&cursor.name).shared(),"actual joint solve must retain the provider header");
+        // Absence of inheritance and an observable constructor callback do not
+        // borrow the certified demand merely because the facet is primitive.
+        let mut no_base=cursor.clone();no_base.extends=None;
+        assert!(crate::flattened_state_base::flattened_state_base_certificate(&no_base,program,facts).is_none());
+        let mut impure=cursor.clone();
+        let constructor=impure.members.iter_mut().find_map(|member|match member {
+            Member::Constructor(ctor)=>Some(ctor),_=>None,
+        }).expect("actual selected constructor");
+        let parsed=crate::parser::parse_java_source("class Impure { Impure(){touch();} void touch(){} }");
+        assert!(!parsed.diagnostics.has_errors());
+        let callback=parsed.program.types[0].members.iter().find_map(|member|match member {
+            Member::Constructor(ctor)=>ctor.body.as_ref().and_then(|body|body.statements.last()).cloned(),_=>None,
+        }).expect("real Java constructor callback statement");
+        constructor.body.as_mut().unwrap().statements.push(callback);
+        assert!(crate::flattened_state_base::flattened_state_base_certificate(&impure,program,facts).is_none());
+    }
+
+    #[test]
+    fn primitive_source_default_factories_replay_original_poly_arguments() {
+        for (stream,action,facet,scalar,factory,function,operation) in [
+            ("IntStream","IntConsumer","OfInt","int","intStream","ToIntFunction","nextInt"),
+            ("LongStream","LongConsumer","OfLong","long","longStream","ToLongFunction","nextLong"),
+            ("DoubleStream","DoubleConsumer","OfDouble","double","doubleStream","ToDoubleFunction","nextDouble"),
+        ] {
+            let source=primitive_poly_factory_source(stream,action,facet,scalar,factory,function,operation);
+            let saved=sites(&source);assert_eq!(saved.len(),2);
+            assert!(saved.iter().all(|site|site.replay_arguments.as_ref().is_some_and(|args|
+                args.len()==4&&matches!(args.last(),Some(StableArgument::Functional(_))))),"real four-argument constructor poly sites must be captured: {saved:?}");
+            if scalar=="int" { assert_primitive_provider_certificate(&source,"Provider","make"); }
+            let emitted=crate::lower::publication_test_lower_owner(vec![("Provider.java",source.as_str())],"Provider","make","Provider");
+            let start=emitted.find("pub trait Provider").expect("actual SOURCE Provider trait");
+            let owner=&emitted[start..];
+            for name in ["make","bounded"] {
+                let method=owner.split(&format!("fn {name}(")).nth(1).expect("actual SOURCE default body").split("\n    fn ").next().unwrap();
+                assert!(method.contains("::from_write_source")&&method.contains("into_owned_traversal_result"),"{stream}/{name}: {method}");
+                assert_eq!(method.matches("let __java_primitive_source_owner =").count(),1,"{method}");
+                assert_eq!(method.matches("Cursor::new(").count(),1,"{method}");
+                assert!(method.contains("clone_box(self)")&&method.contains("from_shared_fallible_fn"),"retain the SOURCE this header and actual typed generator: {method}");
+                assert!(!method.contains("StreamSupport::")&&!method.contains("compile_error!"),"{method}");
+            }
+        }
+    }
+
+    #[test]
+    fn primitive_source_factories_emit_owned_scalar_traversals_and_eager_effects() {
+        use crate::java_ir::PrimitiveType;
+        for (stream,action,facet,scalar,factory,primitive) in [
+            ("IntStream","IntConsumer","OfInt","int","intStream",PrimitiveType::Int),
+            ("LongStream","LongConsumer","OfLong","long","longStream",PrimitiveType::Long),
+            ("DoubleStream","DoubleConsumer","OfDouble","double","doubleStream",PrimitiveType::Double),
+        ] {
+            let source=primitive_factory_source(stream,action,facet,scalar,factory);
+            let selected=sites(&source);assert_eq!(selected.len(),1);
+            assert_eq!(selected[0].declared_primitive_stream_item(),Some(primitive));
+            // This helper performs the genuine owned original analysis and
+            // complete joint solve, then lowers the actual SOURCE Api owner.
+            if scalar=="int" { assert_primitive_provider_certificate(&source,"Api","make"); }
+            let emitted=crate::lower::publication_test_lower_owner(vec![("Api.java",source.as_str())],"Api","make","Api");
+            let owner=emitted.split("impl Api {").nth(1).expect("SOURCE Api implementation");
+            let method=owner.split("pub fn make(").nth(1).expect("actual SOURCE make").split("\n    pub fn ").next().unwrap();
+            assert!(method.contains("Result<JavaStream<"),"throwing eager characteristics must reach the factory signature: {method}");
+            assert!(method.contains("::from_write_source")&&method.contains("JavaLocalManagedSpliterator<"),"{method}");
+            assert!(method.contains("JavaLocalSpliterator<"),"ordinary primitive Split ABI must remain: {method}");
+            assert_eq!(method.matches("let __java_primitive_source_owner =").count(),1,"{method}");
+            assert_eq!(method.matches("Cursor::new(").count(),1,"constructor must run once before characteristics: {method}");
+            assert_eq!(method.matches("into_owned_traversal_result()").count(),1,"{method}");
+            assert!(method.contains("into_owned_traversal_result()?"),"eager source failure must complete once: {method}");
+            assert!(!method.contains("StreamSupport::")&&!method.contains("compile_error!")&&!method.contains("uncaught Java exception"),"{method}");
+        }
+    }
+
+    #[test]
+    fn primitive_source_factory_return_and_action_scope_are_not_name_proofs() {
+        let source=primitive_factory_source("IntStream","IntConsumer","OfInt","int","intStream");
+        assert_eq!(sites(&source)[0].declared_primitive_stream_item(),Some(crate::java_ir::PrimitiveType::Int));
+        let wrong_return=source.replace("static IntStream make", "static Object make");
+        assert_eq!(sites(&wrong_return)[0].declared_primitive_stream_item(),None,"factory spelling cannot prove its declared result");
+        let source_factory=source.replace("import java.util.stream.StreamSupport;", "class StreamSupport {static IntStream intStream(Cursor c,boolean parallel){return null;}}");
+        assert!(sites(&source_factory).is_empty(),"SOURCE static factory cannot borrow a native descriptor");
+        let foreign=source.replace("import java.util.function.IntConsumer;", "import foreign.IntConsumer;");
+        let escaped=source.replace("long value=position++;", "Object escaped=action;long value=position++;");
+        for text in [foreign,escaped.clone()] {
+            let parsed=crate::parser::parse_java_source(&text);
+            let evidence=crate::java_spliterator_plan::collect_original_units(&[&parsed.program]);
+            let cursor=evidence.declarations.get("Cursor").expect("actual original cursor declaration");
+            let advance=cursor.method_types.iter().find(|method|method.declaration.java_name()=="tryAdvance");
+            // A foreign type may decline the whole selected descriptor; an
+            // escaped native action must retain a row with a negative proof.
+            assert!(advance.is_none_or(|method|!method.closed_action_uses),"{advance:?}");
+        }
+        let emitted=crate::lower::publication_test_lower_owner(vec![("Api.java",escaped.as_str())],"Api","make","Api");
+        let owner=emitted.split("impl Api {").nth(1).expect("SOURCE Api implementation");
+        let method=owner.split("pub fn make(").nth(1).expect("actual SOURCE make").split("\n    pub fn ").next().unwrap();
+        assert!(method.contains("selected native primitive SOURCE stream factory requires current closed Action"),"selected but unproved transport must be explicitly refused: {method}");
+        assert!(!method.contains("::from_write_source")&&!method.contains("StreamSupport::"),"{method}");
+    }
+
+    #[test]
+    fn primitive_source_factory_backend_replacements_cannot_reuse_builtin_transport() {
+        use crate::facts::{FactProvenance,ExternalCrateTypeMappingFact,ExternalCrateConstructorMappingFact,ExternalRustResultFact};
+        use crate::java_ir::PrimitiveType;
+        let facts=crate::stdlib::rust_stdlib_signature_facts();
+        for primitive in [PrimitiveType::Int,PrimitiveType::Long,PrimitiveType::Double] {
+            assert!(primitive_factory_default_backend(primitive,&facts));
+            for provenance in [FactProvenance::UserOverride,FactProvenance::ExternalLibraryPack] {
+                for owner in ["java.util.stream.StreamSupport","java.util.Spliterator.OfPrimitive","java.util.function.IntConsumer"] {
+                    let mut replaced=facts.clone();
+                    replaced.external_crate_type_mapping_facts.push(ExternalCrateTypeMappingFact{type_name:owner.into(),rust_type_name:owner.rsplit('.').next().unwrap().into(),reference_identity_method:None,provenance});
+                    if owner!="java.util.function.IntConsumer"||primitive==PrimitiveType::Int {
+                        assert!(!primitive_factory_default_backend(primitive,&replaced),"{owner}/{primitive:?}/{provenance:?}");
+                    }
+                }
+                let mut replaced=facts.clone();replaced.external_crate_constructor_mapping_facts.push(ExternalCrateConstructorMappingFact{
+                    pack_name:None,type_name:"java.util.stream.StreamSupport".into(),arg_count:0,rust_type_name:Some("StreamSupport".into()),rust_name:"new".into(),provenance});
+                assert!(!primitive_factory_default_backend(primitive,&replaced));
+                let mut replaced=facts.clone();replaced.external_rust_result_facts.push(ExternalRustResultFact{
+                    receiver_type:Some("java.util.Spliterator.OfPrimitive".into()),method_name:"tryAdvance".into(),arg_count:Some(1),returns_result:false,provenance});
+                assert!(!primitive_factory_default_backend(primitive,&replaced));
+                let factory=match primitive {PrimitiveType::Int=>"intStream",PrimitiveType::Long=>"longStream",_=>"doubleStream"};
+                let mut replaced=facts.clone();replaced.external_rust_result_facts.push(ExternalRustResultFact{
+                    receiver_type:Some("java.util.stream.StreamSupport".into()),method_name:factory.into(),arg_count:Some(2),returns_result:false,provenance});
+                assert!(!primitive_factory_default_backend(primitive,&replaced));
+            }
+        }
     }
     #[test]
     fn known_source_factory_result_schema_requires_original_native_stream_item(){
@@ -2239,5 +2579,46 @@ class Api { Stream<Item> make(long n){return StreamSupport.stream(new Holder.Cur
         assert!(!selected_original_bodies_match_with_original_types(
             &keys, "ownerproof.Item", &current, &blocked, Some(&saved)),
             "unrelated blocked original owner remains a global gate");
+    }
+
+    #[test]
+    fn primitive_poly_factory_replay_rejects_detached_target_body_and_scope() {
+        let source=super::tests::primitive_poly_factory_source(
+            "IntStream","IntConsumer","OfInt","int","intStream","ToIntFunction","nextInt");
+        let(current,facts,saved)=prepared(&[source.as_str()]);
+        let provider=owner(&current,"Provider");
+        let make=method(provider,"make");
+        let bounded=method(provider,"bounded");
+        let site=|name:&str|facts.source_spliterator_ancestry.declarations["Provider"].known_factory_sites.iter()
+            .find(|site|site.callable.java_name()==name).unwrap();
+        fn call(method:&MethodDecl)->&Expr {
+            let Some(Stmt::Return(Some(call)))=method.body.as_ref().and_then(|body|body.statements.last())else{panic!("actual terminal factory")};call
+        }
+        fn generator_mut(expression:&mut Expr)->&mut Expr {
+            let Expr::Call{args,..}=expression else{panic!()};
+            let Expr::New{args,..}=&mut args[0] else{panic!()};
+            args.last_mut().unwrap()
+        }
+        for method in [make,bounded] {
+            assert!(site(&method.name).replay_with_original_types(call(method),provider,method,&current,&facts,Some(&saved)).is_some(),"actual original poly constructor must replay: {}",method.name);
+        }
+        let mut detached=call(make).clone();
+        let Expr::MethodReference{method:target,..}=generator_mut(&mut detached)else{panic!()};
+        *target="nextWrong".into();
+        assert!(site("make").replay_with_original_types(&detached,provider,make,&current,&facts,Some(&saved)).is_none(),"unchanged method metadata cannot lend authority to a detached changed target");
+
+        let mut body=bounded.clone();
+        let Some(Stmt::Return(Some(expr)))=body.body.as_mut().and_then(|body|body.statements.last_mut())else{panic!()};
+        let Expr::Lambda{body:lambda_body,..}=generator_mut(expr)else{panic!()};
+        *lambda_body=crate::java_ir::LambdaBody::Expr(Box::new(Expr::Literal(Literal::Int(7))));
+        assert!(site("bounded").replay_with_original_types(call(&body),provider,&body,&current,&facts,Some(&saved)).is_none(),"copied syntax site does not certify a changed current callback body");
+
+        let mut scope=make.clone();scope.type_params.push("IntConsumer".into());
+        assert!(site("make").replay_with_original_types(call(&scope),provider,&scope,&current,&facts,Some(&saved)).is_none(),"original method span/body does not certify a new binder scope");
+
+        let mut unowned=call(make).clone();
+        let Expr::MethodReference{origin,..}=generator_mut(&mut unowned)else{panic!()};
+        *origin=Default::default();
+        assert!(site("make").replay_with_original_types(&unowned,provider,make,&current,&facts,Some(&saved)).is_none(),"synthetic functional arguments remain unowned");
     }
 }

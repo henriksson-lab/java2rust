@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare Ranking callers against authenticated production5 plus a selected observer.
+"""Compare fixed Ranking/RNG callers against an authenticated complete corpus.
 
 Diagnostic selected behavior only: no declaration/body admission or whole API claim.
 """
@@ -45,15 +45,20 @@ PROBES = {
     'random': ('RankingRandomBoundaryOracle', 'ranking_random_boundary.rs', 'RANKING_RANDOM'),
     'boundary': ('RankingBoundary', 'ranking_boundary.rs', 'RANKING_BOUNDARY'),
     'reentry': ('RankingReentry', 'ranking_reentry.rs', 'RANKING_REENTRY'),
+    'rng-scalar': ('ClientApiScalarOracle', 'client_api_scalar.rs', 'RNG_CLIENT_API_SCALAR'),
+    'rng-stream': ('org.apache.commons.rng.ClientApiStreamOracle', 'client_api_stream.rs', 'RNG_CLIENT_API_STREAM'),
 }
 
 
 def probe_inputs(repo, base, baseline, probe):
     require(probe in PROBES, 'Unknown Ranking probe')
     name, rust_name, label = PROBES[probe]
-    directory = repo / 'tests/corpus/statistics/ranking-acceptance'
-    java_source, rust_source = directory / (name + '.java'), directory / rust_name
-    require(len(baseline['sources']) == 5 and not baseline['resources'], 'Exact production5 closure required')
+    rng = probe in ('rng-scalar', 'rng-stream')
+    directory = repo / ('tests/corpus/rng/client-api-acceptance' if rng else
+                        'tests/corpus/statistics/ranking-acceptance')
+    java_source, rust_source = directory / (name.rsplit('.', 1)[-1] + '.java'), directory / rust_name
+    production_count = 8 if rng else 5
+    require(len(baseline['sources']) == production_count and not baseline['resources'], 'Exact production closure required')
     extensions = baseline['extensions']
     if probe == 'matrix':
         require(not extensions, 'Matrix requires production-only output')
@@ -66,11 +71,13 @@ def probe_inputs(repo, base, baseline, probe):
         require(Path(row['path']).resolve() == java_source.resolve(), 'Observer original path differs')
         require(row['sha256'] == sha(java_source), 'Observer original hash differs')
         require(staged.is_file() and not staged.is_symlink() and sha(staged) == row['sha256'], 'Observer staged bytes differ')
-        input_count = 6
+        input_count = production_count + 1
     require(baseline['original_declarations']['input_count'] == input_count, 'Original declaration census missing')
     require(baseline['pipeline_summary']['files'] == str(input_count), 'Complete input/status census differs')
-    require(baseline['original_declarations']['counts']['production'] ==
-            {'type': 6, 'field': 26, 'constructor': 9, 'method': 19}, 'Production declaration census differs')
+    expected_counts = ({'type': 12, 'field': 15, 'constructor': 6, 'method': 85} if rng else
+                       {'type': 6, 'field': 26, 'constructor': 9, 'method': 19})
+    require(baseline['original_declarations']['counts']['production'] == expected_counts,
+            'Production declaration census differs')
     if probe != 'matrix':
         require(bool(baseline['original_declarations']['counts'].get('observer')), 'Observer declaration census missing')
     return name, java_source, rust_source, label
@@ -132,8 +139,11 @@ def main():
     require(baseline['status'] not in ('PREPARING', 'RUNNING') and baseline['final_guards_equal'] is True
             and baseline['all_started_children_reaped'] is True, 'Terminal guarded baseline required')
     corpus = baseline['corpus']
-    require(corpus['id'] == 'commons-statistics-ranking-1.3'
-            and corpus['commit'] == '2937eb2e711483d8ea9dc216af45c16fd0066b77', 'Wrong complete Ranking pin')
+    expected_corpus, expected_pin = (
+        ('commons-rng-client-api-1.6', '618490cf3f072ddc327de90109fac04f404831cb')
+        if args.probe in ('rng-scalar', 'rng-stream') else
+        ('commons-statistics-ranking-1.3', '2937eb2e711483d8ea9dc216af45c16fd0066b77'))
+    require(corpus['id'] == expected_corpus and corpus['commit'] == expected_pin, 'Wrong complete corpus pin')
     java_main, java_source, rust_source, probe_label = probe_inputs(repo, base, baseline, args.probe)
     require(baseline['pipeline_status_census_valid'] is True
             and baseline['pipeline_summary']['cargo_check'] == 'ok', 'Complete generated Rustcheck required')

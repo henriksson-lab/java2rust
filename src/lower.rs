@@ -6226,25 +6226,38 @@ fn source_native_spliterator_view_contract(
     if !ctx.source_emission.contains_declaration(ty){return None;}
     let plan = ctx.signatures.native_contract_inventory().source_spliterator_plans
         .iter().find(|plan| plan.owner == ty.name)?;
+    let trace=|stage:&str| {
+        #[cfg(test)] if matches!(plan.native_item,Some(JavaType::Primitive(_))) {
+            eprintln!("PRIMITIVE_VIEW_CONTRACT_GATE:{stage}:owner={}:placement={:?}:proposed={:?}",ty.name,source_shared_storage_placement(&ty.name,ctx),plan.proposed_canonical_storage);
+        }
+        let _=stage;
+    };
     let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
-        ty, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations, ctx.signatures)?;
+        ty, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations, ctx.signatures)
+        .or_else(||{trace("canonical_source_header");None})?;
     let placement = source_shared_storage_placement(&ty.name, ctx);
     if placement != header.placement || !placement.shared() || !placement.is_implemented()
         || !plan.native_defaults_only || plan.operations.iter().any(|op| op.operation == Op::Comparator)
-    { return None; }
+    { trace("header_placement_or_native_defaults");return None; }
     for op in [Op::Advance, Op::Bulk, Op::Split, Op::EstimateSize, Op::Characteristics] {
-        source_spliterator_operation_decl(ty, plan.selected_operation(op)?, ctx)?;
+        let selected=plan.selected_operation(op).or_else(||{trace("selected_operation_missing");None})?;
+        source_spliterator_operation_decl(ty, selected, ctx).or_else(||{trace("selected_operation_declaration");None})?;
     }
     let (split_owner,split_method)=source_spliterator_operation_decl(ty,plan.selected_operation(Op::Split)?,ctx)?;
-    let split_signature=source_implementation_signature_in_frame(ty,split_owner,split_method,ctx)?;
-    let split=split_signature.return_shape()?;
+    let split_signature=source_implementation_signature_in_frame(ty,split_owner,split_method,ctx)
+        .or_else(||{trace("selected_split_signature");None})?;
+    let split=split_signature.return_shape().or_else(||{trace("selected_split_return_slot");None})?;
     let managed=matches!(split.view,ViewShape::SourceSpliteratorWrite(_));
     if managed&&!crate::java_consumer_write::source_view_matches_selected_provider_with_original_types(
         split,plan,ctx.support_local_type_program,ctx.facts,ctx.prepared_original_types){return None;}
     let kind = crate::java_spliterator_shape::NativeSpliteratorKind::for_java_type(plan.native_split.as_ref()?)?;
     let shapes = crate::java_spliterator_shape::native_view_protocol_shapes_for_source_split(
         kind, plan.native_item_slot.as_ref()?, split, ctx.facts, ctx.representations,
-    )?;
+    ).or_else(||{
+        trace("split_protocol_shapes");
+        #[cfg(test)] if matches!(plan.native_item,Some(JavaType::Primitive(_))){eprintln!("PRIMITIVE_VIEW_SPLIT_SLOT:actual={split:?}:item={:?}",plan.native_item_slot);}
+        None
+    })?;
     let mut item = shapes.item;
     let mut action = shapes.action;
     let mut comparator = shapes.comparator;
@@ -6255,15 +6268,20 @@ fn source_native_spliterator_view_contract(
     let action_rust = rust_type_for_slot_with_facts_and_representations(&action, ctx.facts, ctx.representations);
     for op in [Op::Advance, Op::Bulk] {
         let (owner, method) = source_spliterator_operation_decl(ty, plan.selected_operation(op)?, ctx)?;
-        let signature = source_implementation_signature_in_frame(ty, owner, method, ctx)?;
+        let signature = source_implementation_signature_in_frame(ty, owner, method, ctx)
+            .or_else(||{trace("action_signature");None})?;
         let parameter = signature.params().first()?.shape();
-        let payload = parameter.optional_element_type()?;
+        let payload = parameter.optional_element_type().or_else(||{trace("nullable_action_slot");None})?;
         let mut payload = crate::conversion_plan::optional_element_slot_shape(parameter, payload);
         payload.ownership = OwnershipShape::Owned;
         payload.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
         if !crate::java_spliterator_shape::source_protocol_action_write_transport_matches(&payload,&action,ctx.facts,ctx.representations)
             ||emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&payload, ctx.facts, ctx.representations))
-            != emit::emit_type(&action_rust) { return None; }
+            != emit::emit_type(&action_rust) {
+            trace("action_write_transport_or_abi");
+            #[cfg(test)] if matches!(plan.native_item,Some(JavaType::Primitive(_))){eprintln!("PRIMITIVE_VIEW_ACTION_SLOT:actual={payload:?}:required={action:?}");}
+            return None;
+        }
     }
     let view = crate::slot_render::rust_generic_type(
         crate::java_spliterator_shape::native_view_carrier_name(split)?,
@@ -128687,7 +128705,7 @@ fn lower_known_source_stream_factory(
     let runtime_value = (|| {
 
     let Expr::Call{name,args,..}=expr else{return None;};
-    if name!="stream"||args.len()!=2{return None;}
+    if !matches!(name.as_str(),"stream"|"intStream"|"longStream"|"doubleStream")||args.len()!=2{return None;}
     let method=ctx.current_method_decl?;
     let owner=find_context_type_decl_by_erased_name(ctx,ctx.current_type?)?;
     let contexts=[ctx.program,ctx.support_local_type_program,ctx.source_summary_type_program];
@@ -128703,6 +128721,91 @@ fn lower_known_source_stream_factory(
     let mut candidates=declaration.known_factory_sites.iter().filter_map(|site|
         body.replay_factory(site,expr,ctx.support_local_type_program,ctx.facts,ctx.prepared_original_types,&contexts));
     let selected=candidates.next()?;if candidates.next().is_some(){return None;}
+    if let Some(primitive)=selected.site.declared_primitive_stream_item() {
+        if !crate::java_source_stream_factory::primitive_factory_default_backend(primitive,ctx.facts){return None;}
+        let produced=(|| -> Result<(RustExpr,RustSlotShape),&'static str> {
+            let mut plans=ctx.signatures.native_contract_inventory().source_spliterator_plans.iter()
+                .filter(|plan|plan.owner==selected.provider.name);
+            let plan=plans.next().ok_or("missing selected source protocol plan")?;
+            if plans.next().is_some(){return Err("ambiguous selected source protocol plan");}
+            if !crate::java_source_stream_factory::primitive_factory_protocol_is_current(
+                primitive,plan,ctx.support_local_type_program,ctx.facts,ctx.prepared_original_types){return Err("original primitive protocol replay declined");}
+            let contract=source_native_spliterator_view_contract(selected.provider,ctx).ok_or_else(||{
+                #[cfg(test)] {
+                    use crate::java_spliterator_plan::SpliteratorOperation as Op;
+                    eprintln!("PRIMITIVE_PRODUCER_VIEW_DECLINE:provider={}:emitted={}:placement={:?}:defaults={}:readiness={:?}:item={:?}:split={:?}:demand={:?}:retentions={}:flattened_base={}:operations={:?}",
+                        selected.provider.name,ctx.source_emission.contains_declaration(selected.provider),
+                        source_shared_storage_placement(&selected.provider.name,ctx),plan.native_defaults_only,plan.readiness,
+                        plan.native_item_slot,plan.native_split,plan.provider_storage_demand,plan.retention_uses.len(),plan.flattened_state_base.is_some(),[Op::Advance,Op::Bulk,Op::Split,Op::EstimateSize,Op::Characteristics].map(|op|
+                            (op,plan.selected_operation(op).map(|operation|(&operation.declaration,&operation.return_type)))));
+                    if let Expr::Call{resolved,..}=expr {eprintln!("PRIMITIVE_PRODUCER_FACTORY_CALL:resolved={:?}",resolved.as_ref().map(|call|(call.declaring_type.as_str(),call.kind,call.invocation_is_consistent())));}
+                }
+                "selected source owning spliterator view unavailable"
+            })?;
+            // Preserve the ordinary primitive Split ABI. The new owning
+            // traversal is a bridge over that view, not a relabelled provider.
+            if contract.managed || contract.item.java_ty!=JavaType::Primitive(primitive)
+                || contract.item.optional_element_type().is_some()
+                || java_type_is_in_scope_type_parameter(&contract.action.java_ty,ctx){return Err("ordinary primitive Item/Action facet or scope mismatch");}
+            let inputs=crate::shape_projection::retained_native_functional_input_shapes(
+                &contract.action,ctx.facts,ctx.representations).ok_or("selected retained native Action input unavailable")?;
+            let [input]=inputs.as_slice()else{return Err("selected native primitive Action arity mismatch");};
+            let normalize=|mut shape:RustSlotShape| {
+                shape.ownership=OwnershipShape::Owned;
+                shape.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+                shape.mutability=MutabilityShape::Mutable;shape
+            };
+            if normalize(input.clone())!=normalize(contract.item.clone()){
+                #[cfg(test)] eprintln!("PRIMITIVE_PRODUCER_INPUT_DECLINE:actual={:?}:required={:?}",input,contract.item);
+                return Err("selected Action input differs from full producer Item slot");
+            }
+            let mut actual=ctx.current_method_contract.and_then(|contract|contract.signature.return_shape()).cloned()
+                .or_else(||ctx.signatures.method_signature(owner,method).and_then(|signature|signature.return_shape()).cloned())
+                .ok_or("actual emitted source factory return slot unavailable")?;
+            if let Some(payload)=actual.optional_element_type(){
+                actual=crate::conversion_plan::optional_element_slot_shape(&actual,payload);
+            }
+            let JavaType::Named{name:result_owner,args:result_args}=crate::types::without_nullable(&actual.java_ty)else{return Err("actual source factory return is not a native primitive stream");};
+            if !result_args.is_empty()||crate::stdlib::primitive_stream_payload(result_owner)!=Some(primitive)
+                || java_type_is_in_scope_type_parameter(&actual.java_ty,ctx)
+                || actual.native_allocation.sync(){
+                #[cfg(test)] eprintln!("PRIMITIVE_PRODUCER_RETURN_DECLINE:actual={actual:?}:primitive={primitive:?}");
+                return Err("actual source factory return descriptor/scope/domain mismatch");
+            }
+            actual.ownership=OwnershipShape::Owned;actual.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+            let item=rust_type_for_slot_with_facts_and_representations(&contract.item,ctx.facts,ctx.representations);
+            let expected=crate::slot_render::rust_generic_type("JavaStream",vec![item.clone()]);
+            let rendered=rust_type_for_slot_with_facts_and_representations(&actual,ctx.facts,ctx.representations);
+            if rendered!=expected{
+                #[cfg(test)] eprintln!("PRIMITIVE_PRODUCER_ABI_DECLINE:actual={rendered:?}:required={expected:?}:slot={actual:?}");
+                return Err("actual source factory return ABI differs from produced native stream");
+            }
+            let action=rust_type_for_slot_with_facts_and_representations(&contract.action,ctx.facts,ctx.representations);
+            let comparator=rust_type_for_slot_with_facts_and_representations(&contract.comparator,ctx.facts,ctx.representations);
+            let managed=crate::slot_render::rust_generic_type("JavaLocalManagedSpliterator",vec![item.clone(),action.clone(),comparator]);
+            let source=lower_expr_with_refinements(selected.construction,env,ctx,refinements);
+            let ordinary=function_call_projection(RustExpr::raw_leaf(format!("<{}>::from_provider",emit::emit_type(&contract.view))),
+                vec![RustExpr::Var("__java_primitive_source_owner".into())]);
+            // This exact native scalar action is a total Sink<I> -> Action
+            // adapter. Closed original action uses prevent leaking a new
+            // synthetic action identity into arbitrary SOURCE Object code.
+            let projection=RustExpr::raw_leaf(format!("move |__java_primitive_sink: JavaLocalStreamSink<{}>| {{ let __java_action_identity = __java_primitive_sink.java_head_action().map(|head| head.java_reference_identity()).unwrap_or_else(|| __java_primitive_sink.java_reference_identity()); <{}>::from_shared_fallible_fn(move |__java_primitive_item: {}| __java_primitive_sink.accept_result(__java_primitive_item)).with_java_reference_identity(__java_action_identity) }}",
+                emit::emit_type(&item),emit::emit_type(&action),emit::emit_type(&item)));
+            let bridge=function_call_projection(RustExpr::raw_leaf(format!("<{}>::from_write_source",emit::emit_type(&managed))),
+                vec![RustExpr::Var("__java_primitive_read_source".into()),projection]);
+            let traversal=apply_result_value_policy_from_ctx(receiver_method_call_projection_exact(
+                RustExpr::Var("__java_primitive_managed_source".into()),"into_owned_traversal_result",vec![]),ctx);
+            let bind=|name:&str,value|RustStmt::Let{mutable:false,name:name.into(),ty:None,value:Some(value)};
+            let value=RustExpr::Block{stmts:vec![bind("__java_primitive_source_owner",source),
+                bind("__java_primitive_read_source",ordinary),bind("__java_primitive_managed_source",bridge)],
+                tail:Some(Box::new(function_call_projection(RustExpr::raw_leaf("JavaStream::from_owned_traversal"),vec![traversal])))};
+            let value=crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeStreams).preserve(value);
+            Ok((RustExpr::shaped_as(RustExprShape::ResultPropagated,Some(actual.clone()),value),actual))
+        })();
+        return Some(produced.unwrap_or_else(|reason|(crate::unsupported::compile_error_expr(&format!(
+            "selected native primitive SOURCE stream factory requires current closed Action, owning provider and exact scalar protocol transport: {reason}")),
+            value_shape(method.return_type.clone()))));
+    }
     if selected.site.factory_method!="stream"{return None;}
     let contract=source_native_spliterator_view_contract(selected.provider,ctx)?;
     if !contract.managed{return None;}

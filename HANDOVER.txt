@@ -1,20 +1,75 @@
-NEW ACTIVE GOAL — COMMONS RNG 1.6 CLIENT-API
-User cleared the stale CLI goal and requested a new goal. Goal service now
-confirms ACTIVE: complete eight-file RNG client-api at untouched commit
-618490cf3f072ddc327de90109fac04f404831cb. Read
-docs/commons-rng-client-api-delivery-goal.txt. This is default sampling/byte-fill
-and provider stream/jump/split contracts, not a concrete PRNG Core module.
-Pinned checkout .tmp/commons-rng-1.6-src is clean; eight Java files/resources0
-rechecked. Existing registry b0 baseline is historical. Next: fresh full8
-authenticated normal-pair baseline, independent javac/census and actual generated
-rewrite audit before repairs. Review interface default dispatch/aliasing separately
-from nested spliterator and primitive/reference stream state/laziness. Explain
-substantial redesign before expanding a repair campaign; no omitted streams.
-Use parallel read-only semantic reviewers, one heavy compilation at a time,
-RUST_MIN_STACK=8388608 and /big/temp where useful. No JVM in delivered programs.
-Preserve Ranking83dff11 and old unverified array-erasure candidate. No RNG1.6
-acceptance or current full baseline is claimed yet. CLI remains deferred.
-Historical entries below retain their original status; use this entry first.
+A1066R6 VERIFIED TRANSLATOR CHECKPOINT — RNG DELIVERY STILL OPEN
+Complete RNG1.6 client-api8 remains active. Read delivery-goal and entry-checkpoint.
+Initialization committed95ab7b2. Primitive bridge/source receipt/helper/fixture
+batch now VERIFIED /big/temp/java2rust-a1066-rng-client-api-entry-r6/RESULT.json:
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE,24compilercontracts,
+normalCLI/regularrlib andnative10preservation PASS (callback4/Numbers2/RNG1/CSV1/
+Statistics2). Actual8MiB, finalguards equal, allchildrenreaped; noheavyjoblive.
+CLI /big/temp/java2rust-a1066-rng-client-api-entry-build-r6/target/debug/new-java2rust
+SHA52487cf13eaf1d8411dc42765570e3c977d1d664087427f676d964b668e31ff7
+regularrlib SHAac2fedd1fa3fa2477e211c620e8bebfa681aad779cc35584482e88dd01d2385f.
+Use actual ROLES and DEP-INFO-PROOF; never assume Root target/debug is current.
+
+NEXT: fresh full8 RNGbaseline using thispair, then separate scalar/stream
+observer9input baselines +sharedfixed --probe rng-scalar/rng-stream parity.
+No current nativeRNG pass, no module acceptance yet. Whole118declaration/body/
+runtime closure and jump/longjump/split/restorable behavioral gaps remain required.
+Original scalar and stream Java oracles PASS0; thin Rustcallers do no algorithms.
+Guarded runner/probe recipes need exact receipt for uncompiled docs/recipe delta
+againstR6 frozenSourceRows; compiledinputs cannot be waived. No pinned/generated
+edits. Keep oneheavybuild at a time,8MiBstack, /big/temp andRoot2GiBreserve.
+
+Preserve unrelated oldarray-erasure candidate unstaged: scriptline+untrackedtest/
+fixture. Selectively stage onlynewcohort hunk ofverify-native script. Scratch,
+pins,generatedoutputs stayoutofcommits. Goalactive; CLIdeferred, Ranking83dff11
+preserved. Historical entry details below are superseded by this checkpoint.
+
+ACTIVE GOAL — COMMONS RNG 1.6 CLIENT-API
+Full eight-file module at618490cf3f072ddc327de90109fac04f404831cb; read
+ docs/commons-rng-client-api-delivery-goal.txt and entry-checkpoint.txt.
+CLI remains deferred. Preserve verified Ranking83dff11. No nativeRNG acceptance.
+
+Verified checkpoint95ab7b2: finite facts-aware Spliterator initialization proof
+and two focused contracts; whole candidate library test build compiled. Initial
+fresh full8 baseline /big/temp/java2rust-a1065-rng-client-api-baseline-r1:
+originaljavac/census118 PASS; all8generate, zero parse/gen/unsupported/stub errors,
+exact4Rustinit errors. Producer authenticated R5 a489dfea.../12ccce04...; no newer
+normal producer has been built. Entry evidence doc contains exact full hashes.
+
+Uncommitted general primitive StreamSupport transport candidate in lower.rs and
+java_source_stream_factory.rs preserves ordinary Split ABI, exact original
+functional constructor sites, closed Action/native backend/physical scalar proofs
+and eager characteristics errors. Tests use actual six default-interface generator
+forms. Shared prepared_original_batch helper now installs original per-unit
+census-scoped spliterator metadata exactly as production; former helper omitted it.
+R1/R2/R3/R4/R5 remain terminal FAIL_PRESERVED, guards equal/children reaped.
+R5 ran exact24:22PASS/2positive transportFAIL (explicittypedrefusal, notfallthrough).
+Rootlowerer now emits specific refusal reasons/cfg-only failure details.
+Old positive Cursor fixtures lacked Source statebase and canonical storage demand;
+new positives mirror actual RNG's certified inherited primitive-state base/pure
+constructors and assert certificate+solved shared placement. No-base/impurector
+certificate negatives retained. No forced shared storage or relaxed receipt.
+
+Next R6fullcohort native-rng-client-api-entry,24units then normalpair/native10:
+/big/temp/java2rust-a1066-rng-client-api-entry-r6 and corresponding-build-r6.
+Check actual tool handle/RESULT before retry; no pass assumed. One heavy build
+at a time, actual RUST_MIN_STACK=8388608, use /big/temp; Root reserve ~2.5GiB.
+Source guards forbid tracked/src/scripts/tests edits while verifier is live.
+
+Original scalar and stream oracles PASS0 with pinned full8, empty stderr and
+unchanged inputs; no native parity yet. Both Java fixtures and thin Rustcallers
+in tests/corpus/rng/client-api-acceptance. Shared maintained parity script
+verify-commons-statistics-ranking.py now supports --probe rng-scalar/rng-stream
+(exact8/118+oneobserver9 census, correct FQN, same provenance/noJVM/lifecycle gates).
+Python recipe3/probeguard7/replay18 pass. Need fresh complete8 and observer9
+baseline/parity after authenticated newnormalpair, then behavioral gaps/providers,
+full member/body/runtime closure review and final repeatable acceptance audit.
+
+Unrelated old array-erasure candidate stays OUT of commits: one line in
+verify-native-translator-contracts.py plus tests/native_array_element_erasure_*
+and fixture dir. New cohort additions to that script require selective staging.
+Do not stage scratch/pins/generated outputs. The primitive batch is unverified.
+Historical entries below retain original status; use this current entry first.
 
 A1064 RANKING — REVIEWED MODULE DELIVERY VERIFIED
 Read docs/commons-statistics-ranking-delivery.txt for final evidence, exact

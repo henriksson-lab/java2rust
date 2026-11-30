@@ -45,6 +45,9 @@
       ],
       "own_files": 8,
       "closure_files": 8,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "scope": "complete client-api module including default methods and nested spliterators; concrete PRNG modules excluded",
       "javac": "pass",
       "translator_baseline": "measured-b0",
       "baseline_evidence": ".tmp/commons-sweep/b0/commons-rng-client-api-1.6/translation/summary.tsv"

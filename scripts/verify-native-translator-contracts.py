@@ -744,6 +744,39 @@ UNIT_CONTRACTS['native-ranking-concrete-sam'] = [
 COHORTS['native-ranking-operation-surfaces'] = {
     **COHORTS['native-ranking-concrete-sam'],
 }
+COHORTS['native-rng-client-api-entry'] = {
+    **COHORTS['native-ranking-concrete-sam'],
+}
+UNIT_CONTRACTS['native-rng-client-api-entry'] = [
+    *('class_initialization::plan::tests::' + name for name in (
+        'spliterator_initialization_keeps_transitive_default_interfaces_and_source_effects',
+        'spliterator_initialization_refuses_foreign_stale_and_replaced_ancestors',
+        'native_unary_operator_traverses_function_declared_defaults_with_empty_initialization',
+        'native_function_empty_prerequisite_preserves_source_default_marker_order_and_body',
+        'function_initialization_refuses_source_foreign_stale_and_replaced_backends',
+        'native_consumer_empty_initialization_retains_its_default_interface_dependency',
+        'source_consumer_cannot_borrow_the_native_empty_initialization_proof',
+        'source_default_interface_after_native_consumer_keeps_order_and_own_initialization',
+    )),
+    *('java_source_stream_factory::tests::' + name for name in (
+        'known_source_factory_result_schema_requires_original_native_stream_item',
+        'known_source_factory_site_records_exact_original_birth',
+        'known_source_factory_site_rejects_foreign_source_and_value_owners',
+        'known_source_factory_site_rejects_unknown_inherited_scope_and_method_binder',
+        'known_source_factory_site_keeps_unknown_producer_parallel_and_overloads_closed',
+        'known_source_factory_site_never_replays_synthetic_new_or_changed_declaration',
+        'known_source_factory_site_replays_current_selected_constructor_and_arguments',
+        'known_source_factory_site_action_transport_rejects_escape_raw_and_static_value_scope',
+        'known_source_factory_site_null_check_result_cannot_escape_action',
+        'known_source_factory_site_original_valid_local_Objects_is_an_action_escape',
+        'primitive_source_factories_emit_owned_scalar_traversals_and_eager_effects',
+        'primitive_source_default_factories_replay_original_poly_arguments',
+        'primitive_source_factory_return_and_action_scope_are_not_name_proofs',
+        'primitive_source_factory_backend_replacements_cannot_reuse_builtin_transport',
+    )),
+    'java_source_stream_factory::original_declaring_owner_key_contracts::primitive_poly_factory_replay_rejects_detached_target_body_and_scope',
+    'java_source_stream_factory::prepared_original_unit_replay_contracts::prepared_replay_uses_selected_unit_scope_and_retains_full_typed_census',
+]
 UNIT_CONTRACTS['native-ranking-operation-surfaces'] = [
     *('stdlib::native_operation_surface_contracts::' + name for name in (
         'original_native_defaults_and_callback_definitions_do_not_receive_global_name_stubs',

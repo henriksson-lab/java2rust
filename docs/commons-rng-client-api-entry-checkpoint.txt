@@ -1,8 +1,9 @@
 Commons RNG client-api1.6 — A1065 entry baseline and rewrite audit
 
-Current state: initialization contracts independently verified; primitive stream
-transport still refuses its typed contract. R5 compiles and runs24 focused tests
-(22pass/2fail). No new normal producer or native RNG parity pass yet.
+Current state: R6 translator repair checkpoint VERIFIED. All24 focused compiler
+contracts, normal CLI/regular library build and native10 preservation pass. Full
+RNG generation/compilation and original/native parity still require fresh runs;
+no RNG module acceptance is claimed. Earlier failed attempts below are historical.
 
 Full goal: commons-rng-client-api-delivery-goal.txt. No RNG1.6 acceptance yet.
 Untouched pin618490cf3f072ddc327de90109fac04f404831cb; exact8 Java files,
@@ -129,3 +130,21 @@ Faithful metadata now selects the primitive producer, whose remaining typed
 transport gate refuses explicitly instead of falling through to fake factories.
 The two positive transport tests still fail; no normal producer was built.
 Scalar and stream original-Java oracles both pass; native parity is unproved.
+
+Verified R6 boundary
+/big/temp/java2rust-a1066-rng-client-api-entry-r6/RESULT.json
+SHA538f764b882df1095d19d760a042c3b4a3a16641d9ab36b60610e03326d7ed07
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE;24exact compiler tests,
+normalpair,callback4/Numbers2/RNG1/CSV1/Statistics2 allPASS. Actual stack8388608,
+finalguards equal, complete child reaping. NormalCLI SHA
+52487cf13eaf1d8411dc42765570e3c977d1d664087427f676d964b668e31ff7
+regularrlib SHAac2fedd1fa3fa2477e211c620e8bebfa681aad779cc35584482e88dd01d2385f.
+Artifact directory /big/temp/java2rust-a1066-rng-client-api-entry-build-r6/target/debug.
+Exact normal Cargo roles and compiled dependency proof are retained in component.
+Positive fixtures now mirror actual certified inherited primitive state/pure
+constructors; prepared certificate/shared placement is checked. Existing no-base
+and impure constructor certificate refusals remain; no placement force or broad
+proof relaxation. Specific typed transport errors replace generic facade failure.
+Next fresh corpus measurement must use this authenticated pair. Current oracles
+provide original-Java proof only. Existing diagnostic flags and admission gates
+remain unchanged; complete118body/runtime review and all acceptance tests remain.

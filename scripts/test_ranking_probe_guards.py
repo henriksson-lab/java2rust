@@ -20,22 +20,34 @@ class RankingProbeGuards(unittest.TestCase):
         self.callers = self.repo / 'tests/corpus/statistics/ranking-acceptance'
         self.callers.mkdir(parents=True)
         (self.base / 'staged/acceptance').mkdir(parents=True)
-        for name, rust, _label in VERIFIER.PROBES.values():
-            (self.callers / (name + '.java')).write_text('class ' + name + ' {}\n')
-            (self.callers / rust).write_text('fn main() {}\n')
+        for probe, (name, rust, _label) in VERIFIER.PROBES.items():
+            callers = self.directory(probe)
+            callers.mkdir(parents=True, exist_ok=True)
+            simple = name.rsplit('.', 1)[-1]
+            (callers / (simple + '.java')).write_text('class ' + simple + ' {}\n')
+            (callers / rust).write_text('fn main() {}\n')
+
+    def directory(self, probe):
+        return (self.repo / 'tests/corpus/rng/client-api-acceptance'
+                if probe in ('rng-scalar', 'rng-stream') else self.callers)
 
     def packet(self, probe):
         result = dict(sources={str(i): {} for i in range(5)}, resources={}, extensions={},
             original_declarations=dict(input_count=5, counts=dict(production=dict(
                 type=6, field=26, constructor=9, method=19))), pipeline_summary=dict(files='5'))
         if probe != 'matrix':
-            java = self.callers / (VERIFIER.PROBES[probe][0] + '.java')
+            java = self.directory(probe) / (VERIFIER.PROBES[probe][0].rsplit('.', 1)[-1] + '.java')
             relative = 'acceptance/' + java.name
             (self.base / 'staged' / relative).write_bytes(java.read_bytes())
             result['extensions'][relative] = dict(path=str(java), sha256=VERIFIER.sha(java))
             result['original_declarations']['input_count'] = 6
             result['original_declarations']['counts']['observer'] = dict(type=1)
             result['pipeline_summary']['files'] = '6'
+        if probe in ('rng-scalar', 'rng-stream'):
+            result['sources'] = {str(i): {} for i in range(8)}
+            result['original_declarations']['input_count'] = 9
+            result['original_declarations']['counts']['production'] = dict(type=12, field=15, constructor=6, method=85)
+            result['pipeline_summary']['files'] = '9'
         return result
 
     def select(self, packet, probe):
@@ -62,7 +74,7 @@ class RankingProbeGuards(unittest.TestCase):
                         self.select(packet, probe)
 
     def test_observer_cannot_use_missing_extra_changed_or_other_probe_input(self):
-        for probe in ('functional', 'random', 'boundary', 'reentry'):
+        for probe in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream'):
             for change in ('missing', 'extra', 'name', 'path', 'hash', 'staged', 'census'):
                 with self.subTest(probe=probe, change=change):
                     packet = self.packet(probe)
@@ -83,8 +95,8 @@ class RankingProbeGuards(unittest.TestCase):
                         packet['original_declarations']['counts'].pop('observer')
                     with self.assertRaises(RuntimeError):
                         self.select(packet, probe)
-        for actual in ('functional', 'random', 'boundary', 'reentry'):
-            for requested in ('functional', 'random', 'boundary', 'reentry'):
+        for actual in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream'):
+            for requested in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream'):
                 if actual != requested:
                     with self.subTest(actual=actual, requested=requested), self.assertRaises(RuntimeError):
                         self.select(self.packet(actual), requested)
@@ -94,7 +106,7 @@ class RankingProbeGuards(unittest.TestCase):
             self.select(self.packet('functional'), 'matrix')
 
     def test_output_equality_does_not_admit_nonzero_or_additional_observer_rows(self):
-        for probe in ('functional', 'random', 'boundary', 'reentry'):
+        for probe in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream'):
             valid = b'0\n0\n' if probe == 'reentry' else b'0\n'
             self.assertEqual(VERIFIER.verify_probe_output(valid, valid, probe), len(VERIFIER.probe_launches(probe)))
             invalid = (b'1\n', b'0\n', b'0', b'', b'0\n0\n0\n') if probe == 'reentry' else (b'1\n', b'0\n0\n', b'0', b'')
@@ -110,7 +122,7 @@ class RankingProbeGuards(unittest.TestCase):
             VERIFIER.verify_probe_output(rows, rows + b'wrong\n', 'matrix')
 
     def test_fixed_launches_preserve_existing_modes_and_require_both_reentry_cases(self):
-        for probe in ('matrix', 'functional', 'random', 'boundary'):
+        for probe in ('matrix', 'functional', 'random', 'boundary', 'rng-scalar', 'rng-stream'):
             self.assertEqual(VERIFIER.probe_launches(probe), (('default', ()),))
         self.assertEqual(VERIFIER.probe_launches('reentry'),
             (('primitive', ('primitive',)), ('ranking', ('ranking',))))
@@ -122,7 +134,7 @@ class RankingProbeGuards(unittest.TestCase):
             return {case: dict(arguments=list(arguments), original=b'0\n', native=b'0\n',
                                original_stderr=b'', native_stderr=b'')
                     for case, arguments in VERIFIER.probe_launches(probe)}
-        for probe in ('functional', 'random', 'boundary', 'reentry'):
+        for probe in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream'):
             rows = len(VERIFIER.probe_launches(probe))
             self.assertEqual(VERIFIER.verify_case_outputs(good(probe), probe), (b'0\n' * rows, b'0\n' * rows))
             for change in ('missing', 'extra', 'arguments', 'native', 'equal_nonzero', 'stderr', 'equal_stderr', 'extra_rows'):

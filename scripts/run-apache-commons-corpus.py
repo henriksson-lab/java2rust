@@ -43,6 +43,7 @@ REVIEWED_STANDALONE_TEST_RECIPES = frozenset({
 def recipe_only_path(path, compiled_inputs):
     return path not in compiled_inputs and (
         path.startswith(('scripts/', 'docs/'))
+        or path == 'HANDOVER.txt'
         or path in REVIEWED_STANDALONE_TEST_RECIPES)
 
 
