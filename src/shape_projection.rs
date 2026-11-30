@@ -292,12 +292,32 @@ pub(crate) fn native_collection_stored_child_shape(
     if representations.world_plan().is_jvm(){return None;}
     let ty = native_protocol_child_java_type(&parent.java_ty, index, &EffectiveFacts::new(facts))
         .or_else(|| RustSlotShape::native_child_type_at_path(&parent.java_ty, &[index]))?;
+    // Stored array references use the same null shell as construction and
+    // indexed reads. Generic collection/protocol children retain their own
+    // storage policy; an array element is not merely its raw Java TYPE.
+    let ty = array_storage_element_java_type(&parent.java_ty, ty);
     let mut shape = native_collection_storage_value_shape(
         storage_arg_shape_with_effective_facts(ty, &EffectiveFacts::new(facts)),
         facts,
         representations,
     );
     shape.inherit_native_collection_child(parent, index);
+    // A selected native operation header lives at the stored element, not
+    // around its Vec payload. Its domain is inherited only from that exact
+    // structural path; allocation admission still requires the solver's
+    // original-provider lineage. Do not relabel a managed WRITE witness.
+    if shape.native_allocation.shared()
+        && !shape.native_allocation.interior_mutable()
+        && !shape.native_allocation.sync()
+        && crate::java_spliterator_shape::NativeSpliteratorKind::for_java_type(&shape.java_ty).is_some()
+        && !EffectiveFacts::new(facts).parsed_source_controls_native_carrier(&shape.java_ty)
+        && matches!(shape.view, ViewShape::Native | ViewShape::ErasedObjectView)
+        && matches!(crate::types::without_nullable(&shape.java_ty), JavaType::Named { name, .. }
+            if crate::native_operation_backend::default_owner(name, facts))
+    {
+        shape.dispatch = DispatchShape::Concrete;
+        shape.view = ViewShape::Native;
+    }
     Some(shape)
 }
 

@@ -155,6 +155,7 @@ pub struct CallGraph {
     callback_bodies: HashMap<CallableKey, (Vec<Param>, Block)>,
     callback_adapter_throws: HashSet<CallableKey>,
     native_stream_births: HashSet<CallableKey>,
+    native_spliterator_calls: HashSet<CallableKey>,
     eager_source_callback_bodies: HashSet<CallableKey>,
     source_lambda_frame: Option<SourceLambdaFrame>,
     constructor_namespace: Option<std::sync::Arc<crate::constructor_targets::NamespaceIndex>>,
@@ -231,6 +232,15 @@ impl CallGraph {
         if !self.edges.contains(&edge){self.edges.push(edge);}
     }
     pub(crate) fn native_stream_births(&self)->&HashSet<CallableKey>{&self.native_stream_births}
+    /// Checked native protocol calls may throw without a SOURCE callee. Keep
+    /// their real caller (including callback bodies), never a fabricated edge.
+    pub(crate) fn record_native_spliterator_call(&mut self, caller: CallableKey) {
+        self.nodes.insert(caller.clone());
+        self.native_spliterator_calls.insert(caller);
+    }
+    pub(crate) fn native_spliterator_calls(&self) -> &HashSet<CallableKey> {
+        &self.native_spliterator_calls
+    }
 
     pub fn nodes(&self) -> &HashSet<CallableKey> {
         &self.nodes
@@ -280,6 +290,7 @@ impl CallGraph {
             callback_bodies: HashMap::new(),
             callback_adapter_throws: HashSet::new(),
             native_stream_births: HashSet::new(),
+            native_spliterator_calls: HashSet::new(),
             eager_source_callback_bodies: HashSet::new(),
             source_lambda_frame: None,
             initialization: Default::default(),
@@ -295,6 +306,7 @@ impl CallGraph {
             callback_bodies: HashMap::new(),
             callback_adapter_throws: HashSet::new(),
             native_stream_births: HashSet::new(),
+            native_spliterator_calls: HashSet::new(),
             eager_source_callback_bodies: HashSet::new(),
             source_lambda_frame: None,
             initialization: Default::default(),
@@ -3891,6 +3903,19 @@ fn collect_call_graph_edges_from_expr(
             resolved,
             ..
         } => {
+            if crate::native_spliterator_call::Operation::for_call(name, args.len()).is_some()
+                && let Some(receiver) = receiver
+            {
+                let receiver_ty = crate::resolve::infer_source_expr_type_with_facts(
+                    receiver, &context.current_type, context.source_symbols,
+                    &context.type_env, facts,
+                );
+                if crate::native_spliterator_call::selected_default_operation(
+                    expr, &receiver_ty, &context.type_env, facts,
+                ).is_some() {
+                    graph.record_native_spliterator_call(context.current_callable.clone());
+                }
+            }
             let (callee, edge_kind) =
                 call_graph_method_target(receiver.as_deref(), name, args, resolved, context, facts);
             add_call_graph_edge(graph, context, callee, edge_kind, facts);

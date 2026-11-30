@@ -90,6 +90,9 @@ pub(crate) struct NativeContractInventory {
     /// Consumed original-unit native witnesses with explicit pending ownership
     /// and operation contracts. They do not authorize an executable adapter.
     pub source_spliterator_plans: Vec<crate::java_spliterator_plan::SourceSpliteratorProtocolPlan>,
+    /// Current original-provider lineage for public native view storage.
+    /// This does not grant executable Access or managed WRITE permission.
+    pub source_spliterator_view_origins: Vec<crate::signature::SourceSpliteratorViewOrigin>,
     /// Actual provider-to-view retention edges; these couple only domains.
     pub retained_source_providers: Vec<(NativeSlotKey, NativeSlotKey)>,
     /// Selected native Map stores retain source headers. Their owning erased
@@ -612,6 +615,9 @@ impl<'a> ResolvedNativeContracts<'a> {
                         // original callable proof, not an OfInt leaf spelling.
                         || (!required.placement.interior_mutable()
                             && self.signatures.native_spliterator_view_has_selected_source_origin(&required.slot,self.facts))
+                        || (!required.placement.interior_mutable()
+                            && self.signatures.native_spliterator_view_has_current_ingress(
+                                &required.slot, self.facts, self.representations))
                         // The lossless String carrier is an immutable Arc
                         // reference. Provider retention may copy this header,
                         // but cannot impose a mutable payload allocation.

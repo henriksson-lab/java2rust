@@ -71,6 +71,98 @@ mod source_spliterator_slot_tests {
             assert!(!view.contains("JavaUtilComparator"), "{view}");
         }
     }
+
+    fn array_element(rendered: &RustType) -> &RustType {
+        match rendered {
+            RustType::Vec(element) | RustType::Slice(element) => element,
+            RustType::Option(inner) | RustType::Ref { inner, .. } => array_element(inner),
+            RustType::Generic { base, args }
+                if matches!(base.as_str(), "std::rc::Rc" | "std::sync::Arc" | "std::cell::RefCell" | "std::sync::Mutex")
+                    && args.len() == 1 => array_element(&args[0]),
+            other => panic!("expected an array carrier, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn selected_spliterator_array_elements_match_the_complete_projected_slot() {
+        let facts = FactSet::default();
+        let reps = RepresentationPlan::default();
+        for leaf in [
+            "java.util.Spliterator<String>", "java.util.Spliterator.OfInt",
+            "java.util.Spliterator.OfLong", "java.util.Spliterator.OfDouble",
+        ] {
+            for rank in [1, 2] {
+                for sync in [false, true] {
+                    let mut ty = crate::parser::parse_type(leaf);
+                    for _ in 0..rank { ty = JavaType::Array(Box::new(ty)); }
+                    for optional in [false, true] {
+                        let mut root = RustSlotShape::for_storage(if optional {
+                            crate::types::nullable_java_type(ty.clone())
+                        } else { ty.clone() });
+                        root.native_allocation = StoragePlacement::new(true, true, false);
+                        root.require_native_allocation_at(&vec![0; rank], StoragePlacement::new(true, false, sync));
+                        let child = crate::shape_projection::native_collection_stored_child_shape(
+                            &root, 0, &facts, &reps,
+                        ).expect("typed array element");
+                        let rendered = rust_type_for_slot_with_facts_and_representations(&root, &facts, &reps);
+                        let expected = rust_type_for_slot_with_facts_and_representations(&child, &facts, &reps);
+                        assert_eq!(array_element(&rendered), &expected, "{leaf}, rank={rank}, sync={sync}, optional={optional}");
+                        let mut stored_leaf = &rendered;
+                        for _ in 0..rank { stored_leaf = array_element(stored_leaf); }
+                        assert!(matches!(stored_leaf, RustType::Option(_)), "Java reference-array elements remain nullable: {rendered:?}");
+                        let text = crate::emit::emit_type(&rendered);
+                        assert!(text.contains(if sync { "JavaSyncSpliterator<" } else { "JavaLocalSpliterator<" }), "{text}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unselected_spliterator_array_does_not_gain_a_protocol_view_from_its_name() {
+        let mut root = RustSlotShape::for_storage(crate::parser::parse_type("java.util.Spliterator.OfInt[]"));
+        root.native_allocation = StoragePlacement::new(true, true, false);
+        let text = render(&root);
+        assert!(!text.contains("JavaLocalSpliterator<") && !text.contains("JavaSyncSpliterator<"), "{text}");
+        let facts = FactSet::default();
+        let reps = RepresentationPlan::default();
+        let primitive_array = RustSlotShape::for_storage(crate::parser::parse_type("int[]"));
+        let primitive = crate::shape_projection::native_collection_stored_child_shape(&primitive_array, 0, &facts, &reps).unwrap();
+        assert_eq!(primitive.java_ty, JavaType::Primitive(PrimitiveType::Int));
+        assert!(primitive.optional_element_type().is_none());
+        let list = RustSlotShape::for_storage(crate::parser::parse_type("java.util.List<java.util.Spliterator.OfInt>"));
+        let list_child = crate::shape_projection::native_collection_stored_child_shape(&list, 0, &facts, &reps).unwrap();
+        assert!(list_child.optional_element_type().is_none(), "array null policy must not change generic children");
+        let mut nullable_array = root.clone();
+        nullable_array.java_ty = JavaType::Array(Box::new(crate::types::nullable_java_type(crate::parser::parse_type("java.util.Spliterator.OfInt"))));
+        let nullable_child = crate::shape_projection::native_collection_stored_child_shape(&nullable_array, 0, &facts, &reps).unwrap();
+        let payload = nullable_child.optional_element_type().expect("one array null shell");
+        assert!(crate::types::optional_element_type(&payload).is_none(), "array null policy is idempotent");
+    }
+
+    #[test]
+    fn stored_spliterator_view_rendering_preserves_selected_backend_replacements() {
+        let mut root = RustSlotShape::for_storage(crate::parser::parse_type("java.util.Spliterator.OfInt[]"));
+        root.require_native_allocation_at(&[0], StoragePlacement::new(true, false, false));
+        for provenance in [FactProvenance::UserOverride, FactProvenance::ExternalLibraryPack] {
+            let mut mapped = FactSet::default();
+            mapped.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: "java.util.Spliterator.OfInt".into(), rust_type_name: "Spliterator_OfInt".into(),
+                reference_identity_method: None, provenance,
+            });
+            let mut constructor = FactSet::default();
+            constructor.external_crate_constructor_mapping_facts.push(crate::facts::ExternalCrateConstructorMappingFact {
+                pack_name: None, type_name: "java.util.Spliterator.OfInt".into(), arg_count: 0,
+                rust_type_name: Some("Spliterator_OfInt".into()), rust_name: "new".into(), provenance,
+            });
+            for facts in [mapped, constructor] {
+                let rendered = crate::emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+                    &root, &facts, &RepresentationPlan::default(),
+                ));
+                assert!(!rendered.contains("JavaLocalSpliterator<") && !rendered.contains("JavaSyncSpliterator<"), "{provenance:?}: {rendered}");
+            }
+        }
+    }
 }
 
 /// Static members live on the nominal source declaration, not its virtual
@@ -441,7 +533,9 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
             effective_facts,
             representations,
         );
-        return project_nested_native_allocations(shape, &effective_facts, rendered);
+        return project_nested_native_allocations_with_representations(
+            shape, &effective_facts, rendered, Some(representations),
+        );
     }
     if let Some(rendered) = native_allocation_slot_rust_type(shape, &effective_facts, |payload| {
         rust_type_for_slot_with_effective_facts_and_representations(
@@ -1140,6 +1234,15 @@ fn project_nested_native_allocations(
     facts: &EffectiveFacts<'_>,
     rendered: RustType,
 ) -> RustType {
+    project_nested_native_allocations_with_representations(shape, facts, rendered, None)
+}
+
+fn project_nested_native_allocations_with_representations(
+    shape: &RustSlotShape,
+    facts: &EffectiveFacts<'_>,
+    rendered: RustType,
+    representations: Option<&RepresentationPlan>,
+) -> RustType {
     fn wrap_child(
         shape: &RustSlotShape,
         facts: &EffectiveFacts<'_>,
@@ -1179,8 +1282,8 @@ fn project_nested_native_allocations(
             } else {
                 return RustType::Option(inner);
             }
-            return RustType::Option(Box::new(project_nested_native_allocations(
-                &element, facts, *inner,
+            return RustType::Option(Box::new(project_nested_native_allocations_with_representations(
+                &element, facts, *inner, representations,
             )));
         }
         RustType::Ref {
@@ -1191,7 +1294,7 @@ fn project_nested_native_allocations(
             return RustType::Ref {
                 mutable,
                 lifetime,
-                inner: Box::new(project_nested_native_allocations(shape, facts, *inner)),
+                inner: Box::new(project_nested_native_allocations_with_representations(shape, facts, *inner, representations)),
             };
         }
         RustType::Generic { ref base, .. }
@@ -1207,7 +1310,7 @@ fn project_nested_native_allocations(
                 base,
                 args: args
                     .into_iter()
-                    .map(|inner| project_nested_native_allocations(shape, facts, inner))
+                    .map(|inner| project_nested_native_allocations_with_representations(shape, facts, inner, representations))
                     .collect(),
             };
         }
@@ -1239,6 +1342,24 @@ fn project_nested_native_allocations(
         let Some(java_child) = children.get(index) else {
             return child;
         };
+        // Rendering a stored protocol leaf from its nominal Java type loses
+        // the selected owning view (and can leave a legacy facade inside Vec).
+        // Use the same complete child slot as construction and indexed reads.
+        // Its READ/WRITE witness, domain and typed protocol remain unchanged.
+        if let Some(representations) = representations
+            && let Some(slot) = crate::shape_projection::native_collection_stored_child_shape(
+                shape, index, facts.base_facts(), representations,
+            )
+            && slot.native_allocation.shared()
+            && crate::java_spliterator_shape::NativeSpliteratorKind::for_java_type(&slot.java_ty).is_some()
+            && !facts.parsed_source_controls_native_carrier(&slot.java_ty)
+            && matches!(crate::types::without_nullable(&slot.java_ty), JavaType::Named { name, .. }
+                if crate::native_operation_backend::default_owner(name, facts.base_facts()))
+        {
+            return rust_type_for_slot_with_facts_and_representations(
+                &slot, facts.base_facts(), representations,
+            );
+        }
         let storage_child = if matches!(java_ty, JavaType::Array(_)) {
             rust_storage_array_element_java_type(java_child.clone())
         } else if index == 0 && facts.native_enumeration_element_type(&java_ty).is_some() {
@@ -1249,7 +1370,7 @@ fn project_nested_native_allocations(
         };
         let mut slot = RustSlotShape::for_storage(storage_child);
         slot.inherit_native_collection_child(shape, index);
-        let child = project_nested_native_allocations(&slot, facts, child);
+        let child = project_nested_native_allocations_with_representations(&slot, facts, child, representations);
         wrap_child(&slot, facts, child)
     };
     match rendered {
@@ -4537,21 +4658,21 @@ pub(crate) fn rust_type_for_source_generic_argument(
     let mut shape = RustSlotShape::for_storage(java_ty.clone());
     shape.native_allocation = required.native_allocation;
     shape.nested_native_allocations = required.nested_native_allocations.clone();
-    fn wrap(shape: &RustSlotShape, facts: &EffectiveFacts<'_>, rendered: RustType) -> RustType {
+    fn wrap(shape: &RustSlotShape, facts: &EffectiveFacts<'_>, representations: &RepresentationPlan, rendered: RustType) -> RustType {
         if let RustType::Option(inner) = rendered {
             let mut element = shape.clone();
             element.java_ty = shape
                 .optional_element_type()
                 .unwrap_or_else(|| shape.java_ty.clone());
-            return RustType::Option(Box::new(wrap(&element, facts, *inner)));
+            return RustType::Option(Box::new(wrap(&element, facts, representations, *inner)));
         }
-        let rendered = project_nested_native_allocations(shape, facts, rendered);
+        let rendered = project_nested_native_allocations_with_representations(shape, facts, rendered, Some(representations));
         canonical_local_erased_object_slot_rust_type(shape,facts)
             .or_else(|| synchronized_erased_object_slot_rust_type(shape, facts))
             .or_else(|| native_allocation_slot_rust_type(shape, facts, |_| rendered.clone()))
             .unwrap_or(rendered)
     }
-    wrap(&shape, facts, rendered)
+    wrap(&shape, facts, representations, rendered)
 }
 
 pub(crate) fn parameterized_dyn_trait_path_with_facts(

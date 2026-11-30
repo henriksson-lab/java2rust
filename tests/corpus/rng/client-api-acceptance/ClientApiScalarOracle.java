@@ -93,6 +93,20 @@ public final class ClientApiScalarOracle {
         check(range.calls == 2 && range.cursor == 2);
     }
 
+    static void ordinaryRanges() {
+        // Power-of-two widths avoid rejection: one original draw per call.
+        IntScript ints = new IntScript(Integer.MIN_VALUE);
+        check(ints.nextInt(10, 18) == 14);
+        check(ints.calls == 1 && ints.cursor == 1 && ints.longCalls == 0);
+        LongScript longs = new LongScript(8L);
+        check(longs.nextLong(10, 18) == 14);
+        check(longs.calls == 1 && longs.cursor == 1);
+        IntScript floats = new IntScript(Integer.MIN_VALUE, Integer.MIN_VALUE);
+        check(floats.nextFloat(8f) == 4f);
+        check(floats.nextFloat(-4f, 8f) == 2f);
+        check(floats.calls == 2 && floats.cursor == 2 && floats.longCalls == 0);
+    }
+
     static void bytes() {
         for (int length : new int[] {0, 1, 7, 8, 9}) {
             LongScript source = new LongScript(0x0807060504030201L, 0x1817161514131211L);
@@ -212,6 +226,7 @@ public final class ClientApiScalarOracle {
     public static int run() {
         defaultsAndAliases();
         boundsAndRejection();
+        ordinaryRanges();
         bytes();
         invalidBeforeDraw();
         floatingBounds();

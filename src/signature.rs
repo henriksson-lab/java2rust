@@ -87,6 +87,14 @@ pub struct SignaturePlan {
     diagnostics: Vec<SignatureDiagnostic>,
 }
 
+/// A replayed storage-demand lineage, not an executable adapter or WRITE
+/// permission. Only the solver can construct it from current provider bodies.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SourceSpliteratorViewOrigin {
+    demand: source_spliterator_ingress::Demand,
+    provider: Arc<TypeDecl>,
+}
+
 /// A deterministic projection from semantic/fallback shape to the existing
 /// emitted ABI, before cost selection. This is not new alias/escape evidence
 /// and must not constrain a later admitted canonical-carrier loan.
@@ -1752,6 +1760,8 @@ impl ImmutableStringAllocationProjection {
 pub struct SignatureConstraintState {
     array_root_queries: Arc<crate::source_array_query::Catalog>,
     original_storage_origins: HashMap<SignatureDependencyNode,crate::original_java_authority::OriginalTypeUseId>,
+    source_spliterator_ingress: Arc<Vec<source_spliterator_ingress::Demand>>,
+    source_spliterator_ingress_unresolved: Arc<Vec<String>>,
     verified_erased_positions: HashSet<(SignatureDependencyNode,Vec<usize>)>,
     // Original-receipt-backed stored paths, activated only by an actual Sync parent demand.
     raw_schema_stored_children: Arc<HashMap<SignatureDependencyNode, Vec<(Vec<usize>, Vec<usize>, bool)>>>,
@@ -1786,7 +1796,9 @@ pub struct SignatureConstraintState {
 
 impl PartialEq for SignatureConstraintState {
     fn eq(&self, other: &Self) -> bool {
-        self.methods == other.methods
+        (Arc::ptr_eq(&self.source_spliterator_ingress, &other.source_spliterator_ingress)
+            || self.source_spliterator_ingress == other.source_spliterator_ingress)
+            && self.methods == other.methods
             && self.method_generic_bounds == other.method_generic_bounds
             && self.raw_schema_stored_children == other.raw_schema_stored_children
             && self.constructors == other.constructors
@@ -2795,6 +2807,9 @@ fn solve_signature_round_with_protocol_items(
     constraints.rebuild_method_lookup_index();
     constraints.method_generic_bound_edges = method_generic_bounds::edges(&constraints, usage);
     install_source_generic_allocation_edges_with_representations(support_program, usage, facts, Some(representations), &mut constraints);
+    install_source_spliterator_ingress_constraints(
+        support_program, usage, facts, prepared, &mut constraints,
+    );
     let collect_constraints_ms = collect_start.elapsed().as_millis();
     emit_signature_solver_progress(
         progress_sink,
@@ -3292,6 +3307,55 @@ fn seed_native_sequence_slice_domains(program: &Program, facts: &FactSet, constr
         for member in &ty.members { if let Member::Type(nested) = member { walk(nested, program, facts, constraints); } }
     }
     for ty in &program.types { walk(ty, program, facts, constraints); }
+}
+
+fn install_source_spliterator_ingress_constraints(
+    program: &Program, usage: &UsageFacts, facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>, state: &mut SignatureConstraintState,
+) {
+    let collected = source_spliterator_ingress::collect(program, usage, facts, prepared, state);
+    for demand in collected.catalog.demands() {
+        let mut requested = crate::storage_strategy::StoragePlacement::default();
+        for constraint in collection_storage_node_constraints(state, &demand.slot.node).unwrap_or_default() {
+            match constraint {
+                SignatureConstraint::RequiredNativeAllocation(placement) if demand.slot.path.is_empty() =>
+                    requested = requested.join(*placement),
+                SignatureConstraint::RequiredNestedNativeAllocation { path, placement } if path == &demand.slot.path =>
+                    requested = requested.join(*placement),
+                _ => {},
+            }
+        }
+        let Some(requirement) = demand.requirement(requested) else { continue; };
+        let constraint = if requirement.slot.path.is_empty() {
+            SignatureConstraint::RequiredNativeAllocation(requirement.placement)
+        } else {
+            SignatureConstraint::RequiredNestedNativeAllocation {
+                path: requirement.slot.path.clone(), placement: requirement.placement,
+            }
+        };
+        add_collection_storage_constraint_scoped(state, &requirement.slot.node, constraint, None);
+        if requirement.slot.path.is_empty() {
+            let has_write = collection_storage_node_constraints(state, &requirement.slot.node)
+                .unwrap_or_default().iter().any(|constraint|
+                    matches!(constraint, SignatureConstraint::RequiredView(ViewShape::SourceSpliteratorWrite(_))));
+            if !has_write {
+                add_collection_storage_constraint_scoped(state, &requirement.slot.node,
+                    SignatureConstraint::RequiredView(ViewShape::Native), None);
+            }
+            add_collection_storage_constraint_scoped(state, &requirement.slot.node,
+                SignatureConstraint::RequiredDispatch(DispatchShape::Concrete), None);
+            add_collection_storage_constraint_scoped(state, &requirement.slot.node,
+                SignatureConstraint::RequiredOwnership(OwnershipShape::Owned), None);
+        }
+    }
+    for slot in &collected.nullable_split_results {
+        let requirement = if slot.path.is_empty() {
+            SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull)
+        } else { SignatureConstraint::NullableValueAtPath(slot.path.clone()) };
+        add_collection_storage_constraint_scoped(state, &slot.node, requirement, None);
+    }
+    state.source_spliterator_ingress = Arc::new(collected.catalog.demands().to_vec());
+    state.source_spliterator_ingress_unresolved = Arc::new(collected.unresolved);
 }
 
 fn seed_native_appendable_overrides(program: &Program, facts: &FactSet, constraints: &mut SignatureConstraintState) {
@@ -13049,6 +13113,8 @@ fn add_field_constraint(
     if field_constraints.contains(&constraint) {
         false
     } else {
+        #[cfg(test)]
+        rng_stream_diagnostics::record_insertion(type_name, field_name, &constraint, field_constraints);
         field_constraints.push(constraint);
         true
     }
@@ -14824,6 +14890,15 @@ fn native_contract_inventory(
         initializer_edges: constraints.initializer_storage_edges.clone(),
         ..NativeContractInventory::default()
     };
+    for demand in constraints.source_spliterator_ingress.iter() {
+        let Some(provider) = find_signature_type_decl(program, &demand.provider) else { continue; };
+        let Some(protocol) = inventory.source_spliterator_plans.iter().find(|plan| plan.owner == demand.provider) else { continue; };
+        if demand.matches_final_protocol(provider, protocol, facts) {
+            inventory.source_spliterator_view_origins.push(SourceSpliteratorViewOrigin {
+                demand: demand.clone(), provider: Arc::new(provider.clone()),
+            });
+        }
+    }
     let slots = source_generic_allocation_slots(program, constraints);
     let source_identities = crate::resolve::source_type_identity_aliases(program);
     // Read the SAME physical stored Object domain as emission. A static Map
@@ -15428,6 +15503,75 @@ impl SignaturePlan {
                     selected.declaration.owner()==method.type_name()
                     && self.rust_method_names_by_java_key.get(&selected.declaration)==Some(&method.rust_name))
         })
+    }
+
+    /// Public READ storage needs both original-provider lineage and its current
+    /// complete physical protocol. A demand alone never grants a WRITE view.
+    pub(crate) fn native_spliterator_view_has_current_ingress(
+        &self, slot: &crate::plan_contracts::NativeSlotKey, facts: &FactSet,
+        representations: Option<&RepresentationPlan>,
+    ) -> bool {
+        let Some(representations) = representations else { return false; };
+        let crate::plan_contracts::SlotResolution::Resolved(root) = self.native_contract_shape(&slot.node) else { return false; };
+        let mut actual = root.clone();
+        for index in &slot.path {
+            let Some(child) = crate::shape_projection::native_collection_stored_child_shape(
+                &actual, *index, facts, representations,
+            ) else { return false; };
+            actual = child;
+        }
+        if !actual.native_allocation.shared() || actual.native_allocation.interior_mutable()
+            || actual.native_allocation.sync() || actual.view != ViewShape::Native
+            || actual.dispatch != DispatchShape::Concrete
+            || EffectiveFacts::new(facts).parsed_source_controls_native_carrier(&actual.java_ty)
+        { return false; }
+        let Some(kind) = crate::java_spliterator_shape::NativeSpliteratorKind::for_java_type(&actual.java_ty) else { return false; };
+        let mut found = false;
+        for origin in self.native_contracts.source_spliterator_view_origins.iter().filter(|origin| origin.demand.slot == *slot) {
+            found = true;
+            let Some(plan) = self.native_contracts.source_spliterator_plans.iter().find(|plan| plan.owner == origin.demand.provider) else { return false; };
+            if !origin.demand.matches_final_protocol(&origin.provider, plan, facts)
+                || plan.native_split.as_ref().and_then(crate::java_spliterator_shape::NativeSpliteratorKind::for_java_type) != Some(kind)
+            { return false; }
+            let Some(expected_descriptor) = plan.native_split.as_ref() else { return false; };
+            let same_descriptor = |candidate: &JavaType, allow_item_null_shell: bool| {
+                let (JavaType::Named { name: actual_owner, args: actual_args },
+                    JavaType::Named { name: expected_owner, args: expected_args }) =
+                    (crate::types::without_nullable(candidate), crate::types::without_nullable(expected_descriptor))
+                else { return false; };
+                fn canonical(name: &str) -> &str { match name {
+                    "Spliterator" | "JavaUtilSpliterator" => "java.util.Spliterator",
+                    "Spliterator.OfInt" => "java.util.Spliterator.OfInt",
+                    "Spliterator.OfLong" => "java.util.Spliterator.OfLong",
+                    "Spliterator.OfDouble" => "java.util.Spliterator.OfDouble",
+                    _ => name,
+                } }
+                if canonical(actual_owner) != canonical(expected_owner) { return false; }
+                actual_args == expected_args || (allow_item_null_shell
+                    && actual_args.len() == 1 && expected_args.len() == 1
+                    && crate::types::nullable_element_type(&actual_args[0]).as_ref() == Some(&expected_args[0])
+                    && plan.native_item_slot.as_ref().is_some_and(|item| item.java_ty == actual_args[0]))
+            };
+            if !same_descriptor(actual.nominal_java_type(), false)
+                || !same_descriptor(&actual.java_ty, true)
+            { return false; }
+            let Some(expected_item) = &plan.native_item_slot else { return false; };
+            let Some(expected) = crate::java_spliterator_shape::native_view_protocol_shapes(kind, expected_item, facts, representations) else { return false; };
+            let item = match kind {
+                crate::java_spliterator_shape::NativeSpliteratorKind::Object => {
+                    let Some(item) = crate::shape_projection::native_collection_stored_child_shape(&actual, 0, facts, representations) else { return false; };
+                    item
+                },
+                _ => expected_item.clone(),
+            };
+            let Some(projected) = crate::java_spliterator_shape::native_view_protocol_shapes_for_slot(kind, &item, &actual, facts, representations) else { return false; };
+            for (left, right) in [(&projected.item, &expected.item), (&projected.action, &expected.action), (&projected.comparator, &expected.comparator)] {
+                if crate::slot_render::rust_type_for_slot_with_facts_and_representations(left, facts, representations)
+                    != crate::slot_render::rust_type_for_slot_with_facts_and_representations(right, facts, representations)
+                { return false; }
+            }
+        }
+        found
     }
 
     pub(crate) fn native_contract_inventory(
@@ -19542,6 +19686,7 @@ fn normalize_source_hierarchy_dispatch_constraints(
     representations: &RepresentationPlan,
     facts: &FactSet,
     constraints: &mut Vec<SignatureConstraint>,
+    type_param_scope: TypeParamScope<'_>,
 ) {
     let declared_ty = optional_element_type(java_ty).unwrap_or_else(|| java_ty.clone());
     if EffectiveFacts::new(facts)
@@ -19590,6 +19735,34 @@ fn normalize_source_hierarchy_dispatch_constraints(
         representations,
         java_ty,
     );
+    // A use through an interface does not change a declared concrete SOURCE
+    // slot into a box of that interface. The conversion belongs at the use,
+    // retaining the same concrete owner. Require an actual parsed plan entry:
+    // fallback Concrete, replaced backends and polymorphic class views cannot
+    // acquire this declaration-level ABI rule.
+    let parsed_concrete = matches!(declared_dispatch, DispatchShape::Concrete)
+        && !java_type_is_type_param_in_scope(&declared_ty, type_param_scope)
+        && signature_declared_type_has_parsed_source_capability(
+            &declared_ty, &EffectiveFacts::new(facts),
+        )
+        && (match &declared_ty {
+            JavaType::Named { name, .. } => representations.type_representation(name),
+            _ => None,
+        })
+            .is_some_and(|entry|
+                entry.provenance() == crate::representation::RepresentationProvenance::ParsedSource
+                    && matches!(entry.representation(), crate::object_model::ObjectRepresentation::ConcreteStruct));
+    if parsed_concrete {
+        constraints.retain(|constraint| !matches!(constraint,
+            SignatureConstraint::RequiredDispatch(_)
+                | SignatureConstraint::RequiredView(
+                    ViewShape::ErasedObjectView | ViewShape::DynTraitView | ViewShape::EnumView)));
+        push_unique_signature_constraints(constraints, &[
+            SignatureConstraint::RequiredDispatch(DispatchShape::Concrete),
+            SignatureConstraint::RequiredView(ViewShape::Native),
+        ]);
+        return;
+    }
     if !signature_declared_type_has_parsed_source_capability(
         &declared_ty,
         &EffectiveFacts::new(facts),
@@ -19694,6 +19867,7 @@ pub fn solve_signature_shape_with_facts(
         representations,
         facts,
         &mut constraints,
+        &type_params,
     );
     solve_signature_shape_with_extra_constraints(
         representations,
@@ -21654,6 +21828,11 @@ fn collect_type_signature_constraints(
                         facts,
                         declared_source_types,
                     ),
+                );
+                #[cfg(test)]
+                rng_stream_diagnostics::record_initial(
+                    &ty.name, &field.name, &field.ty,
+                    constraints.fields.get(&FieldKey::source_field(ty, field)).unwrap(),
                 );
                 if let Some(initializer) = &field.initializer {
                     let key = FieldKey::source_field(ty, field);
@@ -46644,3 +46823,9 @@ mod native_string_object_local_header_tests {
         assert!(!marked(&state, "value"), "absent current BindingId usage cannot prove no writes");
     }
 }
+
+#[cfg(test)]
+#[path = "signature_rng_stream_diagnostics.rs"]
+mod rng_stream_diagnostics;
+#[path = "signature_source_spliterator_ingress.rs"]
+mod source_spliterator_ingress;

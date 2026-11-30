@@ -6,6 +6,9 @@ mod source_abi;
 mod invocation;
 #[path = "resolve_native_object_clone.rs"]
 mod native_object_clone;
+#[cfg(test)]
+#[path = "resolve_native_spliterator_contracts.rs"]
+mod native_spliterator_contracts;
 pub(crate) use native_object_clone::NativeObjectSuperCloneSelection;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -2036,6 +2039,15 @@ pub fn declaration_facts_from_program(program: &Program) -> FactSet {
     collect_static_final_constant_value_facts(&program, &mut facts);
     collect_method_declaration_effect_facts(&program, &mut facts);
     facts
+}
+
+/// Replay only the resolver's deterministic binding annotation on a copy of
+/// prepared SOURCE syntax. This grants no invocation or executable authority;
+/// callers must still compare the complete original and current declarations.
+pub(crate) fn replay_local_binding_annotations(program: &Program) -> Program {
+    let mut replay = program.clone();
+    assign_local_binding_ids(&mut replay);
+    replay
 }
 
 fn assign_local_binding_ids(program: &mut Program) {
@@ -8680,6 +8692,17 @@ fn infer_resolver_expr_type_with_facts(
                 ) {
                     return selection.call.return_type;
                 }
+            }
+            // A native Spliterator invocation still needs its logical result
+            // during SOURCE overload resolution (for example check(cursor
+            // .tryAdvance(action))). This selects the finite native model;
+            // it does not grant a physical carrier or lowering permission.
+            if let Some(java_ty) = receiver_type.as_ref().and_then(|receiver| {
+                crate::native_spliterator_call::selected_default_return_type(
+                    expr, receiver, env, external_facts.facts,
+                )
+            }) {
+                return java_ty;
             }
             if let Some(java_ty) = known_resolver_external_method_return_type_for_call(
                 receiver_type.as_ref(),

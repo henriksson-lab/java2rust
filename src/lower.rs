@@ -12,6 +12,8 @@ mod jvm_iteration;
 mod native_date;
 #[path = "lower_native_stream.rs"]
 mod native_stream;
+#[path = "lower_native_spliterator.rs"]
+mod native_spliterator;
 #[path = "lower_native_path.rs"]
 mod native_path;
 #[cfg(test)]
@@ -37,6 +39,9 @@ mod native_throwable_ingress_contracts;
 #[cfg(test)]
 #[path = "lower_native_path_original_contracts.rs"]
 mod native_path_original_contracts;
+#[cfg(test)]
+#[path = "lower_rng_stream_diagnostics.rs"]
+mod rng_stream_diagnostics;
 #[cfg(test)]
 #[path = "lower_static_import_original_contracts.rs"]
 mod static_import_original_contracts;
@@ -6227,7 +6232,7 @@ fn source_native_spliterator_view_contract(
     let plan = ctx.signatures.native_contract_inventory().source_spliterator_plans
         .iter().find(|plan| plan.owner == ty.name)?;
     let trace=|stage:&str| {
-        #[cfg(test)] if matches!(plan.native_item,Some(JavaType::Primitive(_))) {
+        #[cfg(test)] if matches!(plan.native_item,Some(JavaType::Primitive(_))) || std::env::var_os("RNG_STREAM_OBJECT_DIAGNOSTIC").is_some() {
             eprintln!("PRIMITIVE_VIEW_CONTRACT_GATE:{stage}:owner={}:placement={:?}:proposed={:?}",ty.name,source_shared_storage_placement(&ty.name,ctx),plan.proposed_canonical_storage);
         }
         let _=stage;
@@ -6255,7 +6260,7 @@ fn source_native_spliterator_view_contract(
         kind, plan.native_item_slot.as_ref()?, split, ctx.facts, ctx.representations,
     ).or_else(||{
         trace("split_protocol_shapes");
-        #[cfg(test)] if matches!(plan.native_item,Some(JavaType::Primitive(_))){eprintln!("PRIMITIVE_VIEW_SPLIT_SLOT:actual={split:?}:item={:?}",plan.native_item_slot);}
+        #[cfg(test)] if matches!(plan.native_item,Some(JavaType::Primitive(_))) || std::env::var_os("RNG_STREAM_OBJECT_DIAGNOSTIC").is_some(){eprintln!("PRIMITIVE_VIEW_SPLIT_SLOT:actual={split:?}:item={:?}",plan.native_item_slot);}
         None
     })?;
     let mut item = shapes.item;
@@ -6279,7 +6284,7 @@ fn source_native_spliterator_view_contract(
             ||emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&payload, ctx.facts, ctx.representations))
             != emit::emit_type(&action_rust) {
             trace("action_write_transport_or_abi");
-            #[cfg(test)] if matches!(plan.native_item,Some(JavaType::Primitive(_))){eprintln!("PRIMITIVE_VIEW_ACTION_SLOT:actual={payload:?}:required={action:?}");}
+            #[cfg(test)] if matches!(plan.native_item,Some(JavaType::Primitive(_))) || std::env::var_os("RNG_STREAM_OBJECT_DIAGNOSTIC").is_some(){eprintln!("PRIMITIVE_VIEW_ACTION_SLOT:actual={payload:?}:required={action:?}");}
             return None;
         }
     }
@@ -40996,6 +41001,12 @@ fn lower_expr_with_refinements_impl(
         return lower_expr_with_refinements(&call, env, ctx, refinements);
     }
 
+    if let Some(value) = native_spliterator::lower(expr, env, ctx, refinements) {
+        return match value {
+            native_spliterator::Lowered::Value { value, .. }
+                | native_spliterator::Lowered::Refused(value) => value,
+        };
+    }
     if let Some((value,_))=lower_known_source_stream_factory(expr,env,ctx,refinements){return value;}
     if let Some((value, _)) = native_date::lower_parse(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_path::lower_factory(expr, env, ctx) { return value; }
@@ -96779,6 +96790,13 @@ fn lower_expr_for_slot_with_refinements_impl(
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     if let Some(value)=lower_lifted_anonymous_construction_for_slot(expr,env,&slot,ctx){return value;}
+    if let Some(value) = native_spliterator::lower(expr, env, ctx, refinements) {
+        return match value {
+            native_spliterator::Lowered::Value { value, produced } =>
+                apply_expr_to_slot_via_plan(value, produced, &slot, ctx.facts),
+            native_spliterator::Lowered::Refused(value) => value,
+        };
+    }
     if let Some((value,actual))=lower_known_source_stream_factory(expr,env,ctx,refinements){return apply_expr_to_slot_via_plan(value,actual,&slot,ctx.facts);}
     if let Some(value)=lower_plain_object_birth_for_slot(expr,env,&slot,ctx){return value;}
     if let Some(value) = source_producer_reference::erase_for_slot(expr, env, &slot, ctx, refinements) { return value; }
@@ -128811,9 +128829,15 @@ fn lower_known_source_stream_factory(
             value_shape(method.return_type.clone()))));
     }
     if selected.site.factory_method!="stream"{return None;}
-    let contract=source_native_spliterator_view_contract(selected.provider,ctx)?;
-    if !contract.managed{return None;}
-    let checked=crate::java_consumer_write::checked_input_contract(&contract.action,ctx.facts,ctx.representations)?;
+    let trace_object = |stage: &str| {
+        #[cfg(test)] if std::env::var_os("RNG_STREAM_OBJECT_DIAGNOSTIC").is_some() {
+            eprintln!("RNG_OBJECT_FACTORY_GATE:{stage}:provider={}", selected.provider.name);
+        }
+        let _ = stage;
+    };
+    let contract=source_native_spliterator_view_contract(selected.provider,ctx).or_else(||{trace_object("owning_source_contract");None})?;
+    if !contract.managed{trace_object("managed_write_schema");return None;}
+    let checked=crate::java_consumer_write::checked_input_contract(&contract.action,ctx.facts,ctx.representations).or_else(||{trace_object("checked_action_input");None})?;
     let read=crate::java_spliterator_shape::native_view_protocol_shapes(
         crate::java_spliterator_shape::NativeSpliteratorKind::Object,&checked.item,ctx.facts,ctx.representations)?;
     let inputs=crate::shape_projection::retained_native_functional_input_shapes(&read.action,ctx.facts,ctx.representations)?;
@@ -160423,6 +160447,24 @@ pub(crate) fn publication_test_context(
     let (ctx, _, _) = native_path_original_contracts::prepared_batch_method(batch, owner, method);
     (ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts,
         ctx.representations, ctx.signatures, ctx.source_emission.as_ref())
+}
+
+/// Original-attributed planning inputs for contract tests. This exposes the
+/// existing prepared unit capability; it grants no new invocation or layout.
+#[cfg(test)]
+pub(crate) fn publication_test_planning_context(
+    rows: Vec<(&str, &str)>, owner: &str, method: &str,
+) -> (
+    &'static Program, &'static FactSet, &'static RepresentationPlan,
+    &'static UsageFacts, crate::original_string_type_binding::PreparedOriginalTypeReplay,
+) {
+    let batch = native_path_original_contracts::prepared_original_batch(rows);
+    let (ctx, _, _) = native_path_original_contracts::prepared_batch_method(batch, owner, method);
+    let usage = Box::leak(Box::new(crate::usage::analyze_usage_with_facts(
+        ctx.support_local_type_program, ctx.facts,
+    )));
+    (ctx.support_local_type_program, ctx.facts, ctx.representations, usage,
+        ctx.prepared_original_types.expect("actual retained ORIGINAL units").clone())
 }
 
 #[cfg(test)]

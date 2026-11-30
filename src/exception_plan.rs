@@ -58,6 +58,9 @@ pub enum FallibilityReason {
     ClassInitializationThrow,
     /// Exact two-argument native stream birth eagerly queries its source.
     NativeStreamBirthThrow,
+    /// Checked native Spliterator operations can reject null receivers,
+    /// actions or provider callbacks; they need no fabricated SOURCE callee.
+    NativeSpliteratorCallThrow,
     NativeNumericTextThrow,
     /// Compiler-provided enum lookup rejects unknown names and null inputs.
     EnumLookupThrow,
@@ -761,6 +764,11 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
         let entry=callables.entry(key.clone()).or_default();
         entry.returns_result=true;
         entry.reasons.push(FallibilityReason::NativeStreamBirthThrow);
+    }
+    for key in call_graph.native_spliterator_calls() {
+        let entry = callables.entry(key.clone()).or_default();
+        entry.returns_result = true;
+        entry.reasons.push(FallibilityReason::NativeSpliteratorCallThrow);
     }
     let callback_plan;
     let callbacks = if let Some(signatures) = signatures {

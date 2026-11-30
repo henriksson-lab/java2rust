@@ -827,7 +827,11 @@ fn derive_original_header_context_with_original_types(
     // remain unchanged; a Pending name binding cannot certify replay.
     {
         let mut units=parsed.iter_mut().zip(&original_sources).map(|(unit,source)|(&mut unit.program,source.as_str())).collect::<Vec<_>>();
-        if !crate::original_string_type_binding::bind_raw_units(&mut units).is_empty(){return None;}
+        let errors=crate::original_string_type_binding::bind_raw_units(&mut units);
+        if !errors.is_empty(){
+            #[cfg(test)] eprintln!("ORIGINAL_HEADER_CONTEXT_DECLINE original_binding: {errors:?}");
+            return None;
+        }
     }
     for (unit,source) in parsed.iter_mut().zip(&original_sources) {
         crate::prepare_program_after_parse(&mut unit.program,source);
@@ -868,9 +872,15 @@ fn derive_original_header_context_with_original_types(
         original
     };
     let symbols = if let Some(prepared) = prepared {
-        crate::resolve::source_symbols_from_prepared_original_types(
+        match crate::resolve::source_symbols_from_prepared_original_types(
             &original, std::sync::Arc::clone(prepared),
-        ).ok()?
+        ) {
+            Ok(symbols)=>symbols,
+            Err(error)=>{
+                #[cfg(test)] eprintln!("ORIGINAL_HEADER_CONTEXT_DECLINE prepared_symbols: {error:?}");
+                return None;
+            }
+        }
     } else { crate::resolve::source_symbols_from_canonical_program(&original) };
     let resolved = if prepared.is_some() {
         crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
@@ -882,6 +892,7 @@ fn derive_original_header_context_with_original_types(
         )
     };
     if resolved.diagnostics.has_errors() {
+        #[cfg(test)] eprintln!("ORIGINAL_HEADER_CONTEXT_DECLINE resolution: {:?}",resolved.diagnostics);
         return None;
     }
     Some(OriginalHeaderContext{program:crate::program_with_synthetic_local_capture_types(
@@ -2127,6 +2138,93 @@ class Cursor extends CursorState implements Spliterator.{facet} {{
             2
         );
     }
+    /// Re-resolve the complete owned original namespace without running the
+    /// joint storage/signature solver or lowering any owner. Diagnostic only.
+    #[test]
+    #[ignore = "requires separately hash-guarded pinned RNG sources and optional observer"]
+    fn pinned_rng_original_header_context_capture() {
+        use crate::original_java_authority::{OriginalEncoding,OriginalTypeUnitRole,OwnedOriginalAnalysisRequest,VerifiedOriginalEnvironment};
+        use crate::original_string_type_binding::{OriginalTypeContextBinding,PreparedNamespaceMerge};
+        let root=std::path::PathBuf::from(std::env::var("RNG_FACTORY_DIAGNOSTIC_SOURCE_ROOT").expect("explicit pinned SOURCE root"));
+        let mut paths=Vec::new();
+        fn walk(dir:&std::path::Path,paths:&mut Vec<std::path::PathBuf>){
+            for entry in std::fs::read_dir(dir).unwrap(){let path=entry.unwrap().path();if path.is_dir(){walk(&path,paths);}else if path.extension().is_some_and(|ext|ext=="java"){paths.push(path);}}
+        }
+        walk(&root,&mut paths);paths.sort();assert_eq!(paths.len(),8);
+        if let Ok(observer)=std::env::var("RNG_FACTORY_DIAGNOSTIC_OBSERVER"){paths.push(observer.into());}
+        let sources=paths.iter().map(|path|std::fs::read_to_string(path).unwrap()).collect::<Vec<_>>();
+        let mut units=sources.iter().map(|source|crate::parser::parse_java_source(source)).collect::<Vec<_>>();
+        assert!(units.iter().all(|unit|!unit.diagnostics.has_errors()));
+        let workspace=std::env::temp_dir().join(format!("rng-original-header-capture-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&workspace).unwrap();
+        let original=std::sync::Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{
+            jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:paths.clone(),encoding:OriginalEncoding::Utf8,workspace:workspace.join("analysis"),
+        }).expect("independent owned original TYPE analysis"));
+        let selected=paths.iter().zip(&units).map(|(path,unit)|(path.clone(),OriginalTypeUnitRole::Primary,unit)).collect::<Vec<_>>();
+        let context=original.type_selection_context(&selected).unwrap();
+        let identities=paths.iter().map(|path|(Some(path.as_path()),OriginalTypeUnitRole::Primary)).collect::<Vec<_>>();
+        let receipt={let mut raw=units.iter_mut().zip(&sources).map(|(unit,source)|(&mut unit.program,source.as_str())).collect::<Vec<_>>();
+            crate::original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(&mut raw,Some(OriginalTypeContextBinding{context:&context,units:&identities})).unwrap()};
+        let scopes=crate::scoped_type_parameters::original_scopes_for_programs(&units.iter().map(|unit|&unit.program).collect::<Vec<_>>());
+        let mut reserved=std::collections::BTreeSet::new();if let Ok(scopes)=&scopes{scopes.reserve_identifiers(&mut reserved);}
+        for(unit,source)in units.iter_mut().zip(&sources){assert!(crate::prepare_program_after_parse_with_scopes(&mut unit.program,source,&scopes,&mut reserved).is_empty());}
+        {let mut programs=units.iter_mut().map(|unit|&mut unit.program).collect::<Vec<_>>();crate::qualify_duplicate_program_type_names(&mut programs);
+            let binders=crate::scoped_type_parameters::BinderCatalog::collect_many(&mut programs);for program in &mut programs{assert!(binders.normalize(program).is_empty());}crate::resolve::normalize_native_optional_units(&mut programs);}
+        let programs=units.iter().map(|unit|&unit.program).collect::<Vec<_>>();
+        let owner_inputs=programs.iter().zip(&sources).map(|(program,source)|(*program,source.as_str(),OriginalTypeUnitRole::Primary)).collect::<Vec<_>>();
+        let owner_scope=receipt.hierarchy_owner_scope(&owner_inputs);
+        let ancestry=crate::java_spliterator_plan::collect_original_units_with_owner_scope(&programs,owner_scope.as_ref());
+        let mut namespace=Program::default();for program in &programs{crate::merge_program_context(&mut namespace,(**program).clone());}
+        let prepared=receipt.seal_prepared(&namespace,&programs,PreparedNamespaceMerge::Empty).unwrap();
+        let mut base=crate::facts::FactSet::default();base.java_string_identity_representation=true;
+        let original_rows=paths.iter().zip(&units).map(|(path,unit)|(path.clone(),unit)).collect::<Vec<_>>();
+        base.original_object_equals_context=Some(original.object_equals_context(&original_rows).unwrap());
+        base.original_object_hash_context=Some(original.object_hash_context(&original_rows).unwrap());
+        base.original_raw_collection_context=Some(original.raw_collection_context(&original_rows).unwrap());
+        let mut facts=crate::effective_external_facts_with_stdlib(&base,None);facts.source_spliterator_ancestry=ancestry;
+        eprintln!("ORIGINAL_HEADER_CONTEXT_CAPTURE inputs={} prepared_owners={}",paths.len(),all_types(prepared.namespace()).len());
+        let owned=derive_original_header_context_with_original_types(&facts,false,Some(&prepared))
+            .expect("complete owned original header replay refused; see exact cfg decline above");
+        let resolved_owners=all_types(&owned.program);
+        for (saved,_) in all_types(prepared.namespace()) {
+            let matches=resolved_owners.iter().filter(|(current,_)|
+                saved.source_names.is_some() && current.source_names==saved.source_names
+                    && saved.original_declaration.is_some()
+                    && current.original_declaration==saved.original_declaration).collect::<Vec<_>>();
+            let [(current,_)]=matches.as_slice() else {
+                eprintln!("ORIGINAL_HEADER_OWNER_DIFF saved={} names={:?} exact_matches={}",saved.name,saved.source_names,matches.len());
+                continue;
+            };
+            eprintln!("ORIGINAL_HEADER_OWNER_DIFF saved={} resolved={} name_equal={} extends_saved={:?} resolved={:?} implements_saved={:?} resolved={:?} modifiers_saved={:?} resolved={:?} kind_saved={:?} resolved={:?} type_params_saved={:?} resolved={:?} bounds_saved={:?} resolved={:?} permits_equal={}",
+                saved.name,current.name,saved.name==current.name,saved.extends,current.extends,
+                saved.implements,current.implements,saved.modifiers,current.modifiers,saved.kind,current.kind,
+                saved.type_params,current.type_params,saved.type_param_bounds,current.type_param_bounds,
+                saved.permits==current.permits);
+            for (phase,owner) in [("sealed",saved),("resolved",*current)] {
+                for member in &owner.members {
+                    if let Member::Constructor(ctor)=member {
+                        eprintln!("ORIGINAL_HEADER_CTOR phase={} owner={} name={} rust_name={:?} params={:?} modifiers={:?} original_id_present={}",
+                            phase,owner.name,ctor.name,ctor.rust_name,ctor.params,ctor.modifiers,
+                            ctor.original_type_context.as_ref().and_then(|context|context.named_declaration_at(ctor.span,"constructor_declaration")).is_some());
+                    }
+                    let body=match member {Member::Method(method)=>method.body.as_ref(),Member::Constructor(ctor)=>ctor.body.as_ref(),_=>None};
+                    if let Some(body)=body {
+                        crate::semantic_analysis::walk_block_exprs(body,&mut |expr| {
+                            if let Expr::New{ty,resolved,origin,..}=expr {
+                                if let Some(call)=resolved {
+                                    eprintln!("ORIGINAL_HEADER_NEW phase={} frame_owner={} type={:?} declaring={} constructed={:?} rust_name={} params={:?} consistent={} selected_invocation={} original_span={:?}",
+                                        phase,owner.name,ty,call.declaring_type,call.constructed_type,call.rust_name,call.params,
+                                        call.invocation_is_consistent(),call.invocation.is_some(),origin.source_span());
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+        }
+        std::fs::remove_dir_all(&workspace).unwrap();
+    }
+
     #[test]
     fn known_source_factory_site_action_transport_rejects_escape_raw_and_static_value_scope() {
         let prefix =

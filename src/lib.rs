@@ -199,6 +199,7 @@ mod java_spliterator_plan;
 mod java_source_stream_factory;
 mod java_consumer_write;
 mod java_spliterator_shape;
+mod native_spliterator_call;
 mod java_spliterator_item_projection;
 mod flattened_state_base;
 mod construction_header;

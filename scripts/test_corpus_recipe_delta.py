@@ -29,6 +29,20 @@ class RecipeDeltaContracts(unittest.TestCase):
         for path in ('scripts/recipe.py', 'docs/checkpoint.txt', 'HANDOVER.txt'):
             self.assertTrue(runner.recipe_only_path(path, {}), path)
 
+    def test_rng_observer_recipes_require_exact_paths_and_uncompiled_inputs(self):
+        directory = 'tests/corpus/rng/client-api-acceptance/'
+        for name in ('ClientApiScalarOracle.java', 'client_api_scalar.rs',
+                     'ClientApiStreamOracle.java', 'client_api_stream.rs',
+                     'ClientApiProviderOracle.java', 'client_api_provider.rs'):
+            path = directory + name
+            self.assertTrue(runner.recipe_only_path(path, {}), path)
+            self.assertFalse(runner.recipe_only_path(path, {path: 'compiled digest'}), path)
+        for path in (directory + 'AnotherOracle.java',
+                     directory + 'UniformRandomProvider.java',
+                     'tests/fixtures/ClientApiScalarOracle.java',
+                     'tests/corpus/rng/other/client_api_scalar.rs'):
+            self.assertFalse(runner.recipe_only_path(path, {}), path)
+
 
 if __name__ == '__main__':
     unittest.main()

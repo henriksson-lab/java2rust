@@ -2280,6 +2280,16 @@ fn infer_expr_shape_with_context_and_external_index(
     external_index: Option<&ExternalFactLookupIndex<'_>>,
 ) -> RustSlotShape {
     if let Some(actual) = native_throwable_accessor_result_shape(expr, env, ctx) { return actual; }
+    if let Expr::Call { receiver: Some(receiver), name, args, .. } = expr
+        && crate::native_spliterator_call::Operation::for_call(name, args.len()).is_some()
+    {
+        let receiver_shape = infer_expr_shape_with_context(receiver, env, ctx);
+        if let Some(call) = crate::native_spliterator_call::SelectedNativeSpliteratorCall::select(
+            expr, &receiver_shape, env, ctx,
+        ) {
+            return call.produced().clone();
+        }
+    }
     if let Some(birth) = crate::native_collection_stream_birth::SelectedCollectionStreamBirth::select(expr, env, ctx) {
         return birth.produced().clone();
     }

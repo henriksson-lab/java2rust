@@ -1,3 +1,40 @@
+A1078 VERIFIED NATIVE TRANSLATOR CHECKPOINT — FULL RNG ACCEPTANCE NEXT
+/big/temp/java2rust-a1077-stream-contracts-native-r4 terminal
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE:47compiler +13nativePASS,
+stack8388608, final guards equal/all children reaped. RESULT SHA
+623fc1d79269c731f6a4709fd3e5058eaff0b6881dc8a6aa62b9a4f3a1ceb5d4.
+Normal CLI c336b46d47cebcad34081b6a160a8bdc213399ae55317daa12f2630d41c00065
+regular rlib f5cf3d91bc26d5306587225ee8a543796d70a449dc75154fb487b69860ca2b35
+under /big/temp/java2rust-a1077-stream-contracts-native-build-r4/target/debug/.
+Actual NativeInt whole-module compilation+execution passes splitting/traversal,
+metadata, null/throwing actions, callback reuse/reentry and argument/null order.
+Concretefield interface/null/alias probe and affected callbacks/Numbers/constructor/
+CSV/Statistics/retainedvarargs preservation pass. This is NOT full8RNG delivery.
+Root source guards RELEASED; coherent batch ready tocommit excluding unrelated
+array-erasure candidate line+files. Pinned production Java/generated bodies untouched.
+
+Reflection agent full9raw emission (old observer ee230) remains live agent-scoped
+30871, /tmp/java2rust-a1077-rng-stream-emission-r2. Direct c336/f5cf hashes +all9
+inputs bookended; no Cargo/assembly/nativeexec, diagnostic only. Do not restart on
+observation timeout. Source1 lowering afterglobalanalysis278s; no emitted atomic
+files at last observation. Its frozen/input guards don't cover mutableRootdocs.
+
+Coverage review found required stream case gaps. Scratch expanded Java candidate
+.tmp/a1078-rng-stream-observer-expanded/ClientApiStreamOracle.java SHA
+468ed52d957bcba6682124f1e4527c9c97c943fd034071c8b541e6ddab7d115a
+passes independentJDK19 full8 original stdout0LF/stderrempty, guards/reapedtrue:
+/tmp/java2rust-a1078-stream-expanded-original-es6ucmpd/RESULT.json.
+Apply observer.patch with git apply -p0 AFTER translatorcheckpoint commit; old
+inputee230 remains immutable for concurrentemission. Current observer remains
+pending expandedNativegeneration/parity. Additive cases validate ranges/sizeorder,
+zero/shortlimitdraws,4facetbulk/abruptint+ref,doubleSplit+childidentity.
+Source coverage ledger .tmp/a1078-rng-behavior-review/ and streamledger adjacent
+are unapproved Java-source mappings only; provider census/currentRust refs absent.
+No material scalar/provider sourcecasegap found; provider four splits forms needed.
+Next full8+expandedstream9 completecompile+original/native parity, provider9 and
+freshscalar world; then current118+derived/runtime/init/counter/behavior review,
+reviewed finalchecker acceptance and completionaudit. No goalcompletionclaim.
+
 Commons RNG client-api1.6 — A1065 entry baseline and rewrite audit
 
 Current state: R6 translator repair checkpoint VERIFIED. All24 focused compiler
@@ -185,3 +222,40 @@ or full runtime closure acceptance follows from this component checkpoint.
 CLI SHA18d4978fda58e20f74f5739bb022c862240891644a972621e2d9a2fe833e25f1
 regular SHA4fdd6d41ed6ae023e5c91edefcfa3fb15c05a399c985fd92a08fefe8f6e9e837
 Roles/dep-info/frozen source/build receipts retained in the checkpoint.
+
+A1069 bounded behavioral coverage additions
+Scalar now covers successful ordinary int/long ranges and float upper/range
+overloads with exact draw counts. Stream adds Uniform-only abstract-nextLong
+providers exercising all12 finite/unbounded ranged/unranged factories using
+production samplers, six Splittable unbounded factories and cursor metadata/
+exhaustion. OriginalJava exact0, empty stderr and all inputs unchanged in
+/tmp/java2rust-a1068-expanded-original-ir3ylkqs/RESULT.json. Stream Port ranged
+overrides still test factory capture/dispatch; UniformPort uses real samplers.
+Provider observer uses only abstract ports; source matches original proof
+/tmp/java2rust-a1068-provider-original-6k1b_abl/RESULT.json. Its thin caller and
+fixed rng-provider mode retain exact full8+oneobserver input/provenance/native
+gates. No native acceptance yet.
+Exact six observer Java/Rust recipe paths may be receipted independently of
+normal producer builds. This never permits changing a compiled producer input,
+production Java/pin, arbitrary fixtures or generated bodies. The runner still
+requires exact old/new source hashes and separately replays every dep-info row.
+Four recipe, eight fixed probe and18 existing review-replay Python tests pass.
+Historical static review covers all118 original declarations without overlap:
+.tmp/a1069-rng-declaration-reconciliation.json. These R6 artifacts remain
+diagnostic seeds, not repaired-producer or observer-world semantic approval.
+
+A1069 expanded scalar world passes compilation and behavior
+Baseline /big/temp/java2rust-a1069-rng-scalar-baseline-r1 RESULT SHA
+1e4b48919587ccc430a72473772adcefa8bea3de4ccb2585cbfa0c2f800e61e9
+complete original151 census (production118), generation9/all error gates0 and
+whole Rust Cargo check pass. Final guards equal/all children reaped.
+Parity /big/temp/java2rust-a1069-rng-scalar-parity-r1 RESULT SHA
+2a3afcd89523af2dd7bdc188fad1ebbc4a9f96022fadcbf79d5d8e6dd2291d44
+PASS_RNG_CLIENT_API_SCALAR_DIAGNOSTIC_NOT_BODY_ADMISSION. Original Java/native
+Rust exact0 with empty stderr, exit0; actual8MiB, native deployment/linkage/
+dep-info/process checks and final guards/reaping pass. Component normal pair
+18d4978f.../4fdd6d41... authenticated against frozen source and605 inputs.
+This proves the selected scalar observer, including rejection/draw/alias/byte/
+validation/floating/exception/reentry checks. Streams/provider and all-declaration
+current-world/runtime admission are still required; native_translation_accepted
+remains false in diagnostic evidence.

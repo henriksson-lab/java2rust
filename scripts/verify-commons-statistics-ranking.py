@@ -47,13 +47,14 @@ PROBES = {
     'reentry': ('RankingReentry', 'ranking_reentry.rs', 'RANKING_REENTRY'),
     'rng-scalar': ('ClientApiScalarOracle', 'client_api_scalar.rs', 'RNG_CLIENT_API_SCALAR'),
     'rng-stream': ('org.apache.commons.rng.ClientApiStreamOracle', 'client_api_stream.rs', 'RNG_CLIENT_API_STREAM'),
+    'rng-provider': ('ClientApiProviderOracle', 'client_api_provider.rs', 'RNG_CLIENT_API_PROVIDER'),
 }
 
 
 def probe_inputs(repo, base, baseline, probe):
     require(probe in PROBES, 'Unknown Ranking probe')
     name, rust_name, label = PROBES[probe]
-    rng = probe in ('rng-scalar', 'rng-stream')
+    rng = probe in ('rng-scalar', 'rng-stream', 'rng-provider')
     directory = repo / ('tests/corpus/rng/client-api-acceptance' if rng else
                         'tests/corpus/statistics/ranking-acceptance')
     java_source, rust_source = directory / (name.rsplit('.', 1)[-1] + '.java'), directory / rust_name
@@ -141,7 +142,7 @@ def main():
     corpus = baseline['corpus']
     expected_corpus, expected_pin = (
         ('commons-rng-client-api-1.6', '618490cf3f072ddc327de90109fac04f404831cb')
-        if args.probe in ('rng-scalar', 'rng-stream') else
+        if args.probe in ('rng-scalar', 'rng-stream', 'rng-provider') else
         ('commons-statistics-ranking-1.3', '2937eb2e711483d8ea9dc216af45c16fd0066b77'))
     require(corpus['id'] == expected_corpus and corpus['commit'] == expected_pin, 'Wrong complete corpus pin')
     java_main, java_source, rust_source, probe_label = probe_inputs(repo, base, baseline, args.probe)

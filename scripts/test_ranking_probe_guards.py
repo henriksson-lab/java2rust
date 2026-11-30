@@ -29,7 +29,7 @@ class RankingProbeGuards(unittest.TestCase):
 
     def directory(self, probe):
         return (self.repo / 'tests/corpus/rng/client-api-acceptance'
-                if probe in ('rng-scalar', 'rng-stream') else self.callers)
+                if probe in ('rng-scalar', 'rng-stream', 'rng-provider') else self.callers)
 
     def packet(self, probe):
         result = dict(sources={str(i): {} for i in range(5)}, resources={}, extensions={},
@@ -43,7 +43,7 @@ class RankingProbeGuards(unittest.TestCase):
             result['original_declarations']['input_count'] = 6
             result['original_declarations']['counts']['observer'] = dict(type=1)
             result['pipeline_summary']['files'] = '6'
-        if probe in ('rng-scalar', 'rng-stream'):
+        if probe in ('rng-scalar', 'rng-stream', 'rng-provider'):
             result['sources'] = {str(i): {} for i in range(8)}
             result['original_declarations']['input_count'] = 9
             result['original_declarations']['counts']['production'] = dict(type=12, field=15, constructor=6, method=85)
@@ -74,7 +74,7 @@ class RankingProbeGuards(unittest.TestCase):
                         self.select(packet, probe)
 
     def test_observer_cannot_use_missing_extra_changed_or_other_probe_input(self):
-        for probe in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream'):
+        for probe in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream', 'rng-provider'):
             for change in ('missing', 'extra', 'name', 'path', 'hash', 'staged', 'census'):
                 with self.subTest(probe=probe, change=change):
                     packet = self.packet(probe)
@@ -95,18 +95,42 @@ class RankingProbeGuards(unittest.TestCase):
                         packet['original_declarations']['counts'].pop('observer')
                     with self.assertRaises(RuntimeError):
                         self.select(packet, probe)
-        for actual in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream'):
-            for requested in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream'):
+        for actual in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream', 'rng-provider'):
+            for requested in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream', 'rng-provider'):
                 if actual != requested:
                     with self.subTest(actual=actual, requested=requested), self.assertRaises(RuntimeError):
                         self.select(self.packet(actual), requested)
+
+    def test_rng_modes_are_exact_and_provider_has_fixed_main_and_packet(self):
+        self.assertEqual({probe for probe in VERIFIER.PROBES if probe.startswith('rng-')},
+                         {'rng-scalar', 'rng-stream', 'rng-provider'})
+        self.assertEqual(self.select(self.packet('rng-provider'), 'rng-provider'),
+                         ('ClientApiProviderOracle',
+                          self.directory('rng-provider') / 'ClientApiProviderOracle.java',
+                          self.directory('rng-provider') / 'client_api_provider.rs',
+                          'RNG_CLIENT_API_PROVIDER'))
+        for probe in ('rng-provider-extra', 'rng', 'provider', 'rng-unknown'):
+            with self.subTest(probe=probe), self.assertRaises(RuntimeError):
+                self.select(self.packet('rng-provider'), probe)
+        for change in ('production_five', 'production_seven', 'input_eight', 'wrong_owner_file'):
+            packet = self.packet('rng-provider')
+            if change.startswith('production_'):
+                count = 5 if change == 'production_five' else 7
+                packet['sources'] = {str(i): {} for i in range(count)}
+            elif change == 'input_eight':
+                packet['original_declarations']['input_count'] = 8
+            else:
+                row = packet['extensions'].pop('acceptance/ClientApiProviderOracle.java')
+                packet['extensions']['acceptance/org.apache.commons.rng.ClientApiProviderOracle.java'] = row
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                self.select(packet, 'rng-provider')
 
     def test_matrix_remains_production_only(self):
         with self.assertRaises(RuntimeError):
             self.select(self.packet('functional'), 'matrix')
 
     def test_output_equality_does_not_admit_nonzero_or_additional_observer_rows(self):
-        for probe in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream'):
+        for probe in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream', 'rng-provider'):
             valid = b'0\n0\n' if probe == 'reentry' else b'0\n'
             self.assertEqual(VERIFIER.verify_probe_output(valid, valid, probe), len(VERIFIER.probe_launches(probe)))
             invalid = (b'1\n', b'0\n', b'0', b'', b'0\n0\n0\n') if probe == 'reentry' else (b'1\n', b'0\n0\n', b'0', b'')
@@ -122,7 +146,7 @@ class RankingProbeGuards(unittest.TestCase):
             VERIFIER.verify_probe_output(rows, rows + b'wrong\n', 'matrix')
 
     def test_fixed_launches_preserve_existing_modes_and_require_both_reentry_cases(self):
-        for probe in ('matrix', 'functional', 'random', 'boundary', 'rng-scalar', 'rng-stream'):
+        for probe in ('matrix', 'functional', 'random', 'boundary', 'rng-scalar', 'rng-stream', 'rng-provider'):
             self.assertEqual(VERIFIER.probe_launches(probe), (('default', ()),))
         self.assertEqual(VERIFIER.probe_launches('reentry'),
             (('primitive', ('primitive',)), ('ranking', ('ranking',))))
@@ -134,7 +158,7 @@ class RankingProbeGuards(unittest.TestCase):
             return {case: dict(arguments=list(arguments), original=b'0\n', native=b'0\n',
                                original_stderr=b'', native_stderr=b'')
                     for case, arguments in VERIFIER.probe_launches(probe)}
-        for probe in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream'):
+        for probe in ('functional', 'random', 'boundary', 'reentry', 'rng-scalar', 'rng-stream', 'rng-provider'):
             rows = len(VERIFIER.probe_launches(probe))
             self.assertEqual(VERIFIER.verify_case_outputs(good(probe), probe), (b'0\n' * rows, b'0\n' * rows))
             for change in ('missing', 'extra', 'arguments', 'native', 'equal_nonzero', 'stderr', 'equal_stderr', 'extra_rows'):

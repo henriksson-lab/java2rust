@@ -106,9 +106,9 @@ fn parsed_value_origin(span: Span, field: bool) -> crate::original_java_authorit
     } else { Default::default() }
 }
 fn parsed_conditional_origin(span: Span) -> crate::original_java_authority::ConditionalExprOrigin {
-    if CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get) {
-        crate::original_java_authority::ConditionalExprOrigin::parsed(span)
-    } else { Default::default() }
+    // Native producer replay also needs the original conditional syntax and
+    // owning executable. Retaining this site grants no JVM VALUE-origin ABI.
+    crate::original_java_authority::ConditionalExprOrigin::parsed(span)
 }
 fn parsed_class_literal_origin(span: Span) -> crate::original_java_authority::ClassLiteralExprOrigin {
     // A class literal's original TYPE site is needed by native Class identity
@@ -4720,8 +4720,8 @@ mod value_origin_policy_contracts {
         }
     }
     #[test]
-    fn identical_conditionals_keep_native_equality_and_distinct_jvm_sites() {
-        let source = "class P {String a(){return true?\"x\":\"y\";}String b(){return true?\"x\":\"y\";}}";
+    fn identical_conditionals_retain_native_and_jvm_original_executable_sites() {
+        let source = "class P {String a(boolean flag){return flag?\"x\":\"y\";}String b(boolean flag){return flag?\"x\":\"y\";}}";
         let conditionals = |parsed: &ParsedProgram| {
             let mut result = Vec::new();
             crate::semantic_analysis::walk_program_exprs(&parsed.program, &mut |expr| {
@@ -4731,14 +4731,33 @@ mod value_origin_policy_contracts {
             });
             result
         };
-        let native = conditionals(&parse_java_source(source));
+        let parsed_native = parse_java_source(source);
+        let native = conditionals(&parsed_native);
         assert_eq!(native.len(), 2);
-        assert!(native.iter().all(|origin| origin == &Default::default()));
+        assert_ne!(native[0], native[1]);
+        for (origin, method) in native.iter().zip(parsed_native.program.types[0].members.iter().filter_map(|member| match member {
+            Member::Method(method) => Some(method), _ => None,
+        })) {
+            let original=method.original_type_context.as_ref().unwrap();
+            let declaration=original.named_declaration_at(method.span,"method_declaration").unwrap();
+            let site=origin.original_site().expect("Native conditional retains original syntax");
+            assert_eq!(site.executable_context(),&crate::original_java_authority::OriginalExecutableContext::NamedCallable(declaration.clone()));
+            assert_eq!(site.original_source(),source);
+            assert_eq!(origin.source_span(),Some(site.source_span()));
+        }
+        let mut native_names=Vec::new();
+        crate::semantic_analysis::walk_program_exprs(&parsed_native.program,&mut |expr| {
+            if let Expr::Var(_,origin)=expr {native_names.push(origin.clone());}
+        });
+        assert_eq!(native_names.len(),2);
+        assert!(native_names.iter().all(|origin|origin==&Default::default()),"conditional syntax retention must not enable JVM VALUE origins");
+        assert!(crate::original_java_authority::ConditionalExprOrigin::default().original_site().is_none(),"synthetic conditional has no executable authority");
         let jvm = conditionals(&parse_java_source_for_jvm(source));
         assert_eq!(jvm.len(), 2);
         assert_ne!(jvm[0], jvm[1]);
         assert!(jvm.iter().all(|origin| origin.original_site().is_some()));
         assert_ne!(jvm[0].source_span(), jvm[1].source_span());
+        assert_eq!(native,jvm,"original syntax attribution is independent of execution policy");
         // Parsing a JVM source must not change the next default Native parse.
         assert_eq!(conditionals(&parse_java_source(source)), native);
     }

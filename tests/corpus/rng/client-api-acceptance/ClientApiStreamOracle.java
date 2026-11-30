@@ -42,6 +42,98 @@ public final class ClientApiStreamOracle {
         }
     }
 
+    // Only the genuinely abstract port is implemented: all scalar/ranged and
+    // stream defaults below execute the original UniformRandomProvider code.
+    static final class UniformPort implements UniformRandomProvider {
+        long value;
+        int draws;
+        public long nextLong() { draws++; return value++; }
+    }
+
+    static void uniformFactories() {
+        UniformPort p = new UniformPort();
+        UniformRandomProvider alias = p;
+        IntStream ints = alias.ints(2);
+        check(p.draws == 0);
+        check(alias.nextLong() == 0);
+        int[] iv = ints.toArray();
+        check(iv.length == 2 && iv[0] == 0 && iv[1] == 0 && p.draws == 3);
+        p = new UniformPort();
+        long[] lv = p.longs(2).toArray();
+        check(lv.length == 2 && lv[0] == 0 && lv[1] == 1 && p.draws == 2);
+        p = new UniformPort();
+        double[] dv = p.doubles(2).toArray();
+        check(dv.length == 2 && dv[0] == 0 && dv[1] == 0 && p.draws == 2);
+
+        p = new UniformPort();
+        check(p.ints().limit(2).toArray().length == 2 && p.draws == 2);
+        p = new UniformPort();
+        long[] ul = p.longs().limit(2).toArray();
+        check(ul.length == 2 && ul[0] == 0 && ul[1] == 1 && p.draws == 2);
+        p = new UniformPort();
+        check(p.doubles().limit(2).toArray().length == 2 && p.draws == 2);
+
+        // Width eight makes the original int/long sampler consume exactly
+        // one draw; low scripted bits give an exactly representable double.
+        p = new UniformPort();
+        int[] ri = p.ints(2, 10, 18).toArray();
+        check(ri.length == 2 && ri[0] == 10 && ri[1] == 10 && p.draws == 2);
+        p = new UniformPort();
+        long[] rl = p.longs(2, 10, 18).toArray();
+        check(rl.length == 2 && rl[0] == 10 && rl[1] == 10 && p.draws == 2);
+        p = new UniformPort();
+        double[] rd = p.doubles(2, 2, 4).toArray();
+        check(rd.length == 2 && rd[0] == 2 && rd[1] == 2 && p.draws == 2);
+        p = new UniformPort();
+        check(p.ints(10, 18).limit(2).toArray()[1] == 10 && p.draws == 2);
+        p = new UniformPort();
+        check(p.longs(10, 18).limit(2).toArray()[1] == 10 && p.draws == 2);
+        p = new UniformPort();
+        check(p.doubles(2, 4).limit(2).toArray()[1] == 2 && p.draws == 2);
+
+        p = new UniformPort();
+        boolean negative = false;
+        try { p.ints(-1); } catch (IllegalArgumentException expected) { negative = true; }
+        check(negative && p.draws == 0);
+        boolean range = false;
+        try { p.doubles(2, 2); } catch (IllegalArgumentException expected) { range = true; }
+        check(range && p.draws == 0);
+    }
+
+    static void unboundedSplitFactories() {
+        Port p = new Port(0);
+        int[] i = p.ints().limit(2).toArray();
+        check(i.length == 2 && i[0] == 1 && i[1] == 2 && p.ints == 2);
+        p = new Port(0);
+        long[] l = p.longs().limit(2).toArray();
+        check(l.length == 2 && l[0] == 1 && l[1] == 2 && p.longs == 2);
+        p = new Port(0);
+        double[] d = p.doubles().limit(2).toArray();
+        check(d.length == 2 && d[0] == 0.0625 && d[1] == 0.125 && p.doubles == 2);
+        p = new Port(0);
+        check(p.ints(10, 14).limit(2).toArray()[1] == 11 && p.ranged == 2);
+        p = new Port(0);
+        check(p.longs(100, 104).limit(2).toArray()[1] == 101 && p.ranged == 2);
+        p = new Port(0);
+        check(p.doubles(2, 4).limit(2).toArray()[1] == 2.5 && p.ranged == 2);
+    }
+
+    static void cursorMetadata() {
+        Port p = new Port(0);
+        int flags = Spliterator.SIZED | Spliterator.SUBSIZED | Spliterator.NONNULL | Spliterator.IMMUTABLE;
+        Spliterator.OfInt ints = new UniformRandomProviderSupport.ProviderIntsSpliterator(0, 1, p, UniformRandomProvider::nextInt);
+        Spliterator.OfLong longs = new UniformRandomProviderSupport.ProviderLongsSpliterator(0, 0, p, UniformRandomProvider::nextLong);
+        Spliterator.OfDouble doubles = new UniformRandomProviderSupport.ProviderDoublesSpliterator(0, 0, p, UniformRandomProvider::nextDouble);
+        Spliterator<SplittableUniformRandomProvider> refs = new UniformRandomProviderSupport.ProviderSplitsSpliterator(0, 0, p, p);
+        check(ints.characteristics() == flags && longs.characteristics() == flags);
+        check(doubles.characteristics() == flags && refs.characteristics() == flags);
+        check(ints.estimateSize() == 1 && ints.trySplit() == null && p.splits == 0);
+        check(ints.tryAdvance((int v) -> check(v == 1)) && ints.estimateSize() == 0);
+        check(!ints.tryAdvance((int v) -> { throw new AssertionError(); }));
+        check(ints.trySplit() == null && longs.trySplit() == null && doubles.trySplit() == null && refs.trySplit() == null);
+        check(p.splits == 0 && p.ints == 1 && p.longs == 0 && p.doubles == 0);
+    }
+
     static void factories() {
         Port p=new Port(0);
         SplittableUniformRandomProvider split=p;
@@ -209,6 +301,9 @@ public final class ClientApiStreamOracle {
 
     public static int run() {
         factories();
+        uniformFactories();
+        unboundedSplitFactories();
+        cursorMetadata();
         nullEvenExhausted();
         abruptCommitsAndReentry();
         splitting();

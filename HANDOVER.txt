@@ -1,3 +1,340 @@
+A1078 VERIFIED NATIVE TRANSLATOR CHECKPOINT — FULL RNG ACCEPTANCE NEXT
+/big/temp/java2rust-a1077-stream-contracts-native-r4 terminal
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE:47compiler +13nativePASS,
+stack8388608, final guards equal/all children reaped. RESULT SHA
+623fc1d79269c731f6a4709fd3e5058eaff0b6881dc8a6aa62b9a4f3a1ceb5d4.
+Normal CLI c336b46d47cebcad34081b6a160a8bdc213399ae55317daa12f2630d41c00065
+regular rlib f5cf3d91bc26d5306587225ee8a543796d70a449dc75154fb487b69860ca2b35
+under /big/temp/java2rust-a1077-stream-contracts-native-build-r4/target/debug/.
+Actual NativeInt whole-module compilation+execution passes splitting/traversal,
+metadata, null/throwing actions, callback reuse/reentry and argument/null order.
+Concretefield interface/null/alias probe and affected callbacks/Numbers/constructor/
+CSV/Statistics/retainedvarargs preservation pass. This is NOT full8RNG delivery.
+Root source guards RELEASED; coherent batch ready tocommit excluding unrelated
+array-erasure candidate line+files. Pinned production Java/generated bodies untouched.
+
+Reflection agent full9raw emission (old observer ee230) remains live agent-scoped
+30871, /tmp/java2rust-a1077-rng-stream-emission-r2. Direct c336/f5cf hashes +all9
+inputs bookended; no Cargo/assembly/nativeexec, diagnostic only. Do not restart on
+observation timeout. Source1 lowering afterglobalanalysis278s; no emitted atomic
+files at last observation. Its frozen/input guards don't cover mutableRootdocs.
+
+Coverage review found required stream case gaps. Scratch expanded Java candidate
+.tmp/a1078-rng-stream-observer-expanded/ClientApiStreamOracle.java SHA
+468ed52d957bcba6682124f1e4527c9c97c943fd034071c8b541e6ddab7d115a
+passes independentJDK19 full8 original stdout0LF/stderrempty, guards/reapedtrue:
+/tmp/java2rust-a1078-stream-expanded-original-es6ucmpd/RESULT.json.
+Apply observer.patch with git apply -p0 AFTER translatorcheckpoint commit; old
+inputee230 remains immutable for concurrentemission. Current observer remains
+pending expandedNativegeneration/parity. Additive cases validate ranges/sizeorder,
+zero/shortlimitdraws,4facetbulk/abruptint+ref,doubleSplit+childidentity.
+Source coverage ledger .tmp/a1078-rng-behavior-review/ and streamledger adjacent
+are unapproved Java-source mappings only; provider census/currentRust refs absent.
+No material scalar/provider sourcecasegap found; provider four splits forms needed.
+Next full8+expandedstream9 completecompile+original/native parity, provider9 and
+freshscalar world; then current118+derived/runtime/init/counter/behavior review,
+reviewed finalchecker acceptance and completionaudit. No goalcompletionclaim.
+
+A1077 CANONICAL ARRAY NULL-SHELL FOCUSED24 PASS
+/big/temp/java2rust-a1076-stream-contract-units-r9 terminal
+PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE:24pass0fail, stack8388608,
+final guards equal/all children reaped. RESULT SHA
+b22d4173ed71c49701dca805696838b714de69fbc2fa9261eb75bba50af4303e.
+ExactNativeIntfixture now independently proves projected child nullable and ROOT
+Vec<Option<JavaLocalSpliterator>> (not only helper==renderer). Primitive/nonarray
+and idempotent-null controls pass; fullprior model/namespace/body/refusal tests
+also pass. SourceJava/generated bodies untouched. Next normal47/native13 IntFIRST
+mustcompileandexecute; no reusableacceptedcheckpoint or commit yet. Full8goal
+stillrequires current3world gen/parity, source118+runtimeclosure audit and final
+reviewed acceptance. Oldarraycandidate remains excluded; newchecker15tests
+integrated, allactual review approvals remain absent/unapproved.
+
+A1076 CANONICAL ARRAY NULL-SHELL FIX — FOCUSED24 NEXT
+A1075 component terminal FAIL_PRESERVED,47compilerPASS, NativeInt-first5compile
+errors, guards equal/all children reaped. CLI7d65f3fe73832b257754496f7966cd62febe273c1066ecc38992f703f54e6d4f
+rlib8b368b9a3928ea3799bbfd792ccf16c3be99a389ec47a2505d1c67e3725f49ba
+under /big/temp/java2rust-a1075-stream-contracts-native-build-r3/target/debug/.
+Array declaration now uses native view but incorrectly loses Option; initializer
+and indexed calls correctly retain Option. Exactfirstloss: stored-child helper
+gets rawJava TYPE and skipped array_storage_element_java_type, while indexed
+reads use it. Root applies existing canonical array storage policy before child
+storage projection/inheritance; no Some/null-check deletion or new null policy.
+All representation/view/witness/domain logic retained. Helper is idempotent for
+alreadyNullable and unchanged for primitive/nonarray children. Independentreviews
+agree. Exactfixture now independently asserts child optional AND root Vec element
+Option(nativeview); priorroot==helper assertion was circular. Matrix asserts every
+reference-array leaf nullable, plus primitive/nonarray/idempotence controls.
+Next focused24 then normal47/native13 IntFIRST. No acceptednormalcheckpoint,
+commit or full8delivery yet; current3worlds+bodyruntimeaudit remain required.
+SourceJava/generated bodies unchanged, unrelated array candidate untouched.
+
+A1075 FOCUSED24 PASSES INCLUDING SOLVED ROOT ARRAY ABI
+/big/temp/java2rust-a1074-stream-contract-units-r8 terminal
+PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE:24pass0fail, stack8388608,
+final guards equal/all children reaped. RESULT SHA
+546d054d0c7d90fc4fd5e347ab72a905c7b37062a5981e545bce6fa975d4c0a9.
+ExactNativeIntfixture test now verifies SOLVED ROOT array declaration Vec child
+matches fully rendered projected element; it passes. Cheap4facet/rank/null/local
+Sync matrix and same-Rust User/Pack backend replacement controls also pass.
+R7 predecessor buildfail3 was ROOT TEST API naming/missingfield only, corrected
+using actual facts.rs; no productionrenderer change was needed for that recovery.
+Native behavior stillpending. Next coherent component47units/native13 runs
+NativeInt FIRST to failearly, then remaining preservation. No acceptednormalpair
+or commit until nativecomponent passes. Full8RNG/current3world parity+bodyruntime
+review stillrequired. Oldunverifiedarraycandidate remains excluded.
+
+A1074 ARRAY DECLARATION RENDERING REPAIR — FOCUSED24 NEXT
+A1073 normal component terminal FAIL_PRESERVED:44unit+12nativePASS,
+NativeInt compile errors16->5,invalidpatterns0. Guards equal/all children reaped.
+CLI bda2f03b355de944706fdc324a195a7ccd69ed1a73abedae788ea897b51e02a4
+rlib94c70dc325df58a7b0ab7ca8b139ccfac07ff33612596544c6ee08c146a569fe
+under /big/temp/java2rust-a1073-stream-contracts-native-build-r2/target/debug/.
+Failed aggregate is diagnostic only, no passing reusablecheckpoint or commit.
+ActualNativeInt holder initializer is now Vec<Option<JavaLocalSpliterator>>,
+but ROOT declaration stays Vec<Option<Spliterator_OfInt>>; remaining1E0308+
+4missingNative methods follow from that exact mismatch. Split/Action moves fixed.
+Root slot_render.rs repair threads optionalrepresentationcontext through nested
+allocation projection; selected native protocol leaf is rendered using the exact
+native_collection_stored_child_shape and full renderer, not nominal type+wrap.
+READ/WRITE/Sync/nullability/outerwrappers preserved; explicit source/backend
+veto; facts-only route unchanged. Genericargument rep-aware path uses same route.
+Strengthened exactfixture test now compares solved ROOT Vec child to fullprojected
+child ABI; oldcatalog-only pass was too weak. New cheap4facet/rank/null/Sync matrix
+and unselected/replacedbackend controls. Independentreview foundbackendveto gap,
+fixed beforebuild. Next focused24 then broader47/native13; NativeInt host FIRST
+in futurecomponent to fail early. Completionchecker15tests unapproved as before.
+No generatedbody or pinnedJava edits. SourceOriginLambda diagnostics stillnot
+acceptedbodyproof. All8 goal stillneeds current3world compile/parity/runtimeaudit.
+
+A1073 FOCUSED REPAIR BATCH PASSES21 — FRESH NATIVE COMPONENT NEXT
+/big/temp/java2rust-a1072-stream-contract-units-r6 terminal
+PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE:21pass0fail, stack8388608,
+final guards equal/all children reaped. RESULT SHA
+7e382104e120cd46a895cb797b75457c8373cb8bde2cee69475f5fe08a32edcc.
+The exact untouched NativeInt fixture now has split-child lineage/nullable key
+and implicit array holder[0] lineage; changed split args/unknown element producers
+refuse. Native SAM owned-local and nullable-local reuse tests pass after header
+copy BEFORE Some wrapping. Classifier/body gates remain strict. New completion
+checker scripts/verify_rng_client_api_delivery.py plus test_rng_client_api_delivery.py
+are integrated and15cheaptestsPASS; no approvedcurrent review/deliverypass exists.
+Next coherent normalpair/native component should run broader44units+13native
+before freshfull9 compile/parity. Previous43+12partialNative proof remains
+historical; current source changes require fresh runtime evidence. Oldarray
+candidate remains excluded; no batch commit until native verification succeeds.
+
+A1072 NATIVE COMPONENT TERMINAL: 43 UNIT +12 NATIVE PASS, INT COMPILE FAIL
+/big/temp/java2rust-a1072-stream-contracts-native-r1 FAIL_PRESERVED,
+final guards equal/all children reaped. Authenticated normal roles built:
+CLI4b1be8e5b9a4d7777c40b63e9eaf514d0b85368fd21340d9dddf5e58c50919af
+regular9760c3a191e71ef852459f5113d5c7787b6d1f24f6de088e5eb3154ef7f5be90
+under /big/temp/java2rust-a1072-stream-contracts-native-build-r1/target/debug/.
+Aggregate component failed, not acceptance/reusable passing checkpoint. New
+concrete-field parity passes. New NativeInt module fails16errors before run:
+13unprovedreceivers,2nullcompare,1arraymismatch. Actual run parent/read/bulk are
+correct typed JavaLocalSpliterator/from_provider; split child becomes BoxAny;
+implicit `{new Cursor(2)}` array holder remains legacy facade with BoxAny child.
+Actualartifact /big/temp/java2rust-a1072-stream-contracts-native-build-r1/tmp/
+new_java2rust_batch_native_source_concrete_field_1796051774467594871/out/.
+Late owns minimal split-body qualification +implicitarray ingress fixes; reflection
+read-only independent review. Root source guards RELEASED. Host scratch label
+fixed to native_int_spliterator (old artifact keeps its immutable historicallabel).
+No commit until coherent batch verified; old array candidate remains untouched.
+
+R5 full9 planning /tmp/java2rust-a1072-full9-storage-r5-ayn21arh/RESULT.json
+terminal storage0/guardsEqualtrue/childreaped; all5demanded slots pass. Two ctor
+lambda New replay refusals remain diagnostic only; don't start a fix campaign
+without actual generated/behavior failure. Current NativeInt probe is smaller
+measured boundary and must pass before fresh normal full9 acceptance workflow.
+
+Scratch completion checker+14negative tests ready under
+.tmp/a1072-rng-completion-audit-candidate/; unapproved, not integrated or delivery
+proof. Schema now requires26behaviorIDs/original+generatedobserver bodies,
+118productionrows all3worlds, actualderived/pkgmeta/runtime/init/counterlocators,
+currentproducer/noJVM/preservation. Unsupported proof lanes explicitly refuse.
+Still missing current3world compile/parity and semanticapproval/completionaudit.
+
+A1072 FOCUSED STREAM CONTRACT BATCH PASSES — NATIVE VERIFICATION NEXT
+/big/temp/java2rust-a1071-stream-contract-units-r5: terminal
+PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE,20/20 tests pass, stack8388608,
+final guards equal/all children reaped. RESULT SHA
+9a6315c7cd44ed90cd1ee79b37ba302e89c6e9ec685772ea819fd1ed2794f015.
+This verifies conditional Native syntax provenance, exact original-parent
+qualification, constructors/aliases/splits/model/refusal contracts, source
+concrete field ABI and logical nested native result inference. It is not a
+normal CLI/rlib pair or native execution acceptance. Root guards released.
+Next: fresh normal-pair native-rng-stream-contracts cohort (43 units and
+expected13 native contracts) before full9 translation/planning repetition.
+Preserve oldarray candidate unstaged. Full eight-file goal remains active;
+stream/provider behavioral parity and current body/runtime admission pending.
+Completion-audit scratch plan .tmp/a1072-rng-completion-audit-candidate/ inspected
+actual historical schemas, keeps all approvals false; no finalchecker yet.
+
+A1071 NARROW FULL9 HEADER CAPTURE TERMINAL PASS
+/tmp/java2rust-a1071-header-capture-r4-_e96vv4v/RESULT.json exit0,
+input/host hashes unchanged, child reaped. Actual four production providers:
+saved extends ProviderSpliterator; resolved extends
+UniformRandomProviderSupport.ProviderSpliterator. Other printed fields agree;
+short saved vs qualified resolved type name is expected declaration naming.
+This matches the tiny Host.Bounds failure exactly. Late owns minimal proof via
+retained original header parent selection; root parser syntax-site fix ready.
+All owned processes now terminal. Next coherent focused R5 must include parser
+origin checks and repaired nested-provider test BEFORE another full9 solver run.
+Full goal and new native behavior remain unproved; no commit yet.
+
+A1071 R4 TERMINAL — TWO EXACT PROVENANCE REPAIRS NEXT
+/big/temp/java2rust-a1071-stream-contract-units-r4: compiler host builds,
+12/17 tests pass, five fail; guards equal/all children reaped. Root guards
+released. The new conditional tests reveal Native parser Ternary origins are
+Default because parsed_conditional_origin was JVM-gated. Reflection repaired
+syntax-site retention only in parser.rs, preserving Native VALUE-origin policy;
+new original-site and old variable self-removeAll tests added to focused cohort.
+This changes separate conditional AST equality conservatively; native runtime
+preservation is still required, no new pass claimed.
+
+Tiny nested header diagnostic on frozen R4 host:
+/tmp/java2rust-a1071-r4-nested-header-7eexw0rf/RESULT.json exit101,
+host guard equal/child reaped. Exact difference current extends Host.Bounds vs
+saved Bounds; all printed identity/kind/modifier/binder/implements fields equal.
+Late agent owns minimal original-header-selected parent proof repair. Do not
+replace original header selection with member-scope or suffix/leaf rebinding.
+Current conditional collector accepts exact null/New leaves, explicitly blocks
+unproved conditional alias/call alternatives, with mutual-cycle negatives.
+
+Old R3 full9 planning finished (not live):
+/tmp/java2rust-a1071-real-stream-planning-wakvmmsx/RESULT.json
+header0/storage101, guards equal/children reaped; storage714.96sec, all four
+cursor locals and holder[0] still unproved at provider-header comparison.
+Do not repeat full9 planning before tiny nested/header diagnostics pass.
+Root now runs narrow frozen-R4 header-difference capture session93040:
+/tmp/java2rust-a1071-header-capture-r4-_e96vv4v/
+It guards frozen host/pinned inputs only; root source edits remain permitted.
+No current normal CLI/rlib pair or native execution of new fixtures; full goal
+remains unfulfilled. Preserve historical scalar pass and old array candidate.
+
+A1071 UNIT R3: 14 PASS, THREE FAIL — CONDITIONAL ORIGIN GAP
+/big/temp/java2rust-a1071-stream-contract-units-r3 terminal FAIL_PRESERVED,
+final guards equal/all children reaped. Actual updated host compiled; all eight
+ingress tests and both new resolver tests pass. All three native-call tests
+still fail because P.read returns missing ? null : new Cursor(2): collector
+handles only top-level Call/New and misses both conditional result branches.
+Physical result stays nullable/shared=false/ErasedObject, so strict call planner
+correctly refuses. Late agent owns same-destination leaf repair, with unknown
+non-null branches blocking promotion; do not rewrite fixture or weaken checker.
+
+Frozen R3 real nine-file header replay now PASS (exit0), proving the actual
+Unknown(tryAdvance) overload refusal is repaired in that world. Combined guarded
+planning wrapper session28324 is still running the full-nine-file storage probe:
+/tmp/java2rust-a1071-real-stream-planning-wakvmmsx/
+This wrapper guards only frozen host/checkpoint/pinned Java, not root source.
+Read authoritative session/RESULT before proceeding; do not restart on timeout.
+No new normal producer pair, native Int fixture pass, commit or full acceptance.
+
+A1071 FOCUSED STREAM CONTRACT REPAIR — GOAL ACTIVE
+The A1070 candidate compiles as a library (check-r2 PASS_CHECK_ONLY).
+Focused units-r2 finished: 11/15 pass, four fail; final guards equal and all
+children reaped. No source guards remain from that run. Its test host is frozen
+historical evidence, not a current normal CLI/regular-rlib producer pair.
+Failures: two test method lookups use camelCase instead of required snake_case;
+one action-order assertion cannot find its expected static receiver spelling;
+one Source birth collector refuses every original constructor replay.
+Independent agents are repairing owned call and ingress modules. Preserve
+strict owner/backend/Action/schema and original declaration checks.
+
+Narrow original-header replay capture on the frozen units-r2 host:
+/tmp/java2rust-a1071-header-capture-s81joc4r/RESULT.json
+exit101, input/producer hashes unchanged, child reaped, RUST_MIN_STACK=8388608.
+Exact refusal: nine resolve_call_ambiguous diagnostics for check(boolean),
+actual Unknown("tryAdvance"). This explains the reference factory replay
+failure without a new representation or permission bypass. Root added logical
+native result inference + nested-call/source-lookalike regressions, unverified.
+Ingress review found prepared constructor params lack resolver binding IDs;
+replay the SAME deterministic resolver annotation pass on a copy before exact
+comparison. Do not erase current IDs or skip constructor/body agreement.
+
+New native concrete-field and Int cursor fixtures have independent original
+Java passes only; native execution pending. Int fixture covers splitting,
+metadata, exhausted null actions, throwing action identity/commit, reentry,
+and argument-before-null-receiver failure. New verification cohort
+native-rng-stream-contracts combines these with retained-varargs preservation.
+Do not commit until compiling verified batch; leave old array-erasure candidate
+untouched. Full eight-file goal still needs stream/provider native parity and
+all declaration/runtime admission evidence; no full delivery claim.
+
+A1070 STREAM CONTRACT CANDIDATE — COMPILER PREFLIGHT NEXT
+Focused unit diagnostics /big/temp/java2rust-a1070-rng-stream-diagnostic-r1
+PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE,2tests,guards/reapedtrue. Actual
+firstfield dispatch insertion stack: propagate_method_return_field_constraints
+pushes I BoxedDynTrait into concrete P.child. ParsedConcrete declaration ABI
+normalization candidate+native identity/mutation/null regression implemented.
+New nativecall planner/lowerer use positivefiniteNativeModel (SelectedInvocation
+is SOURCE-only, neverfabricated forNative), actualoriginalcallsite andtyped
+carrier, Action overload/backendguards, same nullableSplit andcheckedResult.
+Rootlower/shape/callgraphfallibility hooks wired. NewSource ingresscollector
+replays originalunits/uniquectorbirths/valueflows/nativeSplitlineage; solver
+requirements +privatefinalOrigin/checker fullDescriptor+ABI hooks wired.
+Arraychildprojection preserves nativeheader/view qualifier after exactdomain.
+ALL THIS CANDIDATE UNCOMPILED/UNVERIFIED; do not reuse oldnormalpair ascurrent.
+Oldunitfactory capture /big/temp/java2rust-a1070-rng-reference-factory-capture-r1
+intentionally stoppedafter BODY_REPLAY_DECLINE1194: originalheadercontextNone;
+FAIL_PRESERVED,guardstrue/directchildreaped. Not a corpus/codefailure orpass.
+Narrower cfgtestheadercontexttrace +ignoredfull9planning probe nowavailable.
+Next fresh check-only compiler metadata preflight thenfocusedunit/nativebatch;
+no fullcorpusuntilcoherentbatchvalidated. Pinned/source/generatedbodiesuntouched.
+Goalactive/full8 stillneeds stream/providerparity+runtimeadmission. Preserve
+accepted9ff42c3 scalarcheckpoint and oldarraycandidateunstaged. See.livejson.
+
+A1069 STREAM9 FAILS AT PUBLIC VIEW/CONCRETE FIELD CONTRACTS
+Stream /big/temp/java2rust-a1069-rng-stream-baseline-r2 terminal FAIL_DIAGNOSTIC_
+NOT_ACCEPTANCE;72 Rust errors, oneinvalidpatternfile, gen/parse/unsupported0;
+finalguards equal/allchildrenreaped,67648 completed1. Scalar parity stillPASS.
+Actual direct Spliterator locals erase to BoxAny, lose fallible nativecalls and
+nullable Split (Double falsefold); concrete Port.child widens to interface and
+referenceStreamSupport factory declines to wrong generic facade. Fullaudits:
+.tmp/a1069-rng-stream-{actual-review,concrete-field-factory-audit}.*.
+Runtime already has owning Access/from_provider, *_result, managed WRITE/public
+READ project_action; plan is cross-function contract repair, no proven runtime
+representation redesign. Estimated5-7 modules/1-2 verification batches. Keep
+full8/streams unchanged; no generatedbody/Java patches. Before fixes, cfgtest
+traces +two prepared minimaldiagnostics isolate first dispatch insertion and
+publicview ingress; separate ignored guarded full9 capture exists for factory.
+Next /big/temp/java2rust-a1070-rng-stream-diagnostic-r1 unitonly build; inspect
+actual livehandle/RESULT before any rerun. Observer/recipe changes uncommitted.
+Keep unrelated oldarray candidate unstaged; goalactive/full8 native acceptance
+stillneeds stream/provider parity and reviewedruntimebody closure.
+
+A1069 EXPANDED SCALAR COMPILE AND PARITY PASS — STREAM NEXT
+Scalar9 /big/temp/java2rust-a1069-rng-scalar-baseline-r1 terminal fullcompilePASS,
+zero gen/parse/unsupported/stub/invalid/Cargoerrors; RESULT SHA
+1e4b48919587ccc430a72473772adcefa8bea3de4ccb2585cbfa0c2f800e61e9.
+Fixed parity /big/temp/java2rust-a1069-rng-scalar-parity-r1 terminal
+PASS_RNG_CLIENT_API_SCALAR_DIAGNOSTIC_NOT_BODY_ADMISSION; RESULT SHA
+2a3afcd89523af2dd7bdc188fad1ebbc4a9f96022fadcbf79d5d8e6dd2291d44.
+Independent original/native exact0/empty stderr; native8MiB/noJVM deployment
+checks PASS; finalguards equal/allchildrenreaped, session49213 completed0.
+Uses verified9ff42c3 component /big/temp/java2rust-a1068-rng-varargs-checkpoint-r1.
+Next stream9 /big/temp/java2rust-a1069-rng-stream-baseline-r1 then fixed
+--probe rng-stream; provider9 still required. Native scalar behavior is proved
+for this selected observer, not wholemodulebody/runtime admission. Historical
+118 reviews/current53replay andruntimeclosure work remain scratch audit seeds.
+No source/generatedpatches. Oldarray candidate stays unstaged. Goalactive.
+
+A1069 EXPANDED RNG OBSERVERS READY — SCALAR9 BASELINE NEXT
+Verified varargs repair committed9ff42c3. Exact current normalpair andcomponent
+below. Expanded scalar and stream originals PASS0/empty stderr in
+/tmp/java2rust-a1068-expanded-original-ir3ylkqs/RESULT.json; provider original
+/tmp/java2rust-a1068-provider-original-6k1b_abl/RESULT.json remains exact bytes.
+Maintained --probe rng-provider now joins rng-scalar/rng-stream. Narrow exact6
+observer recipe paths allow uncompiled test changes only with exactdelta receipt;
+compiled605 inputs independently pinned, productionpin/full8/census unchanged.
+Recipe/probe/replay Python checks4+8+18 PASS. No current RNG native parity.
+Fresh scalar9 baseline /big/temp/java2rust-a1069-rng-scalar-baseline-r1 next,
+then fixed --probe rng-scalar parity; stream/provider still required. Do not
+restart live jobs: inspect .tmp/a1066-rng-live.json and actual RESULT/session.
+Historical118 declaration review seeds reconciled exactly, approvedfalse:
+.tmp/a1069-rng-declaration-reconciliation.json plus both reviewJSONs. Fresh
+producer/observer-world replay and fullruntime selection/exclusions remain open.
+Keep oldarray candidate unstaged. Goalactive; complete full8 client-api required.
+
 A1068 VERIFIED FRESH VARARGS CHECKPOINT — RNG PARITY NEXT
 /big/temp/java2rust-a1068-rng-varargs-checkpoint-r1 terminal
 PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE; RESULT SHA

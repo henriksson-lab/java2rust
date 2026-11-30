@@ -37,6 +37,15 @@ REVIEWED_STANDALONE_TEST_RECIPES = frozenset({
     'tests/corpus/statistics/ranking-acceptance/ranking_oracle.rs',
     'tests/corpus/statistics/ranking-acceptance/ranking_boundary.rs',
     'tests/corpus/statistics/ranking-acceptance/ranking_reentry.rs',
+    # Reviewed RNG observers contain assertions/scripted abstract ports, never
+    # production algorithm replacements. Reuse still requires exact old/new
+    # hashes and excludes every actual compiled producer dependency below.
+    'tests/corpus/rng/client-api-acceptance/ClientApiScalarOracle.java',
+    'tests/corpus/rng/client-api-acceptance/client_api_scalar.rs',
+    'tests/corpus/rng/client-api-acceptance/ClientApiStreamOracle.java',
+    'tests/corpus/rng/client-api-acceptance/client_api_stream.rs',
+    'tests/corpus/rng/client-api-acceptance/ClientApiProviderOracle.java',
+    'tests/corpus/rng/client-api-acceptance/client_api_provider.rs',
 })
 
 

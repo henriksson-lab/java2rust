@@ -786,6 +786,57 @@ UNIT_CONTRACTS['native-rng-retained-varargs'] = [
     *UNIT_CONTRACTS['native-rng-client-api-entry'],
     'lower::tests::expanded_varargs_fresh_pack_constructs_the_formal_array_owner_once',
 ]
+UNIT_ONLY_COHORTS.add('native-rng-stream-entry-diagnostic')
+COHORTS['native-rng-stream-entry-diagnostic'] = {}
+UNIT_CONTRACTS['native-rng-stream-entry-diagnostic'] = [
+    'signature::rng_stream_diagnostics::prepared_concrete_child_interface_return_reports_first_dispatch_and_final_storage',
+    'lower::rng_stream_diagnostics::prepared_native_spliterator_local_reports_storage_and_conversion',
+]
+UNIT_ONLY_COHORTS.add('native-rng-stream-contract-units')
+COHORTS['native-rng-stream-contract-units'] = {}
+UNIT_CONTRACTS['native-rng-stream-contract-units'] = [
+    'slot_render::source_spliterator_slot_tests::selected_spliterator_array_elements_match_the_complete_projected_slot',
+    'slot_render::source_spliterator_slot_tests::unselected_spliterator_array_does_not_gain_a_protocol_view_from_its_name',
+    'slot_render::source_spliterator_slot_tests::stored_spliterator_view_rendering_preserves_selected_backend_replacements',
+    'parser::value_origin_policy_contracts::identical_conditionals_retain_native_and_jvm_original_executable_sites',
+    'parser::value_origin_policy_contracts::native_self_remove_all_keeps_original_same_expression_equality',
+    'resolve::native_spliterator_contracts::nested_native_spliterator_results_resolve_source_overloads_without_physical_authority',
+    'resolve::native_spliterator_contracts::source_spliterator_lookalike_keeps_its_selected_result',
+    'signature::rng_stream_diagnostics::prepared_concrete_child_interface_return_reports_first_dispatch_and_final_storage',
+    'signature::rng_stream_diagnostics::concrete_source_dispatch_normalization_preserves_domains_and_refuses_nonparsed_or_binder',
+    *('signature::source_spliterator_ingress::tests::' + name for name in (
+        'original_native_facet_binding_keeps_shadows_and_array_positions_distinct',
+        'source_view_value_transport_requires_exact_facet_and_valid_array_path',
+        'original_native_destination_replays_real_method_namespace_and_shadow',
+        'conflicting_original_bindings_invalidate_transported_demands',
+        'source_view_backend_replay_refuses_same_rust_replacement_and_changed_provider',
+        'original_source_birth_collector_tracks_storage_and_reports_native_split_selection',
+        'original_nested_provider_header_requires_exact_ingress_replay',
+        'actual_native_int_fixture_replays_split_family_and_implicit_array_children',
+        'original_source_birth_collector_refuses_mutated_new_and_provider_body',
+        'unproved_iterator_producer_blocks_source_layout_promotion_across_real_aliases',
+    )),
+    *('lower::native_spliterator::contracts::' + name for name in (
+        'original_native_spliterator_split_and_metadata_complete_once',
+        'original_native_spliterator_actions_preserve_order_null_and_fallible_capture',
+        'original_native_spliterator_call_requires_current_invocation_and_default_backend',
+    )),
+    'java_source_stream_factory::prepared_original_unit_replay_contracts::prepared_replay_uses_selected_unit_scope_and_retains_full_typed_census',
+    'java_source_stream_factory::original_declaring_owner_key_contracts::primitive_poly_factory_replay_rejects_detached_target_body_and_scope',
+]
+COHORTS['native-rng-stream-contracts'] = {
+    'native_int_spliterator_contracts': [
+        'native_int_spliterator_preserves_split_actions_reentry_and_argument_order',
+    ],
+    'native_source_concrete_field_contracts': [
+        'concrete_source_field_keeps_its_owner_across_nullable_interface_returns',
+    ],
+    **COHORTS['native-rng-retained-varargs'],
+}
+UNIT_CONTRACTS['native-rng-stream-contracts'] = list(dict.fromkeys([
+    *UNIT_CONTRACTS['native-rng-retained-varargs'],
+    *UNIT_CONTRACTS['native-rng-stream-contract-units'],
+]))
 UNIT_CONTRACTS['native-ranking-operation-surfaces'] = [
     *('stdlib::native_operation_surface_contracts::' + name for name in (
         'original_native_defaults_and_callback_definitions_do_not_receive_global_name_stubs',
