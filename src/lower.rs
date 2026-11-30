@@ -67989,8 +67989,12 @@ fn lower_varargs_call_args_from_params(
     };
     packed_actual.ownership = OwnershipShape::Owned;
     packed_actual.view = ViewShape::Native;
+    // The pack above is a fresh Vec, regardless of the formal array's solved
+    // storage. Publish its actual payload shape so the fresh-array boundary
+    // constructs the destination owner before registering its runtime class.
+    // Explicit array arguments take a separate path and retain their owner.
+    packed_actual.native_allocation = Default::default();
     if target.view == ViewShape::ReferenceArray {
-        packed_actual.native_allocation = Default::default();
         let packed = fresh_java_array_value_with_class_for_slot(
             packed_vec,
             packed_actual,
@@ -141845,6 +141849,34 @@ class CallbackHolder {
         assert!(!body.contains("None::<Vec<Vec<JavaString>>>"), "null must use the actual copied-child ABI: {body}");
         assert!(body.contains("ok_or_else(|| JavaException::new(\"NullPointerException\""), "keep existing Java null operation: {body}");
         assert!(body.contains("add_all_result(__java_bulk_snapshot)"), "do not replace the native method policy with early throw: {body}");
+    }
+
+    #[test]
+    fn expanded_varargs_fresh_pack_constructs_the_formal_array_owner_once() {
+        let ctx = lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
+        let env = ShapeEnv::new();
+        for (shared, sync) in [(false, false), (true, false), (true, true)] {
+            for optional in [false, true] {
+                for count in [0, 2] {
+                    let array = crate::parser::parse_type("long[]");
+                    let mut target = RustSlotShape::for_storage(if optional {
+                        crate::types::optional_java_type(array.clone())
+                    } else { array.clone() });
+                    target.native_allocation = crate::storage_strategy::StoragePlacement::new(shared, shared, sync);
+                    let params = [crate::signature::ParamPlan::new(
+                        "words".into(), array, true, target, false,
+                    )];
+                    let args = (0..count).map(|_| Expr::Literal(Literal::Long(7))).collect::<Vec<_>>();
+                    let lowered = lower_varargs_call_args_from_params(&args, &env, &params, ctx, None).unwrap();
+                    let rendered = emit_expr(&lowered[0]);
+                    assert_eq!(rendered.matches(if count == 0 { "Vec::new(" } else { "vec![" }).count(), 1, "{rendered}");
+                    assert_eq!(rendered.matches("RefCell::new").count(), usize::from(shared && !sync), "{rendered}");
+                    assert_eq!(rendered.matches("Mutex::new").count(), usize::from(shared && sync), "{rendered}");
+                    assert_eq!(rendered.matches("Rc::new").count(), usize::from(shared && !sync), "{rendered}");
+                    assert_eq!(rendered.matches("Arc::new").count(), usize::from(shared && sync), "{rendered}");
+                }
+            }
+        }
     }
 
     fn checked_split_fresh_completion_case(effect: Option<RustExprShape>) {

@@ -777,6 +777,15 @@ UNIT_CONTRACTS['native-rng-client-api-entry'] = [
     'java_source_stream_factory::original_declaring_owner_key_contracts::primitive_poly_factory_replay_rejects_detached_target_body_and_scope',
     'java_source_stream_factory::prepared_original_unit_replay_contracts::prepared_replay_uses_selected_unit_scope_and_retains_full_typed_census',
 ]
+COHORTS['native-rng-retained-varargs'] = {
+    **COHORTS['native-rng-client-api-entry'],
+    'native_retained_varargs_contracts': None,
+    'sampling_value_contracts': ['retained_array_field_can_lend_its_existing_handle_to_a_constructor'],
+}
+UNIT_CONTRACTS['native-rng-retained-varargs'] = [
+    *UNIT_CONTRACTS['native-rng-client-api-entry'],
+    'lower::tests::expanded_varargs_fresh_pack_constructs_the_formal_array_owner_once',
+]
 UNIT_CONTRACTS['native-ranking-operation-surfaces'] = [
     *('stdlib::native_operation_surface_contracts::' + name for name in (
         'original_native_defaults_and_callback_definitions_do_not_receive_global_name_stubs',

@@ -1,3 +1,56 @@
+A1068 VERIFIED FRESH VARARGS CHECKPOINT — RNG PARITY NEXT
+/big/temp/java2rust-a1068-rng-varargs-checkpoint-r1 terminal
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE; RESULT SHA
+f1de351abc94912a7ec5fc696aad14373dc5abc30e4943e3b66d8ef3d6f8d02a.
+25 compiler contracts +normalpair +native11 PASS (callback4/Numbers2/RNG1/
+CSV1/Statistics2/newvarargs1); actual RUST_MIN_STACK=8388608, finalguards equal,
+allchildrenreaped; session43704 completed0. General fresh expanded-varargs root
+allocation reset verified for retained packs, explicit aliases/null and throws.
+CLI /big/temp/java2rust-a1068-rng-varargs-build-r1/target/debug/new-java2rust
+SHA18d4978fda58e20f74f5739bb022c862240891644a972621e2d9a2fe833e25f1
+regularrlib SHA4fdd6d41ed6ae023e5c91edefcfa3fb15c05a399c985fd92a08fefe8f6e9e837.
+Next expanded scalar9 baseline/parity, stream9 andprovider9. Scratch expanded
+observers originalJava PASS /tmp/java2rust-a1068-expanded-original-ir3ylkqs;
+provider integration patch .tmp/a1069-rng-provider-integration/candidate.patch.
+All118 historical R6 original rows mapped/reconciled in .tmp/a1069-rng-*
+declaration-review/reconciliation; not current-world/fullruntime admission.
+Keep oldarray candidate unstaged. Full8 goalactive, native RNG parity unproved.
+
+A1068 SCALAR OBSERVER REVEALS FRESH VARARGS ALLOCATION BUG
+Scalar9 /big/temp/java2rust-a1068-rng-scalar-baseline-r1 terminal
+FAIL_DIAGNOSTIC_NOT_ACCEPTANCE; session70342 reaped exit1, finalguards equal.
+Original javac/census PASS; generation9 zero unsupported/parse/stub errors.
+Rustcheck20 E0308 all same root: expanded varargs raw Vec claims solved shared
+formal allocation and skips its owner construction before runtime registration.
+Read-only independent review .tmp/a1068-rng-scalar-actual-audit.{json,txt}.
+General lower.rs candidate clears fresh packed_actual allocation before both
+concrete and ReferenceArray branches. Explicit-array aliases unchanged.
+Focused regression/cohort verification next. Full8 compilation R2 still proven
+with R6; scalar/stream/provider native acceptance remains open. No goal completion.
+
+A1067R2 FRESH FULL8 COMPILES — RNG BEHAVIOR STILL UNVERIFIED
+/big/temp/java2rust-a1067-rng-client-api-baseline-r2 terminal COMPLETE_NATIVE_FULL_
+CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE. Whole8 originaljavac+census118,
+generation andRustCargo checkPASS; zero gen/parse/unsupported/stub/invaliderrors;
+finalguards equal/allchildrenreaped. ExactR6pair52487cf1.../ac2fedd1... unchanged.
+Actual six primitive factories nowreal typed owning traversal; raw/final body
+reviews under .tmp/a1067-rng-*-actual-audit.*, notyetfinaldeliveryadmission.
+Next scalar observer9baseline /big/temp/java2rust-a1068-rng-scalar-baseline-r1,
+then sharedfixed parity --probe rng-scalar. Stream9+parity andprovidercoverage
+remain next. Goalactive/full8, no runtimeacceptance yet. Checklivehandles/results.
+
+A1067 RNG CORPUS RETRY — R6 PAIR VERIFIED, R2 BASELINE NEXT
+R6 componentPASS24+normalpair+native10, commitd7db659; init95ab7b2.
+A1067r1 terminalFAIL_PRESERVED beforetranslation: Rootfree fell below2GiB;
+originaljavac/census118 PASS, guards/reapedtrue. No generatedbody/codefailure.
+Closed historical a788/a813 development-target trees archived byte-for-byte to
+/big/temp/java2rust-retained-cache-relocation-a1067-r1 (receiptRESULT.json);
+old paths retained as symlinks, every file/mode/link hash verified before/after.
+Source/logs/normaltargets/currentR6/Ranking packets untouched. Rootfree4.09GiB.
+Next freshR2 /big/temp/java2rust-a1067-rng-client-api-baseline-r2; checklive
+handle/RESULT before retry. Sourceguards will be active duringrun; no codeedits.
+No nativeRNG acceptance yet. Details and exactpair below.
+
 A1066R6 VERIFIED TRANSLATOR CHECKPOINT — RNG DELIVERY STILL OPEN
 Complete RNG1.6 client-api8 remains active. Read delivery-goal and entry-checkpoint.
 Initialization committed95ab7b2. Primitive bridge/source receipt/helper/fixture

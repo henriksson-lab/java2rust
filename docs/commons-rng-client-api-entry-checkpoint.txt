@@ -148,3 +148,40 @@ proof relaxation. Specific typed transport errors replace generic facade failure
 Next fresh corpus measurement must use this authenticated pair. Current oracles
 provide original-Java proof only. Existing diagnostic flags and admission gates
 remain unchanged; complete118body/runtime review and all acceptance tests remain.
+
+A1068 scalar observer baseline and fresh varargs repair
+----------------------------------------------------
+The authenticated R6 producer generated all nine scalar observer inputs without
+unsupported constructs, parse failures or stub constants. The full crate failed
+with 20 E0308 errors, all from expanded IntScript/LongScript constructor packs:
+java_register_local_array_class received a raw Vec where Rc<RefCell<Vec<_>>> was
+required. Evidence: /big/temp/java2rust-a1068-rng-scalar-baseline-r1/RESULT.json,
+translation/compile.log. Terminal guards matched and all children were reaped.
+
+Whole-path audit: callee solved array storage/signatures are shared and correct;
+lower_varargs_call_args_from_params inherited their allocation in packed_actual
+even though varargs_packed_vec_projection produced an unallocated Vec. The fresh
+array boundary therefore skipped construction. Reset only the fresh pack root
+allocation, preserving target nullability/domain and child carriers. Explicit
+array arguments keep their existing path and original identity. This is a local
+emission repair, with no representation redesign or corpus edits. Independent
+review: .tmp/a1068-rng-scalar-actual-audit.{json,txt}.
+
+Candidate checks: compiler wrapper matrix (value/local/sync, nullable/nonnullable,
+empty/nonempty) plus original/native retained primitive-varargs behavior covering
+constructor/method packs, explicit aliases, empty identity, null and ordered
+fallible arguments. Cohort native-rng-retained-varargs also retains the R6 entry
+compiler contracts, native10 preservation and existing retained-constructor test.
+Verification is pending; do not treat this entry as a pass or full RNG delivery.
+
+A1068 repair verification completed
+/big/temp/java2rust-a1068-rng-varargs-checkpoint-r1/RESULT.json
+SHA f1de351abc94912a7ec5fc696aad14373dc5abc30e4943e3b66d8ef3d6f8d02a
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE: all25 compiler contracts,
+normal CLI/regular-rlib and11 native tests pass. The retained-constructor test
+was already among native10, so the new fixture makes11, not12. Actual stack
+8388608; final guards equal; all started children reaped. No RNG corpus parity
+or full runtime closure acceptance follows from this component checkpoint.
+CLI SHA18d4978fda58e20f74f5739bb022c862240891644a972621e2d9a2fe833e25f1
+regular SHA4fdd6d41ed6ae023e5c91edefcfa3fb15c05a399c985fd92a08fefe8f6e9e837
+Roles/dep-info/frozen source/build receipts retained in the checkpoint.
