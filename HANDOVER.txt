@@ -1,3 +1,21 @@
+NEW ACTIVE GOAL — COMMONS RNG 1.6 CLIENT-API
+User cleared the stale CLI goal and requested a new goal. Goal service now
+confirms ACTIVE: complete eight-file RNG client-api at untouched commit
+618490cf3f072ddc327de90109fac04f404831cb. Read
+docs/commons-rng-client-api-delivery-goal.txt. This is default sampling/byte-fill
+and provider stream/jump/split contracts, not a concrete PRNG Core module.
+Pinned checkout .tmp/commons-rng-1.6-src is clean; eight Java files/resources0
+rechecked. Existing registry b0 baseline is historical. Next: fresh full8
+authenticated normal-pair baseline, independent javac/census and actual generated
+rewrite audit before repairs. Review interface default dispatch/aliasing separately
+from nested spliterator and primitive/reference stream state/laziness. Explain
+substantial redesign before expanding a repair campaign; no omitted streams.
+Use parallel read-only semantic reviewers, one heavy compilation at a time,
+RUST_MIN_STACK=8388608 and /big/temp where useful. No JVM in delivered programs.
+Preserve Ranking83dff11 and old unverified array-erasure candidate. No RNG1.6
+acceptance or current full baseline is claimed yet. CLI remains deferred.
+Historical entries below retain their original status; use this entry first.
+
 A1064 RANKING — REVIEWED MODULE DELIVERY VERIFIED
 Read docs/commons-statistics-ranking-delivery.txt for final evidence, exact
 replay command, fresh preparation recipe and limits. Final installed checker
