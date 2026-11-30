@@ -741,6 +741,32 @@ UNIT_CONTRACTS['native-ranking-concrete-sam'] = [
         'direct_native_class_sam_refuses_stale_signature_parent_and_backend',
     )),
 ]
+COHORTS['native-ranking-operation-surfaces'] = {
+    **COHORTS['native-ranking-concrete-sam'],
+}
+UNIT_CONTRACTS['native-ranking-operation-surfaces'] = [
+    *('stdlib::native_operation_surface_contracts::' + name for name in (
+        'original_native_defaults_and_callback_definitions_do_not_receive_global_name_stubs',
+        'source_composition_surface_requires_current_original_default_and_backend',
+        'callback_object_surface_suppression_requires_admitted_current_definition_and_operation',
+        'actual_native_callback_equals_is_explicitly_refused_without_stealing_source_override',
+    )),
+    *('lower::native_functional_equals_contracts::' + name for name in (
+        'native_functional_equals_refuses_identity_without_original_virtual_dispatch',
+        'native_functional_equals_refusal_preserves_reference_operator_and_source_override',
+    )),
+    *('stdlib::current_native_functional_definition_contracts::' + name for name in (
+        'current_native_definition_requires_descriptor_scope_and_physical_carrier_agreement',
+        'declaration_only_native_requests_keep_exact_scopes_and_runtime_dependencies_without_string_identity',
+    )),
+    *('lower::source_native_generic_composition_contracts::' + name for name in (
+        'callable_planning_retains_owned_symbols_without_promoting_legacy_replay',
+        'source_default_generic_composition_uses_solved_managed_input_and_result_domains',
+        'source_default_literal_null_creation_stages_original_owner_without_native_placeholder',
+        'source_composition_completes_getter_and_constructor_before_owner_capture_once',
+        'source_generic_composition_declines_declaring_parent_backend_replacements',
+    )),
+]
 COHORTS['native-cli-property-preservation'] = {
     'native_system_property_contracts': None,
     **COHORTS['native-cli-character-capture-preservation'],

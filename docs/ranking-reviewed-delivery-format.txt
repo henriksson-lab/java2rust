@@ -1,0 +1,166 @@
+Bounded Ranking delivery replay — explicit semantic approval required
+
+Scope
+The checker reads retained evidence; it never compiles, translates, launches
+Java/native programs, changes an existing RESULT, or changes strict corpus gates.
+It does not discover semantic correctness from names, parity, counts or hashes.
+An explicit manual review is the semantic input. The exact approved JSON and
+checker/helper sources are bound by SHA256. Unknown future producer review is
+NOT supplied here. review-template.json is intentionally unusable/unapproved.
+
+Installed files
+scripts/verify_ranking_delivery.py — replay checker, no nonstandard dependencies.
+scripts/test_ranking_review_replay.py — adversarial evidence fixtures, not a final review.
+docs/ranking-reviewed-delivery-template.json — v1 shape, intentionally unapproved.
+
+Cheap validation (no compiler or corpus execution)
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_ranking_review_replay.py
+
+Future reviewed execution
+python3 scripts/verify_ranking_delivery.py --repo ABS_REPO --review APPROVED_REVIEW.json \
+  --expected-review-sha256 EXACT_REVIEW_SHA --out FRESH_REPORT.json
+A successful report is PASS_REVIEWED_BOUNDED_RANKING_PACKET. Existing compile and
+behavioral RESULT statuses remain diagnostic and are never relabeled. The new
+report records manual reviewer/recipe identity and raw inventory counters. It
+asserts no automatic semantic admission or change to the strict runner's gates.
+A refusal returns nonzero without creating a successful report.
+
+Review schema ranking-reviewed-delivery-v1
+- decision: approved (must true), reviewer, rationale. Hash binds the complete
+  decision and every evidence link. This is explicit trusted review input, not
+  cryptographic authentication of a person's identity.
+- recipe_sha256: exactly $checker and scripts/{checkpoint_support.py,
+  jvm_component_dep_info.py,source_declaration_census.py,rust_item_utils.py,
+  verify-commons-statistics-ranking.py}. Main requires exact current file hashes.
+- corpus: fixed id/pin; sources maps the five exact Ranking production paths to
+  their SHA256. No other Statistics modules/resources/production dependencies.
+- producer: successful normal component path and cli/regular-rlib SHA256 map.
+  Actual roles, profiles, artifacts, frozen source and dep-info proof replay.
+- packets: exactly matrix/functional/random/boundary/reentry. Each has absolute
+  baseline/parity directories and both RESULT hashes. Each also requires exact
+  run_artifacts_sha256 for every fixed-case original/native stdout/stderr,
+  native-linkage.stdout and every native .d file (parity-root-relative paths).
+  Unknown/missing run artifacts reject; .d hashes must also agree with RESULT.
+  Every input/source hash,
+  full generated manifest, original census and actual process evidence replays.
+- declarations: exactly60 rows, each {original_id,original,disposition,
+  semantic_review,world_reviews,artifacts,delegates_to?}. Original is the ENTIRE independent
+  original census row, not selected fields. Exact IDs and rows must match every
+  packet's production census. Dispositions are type_representation,
+  field_storage,enum_variant,constant_storage,constructor_body,method_body,
+  abstract_contract; the declaration kind/body state controls eligibility.
+  Delegation IDs must exist; semantic correctness/order of a delegation remains
+  explicitly reviewed, not inferred by the checker.
+- derived_enum_members: exact six production original derived rows separately:
+  values,valueOf,<init> for each enum. Each row is {original,disposition,
+  rationale,world_reviews,artifacts}; disposition enum_helper or enum_constructor_representation.
+  These rows are NOT silently merged into the60 explicit source rows.
+  EVERY declaration and derived member must map all required roles in EVERY
+  packet, not just matrix. Derived roles are 'derived'. world_reviews has exactly
+  all five modes, each {approved:true,rationale,items_changed_from_matrix:bool}.
+  Item/attribute/owner/member/role fingerprints mechanically check whether each
+  world's mappings differ from matrix. A changed mapping must carry explicit
+  matching change approval/rationale; one generic closure item cannot substitute
+  for the60/6 per-world mappings. Identical items still require real per-world
+  path/full-file/item/owner bindings and explicit world review.
+- closure_review: original_roots lists every source method/constructor ID exactly
+  once, all_production_declarations_considered and
+  no_reachable_unreviewed_placeholder are explicit reviewed conclusions.
+  items contains {disposition,semantic_review,artifact} for actual selected
+  runtime/observer/helper bodies from ALL five worlds. Allowed dispositions:
+  native_kernel,generated_adapter,source_contract,synthetic_representation,
+  nonexecuted_support. Last additionally requires
+  nonreachable_from_reviewed_roots:true plus justification in semantic_review.
+  The checker DOES NOT compute reachability or approve a new exclusion itself.
+- package_info: exact production path/hash,no_runtime_declarations:true. Census
+  independently proves this input declares no runtime members.
+
+Complete artifact reference
+{packet,path,file_sha256,source_owner,rust_owner,rust_trait?,kind,symbol,
+ start_utf8_byte,end_utf8_byte,item_sha256,outer_attributes_sha256,role,member?}
+path is generated-root-relative, never absolute/parent/symlink. Full fileSHA,
+UTF8 boundaries and full itemSHA replay. kind is method,type,storage,const or
+trait_method. Exact owning impl/type is independently found with maintained
+literal/comment-safe Rust masking and impl parsing. rust_owner is FULL target
+including generic retained-carrier arguments (e.g. Rc<RefCell<NaturalRanking>>),
+not only Rc. rust_trait distinguishes inherent/trait impls. Items must be DIRECT
+associated members at owning brace depth1 of a top-level owner; a nested local
+function cannot satisfy an associated source method. source_owner must
+match exact original binary declaring owner for declaration links. Runtime
+closure links have no original owner requirement. These are reviewed mappings,
+not producer-generated original-ID receipts; exact unambiguous manual joins are
+intentional. Function/type spans cover full braced items; constants/storage/
+abstract methods cover full semicolon items (including embedded [u8;N] syntax).
+For instance fields or enum variants linked to a full type item, member is the
+explicit reviewed field/variant name and is checked inside that type body.
+Required roles: body/contract for concrete/abstract callables; storage or
+ enum_representation for fields; initializer for original field initializers
+(except enum variants); representation for types. Helpers may carry additional
+roles (companions/accessors); all referenced production methods reject known
+compile_error/todo/unimplemented macro placeholders.
+Type/item attributes/derives and attached prefix are bound by full fileSHA plus
+outer_attributes_sha256 (maintained attached_outer_item_start). Changes therefore
+affect per-world fingerprints and need explicit review (as A1062 Default did).
+
+Proof and limitations
+- Five complete5/6-input packet paths/census/normal roles/full generated manifests
+  and zero generation/parse/unsupported/stub/invalid/Cargo errors are required.
+  Diagnostic partial-output flags/markers reject. Raw unused global no-op and
+  unmodelled inventories remain verbatim in the report; no zero-counter waiver.
+- Original UTF16 spans replay with source_declaration_census.validate_census.
+  Counts6types/26fields/9ctors/19methods are an extra check, never ID equality.
+- All fixed original/native process cases replay exact executable/main/args,
+  outputs, stderr, lifecycle, empty native PATH/invalidJAVA_HOME/8MiB stack.
+  Exact RESULT.verified_cases census/names/arguments/row counts/stdout+stderr
+  SHA256 are replayed against BOTH real output streams. Thus equal207 rows with
+  replaced bytes cannot reuse an old approved success. Case/readelf/.d digests
+  remain in the checker guard set through END, including cases read early.
+  Legacy RESULTs without recorded verified_cases must refuse, not be backfilled.
+  Original sources/class manifest/thin caller copies must be unchanged.
+- Native source/JVM markers, readelf-captured dependencies and all retained native
+  dep-info replay. Exact three external Java text-case oracle test paths may be
+  present only as retained files and MUST be absent from actual native deps.
+- Retained native executables, classes and .d files are required. Retirement of
+  these artifacts currently causes refusal; no new retirement trust protocol.
+- Structural owner parsing is deliberately bounded to current generated
+  single-line impl headers. Unrecognized layouts refuse; no broad Rust parser.
+- No real final review/candidate main was run: future repaired producer and five
+  packet hashes do not yet exist here. Unit tests exercise gates independently,
+  not a fabricated all60/native delivery claim. Main needs central code review
+  and a real final review integration run before it can serve as delivery proof.
+
+Fixed clerical proposal assembly (also UNAPPROVED)
+assemble_review_proposal.py --repo ABS_REPO --ledger OLD_REVIEW_LEDGER.json \
+ --packets FIVE_PACKET_PATHS.json --component FUTURE_NORMAL_COMPONENT \
+ --out FRESH_UNAPPROVED_PROPOSAL.json
+The packet map has exactly the five mode keys, each {baseline:ABS,parity:ABS}.
+Files can be future/missing; those worlds become pending with no invented refs.
+This helper reads retained sources/metadata only, no compilation or execution.
+It resolves the old ledger's exact full owner/trait/symbol/kind anchor into each
+new world, tolerating only generated unit numeric-prefix renumbering. Ambiguous
+or absent items refuse mapping. Historical file and full-item hashes must replay.
+Field/type/constructor roles come only from recorded locator kinds: storage,
+variant, associated-const, initializer, accessor/producer, use/constructor item.
+Fields whose old locator was only one line carry no old rationale unless the
+complete containing item is independently present in the reviewed full-item
+ledger, or the locator text itself is the complete item (e.g. a one-line const).
+Runtime lib scans are restricted to the exact recorded symbol to avoid indexing
+all unrelated facades; source-unit indexing is bounded to selected Rust items.
+
+Rationale is copied only as historical_rationale_candidate after EACH world's
+entire original row and all relocated full items+attributes equal the historical
+snapshot. Changed/missing/ambiguous data yields pending notes. approved is ALWAYS
+false globally and per-world. It never changes an old RESULT/ledger, backfills a
+missing old verified_cases, populates automatic runtime closure approval, or
+claims the proposed disposition is semantically right. Derived enum helpers use
+recorded full enum support items; missing exact helper stays pending. Runtime/
+observer closure records still need explicit reviewer selection. This is clerical
+work elimination, not a replacement for the checker or the human review.
+
+The assembly helper has only small unit-fixture validation so far; no all60 real
+historical/future packet proposal has been executed during the active compilation.
+Current legacy patterns covered: type/full enum items; concrete/abstract method
++outer companion records; explicit ctor links/delegation; instance-field type
+members+ctor producers; static storage+class-init/accessors; constants+real uses;
+derived values/valueOf helpers and enum constructor representation. Any unfamiliar
+locator shape remains explicitly pending rather than being inferred by name.

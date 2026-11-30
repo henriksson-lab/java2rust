@@ -1,0 +1,85 @@
+{
+  "schema": "ranking-reviewed-delivery-v1",
+  "template_not_usable_evidence": true,
+  "decision": {
+    "approved": false,
+    "reviewer": null,
+    "rationale": "UNAPPROVED TEMPLATE: no final repaired producer or body review supplied."
+  },
+  "recipe_sha256": {
+    "$checker": null,
+    "scripts/checkpoint_support.py": null,
+    "scripts/jvm_component_dep_info.py": null,
+    "scripts/source_declaration_census.py": null,
+    "scripts/rust_item_utils.py": null,
+    "scripts/verify-commons-statistics-ranking.py": null
+  },
+  "corpus": {
+    "id": "commons-statistics-ranking-1.3",
+    "commit": "2937eb2e711483d8ea9dc216af45c16fd0066b77",
+    "sources": {
+      "commons-statistics-ranking/src/main/java/org/apache/commons/statistics/ranking/NaturalRanking.java": null,
+      "commons-statistics-ranking/src/main/java/org/apache/commons/statistics/ranking/RankingAlgorithm.java": null,
+      "commons-statistics-ranking/src/main/java/org/apache/commons/statistics/ranking/NaNStrategy.java": null,
+      "commons-statistics-ranking/src/main/java/org/apache/commons/statistics/ranking/TiesStrategy.java": null,
+      "commons-statistics-ranking/src/main/java/org/apache/commons/statistics/ranking/package-info.java": null
+    }
+  },
+  "producer": {
+    "component": null,
+    "sha256": {
+      "cli": null,
+      "regular-rlib": null
+    }
+  },
+  "packets": {
+    "matrix": {
+      "baseline": null,
+      "parity": null,
+      "baseline_result_sha256": null,
+      "parity_result_sha256": null,
+      "run_artifacts_sha256": {}
+    },
+    "functional": {
+      "baseline": null,
+      "parity": null,
+      "baseline_result_sha256": null,
+      "parity_result_sha256": null,
+      "run_artifacts_sha256": {}
+    },
+    "random": {
+      "baseline": null,
+      "parity": null,
+      "baseline_result_sha256": null,
+      "parity_result_sha256": null,
+      "run_artifacts_sha256": {}
+    },
+    "boundary": {
+      "baseline": null,
+      "parity": null,
+      "baseline_result_sha256": null,
+      "parity_result_sha256": null,
+      "run_artifacts_sha256": {}
+    },
+    "reentry": {
+      "baseline": null,
+      "parity": null,
+      "baseline_result_sha256": null,
+      "parity_result_sha256": null,
+      "run_artifacts_sha256": {}
+    }
+  },
+  "declarations": [],
+  "derived_enum_members": [],
+  "closure_review": {
+    "original_roots": [],
+    "all_production_declarations_considered": false,
+    "no_reachable_unreviewed_placeholder": false,
+    "items": []
+  },
+  "package_info": {
+    "path": "commons-statistics-ranking/src/main/java/org/apache/commons/statistics/ranking/package-info.java",
+    "sha256": null,
+    "no_runtime_declarations": false
+  }
+}

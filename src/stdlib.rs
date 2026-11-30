@@ -23601,6 +23601,7 @@ pub(crate) struct ExternalFacadeSupportItems {
 
 pub(crate) struct SourceBoundaryTraitPlans<'a> {
     pub program: &'a Program,
+    pub source_symbols: Option<&'a crate::resolve::SourceSymbols>,
     pub signatures: &'a crate::signature::SignaturePlan,
     pub exceptions: &'a crate::exception_plan::ProgramExceptionPlan,
 }
@@ -23861,6 +23862,28 @@ pub(crate) fn external_api_facade_support_items_with_semantic_plans(
     }
     let mut support = ExternalApiFacadeSupport {
         native_definition_universe: Some((facts, representations)),
+        source_native_composition_views: source_boundary_plans.as_ref().and_then(|plans| {
+            if !["compose", "and_then"].iter().any(|name| used_calls.get(*name).is_some_and(|arities| arities.contains(&1))) {
+                return None;
+            }
+            let symbols = plans.source_symbols?;
+            fn collect(items: &[TypeDecl], program: &Program, symbols: &crate::resolve::SourceSymbols,
+                facts: &FactSet, enclosing_generic: bool, views: &mut Vec<crate::source_native_sam_view::Selected>) {
+                for ty in items {
+                    let generic = enclosing_generic || !ty.type_params.is_empty();
+                    if !generic && ty.kind == TypeKind::Class && let Some(view) = crate::source_native_sam_view::Selected::select(
+                        &JavaType::Named { name: ty.name.clone(), args: Vec::new() },
+                        program, symbols, facts, &[],
+                    ) { views.push(view); }
+                    for member in &ty.members { if let Member::Type(child) = member {
+                        collect(std::slice::from_ref(child), program, symbols, facts, generic, views);
+                    }}
+                }
+            }
+            let mut views = Vec::new();
+            collect(&plans.program.types, plans.program, symbols, facts, false, &mut views);
+            Some((plans.program, views))
+        }),
         source_definition_rust_names,
         declared_external_type_exclusions: declared_external_type_exclusions.clone(),
         local_representation_type_exclusions,
@@ -25175,6 +25198,24 @@ impl NativeDefinitionContext<'_> {
     }
 }
 
+/// Selects the current native definition family only; it does not grant
+/// virtual Object.equals behavior for a SOURCE object hidden by that view.
+/// Consumers without that original virtual-dispatch protocol must refuse the
+/// operation explicitly, rather than substitute reference identity.
+pub(crate) fn native_functional_default_object_equality_family(
+    java_type: &JavaType, facts: &FactSet, representations: &RepresentationPlan,
+    lexical_type_parameters: &BTreeSet<String>, emitted_type_parameters: &BTreeSet<String>,
+) -> bool {
+    let context = NativeDefinitionContext { facts, representations,
+        lexical_type_parameters, emitted_type_parameters };
+    let ty = crate::types::without_nullable(java_type);
+    let Some(recipe) = context.functional_definition(ty) else { return false; };
+    let Some((canonical, _)) = modeled_jdk_interface_owner(&recipe.rust_name) else { return false; };
+    [recipe.rust_name, canonical, "java.lang.Object".into()].iter().all(|owner|
+        crate::native_operation_backend::default_owner(owner, facts)
+            && crate::native_operation_backend::default_member(owner, "equals", 1, &[], facts))
+}
+
 /// Support-only proof for a conversion declaration endpoint. This records
 /// definition/layout availability, never callable Java conversion semantics.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25213,6 +25254,7 @@ enum NativeSourceMethodProjection {
 #[derive(Default)]
 struct ExternalApiFacadeSupport<'a> {
     native_definition_universe: Option<(&'a FactSet, &'a RepresentationPlan)>,
+    source_native_composition_views: Option<(&'a Program, Vec<crate::source_native_sam_view::Selected>)>,
     native_definition_scope: BTreeSet<String>,
     native_definition_rust_scope: BTreeSet<String>,
     native_definitions: BTreeMap<String, NativeFunctionalDefinitionRecipe>,
@@ -27117,6 +27159,69 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         true
     }
 
+    /// Generic native defaults are lowered from their selected invocation
+    /// contract. An unrelated call spelling must not manufacture a second,
+    /// untyped inherited body on the SOURCE class.
+    fn source_owns_selected_native_composition_surface(
+        &self, facts: &FactSet, representations: &RepresentationPlan,
+        ty: &TypeDecl, inherited: &crate::inherited_members::ExternalInheritedInstanceMethod,
+    ) -> bool {
+        let Some((current_facts, current_representations)) = self.native_definition_universe else { return false; };
+        if !std::ptr::eq(current_facts, facts) || !std::ptr::eq(current_representations, representations)
+            || inherited.fact().provenance != FactProvenance::BuiltinExternalModel
+            || inherited.arg_count() != 1
+        { return false; }
+        let Some((program, views)) = &self.source_native_composition_views else { return false; };
+        if representations.current_source_declaration_in_program(&ty.name, facts, program) != Some(ty) {
+            return false;
+        }
+        let Some(view) = views.iter().find(|view| view.wire_owner() == ty.name
+            && ty.source_names.as_ref() == Some(view.owner())) else { return false; };
+        if !view.matches_current(program, facts)
+            || !representations.matches_current_source_identity(ty, facts)
+            || view.dispatch(inherited.method_name()) != crate::source_native_sam_view::Dispatch::Default
+            || NativeGenericCompositionContract::for_call(view.native_type(), inherited.method_name(), 1).is_none()
+        { return false; }
+        let Some(parent) = view.declaring_parent_type(inherited.method_name()) else { return false; };
+        let owner = canonical_external_receiver_type_key(inherited.declaring_type());
+        if ![view.native_type(), &parent].into_iter().any(|ty|
+            matches!(ty, JavaType::Named { name, .. }
+                if canonical_external_receiver_type_key(name) == owner))
+        { return false; }
+        let mut native_owners = BTreeSet::from([inherited.declaring_type().to_string()]);
+        for ty in [view.native_type(), &parent] {
+            let JavaType::Named { name, .. } = ty else { return false; };
+            let canonical = canonical_external_receiver_type_key(name);
+            native_owners.insert(canonical.clone());
+            native_owners.insert(format!("java.util.function.{}", native_functional_owner(&canonical)));
+        }
+        let native_default = native_owners.iter().all(|owner| crate::native_operation_backend::default_owner(owner, facts)
+                && crate::native_operation_backend::default_member(owner, inherited.method_name(), 1, &[], facts));
+        let source_owners = [view.wire_owner().to_owned(), view.owner().canonical.clone(), view.owner().binary.clone()]
+            .into_iter().chain(crate::representation_lowering::implemented_interfaces_for_type(program, ty));
+        native_default && source_owners.into_iter().all(|owner|
+            crate::native_operation_backend::default_member(&owner, inherited.method_name(), 1, &[], facts))
+    }
+
+    /// A registered native callback definition is not an opaque Java object
+    /// facade. This prevents global Object-method spelling discovery from
+    /// installing a false-returning equals body. Actual equals invocations
+    /// still require their ordinary selected Object operation/dispatch plan.
+    fn native_functional_owns_object_equality_surface(&self, owner: &str, facts: &FactSet) -> bool {
+        let Some((current, representations)) = self.native_definition_universe else { return false; };
+        if !std::ptr::eq(current, facts) || self.source_definition_rust_names.contains(owner)
+            || self.native_definition_namespace_conflicts.contains(owner)
+        { return false; }
+        let Some(recipe) = self.native_definitions.get(owner) else { return false; };
+        let Some((canonical, _)) = modeled_jdk_interface_owner(&recipe.rust_name) else { return false; };
+        let scope = BTreeSet::new();
+        let context = NativeDefinitionContext { facts, representations,
+            lexical_type_parameters: &scope, emitted_type_parameters: &scope };
+        let ty = JavaType::Named { name: canonical.clone(), args: Vec::new() };
+        if context.functional_definition(&ty).as_ref() != Some(recipe) { return false; }
+        native_functional_default_object_equality_family(&ty, facts, representations, &scope, &scope)
+    }
+
     fn add_emitted_external_super_method_surfaces_for_type(
         &mut self,
         facts: &FactSet,
@@ -27219,7 +27324,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 }
                 if self.source_owns_modeled_interface_object_surface(
                     facts, representations, ty, program, source_context_program, &inherited,
-                ) { continue; }
+                ) || self.source_owns_selected_native_composition_surface(facts, representations, ty, &inherited) { continue; }
                 let (return_rust, unmodelled_return) =
                     self.external_inherited_method_return(facts, representations, &inherited);
                 let method_body = if unmodelled_return {
@@ -27306,7 +27411,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 }
                 if self.source_owns_modeled_interface_object_surface(
                     facts, representations, ty, program, source_context_program, &inherited,
-                ) { continue; }
+                ) || self.source_owns_selected_native_composition_surface(facts, representations, ty, &inherited) { continue; }
                 let (return_rust, unmodelled_return) =
                     self.external_inherited_method_return(facts, representations, &inherited);
                 let method_body = if unmodelled_return {
@@ -29395,6 +29500,9 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 let method_body =
                     external_facade_instance_method(&support_rust_method, *arg_count, &return_rust);
                 for owner in &opaque_types {
+                    if java_method == "equals" && *arg_count == 1
+                        && self.native_functional_owns_object_equality_surface(owner, facts)
+                    { continue; }
                     if source_type_params.contains(&canonical_external_receiver_type_key(owner)) {
                         continue;
                     }
@@ -52631,6 +52739,10 @@ mod character_to_chars_contracts;
 #[cfg(test)]
 #[path = "stdlib_native_date_facade_tests.rs"]
 mod native_date_facade_contracts;
+
+#[cfg(test)]
+#[path = "stdlib_native_operation_surface_contracts.rs"]
+mod native_operation_surface_contracts;
 
 #[cfg(test)]
 #[path = "java_class_superclass_tests.rs"]

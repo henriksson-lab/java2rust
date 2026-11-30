@@ -1327,6 +1327,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         representations,
         Some(SourceBoundaryTraitPlans {
             program: &callable_context.program,
+            source_symbols: Some(&callable_context.source_symbols),
             signatures,
             exceptions: &callable_context.exceptions,
         }),
@@ -83827,6 +83828,26 @@ fn lower_negated_java_equality_call_expr(
     )
 }
 
+#[cfg(test)]
+#[path = "lower_native_functional_equals_contracts.rs"]
+mod native_functional_equals_contracts;
+
+fn native_functional_equals_requires_original_dispatch(
+    receiver: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+) -> bool {
+    let shape = physical_call_value_shape(receiver, env, ctx);
+    let payload = shape.optional_element_type().unwrap_or(shape.java_ty);
+    let binders = env.type_env().type_parameter_names().into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    // Selecting a callback carrier proves its invocation ABI, not the virtual
+    // Object.equals operation of a SOURCE object adapted into that carrier.
+    crate::stdlib::native_functional_default_object_equality_family(
+        &payload, ctx.facts, ctx.representations, &binders, &binders,
+    )
+}
+
 fn lower_java_equality_call_expr_for_op(
     op: BinaryOp,
     receiver: Option<&Expr>,
@@ -83842,6 +83863,22 @@ fn lower_java_equality_call_expr_for_op(
     // must retain its selected dispatch and exception/evaluation contract.
     if ctx.representations.world_plan().is_jvm() {
         return None;
+    }
+    if name == "equals" && args.len() == 1
+        && let Some(receiver) = receiver
+        && !resolved_source_equals_call_should_use_method(name, args, resolved, ctx)
+        && native_functional_equals_requires_original_dispatch(receiver, env, ctx)
+    {
+        return Some(crate::unsupported::compile_error_expr(
+            "native functional Object.equals requires original virtual dispatch metadata; callback identity alone cannot preserve SOURCE equals overrides",
+        ));
+    }
+    if java_objects_equals_static_call(receiver, name, args, resolved, env, ctx)
+        && native_functional_equals_requires_original_dispatch(&args[0], env, ctx)
+    {
+        return Some(crate::unsupported::compile_error_expr(
+            "Objects.equals on a native functional receiver requires original virtual dispatch metadata; callback identity alone cannot preserve SOURCE equals overrides",
+        ));
     }
     if let Some(value)=native_stream::lower_equals_for_op(op,receiver,name,args,resolved,env,ctx) { return Some(value); }
     if java_objects_equals_static_call(receiver, name, args, resolved, env, ctx) {
