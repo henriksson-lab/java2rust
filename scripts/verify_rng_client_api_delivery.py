@@ -24,6 +24,27 @@ SOURCE_PATHS = {'commons-rng-client-api/src/main/java/org/apache/commons/rng/' +
       'RandomProviderState.java','RestorableUniformRandomProvider.java','SplittableUniformRandomProvider.java',
       'UniformRandomProvider.java','UniformRandomProviderSupport.java','package-info.java')}
 
+# Finite affected-contract checks, not a claim of full library preservation.
+# Full Ranking preservation still needs current corpus/parity or an explicitly
+# substantive reviewed equivalence packet in the delivery review.
+PRESERVATION_TESTS = {
+    'Ranking': {'statistics_lowering_contracts': {
+        'native_functional_parent_views_preserve_identity_nulls_and_array_domains',
+        'functional_array_domains_preserve_source_inputs_results_and_retained_aliases'}},
+    'Numbers': {'numbers_contracts': {
+        'class_initializer_guard_does_not_discard_a_fallible_body_result',
+        'anonymous_adapters_call_the_lexical_static_owner_not_rust_self'}},
+    'RNG': {'sampling_value_contracts': {
+        'retained_array_field_can_lend_its_existing_handle_to_a_constructor'}},
+    'CSV': {'csv_erased_storage_contracts': {
+        'erased_array_producers_retain_the_original_owner_through_fields_and_returns'}},
+    'affected-CLI': {'native_callback_input_contracts': {
+        'object_backed_consumer_preserves_null_and_original_actor_reentry',
+        'stream_and_retained_inputs_preserve_null_capture_aliases_and_source_failure'}},
+    'translator-runtime': {'native_retained_varargs_contracts': {
+        'retained_primitive_varargs_preserve_packs_aliases_null_and_argument_completion'}},
+}
+
 BEHAVIOR_REQUIREMENTS = {
     'scalar_default_values': {'rng-scalar'},
     'all_scalar_range_overloads': {'rng-scalar'},
@@ -258,6 +279,102 @@ def validate_package_info(review):
     require(not any(row['original']['relative_path'] == package['path'] for row in review['declarations']), 'package-info unexpectedly declares runtime members')
 
 
+def preservation_cohorts():
+    # Only import the maintained, separately hash-bound recipe, never arbitrary
+    # executable Python from a receipt directory.
+    path = REPO / 'scripts/verify-native-translator-contracts.py'
+    spec = importlib.util.spec_from_file_location('rng_preservation_contract_recipe', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.COHORTS
+
+
+def preservation_test_selection(record, root, guarded, lifecycle_ok, cohorts):
+    """Replay which exact native contract tests ran, not a supplied label."""
+    from checkpoint_support import catalogue, verdict
+    cohort = record.get('cohort')
+    require(record.get('status') == 'PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE'
+            and cohort in cohorts and cohorts[cohort], 'unknown/non-native preservation cohort')
+    configured = cohorts[cohort]
+    require(set(record['hosts']) == set(configured), 'preservation host/cohort census differs')
+    commands = {row['label']: row for row in record['commands']}
+    require(len(commands) == len(record['commands']), 'duplicate preservation command labels')
+    def keep(path):
+        path = Path(path)
+        require(path.is_file() and not path.is_symlink(), 'preservation artifact missing/symlink')
+        value = file_sha(path)
+        require(str(path) not in guarded or guarded[str(path)] == value, 'preservation artifact conflict')
+        guarded[str(path)] = value
+        return path
+    frozen_path = keep(root / 'SOURCE-ROWS.json')
+    frozen_rows = load(frozen_path)
+    from checkpoint_support import check_frozen_tree
+    check_frozen_tree(Path(record['source']), frozen_rows)
+    from checkpoint_support import source_paths
+    maintained_tests = {}
+    for relative in source_paths(REPO):
+        if relative.startswith('tests/'):
+            path = keep(REPO / relative)
+            maintained_tests[relative] = guarded[str(path)]
+    require({path: value for path, value in frozen_rows.items() if path.startswith('tests/')}
+            == maintained_tests, 'preservation tests/helper/fixture closure differs from reviewed maintained tree')
+    for relative, value in frozen_rows.items():
+        path = str(Path(record['source']) / relative)
+        require(path not in guarded or guarded[path] == value, 'preservation source guard conflict')
+        guarded[path] = value
+    for role in record['roles'].values():
+        path = keep(role['path'])
+        require(guarded[str(path)] == role['sha256'], 'preservation normal role artifact differs')
+    ran = set()
+    for host_name, selection in configured.items():
+        host = record['hosts'][host_name]
+        executable = keep(host['path'])
+        require(guarded[str(executable)] == host['sha256'], 'preservation host hash differs')
+        require(all(name in commands for name in (host_name, host_name+'-list', host_name+'-build')),
+                'preservation build/list/run missing')
+        build, listing, run = [commands[name] for name in
+                              (host_name+'-build', host_name+'-list', host_name)]
+        require(all(lifecycle_ok(row['outcome']) and row.get('guards_equal') is True
+                    for row in (build, listing, run)), 'preservation host stage failed')
+        test_relative = 'tests/'+host_name+'.rs'
+        test_source = keep(Path(record['source']) / test_relative)
+        maintained = keep(REPO / test_relative)
+        require(guarded[str(test_source)] == frozen_rows.get(test_relative) == guarded[str(maintained)],
+                'preservation test SOURCE differs from reviewed maintained contract')
+        command = build['command']
+        externs = [command[index+1] for index, value in enumerate(command[:-1]) if value == '--extern']
+        normal_externs = [value for value in externs if value.startswith('new_java2rust=')]
+        require('--test' in command and command[command.index('--test')+1]
+                == str(Path(record['source']) / 'tests' / (host_name+'.rs'))
+                and '--crate-name' in command and command[command.index('--crate-name')+1] == host_name
+                and '-o' in command and command[command.index('-o')+1] == str(executable)
+                and normal_externs == ['new_java2rust='+record['roles']['regular-rlib']['path']],
+                'preservation host build does not bind source/normal rlib')
+        require(listing['command'] == [str(executable), '--list'], 'foreign preservation host catalogue')
+        names = catalogue(keep(root / (host_name+'-list.stdout')).read_text())
+        require(names and len(names) == len(set(names)), 'invalid preservation host catalogue')
+        wanted = names if selection is None else list(selection)
+        require(wanted and len(wanted) == len(set(wanted)) and set(wanted) <= set(names),
+                'preservation selected test census differs')
+        require(run['command'] == [str(executable), '--exact', *wanted, '--nocapture', '--test-threads=1'],
+                'preservation actual test command differs from cohort selection')
+        environment = dict(record['environment'])
+        environment.update(run.get('environment_overrides', {}))
+        require(environment.get('RUST_MIN_STACK') == '8388608', 'preservation test stack recipe differs')
+        observed = verdict(keep(root / (host_name+'.stdout')).read_text(), wanted)
+        require(observed['exact_nonzero_pass'] is True
+                and json.loads(json.dumps(observed)) == run.get('verdict'), 'preservation test PASS verdict differs')
+        keep(root / (host_name+'.stderr'))
+        ran.update((host_name, name) for name in wanted)
+    return ran
+
+
+def require_preservation_coverage(label, observed):
+    required = {(host, name) for host, names in PRESERVATION_TESTS[label].items() for name in names}
+    require(required <= observed, 'preservation missing actual affected-contract selectors: '+label)
+    return sorted(required)
+
+
 def validate_completion_extras(review, roots, guarded, lifecycle_ok):
     closure = review['closure_review']
     require(closure.get('items') and all(item.get('approved') is True for item in closure['items']), 'selected runtime item review unapproved')
@@ -269,10 +386,14 @@ def validate_completion_extras(review, roots, guarded, lifecycle_ok):
             require(ref['packet'] == world, 'initialization item cross-world')
             artifact(ref, roots)
     preservation = review['preservation']
-    required = {'Ranking','Numbers','RNG','CSV','affected-CLI','translator-runtime'}
+    required = set(PRESERVATION_TESTS)
+    cohorts = preservation_cohorts()
+    evidence = {}
+    selections = {}
     require(set(preservation) == required, 'preservation requirement census differs')
     for label, row in preservation.items():
         require(row.get('approved') is True and row.get('rationale'), 'preservation review missing: '+label)
+        observed_tests = set()
         if row['disposition'] == 'unaffected':
             raise RuntimeError('unaffected preservation equivalence is not implemented; current same-pair verified receipts required')
         else:
@@ -284,6 +405,13 @@ def validate_completion_extras(review, roots, guarded, lifecycle_ok):
                 require(record['commands'] and all(lifecycle_ok(command['outcome']) for command in record['commands']), 'preservation subprocess lifecycle failed')
                 require(record.get('all_started_children_reaped') is True, 'preservation lifecycle failed')
                 guarded[str(path)] = proof['sha256']
+                key = (str(path.resolve()), proof['sha256'])
+                if key not in selections:
+                    selections[key] = preservation_test_selection(record, path.parent, guarded, lifecycle_ok, cohorts)
+                observed_tests.update(selections[key])
+        evidence[label] = dict(scope='bounded_affected_contracts_not_full_library_parity',
+                               required_selectors=require_preservation_coverage(label, observed_tests))
+    return evidence
 
 
 def main():
@@ -299,8 +427,11 @@ def main():
     review_identity(review, raw, args.expected_review_sha256)
     recipe_paths = {'$checker': Path(__file__).resolve()}
     for name in ('checkpoint_support.py', 'jvm_component_dep_info.py', 'source_declaration_census.py',
-                 'rust_item_utils.py', 'verify-commons-statistics-ranking.py', 'verify_ranking_delivery.py', 'sweep-generated-idioms.py'):
+                 'rust_item_utils.py', 'verify-commons-statistics-ranking.py', 'verify_ranking_delivery.py', 'sweep-generated-idioms.py',
+                 'verify-native-translator-contracts.py'):
         recipe_paths['scripts/' + name] = args.repo.resolve() / 'scripts' / name
+    for host in {host for tests in PRESERVATION_TESTS.values() for host in tests}:
+        recipe_paths['tests/'+host+'.rs'] = args.repo.resolve() / 'tests' / (host+'.rs')
     recipe_hashes = {name: file_sha(path) for name, path in recipe_paths.items()}
     require(recipe_hashes == review['recipe_sha256'], 'checker/helper recipe is not the reviewed version')
     sys.path.insert(0, str(args.repo.resolve() / 'scripts'))
@@ -445,7 +576,7 @@ def main():
     validate_observer_callables(review['observer_callable_reviews'], observer_censuses, roots)
     validate_behavior_requirements(review['behavior_requirements'], observer_censuses, observer_extensions, review['observer_callable_reviews'])
     validate_package_info(review)
-    validate_completion_extras(review, roots, guarded, lifecycle_ok)
+    preservation_selection = validate_completion_extras(review, roots, guarded, lifecycle_ok)
     check_file_guards(guarded)
     for name, root in roots.items():
         result = load(Path(review['packets'][name]['baseline']) / 'RESULT.json')
@@ -455,7 +586,8 @@ def main():
                   reviewer=review['decision']['reviewer'], recipe_sha256=recipe_hashes, explicit_original_count=118, derived_member_count=len(review['derived_members']),
                   native_translation_accepted=True, prior_diagnostic_acceptance_flags_unchanged=True,
                   packets=packet_results, automatic_semantic_admission=False,
-                  prior_results_modified=False, strict_runner_gates_modified=False)
+                  prior_results_modified=False, strict_runner_gates_modified=False,
+                  preservation_selection=preservation_selection)
     require(not args.out.exists(), 'review output must be fresh')
     args.out.write_text(json.dumps(report, indent=2) + '\n')
     print(report['status'])
