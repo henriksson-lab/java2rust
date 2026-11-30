@@ -53,6 +53,22 @@ public final class ClientApiProviderOracle {
         }
     }
 
+    // These are genuinely abstract state ports. The pinned interface explicitly
+    // permits UnsupportedOperationException when a source cannot save/restore.
+    static final class UnsupportedStateScript implements RestorableUniformRandomProvider {
+        final UnsupportedOperationException failure;
+        RandomProviderState attempted;
+        int draws;
+        int saves;
+        int restores;
+        UnsupportedStateScript(UnsupportedOperationException failure) { this.failure = failure; }
+        public long nextLong() { draws++; return 17L; }
+        public RandomProviderState saveState() { saves++; throw failure; }
+        public void restoreState(RandomProviderState state) {
+            restores++; attempted = state; throw failure;
+        }
+    }
+
     static final class SplitScript implements SplittableUniformRandomProvider {
         long value;
         int draws;
@@ -112,6 +128,12 @@ public final class ClientApiProviderOracle {
         check(root.restored == state && uniform.nextLong() == 237, 20);
         try { restorable.restoreState(new ForeignState()); throw new AssertionError(21); }
         catch (IllegalArgumentException expected) { check(expected == BAD_STATE && root.value == 238, 22); }
+        int drawsBeforeNullState = root.draws;
+        try { restorable.restoreState(null); throw new AssertionError(52); }
+        catch (IllegalArgumentException expected) {
+            check(expected == BAD_STATE && root.restored == null && root.value == 238
+                    && root.draws == drawsBeforeNullState, 53);
+        }
         root.fail = true;
         Stream<UniformRandomProvider> failing = jumpView.jumps(1);
         check(root.fail && root.jumps == 3, 23);
@@ -122,6 +144,26 @@ public final class ClientApiProviderOracle {
         try { longView.longJumps(1).iterator().next(); throw new AssertionError(27); }
         catch (IllegalStateException expected) { check(expected == FAILURE && root.value == 248, 28); }
         check(longView.longJumps(1).iterator().next().nextLong() == 248 && root.longJumps == 4, 29);
+    }
+
+    private static void unsupportedStatePorts() {
+        UnsupportedOperationException unavailable = new UnsupportedOperationException("state unavailable");
+        UnsupportedStateScript root = new UnsupportedStateScript(unavailable);
+        RestorableUniformRandomProvider stateView = root;
+        UniformRandomProvider uniform = stateView;
+        check(stateView == root && uniform == root, 54);
+        try { stateView.saveState(); throw new AssertionError(55); }
+        catch (UnsupportedOperationException expected) {
+            check(expected == unavailable && root.saves == 1 && root.restores == 0
+                    && root.draws == 0, 56);
+        }
+        RandomProviderState supplied = new Saved(23);
+        try { stateView.restoreState(supplied); throw new AssertionError(57); }
+        catch (UnsupportedOperationException expected) {
+            check(expected == unavailable && root.attempted == supplied && root.restores == 1
+                    && root.saves == 1 && root.draws == 0, 58);
+        }
+        check(uniform.nextLong() == 17L && root.draws == 1 && root.saves == 1 && root.restores == 1, 59);
     }
 
     private static void splitting() {
@@ -162,6 +204,6 @@ public final class ClientApiProviderOracle {
         check(view.splits(1, source).iterator().next().nextLong() == 1025 && root.splits == 8, 51);
     }
 
-    public static int run() { jumpAndState(); splitting(); return 0; }
+    public static int run() { jumpAndState(); unsupportedStatePorts(); splitting(); return 0; }
     public static void main(String[] args) { System.out.println(run()); }
 }

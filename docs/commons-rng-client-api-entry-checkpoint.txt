@@ -329,3 +329,18 @@ A fresh normal acceptance run and complete scalar/stream/provider packets are
 still required, followed by declaration/runtime/occurrence/behavior review and
 justified preservation of the accepted Ranking checkpoint. No full RNG delivery
 or current three-world native parity is claimed here.
+
+
+2026-12-01 authenticated normal contract checkpoint
+
+/big/temp/java2rust-a1084-source-contracts-native-r1 completed with all nine
+native hosts and all 75 compiler checks passing. The compiler host used
+RUST_MIN_STACK=8388608 and ran for 1278.53s. Final source/artifact guards matched
+and every started child was reaped. This establishes the current producer
+contract checkpoint, not complete RNG corpus acceptance or unfinished CLI.
+
+The provider observer now covers its existing null-state rejection policy and
+abstract unsupported save/restore ports, including exact exception identity,
+argument/counter commits and retained provider usability. A separate original
+Java scratch run passed against the untouched eight-file corpus. Fresh current
+provider census, native compilation/parity and semantic mappings remain needed.
