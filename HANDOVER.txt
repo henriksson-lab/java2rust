@@ -1,3 +1,30 @@
+A1064 RANKING — ALL BEHAVIOR GREEN, FINAL CLOSURE REVIEW PENDING
+Current work is complete Statistics1.3 Ranking5 at2937eb2e..., CLI remains deferred;
+goal service still has old CLI objective. Do not falsely complete CLI.
+Commits:91f1dba general native-operation surface repair; a6ee3d7 checker fixes.
+New producer /big/temp/java2rust-a1063-ranking-operation-surfaces-r5 PASS13compiler
+units+normalpair+native10,8MiB, guards/reapingtrue. ActualCLI a489dfea... /rlib12ccce04...
+fullhashes and current continuation state in .tmp/a1063-ranking-live.txt.
+All FIVE fresh /big/temp/java2rust-a1064-ranking-{matrix,functional,random,boundary,
+reentry}-{baseline,parity}-r1 packets PASS207/1/1/1/2, zero gen/parse/unsupported/
+stub/invalid errors, wholeRust compile, native Java unavailable. Additional CLI
+nullable-source-converter+3trace preservationPASS in /big/temp/java2rust-a1064-cli-
+converter-preservation-r1. No heavy jobs live.
+Actual boundary fakecompose/and_then and4falsecallbackequals removed; allother
+algorithm/runtimebytes unchanged. All60original IDs EACH5world and6derivedenum
+members EACH5world reviewed/reconciled; preflightPASS300+30 and110enumhelpers.
+Final working review .tmp/a1064-ranking-reviewed-delivery-working.json overall
+approvedFALSE. Remaining: runtime/observer/caller closure reviewer
+reflection_checkpoint_review ACTIVE; its output .tmp/a1064-ranking-runtime-closure-
+review.{json,txt} must be reconciled with exacthashes, excluded-item binding proof,
+caller provenance. Then run INSTALLED fixed scripts/verify_ranking_delivery.py
+with EXPLICIT approved reviewSHA, resolve actual failures, final evidence report.
+No automatic approval from parity/counts; keep rawglobal inventories and strict
+runApache gates unchanged. This is bounded reviewed module proof, not arbitrary
+Java/Object/display/virtual-equals API support. CurrenttypednativeSAM.equals
+without original dispatch metadata explicitlyunsupported; originalRanking never
+uses it. Keep old unrelated array-erasure candidate OUT of commits.
+
 A1062 RANKING — VERIFIED BEHAVIOR, DELIVERY STILL UNFINISHED
 Current user-authorized goal is full Statistics1.3 Ranking5 only; old CLI goal
 service objective is stale. Read docs/commons-statistics-ranking-delivery-goal.txt,
