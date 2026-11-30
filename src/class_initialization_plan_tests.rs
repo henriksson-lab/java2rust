@@ -514,3 +514,78 @@ fn function_initialization_refuses_source_foreign_stale_and_replaced_backends() 
         }
     }
 }
+
+#[test]
+fn spliterator_initialization_keeps_transitive_default_interfaces_and_source_effects() {
+    let facts = crate::facts::FactSet::default();
+    let select = |name: &str| crate::class_initialization::native_external_interface_descriptor_with_facts(name, &facts);
+    let cases = [
+        ("java.util.Spliterator", vec![]),
+        ("java.util.Spliterator.OfPrimitive", vec!["java.util.Spliterator"]),
+        ("java.util.Spliterator.OfInt", vec!["java.util.Spliterator.OfPrimitive"]),
+        ("java.util.Spliterator.OfLong", vec!["java.util.Spliterator.OfPrimitive"]),
+        ("java.util.Spliterator.OfDouble", vec!["java.util.Spliterator.OfPrimitive"]),
+    ];
+    for (name, parents) in cases {
+        let descriptor = select(name).unwrap();
+        assert_eq!(descriptor.superinterfaces, parents, "{name}");
+        assert!(descriptor.declares_default_methods, "including the actual bridge defaults: {name}");
+        assert!(crate::class_initialization::native_prerequisite_has_empty_initializer_with_facts(name, &facts));
+        assert!(!crate::class_initialization::native_prerequisite_is_ready(name));
+    }
+    for name in ["OfInt", "OfLong", "OfDouble"] {
+        let source = format!("class Counter {{static int mark(){{return 7;}}}} interface Own extends java.util.Spliterator.{name} {{int MARK=Counter.mark();default int marker(){{return MARK;}}}} class Actor implements Own {{static int MARK=Counter.mark();}}");
+        let program = parsed(&source);
+        let plan = plan_for_with_external_interfaces(&program.types[2], &program, select).unwrap();
+        assert_eq!(names(&plan), ["java.lang.Object", "java.util.Spliterator", "java.util.Spliterator.OfPrimitive", &format!("java.util.Spliterator.{name}"), "Own"]);
+        let graph = crate::usage::build_call_graph_with_facts(&program, &facts);
+        assert!(graph.class_initialization_unresolved().is_empty(), "{name}");
+        assert!(graph.class_initialization_required("Own") && graph.class_initialization_required("Actor"));
+        assert_eq!(graph.class_initialization_dependencies("Actor"), ["Own"], "native empty prerequisites cannot erase SOURCE effects");
+    }
+    let source = parsed("class Counter {static int mark(){return 7;}} interface Spliterator<T> {int MARK=Counter.mark();default void own(){}} class Actor implements Spliterator<String> {}");
+    let plan = plan_for_with_external_interfaces(&source.types[2], &source, select).unwrap();
+    assert_eq!(names(&plan), ["java.lang.Object", "Spliterator"]);
+    assert!(matches!(&plan.dependencies[1], InitializationDependency::DefaultMethodInterface(owner) if owner.name == "Spliterator"));
+    let graph = crate::usage::build_call_graph_with_facts(&source, &facts);
+    assert!(graph.class_initialization_required("Actor") && graph.class_initialization_required("Spliterator"));
+}
+
+#[test]
+fn spliterator_initialization_refuses_foreign_stale_and_replaced_ancestors() {
+    use crate::facts::{ExternalCrateConstructorMappingFact, ExternalCrateTypeMappingFact, FactProvenance, FactSet};
+    let facts = FactSet::default();
+    for owner in ["Spliterator", "Spliterator.OfInt", "foreign.Spliterator", "foreign.Spliterator.OfInt", "java.util.Spliterator.OfByte"] {
+        assert!(crate::class_initialization::native_external_interface_descriptor_with_facts(owner, &facts).is_none());
+        assert!(!crate::class_initialization::native_prerequisite_has_empty_initializer_with_facts(owner, &facts));
+    }
+    for leaf in ["OfInt", "OfLong", "OfDouble"] {
+        let name = format!("java.util.Spliterator.{leaf}");
+        let source = format!("class Actor implements {name} {{}}");
+        let native = parsed(&source);
+        for owner in ["java.util.Spliterator", "java.util.Spliterator.OfPrimitive", name.as_str()] {
+            for provenance in [FactProvenance::UserOverride, FactProvenance::ExternalLibraryPack] {
+                for constructor_only in [false, true] {
+                    let mut replaced = facts.clone();
+                    if constructor_only {
+                        replaced.external_crate_constructor_mapping_facts.push(ExternalCrateConstructorMappingFact {
+                            pack_name: None, type_name: owner.into(), arg_count: 0,
+                            rust_type_name: Some("JavaLocalSpliterator".into()), rust_name: "new".into(), provenance,
+                        });
+                    } else {
+                        replaced.external_crate_type_mapping_facts.push(ExternalCrateTypeMappingFact {
+                            type_name: owner.into(), rust_type_name: "JavaLocalSpliterator".into(), reference_identity_method: None, provenance,
+                        });
+                    }
+                    assert!(crate::class_initialization::native_external_interface_descriptor_with_facts(&name, &replaced).is_none());
+                    assert!(!crate::class_initialization::native_prerequisite_has_empty_initializer_with_facts(&name, &replaced));
+                    assert!(!crate::usage::build_call_graph_with_facts(&native, &replaced).class_initialization_unresolved().is_empty(), "{name}: {owner} {provenance:?} ctor={constructor_only}");
+                }
+            }
+        }
+        let mut stale = parsed(&source);
+        stale.types[0].implements = vec!["java.util.Spliterator.OfDouble".into(), "foreign.Extra".into()];
+        assert!(plan_for_with_external_interfaces(&stale.types[0], &stale, |owner|
+            crate::class_initialization::native_external_interface_descriptor_with_facts(owner, &facts)).is_err());
+    }
+}

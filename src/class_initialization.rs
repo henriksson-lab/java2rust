@@ -76,12 +76,42 @@ fn native_function_initialization_backend(owner: &str, facts: &crate::facts::Fac
     })
 }
 
+// JDK19 java.base Spliterator and its four nested interfaces all declare
+// defaults, including compiler-generated bridge defaults. Spliterator's int
+// flags are ConstantValue fields; none of these five classfiles has <clinit>.
+// Preserve the actual immediate hierarchy: primitive specializations extend
+// OfPrimitive, not Spliterator directly. This metadata does not grant a method
+// implementation or startup readiness. Classfile hashes are retained in the
+// RNG client-api entry checkpoint.
+fn native_spliterator_superinterfaces(owner: &str) -> Option<&'static [&'static str]> {
+    Some(match owner {
+        "java.util.Spliterator" => &[],
+        "java.util.Spliterator.OfPrimitive" => &["java.util.Spliterator"],
+        "java.util.Spliterator.OfInt" | "java.util.Spliterator.OfLong"
+        | "java.util.Spliterator.OfDouble" => &["java.util.Spliterator.OfPrimitive"],
+        _ => return None,
+    })
+}
+
+fn native_spliterator_initialization_backend(owner: &str, facts: &crate::facts::FactSet) -> bool {
+    let Some(parents) = native_spliterator_superinterfaces(owner) else { return false; };
+    crate::native_operation_backend::default_owner(owner, facts)
+        && parents.iter().all(|parent| native_spliterator_initialization_backend(parent, facts))
+}
+
 /// The graph's actual selected facts own native prerequisite discharge. Pure
 /// metadata helpers above retain their previous finite surface for callers
 /// that do not provide a selected backend.
 pub(crate) fn native_external_interface_descriptor_with_facts(
     owner: &str, facts: &crate::facts::FactSet,
 ) -> Option<plan::ExternalInterfaceDescriptor> {
+    if let Some(parents) = native_spliterator_superinterfaces(owner) {
+        if !native_spliterator_initialization_backend(owner, facts) { return None; }
+        return Some(plan::ExternalInterfaceDescriptor {
+            superinterfaces: parents.iter().map(|parent| (*parent).into()).collect(),
+            declares_default_methods: true,
+        });
+    }
     if matches!(owner, "java.util.function.UnaryOperator" | "java.util.function.Function") {
         if !native_function_initialization_backend(owner, facts) { return None; }
         return Some(plan::ExternalInterfaceDescriptor {
@@ -100,6 +130,7 @@ pub(crate) fn native_prerequisite_has_empty_initializer_with_facts(
     // UnaryOperator is traversed for ancestry but is not itself a declared
     // default-method prerequisite of implementing classes.
     owner == "java.util.function.Function" && native_function_initialization_backend(owner, facts)
+        || native_spliterator_initialization_backend(owner, facts)
         || native_prerequisite_has_empty_initializer(owner)
 }
 

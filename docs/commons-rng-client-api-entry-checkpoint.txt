@@ -1,0 +1,131 @@
+Commons RNG client-api1.6 — A1065 entry baseline and rewrite audit
+
+Current state: initialization contracts independently verified; primitive stream
+transport still refuses its typed contract. R5 compiles and runs24 focused tests
+(22pass/2fail). No new normal producer or native RNG parity pass yet.
+
+Full goal: commons-rng-client-api-delivery-goal.txt. No RNG1.6 acceptance yet.
+Untouched pin618490cf3f072ddc327de90109fac04f404831cb; exact8 Java files,
+resources0, external production dependencies0. Independent original javac PASS;
+original census118 explicit declarations:12types/15fields/6constructors/85methods,
+no derived analyzed members. Census includes six interfaces and Support's five
+nested spliterator classes; package-info declares no runtime members.
+
+Fresh baseline (terminal, guards equal and all started children reaped)
+/big/temp/java2rust-a1065-rng-client-api-baseline-r1/RESULT.json
+FAIL_DIAGNOSTIC_NOT_ACCEPTANCE. All8 files generate; zero generation failures,
+parse failures, unsupported statements/members/expressions and stubbed constants.
+Wholecrate Rust check fails with exactly4 compile errors and1invalid-pattern
+file: unproved SOURCE initialization dependency Spliterator /OfInt /OfLong
+/OfDouble. Total198.581s: translation106.453s, assembly83.078s, check6.142s.
+Global inventory is retained:252unmodelled types/31call sites/10noop facade methods/
+0noop call sites/59upcasts. These counts neither prove nor replace body review.
+
+Authenticated frozen normal producer reused, not rebuilt for this baseline:
+/big/temp/java2rust-a1063-ranking-operation-surfaces-r5
+CLI a489dfeaa79417edd9c5fd817f8c18a9c339e3db069b7922b42d1a131513a4df
+rlib12ccce046599a5cef04773daf60783b3b7c9301a9e1bce81fe980e01f8bfd08f
+Both roles checked before/after emission; all605 compiled live inputs matched.
+Explicit12path recipe-only receipt .tmp/a1065-rng-reviewed-recipe-delta.json binds
+changed docs/runner recipes; compiled source dependencies cannot be waived.
+RUST_MIN_STACK=8388608; original JDK19. Historical b0 is not current evidence.
+
+Actual whole-path audit and coherent first batch
+1. Native initialization metadata: ProviderSplitsSpliterator and primitive
+ProviderInts/Longs/Doubles constructors reach their SOURCE initialization ensure,
+whose ordered default-interface DFS lacks finite native metadata. Existing
+facts-aware initialization planner can express the complete hierarchy. Add exact
+native descriptors and proved-empty operations for Spliterator, OfPrimitive and
+OfInt/OfLong/OfDouble; retain parent-first default interfaces, SOURCE own effects,
+selected native backend checks and unknown/source/replacement refusals. Do not
+mark these interfaces as already initialized at startup or skip interface DFS.
+This is a local native metadata gap, not a new runtime representation.
+
+2. Selected primitive StreamSupport factories: actual final Splittable provider
+methods call int_stream/long_stream/double_stream facades whose bodies are still
+unimplemented. Thus fixing four compile errors alone cannot deliver the module.
+Original factory receipts already identify primitive factories and the actual
+SOURCE provider; existing SourceSpliteratorPlan has physical primitive Item,
+Action, Split and Comparator contracts. Existing lowering admits only the
+reference stream case with closed Consumer writes. Extend exact original factory
+return/action receipt replay for primitive kinds and the eager characteristics
+exception edge. Preserve ordinary SOURCE Split ABI; wrap it using existing
+managed from_write_source, pure primitive sink-to-consumer transport and owned
+traversal, then construct the native primitive stream once. No algorithm shim,
+blanket managed promotion or new cursor framework is required by current evidence.
+This is a cross-function receipt/effect/emission change within existing carriers.
+All six actual primitive constructors also pass a method reference or capturing
+lambda. The older StableArgument gate admitted only this/variables/literals and
+would decline before the new primitive branch. Extend only original functional
+syntax-site receipts inside the exact constructor span and original method,
+retaining complete current/original body/namespace/census/constructor replay;
+the ordinary callback lowerer still proves targets, captures and physical ABI.
+Faithful tests use default SOURCE interfaces and all four constructor arguments,
+not just a scalar-only Cursor(n) stand-in.
+
+Hardest ownership cases already represented; execution still required
+Generated jumps/longJumps defaults capture owning clone_box before constructing
+a lazy Supplier; creation has no jump. Parent views forward identity and actual
+child dispatch. SOURCE spliterator outer companions release short cursor/provider
+loans around callbacks. tryAdvance commits position before generation/action;
+forEachRemaining commits end before its loop; trySplit commits midpoint before
+source.split may throw. Child cursor owns its split source and shares original
+rng/generator headers. Preserve these exact ordering/alias contracts.
+The canonical owning adapter path deliberately omits inherited default overrides
+so defaults execute on header-owning adapters. Generic Rc/Arc payload forwarders
+alone do not prove state copying or reentry bugs. Concrete providers/null/throwing
+observers must test actual binding and exception ABI before any such fix campaign.
+
+Scalar audit: default calls delegate to actual provider overrides. Support's
+multiply/subtract/remainder/shift operations already use Java-width wrapping and
+logical shifts. Byte filling draws before each short array write (no array loan
+held over provider invocation). Float/double nextDown and finite checks bind real
+native methods in final assembly; raw prefacade placeholders are not sufficient
+evidence of a selected failure. Scripted SOURCE providers will compare exact
+rejection paths, draw counts/state, array mutations, validation/null timing and
+exception identity; no copied bounded-sampling algorithm in caller adapters.
+
+Evidence provenance
+Independent census: baseline/original-declarations.json,
+SHA256 9f45a3ac78a157d981c81e6746226d6514611b28581fa37763c0325b415860cb.
+Read-only audits retained in .tmp/a1065-rng-{source-interface-architecture-audit,
+stream-ownership-entry-audit,scalar-generated-audit}.*. Raw versus final assembly
+witnesses are labelled; raw file hashes cannot be claimed as final file proofs.
+
+Native initialization proof: local JDK19 java.base.jmod classfiles/javap show all
+five declare defaults (including bridge defaults), no <clinit>; Spliterator flags
+are ConstantValue int fields. Immediate parents: Spliterator none, OfPrimitive
+->Spliterator, OfInt/OfLong/OfDouble->OfPrimitive. Classfile SHA256:
+Spliterator d7e5bef3095fb52b4f3ddadc758f1152be343e0287e07991c8aac0ff95bf7c37
+OfPrimitive9bac319822cab70d2842f68c4c1862a1c5715f77e583270bda883e3355c6ae48
+OfInt4c9d3a08f1e06880570874458c5cf8fd971eab2d13d4e8847ef2b66264cf4ff6
+OfLong371c3afa6482ea1069df46ac8d59bfdff30b713c159fb098bf660e618a3255b6
+OfDouble8fc06ef33ee605dd4c150fa96662eb59217f92fd9bf8fe30b14cb009903786ff
+No JVM is permitted in delivered programs; Java introspection/oracles are only
+development evidence. Preserve verified Ranking83dff11 and unrelated old array
+candidate. The first batch is partly verified: initialization is independent;
+primitive transport remains an unverified candidate.
+R1 stopped at a compiler IR-variant error (corrected to compile_error_expr);
+R2 was deliberately stopped before a normal producer build when the actual
+poly-argument gap above was found. Both are terminal FAIL_PRESERVED with matching
+guards and complete child reaping, never passes. Next frozen R3 selects24 focused
+compiler contracts, then the normal pair and native10 preservation.
+ClientApiScalarOracle.java independently passes original Java with exact scripted
+draw/state/error/reentry assertions. Shared fixed probe --probe rng-scalar and
+thin native caller are prepared; no native scalar pass is claimed yet.
+R3 compiled the candidate Rust library, with20passing/3failing selected tests;
+the24thselector module path was corrected against the compiled catalogue.
+R4's bounded test-only trace ran all24 (21pass/3fail) and proved missing original
+spliterator metadata in the shared prepared_original_batch test helper. Production
+already installs that metadata. The helper now mirrors production's census-scoped
+per-file collection before namespace merging, with explicit facts assignment.
+No body/namespace/backend check was weakened. Temporary tracing is removed;
+R5 exercised the actual primitive transport with faithful metadata present.
+R5 is terminal FAIL_PRESERVED with equal guards and complete reaping:24 tests
+ran,22passed/2failed. Both initialization contracts pass, along with all previous
+Function/Consumer initialization controls. The native initialization change is a
+verified independent commit; remaining primitive transport remains a candidate.
+Faithful metadata now selects the primitive producer, whose remaining typed
+transport gate refuses explicitly instead of falling through to fake factories.
+The two positive transport tests still fail; no normal producer was built.
+Scalar and stream original-Java oracles both pass; native parity is unproved.
