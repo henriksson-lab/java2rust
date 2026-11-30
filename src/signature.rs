@@ -2601,9 +2601,14 @@ fn solve_signatures_and_provider_storage_impl(
         }
         for provider in &inventory.source_spliterator_plans {
             let Some(requested)=provider.provider_storage_demand else {continue;};
-            let Some(construction)=provider.flattened_state_base.as_ref() else {continue;};
             let Some(summaries)=summaries else {continue;};
-            if !crate::flattened_state_base::replay_owners_have_body_context(construction,support_program,summaries) {continue;}
+            let admitted=if let Some(construction)=provider.flattened_state_base.as_ref() {
+                crate::flattened_state_base::replay_owners_have_body_context(construction,support_program,summaries)
+            } else {
+                emission.is_some_and(|emission|direct_source_spliterator_retention_has_body_context(
+                    provider,inventory,support_program,summaries,emission,facts))
+            };
+            if !admitted {continue;}
             let current=requirements.entry(provider.owner.clone()).or_default();
             let next=current.join(requested);
             grew|=next!=*current;*current=next;
@@ -2711,6 +2716,25 @@ pub(crate) fn solve_signatures_with_actual_emission(
     solve_signatures_with_source_protocol_context(program,representations,usage,facts,program,None,None,Some(scope),None).plan
 }
 
+/// Direct roots have their own complete payload and constructor bodies. Their
+/// retained header demand must come from an independently replayed SOURCE
+/// birth, not just a nominal native interface or a candidate plan row.
+fn direct_source_spliterator_retention_has_body_context(
+    provider:&crate::java_spliterator_plan::SourceSpliteratorProtocolPlan,
+    inventory:&crate::plan_contracts::NativeContractInventory,
+    program:&Program,summaries:&Program,emission:&crate::source_emission::SourceEmissionPlan,
+    facts:&FactSet,
+)->bool {
+    let Some(owner)=crate::flattened_state_base::direct_root_declaration_with_body_context(
+        &provider.owner,program,summaries,emission,
+    ) else{return false;};
+    let origins=inventory.source_spliterator_view_origins.iter()
+        .filter(|origin|origin.demand.provider==provider.owner).collect::<Vec<_>>();
+    !origins.is_empty() && origins.iter().all(|origin|
+        origin.provider.as_ref()==owner
+            && origin.demand.matches_final_protocol(owner,provider,facts))
+}
+
 fn solve_signatures_with_source_protocol_context(
     program: &Program, representations: &RepresentationPlan, usage: &UsageFacts,
     facts: &FactSet, support_program: &Program,
@@ -2721,14 +2745,18 @@ fn solve_signatures_with_source_protocol_context(
 ) -> ProfiledSignaturePlan {
     let mut nullable_returns = HashSet::new();
     let mut write_requirements=Vec::<crate::java_consumer_write::SelectedSourceWriteRequirement>::new();
+    let mut nullable_ingress_items=Vec::<crate::plan_contracts::NativeSlotKey>::new();
     let mut previous: Option<SignatureSolverProfile> = None;
     loop {
         let mut solved = solve_signature_round_with_protocol_items(
-            program, representations, usage, facts, support_program, progress_sink, &nullable_returns, &write_requirements, emission, prepared,
+            program, representations, usage, facts, support_program, progress_sink, &nullable_returns, &write_requirements, &nullable_ingress_items, emission, prepared,
         );
         let discovered = nullable_source_protocol_item_returns(&solved.plan, facts, representations);
         let mut grew = false;
         for key in discovered { grew |= nullable_returns.insert(key); }
+        for slot in nullable_source_spliterator_ingress_items(&solved.plan,facts,representations) {
+            if !nullable_ingress_items.contains(&slot) {nullable_ingress_items.push(slot);grew=true;}
+        }
         for provider in &solved.plan.native_contracts.source_spliterator_plans {
             if !provider.current_storage.shared()||!provider.current_storage.is_implemented(){continue;}
             let body_context=summaries.is_some_and(|summary| {
@@ -2771,6 +2799,7 @@ fn solve_signature_round_with_protocol_items(
     progress_sink: Option<SignatureSolverProgressSink<'_>>,
     nullable_returns: &HashSet<JavaCallableKey>,
     write_requirements:&[crate::java_consumer_write::SelectedSourceWriteRequirement],
+    nullable_ingress_items:&[crate::plan_contracts::NativeSlotKey],
     emission: Option<&crate::source_emission::SourceEmissionPlan>,
     prepared: Option<&PreparedOriginalTypeReplay>,
 ) -> ProfiledSignaturePlan {
@@ -2810,6 +2839,16 @@ fn solve_signature_round_with_protocol_items(
     install_source_spliterator_ingress_constraints(
         support_program, usage, facts, prepared, &mut constraints,
     );
+    // Rejoin the current ORIGINAL ingress inventory before replaying a prior
+    // round's producer Item obligation. This changes only the stored child;
+    // ordinary aliases/call results propagate it through the existing graph.
+    for slot in nullable_ingress_items {
+        if constraints.source_spliterator_ingress.iter().any(|origin|origin.slot==*slot) {
+            let mut path=slot.path.clone();path.push(0);
+            add_collection_storage_constraint_scoped(&mut constraints,&slot.node,
+                SignatureConstraint::NullableValueAtPath(path),None);
+        }
+    }
     let collect_constraints_ms = collect_start.elapsed().as_millis();
     emit_signature_solver_progress(
         progress_sink,
@@ -3200,6 +3239,42 @@ fn nullable_source_protocol_item_returns(plan:&SignaturePlan,facts:&FactSet,reps
         required.insert(split.declaration.clone());
     }
     required
+}
+
+/// A public READ view retains the final producer Item, including its strict
+/// Java-null shell. The source WRITE Action witness does not become the public
+/// Action ABI. Every independently collected provider must agree before the
+/// obligation enters another ordinary signature round.
+fn nullable_source_spliterator_ingress_items(
+    plan:&SignaturePlan,facts:&FactSet,reps:&RepresentationPlan,
+)->Vec<crate::plan_contracts::NativeSlotKey>{
+    let mut slots=Vec::new();
+    for origin in &plan.native_contracts.source_spliterator_view_origins {
+        if slots.contains(&origin.demand.slot){continue;}
+        let origins=plan.native_contracts.source_spliterator_view_origins.iter()
+            .filter(|other|other.demand.slot==origin.demand.slot).collect::<Vec<_>>();
+        let mut expected=None;
+        let mut valid=true;
+        for origin in origins {
+            let providers=plan.native_contracts.source_spliterator_plans.iter()
+                .filter(|provider|provider.owner==origin.demand.provider).collect::<Vec<_>>();
+            let [provider]=providers.as_slice() else {valid=false;break;};
+            if !origin.demand.matches_final_protocol(&origin.provider,provider,facts)
+                || provider.native_split.as_ref().and_then(crate::java_spliterator_shape::NativeSpliteratorKind::for_java_type)
+                    !=Some(crate::java_spliterator_shape::NativeSpliteratorKind::Object)
+            {valid=false;break;}
+            let Some(item)=provider.native_item_slot.as_ref() else {valid=false;break;};
+            if crate::types::nullable_element_type(&item.java_ty).is_none(){valid=false;break;}
+            let Some(protocol)=crate::java_spliterator_shape::native_view_protocol_shapes(
+                crate::java_spliterator_shape::NativeSpliteratorKind::Object,item,facts,reps,
+            ) else {valid=false;break;};
+            let schema=[protocol.item,protocol.action,protocol.comparator];
+            if expected.as_ref().is_some_and(|previous|previous!=&schema){valid=false;break;}
+            expected=Some(schema);
+        }
+        if valid && expected.is_some(){slots.push(origin.demand.slot.clone());}
+    }
+    slots
 }
 
 fn seed_source_protocol_item_returns(program:&Program,required:&HashSet<JavaCallableKey>,constraints:&mut SignatureConstraintState) {
@@ -46829,3 +46904,13 @@ mod native_string_object_local_header_tests {
 mod rng_stream_diagnostics;
 #[path = "signature_source_spliterator_ingress.rs"]
 mod source_spliterator_ingress;
+
+/// Compare retained Java syntax while ignoring resolver annotations. This
+/// grants no type or callback authority; callers must separately prove the
+/// original executable site and selected logical parameter contract.
+pub(crate) fn same_original_expression_for_native_callback(a: &Expr, b: &Expr) -> bool {
+    source_spliterator_ingress::same_original_expression(a, b)
+}
+#[cfg(test)]
+#[path = "signature_spliterator_ingress_item_contracts.rs"]
+mod spliterator_ingress_item_contracts;

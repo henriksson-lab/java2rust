@@ -17,6 +17,16 @@ struct Destination {
     parent: NativeParent,
 }
 
+/// Exact concrete SOURCE storage is provenance transit only. Its Java/Rust
+/// payload is never a native allocation position merely because it reaches
+/// a separately bound platform view.
+#[derive(Clone, Debug, PartialEq)]
+struct SourceTransit {
+    slot: NativeSlotKey,
+    provider: Arc<TypeDecl>,
+    parent: NativeParent,
+}
+
 /// A lineage is retained for every destination, including merged producers.
 /// It must be replayed against the FINAL protocol plan before checker use.
 #[derive(Clone, PartialEq)]
@@ -46,6 +56,9 @@ impl std::fmt::Debug for Demand {
 pub(super) struct Catalog {
     destinations: Vec<Destination>,
     demands: Vec<Demand>,
+    transits: Vec<SourceTransit>,
+    transit_origins: Vec<Demand>,
+    null_origins: Vec<NativeSlotKey>,
     bindings: Vec<(SignatureDependencyNode, BoundType)>,
     conflicting: Vec<SignatureDependencyNode>,
     unproved_producers: Vec<NativeSlotKey>,
@@ -189,9 +202,38 @@ fn protocol_matches(
 impl Catalog {
     fn unproved_producer(&mut self, slot: NativeSlotKey) {
         self.demands.retain(|demand| demand.slot != slot);
+        self.transit_origins.retain(|demand| demand.slot != slot);
+        self.null_origins.retain(|origin| origin != &slot);
         if !self.unproved_producers.contains(&slot) {
             self.unproved_producers.push(slot);
         }
+    }
+    fn unproved_subtree(&mut self, root:&NativeSlotKey) {
+        let slots=self.destinations.iter().map(|row|&row.slot).chain(self.transits.iter().map(|row|&row.slot))
+            .filter(|slot|slot.node==root.node&&slot.path.starts_with(&root.path)).cloned().collect::<Vec<_>>();
+        for slot in slots {self.unproved_producer(slot);}
+    }
+    fn contains_slot(&self, slot:&NativeSlotKey)->bool {
+        self.destinations.iter().any(|row|row.slot==*slot)
+            || self.transits.iter().any(|row|row.slot==*slot)
+    }
+    fn has_slot_under(&self,slot:&NativeSlotKey)->bool {
+        self.destinations.iter().map(|row|&row.slot).chain(self.transits.iter().map(|row|&row.slot))
+            .any(|row|row.node==slot.node && row.path.starts_with(&slot.path))
+    }
+    fn receives(&self,slot:&NativeSlotKey,origin:&Demand)->bool {
+        self.destinations.iter().any(|row|row.slot==*slot && row.parent==origin.parent)
+            || self.transits.iter().any(|row|row.slot==*slot && row.parent==origin.parent
+                && row.provider.as_ref()==origin.provider_declaration.as_ref())
+    }
+    fn push_origin(&mut self,origin:Demand)->bool {
+        let destination=if self.destinations.iter().any(|row|row.slot==origin.slot && row.parent==origin.parent) {
+            &mut self.demands
+        } else {&mut self.transit_origins};
+        if destination.contains(&origin){false}else{destination.push(origin);true}
+    }
+    fn record_null(&mut self,slot:&NativeSlotKey){
+        if !self.unproved_producers.contains(slot) && !self.null_origins.contains(slot){self.null_origins.push(slot.clone());}
     }
     /// Register an exact ORIGINAL bound storage type. This does not seed demand.
     /// Bind using the saved per-unit hierarchy and callable binder scope; do not
@@ -215,6 +257,8 @@ impl Catalog {
             // Re-seed from real origins after registration, never keep an
             // orphan lineage which happened to pass through this node.
             self.demands.clear();
+            self.transit_origins.clear();
+            self.transits.retain(|row|row.slot.node!=node);
             self.destinations
                 .retain(|destination| destination.slot.node != node);
             return;
@@ -261,6 +305,54 @@ impl Catalog {
         visit(&mut self.destinations, &node, &mut Vec::new(), bound);
     }
 
+    fn register_source_transits(
+        &mut self,program:&Program,prepared:&PreparedOriginalTypeReplay,
+        hierarchy:&crate::instantiated_native_ancestry::BoundHierarchy,
+        plans:&[SourceSpliteratorProtocolPlan],facts:&FactSet,
+    ) {
+        fn leaves<'a>(bound:&'a BoundType,path:&mut Vec<usize>,out:&mut Vec<(Vec<usize>,&'a str)>){
+            match bound {
+                BoundType::Nullable(inner)=>leaves(inner,path,out),
+                BoundType::Array(inner)=>{path.push(0);leaves(inner,path,out);path.pop();},
+                BoundType::Named{owner:BoundOwner::Source(owner),args} if args.is_empty()=>out.push((path.clone(),owner)),
+                _=>{},
+            }
+        }
+        for (node,bound) in &self.bindings {
+            if self.conflicting.contains(node){continue;}
+            let mut bound_leaves=Vec::new();leaves(bound,&mut Vec::new(),&mut bound_leaves);
+            for (path,original_owner) in bound_leaves {
+                let candidates=plans.iter().filter(|plan|plan.ancestry.original_owner==original_owner).collect::<Vec<_>>();
+                let [plan]=candidates.as_slice() else{continue;};
+                let current=source_types(program).into_iter().filter(|ty|ty.name==plan.owner).collect::<Vec<_>>();
+                let [current]=current.as_slice() else{continue;};
+                if current.kind!=TypeKind::Class || !current.type_params.is_empty()
+                    ||current.modifiers.contains(&Modifier::Abstract){continue;}
+                let saved=prepared.units().iter().flat_map(|unit|source_types(unit).into_iter().map(move |ty|(unit,ty)))
+                    .filter(|(_,ty)|ty.source_names.as_ref().is_some_and(|names|names.canonical==original_owner)).collect::<Vec<_>>();
+                let [(unit,saved)]=saved.as_slice() else{continue;};
+                if current.source_names!=saved.source_names ||current.original_declaration!=saved.original_declaration
+                    ||current.kind!=saved.kind ||current.modifiers!=saved.modifiers
+                    ||current.type_params!=saved.type_params ||current.type_param_bounds!=saved.type_param_bounds
+                    ||!original_provider_parents_match(current,saved,unit,program,prepared.namespace(),hierarchy){continue;}
+                let kind=plan.native_split.as_ref().and_then(crate::java_spliterator_shape::NativeSpliteratorKind::for_java_type);
+                let facet=match kind {
+                    Some(crate::java_spliterator_shape::NativeSpliteratorKind::Object)=>NativeFacet::Object,
+                    Some(crate::java_spliterator_shape::NativeSpliteratorKind::Int)=>NativeFacet::Int,
+                    Some(crate::java_spliterator_shape::NativeSpliteratorKind::Long)=>NativeFacet::Long,
+                    Some(crate::java_spliterator_shape::NativeSpliteratorKind::Double)=>NativeFacet::Double,
+                    None=>continue,
+                };
+                let parents=plan.ancestry.native_parents.iter().filter(|parent|parent.facet==facet).collect::<Vec<_>>();
+                let [parent]=parents.as_slice() else{continue;};
+                if !protocol_matches(plan,parent,facts){continue;}
+                let snapshot=self.transits.iter().find(|row|row.provider.as_ref()==*current)
+                    .map(|row|Arc::clone(&row.provider)).unwrap_or_else(||Arc::new((*current).clone()));
+                self.transits.push(SourceTransit{slot:NativeSlotKey{node:node.clone(),path},provider:snapshot,parent:(*parent).clone()});
+            }
+        }
+    }
+
     fn seed(
         &mut self,
         slot: &NativeSlotKey,
@@ -271,7 +363,9 @@ impl Catalog {
         if self.unproved_producers.contains(slot) {
             return false;
         }
-        let Some(destination) = self.destinations.iter().find(|row| &row.slot == slot) else {
+        let parent = self.destinations.iter().find(|row| &row.slot == slot).map(|row|row.parent.clone())
+            .or_else(||self.transits.iter().find(|row|&row.slot==slot && row.provider.as_ref()==provider).map(|row|row.parent.clone()));
+        let Some(parent) = parent else {
             return false;
         };
         if provider.name != plan.owner
@@ -279,13 +373,13 @@ impl Catalog {
                 .source_names
                 .as_ref()
                 .is_none_or(|names| names.canonical != plan.ancestry.original_owner)
-            || !protocol_matches(plan, &destination.parent, facts)
+            || !protocol_matches(plan, &parent, facts)
         {
             return false;
         }
         let snapshot = self
             .demands
-            .iter()
+            .iter().chain(&self.transit_origins)
             .find(|demand| demand.matches_current_provider(provider))
             .map(|demand| demand.provider_declaration.clone())
             .unwrap_or_else(|| Arc::new(provider.clone()));
@@ -294,12 +388,10 @@ impl Catalog {
             provider: plan.owner.clone(),
             original_provider: plan.ancestry.original_owner.clone(),
             ancestry: plan.ancestry.clone(),
-            parent: destination.parent.clone(),
+            parent,
             provider_declaration: snapshot,
         };
-        if !self.demands.contains(&demand) {
-            self.demands.push(demand);
-        }
+        self.push_origin(demand);
         true
     }
 
@@ -393,10 +485,7 @@ impl Catalog {
                         node: edge.target.clone(),
                         path,
                     };
-                    if self
-                        .destinations
-                        .iter()
-                        .any(|destination| destination.slot == slot)
+                    if self.contains_slot(&slot)
                         && !self.unproved_producers.contains(&slot)
                         && !blocked.contains(&slot)
                     {
@@ -413,7 +502,7 @@ impl Catalog {
         }
         loop {
             let mut added = Vec::new();
-            for demand in &self.demands {
+            for demand in self.demands.iter().chain(&self.transit_origins) {
                 for edge in value_edges {
                     if edge.source != demand.slot.node
                         || !demand.slot.path.starts_with(&edge.source_path)
@@ -429,22 +518,56 @@ impl Catalog {
                     if self.unproved_producers.contains(&slot) {
                         continue;
                     }
-                    if !self.destinations.iter().any(|destination| {
-                        destination.slot == slot && destination.parent == demand.parent
-                    }) {
+                    if !self.receives(&slot,demand) {
                         continue;
                     }
                     let mut next = demand.clone();
                     next.slot = slot;
-                    if !self.demands.contains(&next) && !added.contains(&next) {
+                    if !self.demands.contains(&next) && !self.transit_origins.contains(&next) && !added.contains(&next) {
                         added.push(next);
                     }
                 }
             }
-            if added.is_empty() {
+            let mut nulls=Vec::new();
+            for source in &self.null_origins {
+                for edge in value_edges {
+                    if edge.source!=source.node || !source.path.starts_with(&edge.source_path){continue;}
+                    let mut path=edge.target_path.clone();path.extend_from_slice(&source.path[edge.source_path.len()..]);
+                    let target=NativeSlotKey{node:edge.target.clone(),path};
+                    if self.contains_slot(&target) && !self.unproved_producers.contains(&target)
+                        &&!self.null_origins.contains(&target)&&!nulls.contains(&target){nulls.push(target);}
+                }
+            }
+            if added.is_empty() && nulls.is_empty() {
                 break;
             }
-            self.demands.extend(added);
+            for origin in added {self.push_origin(origin);}
+            self.null_origins.extend(nulls);
+        }
+    }
+
+    /// A known sibling birth cannot certify an unknown reference flowing into
+    /// the same storage. Provenance follows directed value edges, independently
+    /// of the symmetric allocation/nullability solver.
+    fn reject_unproved_inputs(&mut self,edges:&[GenericAllocationEdge]) {
+        loop {
+            let mut blocked=Vec::new();
+            for edge in edges {
+                let sources=self.transits.iter().map(|row|&row.slot)
+                    .chain(self.destinations.iter().map(|row|&row.slot));
+                for source in sources {
+                    if source.node!=edge.source ||!source.path.starts_with(&edge.source_path){continue;}
+                    let mut path=edge.target_path.clone();path.extend_from_slice(&source.path[edge.source_path.len()..]);
+                    let target=NativeSlotKey{node:edge.target.clone(),path};
+                    if !self.contains_slot(&target)||self.unproved_producers.contains(&target){continue;}
+                    let proved=self.demands.iter().chain(&self.transit_origins).any(|origin|origin.slot==*source)
+                        ||self.null_origins.contains(source);
+                    if !proved && !blocked.contains(&target){blocked.push(target);}
+                }
+            }
+            if blocked.is_empty(){break;}
+            for slot in blocked {self.unproved_producer(slot);}
+            self.propagate(edges);
         }
     }
 
@@ -695,11 +818,142 @@ fn clear_resolution_block(block: &mut Block) {
         clear_resolution_stmt(stmt);
     }
 }
-fn same_original_expression(a: &Expr, b: &Expr) -> bool {
+pub(super) fn same_original_expression(a: &Expr, b: &Expr) -> bool {
     let (mut a, mut b) = (a.clone(), b.clone());
     clear_resolution_expr(&mut a);
     clear_resolution_expr(&mut b);
     a == b
+}
+
+/// A closed ORIGINAL type descriptor, not a spelling lookup in the caller.
+/// Binders, unknown erasures and wildcard-dependent input inference decline.
+fn closed_callback_java_type(bound: &BoundType) -> Option<JavaType> {
+    Some(match bound {
+        BoundType::Named {
+            owner: BoundOwner::Source(name) | BoundOwner::External(name),
+            args,
+        } => JavaType::Named {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(closed_callback_java_type)
+                .collect::<Option<Vec<_>>>()?,
+        },
+        BoundType::Array(inner) => JavaType::Array(Box::new(closed_callback_java_type(inner)?)),
+        BoundType::Nullable(inner) => {
+            crate::types::nullable_java_type(closed_callback_java_type(inner)?)
+        }
+        BoundType::Atom(ty @ JavaType::Primitive(_)) => ty.clone(),
+        _ => return None,
+    })
+}
+
+/// Replay only resolver-inserted types of originally implicit parameters.
+/// The formal belongs to the already authenticated original SOURCE ctor;
+/// inferred raw input names therefore remain in that provider's TYPE scope.
+fn replay_constructor_callback_annotations(
+    current_args: &[Expr],
+    original_args: &mut [Expr],
+    formal_params: &[Param],
+    provider_unit: &Program,
+    provider_owner: &str,
+    hierarchy: &crate::instantiated_native_ancestry::BoundHierarchy,
+    facts: &FactSet,
+) -> Option<()> {
+    if current_args.len() != original_args.len() || current_args.len() != formal_params.len() {
+        return None;
+    }
+    for ((current, original), formal) in current_args.iter().zip(original_args).zip(formal_params) {
+        let (
+            Expr::Lambda { params, .. },
+            Expr::Lambda {
+                params: saved_params,
+                ..
+            },
+        ) = (current, &mut *original)
+        else {
+            continue;
+        };
+        if !saved_params
+            .iter()
+            .zip(params)
+            .any(|(saved, current)| saved.ty.is_none() && current.ty.is_some())
+        {
+            continue;
+        }
+        let bound = hierarchy
+            .bind_original_type(provider_unit, provider_owner, &formal.ty)
+            .ok()?;
+        let BoundType::Named {
+            owner: BoundOwner::External(native_owner),
+            ..
+        } = &bound
+        else {
+            return None;
+        };
+        if !native_owner.starts_with("java.util.function.")
+            || !crate::native_operation_backend::default_owner(native_owner, facts)
+            || !crate::native_operation_backend::default_owner(
+                native_owner.rsplit('.').next()?,
+                facts,
+            )
+        {
+            return None;
+        }
+        let canonical_formal = closed_callback_java_type(&bound)?;
+        let effective = crate::effective_facts::EffectiveFacts::new(facts);
+        let sam = effective.native_functional_carrier(&canonical_formal)?;
+        let (
+            JavaType::Named {
+                args: canonical_args,
+                ..
+            },
+            JavaType::Named { args: raw_args, .. },
+        ) = (&canonical_formal, &formal.ty)
+        else {
+            return None;
+        };
+        let canonical_inputs = sam.input_types(canonical_args)?;
+        let raw_inputs = sam.input_types(raw_args)?;
+        for owner in [native_owner.as_str(), native_owner.rsplit('.').next()?] {
+            if !crate::native_operation_backend::default_member(
+                owner,
+                sam.method(),
+                raw_inputs.len(),
+                &raw_inputs,
+                facts,
+            ) {
+                return None;
+            }
+        }
+        if params.len() != saved_params.len()
+            || params.len() != raw_inputs.len()
+            || params.len() != canonical_inputs.len()
+        {
+            return None;
+        }
+        for (((current, saved), raw_input), canonical_input) in params
+            .iter()
+            .zip(saved_params)
+            .zip(raw_inputs)
+            .zip(canonical_inputs)
+        {
+            if saved.ty.is_some() {
+                continue;
+            }
+            if current.ty.as_ref() != Some(&raw_input) {
+                return None;
+            }
+            let original_input = hierarchy
+                .bind_original_type(provider_unit, provider_owner, &raw_input)
+                .ok()?;
+            if closed_callback_java_type(&original_input)? != canonical_input {
+                return None;
+            }
+            saved.ty = Some(raw_input);
+        }
+    }
+    Some(())
 }
 
 /// Conditional alternatives feed one storage destination. They are not new
@@ -841,131 +1095,227 @@ fn binding_replayed_body<'a>(
     (found.len() == 1).then(|| found[0])
 }
 
-/// The saved parent's binding was selected in ORIGINAL header scope. Never
-/// rebind its short name in the subclass's later inherited-member scope.
+/// Qualification can replay an already selected ORIGINAL owner, never select
+/// a new owner by rebinding a short name in the merged/member namespace.
+fn original_parent_owner_matches(
+    current: &str, saved: &str, bound: &BoundOwner,
+    program: &Program, original_namespace: &Program,
+) -> bool {
+    if current == saved { return true; }
+    match bound {
+        BoundOwner::Source(expected) => {
+            let actual = source_types(program).into_iter().filter(|ty| {
+                ty.name == current || ty.source_names.as_ref().is_some_and(|n| n.canonical == current)
+            }).collect::<Vec<_>>();
+            let original = source_types(original_namespace).into_iter().filter(|ty| {
+                ty.source_names.as_ref().is_some_and(|n| n.canonical == *expected)
+            }).collect::<Vec<_>>();
+            let ([actual], [original]) = (actual.as_slice(), original.as_slice()) else { return false; };
+            actual.source_names.as_ref().is_some_and(|n| n.canonical == *expected
+                && n.original_declaration.as_ref().is_some_and(|id| id.matches_type_declaration(actual)))
+                && actual.source_names == original.source_names
+                && actual.original_declaration == original.original_declaration
+                && actual.kind == original.kind
+        }
+        BoundOwner::Native(facet) => current == match facet {
+            NativeFacet::Object => "java.util.Spliterator",
+            NativeFacet::OfPrimitive => "java.util.Spliterator.OfPrimitive",
+            NativeFacet::Int => "java.util.Spliterator.OfInt",
+            NativeFacet::Long => "java.util.Spliterator.OfLong",
+            NativeFacet::Double => "java.util.Spliterator.OfDouble",
+        },
+        BoundOwner::External(expected) => current == expected,
+    }
+}
+
+fn original_parent_argument_matches(
+    current: &JavaType, saved: &JavaType, bound: &BoundType,
+    program: &Program, original_namespace: &Program,
+) -> bool {
+    // Identical syntax retains the original scoped binder/atom witness. Only
+    // nominal qualification is projected; shells, variance and rank stay exact.
+    if current == saved { return true; }
+    match (current, saved, bound) {
+        (JavaType::Named { name: cn, args: ca }, JavaType::Named { name: sn, args: sa },
+            BoundType::Named { owner, args: ba }) => {
+            ca.len() == sa.len() && ca.len() == ba.len()
+                && original_parent_owner_matches(cn, sn, owner, program, original_namespace)
+                && ca.iter().zip(sa).zip(ba).all(|((c,s),b)|
+                    original_parent_argument_matches(c,s,b,program,original_namespace))
+        }
+        (JavaType::Array(c), JavaType::Array(s), BoundType::Array(b))
+        | (JavaType::Nullable(c), JavaType::Nullable(s), BoundType::Nullable(b)) =>
+            original_parent_argument_matches(c,s,b,program,original_namespace),
+        (JavaType::Intersection(c), JavaType::Intersection(s), BoundType::Intersection(b)) =>
+            c.len() == s.len() && c.len() == b.len() && c.iter().zip(s).zip(b).all(|((c,s),b)|
+                original_parent_argument_matches(c,s,b,program,original_namespace)),
+        (JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(c))),
+         JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(s))),
+         BoundType::Wildcard { is_super:false, bound:Some(b) })
+        | (JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(c))),
+           JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(s))),
+           BoundType::Wildcard { is_super:true, bound:Some(b) }) =>
+            original_parent_argument_matches(c,s,b,program,original_namespace),
+        _ => false,
+    }
+}
+
+/// The saved parent's binding was selected in ORIGINAL header scope. Its
+/// immutable namespace is used only as a declaration census, never for rebind.
 fn original_provider_parents_match(
-    current: &TypeDecl,
-    saved: &TypeDecl,
-    saved_unit: &Program,
-    program: &Program,
+    current: &TypeDecl, saved: &TypeDecl, saved_unit: &Program,
+    program: &Program, original_namespace: &Program,
     hierarchy: &crate::instantiated_native_ancestry::BoundHierarchy,
 ) -> bool {
     if current.extends.is_some() != saved.extends.is_some()
-        || current.implements.len() != saved.implements.len()
-    {
-        return false;
-    }
-    let Some(names) = &saved.source_names else {
-        return false;
-    };
-    for (position, (current, saved)) in current
-        .extends
-        .iter()
-        .chain(&current.implements)
-        .zip(saved.extends.iter().chain(&saved.implements))
-        .enumerate()
-    {
+        || current.implements.len() != saved.implements.len() { return false; }
+    let Some(names) = &saved.source_names else { return false; };
+    for (position, (current, saved)) in current.extends.iter().chain(&current.implements)
+        .zip(saved.extends.iter().chain(&saved.implements)).enumerate() {
         let Ok(bound) = hierarchy.original_parent_binding(saved_unit, &names.canonical, position)
-        else {
+            else { return false; };
+        let current = crate::parser::parse_hierarchy_type(current);
+        let saved = crate::parser::parse_hierarchy_type(saved);
+        if !original_parent_argument_matches(&current,&saved,&bound,program,original_namespace) {
             return false;
-        };
-        let (
-            JavaType::Named {
-                name: current_name,
-                args: current_args,
-            },
-            JavaType::Named {
-                args: saved_args, ..
-            },
-        ) = (
-            crate::parser::parse_hierarchy_type(current),
-            crate::parser::parse_hierarchy_type(saved),
-        )
-        else {
-            return false;
-        };
-        let BoundType::Named {
-            owner,
-            args: bound_args,
-        } = bound
-        else {
-            return false;
-        };
-        // No generic argument substitution/qualification policy is introduced
-        // here. Unchanged trees keep their original instantiated TYPE witness.
-        if current_args != saved_args || current_args.len() != bound_args.len() {
-            return false;
-        }
-        if current == saved {
-            continue;
-        }
-        match owner {
-            BoundOwner::Source(expected) => {
-                let actual = source_types(program)
-                    .into_iter()
-                    .filter(|ty| {
-                        ty.name == current_name
-                            || ty
-                                .source_names
-                                .as_ref()
-                                .is_some_and(|names| names.canonical == current_name)
-                    })
-                    .collect::<Vec<_>>();
-                let [actual] = actual.as_slice() else {
-                    return false;
-                };
-                let Some(actual_names) = &actual.source_names else {
-                    return false;
-                };
-                if actual_names.canonical != expected
-                    || actual_names
-                        .original_declaration
-                        .as_ref()
-                        .is_none_or(|id| !id.matches_type_declaration(actual))
-                {
-                    return false;
-                }
-                // The current alias must retain the SAME original parent
-                // declaration, not just a matching leaf/canonical spelling.
-                let original = source_types(saved_unit)
-                    .into_iter()
-                    .filter(|ty| {
-                        ty.source_names
-                            .as_ref()
-                            .is_some_and(|names| names.canonical == expected)
-                    })
-                    .collect::<Vec<_>>();
-                let [original] = original.as_slice() else {
-                    return false;
-                };
-                if actual.source_names != original.source_names
-                    || actual.original_declaration != original.original_declaration
-                {
-                    return false;
-                }
-            }
-            BoundOwner::Native(facet) => {
-                let canonical = match facet {
-                    NativeFacet::Object => "java.util.Spliterator",
-                    NativeFacet::OfPrimitive => "java.util.Spliterator.OfPrimitive",
-                    NativeFacet::Int => "java.util.Spliterator.OfInt",
-                    NativeFacet::Long => "java.util.Spliterator.OfLong",
-                    NativeFacet::Double => "java.util.Spliterator.OfDouble",
-                };
-                // Only explicit canonical native qualification is new here;
-                // a short spelling must remain the attested original tree.
-                if current_name != canonical {
-                    return false;
-                }
-            }
-            BoundOwner::External(expected) => {
-                if current_name != expected {
-                    return false;
-                }
-            }
         }
     }
     true
+}
+
+/// Normalize only positively replayed written TYPE fields. The caller supplies
+/// the immutable lexical scope (provider ctor body versus caller arguments).
+fn replay_written_type<F: FnMut(&JavaType) -> Option<BoundType>>(
+    current: &mut JavaType, saved: &JavaType, bind: &mut F,
+    program: &Program, namespace: &Program,
+) -> bool {
+    if current == saved { return true; }
+    let Some(bound) = bind(saved) else { return false; };
+    if !original_parent_argument_matches(current,saved,&bound,program,namespace) { return false; }
+    *current = saved.clone(); true
+}
+fn replay_written_params<F: FnMut(&JavaType) -> Option<BoundType>>(
+    current: &[Param], saved: &[Param], bind: &mut F, program: &Program, namespace: &Program,
+) -> bool {
+    if current.len()!=saved.len() { return false; }
+    let mut projected=current.to_vec();
+    for (index,(actual,original)) in projected.iter_mut().zip(saved).enumerate() {
+        if !replay_written_type(&mut actual.ty,&original.ty,bind,program,namespace) || actual!=original {
+            #[cfg(test)]
+            eprintln!("SOURCE_INGRESS_CTOR_PARAM_DETAIL index={} name_equal={} source_name_equal={} binding_equal={} varargs_equal={} current_type={:?} original_type={:?}",
+                index,current[index].name==original.name,current[index].source_name==original.source_name,
+                current[index].binding==original.binding,current[index].is_varargs==original.is_varargs,
+                current[index].ty,original.ty);
+            let _=index;
+            return false;
+        }
+    }
+    true
+}
+fn replay_written_type_list<F: FnMut(&JavaType) -> Option<BoundType>>(
+    current: &mut [JavaType], saved: &[JavaType], bind: &mut F, program:&Program, namespace:&Program,
+) -> bool {
+    current.len()==saved.len() && current.iter_mut().zip(saved).all(|(c,s)|replay_written_type(c,s,bind,program,namespace))
+}
+fn replay_written_exprs<F: FnMut(&JavaType) -> Option<BoundType>>(
+    current:&mut [Expr],saved:&[Expr],bind:&mut F,program:&Program,namespace:&Program,
+)->bool {
+    current.len()==saved.len() && current.iter_mut().zip(saved).all(|(c,s)|replay_written_expr(c,s,bind,program,namespace))
+}
+fn replay_written_expr<F: FnMut(&JavaType) -> Option<BoundType>>(
+    current:&mut Expr,saved:&Expr,bind:&mut F,program:&Program,namespace:&Program,
+)->bool {
+    match (current,saved) {
+        (Expr::Cast{ty:c,expr:ce,..},Expr::Cast{ty:s,expr:se,..})
+        |(Expr::InstanceOf{ty:c,expr:ce,..},Expr::InstanceOf{ty:s,expr:se,..})=>
+            replay_written_type(c,s,bind,program,namespace)&&replay_written_expr(ce,se,bind,program,namespace),
+        (Expr::ClassLiteral(c,_),Expr::ClassLiteral(s,_))=>replay_written_type(c,s,bind,program,namespace),
+        (Expr::Call{type_args:c,args:ca,receiver:cr,..},Expr::Call{type_args:s,args:sa,receiver:sr,..})=> {
+            if !replay_written_type_list(c,s,bind,program,namespace) || !replay_written_exprs(ca,sa,bind,program,namespace){return false;}
+            match(cr,sr){(Some(c),Some(s))=>replay_written_expr(c,s,bind,program,namespace),(None,None)=>true,_=>false}
+        }
+        (Expr::New{ty:c,args:ca,qualifier:cq,body:None,..},Expr::New{ty:s,args:sa,qualifier:sq,body:None,..})=> {
+            if !replay_written_type(c,s,bind,program,namespace)||!replay_written_exprs(ca,sa,bind,program,namespace){return false;}
+            match(cq,sq){(Some(c),Some(s))=>replay_written_expr(c,s,bind,program,namespace),(None,None)=>true,_=>false}
+        }
+        (Expr::ArrayCreation{element_type:c,dimensions:cd,initializer:ci},Expr::ArrayCreation{element_type:s,dimensions:sd,initializer:si})=> {
+            if !replay_written_type(c,s,bind,program,namespace)||!replay_written_exprs(cd,sd,bind,program,namespace){return false;}
+            match(ci,si){(Some(c),Some(s))=>replay_written_exprs(c,s,bind,program,namespace),(None,None)=>true,_=>false}
+        }
+        (Expr::ArrayInitializer(c),Expr::ArrayInitializer(s))=>replay_written_exprs(c,s,bind,program,namespace),
+        (Expr::FieldAccess(c,..),Expr::FieldAccess(s,..))
+        |(Expr::Unary{expr:c,..},Expr::Unary{expr:s,..})=>replay_written_expr(c,s,bind,program,namespace),
+        (Expr::ArrayAccess(ca,cb),Expr::ArrayAccess(sa,sb))
+        |(Expr::Binary{left:ca,right:cb,..},Expr::Binary{left:sa,right:sb,..})=>
+            replay_written_expr(ca,sa,bind,program,namespace)&&replay_written_expr(cb,sb,bind,program,namespace),
+        (Expr::Ternary{condition:c,then_expr:ct,else_expr:ce,..},Expr::Ternary{condition:s,then_expr:st,else_expr:se,..})=>
+            replay_written_expr(c,s,bind,program,namespace)&&replay_written_expr(ct,st,bind,program,namespace)&&replay_written_expr(ce,se,bind,program,namespace),
+        (Expr::Lambda{params:cp,body:cb,..},Expr::Lambda{params:sp,body:sb,..})=> {
+            if cp.len()!=sp.len(){return false;}
+            for(c,s)in cp.iter_mut().zip(sp){
+                // Implicit SAM annotations retain the separate logical callback
+                // replay. They are not written TYPE sites in this projector.
+                match(&mut c.ty,&s.ty){(Some(c),Some(s))=>if !replay_written_type(c,s,bind,program,namespace){return false;},(None,Some(_))=>return false,_=>{}}
+            }
+            match(cb,sb){(LambdaBody::Expr(c),LambdaBody::Expr(s))=>replay_written_expr(c,s,bind,program,namespace),
+                (LambdaBody::Block(c),LambdaBody::Block(s))=>replay_written_block(c,s,bind,program,namespace),_=>false}
+        }
+        (Expr::MethodReference{receiver:Some(c),..},Expr::MethodReference{receiver:Some(s),..})=>replay_written_expr(c,s,bind,program,namespace),
+        // Anonymous/local declarations have their own lexical scopes. Leave
+        // them unchanged so final whole-syntax equality refuses any drift.
+        _=>true,
+    }
+}
+fn replay_written_block<F: FnMut(&JavaType) -> Option<BoundType>>(
+    current:&mut Block,saved:&Block,bind:&mut F,program:&Program,namespace:&Program,
+)->bool {
+    if current.statements.len()!=saved.statements.len(){return false;}
+    // A body-local class can shadow the provider's member TYPE scope for
+    // later statements. This slice does not manufacture its lexical binding.
+    if saved.statements.iter().any(|stmt|matches!(stmt,Stmt::LocalType(_))) {
+        return current==saved;
+    }
+    for(c,s)in current.statements.iter_mut().zip(&saved.statements){
+        if !replay_written_stmt(c,s,bind,program,namespace){return false;}
+    }
+    true
+}
+fn replay_written_stmt<F: FnMut(&JavaType) -> Option<BoundType>>(
+    current:&mut Stmt,saved:&Stmt,bind:&mut F,program:&Program,namespace:&Program,
+)->bool {
+    match(current,saved){
+        (Stmt::VarDecl{ty:c,initializer:ci,..},Stmt::VarDecl{ty:s,initializer:si,..})=>{
+            if !replay_written_type(c,s,bind,program,namespace){return false;}
+            match(ci,si){(Some(c),Some(s))=>replay_written_expr(c,s,bind,program,namespace),(None,None)=>true,_=>false}
+        }
+        (Stmt::Assign{target:ct,value:cv},Stmt::Assign{target:st,value:sv})=>
+            replay_written_expr(ct,st,bind,program,namespace)&&replay_written_expr(cv,sv,bind,program,namespace),
+        (Stmt::Expr(c),Stmt::Expr(s))|(Stmt::Throw(c),Stmt::Throw(s))
+        |(Stmt::Return(Some(c)),Stmt::Return(Some(s)))=>replay_written_expr(c,s,bind,program,namespace),
+        (Stmt::If{condition:c,then_block:ct,else_block:ce},Stmt::If{condition:s,then_block:st,else_block:se})=>{
+            if !replay_written_expr(c,s,bind,program,namespace)||!replay_written_block(ct,st,bind,program,namespace){return false;}
+            match(ce,se){(Some(c),Some(s))=>replay_written_block(c,s,bind,program,namespace),(None,None)=>true,_=>false}
+        }
+        (Stmt::While{condition:c,body:cb,..},Stmt::While{condition:s,body:sb,..})
+        |(Stmt::DoWhile{condition:c,body:cb,..},Stmt::DoWhile{condition:s,body:sb,..})=>
+            replay_written_expr(c,s,bind,program,namespace)&&replay_written_block(cb,sb,bind,program,namespace),
+        (Stmt::Block(c),Stmt::Block(s))|(Stmt::LabeledBlock{body:c,..},Stmt::LabeledBlock{body:s,..})=>replay_written_block(c,s,bind,program,namespace),
+        (Stmt::EnhancedFor{var_type:c,iterable:ci,body:cb,..},Stmt::EnhancedFor{var_type:s,iterable:si,body:sb,..})=>
+            replay_written_type(c,s,bind,program,namespace)&&replay_written_expr(ci,si,bind,program,namespace)&&replay_written_block(cb,sb,bind,program,namespace),
+        (Stmt::ConstructorInvocation{args:c,..},Stmt::ConstructorInvocation{args:s,..})=>replay_written_exprs(c,s,bind,program,namespace),
+        (Stmt::For{init:ci,condition:cc,update:cu,body:cb,..},Stmt::For{init:si,condition:sc,update:su,body:sb,..})=>{
+            if ci.len()!=si.len() || !ci.iter_mut().zip(si).all(|(c,s)|replay_written_stmt(c,s,bind,program,namespace))
+                || !replay_written_exprs(cu,su,bind,program,namespace)||!replay_written_block(cb,sb,bind,program,namespace){return false;}
+            match(cc,sc){(Some(c),Some(s))=>replay_written_expr(c,s,bind,program,namespace),(None,None)=>true,_=>false}
+        }
+        (Stmt::Try{resources:cr,body:cb,catches:cc,finally_block:cf},Stmt::Try{resources:sr,body:sb,catches:sc,finally_block:sf})=>{
+            if cr.len()!=sr.len()||cc.len()!=sc.len()||!cr.iter_mut().zip(sr).all(|(c,s)|replay_written_stmt(c,s,bind,program,namespace))
+                ||!replay_written_block(cb,sb,bind,program,namespace){return false;}
+            for(c,s)in cc.iter_mut().zip(sc){if !replay_written_type_list(&mut c.types,&s.types,bind,program,namespace)||!replay_written_block(&mut c.body,&s.body,bind,program,namespace){return false;}}
+            match(cf,sf){(Some(c),Some(s))=>replay_written_block(c,s,bind,program,namespace),(None,None)=>true,_=>false}
+        }
+        _=>true,
+    }
 }
 
 /// Source-only storage-demand replay. This has deliberately LESS authority
@@ -982,6 +1332,7 @@ fn replay_original_birth(
     program: &Program,
     prepared: &PreparedOriginalTypeReplay,
     binding_units: &[Program],
+    facts: &FactSet,
 ) -> Option<TypeDecl> {
     let Expr::New {
         origin,
@@ -1066,7 +1417,7 @@ fn replay_original_birth(
         || current.original_declaration != saved.original_declaration
         || current.type_params != saved.type_params
         || current.type_param_bounds != saved.type_param_bounds
-        || !original_provider_parents_match(current, saved, saved_unit, program, hierarchy)
+        || !original_provider_parents_match(current, saved, saved_unit, program, prepared.namespace(), hierarchy)
         || current.kind != saved.kind
         || current.modifiers != saved.modifiers
         || call.declaring_type != current.name
@@ -1110,13 +1461,6 @@ fn replay_original_birth(
     {
         refuse!("current-new-type-versus-selected-type");
     }
-    let mut current_syntax = expression.clone();
-    if let Expr::New { ty, .. } = &mut current_syntax {
-        *ty = saved_type.clone();
-    }
-    if !same_original_expression(&current_syntax, original) {
-        refuse!("original-new-structure");
-    }
     let constructors = |ty: &TypeDecl| {
         ty.members
             .iter()
@@ -1157,29 +1501,318 @@ fn replay_original_birth(
         != saved_context.named_declaration_at(saved_ctor.span, "constructor_declaration")
         || current_ctor.params.len() != args.len()
         || !current_ctor.type_params.is_empty()
+        || !saved_ctor.type_params.is_empty()
+        || current_ctor.type_param_bounds != saved_ctor.type_param_bounds
         || current_ctor.modifiers != saved_ctor.modifiers
-        || current_ctor.throws != saved_ctor.throws
         || crate::java_signature::source_constructor_rust_name(current, current_ctor)
             != call.rust_name
     {
         refuse!("constructor-declaration-header");
     }
-    if current_ctor.params != replayed_ctor.params {
+    let mut provider_bind = |ty: &JavaType| hierarchy.bind_original_type(saved_unit,&target,ty).ok();
+    let mut throws=current_ctor.throws.clone();
+    if !replay_written_type_list(&mut throws,&saved_ctor.throws,&mut provider_bind,program,prepared.namespace()) {
+        refuse!("constructor-original-throws-type");
+    }
+    if !replay_written_params(&current_ctor.params,&replayed_ctor.params,&mut provider_bind,program,prepared.namespace()) {
         refuse!("constructor-binding-replay-params");
     }
     // Invocation formals belong to the sealed SOURCE symbol declaration,
     // not to the callee body's newly assigned local-binding frame.
-    if saved_ctor.params != call.params {
+    if !replay_written_params(&call.params,&saved_ctor.params,&mut provider_bind,program,prepared.namespace()) {
         refuse!("constructor-selected-symbol-params");
     }
     let (mut current_body, mut saved_body) =
         (current_ctor.body.clone()?, replayed_ctor.body.clone()?);
+    if !replay_written_block(&mut current_body,&saved_body,&mut provider_bind,program,prepared.namespace()) {
+        refuse!("constructor-original-body-type");
+    }
     clear_resolution_block(&mut current_body);
     clear_resolution_block(&mut saved_body);
     if current_body != saved_body {
         refuse!("constructor-binding-replay-body");
     }
+    let mut current_syntax = expression.clone();
+    if let Expr::New { ty, .. } = &mut current_syntax {
+        *ty = saved_type.clone();
+    }
+    let mut original_syntax = original.clone();
+    {
+        // Written TYPEs in constructor arguments belong to the ORIGINAL
+        // caller frame, not the constructed provider's member namespace.
+        let mut caller_bind = |ty: &JavaType| match method {
+            Some(method) => hierarchy.bind_original_method_type(unit,owner,method,ty).ok(),
+            None => hierarchy.bind_original_type(unit,owner,ty).ok(),
+        };
+        if !replay_written_expr(&mut current_syntax,&original_syntax,&mut caller_bind,program,prepared.namespace()) {
+            refuse!("original-new-written-argument-type");
+        }
+    }
+    let Expr::New {
+        args: original_args,
+        ..
+    } = &mut original_syntax
+    else {
+        unreachable!()
+    };
+    if replay_constructor_callback_annotations(
+        args,
+        original_args,
+        &saved_ctor.params,
+        saved_unit,
+        &target,
+        hierarchy,
+        facts,
+    )
+    .is_none()
+        || !same_original_expression(&current_syntax, &original_syntax)
+    {
+        refuse!("original-new-structure");
+    }
     Some((*current).clone())
+}
+
+/// Publish only an actual reference expression edge. Generic Item-domain
+/// edges are deliberately not inputs to this operation.
+fn push_whole_reference_edge(
+    source:NativeSlotKey,target:&NativeSlotKey,catalog:&mut Catalog,
+    edges:&mut Vec<GenericAllocationEdge>,
+) {
+    let parents=|slot:&NativeSlotKey| {
+        let mut parents=Vec::new();
+        for parent in catalog.destinations.iter().filter(|row|row.slot==*slot).map(|row|&row.parent)
+            .chain(catalog.transits.iter().filter(|row|row.slot==*slot).map(|row|&row.parent)) {
+            if !parents.contains(parent){parents.push(parent.clone());}
+        }
+        parents
+    };
+    let (a,b)=(parents(&source),parents(target));
+    if a.len()!=1||a!=b {catalog.unproved_producer(target.clone());return;}
+    let edge=GenericAllocationEdge{source:source.node,source_path:source.path,source_argument:None,
+        target:target.node.clone(),target_path:target.path.clone(),target_argument:None};
+    if !edges.contains(&edge){edges.push(edge);}
+}
+
+/// Transfer a reference value into its real storage root. A fresh constructor
+/// seeds that target through the existing birth receipt; a call aliases only
+/// its selected RETURN slot, never the receiver of a native operation.
+fn collect_whole_reference_value(
+    value:&Expr,original:&Expr,target:&NativeSlotKey,
+    caller:&TypeDecl,frame:&SignatureCallableKey,unit:&Program,original_owner:&TypeDecl,
+    original_method:Option<&MethodDecl>,program:&Program,prepared:&PreparedOriginalTypeReplay,
+    binding_units:&[Program],state:&SignatureConstraintState,
+    hierarchy:&mut crate::instantiated_native_ancestry::BoundHierarchy,
+    plans:&[SourceSpliteratorProtocolPlan],facts:&FactSet,output:&mut Collected,
+    edges:&mut Vec<GenericAllocationEdge>, statement_result_proof:bool,
+) {
+    if !output.catalog.contains_slot(target){return;}
+    if matches!(value,Expr::New{..}) {
+        let provider=replay_original_birth(value,original,unit,
+            &original_owner.source_names.as_ref().unwrap().canonical,original_method,
+            hierarchy,program,prepared,binding_units,facts);
+        if !provider.is_some_and(|provider| {
+            let matches=plans.iter().filter(|plan|plan.owner==provider.name).collect::<Vec<_>>();
+            matches!(matches.as_slice(),[plan] if output.catalog.seed(target,&provider,plan,facts))
+        }) {output.catalog.unproved_producer(target.clone());}
+        return;
+    }
+    if let Expr::Call{resolved,..}=value
+        && !resolved.as_ref().is_some_and(|call|source_types(program).iter().any(|owner|owner.name==call.declaring_type)) {
+        // Only a statement destination already participated in the dedicated
+        // producer/split pass. A fresh formal argument has no such result
+        // slot: do not borrow its header from another call's known producer.
+        if !statement_result_proof {output.catalog.unproved_subtree(target);}
+        return;
+    }
+    let mut projected=value.clone();
+    let mut bind=|ty:&JavaType|match original_method {
+        Some(method)=>hierarchy.bind_original_method_type(unit,&original_owner.source_names.as_ref().unwrap().canonical,method,ty).ok(),
+        None=>hierarchy.bind_original_type(unit,&original_owner.source_names.as_ref().unwrap().canonical,ty).ok(),
+    };
+    if !replay_written_expr(&mut projected,original,&mut bind,program,prepared.namespace())
+        ||!same_original_expression(&projected,original) {
+        output.catalog.unproved_producer(target.clone());return;
+    }
+    if matches!(value,Expr::Literal(Literal::Null)){output.catalog.record_null(target);return;}
+    let source=match value {
+        Expr::Var(..)|Expr::FieldAccess(..)|Expr::ArrayAccess(..)=>
+            value_target_slot(value,caller,frame,state,&output.catalog,program,facts),
+        Expr::Call{..}=>selected_source_return_slot(value,program,state,&output.catalog,
+            prepared,binding_units,hierarchy,facts),
+        _=>None,
+    };
+    if let Some(source)=source {
+        push_whole_reference_edge(source,target,&mut output.catalog,edges);
+    } else {output.catalog.unproved_producer(target.clone());}
+}
+
+/// Whole-header flows follow original reference syntax independently of the
+/// solver's child-domain graph. The original slot bindings remain the type
+/// authority at both ends; no generic child path is stripped or promoted.
+fn collect_original_reference_edges(
+    program:&Program,prepared:&PreparedOriginalTypeReplay,binding_units:&[Program],
+    state:&SignatureConstraintState,hierarchy:&mut crate::instantiated_native_ancestry::BoundHierarchy,
+    plans:&[SourceSpliteratorProtocolPlan],facts:&FactSet,output:&mut Collected,
+)->Vec<GenericAllocationEdge> {
+    let mut edges=Vec::new();
+    for owner in source_types(program) {
+        for member in &owner.members {
+            let (body,id,frame)=match member {
+                Member::Method(method)=>{
+                    let Some(body)=&method.body else{continue;};
+                    let Some(id)=method.original_type_context.as_ref().and_then(|index|index.named_declaration_at(method.span,"method_declaration"))else{continue;};
+                    (body,id,SignatureCallableKey::Method(MethodKey::source_method(owner,method)))
+                }
+                Member::Constructor(ctor)=>{
+                    let Some(body)=&ctor.body else{continue;};
+                    let Some(id)=ctor.original_type_context.as_ref().and_then(|index|index.named_declaration_at(ctor.span,"constructor_declaration"))else{continue;};
+                    (body,id,SignatureCallableKey::Constructor(ConstructorKey::source_constructor(owner,ctor)))
+                }
+                _=>continue,
+            };
+            let Some(original_body)=binding_replayed_body(binding_units,id)else{continue;};
+            let originals=prepared.units().iter().flat_map(|unit|source_types(unit).into_iter().map(move|owner|(unit,owner)))
+                .filter_map(|(unit,owner)|owner.members.iter().find_map(|member|match member {
+                    Member::Method(method) if method.original_type_context.as_ref().and_then(|index|index.named_declaration_at(method.span,"method_declaration"))==Some(id)=>Some((unit,owner,Some(method))),
+                    Member::Constructor(ctor) if ctor.original_type_context.as_ref().and_then(|index|index.named_declaration_at(ctor.span,"constructor_declaration"))==Some(id)=>Some((unit,owner,None)),
+                    _=>None,
+                })).collect::<Vec<_>>();
+            let [(unit,original_owner,original_method)]=originals.as_slice()else{continue;};
+            if owner.source_names!=original_owner.source_names||owner.original_declaration!=original_owner.original_declaration
+                ||owner.kind!=original_owner.kind||owner.modifiers!=original_owner.modifiers
+                ||owner.type_params!=original_owner.type_params||owner.type_param_bounds!=original_owner.type_param_bounds {continue;}
+            let header_matches=match (member,*original_method) {
+                (Member::Method(current),Some(saved))=>{
+                    let replayed=binding_units.iter().flat_map(source_types).flat_map(|owner|&owner.members)
+                        .filter_map(|member|match member {
+                            Member::Method(method) if method.original_type_context.as_ref().and_then(|index|
+                                index.named_declaration_at(method.span,"method_declaration"))==Some(id)=>Some(method),_=>None,
+                        }).collect::<Vec<_>>();
+                    let [replayed]=replayed.as_slice()else{continue;};
+                    let mut bind=|ty:&JavaType|hierarchy.bind_original_method_type(unit,
+                        &original_owner.source_names.as_ref().unwrap().canonical,saved,ty).ok();
+                    let mut result=current.return_type.clone();
+                    let mut throws=current.throws.clone();
+                    current.name==saved.name&&current.modifiers==saved.modifiers
+                        &&current.type_params==saved.type_params&&current.type_param_bounds==saved.type_param_bounds
+                        &&replay_written_params(&current.params,&replayed.params,&mut bind,program,prepared.namespace())
+                        &&replay_written_type(&mut result,&saved.return_type,&mut bind,program,prepared.namespace())
+                        &&replay_written_type_list(&mut throws,&saved.throws,&mut bind,program,prepared.namespace())
+                }
+                (Member::Constructor(current),None)=>{
+                    let saved=original_owner.members.iter().find_map(|member|match member {
+                        Member::Constructor(saved) if saved.original_type_context.as_ref().and_then(|index|
+                            index.named_declaration_at(saved.span,"constructor_declaration"))==Some(id)=>Some(saved),_=>None,
+                    });
+                    let replayed=binding_units.iter().flat_map(source_types).flat_map(|owner|&owner.members)
+                        .filter_map(|member|match member {
+                            Member::Constructor(ctor) if ctor.original_type_context.as_ref().and_then(|index|
+                                index.named_declaration_at(ctor.span,"constructor_declaration"))==Some(id)=>Some(ctor),_=>None,
+                        }).collect::<Vec<_>>();
+                    let (Some(saved),[replayed])=(saved,replayed.as_slice())else{continue;};
+                    let mut bind=|ty:&JavaType|hierarchy.bind_original_type(unit,
+                        &original_owner.source_names.as_ref().unwrap().canonical,ty).ok();
+                    let mut throws=current.throws.clone();
+                    current.modifiers==saved.modifiers&&current.type_params.is_empty()&&saved.type_params.is_empty()
+                        &&current.type_param_bounds==saved.type_param_bounds
+                        &&replay_written_params(&current.params,&replayed.params,&mut bind,program,prepared.namespace())
+                        &&replay_written_type_list(&mut throws,&saved.throws,&mut bind,program,prepared.namespace())
+                }
+                _=>false,
+            };
+            if !header_matches {continue;}
+            let mut original_statements=Vec::new();
+            crate::semantic_analysis::walk_block_stmts(original_body,&mut|stmt|original_statements.push(stmt.clone()));
+            crate::semantic_analysis::walk_block_stmts(body,&mut|stmt|{
+                let (target,value)=match stmt {
+                    Stmt::VarDecl{binding:Some(binding),name,initializer:Some(value),..}=>{
+                        let node=match &frame {
+                            SignatureCallableKey::Method(method)=>SignatureDependencyNode::MethodLocal{method:method.clone(),name:name.clone(),binding:Some(binding.clone())},
+                            SignatureCallableKey::Constructor(constructor)=>SignatureDependencyNode::ConstructorLocal{constructor:constructor.clone(),name:name.clone(),binding:Some(binding.clone())},
+                            _=>return,
+                        };
+                        (Some(NativeSlotKey{node,path:vec![]}),value)
+                    }
+                    Stmt::Return(Some(value))=>{
+                        let SignatureCallableKey::Method(method)=&frame else{return;};
+                        (Some(NativeSlotKey{node:SignatureDependencyNode::MethodReturn{method:method.clone()},path:vec![]}),value)
+                    }
+                    Stmt::Assign{target,value}=>(value_target_slot(target,owner,&frame,state,&output.catalog,program,facts),value),
+                    _=>return,
+                };
+                let Some(target)=target else{return;};
+                if !output.catalog.contains_slot(&target)||matches!(value,Expr::New{..}|Expr::Ternary{..}|Expr::ArrayInitializer(_)|Expr::ArrayCreation{..}){return;}
+                let matches=original_statements.iter().filter(|saved|{
+                    let mut current=stmt.clone();
+                    let mut bind=|ty:&JavaType|match original_method {
+                        Some(method)=>hierarchy.bind_original_method_type(unit,&original_owner.source_names.as_ref().unwrap().canonical,method,ty).ok(),
+                        None=>hierarchy.bind_original_type(unit,&original_owner.source_names.as_ref().unwrap().canonical,ty).ok(),
+                    };
+                    if !replay_written_stmt(&mut current,saved,&mut bind,program,prepared.namespace()){return false;}
+                    let mut saved=(**saved).clone();clear_resolution_stmt(&mut current);clear_resolution_stmt(&mut saved);current==saved
+                }).collect::<Vec<_>>();
+                if matches.is_empty(){output.catalog.unproved_producer(target);return;}
+                let original=match matches[0] {
+                    Stmt::VarDecl{initializer:Some(value),..}|Stmt::Return(Some(value))|Stmt::Assign{value,..}=>value,
+                    _=>return,
+                };
+                collect_whole_reference_value(value,original,&target,owner,&frame,unit,original_owner,*original_method,
+                    program,prepared,binding_units,state,hierarchy,plans,facts,output,&mut edges,true);
+            });
+            let mut original_calls=Vec::new();
+            crate::semantic_analysis::walk_block_exprs(original_body,&mut|expr|{
+                if let Expr::Call{origin,..}=expr{original_calls.push((origin.clone(),expr.clone()));}
+            });
+            crate::semantic_analysis::walk_block_exprs(body,&mut|expr|{
+                let Expr::Call{origin,args,resolved:Some(call),..}=expr else{return;};
+                if !source_types(program).iter().any(|owner|owner.name==call.declaring_type){return;}
+                let Some((callee,method,key))=selected_source_reference_call(expr,program,state,&output.catalog,
+                    prepared,binding_units,hierarchy,facts)else{
+                    // A rejected invocation must not borrow a parameter's
+                    // known producer from another call to the same method.
+                    let key=MethodKey::resolved_call(call);
+                    let targets=output.catalog.bindings.iter().filter_map(|(node,_)|match node {
+                        SignatureDependencyNode::MethodParam{method,..} if method==&key=>
+                            Some(NativeSlotKey{node:node.clone(),path:vec![]}),_=>None,
+                    }).collect::<Vec<_>>();
+                    for target in targets {output.catalog.unproved_subtree(&target);}
+                    return;
+                };
+                let Some(receipt)=&call.invocation else{return;};
+                let candidates=original_calls.iter().filter(|(site,_)|site==origin).collect::<Vec<_>>();
+                let originals=match candidates.as_slice(){[(_,Expr::Call{args,..})]=>Some(args),_=>None};
+                let targets=method.params.iter().enumerate().map(|(index,param)|NativeSlotKey{
+                    node:SignatureDependencyNode::MethodParam{method:key.clone(),name:param.name.clone(),index},path:vec![],
+                }).collect::<Vec<_>>();
+                let valid=matches!(receipt.layout,crate::java_ir::InvocationLayout::Fixed)
+                    &&callee.type_params.is_empty()&&method.type_params.is_empty()
+                    &&!method.params.iter().any(|param|param.is_varargs)
+                    &&receipt.declaration.java_name==method.name
+                    &&args.len()==targets.len()&&originals.is_some_and(|args|args.len()==targets.len());
+                if !valid {
+                    for target in targets {output.catalog.unproved_subtree(&target);}
+                    return;
+                }
+                let saved_id=method.original_type_context.as_ref().and_then(|index|index.named_declaration_at(method.span,"method_declaration")).unwrap();
+                let saved=prepared.selected_original_method(saved_id).unwrap();
+                let formal_types_match=receipt.declaration.declared_params.len()==saved.method.params.len()
+                    &&call.arg_target_types.len()==saved.method.params.len()
+                    &&saved.method.params.iter().zip(&receipt.declaration.declared_params).zip(&call.arg_target_types).all(|((saved_param,declared),target)|{
+                        let mut bind=|ty|hierarchy.bind_original_method_type(saved.unit,&saved.owner.source_names.as_ref().unwrap().canonical,saved.method,ty).ok();
+                        bind(&saved_param.ty).is_some()&&bind(&saved_param.ty)==bind(&declared.ty)&&bind(&saved_param.ty)==bind(target)
+                    });
+                if !formal_types_match {
+                    for target in targets {output.catalog.unproved_subtree(&target);}
+                    return;
+                }
+                for ((value,original),target) in args.iter().zip(originals.unwrap()).zip(targets) {
+                    collect_whole_reference_value(value,original,&target,owner,&frame,unit,original_owner,*original_method,
+                        program,prepared,binding_units,state,hierarchy,plans,facts,output,&mut edges,false);
+                }
+            });
+        }
+    }
+    edges
 }
 
 /// Collect from retained originals and the existing real storage graph. No
@@ -1203,6 +1836,9 @@ pub(super) fn collect(
             .push("SOURCE Spliterator ingress requires retained ORIGINAL units".into());
         return output;
     };
+    #[cfg(test)]
+    let foreign_item_trace = std::env::var_os("RNG_FOREIGN_ITEM_TRACE").is_some()
+        && source_types(program).iter().any(|ty|ty.source_names.as_ref().is_some_and(|n|n.canonical=="caller.Probe"));
     if !prepared.matches_current_declaration_census(program)
         || prepared.namespace().package != program.package
         || prepared.namespace().imports != program.imports
@@ -1210,6 +1846,9 @@ pub(super) fn collect(
         output
             .unresolved
             .push("SOURCE Spliterator ingress original namespace/census changed".into());
+        #[cfg(test)]
+        if foreign_item_trace { eprintln!("RNG_FOREIGN_ITEM_COLLECT early=namespace-census census_equal={} package_equal={} imports_equal={}",
+            prepared.matches_current_declaration_census(program),prepared.namespace().package==program.package,prepared.namespace().imports==program.imports); }
         return output;
     }
     let units = prepared.units().iter().collect::<Vec<_>>();
@@ -1355,6 +1994,7 @@ pub(super) fn collect(
         );
     }
     let plans = crate::java_spliterator_plan::plan(program, facts, usage);
+    output.catalog.register_source_transits(program,prepared,&hierarchy,&plans,facts);
     // Reuse the resolver's exact binding assignment on sealed-input clones.
     // Current IDs remain checked; this does not erase them for comparison.
     let binding_units = prepared
@@ -1372,7 +2012,7 @@ pub(super) fn collect(
         &binding_units,
         &mut output,
     );
-    let edges = collection_storage_edges(state, usage, CollectionStorageEdgeKind::All)
+    let mut edges = collection_storage_edges(state, usage, CollectionStorageEdgeKind::All)
         .into_iter()
         // collection_storage_edges starts with the generic-bound qualifier
         // schedule. Those are not evidence that one runtime header moved.
@@ -1383,29 +2023,20 @@ pub(super) fn collect(
                 CollectionStorageProjection::Value | CollectionStorageProjection::Alias
             )
         })
-        .flat_map(|(left, right, _, _)| {
-            let forward = GenericAllocationEdge {
+        .map(|(left, right, _, _)| {
+            GenericAllocationEdge {
                 source: left.0.clone(),
                 source_path: left.1.clone(),
                 source_argument: Some(left.2.clone()),
                 target: right.0.clone(),
                 target_path: right.1.clone(),
                 target_argument: Some(right.2.clone()),
-            };
-            // Existing top-level alias/domain handling is unchanged. A
-            // conditional unknown reference is blocked BEFORE this graph;
-            // these symmetric joins cannot certify such a branch's producer.
-            let reverse = GenericAllocationEdge {
-                source: right.0,
-                source_path: right.1,
-                source_argument: Some(right.2),
-                target: left.0,
-                target_path: left.1,
-                target_argument: Some(left.2),
-            };
-            [forward, reverse]
+            }
         })
         .collect::<Vec<_>>();
+    for edge in collect_original_reference_edges(program,prepared,&binding_units,state,&mut hierarchy,&plans,facts,&mut output) {
+        if !edges.contains(&edge){edges.push(edge);}
+    }
     loop {
         let before = output.catalog.demands.len();
         output.catalog.propagate(&edges);
@@ -1453,6 +2084,21 @@ pub(super) fn collect(
         }
     }
     output.catalog.propagate(&edges);
+    output.catalog.reject_unproved_inputs(&edges);
+    // Split is a fresh result, not a value-alias edge. Its positive transfer
+    // above required the closed body proof; invalidating the receiver must
+    // nevertheless invalidate every result derived from that receiver.
+    loop {
+        let before=output.catalog.unproved_producers.len();
+        for transfer in &split_transfers {
+            if !output.catalog.demands.iter().any(|origin|origin.slot==transfer.receiver) {
+                output.catalog.unproved_producer(transfer.produced.clone());
+            }
+        }
+        output.catalog.propagate(&edges);
+        output.catalog.reject_unproved_inputs(&edges);
+        if before==output.catalog.unproved_producers.len(){break;}
+    }
     output.nullable_split_results.retain(|slot| {
         output
             .catalog
@@ -1460,6 +2106,36 @@ pub(super) fn collect(
             .iter()
             .any(|demand| demand.slot == *slot)
     });
+    #[cfg(test)]
+    if foreign_item_trace {
+        let current=source_types(program);
+        let original=source_types(prepared.namespace());
+        let declarations=current.iter().filter(|ty|ty.source_names.as_ref().is_some_and(|n|
+            matches!(n.canonical.as_str(),"caller.Probe"|"caller.Probe.Cursor"|"foreign.Item")))
+            .map(|ty| {
+                let names=ty.source_names.as_ref().unwrap();
+                let saved=original.iter().filter(|s|s.source_names.as_ref().is_some_and(|n|n.canonical==names.canonical)).collect::<Vec<_>>();
+                (ty.name.as_str(),names.canonical.as_str(),saved.len(),saved.len()==1
+                    &&saved[0].source_names==ty.source_names&&saved[0].original_declaration==ty.original_declaration)
+            }).collect::<Vec<_>>();
+        let native_item_count=current.iter().filter(|ty|ty.source_names.as_ref().is_some_and(|n|n.canonical=="foreign.Item")).count();
+        let parent_bound=facts.source_spliterator_ancestry.origins.iter().filter(|o|o.original_owner=="caller.Probe.Cursor")
+            .map(|o|(&o.owner,&o.original_owner,&o.native_parents)).collect::<Vec<_>>();
+        let selected_plans=plans.iter().filter(|p|p.ancestry.original_owner=="caller.Probe.Cursor")
+            .map(|p|(&p.owner,&p.native_item,&p.native_action,&p.native_split,&p.physical_native_split,p.native_defaults_only,
+                [SpliteratorOperation::Advance,SpliteratorOperation::Bulk,SpliteratorOperation::Split].map(|op|p.selected_operation(op).is_some()),p.provider_storage_demand))
+            .collect::<Vec<_>>();
+        let bindings=output.catalog.bindings.iter().filter(|(_,b)|format!("{b:?}").contains("foreign.Item")).collect::<Vec<_>>();
+        let destinations=output.catalog.destinations.iter().filter(|d|format!("{:?}",d.parent).contains("foreign.Item"))
+            .map(|d|(&d.slot,&d.parent)).collect::<Vec<_>>();
+        let lineage=output.catalog.demands.iter().filter(|d|d.original_provider=="caller.Probe.Cursor")
+            .map(|d|(&d.slot,&d.provider)).collect::<Vec<_>>();
+        let unproved=output.catalog.unproved_producers.iter().filter(|slot|destinations.iter().any(|(s,_)|**s==**slot)).collect::<Vec<_>>();
+        let relevant_edges=edges.iter().filter(|edge|destinations.iter().any(|(slot,_)|
+            (slot.node==edge.source&&slot.path==edge.source_path)||(slot.node==edge.target&&slot.path==edge.target_path)))
+            .map(|edge|(&edge.source,&edge.source_path,&edge.target,&edge.target_path)).collect::<Vec<_>>();
+        eprintln!("RNG_FOREIGN_ITEM_COLLECT nativeItemCount={native_item_count} declarations={declarations:?} parentBound={parent_bound:?} plans={selected_plans:?} originalBindingJoins={bindings:?} destinations={destinations:?} lineage={lineage:?} unproved={unproved:?} edges={relevant_edges:?} unresolved={:?}",output.unresolved.iter().take(12).collect::<Vec<_>>());
+    }
     output
 }
 
@@ -1563,6 +2239,7 @@ fn closed_current_split_family(
             program,
             prepared,
             binding_units,
+            facts,
         )
         .is_none_or(|provider| provider.name != demand.provider)
         {
@@ -1598,7 +2275,10 @@ fn project_proved_return_new_types(
 ) {
     for stmt in statements {
         match stmt {
-            Stmt::Return(Some(Expr::New { origin, ty, .. })) => {
+            Stmt::Return(Some(Expr::New { origin, ty, .. }))
+            |Stmt::VarDecl{initializer:Some(Expr::New{origin,ty,..}),..}
+            |Stmt::Assign{value:Expr::New{origin,ty,..},..}
+            |Stmt::Expr(Expr::New{origin,ty,..}) => {
                 if let Some((_, original)) = projections
                     .iter()
                     .find(|(span, _)| Some(*span) == origin.source_span())
@@ -1881,29 +2561,21 @@ fn collect_method_births(
                         value,
                     ),
                     Stmt::Assign { target, value } => {
-                        (frame_target_slot(target, owner, &frame, state), value)
+                        (value_target_slot(target, owner, &frame, state,&output.catalog,program,facts), value)
                     }
                     _ => return,
                 };
                 let Some(slot) = slot else {
                     return;
                 };
-                if !output.catalog.destinations.iter().any(|destination| {
-                    destination.slot.node == slot.node
-                        && destination.slot.path.starts_with(&slot.path)
-                }) {
+                if !output.catalog.has_slot_under(&slot) {
                     return;
                 }
                 let mut process_leaf = |slot: &NativeSlotKey,
                                         value: &Expr,
                                         original_leaf: Option<&Expr>,
                                         context: &str| {
-                    if !output
-                        .catalog
-                        .destinations
-                        .iter()
-                        .any(|destination| destination.slot == *slot)
-                    {
+                    if !output.catalog.contains_slot(slot) {
                         return;
                     }
                     if matches!(value, Expr::Literal(Literal::Null)) {
@@ -1915,12 +2587,17 @@ fn collect_method_births(
                                 "conditional null leaf differs from ORIGINAL producer at {slot:?}"
                             ));
                         }
+                        output.catalog.record_null(slot);
                         return;
                     }
-                    if matches!(value, Expr::Var(..) | Expr::FieldAccess(..)) {
+                    if matches!(value, Expr::Var(..) | Expr::FieldAccess(..) | Expr::ArrayAccess(..)) {
                         if original_leaf.is_some() {
                             output.catalog.unproved_producer(slot.clone());
                             output.unresolved.push(format!("{context} alias has no independent SOURCE producer proof at {slot:?}"));
+                        }
+                        if value_target_slot(value,owner,&frame,state,&output.catalog,program,facts).is_none_or(|source|!output.catalog.contains_slot(&source)) {
+                            output.catalog.unproved_producer(slot.clone());
+                            output.unresolved.push(format!("unregistered original reference input at {slot:?}"));
                         }
                         // Top-level real alias/field handling remains unchanged.
                         return;
@@ -1942,6 +2619,15 @@ fn collect_method_births(
                                 .iter()
                                 .any(|owner| owner.name == call.declaring_type)
                         });
+                        if source_call {
+                            let original=original_calls.iter().filter(|(site,_)|site==origin).collect::<Vec<_>>();
+                            if selected_source_return_slot(value,program,state,&output.catalog,prepared,binding_units,hierarchy,facts).is_none()
+                                ||!matches!(original.as_slice(),[(_,saved)] if same_original_expression(value,saved)) {
+                                output.catalog.unproved_producer(slot.clone());
+                                output.unresolved.push(format!("unproved original concrete SOURCE return transport at {slot:?}"));
+                            }
+                            return;
+                        }
                         let Some(receiver) = receiver else {
                             if !source_call {
                                 output.catalog.unproved_producer(slot.clone());
@@ -1951,7 +2637,7 @@ fn collect_method_births(
                             }
                             return;
                         };
-                        let Some(receiver_slot) = frame_target_slot(receiver, owner, &frame, state)
+                        let Some(receiver_slot) = value_target_slot(receiver, owner, &frame, state,&output.catalog,program,facts)
                         else {
                             if !source_call {
                                 output.catalog.unproved_producer(slot.clone());
@@ -2043,6 +2729,7 @@ fn collect_method_births(
                         program,
                         prepared,
                         binding_units,
+                        facts,
                     ) else {
                         output.catalog.unproved_producer(slot.clone());
                         output.unresolved.push(format!(
@@ -2156,31 +2843,7 @@ fn collect_field_birth(
         },
         path: vec![],
     };
-    if !output
-        .catalog
-        .destinations
-        .iter()
-        .any(|destination| destination.slot == slot)
-    {
-        return;
-    }
-    let Some(value) = &field.initializer else {
-        return;
-    };
-    if !matches!(value, Expr::New { .. }) {
-        let proved_source_call = matches!(value, Expr::Call { resolved: Some(call), .. }
-            if source_types(program).iter().any(|owner| owner.name == call.declaring_type));
-        if !proved_source_call
-            && !matches!(
-                value,
-                Expr::Literal(Literal::Null) | Expr::Var(..) | Expr::FieldAccess(..)
-            )
-        {
-            output.catalog.unproved_producer(slot.clone());
-            output
-                .unresolved
-                .push(format!("unproved field value producer for {slot:?}"));
-        }
+    if !output.catalog.contains_slot(&slot) {
         return;
     }
     let Some(origin) = state.original_storage_origins.get(&slot.node) else {
@@ -2203,6 +2866,25 @@ fn collect_field_birth(
             "missing/ambiguous original field birth for {slot:?}"
         ));
         return;
+    };
+    let value=match (&field.initializer,&original.initializer) {
+        (None,None)=>{output.catalog.record_null(&slot);return;},
+        (Some(value),Some(saved)) if !matches!(value,Expr::New{..})=>{
+            let known=match value {
+                Expr::Literal(Literal::Null)=>true,
+                Expr::Var(name,_)=>field_key_for_resolved_source(state,&owner.name,name)
+                    .is_some_and(|field|output.catalog.contains_slot(&NativeSlotKey{node:SignatureDependencyNode::Field{field},path:vec![]})),
+                Expr::Call{..}=>selected_source_return_slot(value,program,state,&output.catalog,prepared,binding_units,hierarchy,facts).is_some(),
+                _=>false,
+            };
+            if !known||!same_original_expression(value,saved){
+                output.catalog.unproved_producer(slot.clone());
+                output.unresolved.push(format!("unproved ORIGINAL field reference input at {slot:?}"));
+            }else if matches!(value,Expr::Literal(Literal::Null)){output.catalog.record_null(&slot);}
+            return;
+        },
+        (Some(value @ Expr::New{..}),Some(_))=>value,
+        _=>{output.catalog.unproved_producer(slot.clone());return;},
     };
     let replayed_values = binding_units
         .iter()
@@ -2228,7 +2910,9 @@ fn collect_field_birth(
         program,
         prepared,
         binding_units,
+        facts,
     ) else {
+        output.catalog.unproved_producer(slot.clone());
         output.unresolved.push(format!(
             "unproved original field constructor replay for {slot:?}"
         ));
@@ -2239,13 +2923,196 @@ fn collect_field_birth(
         .filter(|plan| plan.owner == provider.name)
         .collect::<Vec<_>>();
     let [plan] = candidates.as_slice() else {
+        output.catalog.unproved_producer(slot.clone());
         return;
     };
     if !output.catalog.seed(&slot, &provider, plan, facts) {
+        output.catalog.unproved_producer(slot.clone());
         output
             .unresolved
             .push(format!("field protocol/facet refusal for {slot:?}"));
     }
+}
+
+fn selected_source_return_slot(
+    value:&Expr,program:&Program,state:&SignatureConstraintState,catalog:&Catalog,
+    prepared:&PreparedOriginalTypeReplay,binding_units:&[Program],
+    hierarchy:&mut crate::instantiated_native_ancestry::BoundHierarchy,facts:&FactSet,
+)->Option<NativeSlotKey>{
+    let (_,_,key)=selected_source_reference_call(value,program,state,catalog,prepared,binding_units,hierarchy,facts)?;
+    let result=NativeSlotKey{node:SignatureDependencyNode::MethodReturn{method:key},path:vec![]};
+    catalog.contains_slot(&result).then_some(result)
+}
+
+fn selected_source_reference_call<'a>(
+    value:&Expr,program:&'a Program,state:&SignatureConstraintState,catalog:&Catalog,
+    prepared:&PreparedOriginalTypeReplay,binding_units:&[Program],
+    hierarchy:&mut crate::instantiated_native_ancestry::BoundHierarchy,facts:&FactSet,
+)->Option<(&'a TypeDecl,&'a MethodDecl,MethodKey)>{
+    let Expr::Call{resolved:Some(call),args,..}=value else{return None;};
+    if !call.invocation_is_consistent()||call.invocation.is_none()||call.arg_target_types.len()!=args.len(){return None;}
+    let key=MethodKey::resolved_call(call);
+    if !state.methods.contains_key(&key){return None;}
+    let key_ref=&key;
+    let selected=source_types(program).into_iter().filter(|ty|ty.name==call.declaring_type)
+        .flat_map(|ty|ty.members.iter().filter_map(move |member|match member {
+            Member::Method(method) if &MethodKey::source_method(ty,method)==key_ref=>Some((ty,method)),_=>None,
+        })).collect::<Vec<_>>();
+    let [(owner,method)]=selected.as_slice() else{return None;};
+    let id=method.original_type_context.as_ref()?.named_declaration_at(method.span,"method_declaration")?;
+    let saved=prepared.selected_original_method(id)?;
+    // This bounded body-replay lane has no immutable overload-resolution
+    // receipt. A consistent current receipt alone cannot choose among an
+    // original overload family (including inherited SOURCE alternatives).
+    let unique=|owner:&TypeDecl|owner.members.iter().filter(|member|
+        matches!(member,Member::Method(candidate) if candidate.name==saved.method.name)).count()==1;
+    if !unique(owner)||!unique(saved.owner)||!owner.type_params.is_empty()||!method.type_params.is_empty()
+        ||method.params.iter().any(|param|param.is_varargs)||method.params.len()!=args.len()
+        ||!matches!(call.invocation.as_ref()?.layout,crate::java_ir::InvocationLayout::Fixed)
+    {return None;}
+    for (ordinal,_) in saved.owner.extends.iter().chain(&saved.owner.implements).enumerate() {
+        match hierarchy.original_parent_binding(saved.unit,&saved.owner.source_names.as_ref()?.canonical,ordinal).ok()? {
+            BoundType::Named{owner:BoundOwner::Native(_),..}=>{},
+            BoundType::Named{owner:BoundOwner::External(ref name),..} if name=="java.lang.Object"=>{},
+            _=>return None,
+        }
+    }
+    let Expr::Call{origin,..}=value else{return None;};
+    if origin.original_site().is_none_or(|site|site.original_name()!=saved.method.name)
+        ||!source_getter_receiver_matches_original_owner(value,saved.owner,program,state,catalog,prepared,facts){return None;}
+    let replayed=binding_units.iter().flat_map(source_types).flat_map(|owner|&owner.members)
+        .filter_map(|member|match member{Member::Method(method) if method.original_type_context.as_ref()
+            .and_then(|context|context.named_declaration_at(method.span,"method_declaration"))==Some(id)=>Some(method),_=>None}).collect::<Vec<_>>();
+    let [replayed]=replayed.as_slice() else{return None;};
+    if method.params.len()!=replayed.params.len()||method.params.iter().zip(&replayed.params)
+        .any(|(a,b)|a.name!=b.name||a.binding!=b.binding){return None;}
+    let original_name=&saved.owner.source_names.as_ref()?.canonical;
+    if owner.source_names!=saved.owner.source_names ||owner.original_declaration!=saved.owner.original_declaration
+        ||owner.kind!=saved.owner.kind||owner.modifiers!=saved.owner.modifiers
+        ||owner.type_params!=saved.owner.type_params||owner.type_param_bounds!=saved.owner.type_param_bounds
+        ||owner.permits!=saved.owner.permits
+        ||!original_provider_parents_match(owner,saved.owner,saved.unit,program,prepared.namespace(),hierarchy)
+        ||method.name!=saved.method.name||method.modifiers!=saved.method.modifiers
+        ||method.type_params!=saved.method.type_params||method.type_param_bounds!=saved.method.type_param_bounds
+        ||method.params.len()!=saved.method.params.len()||method.throws.len()!=saved.method.throws.len()
+    {return None;}
+    let mut bound=|ty:&JavaType|hierarchy.bind_original_method_type(saved.unit,original_name,saved.method,ty).ok();
+    if bound(&method.return_type).is_none()||bound(&method.return_type)!=bound(&saved.method.return_type)
+        ||method.params.iter().zip(&saved.method.params).any(|(a,b)|a.source_name!=b.source_name||a.is_varargs!=b.is_varargs
+            ||bound(&a.ty).is_none()||bound(&a.ty)!=bound(&b.ty))
+        ||method.throws.iter().zip(&saved.method.throws).any(|(a,b)|bound(a).is_none()||bound(a)!=bound(b))
+    {return None;}
+    for name in [&owner.name,original_name] {
+        if !source_backend(name,facts)||!crate::native_operation_backend::default_member(
+            name,&saved.method.name,saved.method.params.len(),&call.arg_target_types,facts){return None;}
+    }
+    if matches!(call.kind,crate::java_ir::CallKind::Static)!=saved.method.modifiers.contains(&Modifier::Static){return None;}
+    // Dispatch authority comes from the immutable declaring header, never a
+    // flag added to the current method or a different runtime receiver class.
+    if !(saved.method.modifiers.iter().any(|m|matches!(m,Modifier::Static|Modifier::Final|Modifier::Private))
+        ||saved.owner.modifiers.contains(&Modifier::Final)){return None;}
+    if !source_return_body_matches_original(method,&saved,program,prepared,binding_units,hierarchy,facts){return None;}
+    Some((owner,method,key))
+}
+
+/// Receipt consistency cannot bind a call to its lexical receiver. Join the
+/// actual original receiver storage type before consuming any callee body.
+fn source_getter_receiver_matches_original_owner(
+    value:&Expr,callee:&TypeDecl,program:&Program,state:&SignatureConstraintState,
+    catalog:&Catalog,prepared:&PreparedOriginalTypeReplay,facts:&FactSet,
+)->bool {
+    let Expr::Call{origin,receiver,..}=value else{return false;};
+    let Some(crate::original_java_authority::OriginalExecutableContext::NamedCallable(id))=
+        origin.original_site().map(|site|site.executable_context()) else{return false;};
+    let Some(saved_caller)=prepared.selected_original_method(id) else{return false;};
+    let current=source_types(program).into_iter().flat_map(|owner|owner.members.iter().filter_map(move |member|match member {
+        Member::Method(method) if method.original_type_context.as_ref().and_then(|context|
+            context.named_declaration_at(method.span,"method_declaration"))==Some(id)=>Some((owner,method)),_=>None,
+    })).collect::<Vec<_>>();
+    let [(owner,method)]=current.as_slice() else{return false;};
+    if owner.source_names!=saved_caller.owner.source_names||owner.original_declaration!=saved_caller.owner.original_declaration
+        ||owner.modifiers!=saved_caller.owner.modifiers||owner.type_params!=saved_caller.owner.type_params
+        ||owner.type_param_bounds!=saved_caller.owner.type_param_bounds
+        ||method.name!=saved_caller.method.name||method.modifiers!=saved_caller.method.modifiers
+        ||method.type_params!=saved_caller.method.type_params||method.type_param_bounds!=saved_caller.method.type_param_bounds{return false;}
+    let Some(expected)=callee.source_names.as_ref().map(|names|names.canonical.as_str()) else{return false;};
+    let Some(receiver)=receiver else{return saved_caller.owner.source_names.as_ref().is_some_and(|names|names.canonical==expected);};
+    if matches!(receiver.as_ref(),Expr::This){return saved_caller.owner.source_names.as_ref().is_some_and(|names|names.canonical==expected);}
+    let frame=SignatureCallableKey::Method(MethodKey::source_method(owner,method));
+    let Some(slot)=value_target_slot(receiver,owner,&frame,state,catalog,program,facts) else{return false;};
+    if catalog.conflicting.contains(&slot.node){return false;}
+    let bindings=catalog.bindings.iter().filter(|(node,_)|*node==slot.node).collect::<Vec<_>>();
+    let [row]=bindings.as_slice() else{return false;};
+    let mut bound=&row.1;
+    for index in &slot.path {
+        while let BoundType::Nullable(inner)=bound{bound=inner;}
+        bound=match bound{BoundType::Array(inner)if *index==0=>inner,_=>return false,};
+    }
+    while let BoundType::Nullable(inner)=bound{bound=inner;}
+    matches!(bound,BoundType::Named{owner:BoundOwner::Source(actual),args}if actual==expected&&args.is_empty())
+}
+
+fn statement_new_value(stmt:&Stmt)->Option<&Expr>{
+    match stmt {
+        Stmt::Return(Some(value @ Expr::New{..}))
+        |Stmt::VarDecl{initializer:Some(value @ Expr::New{..}),..}
+        |Stmt::Assign{value:value @ Expr::New{..},..}
+        |Stmt::Expr(value @ Expr::New{..})=>Some(value),
+        _=>None,
+    }
+}
+
+/// Compare the whole getter body, admitting only separately replayed SOURCE
+/// constructor TYPE qualification. Arguments, effects, control flow, bindings
+/// and every unsupported expression remain part of exact equality.
+fn source_return_body_matches_original(
+    current:&MethodDecl,saved:&crate::original_string_type_binding::PreparedOriginalMethod<'_>,
+    program:&Program,prepared:&PreparedOriginalTypeReplay,binding_units:&[Program],
+    hierarchy:&mut crate::instantiated_native_ancestry::BoundHierarchy,facts:&FactSet,
+)->bool {
+    let Some(id)=current.original_type_context.as_ref().and_then(|context|context.named_declaration_at(current.span,"method_declaration")) else{return false;};
+    let (Some(mut a),Some(mut b))=(current.body.clone(),binding_replayed_body(binding_units,id).cloned()) else{return false;};
+    let mut originals=Vec::new();
+    crate::semantic_analysis::walk_block_stmts(&b,&mut |stmt|{
+        if let Some(value @ Expr::New{origin,ty,..})=statement_new_value(stmt){originals.push((origin.source_span(),ty.clone(),value.clone()));}
+    });
+    let mut valid=true;let mut projections=Vec::new();
+    crate::semantic_analysis::walk_block_stmts(&a,&mut |stmt|{
+        let Some(value @ Expr::New{origin,..})=statement_new_value(stmt) else{return;};
+        let matches=originals.iter().filter(|(site,_,_)|site.is_some()&&*site==origin.source_span()).collect::<Vec<_>>();
+        let [(site,ty,original)]=matches.as_slice() else{valid=false;return;};
+        if replay_original_birth(value,original,saved.unit,&saved.owner.source_names.as_ref().unwrap().canonical,
+            Some(saved.method),hierarchy,program,prepared,binding_units,facts).is_none(){valid=false;return;}
+        projections.push((site.unwrap(),ty.clone()));
+    });
+    if !valid{return false;}
+    project_proved_return_new_types(&mut a.statements,&projections);
+    clear_resolution_block(&mut a);clear_resolution_block(&mut b);a==b
+}
+
+fn value_target_slot(
+    expr:&Expr,owner:&TypeDecl,frame:&SignatureCallableKey,state:&SignatureConstraintState,
+    catalog:&Catalog,program:&Program,facts:&FactSet,
+)->Option<NativeSlotKey>{
+    if let Some(slot)=frame_target_slot(expr,owner,frame,state){return Some(slot);}
+    let Expr::FieldAccess(receiver,name,_)=expr else{return None;};
+    let receiver=value_target_slot(receiver,owner,frame,state,catalog,program,facts)?;
+    let mut bindings=catalog.bindings.iter().filter(|(node,_)|*node==receiver.node);
+    let row=bindings.next()?;let mut bound=&row.1;
+    if bindings.next().is_some(){return None;}
+    for index in &receiver.path {
+        while let BoundType::Nullable(inner)=bound {bound=inner;}
+        bound=match bound {BoundType::Array(inner) if *index==0=>inner,_=>return None,};
+    }
+    while let BoundType::Nullable(inner)=bound {bound=inner;}
+    let BoundType::Named{owner:BoundOwner::Source(original_owner),args}=bound else{return None;};
+    if !args.is_empty(){return None;}
+    let owners=source_types(program).into_iter().filter(|ty|ty.source_names.as_ref()
+        .is_some_and(|names|names.canonical==*original_owner)).collect::<Vec<_>>();
+    let [receiver_owner]=owners.as_slice() else{return None;};
+    if !source_backend(&receiver_owner.name,facts)||!source_backend(original_owner,facts){return None;}
+    let field=field_key_for_resolved_source(state,&receiver_owner.name,name)?;
+    Some(NativeSlotKey{node:SignatureDependencyNode::Field{field},path:vec![]})
 }
 
 fn frame_target_slot(
@@ -2634,6 +3501,269 @@ class Probe {
     }
 }
 "#;
+
+    #[test]
+    fn original_constructor_native_callback_annotations_require_exact_selected_formals() {
+        let source = r#"
+import java.util.Spliterator;
+import java.util.function.IntConsumer;
+import java.util.function.ToIntFunction;
+class Port { int nextInt() { return 7; } }
+class Cursor implements Spliterator.OfInt {
+    int remaining;
+    Port source;
+    ToIntFunction<Port> generator;
+    Cursor(int count, Port source, ToIntFunction<Port> generator) {
+        remaining=count; this.source=source; this.generator=generator;
+    }
+    public boolean tryAdvance(IntConsumer action) {
+        java.util.Objects.requireNonNull(action);
+        if (remaining==0) return false;
+        remaining--; action.accept(generator.applyAsInt(source)); return true;
+    }
+    public void forEachRemaining(IntConsumer action) {
+        java.util.Objects.requireNonNull(action);
+        while (remaining>0) { remaining--; action.accept(generator.applyAsInt(source)); }
+    }
+    public Spliterator.OfInt trySplit() {
+        if (remaining<2) return null;
+        int half=remaining/2; remaining-=half; return new Cursor(half,source,generator);
+    }
+    public long estimateSize() { return remaining; }
+    public int characteristics() { return 0; }
+}
+class Probe {
+    static void run() {
+        Port port=new Port();
+        int[] calls={0};
+        IllegalStateException sentinel=new IllegalStateException("generator");
+        Spliterator.OfInt captured=new Cursor(2,port,rng->{
+            calls[0]++; if (calls[0]==1) throw sentinel; return rng.nextInt();
+        });
+    }
+}
+"#;
+        let (program, facts, reps, usage, prepared) = prepared_collector_fixture(source);
+        fn callback_birth(program: &Program) -> Expr {
+            let owner = source_types(program)
+                .into_iter()
+                .find(|ty| {
+                    ty.source_names
+                        .as_ref()
+                        .is_some_and(|names| names.canonical == "Probe")
+                })
+                .expect("original Probe");
+            let method = owner
+                .members
+                .iter()
+                .find_map(|member| match member {
+                    Member::Method(method) if method.name == "run" => Some(method),
+                    _ => None,
+                })
+                .unwrap();
+            let mut births = Vec::new();
+            crate::semantic_analysis::walk_block_exprs(
+                method.body.as_ref().unwrap(),
+                &mut |expr| {
+                    if matches!(expr, Expr::New { args, .. } if args.iter().any(|arg| matches!(arg, Expr::Lambda { .. })))
+                    {
+                        births.push(expr.clone());
+                    }
+                },
+            );
+            assert_eq!(births.len(), 1, "one original callback constructor site");
+            births.pop().unwrap()
+        }
+        let original_units = prepared
+            .units()
+            .iter()
+            .map(|unit| crate::resolve::replay_local_binding_annotations(unit))
+            .collect::<Vec<_>>();
+        let mut current = callback_birth(&program);
+        let mut original = callback_birth(&original_units[0]);
+        clear_resolution_expr(&mut current);
+        clear_resolution_expr(&mut original);
+        let (
+            Expr::New {
+                args: current_args,
+                ty: current_type,
+                ..
+            },
+            Expr::New {
+                args: original_args,
+                ty: original_type,
+                ..
+            },
+        ) = (&current, &mut original)
+        else {
+            unreachable!()
+        };
+        // TYPE qualification is already an independently checked birth rule.
+        *original_type = current_type.clone();
+        assert_eq!(current_args.len(), original_args.len());
+        for (index, (current, original)) in current_args.iter().zip(original_args).enumerate() {
+            if let (
+                Expr::Lambda {
+                    origin,
+                    params,
+                    body,
+                },
+                Expr::Lambda {
+                    origin: old_origin,
+                    params: old_params,
+                    body: old_body,
+                },
+            ) = (current, &mut *original)
+            {
+                assert_eq!(origin, old_origin);
+                assert_eq!(
+                    body, old_body,
+                    "measured original callback body remains unchanged"
+                );
+                assert_eq!(params.len(), old_params.len());
+                for (param, old) in params.iter().zip(old_params) {
+                    assert_eq!(param.binding, old.binding);
+                    assert_eq!(param.name, old.name);
+                    assert_eq!(param.source_name, old.source_name);
+                    assert!(old.ty.is_none(), "fixture parameter is originally implicit");
+                    assert!(
+                        param.ty.is_some(),
+                        "observe actual selected ctor SAM annotation"
+                    );
+                    old.ty = param.ty.clone();
+                }
+            } else {
+                assert_eq!(
+                    current, original,
+                    "non-functional constructor argument {index}"
+                );
+            }
+        }
+        assert_eq!(
+            current, original,
+            "all remaining original/current constructor syntax must match"
+        );
+        let state =
+            collect_signature_constraints_with_representations(&program, &reps, &usage, &facts);
+        let collected = collect(&program, &usage, &facts, Some(&prepared), &state);
+        let captured = state
+            .original_storage_origins
+            .iter()
+            .find_map(|(node, origin)| {
+                (origin.declaration().original_name() == "captured").then_some(node.clone())
+            })
+            .expect("exact original captured destination");
+        let proved = |collected: &Collected| {
+            collected
+                .catalog
+                .demands()
+                .iter()
+                .any(|demand| demand.slot.node == captured && demand.slot.path.is_empty())
+        };
+        assert!(
+            proved(&collected),
+            "selected native ctor SAM annotation replay: {:?}",
+            collected.unresolved
+        );
+
+        fn change_callback(program: &mut Program, change_type: bool) {
+            let owner = program
+                .types
+                .iter_mut()
+                .find(|ty| ty.name == "Probe")
+                .unwrap();
+            let method = owner
+                .members
+                .iter_mut()
+                .find_map(|member| match member {
+                    Member::Method(method) if method.name == "run" => Some(method),
+                    _ => None,
+                })
+                .unwrap();
+            fn change(block: &mut Block, change_type: bool) -> bool {
+                for stmt in &mut block.statements {
+                    match stmt {
+                        Stmt::VarDecl {
+                            initializer: Some(Expr::New { args, .. }),
+                            ..
+                        } => {
+                            for arg in args {
+                                if let Expr::Lambda { params, body, .. } = arg {
+                                    if change_type {
+                                        params[0].ty = Some(JavaType::Named {
+                                            name: "java.lang.String".into(),
+                                            args: vec![],
+                                        });
+                                    } else {
+                                        *body = crate::java_ir::LambdaBody::Expr(Box::new(
+                                            Expr::Literal(Literal::Int(9)),
+                                        ));
+                                    }
+                                    return true;
+                                }
+                            }
+                        }
+                        Stmt::Block(child) => {
+                            if change(child, change_type) {
+                                return true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                false
+            }
+            assert!(change(method.body.as_mut().unwrap(), change_type));
+        }
+        for change_type in [false, true] {
+            let mut changed = program.clone();
+            change_callback(&mut changed, change_type);
+            let rejected = collect(&changed, &usage, &facts, Some(&prepared), &state);
+            assert!(
+                !proved(&rejected),
+                "same origin cannot admit a changed callback body or inferred input type"
+            );
+        }
+        let mut replaced = facts.clone();
+        replaced.external_crate_type_mapping_facts.push(
+            crate::facts::ExternalCrateTypeMappingFact {
+                type_name: "java.util.function.ToIntFunction".into(),
+                rust_type_name: "ToIntFunction".into(),
+                reference_identity_method: None,
+                provenance: FactProvenance::UserOverride,
+            },
+        );
+        assert!(
+            !proved(&collect(
+                &program,
+                &usage,
+                &replaced,
+                Some(&prepared),
+                &state
+            )),
+            "same Rust spelling cannot borrow the default native SAM annotation contract"
+        );
+        let mut replaced_member = facts.clone();
+        replaced_member.external_crate_api_mapping_facts.push(
+            crate::facts::ExternalCrateApiMappingFact {
+                receiver_type: "java.util.function.ToIntFunction".into(),
+                method_name: "applyAsInt".into(),
+                arg_count: Some(1),
+                rust_name: "apply_as_int".into(),
+                provenance: FactProvenance::ExternalLibraryPack,
+            },
+        );
+        assert!(
+            !proved(&collect(
+                &program,
+                &usage,
+                &replaced_member,
+                Some(&prepared),
+                &state
+            )),
+            "same native owner/Rust method spelling cannot borrow a replaced SAM member contract"
+        );
+    }
 
     #[test]
     fn original_source_birth_collector_tracks_storage_and_reports_native_split_selection() {
@@ -3168,6 +4298,10 @@ class Probe {
             ("cursorMetadata", "doubles", vec![]),
             ("cursorMetadata", "refs", vec![]),
             ("abruptCommitsAndReentry", "holder", vec![0]),
+            ("abruptCommitsAndReentry", "i", vec![]),
+            ("abruptCommitsAndReentry", "bulk", vec![]),
+            ("nullEvenExhausted", "refs", vec![]),
+            ("splitting", "refs", vec![]),
         ] {
             let methods = owner
                 .members
@@ -3233,6 +4367,125 @@ class Probe {
             missing.is_empty(),
             "actual staged SOURCE constructor/New/array-cell ingress remains unproved: {missing:?}"
         );
+    }
+
+    #[test]
+    fn constructor_type_replay_preserves_original_formals_body_and_argument_syntax() {
+        let source=r#"
+package sample;
+class Host {
+    interface Item {}
+    static final class Cell implements Item {}
+    static class Cursor {
+        Item saved;
+        Cursor(Item item) {
+            Item local=(Item)item;
+            Item[] values=new Item[]{local};
+            this.saved=values[0];
+        }
+    }
+    static Cursor born(Item item) { return new Cursor((Item)item); }
+}
+"#;
+        let parsed=crate::parser::parse_java_source(source);
+        let raw=parsed.program;
+        let resolved=crate::resolve::resolve_program(&raw,parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let program=&resolved.program;
+        let hierarchy=crate::instantiated_native_ancestry::BoundHierarchy::bind_original_units(&[&raw]).unwrap();
+        let get=|program:&Program| source_types(program).into_iter().find(|ty|
+            ty.source_names.as_ref().is_some_and(|n|n.canonical=="sample.Host.Cursor")).unwrap().clone();
+        let original=get(&raw); let current=get(program);
+        let ctor=|ty:&TypeDecl|ty.members.iter().find_map(|m|match m{Member::Constructor(c)=>Some(c.clone()),_=>None}).unwrap();
+        let saved=ctor(&original); let actual=ctor(&current);
+        let replay=crate::resolve::replay_local_binding_annotations(&raw);
+        let expected=ctor(&get(&replay));
+        assert_ne!(actual.params[0].ty,expected.params[0].ty,"exercise real production nested TYPE qualification");
+        let mut bind=|ty:&JavaType|hierarchy.bind_original_type(&raw,"sample.Host.Cursor",ty).ok();
+        assert!(replay_written_params(&actual.params,&expected.params,&mut bind,program,&raw));
+        // Symbol formals retain their ORIGINAL binding baseline independently
+        // of the body frame; qualification alone must not replace that baseline.
+        let mut selected=saved.params.clone(); selected[0].ty=actual.params[0].ty.clone();
+        assert!(replay_written_params(&selected,&saved.params,&mut bind,program,&raw));
+        let mut body=actual.body.clone().unwrap();let mut saved_body=expected.body.clone().unwrap();
+        assert!(replay_written_block(&mut body,&saved_body,&mut bind,program,&raw));
+        clear_resolution_block(&mut body);clear_resolution_block(&mut saved_body);
+        assert_eq!(body,saved_body,"all non-TYPE statement/argument/binding data remains exact");
+        for field in 0..4 {
+            let mut bad=actual.params.clone();
+            match field {0=>bad[0].ty=JavaType::Named{name:"foreign.Item".into(),args:vec![]},
+                1=>bad[0].name.push_str("changed"),2=>bad[0].is_varargs=true,_=>bad[0].binding=None}
+            assert!(!replay_written_params(&bad,&expected.params,&mut bind,program,&raw));
+        }
+        let mut changed_body=body.clone();changed_body.statements.push(Stmt::Return(None));
+        assert!(!replay_written_block(&mut changed_body,&saved_body,&mut bind,program,&raw));
+        let mut changed_arg=body.clone();
+        let Stmt::VarDecl{initializer:Some(Expr::Cast{expr,..}),..}=&mut changed_arg.statements[0]else{panic!("actual cast initializer")};
+        *expr=Box::new(Expr::Literal(Literal::Null));
+        assert!(replay_written_block(&mut changed_arg,&saved_body,&mut bind,program,&raw));
+        assert_ne!(changed_arg,saved_body,"TYPE projection never approves changed argument semantics");
+        let generic=crate::parser::parse_java_source("class Binder<T> { Binder(T item) {} }").program;
+        let generic_hierarchy=crate::instantiated_native_ancestry::BoundHierarchy::bind_original_units(&[&generic]).unwrap();
+        let mut binder=|ty:&JavaType|generic_hierarchy.bind_original_type(&generic,"Binder",ty).ok();
+        let mut wrong=JavaType::Named{name:"sample.Host.Item".into(),args:vec![]};
+        assert!(!replay_written_type(&mut wrong,&JavaType::Named{name:"T".into(),args:vec![]},&mut binder,program,&raw));
+    }
+
+    #[test]
+    fn original_parent_arguments_replay_exact_nested_and_cross_unit_source_identity() {
+        let item = crate::parser::parse_java_source("package external; public class Item {} ").program;
+        let unit = crate::parser::parse_java_source(r#"
+import java.util.Spliterator;
+import external.Item;
+class Host {
+    static class Local {}
+    static class Cursor implements Spliterator<Local> {}
+    static class Imported implements Spliterator<Item> {}
+    static class Generic<T> implements Spliterator<T> {}
+}
+class Shadow { static class Local {} }
+"#).program;
+        let hierarchy = crate::instantiated_native_ancestry::BoundHierarchy::bind_original_units(&[&unit,&item]).unwrap();
+        let mut namespace=unit.clone(); namespace.types.extend(item.types.clone());
+        let find=|name:&str|source_types(&unit).into_iter().find(|ty|
+            ty.source_names.as_ref().is_some_and(|n|n.canonical==name)).unwrap();
+        let original=find("Host.Cursor");
+        let mut qualified=original.clone();
+        qualified.implements=vec!["Spliterator<Host.Local>".into()];
+        assert!(original_provider_parents_match(&qualified,original,&unit,&namespace,&namespace,&hierarchy),
+            "unchanged short native outer owner must permit proved nested argument qualification");
+        qualified.implements=vec!["java.util.Spliterator<Host.Local>".into()];
+        assert!(original_provider_parents_match(&qualified,original,&unit,&namespace,&namespace,&hierarchy));
+        for wrong in ["Spliterator<Shadow.Local>","Spliterator<foreign.Host.Local>",
+            "Spliterator<Host.Local, Host.Local>","Spliterator<? extends Host.Local>",
+            "Spliterator<Host.Local[]>","Spliterator<long>","foreign.Spliterator<Host.Local>"] {
+            let mut changed=qualified.clone(); changed.implements=vec![wrong.into()];
+            assert!(!original_provider_parents_match(&changed,original,&unit,&namespace,&namespace,&hierarchy),"{wrong}");
+        }
+        let imported=find("Host.Imported"); let mut current=imported.clone();
+        current.implements=vec!["Spliterator<external.Item>".into()];
+        assert!(original_provider_parents_match(&current,imported,&unit,&namespace,&namespace,&hierarchy),
+            "cross-unit declaration census must retain the selected original identity");
+        assert!(!original_provider_parents_match(&current,imported,&unit,&namespace,&unit,&hierarchy),
+            "missing immutable external declaration cannot be inferred from its name");
+        let generic=find("Host.Generic"); let mut changed=generic.clone();
+        changed.implements=vec!["Spliterator<Host.Local>".into()];
+        assert!(!original_provider_parents_match(&changed,generic,&unit,&namespace,&namespace,&hierarchy),
+            "a lexical binder cannot become a SOURCE declaration");
+        let original_arg=JavaType::Named{name:"Local".into(),args:vec![]};
+        let qualified_arg=JavaType::Named{name:"Host.Local".into(),args:vec![]};
+        let bound=BoundType::Named{owner:BoundOwner::Source("Host.Local".into()),args:vec![]};
+        assert!(!original_parent_argument_matches(&JavaType::Nullable(Box::new(qualified_arg.clone())),
+            &original_arg,&bound,&namespace,&namespace),"qualification cannot add a null shell");
+        assert!(!original_parent_argument_matches(&JavaType::Array(Box::new(JavaType::Array(Box::new(qualified_arg)))),
+            &JavaType::Array(Box::new(original_arg)),&BoundType::Array(Box::new(bound)),&namespace,&namespace),
+            "qualification cannot change array rank");
+        let wildcard_saved=crate::parser::parse_hierarchy_type("Box<? extends Local>");
+        let wildcard_changed=crate::parser::parse_hierarchy_type("Box<? super Host.Local>");
+        let wildcard_bound=BoundType::Named{owner:BoundOwner::External("Box".into()),args:vec![BoundType::Wildcard{
+            is_super:false,bound:Some(Box::new(BoundType::Named{owner:BoundOwner::Source("Host.Local".into()),args:vec![]}))}]};
+        assert!(!original_parent_argument_matches(&wildcard_changed,&wildcard_saved,&wildcard_bound,&namespace,&namespace),
+            "variance must remain exact");
     }
 
     #[test]
@@ -3315,7 +4568,7 @@ class Probe {
         let mut qualified = original.clone();
         qualified.extends = Some("Host.Bounds<int[]>".into());
         assert!(original_provider_parents_match(
-            &qualified, original, &raw, &raw, &hierarchy
+            &qualified, original, &raw, &raw, &raw, &hierarchy
         ));
         for wrong in [
             "Shadow.Bounds<int[]>",
@@ -3325,7 +4578,7 @@ class Probe {
             let mut changed = qualified.clone();
             changed.extends = Some(wrong.into());
             assert!(
-                !original_provider_parents_match(&changed, original, &raw, &raw, &hierarchy),
+                !original_provider_parents_match(&changed, original, &raw, &raw, &raw, &hierarchy),
                 "changed parent/arguments must refuse: {wrong}"
             );
         }
@@ -3333,7 +4586,7 @@ class Probe {
         relation.extends = None;
         relation.implements.push("Host.Bounds<int[]>".into());
         assert!(!original_provider_parents_match(
-            &relation, original, &raw, &raw, &hierarchy
+            &relation, original, &raw, &raw, &raw, &hierarchy
         ));
         let mut identities = raw.clone();
         let foreign_id = source_types(&identities)
@@ -3369,8 +4622,427 @@ class Probe {
         }
         change_parent_identity(&mut identities.types, &foreign_id);
         assert!(
-            !original_provider_parents_match(&qualified, original, &raw, &identities, &hierarchy),
+            !original_provider_parents_match(&qualified, original, &raw, &identities, &raw, &hierarchy),
             "copied canonical spelling cannot borrow another original declaration"
         );
+    }
+}
+
+#[cfg(test)]
+mod source_transit_contracts {
+    use super::*;
+
+    #[test]
+    fn original_whole_reference_boundaries_preserve_aliases_and_refuse_unknown_or_retargeted_inputs() {
+        let additions=r#"
+ static Spliterator.OfInt absent;
+ static Spliterator.OfInt keep(Spliterator.OfInt value){return value;}
+ static Spliterator.OfInt mixed(Spliterator.OfInt value){return value;}
+ static Spliterator.OfInt splitInput(Spliterator.OfInt value){return value;}
+ static Spliterator.OfInt fresh(Spliterator.OfInt value){return new Cursor(1);}
+ static Spliterator.OfInt packed(Spliterator.OfInt... values){return values[0];}
+ static Spliterator.OfInt pick(int n,Spliterator.OfInt value){return absent;}
+ static Spliterator.OfInt pick(long n,Spliterator.OfInt value){return value;}
+ static void boundaries(Spliterator.OfInt incoming){
+  Spliterator.OfInt seed=new Cursor(4);
+  Spliterator.OfInt kept=keep(seed);
+  Spliterator.OfInt nullView=keep(null);
+  Spliterator.OfInt freshView=fresh(seed);
+  Spliterator.OfInt splitView=seed.trySplit();
+  Spliterator.OfInt mixedKnown=mixed(seed);
+  Spliterator.OfInt mixedUnknown=mixed(incoming);
+  Spliterator.OfInt splitKnown=splitInput(seed);
+  Spliterator.OfInt splitUnknown=splitInput(seed.trySplit());
+  Spliterator.OfInt packedView=packed(seed);
+  Spliterator.OfInt overloaded=pick(1,seed);
+  Spliterator.OfInt overloadDonor=pick(1L,seed);
+ }
+"#;
+        let source=SOURCE.replacen(" static long run()",&format!("{additions}\n static long run()"),1);
+        assert_ne!(source,SOURCE);
+        let (program,facts,reps,usage,prepared,signatures)=crate::lower::publication_test_planning_context_with_signatures(
+            vec![("Probe.java",&source)],"Probe","run");
+        let state=collect_signature_constraints_with_representations(program,reps,usage,facts);
+        let collected=collect(program,usage,facts,Some(&prepared),&state);
+        let local=|name:&str|state.original_storage_origins.iter().find_map(|(node,origin)|match node {
+            SignatureDependencyNode::MethodLocal{method,..} if method.rust_name=="boundaries"&&origin.declaration().original_name()==name=>
+                Some(NativeSlotKey{node:node.clone(),path:vec![]}),_=>None,
+        }).unwrap_or_else(||panic!("exact original boundaries/{name}"));
+        let selected=|name:&str,collected:&Collected|collected.catalog.demands().iter().any(|demand|demand.slot==local(name));
+        for name in ["seed","kept","nullView","freshView","splitView"] {
+            assert!(selected(name,&collected),"known reference boundary {name}: {:?}",collected.unresolved);
+        }
+        for name in ["mixedKnown","mixedUnknown","splitKnown","splitUnknown","packedView","overloaded","overloadDonor"] {
+            assert!(!selected(name,&collected),"unproved call input/layout/overload must remain visible: {name}");
+        }
+        let null_slot=local("nullView");
+        let crate::plan_contracts::SlotResolution::Resolved(null_shape)=signatures.native_contract_shape(&null_slot.node)else{panic!("actual nullable relay result");};
+        assert!(null_shape.optional_element_type().is_some(),"null reference transport is distinct from provider identity: {null_shape:?}");
+        let units=prepared.units().iter().collect::<Vec<_>>();let scope=prepared.hierarchy_owner_scope();
+        let (mut hierarchy,_)=crate::instantiated_native_ancestry::BoundHierarchy::bind_original_units_partial_with_owner_scope(&units,scope.as_ref());
+        let bindings=prepared.units().iter().map(crate::resolve::replay_local_binding_annotations).collect::<Vec<_>>();
+        let plans=crate::java_spliterator_plan::plan(program,facts,usage);
+        let mut observed=collect(program,usage,facts,Some(&prepared),&state);
+        let edges=collect_original_reference_edges(program,&prepared,&bindings,&state,&mut hierarchy,&plans,facts,&mut observed);
+        assert!(!edges.iter().any(|edge|edge.source==local("seed").node&&edge.target==local("splitView").node),
+            "native Split must never become an ordinary receiver/reference edge");
+        assert!(!edges.iter().any(|edge|matches!((&edge.source,&edge.target),
+            (SignatureDependencyNode::MethodParam{method:a,..},SignatureDependencyNode::MethodReturn{method:b})
+                if a.rust_name=="fresh"&&b.rust_name=="fresh")),"fresh constructor return is not its input header");
+        let owner=source_types(program).into_iter().find(|owner|owner.name=="Probe").unwrap();
+        let body=owner.members.iter().find_map(|member|match member {
+            Member::Method(method) if method.name=="boundaries"=>method.body.as_ref(),_=>None,
+        }).unwrap();
+        let mut donor=None;let mut split_argument_selected=false;
+        crate::semantic_analysis::walk_block_exprs(body,&mut|expr|{
+            if let Expr::Call{name,args,resolved:Some(call),..}=expr {
+                if name=="pick"&&matches!(args.first(),Some(Expr::Literal(Literal::Long(1)))){donor=Some(call.clone());}
+                if name=="splitInput"&&matches!(args.first(),Some(Expr::Call{name,..})if name=="trySplit"){
+                    split_argument_selected=call.invocation_is_consistent()&&call.invocation.is_some();
+                }
+            }
+        });
+        assert!(split_argument_selected,"negative must have an actual selected SOURCE call around the native result");
+        let donor=donor.expect("real selected long overload receipt");
+        let mut changed=program.clone();
+        fn retarget(block:&mut Block,donor:&crate::java_ir::ResolvedCall)->bool {
+            for stmt in &mut block.statements {
+                match stmt {
+                    Stmt::VarDecl{initializer:Some(Expr::Call{name,args,resolved,..}),..}
+                        if name=="pick"&&matches!(args.first(),Some(Expr::Literal(Literal::Int(1))))=>{
+                        *resolved=Some(donor.clone());assert!(resolved.as_ref().unwrap().invocation_is_consistent());return true;
+                    }
+                    Stmt::Block(child)=>if retarget(child,donor){return true;},_=>{},
+                }
+            }
+            false
+        }
+        let body=changed.types.iter_mut().find(|owner|owner.name=="Probe").unwrap().members.iter_mut().find_map(|member|match member {
+            Member::Method(method) if method.name=="boundaries"=>method.body.as_mut(),_=>None,
+        }).unwrap();
+        assert!(retarget(body,&donor));
+        let denied=collect(&changed,usage,facts,Some(&prepared),&state);
+        assert!(!selected("overloaded",&denied),"same owner/name and a self-consistent long receipt do not prove original int overload selection");
+    }
+
+    #[test]
+    fn actual_local_read_relay_storage_boundary_diagnostic() {
+        let source = include_str!(
+            "../tests/fixtures/native_source_spliterator_read/NativeSourceSpliteratorLocalReadProbe.java"
+        );
+        let (program, facts, reps, usage, prepared, signatures) =
+            crate::lower::publication_test_planning_context_with_signatures(
+                vec![("NativeSourceSpliteratorLocalReadProbe.java", source)],
+                "NativeSourceSpliteratorLocalReadProbe",
+                "run",
+            );
+        let state = collect_signature_constraints_with_representations(program, reps, usage, facts);
+        let collected = collect(program, usage, facts, Some(&prepared), &state);
+        let mut targets = Vec::new();
+        for (node, origin) in &state.original_storage_origins {
+            let original_name = origin.declaration().original_name();
+            let label = match node {
+                SignatureDependencyNode::MethodLocal { method, .. }
+                    if method.rust_name == "run"
+                        && matches!(original_name, "parent" | "alias" | "bulk" | "once") =>
+                {
+                    Some(original_name)
+                }
+                SignatureDependencyNode::MethodParam {
+                    method, index: 0, ..
+                } if method.rust_name == "relay" => Some("relay-param"),
+                SignatureDependencyNode::MethodReturn { method } if method.rust_name == "relay" => {
+                    Some("relay-return")
+                }
+                SignatureDependencyNode::Field { .. } if original_name == "stored" => {
+                    Some("stored")
+                }
+                _ => None,
+            };
+            if let Some(label) = label {
+                targets.push((label, node.clone()));
+            }
+        }
+        fn bounded(value: impl std::fmt::Debug) -> String {
+            format!("{value:?}").chars().take(2400).collect()
+        }
+        for (label, node) in &targets {
+            let slot = NativeSlotKey {
+                node: node.clone(),
+                path: vec![],
+            };
+            let binding = collected
+                .catalog
+                .bindings
+                .iter()
+                .filter(|(candidate, _)| candidate == node)
+                .collect::<Vec<_>>();
+            let destination = collected
+                .catalog
+                .destinations
+                .iter()
+                .filter(|row| row.slot == slot)
+                .collect::<Vec<_>>();
+            let origins = collected
+                .catalog
+                .demands()
+                .iter()
+                .filter(|origin| origin.slot == slot)
+                .collect::<Vec<_>>();
+            eprintln!(
+                "LOCAL_READ_BOUNDARY label={label} node={node:?} original_bound={} destination={} unproved={} demands={} constraints={}",
+                bounded(binding),
+                bounded(destination),
+                collected.catalog.unproved_producers.contains(&slot),
+                bounded(origins),
+                bounded(collection_storage_node_constraints(&state, node))
+            );
+            if let crate::plan_contracts::SlotResolution::Resolved(shape) =
+                signatures.native_contract_shape(node)
+            {
+                let rendered =
+                    crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+                        shape, facts, reps,
+                    );
+                eprintln!(
+                    "LOCAL_READ_SOLVED label={label} shape={} rust={}",
+                    bounded(shape),
+                    crate::emit::emit_type(&rendered)
+                );
+            } else {
+                eprintln!("LOCAL_READ_SOLVED label={label} missing-or-ambiguous");
+            }
+        }
+        for (left, right, _, projection) in
+            collection_storage_edges(&state, usage, CollectionStorageEdgeKind::All)
+                .into_iter()
+                .skip(state.method_generic_bound_edges.len())
+        {
+            if targets
+                .iter()
+                .any(|(_, node)| node == &left.0 || node == &right.0)
+            {
+                eprintln!(
+                    "LOCAL_READ_EDGE {:?}{:?} -> {:?}{:?} projection={projection:?}",
+                    left.0, left.1, right.0, right.1
+                );
+            }
+        }
+        let units = prepared.units().iter().collect::<Vec<_>>();
+        let owner_scope = prepared.hierarchy_owner_scope();
+        let (mut hierarchy,_)=crate::instantiated_native_ancestry::BoundHierarchy::bind_original_units_partial_with_owner_scope(&units,owner_scope.as_ref());
+        let binding_units = prepared
+            .units()
+            .iter()
+            .map(crate::resolve::replay_local_binding_annotations)
+            .collect::<Vec<_>>();
+        for owner in source_types(program) {
+            for member in &owner.members {
+                let Member::Method(method) = member else {
+                    continue;
+                };
+                let Some(body) = &method.body else {
+                    continue;
+                };
+                crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+                    if let Expr::Call {
+                        name,
+                        resolved,
+                        receiver,
+                        ..
+                    } = expr
+                        && name == "relay"
+                    {
+                        let selected = selected_source_return_slot(
+                            expr,
+                            program,
+                            &state,
+                            &collected.catalog,
+                            &prepared,
+                            &binding_units,
+                            &mut hierarchy,
+                            facts,
+                        );
+                        let receiver_agrees = resolved.as_ref().and_then(|call| {
+                            source_types(program).into_iter().find(|owner| owner.name == call.declaring_type)
+                        }).is_some_and(|callee| source_getter_receiver_matches_original_owner(
+                            expr, callee, program, &state, &collected.catalog, &prepared, facts,
+                        ));
+                        eprintln!(
+                            "LOCAL_READ_RELAY_CALL receiver={} original_receiver_agrees={} selected_return={:?} call={}",
+                            bounded(receiver),
+                            receiver_agrees,
+                            selected,
+                            bounded(resolved.as_ref().map(|call| (
+                                &call.declaring_type,
+                                &call.rust_name,
+                                call.kind,
+                                call.invocation_is_consistent()
+                            )))
+                        );
+                    }
+                });
+            }
+        }
+        for reason in &collected.unresolved {
+            eprintln!("LOCAL_READ_UNRESOLVED {}", bounded(reason));
+        }
+        assert_eq!(targets.len(), 7, "one exact ORIGINAL node per observed boundary: {targets:?}");
+        // This is an observation of the exact pipeline seam, not an assertion
+        // that any missing native destination has been admitted or executed.
+    }
+
+
+    #[test]
+    fn original_concrete_source_alias_field_and_getter_reach_only_native_destinations() {
+        let source=include_str!("../tests/fixtures/native_source_spliterator_read/NativeSourceSpliteratorLocalReadProbe.java");
+        let (program,facts,reps,usage,prepared,signatures)=crate::lower::publication_test_planning_context_with_signatures(
+            vec![("NativeSourceSpliteratorLocalReadProbe.java",source)],"NativeSourceSpliteratorLocalReadProbe","run");
+        let state=collect_signature_constraints_with_representations(program,reps,usage,facts);
+        let collected=collect(program,usage,facts,Some(&prepared),&state);
+        let mut seen=Vec::new();
+        for (node,origin) in &state.original_storage_origins {
+            let name=origin.declaration().original_name();
+            let label=match node {
+                SignatureDependencyNode::MethodLocal{method,..} if method.rust_name=="run"&&matches!(name,"parent"|"alias"|"bulk"|"once")=>Some(name),
+                SignatureDependencyNode::MethodParam{method,index:0,..} if method.rust_name=="relay"=>Some("relay-param"),
+                SignatureDependencyNode::MethodReturn{method} if method.rust_name=="relay"=>Some("relay-return"),
+                SignatureDependencyNode::Field{..} if name=="stored"=>Some("stored"),_=>None,
+            };
+            let Some(label)=label else{continue;};seen.push(label);
+            let slot=NativeSlotKey{node:node.clone(),path:vec![]};
+            assert!(collected.catalog.demands().iter().any(|origin|origin.slot==slot),"missing native {label}: demands={:?}; unresolved={:?}",collected.catalog.demands(),collected.unresolved);
+            let crate::plan_contracts::SlotResolution::Resolved(shape)=signatures.native_contract_shape(node)else{panic!("actual solved {label}");};
+            assert!(shape.native_allocation.shared()&&!shape.native_allocation.interior_mutable()&&!shape.native_allocation.sync()
+                &&shape.view==ViewShape::Native&&shape.dispatch==DispatchShape::Concrete,"{label}: {shape:?}");
+            let rendered=crate::slot_render::rust_type_for_slot_with_facts_and_representations(shape,facts,reps);
+            fn payload(ty:&crate::rust_ir::RustType)->&crate::rust_ir::RustType {
+                match ty {crate::rust_ir::RustType::Option(inner)|crate::rust_ir::RustType::Ref{inner,..}=>payload(inner),other=>other}
+            }
+            assert!(matches!(payload(&rendered),crate::rust_ir::RustType::Generic{base,..}if base=="JavaLocalSpliterator"),
+                "final {label} must expose its solved native header, not BoxAny: {}",crate::emit::emit_type(&rendered));
+        }
+        seen.sort();assert_eq!(seen,["alias","bulk","once","parent","relay-param","relay-return","stored"]);
+        for name in ["original","bulkSource","provider","sourceOnce"] {
+            let transit=collected.catalog.transits.iter().find(|row|state.original_storage_origins.get(&row.slot.node)
+                .is_some_and(|origin|origin.declaration().original_name()==name)).unwrap_or_else(||panic!("exact ORIGINAL concrete SOURCE storage {name}"));
+            assert!(collected.catalog.transit_origins.iter().any(|origin|origin.slot==transit.slot),"missing transit producer {name}; {:?}",collected.unresolved);
+            assert!(!collected.catalog.demands().iter().any(|origin|origin.slot==transit.slot),"SOURCE payload is not a native allocation slot: {name}");
+        }
+    }
+
+    const SOURCE:&str=r#"
+import java.util.Spliterator;
+import java.util.function.IntConsumer;
+class Bounds {int remaining;Bounds(int n){remaining=n;}}
+final class Cursor extends Bounds implements Spliterator.OfInt {
+ Cursor(int n){super(n);}
+ public Spliterator.OfInt trySplit(){return null;}
+ public boolean tryAdvance(IntConsumer action){java.util.Objects.requireNonNull(action);if(remaining==0)return false;remaining--;action.accept(7);return true;}
+ public void forEachRemaining(IntConsumer action){java.util.Objects.requireNonNull(action);while(remaining>0){remaining--;action.accept(7);}}
+ public long estimateSize(){return remaining;}
+ public int characteristics(){return Spliterator.SIZED;}
+}
+final class Holder {Cursor value;Cursor get(){value=new Cursor(2);return value;}}
+class Probe {
+ static Cursor pass(Cursor value){return value;}
+ static long run(){Cursor original=new Cursor(2);Cursor alias=pass(original);Spliterator.OfInt good=alias;Cursor[] rows={new Cursor(1),null};Spliterator.OfInt cell=rows[0];Holder holder=new Holder();Spliterator.OfInt getter=holder.get();return good.estimateSize()+cell.estimateSize()+getter.estimateSize();}
+ static long unknown(Cursor incoming){Cursor known=new Cursor(2);known=incoming;Spliterator.OfInt rejected=known;return rejected.estimateSize();}
+ static long cycle(Cursor incoming){Cursor first=incoming;Cursor second=first;first=second;Spliterator.OfInt rejectedCycle=second;return rejectedCycle.estimateSize();}
+ static long mutual(Cursor incoming){Cursor first=new Cursor(1);Cursor second=new Cursor(1);first=incoming;second=first;Spliterator.OfInt rejectedMutual=second;return rejectedMutual.estimateSize();}
+ static long nullOrBirth(boolean missing){Cursor value=null;if(!missing)value=new Cursor(2);Spliterator.OfInt nullable=value;return missing?0:nullable.estimateSize();}
+}
+"#;
+    #[test]
+    fn source_transit_bootstraps_without_factory_and_refuses_unknown_cycles_and_stale_births() {
+        let (program,facts,reps,usage,prepared)=crate::lower::publication_test_planning_context(vec![("Probe.java",SOURCE)],"Probe","run");
+        let state=collect_signature_constraints_with_representations(program,reps,usage,facts);
+        let collected=collect(program,usage,facts,Some(&prepared),&state);
+        let selected=|collected:&Collected,name:&str|collected.catalog.demands().iter().any(|origin|
+            state.original_storage_origins.get(&origin.slot.node).is_some_and(|original|original.declaration().original_name()==name));
+        for name in ["good","cell","getter","nullable"] {assert!(selected(&collected,name),"known original birth must reach {name}; {:?}",collected.unresolved);}
+        for name in ["rejected","rejectedCycle","rejectedMutual"] {assert!(!selected(&collected,name),"unknown input cannot borrow sibling/backward birth at {name}");}
+        assert!(collected.catalog.demands().iter().all(|demand|!collected.catalog.transits.iter().any(|source|source.slot==demand.slot)));
+        for provenance in [FactProvenance::UserOverride,FactProvenance::ExternalLibraryPack] {
+            let mut replaced=facts.clone();replaced.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact{
+                type_name:"Cursor".into(),rust_type_name:"Cursor".into(),reference_identity_method:None,provenance,
+            });
+            let denied=collect(program,usage,&replaced,Some(&prepared),&state);
+            assert!(!selected(&denied,"good"),"same Rust backend replacement cannot donate original SOURCE provenance");
+        }
+        let mut changed=program.clone();
+        let cursor=changed.types.iter_mut().find(|ty|ty.name=="Cursor").unwrap();
+        let ctor=cursor.members.iter_mut().find_map(|member|match member{Member::Constructor(ctor)=>Some(ctor),_=>None}).unwrap();
+        ctor.body.as_mut().unwrap().statements.push(Stmt::Expr(Expr::Literal(Literal::Int(99))));
+        let denied=collect(&changed,usage,facts,Some(&prepared),&state);
+        assert!(!selected(&denied,"good"),"changed constructor body cannot seed transit");
+    }
+}
+
+#[cfg(test)]
+mod source_getter_authority_contracts {
+    use super::*;
+    #[test]
+    fn source_getter_dispatch_replays_original_flags_body_and_member_backend() {
+        const SOURCE:&str=r#"
+import java.util.Spliterator;
+import java.util.function.IntConsumer;
+class Bounds {int remaining;Bounds(int n){remaining=n;}}
+final class Cursor extends Bounds implements Spliterator.OfInt {
+ Cursor(int n){super(n);}
+ public Spliterator.OfInt trySplit(){return null;}
+ public boolean tryAdvance(IntConsumer action){java.util.Objects.requireNonNull(action);if(remaining==0)return false;remaining--;action.accept(7);return true;}
+ public void forEachRemaining(IntConsumer action){java.util.Objects.requireNonNull(action);while(remaining>0){remaining--;action.accept(7);}}
+ public long estimateSize(){return remaining;}
+ public int characteristics(){return 0;}
+}
+final class FixedHolder {Cursor get(){return new Cursor(2);}}
+final class OtherFixedHolder {Cursor value;Cursor get(){return value;}}
+class VirtualHolder {Cursor get(){return new Cursor(2);}}
+class OtherHolder extends VirtualHolder {Cursor get(){return null;}}
+class Probe {
+ static long run(){FixedHolder holder=new FixedHolder();OtherFixedHolder other=new OtherFixedHolder();Cursor ignored=other.get();Spliterator.OfInt fixed=holder.get();return fixed.estimateSize();}
+ static long virtualUse(VirtualHolder holder){Spliterator.OfInt denied=holder.get();return denied.estimateSize();}
+}
+"#;
+        let (program,facts,reps,usage,prepared)=crate::lower::publication_test_planning_context(vec![("Probe.java",SOURCE)],"Probe","run");
+        let state=collect_signature_constraints_with_representations(program,reps,usage,facts);
+        let collected=collect(program,usage,facts,Some(&prepared),&state);
+        let call_for=|owner:&str|{
+            let mut found=Vec::new();crate::semantic_analysis::walk_program_exprs(program,&mut |expr|{
+                if matches!(expr,Expr::Call{resolved:Some(call),..}if call.declaring_type==owner&&call.rust_name=="get"){found.push(expr.clone());}
+            });
+            assert_eq!(found.len(),1);found.pop().unwrap()
+        };
+        let fixed=call_for("FixedHolder");let virtual_call=call_for("VirtualHolder");let other=call_for("OtherFixedHolder");
+        let units=prepared.units().iter().collect::<Vec<_>>();let owner_scope=prepared.hierarchy_owner_scope();
+        let (mut hierarchy,_)=crate::instantiated_native_ancestry::BoundHierarchy::bind_original_units_partial_with_owner_scope(&units,owner_scope.as_ref());
+        let bindings=prepared.units().iter().map(crate::resolve::replay_local_binding_annotations).collect::<Vec<_>>();
+        assert!(selected_source_return_slot(&fixed,program,&state,&collected.catalog,&prepared,&bindings,&mut hierarchy,facts).is_some(),"immutable final owner and original constructor body are a real positive");
+        assert!(selected_source_return_slot(&virtual_call,program,&state,&collected.catalog,&prepared,&bindings,&mut hierarchy,facts).is_none(),"declaring virtual body cannot substitute for override dispatch");
+        let mut retargeted=other.clone();
+        let Expr::Call{resolved:Some(selected_fixed),..}=&fixed else{panic!("real selected A.get");};
+        let Expr::Call{resolved,..}=&mut retargeted else{panic!("real B receiver");};
+        *resolved=Some(selected_fixed.clone());
+        assert!(resolved.as_ref().unwrap().invocation_is_consistent(),"counterexample keeps a coherent receipt, not malformed metadata");
+        assert!(selected_source_return_slot(&retargeted,program,&state,&collected.catalog,&prepared,&bindings,&mut hierarchy,facts).is_none(),"original B receiver cannot borrow original final A.get body through coherent metadata replacement");
+
+        for owner_final in [false,true] {
+            let mut changed=program.clone();let owner=changed.types.iter_mut().find(|owner|owner.name=="VirtualHolder").unwrap();
+            if owner_final {owner.modifiers.push(Modifier::Final);}else{
+                let method=owner.members.iter_mut().find_map(|member|match member{Member::Method(method)if method.name=="get"=>Some(method),_=>None}).unwrap();method.modifiers.push(Modifier::Final);
+            }
+            assert!(selected_source_return_slot(&virtual_call,&changed,&state,&collected.catalog,&prepared,&bindings,&mut hierarchy,facts).is_none(),"added current final flag cannot create immutable dispatch proof");
+        }
+        let mut changed=program.clone();let owner=changed.types.iter_mut().find(|owner|owner.name=="FixedHolder").unwrap();
+        let method=owner.members.iter_mut().find_map(|member|match member{Member::Method(method)if method.name=="get"=>Some(method),_=>None}).unwrap();
+        method.body.as_mut().unwrap().statements.push(Stmt::Expr(Expr::Literal(Literal::Int(99))));
+        assert!(selected_source_return_slot(&fixed,&changed,&state,&collected.catalog,&prepared,&bindings,&mut hierarchy,facts).is_none(),"changed getter effects cannot transport an original return body");
+        for provenance in [FactProvenance::UserOverride,FactProvenance::ExternalLibraryPack] {
+            let mut replaced=facts.clone();replaced.external_crate_api_mapping_facts.push(crate::facts::ExternalCrateApiMappingFact{
+                receiver_type:"FixedHolder".into(),method_name:"get".into(),arg_count:Some(0),rust_name:"get".into(),provenance,
+            });
+            assert!(selected_source_return_slot(&fixed,program,&state,&collected.catalog,&prepared,&bindings,&mut hierarchy,&replaced).is_none(),"same Rust method spelling is still a selected replacement");
+        }
     }
 }

@@ -142,6 +142,41 @@ pub(super) fn actual_shape(
     }
     Some(shape)
 }
+/// Value-level entry projection. Callers must separately authenticate the
+/// original lambda and native SAM's logical input; this does not mint a cast
+/// syntax site or reinterpret an erased physical parameter as a SOURCE value.
+pub(super) fn callback_entry_value(
+    target: &JavaType,
+    source: &RustSlotShape,
+    value: RustExpr,
+    ctx: LowerCtx,
+) -> Option<(RustSlotShape, RustExpr)> {
+    let produced = actual_shape(target, source, ctx)?;
+    let plan = selected(target, ctx)?;
+    let positive = format!("{}_positive", plan.factory);
+    let predicate = format!("{}_positive", plan.predicate);
+    let query = |borrow: &str| {
+        format!(
+            "match {positive}({borrow}) {{ Some(__java_source_header) => __java_source_header, \
+         None => match {predicate}({borrow}) {{ Some(false) => return Err(JavaException::new(\"ClassCastException\", \
+         \"invalid native callback SOURCE input\")), _ => panic!(\"unsupported native callback SOURCE input: \
+         original reference capability is not proved\") }} }}"
+        )
+    };
+    let value = emit::emit_expr(&value);
+    let text = if source.optional_element_type().is_some() {
+        format!(
+            "match ({value}).as_ref() {{ None => None, Some(__java_source_item) => Some({}) }}",
+            query("__java_source_item")
+        )
+    } else {
+        // Keep a temporary owner's lifetime across both capability probes;
+        // even an effectful completed value is evaluated only once.
+        format!("{{ let __java_entry_input = &({value}); {} }}", query("__java_entry_input"))
+    };
+    Some((produced, RustExpr::raw_leaf(text)))
+}
+
 fn current_cast_site(
     origin: &crate::original_java_authority::TypeOperationExprOrigin,
     ctx: LowerCtx,

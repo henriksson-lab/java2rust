@@ -130,6 +130,34 @@ fn field_target<'a>(target: &'a Expr, params: &BTreeMap<&str, &JavaType>) -> Opt
         _ => None,
     }
 }
+/// A literal write cannot call out or expose the unpublished receiver. Keep
+/// Java assignment conversion explicit; this does not certify reference
+/// defaults, constant expressions, or arbitrary pure-looking operations.
+fn primitive_literal_assignment(ty: &JavaType, literal: &crate::java_ir::Literal) -> bool {
+    use crate::java_ir::{Literal, PrimitiveType};
+    let JavaType::Primitive(target) = ty else { return false; };
+    let (source, integral) = match literal {
+        Literal::Bool(_) => (PrimitiveType::Boolean, None),
+        Literal::Int(value) => (PrimitiveType::Int, Some(i64::from(*value))),
+        Literal::Long(_) => (PrimitiveType::Long, None),
+        Literal::Float(_) => (PrimitiveType::Float, None),
+        Literal::Double(_) => (PrimitiveType::Double, None),
+        Literal::Char(value) if u16::try_from(u32::from(*value)).is_ok() =>
+            (PrimitiveType::Char, Some(i64::from(u32::from(*value)))),
+        Literal::CharUtf16(value) => (PrimitiveType::Char, Some(i64::from(*value))),
+        _ => return false,
+    };
+    if source == *target || crate::types::primitive_widens_to(source, *target) {
+        return true;
+    }
+    // Java assignment may narrow an int/char constant that fits the target.
+    integral.is_some_and(|value| match target {
+        PrimitiveType::Byte => i8::try_from(value).is_ok(),
+        PrimitiveType::Short => i16::try_from(value).is_ok(),
+        PrimitiveType::Char => u16::try_from(value).is_ok(),
+        _ => false,
+    })
+}
 fn assignment_only_constructor(owner: &TypeDecl, ctor: Option<&ConstructorDecl>) -> bool {
     if owner.members.iter().any(|m| matches!(m, Member::InstanceInitializer(_))) { return false; }
     let declared = fields(owner);
@@ -179,6 +207,13 @@ fn assignment_only_constructor(owner: &TypeDecl, ctor: Option<&ConstructorDecl>)
                     return false;
                 };
                 if field.ty != **value_ty || !assigned.insert(name) {
+                    return false;
+                }
+            }
+            Stmt::Assign { target, value: Expr::Literal(literal) } => {
+                let Some(name) = field_target(target, &params) else { return false; };
+                let Some(field) = declared.get(name) else { return false; };
+                if !primitive_literal_assignment(&field.ty, literal) || !assigned.insert(name) {
                     return false;
                 }
             }
@@ -984,6 +1019,55 @@ mod selected_constructor_evidence_tests {
             flattened_state_base_certificate(leaf, &resolved.program, &FactSet::default())
                 .is_none()
         );
+    }
+    fn literal_certificate(source: &str) -> Option<FlattenedStateBaseCertificate> {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let leaf = resolved.program.types.iter().flat_map(|ty| {
+            std::iter::once(ty).chain(ty.members.iter().filter_map(|member| match member {
+                Member::Type(nested) => Some(nested), _ => None,
+            }))
+        }).find(|ty| ty.name == "Leaf" || ty.name == "Probe.Leaf").unwrap();
+        flattened_state_base_certificate(leaf, &resolved.program, &resolved.facts)
+    }
+    #[test]
+    fn flattened_state_base_accepts_once_primitive_literal_in_nested_superclass() {
+        let source = r#"class Probe {
+ static class Base {int position;long end;boolean active;char marker;
+  Base(){position=0;end=8;active=true;marker='x';}}
+ static class Leaf extends Base {final Runnable action;
+  Leaf(Runnable action){super();this.action=action;}}
+}"#;
+        let certificate = literal_certificate(source).expect("pure primitive preparation before publication");
+        assert_eq!(certificate.ancestors, ["Probe.Base"]);
+        assert_eq!(certificate.inherited_fields.len(), 4);
+        // The pre-existing exact-typed parameter path remains independent.
+        assert!(literal_certificate("class Base {int value;Base(int value){this.value=value;}} class Leaf extends Base {Leaf(int value){super(value);}}").is_some());
+    }
+    #[test]
+    fn flattened_state_base_literal_write_refuses_shadow_reference_effect_and_duplicate() {
+        for source in [
+            "class Base {int position;Base(int position){position=0;}} class Leaf extends Base {Leaf(int value){super(value);}}",
+            "class Base {String value;Base(){value=null;}} class Leaf extends Base {Leaf(){super();}}",
+            "class Base {String value;Base(){value=\"literal\";}} class Leaf extends Base {Leaf(){super();}}",
+            "class Base {int position;static int seed(){return 0;}Base(){position=seed();}} class Leaf extends Base {Leaf(){super();}}",
+            "class Base {int position;int other;Base(){position=this.other;}} class Leaf extends Base {Leaf(){super();}}",
+            "class Base {int position;Base(){position=0;position=1;}} class Leaf extends Base {Leaf(){super();}}",
+        ] {
+            assert!(literal_certificate(source).is_none(), "must retain the bounded construction proof: {source}");
+        }
+    }
+    #[test]
+    fn flattened_state_base_literal_conversion_requires_java_primitive_assignment() {
+        use crate::java_ir::{Literal, PrimitiveType};
+        let primitive = |kind| JavaType::Primitive(kind);
+        assert!(primitive_literal_assignment(&primitive(PrimitiveType::Byte), &Literal::Int(127)));
+        assert!(!primitive_literal_assignment(&primitive(PrimitiveType::Byte), &Literal::Int(128)));
+        assert!(!primitive_literal_assignment(&primitive(PrimitiveType::Int), &Literal::Long(0)));
+        assert!(!primitive_literal_assignment(&primitive(PrimitiveType::Int), &Literal::Bool(false)));
+        assert!(!primitive_literal_assignment(&primitive(PrimitiveType::Boolean), &Literal::Int(0)));
+        assert!(!primitive_literal_assignment(&JavaType::String, &Literal::String("x".into())));
     }
 }
 

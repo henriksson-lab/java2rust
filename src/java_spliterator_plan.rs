@@ -591,7 +591,13 @@ pub(crate) fn plan(
         // primitive StreamSupport spelling or a hardcoded source class name.
         let backend_retains=operations.iter().any(|op|op.operation==SpliteratorOperation::Advance && op.selection==OperationCandidateSelection::Selected)
             && operations.iter().any(|op|op.operation==SpliteratorOperation::Split && op.selection==OperationCandidateSelection::Selected);
-        let provider_storage_demand=(flattened_state_base.is_some() && backend_retains && physical_native_split.is_some()
+        // A direct concrete SOURCE root needs no inherited-state flattening.
+        // This remains only a candidate: the joint solver separately requires
+        // complete emitted bodies and current original birth-derived ingress.
+        let direct_root=ty.kind==TypeKind::Class && ty.extends.is_none()
+            && ty.type_params.is_empty() && !ty.modifiers.contains(&crate::java_ir::Modifier::Abstract)
+            && ty.original_declaration.as_ref().is_some_and(|id|id.matches_type_declaration(ty));
+        let provider_storage_demand=((flattened_state_base.is_some() || direct_root) && backend_retains && physical_native_split.is_some()
             && proposed.is_implemented()).then(||StoragePlacement::new(true,false,proposed.sync()));
         let readiness = if current.is_none() {
             SourceSpliteratorPlanReadiness::MissingInitialStorage

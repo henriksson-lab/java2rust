@@ -8,6 +8,7 @@ enum Retain {
         owned: RustSlotShape,
         header: RustType,
         text: bool,
+        native_spliterator: bool,
     },
     Producer {
         actual: RustSlotShape,
@@ -19,6 +20,12 @@ enum Retain {
     NativeStreamOperation {
         actual: RustSlotShape,
     },
+}
+
+fn native_spliterator_identity_header(
+    actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<RustType> {
+    native_spliterator::retained_header(actual, env, ctx)
 }
 
 fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain> {
@@ -59,6 +66,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
                 args: vec![RustType::Unit],
             },
             text: false,
+            native_spliterator: false,
         });
     }
     // An external mapping owns its reference protocol, even if its selected
@@ -181,6 +189,8 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
     let native_throwable = matches!(&header, RustType::Named(name) if name == "JavaException")
         && effective.native_throwable_reference_carrier(&actual.java_ty);
     let native_file = external_original_reference::native_builtin_header(actual, env.type_env(), ctx);
+    let native_spliterator = native_spliterator_identity_header(actual,env,ctx)
+        .is_some_and(|selected|selected==header);
     let text = native_text_identity_header_name(actual, ctx).is_some();
     let boxed = boxed_identity_operand_plan(actual, ctx).is_some();
     let source_shared = concrete_java_type_name(
@@ -210,6 +220,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
         });
     if !(canonical
         || native_file
+        || native_spliterator
         || source_throwable_union
         || native_throwable
         || text
@@ -252,6 +263,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
         owned,
         header,
         text,
+        native_spliterator,
     })
 }
 
@@ -456,6 +468,10 @@ pub(super) fn lower(
         crate::runtime_support::RuntimeNeed::ErasedObjectCore,
     )
     .preserve(comparison);
+    let comparison = if [left_plan.as_ref(),right_plan.as_ref()].into_iter().flatten().any(|plan|
+        matches!(plan,Retain::Header{native_spliterator:true,..})) {
+        crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeStreams).preserve(comparison)
+    }else{comparison};
     Some(RustExpr::shaped(RustExprShape::PlainValue, comparison))
 }
 
@@ -746,4 +762,157 @@ class P {
             );
         }
     }
+}
+
+#[cfg(test)]
+mod spliterator_identity_contracts {
+    use super::*;
+    fn context()->LowerCtx<'static>{tests::lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts())}
+    fn scalar(owner:&str)->RustSlotShape {
+        let mut shape=RustSlotShape::for_storage(crate::parser::parse_hierarchy_type(owner));
+        shape.native_allocation=crate::storage_strategy::StoragePlacement::new(true,false,false);
+        shape.view=ViewShape::Native;shape.dispatch=DispatchShape::Concrete;
+        shape.ownership=OwnershipShape::Owned;shape.borrow_target=crate::slot_shape::BorrowTarget::Carrier;shape
+    }
+    #[test]
+    fn native_spliterator_identity_requires_complete_current_physical_header() {
+        let ctx=context(); let env=ShapeEnv::new();
+        for owner in ["java.util.Spliterator.OfInt","java.util.Spliterator.OfLong","java.util.Spliterator.OfDouble"] {
+            for sync in [false,true] {for optional in [false,true]{for borrowed in [false,true]{
+                let mut shape=scalar(owner);shape.native_allocation=crate::storage_strategy::StoragePlacement::new(true,false,sync);
+                if optional{shape.java_ty=crate::types::nullable_java_type(shape.java_ty);}
+                if borrowed{shape.ownership=OwnershipShape::SharedBorrow;}
+                assert!(matches!(plan(&shape,&env,ctx),Some(Retain::Header{native_spliterator:true,..})),"{shape:?}");
+            }}}
+        }
+        let actual=scalar("java.util.Spliterator.OfInt");
+        for bad in ["foreign.Spliterator.OfInt","java.util.Spliterator.OfLong<Something>"] {
+            let mut shape=actual.clone();shape.java_ty=crate::parser::parse_hierarchy_type(bad);
+            assert!(native_spliterator_identity_header(&shape,&env,ctx).is_none());
+        }
+        let mut binder=ShapeEnv::new();binder.insert_type_param_declaration("Spliterator",None);
+        assert!(plan(&scalar("Spliterator.OfInt"),&binder,ctx).is_none());
+        for bad in [0,1,2,3] {
+            let mut shape=actual.clone();match bad {
+                0=>shape.native_allocation=Default::default(),
+                1=>shape.native_allocation=crate::storage_strategy::StoragePlacement::new(true,true,false),
+                2=>shape.dispatch=DispatchShape::ErasedObject,
+                _=>shape.nominal_java_ty=Some(crate::parser::parse_hierarchy_type("java.util.Spliterator.OfLong")),
+            }
+            assert!(native_spliterator_identity_header(&shape,&env,ctx).is_none(),"{shape:?}");
+        }
+        for owner in ["java.util.Spliterator.OfInt","java.util.function.IntConsumer","java.util.Comparator"] {
+            let mut facts=ctx.facts.clone();facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact{
+                type_name:owner.into(),rust_type_name:"JavaLocalSpliterator".into(),reference_identity_method:None,
+                provenance:crate::facts::FactProvenance::UserOverride});
+            assert!(native_spliterator_identity_header(&actual,&env,tests::lower_test_ctx_with_facts(facts)).is_none());
+        }
+        for provenance in [crate::facts::FactProvenance::UserOverride,crate::facts::FactProvenance::ExternalLibraryPack] {
+            let mut facts=ctx.facts.clone();
+            facts.external_crate_constructor_mapping_facts.push(crate::facts::ExternalCrateConstructorMappingFact{
+                pack_name:None,type_name:"java.util.Spliterator.OfInt".into(),arg_count:0,
+                rust_type_name:Some("JavaLocalSpliterator".into()),rust_name:"new".into(),provenance});
+            assert!(native_spliterator_identity_header(&actual,&env,tests::lower_test_ctx_with_facts(facts)).is_none(),
+                "constructor-only replacement is not the native reference backend");
+        }
+        let parsed=crate::parser::parse_java_source("interface Spliterator { interface OfInt {} }");
+        let source=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        let mut facts=ctx.facts.clone();facts.extend_from(source.facts);
+        assert!(native_spliterator_identity_header(&scalar("Spliterator.OfInt"),&env,tests::lower_test_ctx_with_facts(facts)).is_none());
+    }
+
+    const SOURCE:&str=r#"
+import java.util.Spliterator;
+import java.util.function.IntConsumer;
+class State {long remaining;State(long n){remaining=n;}}
+class Cursor extends State implements Spliterator.OfInt {
+ Cursor(long n){super(n);}
+ public Spliterator.OfInt trySplit(){return null;}
+ public boolean tryAdvance(IntConsumer action){java.util.Objects.requireNonNull(action);if(remaining==0)return false;remaining--;action.accept(7);return true;}
+ public void forEachRemaining(IntConsumer action){java.util.Objects.requireNonNull(action);while(remaining>0){remaining--;action.accept(7);}}
+ public long estimateSize(){return remaining;}
+ public int characteristics(){return Spliterator.SIZED;}
+}
+class P {
+ static Spliterator.OfInt born(boolean missing){return missing?null:new Cursor(2);}
+ static boolean compare(){Spliterator.OfInt first=new Cursor(2);Spliterator.OfInt alias=first;Spliterator.OfInt child=first.trySplit();return child!=first&&alias==first;}
+ static boolean ordering(){return born(true)==born(false);}
+ static boolean nullOnly(){return born(true)==null;}
+}
+"#;
+    #[test]
+    fn original_native_spliterator_identity_stages_required_nullable_and_effects_once() {
+        let batch=native_path_original_contracts::prepared_original_batch(vec![("P.java",SOURCE)]);
+        for (name,comparisons,calls) in [("compare",2,0),("ordering",1,2),("null_only",0,1)] {
+            let(ctx,_,method)=native_path_original_contracts::prepared_batch_method(batch,"P",name);
+            let owner=find_context_type_decl_by_erased_name(ctx,"P").unwrap();
+            let text=emit::emit_file(&RustFile{items:vec![RustItem::Function(lower_method(ctx.program,owner,method,ctx))]});
+            assert_eq!(text.matches("java_reference_equals(").count(),comparisons,"{text}");
+            assert_eq!(text.matches("P::born(").count(),calls,"{text}");
+            assert!(!text.contains("Some(&first)")&&!text.contains("compile_error!")&&!text.contains("PartialEq"),"{text}");
+            if name=="null_only" {
+                assert!(text.contains(".is_none()"),"null optimization preserves the single completed read: {text}");
+            }
+            if name=="ordering" {
+                let left=text.find("P::born(true)").unwrap_or_else(||panic!("{text}"));
+                let right=text.find("P::born(false)").unwrap_or_else(||panic!("{text}"));
+                assert!(left<right,"{text}");
+            }
+        }
+    }
+    #[test]
+    fn original_source_managed_and_public_spliterator_views_compare_same_headers() {
+        let source=include_str!("../tests/fixtures/native_source_spliterator_read/NativeSourceSpliteratorLocalReadProbe.java");
+        let batch=native_path_original_contracts::prepared_original_batch(vec![("NativeSourceSpliteratorLocalReadProbe.java",source)]);
+        let(ctx,mut env,run)=native_path_original_contracts::prepared_batch_method(batch,
+            "NativeSourceSpliteratorLocalReadProbe","run");
+        let root=find_context_type_decl_by_erased_name(ctx,"NativeSourceSpliteratorLocalReadProbe")
+            .expect("actual SOURCE owner of run");
+        assert_eq!(root.source_names.as_ref().map(|names|names.canonical.as_str()),Some("NativeSourceSpliteratorLocalReadProbe"));
+        let provider=type_decl_and_nested_types(root).into_iter().find(|ty|
+            ty.source_names.as_ref().is_some_and(|names|names.canonical=="NativeSourceSpliteratorLocalReadProbe.SourceCursor"))
+            .expect("actual original SOURCE provider");
+        let split=provider.members.iter().find_map(|member|match member {
+            Member::Method(method) if crate::parser::to_snake_case(&method.name)=="try_split"=>Some(method),_=>None,
+        }).expect("actual selected split declaration");
+        let mut managed=ctx.signatures.required_method_signature(provider,split).return_shape().expect("actual solved split result").clone();
+        assert!(matches!(managed.view,ViewShape::SourceSpliteratorWrite(_)),"must use an original-selected WRITE witness: {managed:?}");
+        managed.ownership=OwnershipShape::Owned;
+        managed.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+        // Method-entry ShapeEnv contains parameters/fields; locals are seeded
+        // as statements lower. Query this exact original local's final solved
+        // signature rather than treating an unseeded entry environment as its ABI.
+        let parent_binding=run.body.as_ref().unwrap().statements.iter().find_map(|stmt|match stmt {
+            Stmt::VarDecl{source_name,binding:Some(binding),..} if source_name=="parent"=>Some(binding),_=>None,
+        }).expect("original parent declaration binding");
+        let signature=ctx.signatures.required_method_signature(root,run);
+        let locals=signature.locals().iter().filter(|local|local.binding()==parent_binding).collect::<Vec<_>>();
+        let [local]=locals.as_slice()else{panic!("unique final original parent slot");};
+        let mut read=local.shape().clone();
+        assert_eq!(read.view,ViewShape::Native,"actual independently solved public READ destination");
+        read.ownership=OwnershipShape::Owned;read.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+        let managed_header=native_spliterator_identity_header(&managed,&env,ctx).expect("actual WRITE header");
+        let read_header=native_spliterator_identity_header(&read,&env,ctx).expect("same provider's public READ schema");
+        assert!(matches!(managed_header,RustType::Generic{ref base,..}if base=="JavaLocalManagedSpliterator"));
+        assert!(matches!(read_header,RustType::Generic{ref base,..}if base=="JavaLocalSpliterator"));
+        assert_ne!(managed_header,read_header,"identity cannot require identical Rust generic carriers");
+        env.insert_local_shape("read_view",read.clone());
+        env.insert_local_shape("write_view",managed.clone());
+        let left=Expr::Var("read_view".into(),Default::default());
+        let right=Expr::Var("write_view".into(),Default::default());
+        let text=emit::emit_expr(&lower(BinaryOp::Eq,&left,&right,&env,ctx,&ExprRefinements::default())
+            .expect("heterogeneous nullable native view identity"));
+        assert_eq!(text.matches("java_reference_equals(").count(),1,"{text}");
+        assert!(text.contains("JavaLocalSpliterator")&&text.contains("JavaLocalManagedSpliterator"),"{text}");
+        assert!(text.contains(".as_ref()")&&text.contains(".map("),"nullable headers retained before comparison: {text}");
+        assert!(!text.contains("PartialEq")&&!text.contains(".expect(")&&!text.contains("NullPointerException"),"{text}");
+        // A WRITE tag without its actual sealed provider witness is never an
+        // owning-schema permission. Replacing it with an unproved shape must
+        // fail independently of the unchanged Java nominal descriptor.
+        let mut unproved=managed.clone();unproved.native_allocation=Default::default();
+        assert!(native_spliterator_identity_header(&unproved,&env,ctx).is_none());
+        let mut changed=managed.clone();changed.java_ty=crate::parser::parse_hierarchy_type("foreign.Spliterator<NativeSourceSpliteratorLocalReadProbe.SourceItem>");
+        assert!(native_spliterator_identity_header(&changed,&env,ctx).is_none());
+    }
+
 }

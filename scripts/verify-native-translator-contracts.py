@@ -804,6 +804,21 @@ UNIT_CONTRACTS['native-rng-stream-contract-units'] = [
     'resolve::native_spliterator_contracts::source_spliterator_lookalike_keeps_its_selected_result',
     'signature::rng_stream_diagnostics::prepared_concrete_child_interface_return_reports_first_dispatch_and_final_storage',
     'signature::rng_stream_diagnostics::concrete_source_dispatch_normalization_preserves_domains_and_refuses_nonparsed_or_binder',
+    'signature::source_spliterator_ingress::tests::original_constructor_native_callback_annotations_require_exact_selected_formals',
+    'signature::spliterator_ingress_item_contracts::nullable_ingress_item_feedback_requires_current_source_lineage_and_default_backend',
+    'lower::rng_stream_diagnostics::source_object_cursor_birth_preserves_nullable_item_and_public_read_action',
+    'lower::rng_stream_diagnostics::source_managed_cursor_birth_projects_the_actual_write_action_to_public_read',
+    'lower::rng_stream_diagnostics::synchronized_source_factory_requires_its_actual_owning_callback_channel',
+    'signature::source_spliterator_ingress::source_transit_contracts::original_concrete_source_alias_field_and_getter_reach_only_native_destinations',
+    'signature::source_spliterator_ingress::source_transit_contracts::source_transit_bootstraps_without_factory_and_refuses_unknown_cycles_and_stale_births',
+    'signature::source_spliterator_ingress::source_getter_authority_contracts::source_getter_dispatch_replays_original_flags_body_and_member_backend',
+    *('lower::source_callback_entry::contracts::' + name for name in (
+        'selected_source_callback_entry_preserves_erased_abi_and_original_source_binding',
+        'explicit_object_callback_does_not_acquire_source_entry_cast',
+        'source_callback_entry_refuses_missing_stale_and_replaced_authority',
+        'original_callback_input_refuses_nominal_forgery_and_foreign_same_leaf',
+        'packaged_original_callback_entry_uses_canonical_owner_and_replayed_bindings',
+    )),
     *('signature::source_spliterator_ingress::tests::' + name for name in (
         'original_native_facet_binding_keeps_shadows_and_array_positions_distinct',
         'source_view_value_transport_requires_exact_facet_and_valid_array_path',
@@ -812,6 +827,8 @@ UNIT_CONTRACTS['native-rng-stream-contract-units'] = [
         'source_view_backend_replay_refuses_same_rust_replacement_and_changed_provider',
         'original_source_birth_collector_tracks_storage_and_reports_native_split_selection',
         'original_nested_provider_header_requires_exact_ingress_replay',
+        'original_parent_arguments_replay_exact_nested_and_cross_unit_source_identity',
+        'constructor_type_replay_preserves_original_formals_body_and_argument_syntax',
         'actual_native_int_fixture_replays_split_family_and_implicit_array_children',
         'original_source_birth_collector_refuses_mutated_new_and_provider_body',
         'unproved_iterator_producer_blocks_source_layout_promotion_across_real_aliases',
@@ -825,6 +842,9 @@ UNIT_CONTRACTS['native-rng-stream-contract-units'] = [
     'java_source_stream_factory::original_declaring_owner_key_contracts::primitive_poly_factory_replay_rejects_detached_target_body_and_scope',
 ]
 COHORTS['native-rng-stream-contracts'] = {
+    'native_source_spliterator_read_contracts': [
+        'native_source_spliterator_public_read_preserves_nullable_items_state_and_actions',
+    ],
     'native_int_spliterator_contracts': [
         'native_int_spliterator_preserves_split_actions_reentry_and_argument_order',
     ],
@@ -836,6 +856,19 @@ COHORTS['native-rng-stream-contracts'] = {
 UNIT_CONTRACTS['native-rng-stream-contracts'] = list(dict.fromkeys([
     *UNIT_CONTRACTS['native-rng-retained-varargs'],
     *UNIT_CONTRACTS['native-rng-stream-contract-units'],
+    'signature::source_spliterator_ingress::source_transit_contracts::original_whole_reference_boundaries_preserve_aliases_and_refuse_unknown_or_retargeted_inputs',
+    'lower::rng_stream_diagnostics::nullable_source_cursor_getter_maps_the_completed_value_to_public_read',
+    'lower::rng_stream_diagnostics::native_spliterator_erasure_classification_preserves_selected_headers',
+    'lower::rng_stream_diagnostics::native_spliterator_field_reads_retain_the_current_complete_header',
+    'lower::reference_identity::spliterator_identity_contracts::native_spliterator_identity_requires_complete_current_physical_header',
+    'lower::reference_identity::spliterator_identity_contracts::original_native_spliterator_identity_stages_required_nullable_and_effects_once',
+    'lower::reference_identity::spliterator_identity_contracts::original_source_managed_and_public_spliterator_views_compare_same_headers',
+    'lower::native_spliterator::named_action::contracts::named_source_action_nullable_domain_reaches_storage_and_preserves_original_reference',
+    'lower::native_spliterator::named_action::contracts::named_source_action_parameter_and_throwing_callback_use_checked_fallible_bridge',
+    'lower::native_spliterator::named_action::contracts::named_source_action_bridge_refuses_missing_original_nominal_forgery_and_backend_replacement',
+    'flattened_state_base::selected_constructor_evidence_tests::flattened_state_base_accepts_once_primitive_literal_in_nested_superclass',
+    'flattened_state_base::selected_constructor_evidence_tests::flattened_state_base_literal_write_refuses_shadow_reference_effect_and_duplicate',
+    'flattened_state_base::selected_constructor_evidence_tests::flattened_state_base_literal_conversion_requires_java_primitive_assignment',
 ]))
 UNIT_CONTRACTS['native-ranking-operation-surfaces'] = [
     *('stdlib::native_operation_surface_contracts::' + name for name in (
@@ -1403,17 +1436,29 @@ def main():
             save()
         print(json.dumps({k:result.get(k) for k in ('status','error','final_guards_equal','all_started_children_reaped')}, indent=2))
         return 0 if result['status'] == success else 1
+    def run_compiler_contracts():
+        if args.cohort not in UNIT_CONTRACTS:
+            return
+        entry = run('compiler-late-empty-units', [str(tc/'cargo'), 'test', '--offline', '--locked',
+            '--config', 'profile.test.opt-level=0', '--config', 'profile.test.debug=0',
+            '--lib', '--', '--exact', *UNIT_CONTRACTS[args.cohort], '--nocapture', '--test-threads=1'],
+            timeout=3600,
+            env_overrides={'CARGO_TARGET_DIR': str(build/'compiler-unit-target')} if native_first else None)
+        entry['verdict'] = verdict((work/'compiler-late-empty-units.stdout').read_text(), UNIT_CONTRACTS[args.cohort])
+        save()
+        if not entry['verdict']['exact_nonzero_pass']:
+            raise RuntimeError('compiler late-empty unit contract census/verdict failed')
+
+    # The RNG batch's first native host checks the newly repaired path. Run it
+    # before the long compiler suite so a failed generation does not consume
+    # that suite first. PASS below still requires every native and unit gate.
+    native_first = args.cohort == 'native-rng-stream-contracts'
+    result['verification_order'] = 'native-then-compiler' if native_first else 'compiler-then-native'
     try:
-        if args.cohort in UNIT_CONTRACTS:
-            if args.reuse_producer:
-                raise RuntimeError('compiler unit cohort requires a fresh producer build')
-            entry = run('compiler-late-empty-units', [str(tc/'cargo'), 'test', '--offline', '--locked',
-                '--config', 'profile.test.opt-level=0', '--config', 'profile.test.debug=0',
-                '--lib', '--', '--exact', *UNIT_CONTRACTS[args.cohort], '--nocapture', '--test-threads=1'])
-            entry['verdict'] = verdict((work/'compiler-late-empty-units.stdout').read_text(), UNIT_CONTRACTS[args.cohort])
-            save()
-            if not entry['verdict']['exact_nonzero_pass']:
-                raise RuntimeError('compiler late-empty unit contract census/verdict failed')
+        if args.cohort in UNIT_CONTRACTS and args.reuse_producer:
+            raise RuntimeError('compiler unit cohort requires a fresh producer build')
+        if not native_first:
+            run_compiler_contracts()
         if args.reuse_producer:
             old=args.reuse_producer.resolve()
             old_result=json.loads((old/'RESULT.json').read_text())
@@ -1531,6 +1576,8 @@ def main():
             entry=run(name,[str(host),'--exact',*wanted,'--nocapture','--test-threads=1'])
             entry['verdict']=verdict((work/(name+'.stdout')).read_text(),wanted);save()
             if not entry['verdict']['exact_nonzero_pass']:raise RuntimeError('contract verdict failed: '+name)
+        if native_first:
+            run_compiler_contracts()
         result['status']='PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE'
     except BaseException as error:
         result.update(status='FAIL_PRESERVED',error=repr(error))

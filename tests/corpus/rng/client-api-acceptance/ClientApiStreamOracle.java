@@ -50,6 +50,48 @@ public final class ClientApiStreamOracle {
         public long nextLong() { draws++; return value++; }
     }
 
+    static final class DefaultSplitPort implements SplittableUniformRandomProvider {
+        final long[] words;
+        int cursor;
+        int draws;
+        int splits;
+        DefaultSplitPort(long... words) { this.words = words; }
+        public long nextLong() { draws++; return words[cursor++]; }
+        public SplittableUniformRandomProvider split(UniformRandomProvider source) {
+            splits++;
+            return new DefaultSplitPort(source.nextLong());
+        }
+    }
+
+    static void inheritedSplitSamplers() {
+        DefaultSplitPort p = new DefaultSplitPort(Long.MIN_VALUE, -1L, 123L);
+        SplittableUniformRandomProvider view = p;
+        IntStream ints = view.ints(3, 10, 18);
+        check(p.draws == 0 && p.cursor == 0 && p.splits == 0);
+        int[] iv = ints.limit(2).toArray();
+        check(iv.length == 2 && iv[0] == 14 && iv[1] == 17);
+        check(p.draws == 2 && p.cursor == 2 && p.splits == 0);
+        check(view.nextLong() == 123L && p.draws == 3 && p.cursor == 3);
+
+        p = new DefaultSplitPort(8L, 14L, 123L);
+        view = p;
+        LongStream longs = view.longs(3, 10L, 18L);
+        check(p.draws == 0 && p.cursor == 0 && p.splits == 0);
+        long[] lv = longs.limit(2).toArray();
+        check(lv.length == 2 && lv[0] == 14L && lv[1] == 17L);
+        check(p.draws == 2 && p.cursor == 2 && p.splits == 0);
+        check(view.nextLong() == 123L && p.draws == 3 && p.cursor == 3);
+
+        p = new DefaultSplitPort(Long.MIN_VALUE, 0L, 123L);
+        view = p;
+        DoubleStream doubles = view.doubles(3, 2.0, 4.0);
+        check(p.draws == 0 && p.cursor == 0 && p.splits == 0);
+        double[] dv = doubles.limit(2).toArray();
+        check(dv.length == 2 && dv[0] == 3.0 && dv[1] == 2.0);
+        check(p.draws == 2 && p.cursor == 2 && p.splits == 0);
+        check(view.nextLong() == 123L && p.draws == 3 && p.cursor == 3);
+    }
+
     static void uniformFactories() {
         UniformPort p = new UniformPort();
         UniformRandomProvider alias = p;
@@ -263,7 +305,7 @@ public final class ClientApiStreamOracle {
         Spliterator.OfInt parent=new UniformRandomProviderSupport.ProviderIntsSpliterator(0,6,p,gen);
         check(parent.tryAdvance((int value)->check(value==1)));
         Spliterator.OfInt child=parent.trySplit();
-        check(child!=null && child.estimateSize()==2 && parent.estimateSize()==3 && p.splits==1 && p.lastSource==p);
+        check(child!=null && child!=parent && child.estimateSize()==2 && parent.estimateSize()==3 && p.splits==1 && p.lastSource==p);
         Port splitPort=p.child;
         check(child.tryAdvance((int value)->check(value==102)));
         check(parent.tryAdvance((int value)->check(value==2)));
@@ -284,13 +326,13 @@ public final class ClientApiStreamOracle {
         Spliterator.OfLong huge=new UniformRandomProviderSupport.ProviderLongsSpliterator(5,Long.MAX_VALUE,p,UniformRandomProvider::nextLong);
         Spliterator.OfLong hugeChild=huge.trySplit();
         long half=(Long.MAX_VALUE-5)/2;
-        check(hugeChild.estimateSize()==half && huge.estimateSize()==half && p.splits==1 && p.longs==0);
+        check(hugeChild!=huge && hugeChild.estimateSize()==half && huge.estimateSize()==half && p.splits==1 && p.longs==0);
 
         Port source=new Port(10);
         Port rng=new Port(0);
         Spliterator<SplittableUniformRandomProvider> refs=new UniformRandomProviderSupport.ProviderSplitsSpliterator(0,4,source,rng);
         Spliterator<SplittableUniformRandomProvider> refsChild=refs.trySplit();
-        check(source.splits==1 && rng.splits==0 && refsChild.estimateSize()==2 && refs.estimateSize()==2);
+        check(refsChild!=refs && source.splits==1 && rng.splits==0 && refsChild.estimateSize()==2 && refs.estimateSize()==2);
         SplittableUniformRandomProvider[] accepted=new SplittableUniformRandomProvider[2];
         check(refsChild.tryAdvance(value->accepted[0]=value));
         check(rng.lastSource==source.child && accepted[0]==rng.child);
@@ -299,9 +341,175 @@ public final class ClientApiStreamOracle {
         check(source.value==10 && source.child.value==110);
     }
 
+
+    // Test dispatch only: these helpers invoke factories and inspect errors.
+    static String invalidInts(UniformRandomProvider p, int form) {
+        try {
+            if (form == 0) p.ints(-1);
+            else if (form == 1) p.ints(3, 2);
+            else if (form == 2) p.ints(0, 3, 2);
+            else p.ints(-1, 3, 2);
+        } catch (IllegalArgumentException e) { return e.getMessage(); }
+        throw new AssertionError();
+    }
+    static String invalidLongs(UniformRandomProvider p, int form) {
+        try {
+            if (form == 0) p.longs(-1);
+            else if (form == 1) p.longs(3, 2);
+            else if (form == 2) p.longs(0, 3, 2);
+            else p.longs(-1, 3, 2);
+        } catch (IllegalArgumentException e) { return e.getMessage(); }
+        throw new AssertionError();
+    }
+    static String invalidDoubles(UniformRandomProvider p, int form) {
+        try {
+            if (form == 0) p.doubles(-1);
+            else if (form == 1) p.doubles(3, 2);
+            else if (form == 2) p.doubles(0, 3, 2);
+            else if (form == 3) p.doubles(-1, 3, 2);
+            else if (form == 4) p.doubles(0, Double.NaN, 2);
+            else p.doubles(0, 1, Double.POSITIVE_INFINITY);
+        } catch (IllegalArgumentException e) { return e.getMessage(); }
+        throw new AssertionError();
+    }
+    static void factoryValidation() {
+        UniformPort uniform = new UniformPort();
+        Port split = new Port(0);
+        for (int kind = 0; kind < 2; kind++) {
+            UniformRandomProvider p = kind == 0 ? uniform : split;
+            check("Invalid stream size: -1".equals(invalidInts(p, 0)));
+            check("Invalid stream size: -1".equals(invalidLongs(p, 0)));
+            check("Invalid stream size: -1".equals(invalidDoubles(p, 0)));
+            for (int form = 1; form <= 2; form++) {
+                check("Invalid range: [3, 2)".equals(invalidInts(p, form)));
+                check("Invalid range: [3, 2)".equals(invalidLongs(p, form)));
+                check("Invalid range: [3.0, 2.0)".equals(invalidDoubles(p, form)));
+            }
+            // Invalid size wins over invalid range; zero size still validates range.
+            check("Invalid stream size: -1".equals(invalidInts(p, 3)));
+            check("Invalid stream size: -1".equals(invalidLongs(p, 3)));
+            check("Invalid stream size: -1".equals(invalidDoubles(p, 3)));
+            check("Invalid range: [NaN, 2.0)".equals(invalidDoubles(p, 4)));
+            check("Invalid range: [1.0, Infinity)".equals(invalidDoubles(p, 5)));
+        }
+        check(uniform.draws == 0 && uniform.value == 0);
+        check(split.ints == 0 && split.longs == 0 && split.doubles == 0 && split.ranged == 0 && split.splits == 0 && split.value == 0);
+    }
+    static void uniformZeroAndShortCircuit() {
+        {
+            UniformPort p = new UniformPort();
+            check(p.ints(0).toArray().length == 0 && p.draws == 0);
+            check(p.ints(0, 10, 18).toArray().length == 0 && p.draws == 0);
+            check(p.ints().limit(0).toArray().length == 0 && p.draws == 0);
+            check(p.ints(10, 18).limit(0).toArray().length == 0 && p.draws == 0);
+            check(p.ints(4).limit(0).toArray().length == 0 && p.draws == 0);
+            check(p.ints(4, 10, 18).limit(0).toArray().length == 0 && p.draws == 0);
+            check(p.ints(4).limit(2).toArray().length == 2 && p.draws == 2);
+            check(p.ints(4, 10, 18).limit(2).toArray().length == 2 && p.draws == 4);
+        }
+        {
+            UniformPort p = new UniformPort();
+            check(p.longs(0).toArray().length == 0 && p.draws == 0);
+            check(p.longs(0, 10, 18).toArray().length == 0 && p.draws == 0);
+            check(p.longs().limit(0).toArray().length == 0 && p.draws == 0);
+            check(p.longs(10, 18).limit(0).toArray().length == 0 && p.draws == 0);
+            check(p.longs(4).limit(0).toArray().length == 0 && p.draws == 0);
+            check(p.longs(4, 10, 18).limit(0).toArray().length == 0 && p.draws == 0);
+            check(p.longs(4).limit(2).toArray().length == 2 && p.draws == 2);
+            check(p.longs(4, 10, 18).limit(2).toArray().length == 2 && p.draws == 4);
+        }
+        {
+            UniformPort p = new UniformPort();
+            check(p.doubles(0).toArray().length == 0 && p.draws == 0);
+            check(p.doubles(0, 2, 4).toArray().length == 0 && p.draws == 0);
+            check(p.doubles().limit(0).toArray().length == 0 && p.draws == 0);
+            check(p.doubles(2, 4).limit(0).toArray().length == 0 && p.draws == 0);
+            check(p.doubles(4).limit(0).toArray().length == 0 && p.draws == 0);
+            check(p.doubles(4, 2, 4).limit(0).toArray().length == 0 && p.draws == 0);
+            check(p.doubles(4).limit(2).toArray().length == 2 && p.draws == 2);
+            check(p.doubles(4, 2, 4).limit(2).toArray().length == 2 && p.draws == 4);
+        }
+        UniformPort discarded = new UniformPort();
+        discarded.ints(4, 10, 18);
+        discarded.longs(4, 10, 18);
+        discarded.doubles(4, 2, 4);
+        check(discarded.draws == 0);
+    }
+    static void successfulBulkTraversal() {
+        Port p = new Port(0);
+        int[] iv = {0, 0, 0};
+        int[] at = {0};
+        Spliterator.OfInt i = new UniformRandomProviderSupport.ProviderIntsSpliterator(0, 3, p, UniformRandomProvider::nextInt);
+        i.forEachRemaining((int v) -> { iv[at[0]] = v; at[0]++; });
+        check(at[0] == 3 && iv[0] == 1 && iv[1] == 2 && iv[2] == 3 && p.ints == 3 && i.estimateSize() == 0);
+        check(!i.tryAdvance((int v) -> { throw new AssertionError(); }));
+        Port lp = new Port(0);
+        long[] lv = {0, 0, 0}; at[0] = 0;
+        Spliterator.OfLong l = new UniformRandomProviderSupport.ProviderLongsSpliterator(0, 3, lp, UniformRandomProvider::nextLong);
+        l.forEachRemaining((long v) -> { lv[at[0]] = v; at[0]++; });
+        check(at[0] == 3 && lv[0] == 1 && lv[1] == 2 && lv[2] == 3 && lp.longs == 3 && l.estimateSize() == 0);
+        check(!l.tryAdvance((long v) -> { throw new AssertionError(); }));
+        Port dp = new Port(0);
+        double[] dv = {0, 0, 0}; at[0] = 0;
+        Spliterator.OfDouble d = new UniformRandomProviderSupport.ProviderDoublesSpliterator(0, 3, dp, UniformRandomProvider::nextDouble);
+        d.forEachRemaining((double v) -> { dv[at[0]] = v; at[0]++; });
+        check(at[0] == 3 && dv[0] == 0.0625 && dv[1] == 0.125 && dv[2] == 0.1875 && dp.doubles == 3 && d.estimateSize() == 0);
+        check(!d.tryAdvance((double v) -> { throw new AssertionError(); }));
+        Port source = new Port(10);
+        Port rng = new Port(0);
+        SplittableUniformRandomProvider[] refs = new SplittableUniformRandomProvider[3]; at[0] = 0;
+        Spliterator<SplittableUniformRandomProvider> r = new UniformRandomProviderSupport.ProviderSplitsSpliterator(0, 3, source, rng);
+        r.forEachRemaining(v -> { refs[at[0]] = v; at[0]++; });
+        check(at[0] == 3 && r.estimateSize() == 0 && rng.splits == 3 && source.splits == 0);
+        check(refs[0] != refs[1] && refs[1] != refs[2] && refs[0] != refs[2] && refs[2] == rng.child && rng.lastSource == source);
+        check(!r.tryAdvance(v -> { throw new AssertionError(); }));
+    }
+    static void abruptIntAndReferenceBulk() {
+        IllegalStateException sentinel = new IllegalStateException("bulk sentinel");
+        Port p = new Port(0);
+        Spliterator.OfInt i = new UniformRandomProviderSupport.ProviderIntsSpliterator(0, 3, p, UniformRandomProvider::nextInt);
+        int[] count = {0};
+        boolean caught = false;
+        try { i.forEachRemaining((int v) -> { count[0]++; throw sentinel; }); }
+        catch (IllegalStateException e) { caught = e == sentinel; }
+        check(caught && count[0] == 1 && p.ints == 1 && i.estimateSize() == 0);
+        i.forEachRemaining((int v) -> count[0]++);
+        check(count[0] == 1 && p.ints == 1);
+        Port source = new Port(10);
+        Port rng = new Port(0);
+        Spliterator<SplittableUniformRandomProvider> r = new UniformRandomProviderSupport.ProviderSplitsSpliterator(0, 3, source, rng);
+        caught = false;
+        try { r.forEachRemaining(v -> { count[0]++; check(v == rng.child); throw sentinel; }); }
+        catch (IllegalStateException e) { caught = e == sentinel; }
+        check(caught && count[0] == 2 && rng.splits == 1 && source.splits == 0 && r.estimateSize() == 0);
+        r.forEachRemaining(v -> count[0]++);
+        check(count[0] == 2 && rng.splits == 1);
+    }
+    static void doubleSplitTraversal() {
+        Port p = new Port(0);
+        Spliterator.OfDouble parent = new UniformRandomProviderSupport.ProviderDoublesSpliterator(0, 4, p, UniformRandomProvider::nextDouble);
+        Spliterator.OfDouble child = parent.trySplit();
+        check(child != null && child != parent && child.estimateSize() == 2 && parent.estimateSize() == 2 && p.splits == 1 && p.doubles == 0);
+        Port splitPort = p.child;
+        double[] childValues = {0, 0};
+        double[] parentValues = {0, 0};
+        int[] at = {0};
+        child.forEachRemaining((double v) -> { childValues[at[0]] = v; at[0]++; });
+        check(at[0] == 2 && childValues[0] == 6.3125 && childValues[1] == 6.375 && splitPort.doubles == 2 && p.doubles == 0);
+        at[0] = 0;
+        parent.forEachRemaining((double v) -> { parentValues[at[0]] = v; at[0]++; });
+        check(at[0] == 2 && parentValues[0] == 0.0625 && parentValues[1] == 0.125 && p.doubles == 2 && child.estimateSize() == 0 && parent.estimateSize() == 0);
+    }
+
     public static int run() {
+        factoryValidation();
+        uniformZeroAndShortCircuit();
+        successfulBulkTraversal();
+        abruptIntAndReferenceBulk();
+        doubleSplitTraversal();
         factories();
         uniformFactories();
+        inheritedSplitSamplers();
         unboundedSplitFactories();
         cursorMetadata();
         nullEvenExhausted();

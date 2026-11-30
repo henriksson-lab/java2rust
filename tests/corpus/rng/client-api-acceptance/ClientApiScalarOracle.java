@@ -68,6 +68,15 @@ public final class ClientApiScalarOracle {
         check(override.nextFloat() == 0x1.fffffep-1f);
         check(override.calls == 2 && override.longCalls == 0);
 
+        LongScript falseLong = new LongScript(0L);
+        UniformRandomProvider falseLongView = falseLong;
+        check(!falseLongView.nextBoolean());
+        check(falseLong.calls == 1 && falseLong.cursor == 1);
+        IntScript falseInt = new IntScript(0);
+        UniformRandomProvider falseIntView = falseInt;
+        check(!falseIntView.nextBoolean());
+        check(falseInt.calls == 1 && falseInt.cursor == 1 && falseInt.longCalls == 0);
+
         IntScript state = new IntScript(0, -1, 0x40000000, 7);
         UniformRandomProvider first = state;
         UniformRandomProvider alias = first;
@@ -175,6 +184,22 @@ public final class ClientApiScalarOracle {
             check("Range [-1, -1 + 1) out of bounds for length 3".equals(expected.getMessage()));
         }
         check(badRange && source.calls == 0 && data[0] == 0);
+
+        LongScript invalidBytes = new LongScript(7L);
+        byte[] preserved = {91, 92, 93};
+        int[] starts = {0, 2, Integer.MAX_VALUE};
+        int[] sizes = {-1, 2, 1};
+        for (int test = 0; test < starts.length; test++) {
+            boolean rejected = false;
+            try { invalidBytes.nextBytes(preserved, starts[test], sizes[test]); }
+            catch (IndexOutOfBoundsException expected) { rejected = true; }
+            check(rejected && invalidBytes.calls == 0 && invalidBytes.cursor == 0);
+            check(preserved[0] == 91 && preserved[1] == 92 && preserved[2] == 93);
+        }
+        boolean nullWins = false;
+        try { invalidBytes.nextBytes(null, -1, -1); }
+        catch (NullPointerException expected) { nullWins = true; }
+        check(nullWins && invalidBytes.calls == 0 && invalidBytes.cursor == 0);
     }
 
     static void floatingBounds() {

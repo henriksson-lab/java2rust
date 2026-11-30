@@ -2,6 +2,70 @@
 use super::*;
 use crate::runtime_support::{RuntimeNeed, RuntimeNeeds};
 use crate::native_spliterator_call::SelectedNativeSpliteratorCall;
+#[path = "lower_native_spliterator_named_action.rs"]
+mod named_action;
+
+/// A physical native view is an owning Java reference independently of its
+/// Item/Action/Comparator types. Reprove the entire default protocol before
+/// retaining that header; a nominal Spliterator or Rust spelling is not proof.
+pub(super) fn retained_header(
+    actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<RustType> {
+    use crate::java_spliterator_shape::{NativeSpliteratorKind as Kind,
+        native_view_carrier_name,native_view_protocol_shapes_for_slot};
+    if ctx.representations.world_plan().is_jvm() || !actual.native_allocation.shared()
+        || actual.native_allocation.interior_mutable() || actual.dispatch!=DispatchShape::Concrete
+        || !matches!(actual.view,ViewShape::Native|ViewShape::SourceSpliteratorWrite(_)) { return None; }
+    let kind=Kind::for_java_type(&actual.java_ty)?;
+    if Kind::for_java_type(actual.nominal_java_type())!=Some(kind){return None;}
+    let canonical=match kind {Kind::Object=>"java.util.Spliterator",Kind::Int=>"java.util.Spliterator.OfInt",
+        Kind::Long=>"java.util.Spliterator.OfLong",Kind::Double=>"java.util.Spliterator.OfDouble"};
+    for (method,arity) in [("trySplit",0),("tryAdvance",1),("forEachRemaining",1)] {
+        if !crate::native_operation_backend::default_member(canonical,method,arity,&[],ctx.facts){return None;}
+    }
+    for ty in [&actual.java_ty,actual.nominal_java_type()] {
+        let JavaType::Named{name,args}=crate::types::without_nullable(ty) else{return None;};
+        let head=name.split('.').next()?;
+        if env.type_env().is_type_parameter_name(name)||env.type_env().is_type_parameter_name(head)
+            || env.type_env().local_type_prefix_blocks(head)
+            || java_type_is_in_scope_type_parameter(ty,ctx)
+            || ctx.source_symbols.has_source_type(name)
+            || crate::call_plan::java_type_owner_is_parsed_source(name,env.type_env(),ctx.facts)
+            || !crate::native_operation_backend::default_owner(name,ctx.facts)
+            || !crate::native_operation_backend::default_owner(canonical,ctx.facts) {return None;}
+        if let Some(selected)=env.type_env().static_type_alias(name)
+            && Kind::for_java_type(&JavaType::Named{name:selected.into(),args:args.clone()})!=Some(kind){return None;}
+    }
+    let mut payload=if let Some(inner)=actual.optional_element_type(){
+        crate::conversion_plan::optional_element_slot_shape(actual,inner)
+    }else{actual.clone()};
+    payload.ownership=OwnershipShape::Owned;
+    payload.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+    let item=match kind {
+        Kind::Int=>RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int)),
+        Kind::Long=>RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Long)),
+        Kind::Double=>RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Double)),
+        Kind::Object=>crate::shape_projection::native_collection_stored_child_shape(&payload,0,ctx.facts,ctx.representations)?,
+    };
+    let protocol=native_view_protocol_shapes_for_slot(kind,&item,&payload,ctx.facts,ctx.representations)?;
+    for (slot,method,arity,prefix) in [(&protocol.action,"accept",1,"java.util.function."),
+        (&protocol.comparator,"compare",2,"java.util.")] {
+        let JavaType::Named{name,..}=crate::types::without_nullable(slot.nominal_java_type())else{return None;};
+        let short=name.strip_prefix(prefix).unwrap_or(name);
+        let qualified=format!("{prefix}{short}");
+        for owner in [name.as_str(),short,qualified.as_str()] {
+            if env.type_env().is_type_parameter_name(owner)||ctx.source_symbols.has_source_type(owner)
+                ||crate::call_plan::java_type_owner_is_parsed_source(owner,env.type_env(),ctx.facts)
+                ||!crate::native_operation_backend::default_owner(owner,ctx.facts)
+                ||!crate::native_operation_backend::default_member(owner,method,arity,&[],ctx.facts){return None;}
+        }
+    }
+    let render=|slot:&RustSlotShape|rust_type_for_slot_with_facts_and_representations(slot,ctx.facts,ctx.representations);
+    let expected=RustType::Generic{base:native_view_carrier_name(&payload)?.into(),
+        args:vec![render(&protocol.item),render(&protocol.action),render(&protocol.comparator)]};
+    (render(&payload)==expected).then_some(expected)
+}
+
 
 pub(super) enum Lowered {
     Value { value: RustExpr, produced: RustSlotShape },
@@ -43,7 +107,12 @@ pub(super) fn lower(
         // facade (including fallible callbacks and original capture headers),
         // not the raw inline Fn argument ABI. Nullable Action stays Option.
         let actual_argument=physical_call_value_shape(argument,env,ctx);
-        let value=if let Some(copied)=copy_local_action_before_nullable_conversion(argument,&actual_argument,slot,env,ctx) {
+        let value=if let Some(bridge)=match named_action::lower(call,argument,&actual_argument,slot,&plan,env,ctx) {
+            Ok(value)=>value,
+            Err(reason)=>return Some(Lowered::Refused(native_callback_input_refusal(ctx,reason))),
+        } {
+            bridge
+        } else if let Some(copied)=copy_local_action_before_nullable_conversion(argument,&actual_argument,slot,env,ctx) {
             copied
         } else {
             let value=lower_expr_for_slot_with_refinements(

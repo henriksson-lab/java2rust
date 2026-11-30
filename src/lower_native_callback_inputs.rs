@@ -362,6 +362,37 @@ impl<'source> SelectedCallbackInputs<'source> {
         })
     }
 
+    /// Logical input authority comes from the selected native descriptor and
+    /// its retained nominal parent, never from a lambda body destination.
+    pub(super) fn void_logical_inputs(
+        &self,
+        callback: &RustSlotShape,
+        env: &ShapeEnv,
+        ctx: LowerCtx,
+    ) -> Option<Vec<JavaType>> {
+        self.inputs(callback, env, ctx)?;
+        if self.descriptor.returns().is_some() {
+            return None;
+        }
+        let nominal = self.parent.nominal_java_type();
+        let JavaType::Named { name, args } = crate::types::without_nullable(nominal) else {
+            return None;
+        };
+        let JavaType::Named {
+            name: physical_name,
+            ..
+        } = &self.parent.java_ty
+        else {
+            return None;
+        };
+        if crate::stdlib::canonical_external_receiver_type_key(name)
+            != crate::stdlib::canonical_external_receiver_type_key(physical_name)
+        {
+            return None;
+        }
+        self.descriptor.input_types(args)
+    }
+
     // Replays current facts/providers/shape at each recursive callback entry;
     // does not silently fall back to nominal inline inputs on mismatch.
     pub(super) fn inputs<'a>(

@@ -7116,6 +7116,64 @@ fn record_native_list_source_producer(
     }
 }
 
+/// A selected native reference cursor delivers its Item into the actual
+/// Consumer input. This is directional qualifier/value flow, not an alias of
+/// cursor/Consumer roots or permission to choose either physical carrier.
+fn record_native_spliterator_action_domains(
+    expr: &Expr,
+    facts: &mut MethodUsageFacts,
+    owner: &str,
+    types: &TypeEnv,
+    context: &UsageAnalysisContext<'_>,
+) {
+    let Expr::Call {receiver:Some(receiver), args, ..} = expr else {return};
+    let [argument] = args.as_slice() else {return};
+    let storage_types = native_storage_type_env(&[expr], facts, owner, types, context);
+    let receiver_type = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
+    if crate::java_spliterator_shape::NativeSpliteratorKind::for_java_type(&receiver_type)
+        != Some(crate::java_spliterator_shape::NativeSpliteratorKind::Object)
+        || !matches!(crate::native_spliterator_call::selected_default_operation(
+            expr, &receiver_type, &storage_types, context.facts),
+            Some(crate::native_spliterator_call::Operation::Advance
+                | crate::native_spliterator_call::Operation::Bulk))
+    {return;}
+    let Some(source) = native_collection_storage_slot(receiver, facts, owner, &storage_types, context)
+        .and_then(|slot|slot.child(&[0])) else {return};
+    let item_type = crate::types::generic_read_type_preserving_optional(&source.ty);
+    let expected = JavaType::Named {name:"java.util.function.Consumer".into(),args:vec![
+        JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(Box::new(item_type.clone()))))]};
+    let actual_type = if matches!(argument, Expr::Lambda {..}) {expected.clone()}
+        else {native_storage_expr_type(argument, facts, owner, &storage_types, context)};
+    let JavaType::Named {name, args} = crate::types::without_nullable(&actual_type) else {return};
+    if !matches!(name.as_str(), "Consumer"|"java.util.function.Consumer") || args.len()!=1
+        || storage_types.is_type_parameter_name(name)
+        || context.source_symbols.as_ref().is_some_and(|symbols|symbols.has_source_type(name))
+        || crate::call_plan::java_type_owner_is_parsed_source(name, &storage_types, context.facts)
+    {return;}
+    let input = crate::types::generic_input_type(&args[0]);
+    for spelling in ["Consumer", "java.util.function.Consumer"] {
+        if !crate::native_operation_backend::default_owner(spelling, context.facts)
+            || !crate::native_operation_backend::default_member(spelling,"accept",1,
+                std::slice::from_ref(&input),context.facts) {return;}
+    }
+    let targets = if let Expr::Lambda {params, ..} = argument {
+        let [param] = params.as_slice() else {return};
+        let Some(binding) = param.binding.clone() else {return};
+        let ty = param.ty.clone().unwrap_or(input);
+        vec![NativeCollectionStorageSlot {root:NativeCollectionStorageRoot::Binding(binding),
+            path:vec![],root_ty:ty.clone(),ty}]
+    } else {
+        let Some(targets) = functional_expr_domains(argument,Some(0),Some(&actual_type),facts,
+            owner,&storage_types,context) else {return};
+        targets.into_iter().filter_map(|target| match target {
+            FunctionalExprDomain::Stored(slot)=>Some(slot), _=>None,
+        }).collect()
+    };
+    for target in targets {
+        record_functional_value_domain_transfer(source.clone(),target,facts,&storage_types,context);
+    }
+}
+
 fn record_native_call_input_domains(
     expr: &Expr,
     facts: &mut MethodUsageFacts,
@@ -7133,6 +7191,7 @@ fn record_native_call_input_domains(
     else {
         return;
     };
+    record_native_spliterator_action_domains(expr, facts, owner, types, context);
     if crate::call_plan::native_reference_stream_array_generator(expr,&native_storage_type_env(&[expr],facts,owner,types,context),context.facts){
         let storage_types=native_storage_type_env(&[expr],facts,owner,types,context);
         if let Some(produced)=native_array_generator_result_slot(&args[0],facts,owner,&storage_types,context){

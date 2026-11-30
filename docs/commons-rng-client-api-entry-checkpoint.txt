@@ -259,3 +259,73 @@ This proves the selected scalar observer, including rejection/draw/alias/byte/
 validation/floating/exception/reentry checks. Streams/provider and all-declaration
 current-world/runtime admission are still required; native_translation_accepted
 remains false in diagnostic evidence.
+
+A1081 callback entry repair and diagnostic boundary (2026-11-30)
+The focused frozen libtest build at
+/big/temp/java2rust-a1081-source-contracts-diagnostics-r5 compiled successfully.
+FOCUSED.json SHA256:
+1ee34f8006fc1b161e8255f303cc6ce0504ccf45dcdb8fa25883f6bee365fe67.
+The implicit/explicit SOURCE callback entry case and packaged-owner case pass.
+The nominal forgery case fails in its synthetic foreign/local Item setup BEFORE
+native admission: duplicate top-level names are qualified during preparation,
+but the original hierarchy binder lacks transport for the changed TYPE syntax.
+All started children were reaped; frozen source/host guards match. Actual stack
+was RUST_MIN_STACK=8388608. This libtest host is not a normal CLI/regular-rlib
+pair and proves neither native executable behavior nor complete RNG acceptance.
+
+The callback repair carries the original selected SOURCE identity through the
+explicit Item -> Probe.Item qualification; physical erased Action ABI stays
+unchanged. Independent review found no new Object/binder/foreign cast authority.
+Current full native corpus verification remains outstanding.
+
+Known separate translator gap: a same-simple-name top-level SOURCE pair in
+separate packages (foreign.Item/local.Item) loses original binding transport
+through duplicate-name normalization. This is not a JVM dependency and does not
+establish that such Java is inherently untranslatable. Keep admission refused.
+A general repair must preserve selected original identities and generic argument
+bindings through hierarchy, storage, constructor/body and callback TYPE sites;
+an exact-name allowlist in the raw qualified-name binder is insufficient. Owned
+full TYPE graphs already exist for many declaration sites, but hierarchy records
+currently select only their root owner. Reuse those products before inventing
+new metadata or retaining another complete raw AST.
+
+Both independent corpus reviews confirm that all eight RNG production units and
+each scalar/stream/provider observer packet have distinct top-level names; the
+failing duplicate-name branch belongs only to a synthetic negative-test setup.
+Keep its desired positive as an explicit known-gap diagnostic and require its
+current unadmitted receiver to refuse forged callback inputs. Genuine admitted
+OtherItem-to-Item, explicit Object, binder and packaged/nested identity controls
+remain required. This does not exclude any RNG production file, default method,
+stream algorithm or provider acceptance requirement.
+
+
+2026-11-30 source-spliterator repair checkpoint (full delivery pending)
+
+The normal CLI and regular library built at
+/big/temp/java2rust-a1083-source-contracts-native-r1. All nine native contract
+hosts passed, including the SOURCE nullable-item/read projection, retained
+provider state, field aliases, named actions, reference identity and exceptions.
+The compiler suite reached 58 passing checks before its whole-command 1200s
+deadline terminated it. The separate hash-guarded continuation at
+/big/temp/java2rust-a1083-remaining-units-diagnostic-r1 passed the remaining 17
+checks on the same libtest artifact with RUST_MIN_STACK=8388608. Both runs
+preserved source/artifact bookends and reaped their children. The original
+normal receipt remains FAIL_PRESERVED, not accepted corpus evidence.
+
+Only the complete compiler-suite command now receives a 3600s deadline; all
+75 selectors, exact verdict, 8 MiB stack and integrity gates remain required.
+The generic command deadline is unchanged. The field fix reuses the exact
+current native header proof for both field and consumer slots, compares their
+full storage contracts, and copies the owning header without cloning Item.
+
+Scalar and stream observers add false Boolean outputs, byte-range rejection
+and null precedence, and inherited Splittable ranged sampling/early termination
+through abstract nextLong/split ports. The scratch originals compiled all eight
+untouched production files and all three observers and returned zero in each
+world. Existing override-based stream tests prove dispatch; the new abstract
+port cases independently exercise production default samplers.
+
+A fresh normal acceptance run and complete scalar/stream/provider packets are
+still required, followed by declaration/runtime/occurrence/behavior review and
+justified preservation of the accepted Ranking checkpoint. No full RNG delivery
+or current three-world native parity is claimed here.
