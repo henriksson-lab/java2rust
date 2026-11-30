@@ -1,0 +1,155 @@
+{
+  "status": "VERIFIED_RANKING_DELIVERY_REQUIREMENTS",
+  "specification": {
+    "path": "docs/commons-statistics-ranking-delivery-goal.txt",
+    "sha256": "fc17151c2aa79e5c0feb6aa1e955df3a8c2a5deb6c6c9717e81028d7f40f8458"
+  },
+  "scope": "Complete pinned Ranking module only",
+  "review": {
+    "path": "docs/evidence/commons-statistics-ranking-a1064-review.json",
+    "sha256": "85940476d3f3270e4b5c0d8a78f13a39135860fa1147aaa2d31563298dedb986"
+  },
+  "checker_result": {
+    "path": "docs/evidence/commons-statistics-ranking-a1064-result.json",
+    "sha256": "9fa2e5d6893f496fdd3c54090c7fd0a6242dc509e6faeb1b812ec913e4170336",
+    "status": "PASS_REVIEWED_BOUNDED_RANKING_PACKET"
+  },
+  "requirements": [
+    {
+      "requirement": "Complete untouched five-file Ranking1.3 scope, exact pin, all production dependencies/resources",
+      "state": "VERIFIED",
+      "evidence": {
+        "corpus": {
+          "id": "commons-statistics-ranking-1.3",
+          "commit": "2937eb2e711483d8ea9dc216af45c16fd0066b77",
+          "sources": {
+            "commons-statistics-ranking/src/main/java/org/apache/commons/statistics/ranking/NaNStrategy.java": "bf743be6d93de38c2534a68df0afe1b28d85970c820efaab7f3ad3dd8d9e9d73",
+            "commons-statistics-ranking/src/main/java/org/apache/commons/statistics/ranking/NaturalRanking.java": "db2e58c42056d4ea915d312058e1cb435cfe43fe29651f160d6248bcd424699e",
+            "commons-statistics-ranking/src/main/java/org/apache/commons/statistics/ranking/RankingAlgorithm.java": "11bf376b3d4697d496dc17391a95a34e893e4cdfa90ca17d124c434dadd23a82",
+            "commons-statistics-ranking/src/main/java/org/apache/commons/statistics/ranking/TiesStrategy.java": "ec4f77d9dc5434bd47be7135848afea5ccafeb02cc790fe89b3d370ae5907949",
+            "commons-statistics-ranking/src/main/java/org/apache/commons/statistics/ranking/package-info.java": "276cd4d8e1ec2507e1277f829c06f413044d7041c0e56041123d399313ca5d30"
+          }
+        },
+        "packet_evidence": "All five exact baseline RESULT hashes and full staged/generated manifests replayed by final checker; clean pinned checkout independently rechecked. External Java production dependencies/resources both zero."
+      }
+    },
+    {
+      "requirement": "Independent original javac and full source/member census including nested/private/overloads/derived enums",
+      "state": "VERIFIED",
+      "evidence": {
+        "explicit": 60,
+        "derived": 6,
+        "counts": {
+          "type": 6,
+          "field": 26,
+          "constructor": 9,
+          "method": 19
+        },
+        "evidence": "All five baseline commands and original UTF16 source spans/census rows replayed; package-info has no runtime declarations."
+      }
+    },
+    {
+      "requirement": "Fresh complete generation with zero generation/parse/unsupported/stub/invalid errors and whole generated Rust compilation",
+      "state": "VERIFIED",
+      "evidence": {
+        "evidence": "Five baseline summaries in final checker report; complete5/6 inputs, Cargo check ok, zero all specified error categories, normal authenticated CLI/regular rlib pair."
+      }
+    },
+    {
+      "requirement": "Every production declaration body/storage/initializer and derived member represented correctly in every world",
+      "state": "VERIFIED",
+      "evidence": {
+        "evidence": "Approved review: 300 explicit declaration-world and30 derived member-world mappings; per-world owner/trait/full item/attribute/member/role hashes mechanically replayed, with independent scoped semantic decisions."
+      }
+    },
+    {
+      "requirement": "Full selected dependency/initialization closure has no reachable fake/no-op production implementation",
+      "state": "VERIFIED",
+      "evidence": {
+        "closure_items": 1437,
+        "source_callable_roots": 28,
+        "evidence": "Complete original bodies, static/outer/interface adapters, concrete native factory/storage/consumer paths and observers reviewed; exact excluded support items carry nonreachability rationales. Supplemental nested-module and caller bytes reviewed separately. Not a whole-global-runtime or arbitrary-Object claim."
+      }
+    },
+    {
+      "requirement": "Meaningful independent Java/native behavior across strategies, edge values, constructors, aliases, errors, nulls, functional operations and callbacks",
+      "state": "VERIFIED",
+      "evidence": {
+        "evidence": "Five exact fixed-case packets replayed: matrix207, functional1, random1, boundary1, reentry2. Selfchecking rows contain original checks. Exact deterministic outputs and empty stderr; unseeded RNG accepted by explicit invariants. See delivery report coverage paragraphs and reviewed callers."
+      }
+    },
+    {
+      "requirement": "Native delivered programs have no JVM/JNI/Java subprocess; build-time oracle remains separate",
+      "state": "VERIFIED",
+      "evidence": {
+        "evidence": "All five actual native launches replayed with empty PATH/invalid JAVA_HOME/8388608 stack; native ELF/readelf dependency and .d/source manifest checks; actual observer/native caller identities and outputs; terminal guards and child reaping."
+      }
+    },
+    {
+      "requirement": "General translator/runtime fixes only, pinned Java/generated bodies untouched, thin caller adapters",
+      "state": "VERIFIED",
+      "evidence": {
+        "evidence": "Committed general source repairs b4609e7 and91f1dba; checker repairs a6ee3d7. Current677 src/Cargo/build entries equal frozen producer; pinned checkout clean at exact commit. Independent caller/closure review found no substitute production algorithm."
+      }
+    },
+    {
+      "requirement": "Justified preservation of affected CLI/Numbers/RNG/CSV and translator/runtime contracts",
+      "state": "VERIFIED",
+      "evidence": {
+        "evidence": [
+          {
+            "path": "/big/temp/java2rust-a1063-ranking-operation-surfaces-r5/RESULT.json",
+            "sha256": "e7ff525ed11ae9a9c3fe96e0945a7301cee01f89b52dca6d7666eafc2a0f2751",
+            "status": "PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE",
+            "scope": "13 compiler units + normal producer + callback4/Numbers2/RNG1/CSV1/Statistics2"
+          },
+          {
+            "path": "/big/temp/java2rust-a1064-cli-converter-preservation-r1/RESULT.json",
+            "sha256": "8f77d42ca7d2bd61ed2d2f06bc9a70926bef1e9554a24bfb9ca6fbd0bdfafaef",
+            "status": "PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE",
+            "scope": "CLI-derived nullable source converter and three trace emissions; not full CLI delivery"
+          }
+        ],
+        "details": "Component13 compiler units plus native10; extra CLI-derived converter/supplier and three trace emissions. Actual8388608 stack, all commands exit0/guarded/reaped. Full CLI completion not asserted."
+      }
+    },
+    {
+      "requirement": "Repeatable pinned preparation/translation/oracle/acceptance runner with exact provenance and unchanged gates",
+      "state": "VERIFIED",
+      "evidence": {
+        "evidence": "Committed run-apache-commons-corpus.py, verify-commons-statistics-ranking.py, verify_ranking_delivery.py and fixed fixtures/registry. Final checker integration PASS; focused18+7 Python tests PASS. Delivery report gives preparation and rerun recipe. Existing diagnostic flags/raw counters/strict gates unchanged."
+      }
+    },
+    {
+      "requirement": "Stage and commit coherent verified general fixes and final evidence; exclude scratch, corpus pins and generated output",
+      "state": "VERIFIED",
+      "evidence": "General fixes already committed. Final index inspected: exactly the approved review, result, completion audit, delivery report, format document and HANDOVER.txt. No scratch, pins, generated output or unrelated array-erasure candidate staged.",
+      "staged_paths": [
+        "HANDOVER.txt",
+        "docs/commons-statistics-ranking-delivery.txt",
+        "docs/evidence/commons-statistics-ranking-a1064-completion-audit.json",
+        "docs/evidence/commons-statistics-ranking-a1064-result.json",
+        "docs/evidence/commons-statistics-ranking-a1064-review.json",
+        "docs/ranking-reviewed-delivery-format.txt"
+      ]
+    },
+    {
+      "requirement": "Concise final evidence report and handover with explicit limitations",
+      "state": "VERIFIED",
+      "evidence": {
+        "report_path": "docs/commons-statistics-ranking-delivery.txt",
+        "report_sha256": "b1d5c0b4b78535dc9bd64c9db025997c3ab064d4fdf2b8be0d836c174f4d0422",
+        "handover_path": "HANDOVER.txt",
+        "limits": [
+          "GNU/Linux 64-bit native locale/process profile; original oracle uses JDK 19.",
+          "Stable insertion sort preserves ordering but has O(n^2) runtime; large-array performance is not equivalent to Java sort.",
+          "Unseeded native RNG uses native entropy; sequence equality to a separate JDK process is not promised. Bounds, permutation, state, caching and supplied callback semantics are reviewed/tested.",
+          "Typed native functional Object.equals without original virtual dispatch metadata is explicitly unsupported and is not used by Ranking production code. Arbitrary Object/display/reflection/JDK APIs and arbitrary callback programs are not admitted by this module review.",
+          "Other Statistics modules and unfinished Commons CLI remain outside this delivery. Existing diagnostic RESULT statuses and strict corpus gates are unchanged."
+        ],
+        "evidence": "Report/handover saved alongside approved review and final result; stale CLI goal-service objective explicitly not marked complete."
+      }
+    }
+  ],
+  "not_a_claim": "No completion of stale CLI service objective, broader Commons Statistics modules or arbitrary Java/JDK APIs."
+}

@@ -1,5 +1,13 @@
 Bounded Ranking delivery replay — explicit semantic approval required
 
+Verified execution (2026-11-30)
+The installed checker passed on the approved five-world A1064 review:
+docs/evidence/commons-statistics-ranking-a1064-review.json, SHA256
+85940476d3f3270e4b5c0d8a78f13a39135860fa1147aaa2d31563298dedb986.
+Result: docs/evidence/commons-statistics-ranking-a1064-result.json.
+See commons-statistics-ranking-delivery.txt for scope, limits and exact replay.
+The template and clerical proposals below remain unapproved examples.
+
 Scope
 The checker reads retained evidence; it never compiles, translates, launches
 Java/native programs, changes an existing RESULT, or changes strict corpus gates.
@@ -124,10 +132,10 @@ Proof and limitations
   these artifacts currently causes refusal; no new retirement trust protocol.
 - Structural owner parsing is deliberately bounded to current generated
   single-line impl headers. Unrecognized layouts refuse; no broad Rust parser.
-- No real final review/candidate main was run: future repaired producer and five
-  packet hashes do not yet exist here. Unit tests exercise gates independently,
-  not a fabricated all60/native delivery claim. Main needs central code review
-  and a real final review integration run before it can serve as delivery proof.
+- Unit tests exercise gates independently and do not establish module admission.
+  The separate A1064 main execution above binds the actual approved review,
+  normal producer and five retained packets. A future producer requires a new
+  review and integration run; the old review is not transferable approval.
 
 Fixed clerical proposal assembly (also UNAPPROVED)
 assemble_review_proposal.py --repo ABS_REPO --ledger OLD_REVIEW_LEDGER.json \
@@ -157,15 +165,16 @@ recorded full enum support items; missing exact helper stays pending. Runtime/
 observer closure records still need explicit reviewer selection. This is clerical
 work elimination, not a replacement for the checker or the human review.
 
-The assembly helper has only small unit-fixture validation so far; no all60 real
-historical/future packet proposal has been executed during the active compilation.
-Current legacy patterns covered: type/full enum items; concrete/abstract method
+The assembly helper originally had only small unit-fixture validation. Its later
+complete A1064 proposal still granted no semantic approval; scoped independent
+reviews and root reconciliation supplied the separate final review above.
+Legacy patterns covered: type/full enum items; concrete/abstract method
 +outer companion records; explicit ctor links/delegation; instance-field type
 members+ctor producers; static storage+class-init/accessors; constants+real uses;
 derived values/valueOf helpers and enum constructor representation. Any unfamiliar
 locator shape remains explicitly pending rather than being inferred by name.
 
-Actual incomplete real-packet smoke (A1064, no approval)
+Historical incomplete real-packet smoke (A1064, no approval)
 A terminal boundary packet plus four explicitly pending A1064 paths produced
 .tmp/a1064-ranking-review-proposal-incomplete.json. Explicit pending modes are
 skipped BEFORE even opening their RESULT/live artifacts. A terminal nonmatrix

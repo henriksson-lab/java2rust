@@ -1,0 +1,117 @@
+Apache Commons Statistics Ranking 1.3 — final delivery evidence
+
+Final checker: PASS_REVIEWED_BOUNDED_RANKING_PACKET (2026-11-30).
+Approved review: evidence/commons-statistics-ranking-a1064-review.json
+SHA256 85940476d3f3270e4b5c0d8a78f13a39135860fa1147aaa2d31563298dedb986
+Result: evidence/commons-statistics-ranking-a1064-result.json
+SHA256 9fa2e5d6893f496fdd3c54090c7fd0a6242dc509e6faeb1b812ec913e4170336
+Requirement audit: evidence/commons-statistics-ranking-a1064-completion-audit.json
+Scope: all five production Java files at untouched commit
+2937eb2e711483d8ea9dc216af45c16fd0066b77, including NaturalRanking's private
+DataPosition/IntList helpers, constructors, initializers and inherited functional
+operations. Independent census: 60 explicit declarations (6 types, 26 fields,
+9 constructors, 19 methods), plus six derived enum members. Production Java
+dependencies/resources: zero. Other Statistics modules and unfinished CLI remain
+backlog. Specification: commons-statistics-ranking-delivery-goal.txt.
+
+Current producer
+/big/temp/java2rust-a1063-ranking-operation-surfaces-r5/RESULT.json
+Normal build plus13 compiler contracts and10 native preservation cases PASS.
+CLI a489dfeaa79417edd9c5fd817f8c18a9c339e3db069b7922b42d1a131513a4df
+rlib12ccce046599a5cef04773daf60783b3b7c9301a9e1bce81fe980e01f8bfd08f
+Actual stack8388608, final guards equal, all started children reaped.
+General changes: b4609e7 (SOURCE functional ownership/composition),91f1dba
+(exact native-operation authority and unsupported virtual equals refusal),
+a6ee3d7 (review replay ownership/lexical guards). No pinned/generated-body edits.
+
+Fresh complete packets
+/big/temp/java2rust-a1064-ranking-{matrix,functional,random,boundary,reentry}-baseline-r1
+and corresponding -parity-r1 directories. Every baseline independently compiles
+original Java, validates exact source/declaration census, generates all production
+files and compiles the whole Rust crate. Zero generation/parse failures,
+unsupported statements/members/expressions, stubbed constants and invalid-pattern
+files. Matrix has five inputs; other modes add exactly one untouched observer.
+
+matrix207 exact output rows cover all5 NaN x5 tie strategies, all constructor
+families, empty/singleton/repeated inputs, signedzero/infinities/NaNs, ordering,
+input/result identity, bit preservation, errors and unseeded permutation checks.
+functional1 selfchecking row covers real SOURCE/native views, direct/nested
+compose/andThen, callback order/state/aliases and creation-time null checks.
+random1 selfchecking row covers shared supplied RNG state across rankers, exact
+draw bounds/counts, throwing sentinel identity/reuse and no-draw cases.
+boundary1 selfchecking row covers constructor/apply nulls, messages, precedence
+and inherited operations. reentry2 separately launched selfchecking rows cover
+primitive callback and same-ranker recursion, throw/reuse and unchanged inputs.
+All original/native rows match; all stderr empty; guarded inputs and outputs
+match through completion. Native runs have empty PATH, invalid JAVA_HOME,
+RUST_MIN_STACK=8388608 and no JVM/JNI library linkage or Java subprocess path.
+Build-time Java analysis/oracle is separate from delivered native execution.
+
+Reviewed body and runtime admission
+Evidence JSON records each60+6 member separately in allfive worlds, complete
+Rust item/attribute/owner/file hashes, actual static/outer/interface forwarding,
+callback carriers, array operations, sorting, RNG, exceptions, UTF16 text and
+native bootstrap closure. Runtime review was independent of declaration review.
+1437 unique closure items include exact unselected default/display support
+inventories. Exclusions rest on reviewed full original bodies, static initializers,
+adapters, concrete factory bindings and caller/observer paths, not counts or
+call-name scans alone. Callers bootstrap/dispatch/observe; they do not rank data.
+Final checker replays exact retained producer/source/normal Cargo proof, original
+census/spans, per-world body mappings, native executable/dep-info/linkage, fixed
+launch arguments, stdout/stderr hashes and terminal guards. It does not infer
+semantics automatically. Raw global unmodelled/no-op inventory remains in its
+report; old diagnostic RESULT flags and strict corpus gates remain unchanged.
+
+Preservation
+R5 native10: callback4, Numbers2, RNG1, CSV1, Statistics2. Additional
+/big/temp/java2rust-a1064-cli-converter-preservation-r1/RESULT.json PASS proves
+CLI-derived nullable source converter/supplier state/null/error/reuse and three
+trace emissions with identical generated Rust/diagnostics. This is affected
+contract preservation, not wholeCLI delivery. Replay checker18 and probe guard7
+Python tests pass. No new heavy compilation was needed for final review.
+
+Limits
+Reviewed deployment: GNU/Linux64 native locale/process bootstrap, JDK19 oracle.
+Stable insertion sort preserves semantics but costs O(n^2); large-array speed is
+not equivalent to Java sort. Default RNG uses native entropy: invariant/state
+parity, not identical unseeded JDK sequences. Arbitrary callback programs,
+Object/display/reflection/JDK APIs and unused global native facade methods are
+not admitted by this Ranking review. Typed native functional Object.equals
+without original virtual-dispatch metadata is explicitly unsupported; Ranking
+production does not use it. No completeCLI or broader Statistics claim.
+
+Exact acceptance replay (read-only retained evidence; --out must be fresh)
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/verify_ranking_delivery.py \
+ --repo /data/henriksson/github/claude/new_java2rust \
+ --review docs/evidence/commons-statistics-ranking-a1064-review.json \
+ --expected-review-sha256 85940476d3f3270e4b5c0d8a78f13a39135860fa1147aaa2d31563298dedb986 \
+ --out /tmp/ranking-a1064-replayed-result.json
+Retain /big/temp component, baseline and parity directories. Missing/changed
+binaries, classes, generated files or .d evidence cause refusal; this review is
+not approval for a future producer. See ranking-reviewed-delivery-format.txt.
+
+Fresh preparation/translation/oracle recipe
+If absent, clone https://github.com/apache/commons-statistics.git into
+.tmp/commons-statistics-1.3-src and detach at the full pin above. The corpus runner
+requires a clean exact checkout and stages only the audited module closure.
+Build a fresh normal pair with scripts/verify-native-translator-contracts.py
+ --cohort native-ranking-operation-surfaces --out FRESH_COMPONENT
+ --build-root FRESH_BUILD --source-template EXISTING_TERMINAL_COMPONENT.
+Use one heavy compilation at a time and fresh /big/temp directories. Set actual
+CARGO/RUSTC toolchain binaries, JAVA_HOME to JDK19 and RUST_MIN_STACK=8388608.
+For each mode run scripts/run-apache-commons-corpus.py
+ commons-statistics-ranking-1.3 --producer-checkpoint FRESH_COMPONENT
+ --jdk-home JDK19 --out FRESH_BASELINE --jobs 2.
+Matrix has no --extra-source; other modes
+add exactly tests/corpus/statistics/ranking-acceptance/NAME.java:
+functional=RankingFunctionalBoundaryOracle; random=RankingRandomBoundaryOracle;
+boundary=RankingBoundary; reentry=RankingReentry.
+Then scripts/verify-commons-statistics-ranking.py --probe MODE
+ --baseline FRESH_BASELINE --component FRESH_COMPONENT --out FRESH_PARITY
+ --jdk-home JDK19 --rust-tools REAL_RUST_TOOLCHAIN_BIN
+ --expected-cli-sha256 EXACT_NEW_CLI_SHA --expected-regular-sha256 EXACT_NEW_RLIB_SHA.
+All five modes are required. Baseline/parity diagnostic flags are not acceptance.
+Review new body/closure mappings and allfive packets, bind a new explicit approved
+review SHA, then run verify_ranking_delivery.py. Do not copy old approvals over
+changed body/storage/attribute mappings. Recipe deltas never waive compiled
+producer dependencies. Current corpus/probe/replay scripts are committed.

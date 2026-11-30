@@ -1,3 +1,22 @@
+A1064 RANKING — REVIEWED MODULE DELIVERY VERIFIED
+Read docs/commons-statistics-ranking-delivery.txt for final evidence, exact
+replay command, fresh preparation recipe and limits. Final installed checker
+PASS_REVIEWED_BOUNDED_RANKING_PACKET on allfive fresh R5 packets. Approved
+review/result/completion audit are committed under docs/evidence/. All60 source
+and6derived members mapped in allfive worlds; selected runtime/observer/caller
+closure reconciled, no reachable placeholder found. Existing diagnostic RESULT
+flags and strict corpus gates unchanged. No JVM/JNI/Java subprocess in native runs.
+Producer R5 CLI a489dfea... /rlib12ccce04..., full hashes in final report.
+Native10 +CLIderived converter/trace preservationPASS; checker18/probeguard7PASS.
+No build/translation/checker job remains running. Current compiler src/Cargo/build
+inputs match the frozen verified producer. Unrelated old array-erasure candidate
+remains uncommitted; preserve it. Sorting O(n^2), unseeded RNG invariant rather
+than sequence parity, GNU/Linux64 deployment; no arbitrary Object/JDK admission.
+Ranking scope is achieved at this reviewed checkpoint. Goal service STILL has
+unfinished CLI objective and cannot replace it: do not falsely mark CLI complete
+or resume CLI automatically. User chose Ranking; no new corpus authorized yet.
+Historical entries below retain their original status; use this entry first.
+
 A1064 RANKING — ALL BEHAVIOR GREEN, FINAL CLOSURE REVIEW PENDING
 Current work is complete Statistics1.3 Ranking5 at2937eb2e..., CLI remains deferred;
 goal service still has old CLI objective. Do not falsely complete CLI.
