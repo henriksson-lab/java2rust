@@ -1,3 +1,5 @@
+CURRENT STATUS (2026-12-01): Full reviewed native client-api delivery passed. See docs/commons-rng-client-api-handover.md, docs/commons-rng-client-api-completion-audit.md and docs/evidence/commons-rng-client-api-delivery-result.json. The entries below are retained historical checkpoints; their pending markers do not describe the completed delivery.
+
 A1078 VERIFIED NATIVE TRANSLATOR CHECKPOINT — FULL RNG ACCEPTANCE NEXT
 /big/temp/java2rust-a1077-stream-contracts-native-r4 terminal
 PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE:47compiler +13nativePASS,

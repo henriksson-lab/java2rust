@@ -1,0 +1,267 @@
+{
+  "status": "PASS_EXPLICITLY_REVIEWED_RNG_CLIENT_API_DELIVERY",
+  "review_sha256": "43aa6b5479cd92d517f9134a02abdc0e735cad67fd0d5d763c4bf6ce62a0dd11",
+  "reviewer": "Root integration review with independent current SOURCE, observer, runtime, initialization and counter semantic reviewers",
+  "recipe_sha256": {
+    "$checker": "959e85f7fc85550adc1befe7e171f9a6c9c0ae7c5a89bb9304b9c68778d6eeae",
+    "scripts/checkpoint_support.py": "89c25a88114a122dafd8b35555c1385d9b0dc20eb2beaf85a7d2a0cd0f79c47e",
+    "scripts/jvm_component_dep_info.py": "e06ca27b9f074e233b9280656cfdaf5211608aa027a6e6a83acc6138417b4da5",
+    "scripts/source_declaration_census.py": "f14c2e6c16fabff3168da394a9910a3056e24db6d6e716cc83aecc0d8c4d9438",
+    "scripts/rust_item_utils.py": "fd030b913b5dedb5042aac9841a78b9ee659d1fa6507fd0a786ea1c0e577abd6",
+    "scripts/verify-commons-statistics-ranking.py": "14eb698304476013eb454552f06f719ca5675cbff7121453faf5d33a3d99e1e2",
+    "scripts/verify_ranking_delivery.py": "b5fa5e404a8bbb987dabe83b5045f9b1d195564d0b3ee207ad7b2668ae0b18cd",
+    "scripts/sweep-generated-idioms.py": "67f745bf38e2c7a019d441806c8cf538bcb570f96d43cb5ecfb96a23d25e5549",
+    "scripts/verify-native-translator-contracts.py": "e6982fd9dca0a01d16c05771fda101d6c26e71855b1133280359b0e9c6da1f09",
+    "tests/statistics_lowering_contracts.rs": "e66b089de40bfb59bd3bce7950f54fdd242cea68cf0cfa1e802febedf316fa74",
+    "tests/sampling_value_contracts.rs": "2c6d163f47ca4689289d67b46f641e9fbfe153c27bc91dcb165c5239435628d6",
+    "tests/numbers_contracts.rs": "5cd2f16e0fa63cebfe504ee6567d8b40a59781914d45c7507ae22ef142b2f2df",
+    "tests/native_retained_varargs_contracts.rs": "562b0682a6691663a598ebb354c42e4d82132c41f3bd5455e2eb55ad7493d3b9",
+    "tests/native_callback_input_contracts.rs": "c46c9f6e46856e81df49f91682b03d4c992f478fe8b24302f97611a5ccfee82f",
+    "tests/csv_erased_storage_contracts.rs": "884733faa1222e70c47ba26a71fbd9b504602259b1a9c0c93afecc290b8a0b0d"
+  },
+  "explicit_original_count": 118,
+  "derived_member_count": 0,
+  "native_translation_accepted": true,
+  "prior_diagnostic_acceptance_flags_unchanged": true,
+  "packets": {
+    "rng-scalar": {
+      "summary": {
+        "primary": "/big/temp/java2rust-a1095-rng-scalar/staged",
+        "java_source_encoding": "UTF-8",
+        "out_dir": "/big/temp/java2rust-a1095-rng-scalar/translation",
+        "generated_crate": "/big/temp/java2rust-a1095-rng-scalar/translation/generated-crate",
+        "translator_binary": "/big/temp/java2rust-a1094-rng-source-local-native-build-r1/target/debug/new-java2rust",
+        "translation_producer_binary": "/big/temp/java2rust-a1094-rng-source-local-native-build-r1/target/debug/new-java2rust",
+        "translation_producer_sha256": "0f3165253e244b97f481b6f5c567d8ff437ddba9e5e07b01190f2571b5f25fa6",
+        "translation_producer_bytes": "175208416",
+        "translation_producer_build_profile": "authenticated-normal-Native",
+        "translation_producer_profile_source": "caller-declared",
+        "translator_build_elapsed_ms": "0",
+        "cargo_target_dir": "/big/temp/java2rust-a1095-rng-scalar/target",
+        "files": "9",
+        "resolver_bench": "skipped",
+        "resolver_elapsed_ms": "0",
+        "translation_elapsed_ms": "269683",
+        "crate_assembly_elapsed_ms": "92145",
+        "cargo_check_elapsed_ms": "6415",
+        "parse_failure_scan_elapsed_ms": "31",
+        "invalid_scan_elapsed_ms": "15",
+        "idiom_sweep_elapsed_ms": "840",
+        "total_elapsed_ms": "371165",
+        "translate_failed_files": "0",
+        "diagnostic_files": "9",
+        "parse_failures": "0",
+        "parse_failures_tsv": "/big/temp/java2rust-a1095-rng-scalar/translation/parse-failures.tsv",
+        "cargo_type_errors_valid": "1",
+        "unsupported_statements": "0",
+        "unsupported_members": "0",
+        "unsupported_expressions": "0",
+        "unmodelled_types": "290",
+        "unmodelled_call_sites": "31",
+        "noop_facade_methods": "25",
+        "noop_facade_call_sites": "0",
+        "unmodelled_upcast_conversions": "59",
+        "stubbed_constants": "0",
+        "invalid_pattern_files": "0",
+        "invalid_patterns": "/big/temp/java2rust-a1095-rng-scalar/translation/invalid-patterns.tsv",
+        "batch_manifest": "/big/temp/java2rust-a1095-rng-scalar/translation/batch-manifest.tsv",
+        "analysis_profile": "/big/temp/java2rust-a1095-rng-scalar/translation/analysis-profile.tsv",
+        "idiom_sweep": "/big/temp/java2rust-a1095-rng-scalar/translation/idiom-sweep.md",
+        "idiom_sweep_tsv": "/big/temp/java2rust-a1095-rng-scalar/translation/idiom-sweep.tsv",
+        "cargo_check": "ok",
+        "cargo_check_errors": "0",
+        "cargo_failure_kind": "none",
+        "cargo_offline": "1",
+        "top_compile_errors": "/big/temp/java2rust-a1095-rng-scalar/translation/top-compile-errors.tsv",
+        "slowest_phases": "/big/temp/java2rust-a1095-rng-scalar/translation/slowest-phases.tsv",
+        "slowest_workers": "/big/temp/java2rust-a1095-rng-scalar/translation/slowest-workers.tsv",
+        "phase_events": "/big/temp/java2rust-a1095-rng-scalar/translation/phase-events.tsv",
+        "worker_events": "/big/temp/java2rust-a1095-rng-scalar/translation/worker-events.tsv"
+      },
+      "diagnostic_status": "PASS_RNG_CLIENT_API_SCALAR_DIAGNOSTIC_NOT_BODY_ADMISSION"
+    },
+    "rng-stream": {
+      "summary": {
+        "primary": "/big/temp/java2rust-a1095-rng-stream/staged",
+        "java_source_encoding": "UTF-8",
+        "out_dir": "/big/temp/java2rust-a1095-rng-stream/translation",
+        "generated_crate": "/big/temp/java2rust-a1095-rng-stream/translation/generated-crate",
+        "translator_binary": "/big/temp/java2rust-a1094-rng-source-local-native-build-r1/target/debug/new-java2rust",
+        "translation_producer_binary": "/big/temp/java2rust-a1094-rng-source-local-native-build-r1/target/debug/new-java2rust",
+        "translation_producer_sha256": "0f3165253e244b97f481b6f5c567d8ff437ddba9e5e07b01190f2571b5f25fa6",
+        "translation_producer_bytes": "175208416",
+        "translation_producer_build_profile": "authenticated-normal-Native",
+        "translation_producer_profile_source": "caller-declared",
+        "translator_build_elapsed_ms": "0",
+        "cargo_target_dir": "/big/temp/java2rust-a1095-rng-stream/target",
+        "files": "9",
+        "resolver_bench": "skipped",
+        "resolver_elapsed_ms": "0",
+        "translation_elapsed_ms": "2407772",
+        "crate_assembly_elapsed_ms": "94156",
+        "cargo_check_elapsed_ms": "6973",
+        "parse_failure_scan_elapsed_ms": "32",
+        "invalid_scan_elapsed_ms": "15",
+        "idiom_sweep_elapsed_ms": "827",
+        "total_elapsed_ms": "2511844",
+        "translate_failed_files": "0",
+        "diagnostic_files": "9",
+        "parse_failures": "0",
+        "parse_failures_tsv": "/big/temp/java2rust-a1095-rng-stream/translation/parse-failures.tsv",
+        "cargo_type_errors_valid": "1",
+        "unsupported_statements": "0",
+        "unsupported_members": "0",
+        "unsupported_expressions": "0",
+        "unmodelled_types": "409",
+        "unmodelled_call_sites": "54",
+        "noop_facade_methods": "25",
+        "noop_facade_call_sites": "0",
+        "unmodelled_upcast_conversions": "59",
+        "stubbed_constants": "0",
+        "invalid_pattern_files": "0",
+        "invalid_patterns": "/big/temp/java2rust-a1095-rng-stream/translation/invalid-patterns.tsv",
+        "batch_manifest": "/big/temp/java2rust-a1095-rng-stream/translation/batch-manifest.tsv",
+        "analysis_profile": "/big/temp/java2rust-a1095-rng-stream/translation/analysis-profile.tsv",
+        "idiom_sweep": "/big/temp/java2rust-a1095-rng-stream/translation/idiom-sweep.md",
+        "idiom_sweep_tsv": "/big/temp/java2rust-a1095-rng-stream/translation/idiom-sweep.tsv",
+        "cargo_check": "ok",
+        "cargo_check_errors": "0",
+        "cargo_failure_kind": "none",
+        "cargo_offline": "1",
+        "top_compile_errors": "/big/temp/java2rust-a1095-rng-stream/translation/top-compile-errors.tsv",
+        "slowest_phases": "/big/temp/java2rust-a1095-rng-stream/translation/slowest-phases.tsv",
+        "slowest_workers": "/big/temp/java2rust-a1095-rng-stream/translation/slowest-workers.tsv",
+        "phase_events": "/big/temp/java2rust-a1095-rng-stream/translation/phase-events.tsv",
+        "worker_events": "/big/temp/java2rust-a1095-rng-stream/translation/worker-events.tsv"
+      },
+      "diagnostic_status": "PASS_RNG_CLIENT_API_STREAM_DIAGNOSTIC_NOT_BODY_ADMISSION"
+    },
+    "rng-provider": {
+      "summary": {
+        "primary": "/big/temp/java2rust-a1095-rng-provider/staged",
+        "java_source_encoding": "UTF-8",
+        "out_dir": "/big/temp/java2rust-a1095-rng-provider/translation",
+        "generated_crate": "/big/temp/java2rust-a1095-rng-provider/translation/generated-crate",
+        "translator_binary": "/big/temp/java2rust-a1094-rng-source-local-native-build-r1/target/debug/new-java2rust",
+        "translation_producer_binary": "/big/temp/java2rust-a1094-rng-source-local-native-build-r1/target/debug/new-java2rust",
+        "translation_producer_sha256": "0f3165253e244b97f481b6f5c567d8ff437ddba9e5e07b01190f2571b5f25fa6",
+        "translation_producer_bytes": "175208416",
+        "translation_producer_build_profile": "authenticated-normal-Native",
+        "translation_producer_profile_source": "caller-declared",
+        "translator_build_elapsed_ms": "0",
+        "cargo_target_dir": "/big/temp/java2rust-a1095-rng-provider/target",
+        "files": "9",
+        "resolver_bench": "skipped",
+        "resolver_elapsed_ms": "0",
+        "translation_elapsed_ms": "582026",
+        "crate_assembly_elapsed_ms": "92835",
+        "cargo_check_elapsed_ms": "6561",
+        "parse_failure_scan_elapsed_ms": "29",
+        "invalid_scan_elapsed_ms": "15",
+        "idiom_sweep_elapsed_ms": "819",
+        "total_elapsed_ms": "684341",
+        "translate_failed_files": "0",
+        "diagnostic_files": "9",
+        "parse_failures": "0",
+        "parse_failures_tsv": "/big/temp/java2rust-a1095-rng-provider/translation/parse-failures.tsv",
+        "cargo_type_errors_valid": "1",
+        "unsupported_statements": "0",
+        "unsupported_members": "0",
+        "unsupported_expressions": "0",
+        "unmodelled_types": "317",
+        "unmodelled_call_sites": "31",
+        "noop_facade_methods": "27",
+        "noop_facade_call_sites": "0",
+        "unmodelled_upcast_conversions": "59",
+        "stubbed_constants": "0",
+        "invalid_pattern_files": "0",
+        "invalid_patterns": "/big/temp/java2rust-a1095-rng-provider/translation/invalid-patterns.tsv",
+        "batch_manifest": "/big/temp/java2rust-a1095-rng-provider/translation/batch-manifest.tsv",
+        "analysis_profile": "/big/temp/java2rust-a1095-rng-provider/translation/analysis-profile.tsv",
+        "idiom_sweep": "/big/temp/java2rust-a1095-rng-provider/translation/idiom-sweep.md",
+        "idiom_sweep_tsv": "/big/temp/java2rust-a1095-rng-provider/translation/idiom-sweep.tsv",
+        "cargo_check": "ok",
+        "cargo_check_errors": "0",
+        "cargo_failure_kind": "none",
+        "cargo_offline": "1",
+        "top_compile_errors": "/big/temp/java2rust-a1095-rng-provider/translation/top-compile-errors.tsv",
+        "slowest_phases": "/big/temp/java2rust-a1095-rng-provider/translation/slowest-phases.tsv",
+        "slowest_workers": "/big/temp/java2rust-a1095-rng-provider/translation/slowest-workers.tsv",
+        "phase_events": "/big/temp/java2rust-a1095-rng-provider/translation/phase-events.tsv",
+        "worker_events": "/big/temp/java2rust-a1095-rng-provider/translation/worker-events.tsv"
+      },
+      "diagnostic_status": "PASS_RNG_CLIENT_API_PROVIDER_DIAGNOSTIC_NOT_BODY_ADMISSION"
+    }
+  },
+  "automatic_semantic_admission": false,
+  "prior_results_modified": false,
+  "strict_runner_gates_modified": false,
+  "preservation_selection": {
+    "Ranking": {
+      "scope": "bounded_affected_contracts_not_full_library_parity",
+      "required_selectors": [
+        [
+          "statistics_lowering_contracts",
+          "functional_array_domains_preserve_source_inputs_results_and_retained_aliases"
+        ],
+        [
+          "statistics_lowering_contracts",
+          "native_functional_parent_views_preserve_identity_nulls_and_array_domains"
+        ]
+      ]
+    },
+    "Numbers": {
+      "scope": "bounded_affected_contracts_not_full_library_parity",
+      "required_selectors": [
+        [
+          "numbers_contracts",
+          "anonymous_adapters_call_the_lexical_static_owner_not_rust_self"
+        ],
+        [
+          "numbers_contracts",
+          "class_initializer_guard_does_not_discard_a_fallible_body_result"
+        ]
+      ]
+    },
+    "RNG": {
+      "scope": "bounded_affected_contracts_not_full_library_parity",
+      "required_selectors": [
+        [
+          "sampling_value_contracts",
+          "retained_array_field_can_lend_its_existing_handle_to_a_constructor"
+        ]
+      ]
+    },
+    "CSV": {
+      "scope": "bounded_affected_contracts_not_full_library_parity",
+      "required_selectors": [
+        [
+          "csv_erased_storage_contracts",
+          "erased_array_producers_retain_the_original_owner_through_fields_and_returns"
+        ]
+      ]
+    },
+    "affected-CLI": {
+      "scope": "bounded_affected_contracts_not_full_library_parity",
+      "required_selectors": [
+        [
+          "native_callback_input_contracts",
+          "object_backed_consumer_preserves_null_and_original_actor_reentry"
+        ],
+        [
+          "native_callback_input_contracts",
+          "stream_and_retained_inputs_preserve_null_capture_aliases_and_source_failure"
+        ]
+      ]
+    },
+    "translator-runtime": {
+      "scope": "bounded_affected_contracts_not_full_library_parity",
+      "required_selectors": [
+        [
+          "native_retained_varargs_contracts",
+          "retained_primitive_varargs_preserve_packs_aliases_null_and_argument_completion"
+        ]
+      ]
+    }
+  }
+}
