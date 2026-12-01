@@ -901,6 +901,27 @@ UNIT_CONTRACTS['native-rng-stream-iterator-focused'] = [
     name for name in UNIT_CONTRACTS['native-rng-stream-iterator']
     if name not in UNIT_CONTRACTS['native-rng-stream-contracts']
 ]
+COHORTS['native-rng-stream-physical-slots'] = {
+    'native_nullable_trait_reborrow_contracts': None,
+    'native_source_interface_array_identity_contracts': None,
+    'native_spliterator_reassignment_contracts': None,
+    **COHORTS['native-rng-stream-iterator'],
+}
+UNIT_CONTRACTS['native-rng-stream-physical-slots'] = [
+    *UNIT_CONTRACTS['native-rng-stream-iterator'],
+    'lower::reference_identity::source_interface_array_identity_contracts::original_non_sam_interface_array_identity_stages_headers_and_effects',
+    'lower::reference_identity::source_interface_array_identity_contracts::current_non_sam_interface_header_refuses_unproved_domains_and_authority',
+    'lower::nullable_trait_reborrow_tests::original_nullable_trait_local_reports_committed_carrier_and_reborrows_arguments',
+    'lower::nullable_trait_reborrow_tests::original_nullable_source_formal_forwarding_reborrows_without_relabeling_carrier',
+    'lower::nullable_trait_reborrow_tests::guarded_nullable_source_conversion_copies_the_physical_optional_header',
+    'lower::source_interface_local_storage::contracts::original_conditional_class_headers_select_owned_interface_local_storage',
+]
+UNIT_ONLY_COHORTS.add('native-rng-stream-physical-slots-focused')
+COHORTS['native-rng-stream-physical-slots-focused'] = {}
+UNIT_CONTRACTS['native-rng-stream-physical-slots-focused'] = [
+    name for name in UNIT_CONTRACTS['native-rng-stream-physical-slots']
+    if name not in UNIT_CONTRACTS['native-rng-stream-iterator']
+]
 UNIT_CONTRACTS['native-ranking-operation-surfaces'] = [
     *('stdlib::native_operation_surface_contracts::' + name for name in (
         'original_native_defaults_and_callback_definitions_do_not_receive_global_name_stubs',
@@ -1483,7 +1504,7 @@ def main():
     # The RNG batch's first native host checks the newly repaired path. Run it
     # before the long compiler suite so a failed generation does not consume
     # that suite first. PASS below still requires every native and unit gate.
-    native_first = args.cohort in ('native-rng-stream-contracts', 'native-rng-stream-iterator')
+    native_first = args.cohort in ('native-rng-stream-contracts', 'native-rng-stream-iterator', 'native-rng-stream-physical-slots')
     result['verification_order'] = 'native-then-compiler' if native_first else 'compiler-then-native'
     try:
         if args.cohort in UNIT_CONTRACTS and args.reuse_producer:

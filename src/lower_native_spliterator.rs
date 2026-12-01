@@ -72,6 +72,20 @@ pub(super) enum Lowered {
     Refused(RustExpr),
 }
 
+/// Publish the same checked physical result consumed by call emission. In
+/// particular, trySplit returns an optional owning view even after a previous
+/// use refined the destination's logical Java type.
+pub(super) fn produced_shape(
+    call: &Expr, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<RustSlotShape> {
+    if ctx.representations.world_plan().is_jvm() { return None; }
+    let Expr::Call { receiver: Some(receiver), name, args, .. } = call else { return None; };
+    crate::native_spliterator_call::Operation::for_call(name, args.len())?;
+    let actual = physical_call_value_shape(receiver, env, ctx);
+    let plan = SelectedNativeSpliteratorCall::select(call, &actual, env, ctx.expr_shape_context())?;
+    current_original_call(call, ctx).then(|| plan.produced().clone())
+}
+
 /// No generic facade is substituted for a selected native protocol refusal.
 /// The refusal has no invented value/slot; ordinary and slot hooks return it
 /// directly. Successful callers adapt the full produced slot normally.

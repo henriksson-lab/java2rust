@@ -14,6 +14,8 @@ mod native_date;
 mod native_stream;
 #[path = "lower_native_spliterator.rs"]
 mod native_spliterator;
+#[path = "lower_source_interface_local_storage.rs"]
+mod source_interface_local_storage;
 #[path = "lower_native_path.rs"]
 mod native_path;
 #[cfg(test)]
@@ -18078,6 +18080,11 @@ fn learn_delegated_constructor_trailing_stmt_shapes(
             refine_local_plan_from_initializer(local_plan, ty, initializer.as_ref(), env, ctx);
         local_plan = own_uninitialized_optional_borrowed_local(local_plan, initializer, ctx);
         local_plan = canonicalize_emitted_nested_source_local_plan(local_plan, ctx);
+        if let Some(plan) = initializer.as_ref().and_then(|value| {
+            source_interface_local_storage::plan(ty, local_plan.shape(), value, env, ctx)
+        }) {
+            local_plan.set_shape(plan.shape().clone());
+        }
         if let Some(shape) = completed_current_source_producer_local_shape(local_plan.shape(), ty, ctx) {
             local_plan.set_shape(shape);
         }
@@ -22120,6 +22127,12 @@ fn lower_stmt(
             {
                 local_plan.shape_mut().view = ViewShape::Native;
             }
+            let source_interface_local_plan = initializer.as_ref().and_then(|value| {
+                source_interface_local_storage::plan(ty, local_plan.shape(), value, env, ctx)
+            });
+            if let Some(plan) = &source_interface_local_plan {
+                local_plan.set_shape(plan.shape().clone());
+            }
             let map_entry_next_initializer = initializer
                 .as_ref()
                 .and_then(|expr| lower_shared_native_map_entry_next_expr(expr, env, ctx));
@@ -22144,6 +22157,9 @@ fn lower_stmt(
                 .map(|expr| {
                     if let Some(entry_expr) = map_entry_next_initializer.clone() {
                         return entry_expr;
+                    }
+                    if let Some(plan) = &source_interface_local_plan {
+                        return plan.lower_initializer(env, ctx, refinements);
                     }
                     if let Expr::Var(source_name, _) = expr
                         && context_param_is_declared_java_object(local_plan.java_ty())
@@ -31283,6 +31299,21 @@ fn representation_aware_return_shape_for_body_lowering(
         // boxed trait object, not an erased `Any` value and not a borrowed
         // `dyn Trait` view.
         crate::shape_projection::apply_required_dispatch(&mut lowered, projected.dispatch);
+        if matches!(shape.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow) {
+            // A declaration or parameter can already expose a loan of that
+            // SOURCE carrier. Publishing its representation must not turn the
+            // later read into an owned value while the emitted binding still
+            // stores a reference. Keep the loan only when it reproduces the
+            // complete physical ABI that rendering selected for this slot.
+            let mut borrowed = lowered.clone();
+            borrowed.ownership = shape.ownership;
+            borrowed.borrow_target = shape.borrow_target;
+            if rust_type_for_slot_with_facts_and_representations(
+                &borrowed, ctx.facts, ctx.representations,
+            ) == representation_aware_return {
+                lowered = borrowed;
+            }
+        }
     }
     if !structured_carrier_change
         && !external_crate_mapped_return
@@ -68851,6 +68882,10 @@ mod native_throwable_capture_contracts;
 #[path = "lower_native_string_capture_tests.rs"]
 mod native_string_capture_contracts;
 
+#[cfg(test)]
+#[path = "lower_nullable_trait_reborrow_tests.rs"]
+mod nullable_trait_reborrow_tests;
+
 #[path = "lower_source_throwable_birth_identity.rs"]
 mod source_throwable_birth_identity;
 
@@ -70684,6 +70719,9 @@ fn preferred_planned_or_external_call_result_shape(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
+    if let Some(actual) = native_spliterator::produced_shape(expr, env, ctx) {
+        return Some(actual);
+    }
     if let Expr::Call { receiver, name, args, resolved, .. } = expr
         && let target = crate::call_plan::plan_call_target_with_external_index_and_args(
             receiver.as_deref(), name, args, resolved.as_ref(), ctx.facts, ctx.external_index, env.type_env())
@@ -70792,6 +70830,7 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = native_spliterator::produced_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = arrays_as_list_birth::nullable_varargs_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = source_object_clone::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = physical_source_erased_result_shape(expr, ctx) { return actual; }

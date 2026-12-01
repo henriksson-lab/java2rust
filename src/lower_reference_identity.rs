@@ -28,6 +28,77 @@ fn native_spliterator_identity_header(
     native_spliterator::retained_header(actual, env, ctx)
 }
 
+// A boxed SOURCE interface is an operation view over its original object.
+// A trait spelling or Clone implementation alone cannot certify that object.
+fn source_interface_identity_header(
+    actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<RustType> {
+    if ctx.representations.world_plan().is_jvm()
+        || !matches!(actual.view, ViewShape::Native | ViewShape::DynTraitView)
+        || !matches!(actual.dispatch, DispatchShape::Concrete | DispatchShape::BoxedDynTrait { .. }
+            | DispatchShape::ReferenceDynTrait { .. })
+    { return None; }
+    let payload = crate::types::without_nullable(&actual.java_ty);
+    let nominal = crate::types::without_nullable(actual.nominal_java_type());
+    let JavaType::Named { name, args } = payload else { return None; };
+    if !args.is_empty() || env.type_env().is_type_parameter_name(name)
+        || java_type_is_in_scope_type_parameter(payload, ctx)
+        || java_type_is_in_scope_type_parameter(nominal, ctx)
+    { return None; }
+    let interface = ctx.representations.current_source_declaration_in_program(
+        name, ctx.facts, ctx.support_local_type_program)?;
+    if interface.kind != TypeKind::Interface || !interface.type_params.is_empty()
+        || !ctx.source_emission.contains_exact_named_declaration(interface)
+    { return None; }
+    let _lease = crate::source_interface_projection::acquire_catalog_lease_with_source_context(
+        ctx.facts, ctx.representations, ctx.support_local_type_program,
+        ctx.signatures, ctx.source_emission)?;
+    let canonical = crate::shape_projection::storage_shape_for_java_type(
+        ctx.representations, JavaType::Named { name: interface.name.clone(), args: vec![] });
+    let selected = crate::source_interface_projection::selected_capability_plan(&canonical, ctx.facts)?;
+    if selected.canonical_copy_contract.is_none()
+        || !selected.target_aliases.contains(payload)
+        || !selected.target_aliases.contains(nominal)
+        || !matches!(selected.owned_shape.dispatch,
+            DispatchShape::BoxedDynTrait { .. } | DispatchShape::ReferenceDynTrait { .. })
+    { return None; }
+    // Facts-only array reads can retain Concrete/Native metadata while their
+    // actual rendered child is the published owning interface. Normalize only
+    // those proved axes in a comparison copy; preserve every domain/child axis.
+    let mut owned = actual.clone();
+    owned.java_ty = selected.owned_shape.java_ty.clone();
+    owned.nominal_java_ty = selected.owned_shape.nominal_java_ty.clone();
+    owned.ownership = OwnershipShape::Owned;
+    owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    owned.view = selected.owned_shape.view.clone();
+    owned.dispatch = selected.owned_shape.dispatch.clone();
+    if owned != selected.owned_shape { return None; }
+    crate::source_interface_projection::current_header_copy_contract(
+        &owned, Some(ctx.support_local_type_program), Some(ctx.signatures),
+        ctx.facts, ctx.representations)?;
+    let header = rust_type_for_slot_with_facts_and_representations(
+        &owned, ctx.facts, ctx.representations);
+    if emit::emit_type(&header) != selected.owned_rust_type { return None; }
+    let mut physical = actual.clone();
+    physical.java_ty = payload.clone();
+    physical.ownership = OwnershipShape::Owned;
+    physical.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    if rust_type_for_slot_with_facts_and_representations(&physical,ctx.facts,ctx.representations)
+        != header { return None; }
+    // The deployed leaf adapters must retain canonical headers too. Keep
+    // multiplicity so a duplicate physical header cannot borrow an arm's proof.
+    let mut headers = std::collections::BTreeMap::new();
+    for leaf in ctx.support_local_type_program.types.iter().flat_map(type_decl_and_nested_types) {
+        if !ctx.source_emission.contains_exact_named_declaration(leaf) { continue; }
+        if let Some(proof) = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
+            leaf, ctx.support_local_type_program, ctx.source_summary_type_program,
+            ctx.facts, ctx.representations, ctx.signatures,
+        ) { *headers.entry(proof.physical_header).or_insert(0usize) += 1; }
+    }
+    if selected.arms.iter().any(|arm| headers.get(&arm.carrier) != Some(&1)) { return None; }
+    Some(header)
+}
+
 fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain> {
     if !matches!(
         actual.ownership,
@@ -204,6 +275,8 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
     // A SOURCE Throwable union retains one genuine original owning header in
     // each real variant. Compare that header through the same snapshot seam as
     // a concrete SOURCE Arc, after the complete recovery contract is ready.
+    let source_interface = source_interface_identity_header(actual, env, ctx)
+        .is_some_and(|selected| selected == header);
     let source_throwable_union = matches!(actual.dispatch, DispatchShape::ClosedEnum { .. })
         && source_throwable::recovery_shape(
             &actual
@@ -226,6 +299,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
         || text
         || boxed
         || source_shared
+        || source_interface
         || source_class_views::identity_capability(actual, ctx)
         || owning_reference_array_identity_header(actual, ctx)
         || reference_identity_enum_carrier(actual, ctx))
@@ -915,4 +989,75 @@ class P {
         assert!(native_spliterator_identity_header(&changed,&env,ctx).is_none());
     }
 
+}
+
+#[cfg(test)]
+mod source_interface_array_identity_contracts {
+    use super::*;
+    const SOURCE: &str = include_str!("../tests/fixtures/native_source_interface_array_identity/NativeSourceInterfaceArrayIdentityProbe.java");
+
+    #[test]
+    fn original_non_sam_interface_array_identity_stages_headers_and_effects() {
+        let batch = native_path_original_contracts::prepared_original_batch(vec![("NativeSourceInterfaceArrayIdentityProbe.java", SOURCE)]);
+        let (ctx, _, method) = native_path_original_contracts::prepared_batch_method(batch,
+            "NativeSourceInterfaceArrayIdentityProbe", "run");
+        let owner = find_context_type_decl_by_erased_name(ctx, "NativeSourceInterfaceArrayIdentityProbe").unwrap();
+        let text = emit::emit_file(&RustFile { items: vec![RustItem::Function(lower_method(ctx.program, owner, method, ctx))] });
+        assert!(text.matches("java_reference_equals(").count() >= 7, "{text}");
+        assert_eq!(text.matches("::array_once(").count(), 3, "{text}");
+        assert_eq!(text.matches("::index_once(").count(), 2, "{text}");
+        assert_eq!(text.matches("::replace_right(").count(), 3, "{text}");
+        assert!(!text.contains("compile_error!") && !text.contains("PartialEq"), "{text}");
+        assert!(!text.contains(".as_ref() !=") && !text.contains(".as_ref() =="), "{text}");
+        let left = text.find("::array_once(").unwrap();
+        let index = text[left..].find("::index_once(").unwrap() + left;
+        let right = text[index..].find("::replace_right(").unwrap() + index;
+        assert!(left < index && index < right, "{text}");
+    }
+
+    #[test]
+    fn current_non_sam_interface_header_refuses_unproved_domains_and_authority() {
+        let batch = native_path_original_contracts::prepared_original_batch(vec![("NativeSourceInterfaceArrayIdentityProbe.java", SOURCE)]);
+        let (ctx, mut env, method) = native_path_original_contracts::prepared_batch_method(batch,
+            "NativeSourceInterfaceArrayIdentityProbe", "run");
+        let owner = find_context_type_decl_by_erased_name(ctx, "NativeSourceInterfaceArrayIdentityProbe").unwrap();
+        let binding = method.body.as_ref().unwrap().statements.iter().find_map(|stmt| match stmt {
+            Stmt::VarDecl { source_name, binding: Some(binding), .. } if source_name == "array" => Some(binding), _ => None,
+        }).unwrap();
+        let signature = ctx.signatures.required_method_signature(owner, method);
+        let local = signature.locals().iter().find(|local| local.binding() == binding).unwrap();
+        env.insert_local_shape("array", local.shape().clone());
+        let read = Expr::ArrayAccess(Box::new(Expr::Var("array".into(), Default::default())), Box::new(Expr::Literal(Literal::Int(0))));
+        let actual = physical_call_value_shape(&read, &env, ctx);
+        let header = source_interface_identity_header(&actual, &env, ctx).expect("actual non-SAM SOURCE array child");
+        let declared = crate::shape_projection::storage_shape_for_java_type(
+            ctx.representations, crate::types::without_nullable(&actual.java_ty).clone());
+        let published = crate::source_interface_projection::selected_capability_plan(&declared, ctx.facts)
+            .expect("current SOURCE interface owning carrier");
+        assert_eq!(emit::emit_type(&header), published.owned_rust_type);
+        assert!(matches!(plan(&actual, &env, ctx), Some(Retain::Header { .. })));
+        for change in 0..5 {
+            let mut bad = actual.clone();
+            match change {
+                0 => bad.java_ty = crate::parser::parse_type("foreign.View"),
+                1 => bad.nominal_java_ty = Some(crate::parser::parse_type("foreign.View")),
+                2 => bad.native_allocation = crate::storage_strategy::StoragePlacement::new(true, false, true),
+                3 => bad.dispatch = DispatchShape::ErasedObject,
+                _ => bad.erased_reference_storage.require_canonical_at(&[]),
+            }
+            assert!(source_interface_identity_header(&bad, &env, ctx).is_none(), "{bad:?}");
+        }
+        let JavaType::Named { name, .. } = crate::types::without_nullable(&actual.java_ty) else { panic!("SOURCE child"); };
+        let mut shadow = env.clone(); shadow.insert_type_param_declaration(name, None);
+        assert!(source_interface_identity_header(&actual, &shadow, ctx).is_none());
+        let emission = std::sync::Arc::new(crate::source_emission::SourceEmissionPlan::default());
+        assert!(source_interface_identity_header(&actual, &env, LowerCtx { source_emission: &emission, ..ctx }).is_none());
+        for provenance in [crate::facts::FactProvenance::UserOverride, crate::facts::FactProvenance::ExternalLibraryPack] {
+            let mut facts = ctx.facts.clone();
+            facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: name.clone(), rust_type_name: emit::emit_type(&header), reference_identity_method: None, provenance,
+            });
+            assert!(source_interface_identity_header(&actual, &env, LowerCtx { facts: &facts, ..ctx }).is_none());
+        }
+    }
 }
