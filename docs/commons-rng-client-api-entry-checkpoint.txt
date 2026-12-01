@@ -378,3 +378,39 @@ component waiver is authorized. Complete scalar/stream/provider compilation,
 parity, declaration/runtime/occurrence audits and Ranking preservation remain
 required before claiming delivery. All eight pinned production inputs and the
 unrelated unverified array-erasure candidate remain untouched.
+
+R4 complete baseline and audit tooling checkpoint
+
+The normal R4 producer passed all ten native hosts and 87 compiler contracts:
+/big/temp/java2rust-a1086-stream-iterator-native-r4
+CLI SHA256: 3057be40bb3347dc6d034da676341b87d8a0c1501c18c394dba73dfd836229d3
+Regular rlib SHA256: bac49f2c0e7ba87e362e18b6ecc2915198a283c510751b1c52c94b81e12efd35
+Standalone libtests used RUST_MIN_STACK=8388608. Final guards matched and all
+started children were reaped. Both complete provider and scalar packets then
+compiled all nine files and passed independent original-Java/native parity.
+These are diagnostic checkpoints, not complete body or library admission.
+
+The full stream packet generated all nine files with zero generation/parse,
+unsupported statement/member/expression, stub-constant or invalid-pattern
+failures. Whole-module Rust compilation failed with 19 errors: eleven invalid
+borrowed-interface adaptations, seven nullable interface-array reference
+comparisons and one nullable spliterator reassignment. The terminal packet is
+/big/temp/java2rust-a1086-rng-stream-r4
+Generation took 2435.543 seconds; compilation evidence and all inputs are
+preserved. Source guards matched and all children were reaped. Stream parity
+was not run. Audit these actual failures before a coherent translator repair;
+do not patch generated bodies or treat this packet as accepted.
+
+Delivery checker receipts now support exact attributed counter regions and
+complete lexical impl/alias/macro/module anchors for counter accounting only.
+Ordinary methods support multiline impl headers and const fn syntax. A separate
+trusted runtime path can review a complete top-level native module, including
+its initializer; Java declaration and observer body receipts retain their
+method-only body requirement. Selected runtime modules are checked for explicit
+unsupported placeholder macros. No scanner count is suppressed or approved by
+these locator extensions. All 67 maintained Python controls pass, including
+wrong-owner/domain, stale-body/attribute, nested-module, raw-string, missing
+occurrence and runtime-only permission negatives. Actual provider/scalar
+structural replays account for 434/405 occurrences with semantic decisions
+still pending. Full stream compilation/parity, final runtime and occurrence
+dispositions, current Ranking preservation and final delivery audit remain open.

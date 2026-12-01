@@ -161,23 +161,62 @@ def validate_occurrence_groups(groups, actual, items):
     require(len(observed) == len(set(observed)) and set(observed) == set(expected), 'counter occurrence inventory incomplete or duplicate')
 
 
+def validate_counter_occurrence_link(occurrence, ref, base, region):
+    """Join an unchanged scanner span to one exact authenticated lexical region."""
+    path = safe_file(base, ref['path'])
+    raw = path.read_bytes()
+    require(digest(raw) == ref['file_sha256'] and occurrence['path'] == ref['path'],
+            'counter input/item file differs')
+    start, end = occurrence['start_utf8_byte'], occurrence['end_utf8_byte']
+    require(type(start) is int and type(end) is int and 0 <= start < end <= len(raw),
+            'invalid counter occurrence span')
+    require(digest(raw[start:end]) == occurrence['match_sha256'], 'counter match changed')
+    low, high = ref['start_utf8_byte'], ref['end_utf8_byte']
+    if region == 'item':
+        require(low <= start and end <= high, 'counter occurrence lies outside linked complete item')
+    elif region == 'outer_whitespace':
+        match = raw[start:end]
+        left = start + len(match) - len(match.lstrip(b' \t\r\n'))
+        right = start + len(match.rstrip(b' \t\r\n'))
+        require(left < right and low <= left and right <= high,
+                'counter whitespace projection escapes exact item')
+        require(not raw[start:min(end, low)].strip(b' \t\r\n')
+                and not raw[max(start, high):end].strip(b' \t\r\n'),
+                'counter projection includes foreign non-whitespace')
+    elif region == 'attached_outer_doc':
+        require(ref['kind'] in ('method', 'trait_method'), 'doc marker must bind exact associated callable')
+        from rust_item_utils import attached_outer_item_start
+        text = raw.decode('utf-8')
+        char_start = len(raw[:low].decode('utf-8'))
+        lines = text.splitlines(keepends=True)
+        line = text.count('\n', 0, char_start)
+        attr_start = len(''.join(lines[:attached_outer_item_start(lines, line)]).encode())
+        require(attr_start <= start and end <= low, 'counter doc is not attached to selected item')
+        line_start = raw.rfind(b'\n', 0, start) + 1
+        line_end = raw.find(b'\n', end)
+        if line_end < 0: line_end = len(raw)
+        require(raw[line_start:line_end].lstrip().startswith(b'///')
+                and not raw[line_start:line_end].lstrip().startswith(b'////'),
+                'counter marker is not an attached Rust outer doc line')
+        require(digest(raw[attr_start:low]) == ref['outer_attributes_sha256'], 'attached doc/attrs changed')
+    else:
+        raise RuntimeError('unsupported counter occurrence lexical region')
+
+
 def validate_group_item_links(groups, items, base, root, world):
     for group in groups:
         raw_ref = group['raw_item']
         require(raw_ref['packet'] == world, 'counter raw-item world differs')
-        artifact(raw_ref, {world:Path(base)})
+        artifact(raw_ref, {world:Path(base)}, allow_counter_items=True)
         current_ref = items[group['item_index']]['artifact']
-        artifact(current_ref, {world:root})
+        artifact(current_ref, {world:root}, allow_counter_items=True)
         require(all(raw_ref.get(key) == current_ref.get(key) for key in ('kind','symbol','rust_owner','rust_trait','member')),
                 'counter raw/final owning item differs')
         require(raw_ref['item_sha256'] == current_ref['item_sha256']
                 and raw_ref['outer_attributes_sha256'] == current_ref['outer_attributes_sha256'],
                 'raw counter item differs from reviewed final item; explicit assembly lineage adapter missing')
         for occurrence in group['occurrences']:
-            require(occurrence['path'] == raw_ref['path']
-                    and raw_ref['start_utf8_byte'] <= occurrence['start_utf8_byte']
-                    and occurrence['end_utf8_byte'] <= raw_ref['end_utf8_byte'],
-                    'counter occurrence lies outside linked complete raw item')
+            validate_counter_occurrence_link(occurrence, raw_ref, base, group.get('occurrence_region', 'item'))
 
 
 def validate_observer_callables(reviewed, observers, roots):
@@ -264,11 +303,11 @@ def validate_counter_review(packet, result, root, guarded):
             require(item['disposition'] in ('native_selected','source_selected','nonexecuted_support')
                     and item.get('rationale'), 'counter item disposition missing')
             require(item['artifact']['packet'] == packet['probe'], 'counter item cross-world')
-            artifact(item['artifact'], {packet['probe']:root})
+            artifact(item['artifact'], {packet['probe']:root}, allow_counter_items=True)
             if item['disposition'] == 'nonexecuted_support':
                 require(item.get('nonreachable_from_reviewed_roots') is True, 'unused counter item lacks explicit closure review')
             else:
-                text = artifact(item['artifact'], {packet['probe']:root})
+                text = artifact(item['artifact'], {packet['probe']:root}, allow_counter_items=True)
                 require(not re.search(r'\b(?:compile_error|todo|unimplemented)\s*!', masked(text)), 'reachable counter placeholder')
 
 
@@ -375,6 +414,28 @@ def require_preservation_coverage(label, observed):
     return sorted(required)
 
 
+def runtime_artifact(ref, roots, *, selected=True):
+    """Replay whole native modules without admitting them as SOURCE bodies.
+
+    This trusted runtime path permits exact top-level modules containing native
+    functions and initializer macros. Ordinary declarations/observer callables
+    still require their exact method/type/storage receipts.
+    """
+    text = artifact(ref, roots, allow_runtime_items=True)
+    if selected and ref['kind'] in ('method', 'module'):
+        require(not re.search(r'\b(?:compile_error|todo|unimplemented)\s*!', masked(text)),
+                'unsupported placeholder in reviewed reachable helper')
+    return text
+
+
+def validate_runtime_item(item, roots):
+    require(item['disposition'] in ('native_kernel', 'generated_adapter', 'source_contract', 'synthetic_representation', 'nonexecuted_support')
+            and item.get('semantic_review'), 'closure item lacks explicit review')
+    if item['disposition'] == 'nonexecuted_support':
+        require(item.get('nonreachable_from_reviewed_roots') is True, 'support exclusion lacks explicit review')
+    return runtime_artifact(item['artifact'], roots, selected=item['disposition'] != 'nonexecuted_support')
+
+
 def validate_completion_extras(review, roots, guarded, lifecycle_ok):
     closure = review['closure_review']
     require(closure.get('items') and all(item.get('approved') is True for item in closure['items']), 'selected runtime item review unapproved')
@@ -384,7 +445,7 @@ def validate_completion_extras(review, roots, guarded, lifecycle_ok):
         require(refs, 'initialization items empty')
         for ref in refs:
             require(ref['packet'] == world, 'initialization item cross-world')
-            artifact(ref, roots)
+            runtime_artifact(ref, roots)
     preservation = review['preservation']
     required = set(PRESERVATION_TESTS)
     cohorts = preservation_cohorts()
@@ -565,14 +626,7 @@ def main():
     require(closure['items'], 'runtime and observer closure review missing')
     require({item['artifact']['packet'] for item in closure['items']} == set(MODES), 'observer-world closure review incomplete')
     for item in closure['items']:
-        require(item['disposition'] in ('native_kernel', 'generated_adapter', 'source_contract', 'synthetic_representation', 'nonexecuted_support')
-                and item.get('semantic_review'), 'closure item lacks explicit review')
-        if item['disposition'] == 'nonexecuted_support':
-            require(item.get('nonreachable_from_reviewed_roots') is True, 'support exclusion lacks explicit review')
-        text = artifact(item['artifact'], roots)
-        if item['disposition'] != 'nonexecuted_support' and item['artifact']['kind'] == 'method':
-            require(not re.search(r'\b(?:compile_error|todo|unimplemented)\s*!', masked(text)),
-                    'unsupported placeholder in reviewed reachable helper')
+        validate_runtime_item(item, roots)
     validate_observer_callables(review['observer_callable_reviews'], observer_censuses, roots)
     validate_behavior_requirements(review['behavior_requirements'], observer_censuses, observer_extensions, review['observer_callable_reviews'])
     validate_package_info(review)

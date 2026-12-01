@@ -114,17 +114,17 @@ def braced_end(code, opening):
 
 def enclosing_owner(code, offset):
     regions = []
-    pattern = re.compile(r'(?m)^[ \t]*(impl(?:\b|<)[^\n{]*|(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+\w+[^\n{]*)\{')
+    pattern = re.compile(r'(?m)^[ \t]*(impl(?:\b|<)[^{;]*|(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+\w+[^\n{]*)\{')
     for match in pattern.finditer(code, 0, offset):
         opening = match.end() - 1
         if braced_end(code, opening) <= offset:
             continue
         header = match.group(1).strip()
         if header.startswith('impl'):
-            # Impl headers used by the reviewed packet are single-line; the
-            # maintained helper handles trait-for and retained carrier names.
+            # Header whitespace may span lines. Semicolon/body boundaries stay
+            # bounded; the shared helper retains the exact trait and carrier.
             from rust_item_utils import impl_header_parts
-            parts = impl_header_parts(header + ' {')
+            parts = impl_header_parts(' '.join(header.split()) + ' {')
             require(parts is not None, 'unrecognized owning impl header')
             owner, trait = parts[1], parts[0]
         else:
@@ -137,7 +137,7 @@ def enclosing_owner(code, offset):
     return re.sub(r'\s+', '', owner), re.sub(r'\s+', '', trait) if trait else None, max(regions)[0]
 
 
-def artifact(ref, packet_roots, expected_source_owner=None):
+def artifact(ref, packet_roots, expected_source_owner=None, *, allow_counter_items=False, allow_runtime_items=False):
     require(ref['packet'] in packet_roots, 'foreign packet link')
     if expected_source_owner is not None:
         require(ref.get('source_owner') == expected_source_owner, 'wrong original declaring owner')
@@ -159,36 +159,80 @@ def artifact(ref, packet_roots, expected_source_owner=None):
     require(not previous_code or previous_code[-1] in '{};]', 'span starts inside another declaration/item')
     symbol = re.escape(ref['symbol'])
     kind = ref['kind']
+    require(allow_counter_items or (allow_runtime_items and kind == 'module')
+            or kind not in ('impl', 'type_alias', 'macro_invocation', 'macro_definition', 'module'),
+            'counter-only artifact kind is not a declaration/body receipt')
     if kind in ('method', 'trait_method'):
-        require(re.match(r'(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+)?fn\s+' + symbol + r'\b', item),
+        require(re.match(r'(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+)?fn\s+' + symbol + r'\b', item),
                 'item is not selected function')
     elif kind == 'type':
         require(re.match(r'(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+' + symbol + r'\b', item),
                 'item is not selected type')
+    elif kind == 'impl':
+        require(ref['symbol'] == 'impl' and re.match(r'impl(?:\b|<)', item), 'item is not selected impl')
+    elif kind == 'type_alias':
+        require(re.match(r'(?:pub(?:\([^)]*\))?\s+)?type\s+' + symbol + r'\b', item),
+                'item is not selected type alias')
+    elif kind == 'macro_invocation':
+        require(re.match(symbol + r'\s*!\s*[({[]', item), 'item is not selected macro invocation')
+    elif kind == 'macro_definition':
+        require(re.match(r'macro_rules!\s*' + symbol + r'\s*[({[]', item), 'item is not selected macro definition')
+    elif kind == 'module':
+        require(re.match(r'(?:pub(?:\([^)]*\))?\s+)?mod\s+' + symbol + r'\b', item),
+                'item is not selected inline module')
     elif kind in ('storage', 'const'):
         require(re.match(r'(?:pub(?:\([^)]*\))?\s+)?(?:static(?:\s+mut)?|const)\s+' + symbol + r'\b', item),
                 'item is not selected storage/constant')
     else:
         raise RuntimeError('unsupported structural artifact kind')
     owner, trait, owner_opening = enclosing_owner(code, char_start)
-    require(owner == (re.sub(r'\s+', '', ref['rust_owner']) if ref.get('rust_owner') else None)
-            and trait == (re.sub(r'\s+', '', ref['rust_trait']) if ref.get('rust_trait') else None),
-            'wrong Rust owning impl/type/trait')
-    if owner_opening is None:
-        require(code[:char_start].count('{') == code[:char_start].count('}'), 'item is not top-level')
+    if kind == 'impl':
+        from rust_item_utils import impl_header_parts
+        opening = code.find('{', char_start, char_end)
+        header = ' '.join(code[char_start:opening].split())
+        parts = impl_header_parts(' '.join(header.split()) + ' {') if opening >= 0 else None
+        require(parts is not None, 'invalid impl header')
+        selected_trait, selected_owner = parts
+        require(re.sub(r'\s+', '', selected_owner) == re.sub(r'\s+', '', ref.get('rust_owner') or '')
+                and (re.sub(r'\s+', '', selected_trait) if selected_trait else None)
+                == (re.sub(r'\s+', '', ref['rust_trait']) if ref.get('rust_trait') else None),
+                'wrong selected impl owner or trait')
+        require(owner_opening is None and code[:char_start].count('{') == code[:char_start].count('}'),
+                'impl is not top-level')
     else:
-        require(code[:owner_opening].count('{') == code[:owner_opening].count('}')
-                and code[owner_opening:char_start].count('{') - code[owner_opening:char_start].count('}') == 1,
-                'item is not a direct associated member of top-level owner')
+        require(owner == (re.sub(r'\s+', '', ref['rust_owner']) if ref.get('rust_owner') else None)
+                and trait == (re.sub(r'\s+', '', ref['rust_trait']) if ref.get('rust_trait') else None),
+                'wrong Rust owning impl/type/trait')
+        if owner_opening is None:
+            require(code[:char_start].count('{') == code[:char_start].count('}'), 'item is not top-level')
+        else:
+            require(code[:owner_opening].count('{') == code[:owner_opening].count('}')
+                    and code[owner_opening:char_start].count('{') - code[owner_opening:char_start].count('}') == 1,
+                    'item is not a direct associated member of top-level owner')
+        if kind in ('type_alias', 'macro_invocation', 'macro_definition', 'module'):
+            require(owner_opening is None, 'alias/macro is not module-level')
     from rust_item_utils import attached_outer_item_start
     lines = text.splitlines(keepends=True)
     line = text.count('\n', 0, char_start)
     attributes_start = sum(map(len, lines[:attached_outer_item_start(lines, line)]))
     attributes = text[attributes_start:char_start].encode('utf-8')
     require(digest(attributes) == ref['outer_attributes_sha256'], 'type/item attributes differ')
-    if kind in ('method', 'type'):
+    if kind in ('method', 'type', 'impl', 'module'):
         opening = code.find('{', char_start, char_end)
         require(braced_end(code, opening) == char_end, 'item span is not complete')
+    elif kind in ('macro_invocation', 'macro_definition'):
+        from rust_item_utils import top_level_macro_items
+        candidates = top_level_macro_items(text)
+        spans = []
+        for row in candidates:
+            if row['kind'] != kind or row['name'] != ref['symbol']:
+                continue
+            begin = sum(map(len, lines[:row['start']]))
+            end = sum(map(len, lines[:row['end']]))
+            begin += len(text[begin:end]) - len(text[begin:end].lstrip())
+            end -= len(text[begin:end]) - len(text[begin:end].rstrip())
+            spans.append((begin, end))
+        require((char_start, char_end) in spans, 'macro span is not a complete top-level macro item')
     else:
         from rust_item_utils import rust_semicolon_item_span
         lines = text.splitlines(keepends=True)

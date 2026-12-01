@@ -147,7 +147,7 @@ class DeliveryControls(unittest.TestCase):
             group = dict(item_index=0, rationale='same complete helper', raw_item=raw_ref, occurrences=actual)
             m.validate_group_item_links([group], [{'artifact':final_ref}], root, final, 'rng-stream')
             bad = copy.deepcopy(group); bad['occurrences'][0]['path'] = 'another.rs'
-            with self.assertRaisesRegex(RuntimeError, 'outside linked'):
+            with self.assertRaisesRegex(RuntimeError, 'counter input/item file differs'):
                 m.validate_group_item_links([bad], [{'artifact':final_ref}], root, final, 'rng-stream')
 
     def test_each_rng_mode_java_classfiles_and_reported_oracles_cannot_enter_native_dep_info(self):
