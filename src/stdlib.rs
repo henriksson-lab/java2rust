@@ -7964,7 +7964,7 @@ pub(crate) fn known_generic_external_method_return_type(
         JavaType::Named {
             name: receiver,
             args,
-        } if receiver == "Stream" => match (name, arg_count, args.as_slice()) {
+        } if matches!(receiver.as_str(), "Stream" | "java.util.stream.Stream") => match (name, arg_count, args.as_slice()) {
             ("filter", 1, [element]) | ("distinct", 0, [element]) | ("sorted", 0, [element]) => {
                 Some(stream_return_type(element.clone()))
             }
@@ -17712,8 +17712,9 @@ impl JavaStream<i64> {
 }
 
 impl<T: 'static> JavaStream<T> {
-    /// Validate the supplier now, but invoke it only while traversing. The
-    /// checked cursor stops after an exception without drawing another item.
+    /// Validate the supplier now, but invoke it only while traversing.
+    /// Consuming Rust convenience cursors fuse on an error; the public Java
+    /// iterator adapter can retry a failed pull without spending its quota.
     pub fn generate_result<F>(generator: Option<F>) -> Result<Self, JavaException>
     where F: std::ops::FnMut() -> Result<T, JavaException> + 'static {
         let mut generator = generator.ok_or_else(|| {
@@ -17730,16 +17731,8 @@ impl<T: 'static> JavaStream<T> {
         if max_size < 0 {
             return Err(JavaException::new("IllegalArgumentException", max_size.to_string()));
         }
-        let source = self.take_source()?;
-        let mut result = Self::from_factory_result(move || {
-            let mut source = source.start()?;
-            let mut remaining = max_size as u64;
-            Ok(std::iter::from_fn(move || {
-                if remaining == 0 { return None; }
-                remaining -= 1;
-                source.next()
-            }))
-        });
+        let source = self.take_source()?.into_owned_traversal();
+        let mut result = Self::from_owned_traversal(source.limit_owned_result(max_size)?);
         result.linked_to(self);
         Ok(result)
     }
@@ -17769,7 +17762,7 @@ impl<T: 'static> JavaStream<T> {
         Ok(result)
     }
 }
-"#, include_str!("java_stream_traversal.rs"), include_str!("java_spliterator_managed.rs")].concat(),
+"#, include_str!("java_stream_traversal.rs"), include_str!("java_spliterator_managed.rs"), include_str!("java_stream_iterator.rs")].concat(),
     )
 }
 
@@ -47626,7 +47619,7 @@ pub(crate) fn external_api_return_nullability(
         (Some("IntStream" | "LongStream" | "DoubleStream"), "sum" | "min" | "max", 0) => {
             NullabilityState::DefinitelyNonNull
         }
-        (Some("Stream"), "collect", 1) | (Some("Stream"), "iterator", 0) => {
+        (Some("Stream" | "java.util.stream.Stream"), "collect", 1) | (Some("Stream" | "java.util.stream.Stream"), "iterator", 0) => {
             NullabilityState::DefinitelyNonNull
         }
         (Some("Arrays"), "asList" | "stream", _) => NullabilityState::DefinitelyNonNull,
@@ -52755,3 +52748,7 @@ mod url_symbol_contracts;
 #[cfg(test)]
 #[path = "stdlib_boolean_value_contracts.rs"]
 mod boolean_value_contracts;
+
+#[cfg(test)]
+#[path = "java_stream_iterator_runtime_contracts.rs"]
+mod stream_iterator_runtime_contracts;

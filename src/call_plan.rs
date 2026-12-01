@@ -1015,6 +1015,8 @@ impl NativeCollectionStaticMethod {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeJavaInstanceMethod {
+    StreamIterator,
+    IteratorHasNext,
     StreamLimit,
     StreamSequential,
     StreamClose,
@@ -1518,7 +1520,9 @@ pub(crate) fn intrinsic_call_result_abi(target: &CallTargetPlan<'_>) -> Option<R
             method:
                 NativeJavaInstanceMethod::VirtualObjectToString
                 | NativeJavaInstanceMethod::VirtualObjectEquals
-                | NativeJavaInstanceMethod::StreamLimit,
+                | NativeJavaInstanceMethod::StreamLimit
+                | NativeJavaInstanceMethod::StreamIterator
+                | NativeJavaInstanceMethod::IteratorHasNext,
             ..
         } => Some(ResultAbi::ResultWrapped),
         CallTargetPlan::NativeJavaInstance {
@@ -6372,6 +6376,37 @@ fn plan_native_java_receiver_call<'a>(
     }
     let effective_receiver_ty =
         crate::types::optional_element_type(&receiver_ty).unwrap_or(receiver_ty);
+    // These checked adapters are owned only by the selected standard JDK
+    // carrier, including its inherited BaseStream member. A familiar leaf or
+    // a logical type parameter cannot authorize the native runtime recipe.
+    if let JavaType::Named { name: owner, .. } = &effective_receiver_ty
+        && !types.is_type_parameter_name(owner)
+        && !types.is_type_parameter_name(owner.split('.').next().unwrap_or(owner))
+        && !types.local_type_prefix_blocks(owner.split('.').next().unwrap_or(owner))
+        && matches!(owner.as_str(), "Stream" | "java.util.stream.Stream" | "Iterator" | "java.util.Iterator")
+    {
+        let backend = |owners: &[&str], member: &str| owners.iter().all(|owner|
+            crate::native_operation_backend::default_owner(owner, facts)
+                && crate::native_operation_backend::default_member(owner, member, 0, &[], facts));
+        let selected_owner = types.static_type_alias(owner).unwrap_or(owner);
+        let declared_by = |owners: &[&str]| resolved.is_none_or(|call|
+            call.kind == CallKind::Instance && owners.contains(&call.declaring_type.as_str()));
+        let method = match (selected_owner, name, arg_count) {
+            ("Stream" | "java.util.stream.Stream", "iterator", 0)
+                if declared_by(&["Stream", "java.util.stream.Stream", "BaseStream", "java.util.stream.BaseStream"])
+                    && native_reference_stream_operation_backend("iterator", &[], facts)
+                    && backend(&["Stream", "java.util.stream.Stream", "BaseStream", "java.util.stream.BaseStream"], "iterator") =>
+                Some(NativeJavaInstanceMethod::StreamIterator),
+            ("Iterator" | "java.util.Iterator", "hasNext" | "has_next", 0)
+                if declared_by(&["Iterator", "java.util.Iterator"])
+                    && backend(&["Iterator", "java.util.Iterator"], name) =>
+                Some(NativeJavaInstanceMethod::IteratorHasNext),
+            _ => None,
+        };
+        if let Some(method) = method {
+            return Some(CallTargetPlan::NativeJavaInstance { receiver, method });
+        }
+    }
     if let JavaType::Named { name: owner, .. } = &effective_receiver_ty
         && (crate::stdlib::canonical_external_receiver_type_key(owner) == "Stream"
             || PrimitiveStreamKind::for_owner(owner).is_some())
@@ -14010,3 +14045,7 @@ mod native_process_clock_contracts {
         let mut env=TypeEnv::default();env.insert_static_type_alias("System","foreign.System");assert!(!selected("System",&env,&f));
     }
 }
+
+#[cfg(test)]
+#[path = "call_plan_stream_iterator_tests.rs"]
+mod stream_iterator_contracts;

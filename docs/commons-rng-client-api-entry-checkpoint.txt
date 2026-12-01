@@ -344,3 +344,37 @@ abstract unsupported save/restore ports, including exact exception identity,
 argument/counter commits and retained provider usability. A separate original
 Java scratch run passed against the untouched eight-file corpus. Fresh current
 provider census, native compilation/parity and semantic mappings remain needed.
+
+
+2026-12-01 native Stream.iterator batch (full verification pending)
+
+Added the general checked lazy Stream-to-Iterator adapter, exact stored Item
+propagation through stream stages and SOURCE arguments, and checked hasNext
+fallibility through SOURCE helpers. Iterator aliases share pending owning
+values without requiring payload Clone. Failed supplier pulls remain retryable
+and do not spend a finite-stream permit. Imported and qualified Stream aliases
+borrow the actual native value only after complete physical-slot identity proof.
+
+The new full generated-module Java/native helper regression passed with native
+PATH empty, invalid JAVA_HOME and RUST_MIN_STACK=8388608. It covers creation
+laziness, shared state, exact draws, supplier exception identity and retained
+SOURCE Item identity. All ten native hosts passed in the R3 batch:
+/big/temp/java2rust-a1085-stream-iterator-native-r3
+That batch is FAIL_PRESERVED: three new compiler assertions exposed test setup
+errors, so it is not an accepted normal producer checkpoint. The corrections
+limit panic assertions to the selected SOURCE call path, retain supplied
+external facts in the override fixture and expect an owning carrier on READ.
+
+After those corrections, all twelve new compiler contracts passed at:
+/big/temp/java2rust-a1086-stream-iterator-focused-r1
+Final guards matched and children were reaped. This includes the actual emitted
+runtime contract for non-Clone items, nullable elements, repeated hasNext,
+retry/quota, close behavior and callbacks without held iterator-state loans.
+Independent semantic reviews found no weakening of the corrected assertions.
+
+The maintained full cohort still requires all ten native hosts and all 87
+compiler contracts. A fresh complete normal producer run is next; no failed
+component waiver is authorized. Complete scalar/stream/provider compilation,
+parity, declaration/runtime/occurrence audits and Ranking preservation remain
+required before claiming delivery. All eight pinned production inputs and the
+unrelated unverified array-erasure candidate remain untouched.

@@ -9,6 +9,10 @@ use crate::java_signature::{JavaCallableSlotKey, source_method_rust_name};
 use crate::types::TypeEnv;
 use crate::usage::{CallGraph, CallableKey};
 
+#[cfg(test)]
+#[path = "exception_native_iterator_contracts.rs"]
+mod native_iterator_contracts;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ThrowExprPlan<'a> {
     NewException {
@@ -88,7 +92,7 @@ pub enum FallibilityReason {
     /// Public/protected invocation-only callback parameters admit callers
     /// outside this translation unit, whose bodies are not proven infallible.
     OpenCallbackParameterThrow,
-    /// Implicit Java iteration invokes an open, checked iterator protocol.
+    /// Java iteration invokes an open, checked iterator protocol.
     IteratorProtocolThrow,
     /// Open Java Object dispatch (toString/hashCode) can execute an overriding body.
     VirtualObjectDispatchThrow,
@@ -769,6 +773,16 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
         let entry = callables.entry(key.clone()).or_default();
         entry.returns_result = true;
         entry.reasons.push(FallibilityReason::NativeSpliteratorCallThrow);
+    }
+    for key in shaped_immediate_effect_callables(
+        program, facts, signatures, representations,
+        |expr| matches!(expr, Expr::Call { name, args, .. }
+            if args.is_empty() && matches!(name.as_str(), "iterator" | "hasNext" | "has_next")),
+        None, block_has_unhandled_checked_native_iterator,
+    ) {
+        let entry = callables.entry(key).or_default();
+        entry.returns_result = true;
+        entry.reasons.push(FallibilityReason::IteratorProtocolThrow);
     }
     let callback_plan;
     let callbacks = if let Some(signatures) = signatures {
@@ -2477,6 +2491,44 @@ fn block_has_unhandled_virtual_object_dispatch(
             learn: Some(&learn),
         },
     )
+}
+
+/// A checked native runtime ABI must also reach the SOURCE callable's effect
+/// plan. Selecting it here reuses all owner, SOURCE, binder and backend vetoes;
+/// a method merely spelled hasNext/iterator supplies no authority.
+fn block_has_unhandled_checked_native_iterator(
+    body: &Block,
+    env: &crate::expr_shape::ShapeEnv,
+    ctx: crate::expr_shape::ExprShapeContext<'_>,
+    locals: &[crate::signature::LocalPlan],
+    signatures: &crate::signature::SignaturePlan,
+) -> bool {
+    let Some(facts) = ctx.facts() else { return false; };
+    let learn = |stmt: &Stmt, env: &mut crate::expr_shape::ShapeEnv| {
+        crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, signatures, Some(ctx));
+    };
+    let expression = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
+        let mut found = false;
+        crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
+            let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = node
+                else { return; };
+            let target = crate::call_plan::plan_call_target_with_facts_and_arity(
+                Some(receiver), name, args.len(), resolved.as_ref(), facts, env.type_env());
+            found |= matches!(&target, crate::call_plan::CallTargetPlan::NativeJavaInstance {
+                method: crate::call_plan::NativeJavaInstanceMethod::StreamIterator
+                    | crate::call_plan::NativeJavaInstanceMethod::IteratorHasNext, ..
+            }) && crate::call_plan::intrinsic_call_result_abi(&target)
+                == Some(crate::facts::ResultAbi::ResultWrapped);
+        });
+        found
+    };
+    block_has_unhandled_expression_effect(body, env, &ExpressionEffect {
+        expression: &expression,
+        // A live cursor can enter an arbitrary retained SOURCE supplier body;
+        // its concrete exception identity must reach Java catch dispatch.
+        handles: &|catches| catches_intrinsic_exception(catches, "Throwable"),
+        learn: Some(&learn),
+    })
 }
 
 fn block_has_unhandled_retained_iteration(

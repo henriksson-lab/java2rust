@@ -353,6 +353,12 @@ fn apply_native_java_instance_method(
     args: Vec<RustExpr>,
 ) -> RustExpr {
     match method {
+        NativeJavaInstanceMethod::StreamIterator => {
+            receiver_method_call_projection(receiver, "iterator_result", args)
+        }
+        NativeJavaInstanceMethod::IteratorHasNext => {
+            receiver_method_call_projection(receiver, "has_next_result", args)
+        }
         NativeJavaInstanceMethod::StreamLimit => {
             receiver_method_call_projection(receiver, "limit_result", args)
         }

@@ -72,3 +72,16 @@ class SourceStagingBoundary { static int run(Stream s,Comparator c){return s.max
     assert!(!run.contains("__java_stream_source_before_comparator"),"SOURCE body is not a native stream: {run}");
     assert!(!run.contains("<JavaStream<"),"no builtin stream header from SOURCE leaf: {run}");
 }
+
+#[test]
+fn selected_stream_item_survives_overlapping_external_summaries_at_source_arguments() {
+    let source = include_str!("../tests/fixtures/native_stream_iterator/NativeStreamIteratorProbe.java");
+    let text = publication_test_lower_owner(
+        vec![("NativeStreamIteratorProbe.java", source)],
+        "NativeStreamIteratorProbe", "run", "NativeStreamIteratorProbe",
+    );
+    let run = method(&text, "NativeStreamIteratorProbe", "run");
+    assert!(run.contains("NativeStreamIteratorProbe::acquire_items("), "{run}");
+    assert!(!run.contains("&Stream") && !run.contains("compile_error!"),
+        "an actual Item stream must not be relabelled String before its SOURCE formal: {run}");
+}

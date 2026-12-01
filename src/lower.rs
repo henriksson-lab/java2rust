@@ -70799,6 +70799,23 @@ fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Rust
 
     if let Some(actual) = properties::result_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = map_get_or_default_result_shape(expr, env, ctx) { return actual; }
+    // A selected native stream producer publishes its actual Item contract.
+    // JavaStream retains its identity internally, without a shared outer
+    // allocation flag. A coarse external return summary must not replace its
+    // Item merely because that flag is false (e.g. String followed by SOURCE
+    // Item in separate generate/limit calls in the same Java world).
+    if matches!(expr, Expr::Call { name, .. }
+        if matches!(name.as_str(), "generate" | "limit" | "sequential" | "iterator"))
+        && let Some(actual) = crate::expr_shape::native_iterator_stream_factory_shape(
+            expr, env, ctx.expr_shape_context(),
+        ).or_else(|| crate::expr_shape::native_stream_transparent_stage_shape(
+            expr, env, ctx.expr_shape_context(),
+        )).or_else(|| crate::expr_shape::native_stream_iterator_shape(
+            expr, env, ctx.expr_shape_context(),
+        ))
+    {
+        return actual;
+    }
     if let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr {
         let initializer = ctx.current_initializer_type_scope.and_then(|scope| scope.proof);
         if let Some(receipt) = crate::call_plan::selected_native_boxed_numeric_text_factory(

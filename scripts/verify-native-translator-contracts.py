@@ -870,6 +870,37 @@ UNIT_CONTRACTS['native-rng-stream-contracts'] = list(dict.fromkeys([
     'flattened_state_base::selected_constructor_evidence_tests::flattened_state_base_literal_write_refuses_shadow_reference_effect_and_duplicate',
     'flattened_state_base::selected_constructor_evidence_tests::flattened_state_base_literal_conversion_requires_java_primitive_assignment',
 ]))
+# The iterator seam keeps the complete previously accepted RNG batch and
+# adds lazy runtime, checked-effect, exact Item-slot and authority contracts.
+COHORTS['native-rng-stream-iterator'] = {
+    'native_stream_iterator_contracts': [
+        'native_stream_iterator_source_helpers_preserve_lazy_aliases_and_supplier_failure',
+    ],
+    **COHORTS['native-rng-stream-contracts'],
+}
+UNIT_CONTRACTS['native-rng-stream-iterator'] = [
+    *UNIT_CONTRACTS['native-rng-stream-contracts'],
+    'call_plan::stream_iterator_contracts::standard_stream_iterator_and_has_next_use_checked_channels',
+    'call_plan::stream_iterator_contracts::iterator_adapters_do_not_acquire_foreign_source_binder_or_provider_authority',
+    'expr_shape::inline_cursor_physical_shape_contracts::stream_iterator_keeps_the_complete_inline_and_named_item_slot',
+    'expr_shape::inline_cursor_physical_shape_contracts::stream_iterator_shape_does_not_borrow_source_binder_or_replacement_authority',
+    'usage::stream_iterator_value_domain_contracts::stream_iterator_transfers_item_domains_without_aliasing_protocol_roots',
+    'stdlib::stream_iterator_runtime_contracts::actual_stream_iterator_preserves_lazy_nonclone_headers_retry_quota_and_aliases',
+    'exception_plan::native_iterator_contracts::checked_native_iterator_effect_reaches_source_helpers_and_catch_dispatch',
+    'exception_plan::native_iterator_contracts::checked_native_iterator_effect_uses_selected_standard_owner_backend_and_handlers',
+    'conversion_plan::stream_alias_contracts::native_stream_alias_reborrows_the_actual_value_without_a_facade_marker',
+    'conversion_plan::stream_alias_contracts::native_stream_alias_preserves_item_storage_and_independent_null_adapters',
+    'conversion_plan::stream_alias_contracts::native_stream_alias_refuses_source_raw_binder_foreign_and_replaced_owners',
+    'lower::stream_reference_staging_contracts::selected_stream_item_survives_overlapping_external_summaries_at_source_arguments',
+]
+# Run the newly added compiler contracts before an expensive preservation
+# cycle when repairing a test recipe; the full batch still requires all87.
+UNIT_ONLY_COHORTS.add('native-rng-stream-iterator-focused')
+COHORTS['native-rng-stream-iterator-focused'] = {}
+UNIT_CONTRACTS['native-rng-stream-iterator-focused'] = [
+    name for name in UNIT_CONTRACTS['native-rng-stream-iterator']
+    if name not in UNIT_CONTRACTS['native-rng-stream-contracts']
+]
 UNIT_CONTRACTS['native-ranking-operation-surfaces'] = [
     *('stdlib::native_operation_surface_contracts::' + name for name in (
         'original_native_defaults_and_callback_definitions_do_not_receive_global_name_stubs',
@@ -1452,7 +1483,7 @@ def main():
     # The RNG batch's first native host checks the newly repaired path. Run it
     # before the long compiler suite so a failed generation does not consume
     # that suite first. PASS below still requires every native and unit gate.
-    native_first = args.cohort == 'native-rng-stream-contracts'
+    native_first = args.cohort in ('native-rng-stream-contracts', 'native-rng-stream-iterator')
     result['verification_order'] = 'native-then-compiler' if native_first else 'compiler-then-native'
     try:
         if args.cohort in UNIT_CONTRACTS and args.reuse_producer:

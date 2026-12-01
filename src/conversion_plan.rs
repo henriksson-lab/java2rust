@@ -18,6 +18,10 @@ use crate::types::{
     set_java_type,
 };
 
+#[cfg(test)]
+#[path = "conversion_stream_alias_contracts.rs"]
+mod stream_alias_contracts;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Slot {
     Value,
@@ -3556,6 +3560,12 @@ fn concrete_nominal_rust_abi_is_identical(
         (&actual.java_ty, &target.java_ty)
     else { return false; };
     if actual_args != target_args { return false; }
+    if actual_name != target_name
+        && matches!(actual_name.as_str(), "Stream" | "java.util.stream.Stream")
+        && matches!(target_name.as_str(), "Stream" | "java.util.stream.Stream")
+    {
+        return native_stream_alias_value_abi_is_identical(actual, target, facts);
+    }
     let effective = EffectiveFacts::new(facts);
     let actual_mapping = (!effective.has_parsed_source_definition(&actual.java_ty))
         .then(|| effective.external_rust_crate_mapping_pack_for_type(actual_name)).flatten();
@@ -3596,6 +3606,57 @@ fn concrete_nominal_rust_abi_is_identical(
         }
         _ => false,
     }
+}
+
+/// Imported and qualified native Stream spellings denote the same owning
+/// runtime value only when their complete physical Item contract agrees.
+/// This proves dispatch identity, not ownership or synthetic-null adaptation.
+fn native_stream_alias_value_abi_is_identical(
+    actual: &RustSlotShape, target: &RustSlotShape, facts: &FactSet,
+) -> bool {
+    let effective = EffectiveFacts::new(facts);
+    if !crate::call_plan::native_reference_stream_default_backend(facts)
+        || ["Stream", "java.util.stream.Stream"].into_iter().any(|owner|
+            effective.has_parsed_source_type_capability_for_name(owner)
+                || !crate::native_operation_backend::default_owner(owner, facts))
+    {
+        return false;
+    }
+    let normalize_type = |ty: &mut JavaType| {
+        let JavaType::Named { name, args } = ty else { return false; };
+        if !matches!(name.as_str(), "Stream" | "java.util.stream.Stream") || args.len() != 1 {
+            return false;
+        }
+        *name = "java.util.stream.Stream".into();
+        true
+    };
+    let normalize_slot = |slot: &RustSlotShape| -> Option<RustSlotShape> {
+        if slot.dispatch != DispatchShape::Concrete || slot.view != ViewShape::Native {
+            return None;
+        }
+        let mut slot = slot.clone();
+        if !normalize_type(&mut slot.java_ty) { return None; }
+        if let Some(nominal) = &mut slot.nominal_java_ty
+            && !normalize_type(nominal)
+        {
+            return None;
+        }
+        // These axes have independent conversion policies. Do not change
+        // either emitted slot while comparing the owning value's dispatch.
+        slot.ownership = OwnershipShape::Owned;
+        slot.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        slot.mutability = crate::slot_shape::MutabilityShape::Immutable;
+        Some(slot)
+    };
+    let (Some(actual), Some(target)) = (normalize_slot(actual), normalize_slot(target)) else {
+        return false;
+    };
+    if actual != target { return false; }
+    let render = |slot: &RustSlotShape| crate::slot_render::rust_type_for_slot_with_facts(slot, facts);
+    let actual_rust = render(&actual);
+    actual_rust == render(&target)
+        && matches!(actual_rust, crate::rust_ir::RustType::Generic { ref base, ref args }
+            if base == "JavaStream" && args.len() == 1)
 }
 
 fn erased_object_closed_enum_variants_for_target(

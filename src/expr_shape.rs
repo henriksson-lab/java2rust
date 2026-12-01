@@ -1911,6 +1911,27 @@ fn native_collection_cursor_factory_shape(expr:&Expr,env:&ShapeEnv,ctx:ExprShape
     selected_native_collection_cursor_factory_shape(receiver,name,args,resolved.as_ref(),&parent,env,ctx)
 }
 
+/// A checked reference-stream cursor retains the complete yielded-value slot.
+/// Its nominal Iterator<T> alone cannot recover nullable/canonical SOURCE
+/// headers carried by an inline stream producer.
+pub(crate) fn native_stream_iterator_shape(
+    expr: &Expr, env: &ShapeEnv, ctx: ExprShapeContext<'_>,
+) -> Option<RustSlotShape> {
+    let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return None; };
+    if name != "iterator" || !args.is_empty() { return None; }
+    let facts = ctx.facts?;
+    let crate::call_plan::CallTargetPlan::NativeJavaInstance {
+        method: crate::call_plan::NativeJavaInstanceMethod::StreamIterator, ..
+    } = crate::call_plan::plan_call_target_with_facts_and_arity(
+        Some(receiver), name, 0, resolved.as_ref(), facts, env.type_env(),
+    ) else { return None; };
+    let parent = infer_expr_shape_with_context(receiver, env, ctx);
+    let child = crate::shape_projection::native_collection_stored_child_shape(
+        &parent, 0, facts, ctx.representations?,
+    )?;
+    Some(native_cursor_shape_with_element("java.util.Iterator", child))
+}
+
 // Both the READ preflight and ordinary native-call producer must use this
 // selected boundary. Otherwise a declined preflight can re-enter through
 // ordinary receiver inference and inherit a custom factory's source schema.
@@ -2021,7 +2042,8 @@ pub(crate) fn native_stored_call_result_shape(
     }
     // This preflight uses only the receiver declaration; ordinary/non-native
     // calls must not recursively infer every prefix twice.
-    let materialized = native_collection_cursor_factory_shape(receiver, env, ctx)
+    let materialized = native_stream_iterator_shape(receiver, env, ctx)
+        .or_else(|| native_collection_cursor_factory_shape(receiver, env, ctx))
         .or_else(|| native_stream_materialized_collection_shape(receiver, env, ctx));
     let nominal = materialized.as_ref().map(|shape| shape.java_ty.clone())
         .unwrap_or_else(|| infer_expr_type(receiver, env.type_env()));
@@ -2321,6 +2343,9 @@ fn infer_expr_shape_with_context_and_external_index(
         return shape;
     }
     if let Some(shape) = native_stored_call_result_shape(expr, env, ctx) {
+        return shape;
+    }
+    if let Some(shape) = native_stream_iterator_shape(expr, env, ctx) {
         return shape;
     }
     if let Some(shape) = native_iterator_stream_factory_shape(expr, env, ctx) {
@@ -2899,7 +2924,7 @@ pub(crate) fn native_optional_or_else_value_shape_from_container(
     Some(value)
 }
 
-fn native_stream_transparent_stage_shape(
+pub(crate) fn native_stream_transparent_stage_shape(
     expr: &Expr,
     env: &ShapeEnv,
     ctx: ExprShapeContext<'_>,
@@ -6370,6 +6395,54 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
 #[cfg(test)]
 mod inline_cursor_physical_shape_contracts {
  use super::*;
+ #[test]
+ fn stream_iterator_keeps_the_complete_inline_and_named_item_slot(){
+  let facts=crate::stdlib::rust_stdlib_signature_facts();
+  let reps=RepresentationPlan::default();
+  for nullable in [false,true] {
+   let mut child=RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("java.lang.Object[]"));
+   if nullable {child.java_ty=crate::types::nullable_java_type(child.java_ty);}
+   child.native_allocation=crate::storage_strategy::StoragePlacement::new(true,true,false);
+   child.erased_reference_storage.require_canonical_at(&[0]);
+   let stream=native_cursor_shape_with_element("java.util.stream.Stream",child);
+   let mut env=ShapeEnv::new();env.insert_local_shape("stream",stream.clone());
+   let ctx=ExprShapeContext::new(None,Some(&reps),Some(&facts));
+   let factory=crate::parser::parse_expr("stream.iterator()");
+   let iterator=native_stream_iterator_shape(&factory,&env,ctx).expect("selected native stream iterator");
+   let expected=crate::shape_projection::native_collection_stored_child_shape(&stream,0,&facts,&reps).unwrap();
+   assert_eq!(crate::shape_projection::native_collection_stored_child_shape(&iterator,0,&facts,&reps).unwrap(),expected);
+   env.insert_local_shape("cursor",iterator);
+   let mut read_expected=expected;
+   // READ returns the owning stored header rather than a payload loan.
+   read_expected.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+   for spelling in ["stream.iterator().next()","cursor.next()"] {
+    let value=native_stored_call_result_shape(&crate::parser::parse_expr(spelling),&env,ctx).unwrap();
+    assert_eq!(value,read_expected,"{spelling}");
+   }
+  }
+ }
+
+ #[test]
+ fn stream_iterator_shape_does_not_borrow_source_binder_or_replacement_authority(){
+  let facts=crate::stdlib::rust_stdlib_signature_facts();let reps=RepresentationPlan::default();
+  let mut env=ShapeEnv::new();
+  env.insert_local_shape("stream",RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("java.util.stream.Stream<java.lang.Object>")));
+  let expr=crate::parser::parse_expr("stream.iterator()");
+  assert!(native_stream_iterator_shape(&expr,&env,ExprShapeContext::new(None,Some(&reps),Some(&facts))).is_some());
+  let mut replaced=facts.clone();
+  replaced.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact{
+   type_name:"java.util.stream.Stream".into(),rust_type_name:"JavaStream".into(),reference_identity_method:None,
+   provenance:crate::facts::FactProvenance::UserOverride,
+  });
+  assert!(native_stream_iterator_shape(&expr,&env,ExprShapeContext::new(None,Some(&reps),Some(&replaced))).is_none());
+  env.insert_type_param_declaration("java",None);
+  assert!(native_stream_iterator_shape(&expr,&env,ExprShapeContext::new(None,Some(&reps),Some(&facts))).is_none());
+  let parsed=crate::parser::parse_java_source("class Stream<T>{ Stream<T> iterator(){return this;} }");
+  let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+  let mut shadow=ShapeEnv::new();shadow.insert_local_shape("stream",RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("Stream<java.lang.Object>")));
+  assert!(native_stream_iterator_shape(&expr,&shadow,ExprShapeContext::new(None,Some(&reps),Some(&resolved.facts))).is_none());
+ }
+
  #[test]fn inline_cursor_physical_shape_matches_bound_cursor_next_and_previous(){
   let facts=FactSet::default();let reps=RepresentationPlan::default();let mut env=ShapeEnv::new();
   let mut collection=RustSlotShape::for_storage(JavaType::Named{name:"java.util.List".into(),args:vec![crate::types::nullable_java_type(JavaType::Named{name:"java.lang.Object".into(),args:vec![]})]});

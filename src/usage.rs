@@ -9201,7 +9201,7 @@ fn record_iterator_stream_factory_domains(
     else {
         return false;
     };
-    if !matches!(name.as_str(), "limit" | "sequential" | "generate"
+    if !matches!(name.as_str(), "iterator" | "limit" | "sequential" | "generate"
         | "spliteratorUnknownSize" | "spliterator_unknown_size" | "stream")
     {
         return false;
@@ -9213,7 +9213,8 @@ fn record_iterator_stream_factory_domains(
         receiver.as_deref(), name, args.len(), resolved.as_ref(), context.facts, &storage_types,
     ), CallTargetPlan::NativeJavaInstance {
         method: crate::call_plan::NativeJavaInstanceMethod::StreamLimit
-            | crate::call_plan::NativeJavaInstanceMethod::StreamSequential, ..
+            | crate::call_plan::NativeJavaInstanceMethod::StreamSequential
+            | crate::call_plan::NativeJavaInstanceMethod::StreamIterator, ..
     }) && let Some(receiver) = receiver.as_deref()
     {
         if !record_iterator_stream_factory_domains(
@@ -20320,6 +20321,53 @@ class QualifiedUse {
         assert!(!unproven.source_method_usage(owner,method).unwrap()
             .binding_facts_for_param(&method.params[0]).unwrap().uses().contains(&BindingUse::RetainedByCall),
             "a source spelling without the actual capture fact cannot mint retention");
+    }
+}
+
+#[cfg(test)]
+mod stream_iterator_value_domain_contracts {
+    use super::*;
+
+    #[test]
+    fn stream_iterator_transfers_item_domains_without_aliasing_protocol_roots() {
+        let parsed = crate::parser::parse_java_source(r#"
+            import java.util.Iterator;
+            import java.util.stream.Stream;
+            class StreamCursorDomains {
+                static Iterator<Object[]> retained(Stream<Object[]> values) {
+                    Iterator<Object[]> cursor = values.limit(1).iterator();
+                    return cursor;
+                }
+            }"#);
+        assert!(!parsed.diagnostics.has_errors());
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut external = crate::stdlib::rust_stdlib_signature_facts();
+        external.extend_from(resolved.facts.clone());
+        for replaced in [false, true] {
+            let mut facts = external.clone();
+            if replaced {
+                facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                    type_name: "java.util.stream.Stream".into(), rust_type_name: "JavaStream".into(),
+                    reference_identity_method: None, provenance: crate::facts::FactProvenance::UserOverride,
+                });
+            }
+            let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &facts, &FactSet::default());
+            let owner = &resolved.program.types[0];
+            let method = owner.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.name == "retained" => Some(method), _ => None,
+            }).unwrap();
+            let usage = semantic.usage.source_method_usage(owner, method).unwrap();
+            let between = |source: &NativeCollectionStorageSlot, target: &NativeCollectionStorageSlot| {
+                matches!(&source.root, NativeCollectionStorageRoot::Binding(binding) if binding.name() == "values")
+                    && matches!(&target.root, NativeCollectionStorageRoot::Binding(binding) if binding.name() == "cursor")
+            };
+            assert_eq!(usage.native_collection_storage_flows().iter().any(|(source, target)|
+                between(source, target) && source.path == [0] && target.path == [0]), !replaced,
+                "only the selected default iterator transfers its actual Item: {:?}", usage.native_collection_storage_flows());
+            assert!(!usage.native_collection_storage_flows().iter().any(|(source, target)|
+                between(source, target) && source.path.is_empty() && target.path.is_empty()),
+                "Stream and Iterator are distinct protocol objects");
+        }
     }
 }
 
