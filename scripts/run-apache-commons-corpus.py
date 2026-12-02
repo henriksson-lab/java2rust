@@ -82,6 +82,36 @@ def files_below(root):
     return result
 
 
+def explicit_source_paths(checkout, component):
+    """An exact, separately named production slice; never a full-root filter.
+
+    Slice recipes currently support zero-resource closures only. Resource-bearing
+    closures must retain the existing whole-root recipe until explicitly modeled.
+    """
+    if 'source_files' not in component:
+        return []
+    names = component['source_files']
+    require(isinstance(names, list) and names, 'Explicit source_files must be a nonempty list')
+    require(not component.get('source_roots'), 'Do not mix source_files and source_roots')
+    require(component.get('resource_files') == 0,
+            'Explicit source_files requires an audited zero-resource closure')
+    require(all(isinstance(name, str) for name in names), 'Source file paths must be strings')
+    require(len(names) == len(set(names)), 'Duplicate explicit source file')
+    result = []
+    for name in names:
+        relative = Path(name)
+        require(not relative.is_absolute() and '..' not in relative.parts
+                and str(relative) == name and relative.suffix == '.java',
+                'Explicit source must be a canonical relative Java path: ' + name)
+        raw = checkout / relative
+        require(not any(path.is_symlink() for path in [raw, *raw.parents]
+                        if path != checkout and checkout in path.parents),
+                'Explicit source symlink requires input policy: ' + name)
+        require(raw.is_file(), 'Missing explicit source file: ' + name)
+        result.append(raw)
+    return sorted(result)
+
+
 def deployment_source_audit(metadata, caller, generated):
     """Targeted normal-dependency audit, not a ban on Java oracle/resource text."""
     packages = {p['id']: p for p in metadata['packages']}
@@ -357,7 +387,22 @@ def main():
             require(not subprocess.check_output(['git', '-C', str(checkout), 'status', '--porcelain']), 'Pin dirty')
             pin_commands.append((checkout, commit))
             prefix = Path() if component is row else Path('dependencies') / component['id']
-            for source_root in component['source_roots']:
+            for raw in explicit_source_paths(checkout, component):
+                # Unlike a filter over a larger root, every selected file is
+                # named in the guarded recipe and checked against its Git blob.
+                original_relative = raw.relative_to(checkout)
+                require(raw.read_bytes() == subprocess.check_output(
+                    ['git', '-C', str(checkout), 'show', commit + ':' + str(original_relative)]),
+                    'Explicit production source differs from pinned Git blob: ' + str(original_relative))
+                relative = prefix / original_relative
+                target = out / 'staged' / relative
+                require(not target.exists(), 'Staged source path collision: ' + str(relative))
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(raw, target)
+                retain(raw); retain(target)
+                result['sources'][str(relative)] = dict(path=str(raw), sha256=sha(raw))
+                java_sources.append(str(target))
+            for source_root in component.get('source_roots', []):
                 snapshots[str(checkout / source_root)] = files_below(checkout / source_root)
                 for raw in sorted((checkout / source_root).rglob('*')):
                     if not raw.is_file():
