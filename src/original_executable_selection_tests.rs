@@ -41,6 +41,82 @@ fn rows(env: &VerifiedOriginalEnvironment) -> Vec<Vec<String>> {
         })
         .collect()
 }
+
+#[test]
+fn owned_array_clone_keeps_type_operands_without_inventing_executable_class_owner() {
+    let w = work();
+    let source = w.join("Copies.java");
+    let java = "package owned; class Array { public Array clone(){return this;} } class Copies { static byte[] bytes(byte[] value){byte[] local=value.clone();return local;} static char[] chars(char[] value){return value.clone();} static Array ordinary(Array value){return value.clone();} }";
+    std::fs::write(&source, java).unwrap();
+    let env = VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+        jdk_home: std::env::var_os("JAVA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64")),
+        source_files: vec![source.clone()],
+        encoding: OriginalEncoding::Utf8,
+        workspace: w.join("analysis"),
+    })
+    .unwrap();
+    env.validate_unchanged().unwrap();
+    let observations = env
+        .observations
+        .lines()
+        .map(|line| {
+            let mut columns = line.split('\t');
+            (
+                columns.next().unwrap().to_string(),
+                columns
+                    .map(decode64)
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let warnings = observations
+        .iter()
+        .filter(|(kind, fields)| {
+            kind == "DIAGNOSTIC"
+                && fields
+                    .get(1)
+                    .is_some_and(|code| code == "java2rust.array.clone.executable-owner-declined")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        warnings.len(),
+        2,
+        "one retained diagnostic per intrinsic array clone"
+    );
+    assert!(warnings.iter().any(|(_, fields)| fields[2].ends_with("[B")));
+    assert!(warnings.iter().any(|(_, fields)| fields[2].ends_with("[C")));
+    let edges = rows(&env);
+    let clones = edges
+        .iter()
+        .filter(|fields| fields[14] == "clone")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        clones.len(),
+        1,
+        "ordinary SOURCE clone still has its own executable declaration"
+    );
+    assert_eq!(clones[0][15], "owned.Array");
+    assert!(clones[0][17].starts_with("SOURCE"));
+    for descriptor in ["byte[]", "char[]"] {
+        assert!(
+            observations.iter().any(|(kind, fields)| matches!(
+                kind.as_str(),
+                "CALLABLE_TYPE" | "TYPE_BIND"
+            ) && fields
+                .iter()
+                .any(|field| field == descriptor)),
+            "array TYPE/return operands retained: {descriptor}"
+        );
+    }
+    assert!(observations.iter().any(|(kind, fields)| kind == "SUMMARY"
+        && fields.len() == 3
+        && fields[0] == "1"
+        && fields[2] == "0"));
+    std::fs::remove_dir_all(w).unwrap();
+}
 #[test]
 fn executable_syntax_contexts_and_call_origins_cannot_rebind() {
     let parsed = crate::parser::parse_java_source(SOURCE);
@@ -121,11 +197,9 @@ fn owned_executable_edges_keep_initializer_context_dispatch_and_declared_vs_inst
     let special = selections.iter().find(|s| s.name() == "toString").unwrap();
     assert_eq!(special.invocation_mode(), InvocationMode::Special);
     assert_eq!(special.receiver_role(), ReceiverRole::Super);
-    assert!(
-        selections
-            .iter()
-            .any(|s| s.declared_varargs() && s.name() == "format")
-    );
+    assert!(selections
+        .iter()
+        .any(|s| s.declared_varargs() && s.name() == "format"));
     let (context,span)=index.executable_new_sites.iter().find(|(c,_)|matches!(c,OriginalExecutableContext::FieldInitializer{field,..} if field.original_name()=="values")).unwrap();
     let new = env
         .constructor_new_selection_in_context(&source, context, *span)
@@ -153,16 +227,13 @@ fn owned_executable_edges_keep_initializer_context_dispatch_and_declared_vs_inst
         .unwrap()
         .clone();
     ambiguous.executable_edges.push(row);
-    assert!(
-        ambiguous
-            .method_selection(&source, site.executable_context(), site)
-            .unwrap_err()
-            .contains("ambiguous")
-    );
+    assert!(ambiguous
+        .method_selection(&source, site.executable_context(), site)
+        .unwrap_err()
+        .contains("ambiguous"));
     std::fs::write(&source, SOURCE.replace("return 7", "return 8")).unwrap();
-    assert!(
-        env.method_selection(&source, site.executable_context(), site)
-            .is_err()
-    );
+    assert!(env
+        .method_selection(&source, site.executable_context(), site)
+        .is_err());
     std::fs::remove_dir_all(w).unwrap();
 }

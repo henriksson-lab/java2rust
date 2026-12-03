@@ -255,6 +255,7 @@ pub mod output_markers;
 pub mod parser;
 pub mod source_input;
 pub mod representation;
+mod native_primitive_array_policy;
 mod representation_lowering;
 pub mod resolve;
 pub mod resolver_benchmark;

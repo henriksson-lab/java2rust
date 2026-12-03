@@ -960,6 +960,52 @@ UNIT_CONTRACTS['native-codec-binary-contracts'] = [
         'implicit_source_throwable_birth_and_inherited_text_keep_dynamic_class',
     )),
 ]
+COHORTS['native-codec-canonical-primitive-arrays'] = {
+    'native_primitive_array_policy_alias_contracts': None,
+    'native_primitive_array_policy_factory_contracts': None,
+    'native_erased_array_argument_contracts': None,
+    **COHORTS['native-codec-binary-contracts'],
+}
+COHORTS['native-codec-canonical-primitive-arrays-runtime'] = {
+    **COHORTS['native-codec-canonical-primitive-arrays'],
+}
+COHORTS['native-codec-canonical-primitive-arrays-runtime-tail'] = {
+    name: selection for name, selection in COHORTS['native-codec-canonical-primitive-arrays-runtime'].items()
+    if name != 'native_erased_array_argument_contracts'
+}
+COHORTS['native-codec-canonical-primitive-array-factory-diagnostic'] = {
+    'native_primitive_array_policy_factory_contracts': None,
+}
+UNIT_CONTRACTS['native-codec-canonical-primitive-arrays'] = [
+    *UNIT_CONTRACTS['native-codec-binary-contracts'],
+    'lower::native_primitive_array_cast::contracts::escaping_dense_matrix_rows_require_a_retained_row_representation',
+    'lower::native_primitive_array_cast::contracts::dimensioned_primitive_array_erasure_binds_all_eight_exact_payloads_once',
+    'conversion_plan::native_string_instanceof_contracts::qualified_native_string_instanceof_uses_the_selected_owning_header_for_both_null_shells',
+    'conversion_plan::native_string_instanceof_contracts::qualified_native_string_instanceof_does_not_override_source_layout_or_backend_guards',
+    'lower::native_string_instanceof_contracts::original_qualified_string_instanceof_keeps_its_header_after_null_refinement_and_source_shadowing',
+    'lower::reference_identity::primitive_array_contracts::canonical_primitive_array_identity_captures_actual_cast_headers_in_java_order',
+    'lower::reference_identity::primitive_array_contracts::canonical_primitive_array_identity_declines_unproved_layout_views_and_worlds',
+    'original_java_authority::executable_selection::tests::owned_array_clone_keeps_type_operands_without_inventing_executable_class_owner',
+    *('native_primitive_array_policy::tests::' + name for name in (
+        'actual_primitive_casts_select_exact_classes_without_unrelated_arrays',
+        'inline_erasure_births_fields_returns_locals_and_actual_call_arguments_select_policy',
+        'aliases_and_shadowed_local_types_select_actual_array_class',
+        'conditional_fresh_values_and_native_object_suppliers_keep_erasure_context',
+        'actual_source_callback_descriptor_selects_erased_array_result_only',
+        'descriptor_boundary_accepts_all_eight_primitive_classes_and_only_outer_nullable',
+        'source_object_shadow_and_declaration_only_arrays_do_not_mint_native_erasure',
+        'selected_native_descriptor_cannot_select_jvm_reference_layout',
+    )),
+    *('signature::canonical_primitive_array_contracts::' + name for name in (
+        'source_array_storage_contract_is_seeded_before_graph_in_every_declared_slot',
+        'read_mutate_and_varargs_source_formals_preserve_the_same_canonical_array_header',
+        'actual_source_mutation_constraints_normalize_cell_borrow_before_final_owning_abi',
+        'nullable_source_array_projection_and_weak_native_producers_are_distinct_contracts',
+        'canonical_arrays_project_only_actual_native_stored_children_not_phantom_or_matrix_rows',
+        'source_array_child_policy_respects_provider_overrides_and_source_shadows',
+        'source_canonical_array_projection_preserves_the_non_native_world_contract',
+    )),
+]
 UNIT_CONTRACTS['native-ranking-operation-surfaces'] = [
     *('stdlib::native_operation_surface_contracts::' + name for name in (
         'original_native_defaults_and_callback_definitions_do_not_receive_global_name_stubs',
@@ -1539,10 +1585,10 @@ def main():
         if not entry['verdict']['exact_nonzero_pass']:
             raise RuntimeError('compiler late-empty unit contract census/verdict failed')
 
-    # The RNG batch's first native host checks the newly repaired path. Run it
-    # before the long compiler suite so a failed generation does not consume
-    # that suite first. PASS below still requires every native and unit gate.
-    native_first = args.cohort in ('native-rng-stream-contracts', 'native-rng-stream-iterator', 'native-rng-stream-physical-slots')
+    # These batches lead with the actual repaired native path, before spending
+    # time on the compiler suite. PASS still requires every native and unit gate.
+    native_first = args.cohort in ('native-rng-stream-contracts', 'native-rng-stream-iterator', 'native-rng-stream-physical-slots',
+        'native-codec-canonical-primitive-arrays')
     result['verification_order'] = 'native-then-compiler' if native_first else 'compiler-then-native'
     try:
         if args.cohort in UNIT_CONTRACTS and args.reuse_producer:
@@ -1576,6 +1622,10 @@ def main():
                 'tests/csv_erased_storage_contracts.rs',  # reviewed synchronized-header caller projections only
                 'tests/owning_source_producer_ingress_contracts.rs',  # reviewed original-analysis production recipe only
                 'tests/source_throwable_owner_contracts.rs',  # reviewed original-analysis request only; Java inputs/assertions unchanged
+                'tests/native_erased_array_argument_contracts.rs',  # reviewed exact oracle fixture paths only; Java/native assertions unchanged
+                'tests/native_primitive_array_policy_alias_contracts.rs',  # reviewed removal of unselected process bootstrap from thin caller only
+                'tests/native_primitive_array_policy_factory_contracts.rs',  # reviewed removal of unselected process bootstrap from thin caller only
+                'tests/fixtures/native_erased_array_argument/ErasedArrayArgumentOracle.java',  # oracle reports the existing successful run result; no production/translated fixture changes
                 'tests/constructor_staging_contracts.rs',  # reviewed exact fixture/oracle recipe correction only
                 'tests/fixtures/native_callback_capture_array/NativeCallbackCaptureArrayProbe.java',  # reviewed CLI same-owner builder static fixture correction only
                 'tests/fixtures/OrderedFrozenInitializerProbe.java',  # new oracle input, no producer source change

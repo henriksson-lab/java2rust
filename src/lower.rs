@@ -37,6 +37,9 @@ mod native_string_search_contracts;
 mod native_throwable_ingress;
 #[path = "lower_native_throwable_init_cause.rs"]
 mod native_throwable_init_cause;
+
+#[path = "lower_native_primitive_array_cast.rs"]
+mod native_primitive_array_cast;
 #[cfg(test)]
 #[path = "lower_native_throwable_ingress_contracts.rs"]
 mod native_throwable_ingress_contracts;
@@ -41093,6 +41096,10 @@ fn lower_expr_with_refinements_impl(
     refinements: &ExprRefinements,
 ) -> RustExpr {
     if let Some((value, _)) = native_throwable_init_cause::lower(expr, env, ctx, refinements) { return value; }
+    if let Some((value, _)) = native_primitive_array_cast::lower(expr, env, ctx, refinements) { return value; }
+    if let Some((value, _)) = native_primitive_array_cast::lower_creation(expr, env, ctx, refinements) { return value; }
+    if let Some((value, _)) = native_primitive_array_cast::lower_factory(expr, env, ctx, refinements) { return value; }
+    if let Some((value, _)) = native_primitive_array_cast::lower_copy(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = properties::lower(expr, env, ctx, refinements, None) { return value; }
     if let Some((value, _)) = string_reader_constructor::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = lower_map_get_or_default_with_actual(expr, env, ctx, refinements) { return value; }
@@ -43778,6 +43785,7 @@ fn lower_cast_expr_variant_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value, _)) = native_primitive_array_cast::lower(expr, env, ctx, refinements) { return value; }
     if let Some(value) = source_interface_checked_cast::lower(expr, env, ctx, refinements) {
         return value;
     }
@@ -45415,6 +45423,7 @@ fn lower_java_arrays_copy_call_with_shape(
         &source_shape,
         destination,
         &mut actual,
+        ctx,
     );
     let value = RustExpr::shaped(
         RustExprShape::ResultPropagated,
@@ -45435,7 +45444,19 @@ fn fresh_array_copy_owner_for_destination(
     source_shape: &RustSlotShape,
     destination: Option<&RustSlotShape>,
     actual: &mut RustSlotShape,
+    ctx: LowerCtx,
 ) -> RustExpr {
+    if let Some(placement) = ctx.representations.canonical_native_primitive_array_allocation(&actual.java_ty)
+        && let Some(descriptor) = reifiable_runtime_type_descriptor(&actual.java_ty, ctx)
+    {
+        // copyOf/clone already produced a fresh Vec payload. Its Java class
+        // is exact for rank-one primitive arrays, independent of an Object
+        // destination's erased-header placement or any source payload loan.
+        let allocated = crate::slot_render::storage_placement_construction_expr(placement, value);
+        actual.native_allocation = placement;
+        return function_call_projection(RustExpr::path(["java_register_sync_array_class"]),
+            vec![allocated, rust_string_literal_projection(&descriptor)]);
+    }
     let Some(target) = destination.filter(|target| target.native_allocation.shared()) else {
         return value;
     };
@@ -45813,7 +45834,9 @@ fn lower_java_array_clone_call_with_shape(
         );
         return Some((value, produced));
     }
-    let receiver_shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
+    let receiver_shape = if physical.native_allocation.shared()
+        && ctx.representations.canonical_native_primitive_array_allocation(&physical_array).is_some()
+    { physical } else { infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context()) };
     let array_ty = receiver_shape
         .optional_element_type()
         .unwrap_or_else(|| receiver_shape.java_ty.clone());
@@ -45861,6 +45884,7 @@ fn lower_java_array_clone_call_with_shape(
             &receiver_shape,
             destination,
             &mut target,
+            ctx,
         );
         return Some((
             RustExpr::Block {
@@ -58483,6 +58507,14 @@ fn lower_args_with_plan_and_source_callbacks(
                     }
                     let actual_shape = creation_actual_shape.as_ref()
                         .unwrap_or(&actual_shapes[index]);
+                    if let Some((value, produced)) = native_primitive_array_cast::lower(
+                        arg, env, ctx,
+                        &ExprRefinements::default(),
+                    ) { return apply_expr_to_slot_via_plan(value, produced, &argument_slot(shape.clone()), ctx.facts); }
+                    if let Some((value, produced)) = native_primitive_array_cast::lower_creation(arg, env, ctx, &ExprRefinements::default())
+                        .or_else(|| native_primitive_array_cast::lower_factory(arg, env, ctx, &ExprRefinements::default()))
+                        .or_else(|| native_primitive_array_cast::lower_copy(arg, env, ctx, &ExprRefinements::default()))
+                    { return apply_expr_to_slot_via_plan(value, produced, &argument_slot(shape.clone()), ctx.facts); }
                     if let Some(value) = lower_native_throwable_optional_argument_loan(arg, shape, env, ctx) {
                         return value;
                     }
@@ -62080,6 +62112,13 @@ fn lower_argument_for_explicit_slot(
     ctx: LowerCtx,
 ) -> RustExpr {
     trace_static_source_field_expr(arg,ctx,"explicit-argument-entry",||format!("slot={slot:?}"));
+    if let Some((value, produced)) = native_primitive_array_cast::lower(
+        arg, env, ctx, &ExprRefinements::default(),
+    ) { return apply_expr_to_slot_via_plan(value, produced, &slot, ctx.facts); }
+    if let Some((value, produced)) = native_primitive_array_cast::lower_creation(arg, env, ctx, &ExprRefinements::default())
+        .or_else(|| native_primitive_array_cast::lower_factory(arg, env, ctx, &ExprRefinements::default()))
+        .or_else(|| native_primitive_array_cast::lower_copy(arg, env, ctx, &ExprRefinements::default()))
+    { return apply_expr_to_slot_via_plan(value, produced, &slot, ctx.facts); }
     if let Slot::BorrowedCarrier(declared) = &slot {
         return lower_whole_carrier_argument(arg, env, declared, ctx);
     }
@@ -70861,6 +70900,10 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = native_primitive_array_cast::produced_shape(expr, env, ctx) { return actual; }
+    if let Some(actual) = native_primitive_array_cast::creation_shape(expr, ctx) { return actual; }
+    if let Some(actual) = native_primitive_array_cast::factory_shape(expr, env, ctx) { return actual; }
+    if let Some(actual) = native_primitive_array_cast::copy_shape(expr, env, ctx) { return actual; }
     // Checked initCause returns the original owning native envelope, including
     // an exported SOURCE owner; nominal downstream destinations cannot retag it.
     if let Some(actual) = native_throwable_init_cause::produced_shape(expr, env, ctx) { return actual; }
@@ -96175,6 +96218,9 @@ fn lower_native_generic_composition_for_slot(
 fn lower_erased_native_array_cast_for_slot(
     expr: &Expr, env: &ShapeEnv, slot: &Slot, ctx: LowerCtx, refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if let Some((value, produced)) = native_primitive_array_cast::lower(expr, env, ctx, refinements) {
+        return Some(apply_expr_to_slot_via_plan(value, produced, slot, ctx.facts));
+    }
     let Expr::Cast { ty: ty @ JavaType::Array(_), expr: source, .. } = expr else { return None; };
     let target = slot_target_shape(slot)?;
     if target.view == ViewShape::ReferenceArray || !target.native_allocation.shared() { return None; }
@@ -96907,6 +96953,24 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
 
     let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+    if let Some(target) = slot_target_shape(&slot)
+        && !matches!(target.view, ViewShape::ArrayRootQuery(_) | ViewShape::ReferenceArray)
+        && dense_array_row_target(expr, env, ctx).is_some()
+    {
+        let row = infer_expr_shape_with_context(expr, env, ctx.expr_shape_context());
+        if ctx.representations.canonical_native_primitive_array_allocation(&row.java_ty).is_some()
+            && (target.native_allocation.shared()
+                || crate::effective_facts::EffectiveFacts::new(ctx.facts).native_erased_object_carrier(&target.java_ty))
+        {
+            return crate::unsupported::compile_error_expr(
+                "canonical primitive-array header for an escaping ndarray row requires a retained-row representation; native implementation repair required",
+            );
+        }
+    }
+    if let Some((value, actual)) = native_primitive_array_cast::lower_creation(expr, env, ctx, refinements)
+        .or_else(|| native_primitive_array_cast::lower_factory(expr, env, ctx, refinements))
+        .or_else(|| native_primitive_array_cast::lower_copy(expr, env, ctx, refinements))
+    { return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts); }
     if let Some((value, actual)) = native_throwable_init_cause::lower(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
@@ -160737,6 +160801,10 @@ pub(crate) fn publication_test_lower_owner(
 #[cfg(test)]
 #[path = "lower_native_string_borrowed_call_contracts.rs"]
 mod native_string_borrowed_call_contracts;
+
+#[cfg(test)]
+#[path = "lower_native_string_instanceof_tests.rs"]
+mod native_string_instanceof_contracts;
 
 #[cfg(test)]
 #[path = "lower_staged_callback_argument_contracts.rs"]

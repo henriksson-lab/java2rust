@@ -746,6 +746,42 @@ public final class OwnedBindingAnalysis {
         }
         // Shared lexical context. Fields and initializer blocks are not fake
         // methods; generated default constructors remain without a source ID.
+        boolean exactBootstrapType(TypeMirror mirror,String name) {
+            TypeElement bootstrap=elements.getTypeElement(name);
+            if(bootstrap==null||trees.getPath(bootstrap)!=null)return false;
+            ModuleElement module=elements.getModuleOf(bootstrap);
+            return module!=null&&module.getQualifiedName().contentEquals("java.base")
+                &&types.isSameType(types.erasure(mirror),types.erasure(bootstrap.asType()));
+        }
+        boolean compilerArrayCloneWithoutExecutableOwner(Tree node,ExecutableElement target,TypeElement targetOwner) {
+            if(!(node instanceof MethodInvocationTree)||elements.getModuleOf(targetOwner)!=null
+                ||trees.getPath(targetOwner)!=null||trees.getPath(target)!=null
+                ||targetOwner.getKind()!=ElementKind.CLASS||targetOwner.getNestingKind()!=NestingKind.MEMBER
+                ||!targetOwner.getSimpleName().contentEquals("Array")
+                ||!target.getSimpleName().contentEquals("clone")||!target.getParameters().isEmpty()
+                ||!target.getTypeParameters().isEmpty()||target.isVarArgs()
+                ||!target.getModifiers().contains(Modifier.PUBLIC)||target.getModifiers().contains(Modifier.STATIC)
+                ||!exactBootstrapType(targetOwner.getSuperclass(),"java.lang.Object")
+                ||!exactBootstrapType(target.getReturnType(),"java.lang.Object"))return false;
+            List<? extends TypeMirror> interfaces=targetOwner.getInterfaces();
+            if(interfaces.size()!=2
+                ||interfaces.stream().noneMatch(type->exactBootstrapType(type,"java.lang.Cloneable"))
+                ||interfaces.stream().noneMatch(type->exactBootstrapType(type,"java.io.Serializable")))return false;
+            MethodInvocationTree call=(MethodInvocationTree)node;
+            if(!call.getArguments().isEmpty()||!call.getTypeArguments().isEmpty()
+                ||!(call.getMethodSelect() instanceof MemberSelectTree))return false;
+            MemberSelectTree select=(MemberSelectTree)call.getMethodSelect();
+            if(!select.getIdentifier().contentEquals("clone"))return false;
+            TypeMirror receiver=trees.getTypeMirror(new TreePath(getCurrentPath(),select.getExpression()));
+            TypeMirror result=trees.getTypeMirror(getCurrentPath());
+            TypeMirror method=trees.getTypeMirror(new TreePath(getCurrentPath(),select));
+            // JDK19 keeps ()Object on the synthetic selected method even
+            // though the attributed invocation has the exact array result.
+            return receiver!=null&&receiver.getKind()==TypeKind.ARRAY
+                &&result!=null&&result.getKind()==TypeKind.ARRAY&&types.isSameType(receiver,result)
+                &&method instanceof ExecutableType&&((ExecutableType)method).getParameterTypes().isEmpty()
+                &&exactBootstrapType(((ExecutableType)method).getReturnType(),"java.lang.Object");
+        }
         void emitExecutableEdge(Tree node,boolean construction) {
             Element selected=trees.getElement(getCurrentPath());
             if(!(selected instanceof ExecutableElement))return;
@@ -756,6 +792,23 @@ public final class OwnedBindingAnalysis {
             String contextKind=c.kind,contextName=c.name;TypeElement callerOwner=c.owner,targetOwner=(TypeElement)target.getEnclosingElement();
             long ca=c.start,cb=c.end,oa=c.ownerStart,ob=c.ownerEnd;
             long sa=positions.getStartPosition(unit,node),sb=positions.getEndPosition(unit,node);
+            ModuleElement targetModule=elements.getModuleOf(targetOwner);
+            if(targetModule==null) {
+                if(!construction&&compilerArrayCloneWithoutExecutableOwner(node,target,targetOwner)) {
+                    // This is a compiler array intrinsic, not an ordinary
+                    // class member executable edge. Keep scanning TYPE,
+                    // callable/return operands and the source census below.
+                    // In particular do not invent java.base/Object.clone or
+                    // replace its erased ()Object descriptor with ()array.
+                    record("DIAGNOSTIC","WARNING","java2rust.array.clone.executable-owner-declined",
+                        "Compiler array clone has no ordinary executable class owner; TYPE observations retained at "
+                        +unit.getSourceFile().toUri()+":"+sa+":"+sb+" "
+                        +jvmTypeDescriptor(trees.getTypeMirror(getCurrentPath())));
+                    return;
+                }
+                throw new IllegalArgumentException("unclassified module-null executable owner for "
+                    +target.getSimpleName()+" at "+unit.getSourceFile().toUri()+":"+sa+":"+sb);
+            }
             String origin="CLASS",uri="",ta="",tb="",slice="",toa="",tob="",typeSlice="";
             TreePath tp=trees.getPath(targetOwner),dp=trees.getPath(target);
             if(tp!=null)try {
@@ -814,7 +867,7 @@ public final class OwnedBindingAnalysis {
                 Long.toString(ca),Long.toString(cb),source.substring((int)ca,(int)cb),contextName,
                 Long.toString(oa),Long.toString(ob),source.substring((int)oa,(int)ob),elements.getBinaryName(callerOwner).toString(),
                 construction?"NEW":"METHOD",Long.toString(sa),Long.toString(sb),source.substring((int)sa,(int)sb),construction?"<init>":target.getSimpleName().toString(),
-                elements.getBinaryName(targetOwner).toString(),elements.getModuleOf(targetOwner).getQualifiedName().toString(),origin,
+                elements.getBinaryName(targetOwner).toString(),targetModule.getQualifiedName().toString(),origin,
                 descriptorOf((ExecutableType)types.erasure(target.asType())),modifiers(target),modifiers(targetOwner),uri,ta,tb,slice,toa,tob,typeSlice,
                 elements.getPackageOf(callerOwner).getQualifiedName().toString(),elements.getModuleOf(callerOwner).getQualifiedName().toString(),nestHost(callerOwner),nestHost(targetOwner),targetOwner.getNestingKind().name(),
                 mode,receiverRole,ra,rb,rs,descriptorOf(instantiated),jvmTypeDescriptor(trees.getTypeMirror(getCurrentPath())),String.join("\n",argumentTypes),Boolean.toString(target.isVarArgs()),"ATTRIBUTED_TYPES_ONLY","DECLARED_ERASURE",instantiation);

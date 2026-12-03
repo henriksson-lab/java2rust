@@ -302,6 +302,12 @@ pub(crate) fn native_collection_stored_child_shape(
         representations,
     );
     shape.inherit_native_collection_child(parent, index);
+    if crate::types::ndarray_array2_element_type(crate::types::without_nullable(&parent.java_ty)).is_none() {
+        // A stored primitive array value is the same canonical SOURCE reference
+        // as a declaration slot. A matrix row is instead a physical view into
+        // its parent; its Java TYPE alone cannot invent a new owning header.
+        apply_source_primitive_array_storage_policy(&mut shape, facts, representations);
+    }
     // A selected native operation header lives at the stored element, not
     // around its Vec payload. Its domain is inherited only from that exact
     // structural path; allocation admission still requires the solver's
@@ -1828,6 +1834,92 @@ pub fn return_shape_for_java_type(
         );
         Some(shape)
     }
+}
+
+/// Type-level SOURCE storage obligations, distinct from a native producer's
+/// actual return layout. Do not descend into array rows: rectangular arrays
+/// retain their separate matrix representation, and Class<T> is metadata.
+pub(crate) fn canonical_source_primitive_array_storage_paths(
+    java_ty: &JavaType, facts: &FactSet, representations: &RepresentationPlan,
+) -> Vec<(Vec<usize>, crate::storage_strategy::StoragePlacement)> {
+    fn visit(ty: &JavaType, path: &mut Vec<usize>, facts: &FactSet,
+        representations: &RepresentationPlan,
+        output: &mut Vec<(Vec<usize>, crate::storage_strategy::StoragePlacement)>)
+    {
+        if let Some(placement) = representations.canonical_native_primitive_array_allocation(ty) {
+            output.push((path.clone(), placement));
+            return;
+        }
+        let parent = crate::types::without_nullable(ty);
+        let JavaType::Named { name, args } = parent else { return; };
+        let effective = EffectiveFacts::new(facts);
+        if effective.parsed_source_controls_native_carrier(parent)
+            || !crate::native_operation_backend::default_owner(name, facts) { return; }
+        let optional = crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(parent, &effective).is_some();
+        for index in 0..args.len() {
+            let child = native_protocol_child_java_type(parent, index, &effective)
+                .or_else(|| optional.then(|| RustSlotShape::native_child_type_at_path(parent, &[index])).flatten());
+            if let Some(child) = child {
+                path.push(index);
+                visit(&child, path, facts, representations, output);
+                path.pop();
+            }
+        }
+    }
+    let mut output = Vec::new();
+    if !representations.world_plan().is_jvm() {
+        visit(java_ty, &mut Vec::new(), facts, representations, &mut output);
+    }
+    output
+}
+
+/// Declare the SOURCE value's planned canonical storage, never attest that an
+/// arbitrary native Vec producer already owns this header. READ/WRITE operation
+/// carriers keep their selected protocol rather than acquiring payload views.
+pub(crate) fn apply_source_primitive_array_storage_policy(
+    shape: &mut RustSlotShape, facts: &FactSet, representations: &RepresentationPlan,
+) {
+    if matches!(shape.view, ViewShape::ReferenceArray | ViewShape::ArrayRootQuery(_)
+        | ViewShape::NativeConsumerWrite(_) | ViewShape::SourceSpliteratorWrite(_)) { return; }
+    for (path, placement) in canonical_source_primitive_array_storage_paths(&shape.java_ty, facts, representations) {
+        shape.require_native_allocation_at(&path, placement);
+        if path.is_empty() {
+            if shape.view == ViewShape::Slice { shape.view = ViewShape::Native; }
+            shape.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            if shape.ownership == OwnershipShape::MutableBorrow {
+                shape.ownership = OwnershipShape::SharedBorrow;
+            }
+        }
+    }
+}
+
+pub(crate) fn source_storage_shape_for_java_type(
+    representations: &RepresentationPlan, java_ty: JavaType, facts: &FactSet,
+) -> RustSlotShape {
+    let mut shape = storage_shape_for_java_type(representations, java_ty);
+    apply_source_primitive_array_storage_policy(&mut shape, facts, representations);
+    shape
+}
+
+pub(crate) fn source_param_shape_for_java_type(
+    representations: &RepresentationPlan, java_ty: JavaType, is_varargs: bool, facts: &FactSet,
+) -> RustSlotShape {
+    let canonical = representations.canonical_native_primitive_array_allocation(&java_ty).is_some();
+    let mut shape = param_shape_for_java_type(representations, java_ty, is_varargs);
+    if canonical { shape.ownership = OwnershipShape::SharedBorrow; }
+    apply_source_primitive_array_storage_policy(&mut shape, facts, representations);
+    shape
+}
+
+pub(crate) fn source_return_shape_for_java_type(
+    representations: &RepresentationPlan, java_ty: &JavaType, facts: &FactSet,
+) -> Option<RustSlotShape> {
+    let mut shape = return_shape_for_java_type(representations, java_ty)?;
+    apply_source_primitive_array_storage_policy(&mut shape, facts, representations);
+    if representations.canonical_native_primitive_array_allocation(java_ty).is_some() {
+        shape.ownership = OwnershipShape::Owned;
+    }
+    Some(shape)
 }
 
 pub(crate) fn dispatch_for_java_type_or_optional_element(

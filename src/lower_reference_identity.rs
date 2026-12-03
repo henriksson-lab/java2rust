@@ -28,6 +28,47 @@ fn native_spliterator_identity_header(
     native_spliterator::retained_header(actual, env, ctx)
 }
 
+/// A checked primitive-array cast publishes an owning typed header. Its Java
+/// class and the current packet policy must both agree with the physical ABI;
+/// an arbitrary Vec/Arc spelling is not an allocation-identity capability.
+fn canonical_primitive_array_identity_header(
+    actual: &RustSlotShape, ctx: LowerCtx,
+) -> Option<RustType> {
+    if ctx.representations.world_plan().is_jvm()
+        || actual.view != ViewShape::Native
+        || actual.dispatch != DispatchShape::Concrete
+        || !actual.nested_native_allocations.is_empty()
+        || !actual.nested_collection_views.is_empty()
+        || actual.erased_reference_storage.paths().next().is_some()
+    { return None; }
+    let ty = crate::types::without_nullable(&actual.java_ty);
+    let JavaType::Array(element) = ty else { return None; };
+    if !matches!(element.as_ref(), JavaType::Primitive(_))
+        || crate::types::without_nullable(actual.nominal_java_type()) != ty
+    { return None; }
+    let placement = ctx.representations.canonical_native_primitive_array_allocation(ty)?;
+    if placement != crate::storage_strategy::StoragePlacement::new(true, true, true)
+        || actual.native_allocation != placement
+    { return None; }
+    let expected = RustType::Generic {
+        base: "std::sync::Arc".into(),
+        args: vec![RustType::Generic {
+            base: "std::sync::Mutex".into(),
+            args: vec![RustType::Vec(Box::new(rust_type_for_java_type_with_facts(element, ctx.facts)))],
+        }],
+    };
+    let mut owned = actual.clone();
+    owned.ownership = OwnershipShape::Owned;
+    owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let physical = rust_type_for_slot_with_facts_and_representations(&owned, ctx.facts, ctx.representations);
+    let physical = match (&physical, actual.optional_element_type().is_some()) {
+        (RustType::Option(inner), true) => inner.as_ref(),
+        (_, false) => &physical,
+        _ => return None,
+    };
+    (physical == &expected).then_some(expected)
+}
+
 // A boxed SOURCE interface is an operation view over its original object.
 // A trait spelling or Clone implementation alone cannot certify that object.
 fn source_interface_identity_header(
@@ -277,6 +318,8 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
     // a concrete SOURCE Arc, after the complete recovery contract is ready.
     let source_interface = source_interface_identity_header(actual, env, ctx)
         .is_some_and(|selected| selected == header);
+    let primitive_array = canonical_primitive_array_identity_header(actual, ctx)
+        .is_some_and(|selected| selected == header);
     let source_throwable_union = matches!(actual.dispatch, DispatchShape::ClosedEnum { .. })
         && source_throwable::recovery_shape(
             &actual
@@ -300,6 +343,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
         || boxed
         || source_shared
         || source_interface
+        || primitive_array
         || source_class_views::identity_capability(actual, ctx)
         || owning_reference_array_identity_header(actual, ctx)
         || reference_identity_enum_carrier(actual, ctx))
@@ -556,6 +600,10 @@ mod contracts;
 #[cfg(test)]
 #[path = "lower_native_stream_identity_tests.rs"]
 mod native_stream_contracts;
+
+#[cfg(test)]
+#[path = "lower_native_primitive_array_identity_tests.rs"]
+mod primitive_array_contracts;
 
 #[cfg(test)]
 mod class_identity_contracts {

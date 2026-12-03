@@ -40,8 +40,10 @@ use crate::loop_plan::{PostLoopRefinementPlan, plan_while_stmt, post_loop_refine
 use crate::representation::RepresentationPlan;
 use crate::shape_projection::{
     DispatchRequirementProjectionRole, apply_required_dispatch, apply_required_ownership,
-    apply_required_view, dispatch_requirement_projection_policy, param_shape_for_java_type,
-    return_shape_for_java_type, storage_shape_for_java_type,
+    apply_required_view, dispatch_requirement_projection_policy,
+    source_param_shape_for_java_type as param_shape_for_java_type,
+    source_return_shape_for_java_type as return_shape_for_java_type,
+    source_storage_shape_for_java_type as storage_shape_for_java_type,
 };
 use crate::slot_policy::{
     BorrowedContentKind, BorrowedContentPolicy, borrowed_content_type_policy,
@@ -58,6 +60,10 @@ use crate::usage::{
     BindingUse, BindingUseFacts, CallArgumentBoundary, FieldUse, MethodUsageFacts,
     ReturnedCallResultUse, UsageFacts, UsageMethodKey,
 };
+
+#[cfg(test)]
+#[path = "signature_canonical_primitive_array_contracts.rs"]
+mod canonical_primitive_array_contracts;
 
 pub type SolvedSlotShape = RustSlotShape;
 
@@ -2819,6 +2825,10 @@ fn solve_signature_round_with_protocol_items(
         );
         merge_support_context_nullability_constraints(&mut constraints, support_constraints);
     }
+    // Imported context call boundaries intentionally drop other allocation
+    // observations. Re-seed the same SOURCE type-level ABI before graph/SCC
+    // construction so all units agree on the primitive array header contract.
+    seed_canonical_source_primitive_array_allocations(&mut constraints, facts, representations);
     // Producer-item qualifiers enter the ordinary constraint graph before
     // callable ABI finalization and every call-result/storage propagation.
     seed_source_protocol_item_returns(program, nullable_returns, &mut constraints);
@@ -3177,7 +3187,40 @@ fn collect_signature_constraints_with_optional_representations(
     seed_native_list_projection_slots(&mut constraints, usage);
     seed_native_external_returns(program, &mut constraints, usage, facts);
     install_source_generic_allocation_edges_with_representations(program, usage, facts, representations, &mut constraints);
+    if let Some(representations) = representations {
+        seed_canonical_source_primitive_array_allocations(&mut constraints, facts, representations);
+    }
     constraints
+}
+
+fn seed_canonical_source_primitive_array_allocations(
+    constraints: &mut SignatureConstraintState, facts: &FactSet, representations: &RepresentationPlan,
+) {
+    fn seed(ty: &JavaType, target: &mut Vec<SignatureConstraint>, facts: &FactSet, representations: &RepresentationPlan) {
+        if target.iter().any(|constraint| matches!(constraint, SignatureConstraint::RequiredView(
+            ViewShape::ReferenceArray | ViewShape::ArrayRootQuery(_) | ViewShape::NativeConsumerWrite(_) | ViewShape::SourceSpliteratorWrite(_)))) { return; }
+        for (path, placement) in crate::shape_projection::canonical_source_primitive_array_storage_paths(ty, facts, representations) {
+            let requirement = if path.is_empty() { SignatureConstraint::RequiredNativeAllocation(placement) }
+                else { SignatureConstraint::RequiredNestedNativeAllocation { path, placement } };
+            push_unique_signature_constraints(target, &[requirement]);
+        }
+    }
+    for method in constraints.methods.values_mut() {
+        for (ty, slot) in method.param_java_types.iter().zip(&mut method.params) { seed(ty, slot, facts, representations); }
+        if let Some(ty) = &method.return_java_type { seed(ty, &mut method.return_constraints, facts, representations); }
+        for local in &mut method.locals { seed(&local.java_ty, &mut local.constraints, facts, representations); }
+    }
+    for constructor in constraints.constructors.values_mut() {
+        for (ty, slot) in constructor.param_java_types.iter().zip(&mut constructor.params) { seed(ty, slot, facts, representations); }
+        for local in &mut constructor.locals { seed(&local.java_ty, &mut local.constraints, facts, representations); }
+    }
+    for (field, slot) in &mut constraints.fields {
+        if let Some(ty) = constraints.field_java_types.get(field) { seed(ty, slot, facts, representations); }
+    }
+    for locals in constraints.field_initializer_locals.values_mut() {
+        for local in locals { seed(&local.java_ty, &mut local.constraints, facts, representations); }
+    }
+    for bound in constraints.method_generic_bounds.values_mut() { seed(&bound.java_bound, &mut bound.constraints, facts, representations); }
 }
 
 
@@ -19979,6 +20022,7 @@ fn solve_signature_shape_with_extra_constraints(
         Some(storage_shape_for_java_type(
             representations,
             java_ty.clone(),
+            facts,
         ))
     } else {
         match role {
@@ -19986,17 +20030,20 @@ fn solve_signature_shape_with_extra_constraints(
                 representations,
                 java_ty.clone(),
                 is_varargs,
+                facts,
             )),
-            SignatureSlotRole::Return => return_shape_for_java_type(representations, &java_ty),
+            SignatureSlotRole::Return => return_shape_for_java_type(representations, &java_ty, facts),
             SignatureSlotRole::Storage => Some(storage_shape_for_java_type(
                 representations,
                 java_ty.clone(),
+                facts,
             )),
         }
     };
     let constraints = MergedSignatureConstraints::from_constraints(&all_constraints);
     base_shape.map(|shape| {
         let mut shape = constraints.apply_to_shape(shape);
+        crate::shape_projection::apply_source_primitive_array_storage_policy(&mut shape, facts, representations);
         // A mutable Java List contract includes structural operations such as
         // add/remove/clear. A Rust slice can mutate elements but cannot fulfill
         // that contract. Preserve the native Vec behind the mutable borrow;

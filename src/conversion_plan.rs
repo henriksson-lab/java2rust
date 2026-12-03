@@ -22,6 +22,10 @@ use crate::types::{
 #[path = "conversion_stream_alias_contracts.rs"]
 mod stream_alias_contracts;
 
+#[cfg(test)]
+#[path = "conversion_native_string_instanceof_tests.rs"]
+mod native_string_instanceof_contracts;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Slot {
     Value,
@@ -5325,10 +5329,15 @@ pub(crate) fn erased_runtime_target_type(
             facts,
         ));
     }
-    if target.java_ty == JavaType::String {
+    if target.java_ty == JavaType::String
+        || (crate::native_jdk_string::qualified_slot_type(target)
+            && crate::native_jdk_string::header_slot_schema(target, &EffectiveFacts::new(facts)))
+    {
         // Erasure stores the canonical owning carrier, never a borrowed view
         // or its nominal Java/Rust spelling. Keep type tests and downcasts on
         // the same String/JavaString representation as producer slot planning.
+        // A qualified original JDK target needs the selected native backend
+        // and a compatible complete slot; its spelling alone is not authority.
         return crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts(
             &RustSlotShape::for_storage(JavaType::String),
             facts,

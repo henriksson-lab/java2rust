@@ -39,6 +39,9 @@ pub(crate) fn take_simple_name_catalog_scan_count() -> usize {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RepresentationPlan {
     world_plan: crate::execution_world::WorldPlan,
+    /// Native primitive array classes exposed through erased Object values.
+    /// This is a typed-header policy, independent of Object's own carrier.
+    canonical_primitive_arrays: crate::native_primitive_array_policy::NativePrimitiveArrayPolicy,
     world_native_representations: HashMap<String,ObjectRepresentation>,
     source_class_views: BTreeMap<String, crate::source_class_views::ClassViewLayout>,
     /// Exact canonical/binary source aliases name the emitted declaration.
@@ -583,6 +586,9 @@ fn plan_representations_with_covariant_views(
             || program_has_escaping_inline_native_map_entry(program);
     let effective_facts = EffectiveFacts::new(facts);
     let usage = crate::usage::analyze_usage_with_facts(program, facts);
+    plan.canonical_primitive_arrays = crate::native_primitive_array_policy::NativePrimitiveArrayPolicy::collect(
+        program, &usage, facts,
+    );
     let mut header_requirements = demand.owning_headers.iter().cloned().map(|name|
         (name, crate::storage_strategy::StoragePlacement::new(true, false, false))).collect::<BTreeMap<_, _>>();
     for (owner, placement) in &demand.construction.requirements {
@@ -2411,6 +2417,25 @@ impl RepresentationPlan {
     }
     pub fn world_plan(&self) -> &crate::execution_world::WorldPlan { &self.world_plan }
     pub fn project_world_slot(&self,shape:&crate::slot_shape::RustSlotShape)->crate::slot_shape::RustSlotShape {self.world_plan.project_slot(shape)}
+
+    pub(crate) fn canonical_native_primitive_array_allocation(
+        &self, ty: &JavaType,
+    ) -> Option<crate::storage_strategy::StoragePlacement> {
+        if self.world_plan.is_jvm() { return None; }
+        self.canonical_primitive_arrays.allocation(ty)
+    }
+
+    pub(crate) fn canonical_native_primitive_array_descriptor(&self, descriptor: &str) -> bool {
+        !self.world_plan.is_jvm() && self.canonical_primitive_arrays.contains_descriptor(descriptor)
+    }
+
+    /// Captured native plan for diagnostics; world-sensitive consumers use the
+    /// two guarded queries above, rather than borrowing this set as authority.
+    pub(crate) fn canonical_native_primitive_array_policy(
+        &self,
+    ) -> &crate::native_primitive_array_policy::NativePrimitiveArrayPolicy {
+        &self.canonical_primitive_arrays
+    }
 
     pub(crate) fn install_hierarchy_products(
         &mut self,
