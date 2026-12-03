@@ -8096,6 +8096,14 @@ fn constructor_rust_name(
 ) -> String {
     if let Some(resolved) = resolved {
         let resolved_name = constructor_member_rust_name(&resolved.rust_name);
+        // A selected emitted SOURCE declaration owns its member ABI. External
+        // packs also carry simple-name aliases (for example HTSJDK's
+        // BinaryCodec), which cannot rename an unrelated source constructor.
+        if EffectiveFacts::new(facts)
+            .has_parsed_source_type_capability_for_name(&resolved.declaring_type)
+        {
+            return resolved_name.to_string();
+        }
         // Source/context summaries can resolve an external constructor before
         // overload-aware Rust naming has been applied. A bare `new` is not an
         // authoritative overload identity when the external contract exposes
@@ -14049,3 +14057,7 @@ mod native_process_clock_contracts {
 #[cfg(test)]
 #[path = "call_plan_stream_iterator_tests.rs"]
 mod stream_iterator_contracts;
+
+#[cfg(test)]
+#[path = "call_plan_source_abi_tests.rs"]
+mod source_abi_contracts;

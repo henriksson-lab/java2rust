@@ -142,6 +142,14 @@ public final class CodecBinaryOracle {
         row("identity/static-bytes-null", "" + (empty == BinaryCodec.toAsciiBytes(null)));
         row("identity/static-bytes-empty", "" + (empty == BinaryCodec.toAsciiBytes(new byte[0])));
         row("identity/static-chars-empty", "" + (emptyChars == BinaryCodec.toAsciiChars(new byte[0])));
+        try {
+            row("identity/erased-encode-empty", "" + (emptyChars == codec.encode((Object) new byte[0])));
+        } catch (EncoderException ex) {
+            row("identity/erased-encode-empty", "EncoderException:" + ex.getMessage());
+        }
+        row("identity/erased-decode-empty-bytes", "" + (empty == codec.decode((Object) new byte[0])));
+        row("identity/erased-decode-empty-chars", "" + (empty == codec.decode((Object) new char[0])));
+        row("identity/erased-decode-empty-string", "" + (empty == codec.decode((Object) "")));
         final BinaryCodec second = new BinaryCodec();
         row("identity/empty-across-instances", "" + (empty == second.decode((byte[]) null)));
         final String emptyString = BinaryCodec.toAsciiString(null);
@@ -154,6 +162,12 @@ public final class CodecBinaryOracle {
         row("identity/partial-chars-vs-static", "" + (partialChars == empty));
         row("identity/partial-fresh-bytes", "" + (partialBytes == BinaryCodec.fromAscii(new byte[]{'1'})));
         row("identity/partial-fresh-chars", "" + (partialChars == BinaryCodec.fromAscii(new char[]{'1'})));
+        for (int length = 1; length <= 7; length++) {
+            final byte[] partialInput = new byte[length];
+            final char[] partialCharInput = new char[length];
+            row("identity/partial-bytes/" + length, "" + (BinaryCodec.fromAscii(partialInput) == BinaryCodec.fromAscii(partialInput)));
+            row("identity/partial-chars/" + length, "" + (BinaryCodec.fromAscii(partialCharInput) == BinaryCodec.fromAscii(partialCharInput)));
+        }
         final byte[] one = new byte[]{1};
         final byte[] encoded = BinaryCodec.toAsciiBytes(one);
         row("identity/nonempty-encode-input", "" + (one == encoded));
@@ -161,6 +175,12 @@ public final class CodecBinaryOracle {
         final byte[] decoded = BinaryCodec.fromAscii(encoded);
         row("identity/nonempty-decode-input", "" + (decoded == encoded));
         row("identity/nonempty-decode-fresh", "" + (decoded == BinaryCodec.fromAscii(encoded)));
+        encoded[0] = 'x';
+        bytes("identity/encoded-mutated", encoded);
+        bytes("identity/encoded-independent", BinaryCodec.toAsciiBytes(one));
+        decoded[0] = 77;
+        bytes("identity/decoded-mutated", decoded);
+        bytes("identity/decoded-independent", BinaryCodec.fromAscii(BinaryCodec.toAsciiBytes(one)));
     }
 
     private static void exceptionConstructors() {
@@ -209,6 +229,13 @@ public final class CodecBinaryOracle {
         row("constructor/decoder-null-message-cause", "" + d6.getMessage());
         row("constructor/decoder-null-message-null-cause", "" + d7.getMessage());
         row("constructor/decoder-null-message-cause-identity", "" + (d6.getCause() == cause));
+        row("constructor/encoder-toString", e1.toString());
+        row("constructor/decoder-toString", d1.toString());
+        row("constructor/source-cause-message", new DecoderException(e1).getMessage());
+        final EncoderException e8 = new EncoderException("explicit-null", null);
+        final DecoderException d8 = new DecoderException("explicit-null", null);
+        row("constructor/encoder-explicit-null-message", e8.getMessage());
+        row("constructor/decoder-explicit-null-message", d8.getMessage());
         row("constructor/encoder-initCause-result", "" + (e0.initCause(cause) == e0));
         row("constructor/encoder-initCause-identity", "" + (e0.getCause() == cause));
         row("constructor/decoder-initCause-result", "" + (d1.initCause(cause) == d1));
@@ -217,14 +244,24 @@ public final class CodecBinaryOracle {
             e0.initCause(null);
             row("constructor/encoder-reinit", "returned");
         } catch (IllegalStateException ex) {
-            row("constructor/encoder-reinit", "IllegalStateException");
+            row("constructor/encoder-reinit", "IllegalStateException:" + ex.getMessage());
         }
         try {
             d4.initCause(cause);
             row("constructor/decoder-null-cause-reinit", "returned");
         } catch (IllegalStateException ex) {
-            row("constructor/decoder-null-cause-reinit", "IllegalStateException");
+            row("constructor/decoder-null-cause-reinit", "IllegalStateException:" + ex.getMessage());
         }
+        try { e8.initCause(cause); row("constructor/encoder-explicit-null-reinit", "returned"); }
+        catch (IllegalStateException ex) { row("constructor/encoder-explicit-null-reinit", "IllegalStateException:" + ex.getMessage()); }
+        try { d8.initCause(cause); row("constructor/decoder-explicit-null-reinit", "returned"); }
+        catch (IllegalStateException ex) { row("constructor/decoder-explicit-null-reinit", "IllegalStateException:" + ex.getMessage()); }
+        final EncoderException self = new EncoderException("self");
+        try { self.initCause(self); row("constructor/self-cause", "returned"); }
+        catch (IllegalArgumentException ex) { row("constructor/self-cause", "IllegalArgumentException:" + ex.getMessage()); }
+        row("constructor/self-cause-still-open", "" + (self.initCause(cause) == self));
+        try { self.initCause(self); row("constructor/closed-self-cause", "returned"); }
+        catch (IllegalStateException ex) { row("constructor/closed-self-cause", "IllegalStateException:" + ex.getMessage()); }
     }
 
     public static void run() throws EncoderException, DecoderException {
@@ -234,12 +271,13 @@ public final class CodecBinaryOracle {
             rawCase("single/" + value, codec, new byte[]{(byte) value});
         }
         rawCase("ordered", codec, new byte[]{0, 1, -128, -1, 85, -86, 2, 127});
+        object("roundtrip/erased", codec.decode(codec.encode((Object) new byte[]{0, 1, -128, -1, 85})));
         int state = 173;
         for (int length = 1; length <= 17; length++) {
             final byte[] raw = new byte[length];
             for (int i = 0; i < length; i++) {
-                state = state * 31 + 17;
-                raw[i] = (byte) state;
+                state = state * 1664525 + 1013904223;
+                raw[i] = (byte) (state >>> 24);
             }
             rawCase("random/" + length, codec, raw);
         }

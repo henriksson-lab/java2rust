@@ -32061,6 +32061,14 @@ fn java_platform_api_effects_for_method_arity(
     arg_count: usize,
 ) -> Vec<ExternalApiEffectFact> {
     [
+        "java.lang.Throwable",
+        "Throwable",
+        "java.lang.Exception",
+        "Exception",
+        "java.lang.RuntimeException",
+        "RuntimeException",
+        "java.lang.Error",
+        "Error",
         "java.io.PrintStream",
         "PrintStream",
         "java.lang.Appendable",
@@ -32160,6 +32168,22 @@ pub fn java_platform_api_effect_for_receiver_with_arity(
 ) -> Option<ExternalApiEffectFact> {
     let matches_arg_count =
         |expected: usize| arg_count.is_none_or(|arg_count| arg_count == expected);
+    if crate::stdlib::is_known_throwable_carrier_type(receiver_type)
+        && matches!(method_name, "initCause" | "init_cause") && matches_arg_count(1)
+    {
+        return Some(ExternalApiEffectFact {
+            method_name: method_name.into(), receiver_type: Some(receiver_type.into()),
+            arg_count: Some(1), parameter_patterns: None, role: ExternalApiRole::Mutator,
+            // Mutation is behind the retained Throwable's synchronized state;
+            // aliases do not require a mutable Rust loan of the envelope.
+            receiver_mutability: ReceiverMutabilityFact::ReadOnly,
+            return_type: Some(JavaType::Named { name: "java.lang.Throwable".into(), args: vec![] }),
+            return_nullability: NullabilityState::DefinitelyNonNull,
+            thrown: ["IllegalArgumentException", "IllegalStateException"].into_iter()
+                .map(|name| JavaType::Named { name: name.into(), args: vec![] }).collect(),
+            provenance: FactProvenance::BuiltinExternalModel,
+        });
+    }
     if matches!(receiver_type, "Number" | "java.lang.Number") && matches_arg_count(0) {
         let conversion = crate::java_number_plan::NUMBER_CONVERSIONS.into_iter().find(|operation| {
             method_name == operation.java_name || method_name == operation.rust_name

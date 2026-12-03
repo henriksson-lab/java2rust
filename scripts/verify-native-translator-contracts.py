@@ -922,6 +922,44 @@ UNIT_CONTRACTS['native-rng-stream-physical-slots-focused'] = [
     name for name in UNIT_CONTRACTS['native-rng-stream-physical-slots']
     if name not in UNIT_CONTRACTS['native-rng-stream-iterator']
 ]
+COHORTS['native-codec-binary-contracts'] = {
+    'throwable_cause_initialization_contracts': None,
+    'throwable_runtime_identity_contracts': None,
+    'native_source_throwable_birth_contracts': None,
+    'native_throwable_cast_contracts': None,
+    'source_throwable_owner_contracts': None,
+}
+# Replay only the original-analysis recipe repair against the same normal
+# producer. This host-only cohort does not relabel a failed full batch or
+# replace its independently retained compiler/native preservation evidence.
+COHORTS['native-source-throwable-owner-original-analysis'] = {
+    'source_throwable_owner_contracts': None,
+}
+UNIT_CONTRACTS['native-codec-binary-contracts'] = [
+    *('call_plan::source_abi_contracts::' + name for name in (
+        'source_implicit_constructor_keeps_abi_despite_external_same_leaf_arities',
+        'genuine_external_constructor_arity_survives_source_leaf_collision',
+        'source_overloaded_constructor_keeps_its_selected_member_name',
+        'inherited_abstract_interface_overloads_keep_actual_parent_abi',
+        'inherited_contract_context_naming_is_idempotent_and_order_independent',
+        'declared_interface_override_does_not_borrow_ancestor_abi',
+    )),
+    *('lower::native_throwable_init_cause::contracts::' + name for name in (
+        'native_init_cause_stages_argument_before_null_check_and_returns_exact_envelope',
+        'init_cause_original_receiver_diagnostic_survives_owning_capture',
+        'init_cause_shape_publication_requires_both_representable_captures',
+        'init_cause_missing_source_virtual_text_projection_is_explicit_repair',
+        'source_child_cause_inherited_text_and_native_cast_keep_known_callback_domain',
+        'null_cause_does_not_require_virtual_text_projection_even_with_known_overrides',
+        'unrelated_text_methods_and_disjoint_throwable_domain_do_not_block_codec_shape',
+        'init_cause_unknown_source_ancestry_never_proves_callback_absence',
+        'source_init_cause_exports_existing_owner_before_calling_native_state',
+        'source_init_cause_override_and_foreign_mapping_keep_their_selected_contract',
+        'super_init_cause_preserves_intervening_source_override_with_or_without_resolution',
+        'throwable_constructor_overload_not_runtime_null_decides_initialization_state',
+        'implicit_source_throwable_birth_and_inherited_text_keep_dynamic_class',
+    )),
+]
 UNIT_CONTRACTS['native-ranking-operation-surfaces'] = [
     *('stdlib::native_operation_surface_contracts::' + name for name in (
         'original_native_defaults_and_callback_definitions_do_not_receive_global_name_stubs',
@@ -1537,6 +1575,7 @@ def main():
                 'tests/source_static_imports.rs',  # reviewed UTF-16 caller expected-value type only
                 'tests/csv_erased_storage_contracts.rs',  # reviewed synchronized-header caller projections only
                 'tests/owning_source_producer_ingress_contracts.rs',  # reviewed original-analysis production recipe only
+                'tests/source_throwable_owner_contracts.rs',  # reviewed original-analysis request only; Java inputs/assertions unchanged
                 'tests/constructor_staging_contracts.rs',  # reviewed exact fixture/oracle recipe correction only
                 'tests/fixtures/native_callback_capture_array/NativeCallbackCaptureArrayProbe.java',  # reviewed CLI same-owner builder static fixture correction only
                 'tests/fixtures/OrderedFrozenInitializerProbe.java',  # new oracle input, no producer source change

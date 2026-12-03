@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare fixed Ranking/RNG callers against an authenticated complete corpus.
+"""Compare fixed Ranking/RNG/Codec callers against an authenticated corpus.
 
 Diagnostic selected behavior only: no declaration/body admission or whole API claim.
 """
@@ -48,6 +48,14 @@ PROBES = {
     'rng-scalar': ('ClientApiScalarOracle', 'client_api_scalar.rs', 'RNG_CLIENT_API_SCALAR'),
     'rng-stream': ('org.apache.commons.rng.ClientApiStreamOracle', 'client_api_stream.rs', 'RNG_CLIENT_API_STREAM'),
     'rng-provider': ('ClientApiProviderOracle', 'client_api_provider.rs', 'RNG_CLIENT_API_PROVIDER'),
+    'codec-binary': ('org.apache.commons.codec.binary.CodecBinaryOracle', 'codec_binary.rs', 'CODEC_BINARY6633'),
+}
+
+CODEC_BINARY_SOURCES = {
+    'src/main/java/org/apache/commons/codec/' + name
+    for name in ('BinaryDecoder.java', 'BinaryEncoder.java', 'Decoder.java', 'DecoderException.java',
+                 'Encoder.java', 'EncoderException.java', 'package-info.java',
+                 'binary/BinaryCodec.java', 'binary/package-info.java')
 }
 
 
@@ -55,11 +63,17 @@ def probe_inputs(repo, base, baseline, probe):
     require(probe in PROBES, 'Unknown Ranking probe')
     name, rust_name, label = PROBES[probe]
     rng = probe in ('rng-scalar', 'rng-stream', 'rng-provider')
-    directory = repo / ('tests/corpus/rng/client-api-acceptance' if rng else
-                        'tests/corpus/statistics/ranking-acceptance')
+    codec = probe == 'codec-binary'
+    if codec:
+        directory = repo / 'scripts/corpus-observers'
+    else:
+        directory = repo / ('tests/corpus/rng/client-api-acceptance' if rng else
+                            'tests/corpus/statistics/ranking-acceptance')
     java_source, rust_source = directory / (name.rsplit('.', 1)[-1] + '.java'), directory / rust_name
-    production_count = 8 if rng else 5
+    production_count = 9 if codec else (8 if rng else 5)
     require(len(baseline['sources']) == production_count and not baseline['resources'], 'Exact production closure required')
+    if codec:
+        require(set(baseline['sources']) == CODEC_BINARY_SOURCES, 'Exact nine-file BinaryCodec source selection required')
     extensions = baseline['extensions']
     if probe == 'matrix':
         require(not extensions, 'Matrix requires production-only output')
@@ -75,13 +89,23 @@ def probe_inputs(repo, base, baseline, probe):
         input_count = production_count + 1
     require(baseline['original_declarations']['input_count'] == input_count, 'Original declaration census missing')
     require(baseline['pipeline_summary']['files'] == str(input_count), 'Complete input/status census differs')
-    expected_counts = ({'type': 12, 'field': 15, 'constructor': 6, 'method': 85} if rng else
+    expected_counts = ({'type': 7, 'field': 13, 'constructor': 8, 'method': 15} if codec else
+                       {'type': 12, 'field': 15, 'constructor': 6, 'method': 85} if rng else
                        {'type': 6, 'field': 26, 'constructor': 9, 'method': 19})
     require(baseline['original_declarations']['counts']['production'] == expected_counts,
             'Production declaration census differs')
     if probe != 'matrix':
         require(bool(baseline['original_declarations']['counts'].get('observer')), 'Observer declaration census missing')
     return name, java_source, rust_source, label
+
+
+def probe_corpus(probe):
+    require(probe in PROBES, 'Unknown Ranking probe')
+    if probe == 'codec-binary':
+        return 'commons-codec-binary-1.17.1', '965109705c5236b05011e1c45f47d991abfa521e'
+    if probe in ('rng-scalar', 'rng-stream', 'rng-provider'):
+        return 'commons-rng-client-api-1.6', '618490cf3f072ddc327de90109fac04f404831cb'
+    return 'commons-statistics-ranking-1.3', '2937eb2e711483d8ea9dc216af45c16fd0066b77'
 
 
 def probe_launches(probe):
@@ -102,7 +126,9 @@ def verify_case_outputs(outputs, probe):
         require(row['original'] == row['native'], 'Ranking case output differs: ' + case)
         require(row['original_stderr'] == row['native_stderr'], 'Ranking case stderr differs: ' + case)
         require(row['original_stderr'] == b'', 'Ranking case stderr must be empty: ' + case)
-        if probe != 'matrix':
+        if probe == 'codec-binary':
+            verify_probe_output(row['original'], row['native'], probe)
+        elif probe != 'matrix':
             require(row['original'] == b'0\n', 'Ranking case must report exactly zero: ' + case)
         original.append(row['original'])
         native.append(row['native'])
@@ -114,6 +140,9 @@ def verify_probe_output(original, native, probe):
     require(original == native, 'Exact Ranking output differs')
     if probe == 'matrix':
         require(len(original.splitlines()) == 207, 'Exact207 Ranking rows differ')
+    elif probe == 'codec-binary':
+        require(original.endswith(b'\n') and len(original.splitlines()) == 6633,
+                'Exactly6633 complete Codec observation rows required')
     else:
         expected = b'0\n' * len(probe_launches(probe))
         require(original == expected, 'Observer must report exactly one successful zero row per fixed case')
@@ -140,10 +169,7 @@ def main():
     require(baseline['status'] not in ('PREPARING', 'RUNNING') and baseline['final_guards_equal'] is True
             and baseline['all_started_children_reaped'] is True, 'Terminal guarded baseline required')
     corpus = baseline['corpus']
-    expected_corpus, expected_pin = (
-        ('commons-rng-client-api-1.6', '618490cf3f072ddc327de90109fac04f404831cb')
-        if args.probe in ('rng-scalar', 'rng-stream', 'rng-provider') else
-        ('commons-statistics-ranking-1.3', '2937eb2e711483d8ea9dc216af45c16fd0066b77'))
+    expected_corpus, expected_pin = probe_corpus(args.probe)
     require(corpus['id'] == expected_corpus and corpus['commit'] == expected_pin, 'Wrong complete corpus pin')
     java_main, java_source, rust_source, probe_label = probe_inputs(repo, base, baseline, args.probe)
     require(baseline['pipeline_status_census_valid'] is True

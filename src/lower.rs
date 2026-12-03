@@ -35,6 +35,8 @@ mod native_string_search;
 mod native_string_search_contracts;
 #[path = "lower_native_throwable_ingress.rs"]
 mod native_throwable_ingress;
+#[path = "lower_native_throwable_init_cause.rs"]
+mod native_throwable_init_cause;
 #[cfg(test)]
 #[path = "lower_native_throwable_ingress_contracts.rs"]
 mod native_throwable_ingress_contracts;
@@ -2696,7 +2698,16 @@ fn collect_source_object_to_string_fallback_items(
             && source_object_to_string_contract(ty, ctx.support_local_type_program).is_none()
             && !occupied_inherent_methods.contains(&(rust_name.clone(), "to_string".to_string()))
         {
-            methods.push(source_object_to_string_fallback_function());
+            let mut method = source_object_to_string_fallback_function();
+            if source_exception_embedded_base(&JavaType::Named { name: ty.name.clone(), args: vec![] }, ctx).is_some() {
+                // Throwable inherits class/message rendering from its actual
+                // native base, rather than Object's identity string.
+                method.return_type = Some(rust_type_for_java_type_with_facts(&JavaType::String, ctx.facts));
+                method.body = vec![RustStmt::Return(Some(receiver_method_call_projection_exact(
+                    field_projection(this_expr(), "__java_super"), "to_string", vec![],
+                )))];
+            }
+            methods.push(method);
         }
         if !type_declares_zero_arg_rust_method(ty, "get_class")
             && !occupied_inherent_methods.contains(&(rust_name.clone(), "get_class".to_string()))
@@ -12697,6 +12708,20 @@ fn lower_constructor_field_value_plan(
             )
         }
         ConstructorFieldValuePlan::Default { field_name, shape } => {
+            if field_name == "__java_super"
+                && let Some(base) = source_exception_embedded_base(&JavaType::Named { name: owner_ty.name.clone(), args: vec![] }, ctx)
+            {
+                // Implicit SOURCE Throwable constructors execute the real
+                // open-cause platform constructor and retain dynamic class.
+                let value = receiver_method_call_projection_exact(
+                    lower_platform_exception_constructor(&base, &[], env, ctx, &ExprRefinements::default()),
+                    "with_runtime_class_info", vec![
+                        rust_string_literal_projection(&owner_ty.name),
+                        rust_string_literal_projection(&source_object_java_class_name(owner_ty, ctx)),
+                    ],
+                );
+                return (source_instance_field_rust_name_for_type(owner_ty, &field_name), value);
+            }
             let shape = final_constructor_field_shape(&owner_ty.name, &field_name, &shape, ctx);
             let (_, value) =
                 constructor_default_field_value_with_facts(field_name.clone(), shape, ctx.facts);
@@ -32150,7 +32175,9 @@ fn lower_platform_exception_constructor(
             ));
         }
         let actual = infer_expr_shape_with_context(arg, env, ctx.expr_shape_context());
-        let lowered = lower_expr_with_refinements(arg, env, ctx, refinements);
+        let lowered = apply_result_propagation_policy_from_ctx(
+            lower_expr_with_refinements(arg, env, ctx, refinements), arg, env, ctx,
+        );
         if actual.optional_element_type().is_some() {
             receiver_method_call_projection_exact(
                 receiver_method_call_projection_exact(lowered, "as_ref", vec![]),
@@ -32228,14 +32255,17 @@ fn lower_platform_exception_constructor(
             )
         })
         .unwrap_or_else(|| RustExpr::Var("None".into()));
-    let cause = args
-        .get(1)
-        .map(lower_cause)
-        .unwrap_or_else(|| RustExpr::Var("None".into()));
-    function_call_projection(
-        RustExpr::path(["JavaException", "from_constructor"]),
-        vec![RustExpr::Literal(format!("{class_name:?}")), message, cause],
-    )
+    if let Some(cause) = args.get(1) {
+        function_call_projection(
+            RustExpr::path(["JavaException", "from_initialized_cause_constructor"]),
+            vec![RustExpr::Literal(format!("{class_name:?}")), message, lower_cause(cause)],
+        )
+    } else {
+        function_call_projection(
+            RustExpr::path(["JavaException", "from_open_cause_constructor"]),
+            vec![RustExpr::Literal(format!("{class_name:?}")), message],
+        )
+    }
 }
 
 fn exception_constructor_second_arg_is_cause(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
@@ -41062,6 +41092,7 @@ fn lower_expr_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value, _)) = native_throwable_init_cause::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = properties::lower(expr, env, ctx, refinements, None) { return value; }
     if let Some((value, _)) = string_reader_constructor::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = lower_map_get_or_default_with_actual(expr, env, ctx, refinements) { return value; }
@@ -70830,6 +70861,9 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    // Checked initCause returns the original owning native envelope, including
+    // an exported SOURCE owner; nominal downstream destinations cannot retag it.
+    if let Some(actual) = native_throwable_init_cause::produced_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_spliterator::produced_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = arrays_as_list_birth::nullable_varargs_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = source_object_clone::shape(expr, env, ctx) { return actual; }
@@ -96873,6 +96907,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
 
     let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+    if let Some((value, actual)) = native_throwable_init_cause::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some((value, actual)) = native_stream::lower_cast(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }

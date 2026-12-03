@@ -5924,6 +5924,10 @@ pub fn known_external_method_return_type(
     name: &str,
     arg_count: usize,
 ) -> Option<JavaType> {
+    if receiver_type.is_some_and(is_known_throwable_carrier_type)
+        && matches!(name, "initCause" | "init_cause") && arg_count == 1 {
+        return Some(JavaType::Named { name: "java.lang.Throwable".into(), args: vec![] });
+    }
     // A logical interface result is not a default-provider birth receipt.
     if matches!(receiver_type, Some("Paths" | "java.nio.file.Paths")) && name == "get" && arg_count >= 1 {
         return Some(JavaType::Named { name: "java.nio.file.Path".into(), args: vec![] });
@@ -47067,6 +47071,10 @@ pub(crate) fn external_api_method_role(
     name: &str,
     arg_count: usize,
 ) -> ExternalApiRole {
+    if receiver_type.is_some_and(is_known_throwable_carrier_type)
+        && matches!(name, "initCause" | "init_cause") && arg_count == 1 {
+        return ExternalApiRole::Mutator;
+    }
     if receiver_type.and_then(|owner|
         crate::native_properties_plan::logical_method_return_type(owner, name, arg_count)).is_some() {
         return if matches!(name, "put" | "setProperty" | "set_property" | "clear") {
@@ -47351,6 +47359,10 @@ pub(crate) fn external_api_return_nullability(
     arg_count: usize,
     role: ExternalApiRole,
 ) -> NullabilityState {
+    if receiver_type.is_some_and(is_known_throwable_carrier_type)
+        && matches!(name, "initCause" | "init_cause") && arg_count == 1 {
+        return NullabilityState::DefinitelyNonNull;
+    }
     if let Some(result) = receiver_type.and_then(|owner|
         crate::native_properties_plan::logical_method_return_type(owner, name, arg_count)) {
         return if crate::types::optional_element_type(&result).is_some() {

@@ -32,7 +32,7 @@ use crate::java_ir::{
     Program, ResolvedCall, ResolvedConstructor, Stmt, SwitchLabel, TypeDecl, TypeKind,
     WildcardBound,
 };
-use crate::java_signature::JavaOwnerKey;
+use crate::java_signature::{JavaCallableSlotKey, JavaOwnerKey};
 use crate::types::{TypeEnv, infer_expr_type};
 
 #[derive(Debug, Clone)]
@@ -1360,6 +1360,7 @@ fn source_symbols_from_program_mode(
     for ty in &mut symbol_program.types {
         assign_type_rust_names_with_source_symbols(ty, &mut diagnostics, &program_counts, &naming_symbols, Some(&abi_naming));
     }
+    align_inherited_interface_contract_names(&mut symbol_program);
     let mut symbols = ProgramSymbols::from_program(&symbol_program);
     symbols.binder_body_scope_pending=binder_body_scope_pending;
     native_parents.install(&symbol_program,&mut symbols);
@@ -1420,6 +1421,7 @@ pub(crate) fn assign_rust_names_to_context_program_implementation(program: &mut 
     for ty in &mut program.types {
         assign_type_rust_names(ty, &mut diagnostics, &program_counts);
     }
+    align_inherited_interface_contract_names(program);
 }
 
 pub fn resolve_program_with_source_symbols(
@@ -1527,6 +1529,7 @@ pub(crate) fn prepare_resolver_declarations_implementation(
     for ty in &mut program.types {
         assign_type_rust_names_with_source_symbols(ty, &mut diagnostics, &program_counts, symbols, Some(&abi_naming));
     }
+    align_inherited_interface_contract_names(program);
 }
 
 pub(crate) fn resolve_program_after_original_type_interpretation_implementation(
@@ -1784,6 +1787,64 @@ fn materialize_inherited_interface_contracts(program: &mut Program) {
         });
         apply(program, additions);
     });
+}
+
+/// A copied abstract interface surface is not a new Java declaration. Naming
+/// it in the child's overload set can produce `encode_object` even though the
+/// actual parent contract, used by trait emission, is named `encode`. Wait
+/// until original declaration naming has completed, then copy that exact ABI.
+fn align_inherited_interface_contract_names(program: &mut Program) {
+    fn collect(ty: &TypeDecl, path: &[usize], program: &Program, updates: &mut Vec<(Vec<usize>, usize, String)>) {
+        if ty.kind == TypeKind::Interface {
+            let contracts = crate::representation_lowering::specialized_interface_abstract_contracts(program, ty);
+            let mut candidates = Vec::new();
+            for (index, member) in ty.members.iter().enumerate() {
+                let Member::Method(method) = member else { continue; };
+                if !method.modifiers.contains(&Modifier::InheritedContract) { continue; }
+                let mut selected = contracts.iter().filter(|contract| {
+                    contract.owner.name != ty.name
+                        && !contract.method.modifiers.contains(&Modifier::InheritedContract)
+                        && contract.method.span == method.span
+                        && contract.method.original_type_context == method.original_type_context
+                        && JavaCallableSlotKey::source_method(method)
+                            == JavaCallableSlotKey::source_method(
+                                &crate::representation_lowering::specialized_interface_contract_method(contract))
+                });
+                let Some(contract) = selected.next() else { continue; };
+                if selected.next().is_some() { continue; }
+                candidates.push((index, crate::java_signature::source_method_rust_name(contract.method)));
+            }
+            for (index, name) in &candidates {
+                // A genuine child declaration or another inherited slot may
+                // require the existing collision policy. This pass cannot
+                // invent an alias that the physical trait does not expose.
+                let collision = candidates.iter().filter(|(_, other)| other == name).count() != 1
+                    || ty.members.iter().enumerate().any(|(other_index, member)| {
+                        other_index != *index && !candidates.iter().any(|(i, _)| *i == other_index)
+                            && matches!(member, Member::Method(other)
+                                if crate::java_signature::source_method_rust_name(other) == *name)
+                    });
+                if !collision { updates.push((path.to_vec(), *index, name.clone())); }
+            }
+        }
+        for (index, member) in ty.members.iter().enumerate() {
+            if let Member::Type(nested) = member {
+                let mut nested_path = path.to_vec();
+                nested_path.push(index);
+                collect(nested, &nested_path, program, updates);
+            }
+        }
+    }
+    let mut updates = Vec::new();
+    for (index, ty) in program.types.iter().enumerate() { collect(ty, &[index], program, &mut updates); }
+    for (path, index, name) in updates {
+        let mut ty = &mut program.types[path[0]];
+        for child in &path[1..] {
+            let Member::Type(nested) = &mut ty.members[*child] else { unreachable!("type path from unchanged declaration tree"); };
+            ty = nested;
+        }
+        if let Member::Method(method) = &mut ty.members[index] { method.rust_name = Some(name); }
+    }
 }
 
 fn materialize_platform_number_defaults(program: &mut Program, symbols: &ProgramSymbols) {

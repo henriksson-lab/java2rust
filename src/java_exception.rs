@@ -26,7 +26,10 @@ pub struct JavaException {
     class_name: &'static str,
     binary_name: &'static str,
     message: Option<JavaExceptionText>,
-    cause: Option<std::boxed::Box<JavaException>>,
+    // Unset is Throwable's private self sentinel (initialization is open).
+    // Set(None) is an explicitly initialized null cause. OnceLock also keeps
+    // cause()'s borrowed header stable while every clone observes initCause.
+    cause: std::sync::Arc<std::sync::OnceLock<Option<std::boxed::Box<JavaException>>>>,
     // This allocation is born once per Java Throwable. Clones retain both its
     // identity and mutable suppression state; it never retains its own owner.
     suppressed: std::sync::Arc<std::sync::Mutex<Vec<JavaException>>>,
@@ -62,6 +65,10 @@ impl std::fmt::Debug for JavaException {
         let suppressed = self.get_suppressed().into_iter().flatten()
             .map(|error| (error.reference_identity(), error.class_name(), error.get_message()))
             .collect::<Vec<_>>();
+        // Legal Java cause graphs can contain cycles. Never recurse into an
+        // entire cause or SOURCE owner while formatting a native diagnostic.
+        let cause = self.cause().map(|error|
+            (error.reference_identity(), error.class_name(), error.get_message()));
         // Keep the lossless stored state available to diagnostics, together
         // with the existing Java text formatter's readable exception text.
         f.debug_struct("JavaException")
@@ -69,7 +76,8 @@ impl std::fmt::Debug for JavaException {
             .field("binary_name", &self.binary_name)
             .field("text", &format_args!("{}", self))
             .field("message", &self.message)
-            .field("cause", &self.cause)
+            .field("cause_initialized", &self.cause.get().is_some())
+            .field("cause", &cause)
             .field("suppressed", &suppressed)
             .field("null_callback_receiver", &self.null_callback_receiver)
             .finish()
@@ -117,22 +125,48 @@ impl JavaException {
         JavaException::from_constructor(class_name, Some(message.into()), None)
     }
 
+    /// Compatibility entry for existing native adapters: absent cause leaves
+    /// initialization open; a present cause closes it. Constructor emission
+    /// must select the explicit overload APIs to represent initialized null.
     pub fn from_constructor(
         class_name: &'static str,
         message: Option<JavaExceptionText>,
         cause: Option<JavaException>,
     ) -> JavaException {
+        match cause {
+            Some(cause) => Self::from_initialized_cause_constructor(class_name, message, Some(cause)),
+            None => Self::from_open_cause_constructor(class_name, message),
+        }
+    }
+
+    /// Throwable() and Throwable(String) leave initCause available once.
+    pub fn from_open_cause_constructor(
+        class_name: &'static str,
+        message: Option<JavaExceptionText>,
+    ) -> JavaException {
         JavaException {
             class_name,
             binary_name: java_exception_runtime_name(class_name),
             message,
-            cause: cause.map(std::boxed::Box::new),
+            cause: std::sync::Arc::new(std::sync::OnceLock::new()),
             suppressed: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             null_callback_receiver: false,
             original_source_owner: None,
             invalid_path: None,
             text_parse: None,
         }
+    }
+
+    /// Throwable(String,Throwable) closes initialization even for null.
+    pub fn from_initialized_cause_constructor(
+        class_name: &'static str,
+        message: Option<JavaExceptionText>,
+        cause: Option<JavaException>,
+    ) -> JavaException {
+        let result = Self::from_open_cause_constructor(class_name, message);
+        assert!(result.cause.set(cause.map(std::boxed::Box::new)).is_ok(),
+            "new Java Throwable cause slot is empty");
+        result
     }
 
     pub fn from_invalid_path(input: JavaExceptionText, reason: JavaExceptionText, index: i32) -> JavaException {
@@ -262,7 +296,7 @@ impl JavaException {
         cause: Option<JavaException>,
     ) -> JavaException {
         let message = cause.as_ref().map(JavaException::to_string);
-        JavaException::from_constructor(class_name, message, cause)
+        JavaException::from_initialized_cause_constructor(class_name, message, cause)
     }
 
     pub fn with_cause(
@@ -270,17 +304,7 @@ impl JavaException {
         message: impl Into<JavaExceptionText>,
         cause: JavaException,
     ) -> JavaException {
-        JavaException {
-            class_name,
-            binary_name: java_exception_runtime_name(class_name),
-            message: Some(message.into()),
-            cause: Some(std::boxed::Box::new(cause)),
-            suppressed: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
-            null_callback_receiver: false,
-            original_source_owner: None,
-            invalid_path: None,
-            text_parse: None,
-        }
+        Self::from_initialized_cause_constructor(class_name, Some(message.into()), Some(cause))
     }
 
     pub fn from_display(class_name: &'static str, err: impl std::fmt::Display) -> JavaException {
@@ -308,13 +332,9 @@ impl JavaException {
             .any(|name| java_exception_is_subtype(self.binary_name, name))
     }
 
-    pub fn cause_or_self_if_instance(mut self, class_names: &[&str]) -> JavaException {
-        if self
-            .cause
-            .as_ref()
-            .is_some_and(|cause| cause.is_instance(class_names))
-        {
-            *self.cause.take().expect("checked Java exception cause")
+    pub fn cause_or_self_if_instance(self, class_names: &[&str]) -> JavaException {
+        if let Some(cause) = self.cause().filter(|cause| cause.is_instance(class_names)) {
+            cause.clone()
         } else {
             self
         }
@@ -329,11 +349,48 @@ impl JavaException {
     }
 
     pub fn cause(&self) -> Option<&JavaException> {
-        self.cause.as_deref()
+        self.cause.get().and_then(Option::as_deref)
     }
 
     pub fn get_cause(&self) -> Option<JavaException> {
-        self.cause.as_deref().cloned()
+        self.cause().cloned()
+    }
+
+    fn cause_already_initialized_error(&self, cause: Option<&JavaException>) -> JavaException {
+        // No state lock is held while a cause is rendered. The current native
+        // formatter preserves logical UTF-16 and the Throwable class metadata.
+        let mut message = JavaUtf16::from_scalar("Can't overwrite cause with ");
+        if let Some(cause) = cause {
+            message.push_text(&JavaTextView::java_text_view(&cause.to_string()));
+        } else {
+            message.push_text(&JavaUtf16::from_scalar("a null"));
+        }
+        Self::from_initialized_cause_constructor("IllegalStateException",
+            Some(java_exception_text_from_utf16(message)), Some(self.clone()))
+    }
+
+    /// Native Throwable.initCause. Successful initialization is shared by all
+    /// aliases and returns this same owning Throwable view. The producer owns
+    /// SOURCE export before invoking this method; an embedded base never gains
+    /// a strong back-edge to its SOURCE owner.
+    pub fn init_cause_result(&self, cause: Option<JavaException>) -> Result<JavaException, JavaException> {
+        // JDK validation order: overwrite is diagnosed before self-causation.
+        if self.cause.get().is_some() {
+            return Err(self.cause_already_initialized_error(cause.as_ref()));
+        }
+        if cause.as_ref().is_some_and(|cause|
+            self == cause || std::sync::Arc::ptr_eq(&self.suppressed, &cause.suppressed))
+        {
+            return Err(Self::from_initialized_cause_constructor("IllegalArgumentException",
+                Some("Self-causation not permitted".into()), Some(self.clone())));
+        }
+        // Set linearizes competing valid initializations. A failed self-cause
+        // attempt can linearize at its initial open-state read, before a
+        // concurrent successful set. No formatting callback runs in OnceLock.
+        match self.cause.set(cause.map(std::boxed::Box::new)) {
+            Ok(()) => Ok(self.clone()),
+            Err(cause) => Err(self.cause_already_initialized_error(cause.as_deref())),
+        }
     }
 
     pub fn add_suppressed_result(&self, exception: JavaException) -> Result<(), JavaException> {

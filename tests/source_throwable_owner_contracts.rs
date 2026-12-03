@@ -41,7 +41,7 @@ fn original_source_throwable_closure_keeps_identity_subtypes_causes_and_live_ali
     );
     assert_eq!(java.stdout, b"throwable-closure: OK\n");
     fs::remove_dir_all(root).unwrap();
-    let (observed, _) = common::cargo_observe_translated_batch_sources(
+    let (observed, _) = common::cargo_observe_translated_batch_sources_with_original_analysis(
         "source_throwable_closure",
         &[new_java2rust::BatchSource::new(
             "ThrowableClosureProbe.java",
@@ -69,7 +69,7 @@ fn source_throw_this_inherited_owner_cause_and_finally_match_original() {
         "SourceThrowableOwnerProbe",
         &[("tests/fixtures/SourceThrowableOwnerProbe.java", SOURCE)],
     );
-    let (observed, _) = common::cargo_observe_translated_batch_sources(
+    let (observed, _) = common::cargo_observe_translated_batch_sources_with_original_analysis(
         "source_throwable_owner",
         &[new_java2rust::BatchSource::new(
             "SourceThrowableOwnerProbe.java",

@@ -28,6 +28,8 @@ class RankingProbeGuards(unittest.TestCase):
             (callers / rust).write_text('fn main() {}\n')
 
     def directory(self, probe):
+        if probe == 'codec-binary':
+            return self.repo / 'scripts/corpus-observers'
         return (self.repo / 'tests/corpus/rng/client-api-acceptance'
                 if probe in ('rng-scalar', 'rng-stream', 'rng-provider') else self.callers)
 
@@ -48,6 +50,11 @@ class RankingProbeGuards(unittest.TestCase):
             result['original_declarations']['input_count'] = 9
             result['original_declarations']['counts']['production'] = dict(type=12, field=15, constructor=6, method=85)
             result['pipeline_summary']['files'] = '9'
+        if probe == 'codec-binary':
+            result['sources'] = {name: {} for name in VERIFIER.CODEC_BINARY_SOURCES}
+            result['original_declarations']['input_count'] = 10
+            result['original_declarations']['counts']['production'] = dict(type=7, field=13, constructor=8, method=15)
+            result['pipeline_summary']['files'] = '10'
         return result
 
     def select(self, packet, probe):
@@ -69,7 +76,7 @@ class RankingProbeGuards(unittest.TestCase):
                     elif target == 'resource':
                         packet['resources']['unaccounted'] = {}
                     else:
-                        packet['sources'].pop('0')
+                        packet['sources'].pop(next(iter(packet['sources'])))
                     with self.assertRaises(RuntimeError):
                         self.select(packet, probe)
 
@@ -199,6 +206,62 @@ class RankingProbeGuards(unittest.TestCase):
             self.select(self.packet('matrix'), 'unknown')
         with self.assertRaises(RuntimeError):
             VERIFIER.verify_probe_output(b'0\n', b'0\n', 'unknown')
+
+    def test_codec_selection_is_fixed_to_separate_slice_and_script_observer(self):
+        self.assertEqual(VERIFIER.probe_corpus('codec-binary'),
+                         ('commons-codec-binary-1.17.1', '965109705c5236b05011e1c45f47d991abfa521e'))
+        self.assertEqual(self.select(self.packet('codec-binary'), 'codec-binary'),
+                         ('org.apache.commons.codec.binary.CodecBinaryOracle',
+                          self.repo / 'scripts/corpus-observers/CodecBinaryOracle.java',
+                          self.repo / 'scripts/corpus-observers/codec_binary.rs', 'CODEC_BINARY6633'))
+        self.assertEqual(VERIFIER.probe_launches('codec-binary'), (('default', ()),))
+        for change in ('wrong_directory', 'missing', 'extra', 'hash', 'staged', 'count', 'wrong_source', 'census'):
+            packet = self.packet('codec-binary')
+            key = next(iter(packet['extensions']))
+            if change == 'wrong_directory':
+                packet['extensions'][key]['path'] = str(self.callers / 'CodecBinaryOracle.java')
+            elif change == 'missing':
+                packet['extensions'].clear()
+            elif change == 'extra':
+                packet['extensions']['acceptance/Other.java'] = packet['extensions'][key]
+            elif change == 'hash':
+                packet['extensions'][key]['sha256'] = '0' * 64
+            elif change == 'staged':
+                (self.base / 'staged' / key).write_text('changed')
+            elif change == 'count':
+                packet['sources'].pop(next(iter(packet['sources'])))
+            elif change == 'wrong_source':
+                packet['sources'].pop(next(iter(packet['sources'])))
+                packet['sources']['src/main/java/org/apache/commons/codec/binary/Hex.java'] = {}
+            else:
+                packet['original_declarations']['counts']['production']['constructor'] = 9
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                self.select(packet, 'codec-binary')
+
+    def test_codec_exact_rows_parity_stderr_and_fixed_arguments(self):
+        valid = b''.join(('row/%d=value\n' % i).encode() for i in range(6633))
+        self.assertEqual(VERIFIER.verify_probe_output(valid, valid, 'codec-binary'), 6633)
+        good = dict(arguments=[], original=valid, native=valid, original_stderr=b'', native_stderr=b'')
+        self.assertEqual(VERIFIER.verify_case_outputs({'default': good}, 'codec-binary'), (valid, valid))
+        for output in (b'0\n', valid[:-1], valid + b'extra\n', b'\n'.join(valid.splitlines()[:-1]) + b'\n', b''):
+            with self.subTest(output_length=len(output)), self.assertRaises(RuntimeError):
+                VERIFIER.verify_probe_output(output, output, 'codec-binary')
+        for change in ('native', 'stderr', 'equal_stderr', 'arguments', 'missing', 'extra'):
+            outputs = {'default': good.copy()}
+            if change == 'native':
+                outputs['default']['native'] = valid.replace(b'value', b'wrong', 1)
+            elif change == 'stderr':
+                outputs['default']['native_stderr'] = b'warning'
+            elif change == 'equal_stderr':
+                outputs['default'].update(original_stderr=b'warning', native_stderr=b'warning')
+            elif change == 'arguments':
+                outputs['default']['arguments'] = ['extra']
+            elif change == 'missing':
+                outputs.clear()
+            else:
+                outputs['unchecked'] = good.copy()
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                VERIFIER.verify_case_outputs(outputs, 'codec-binary')
 
 
 if __name__ == '__main__':
