@@ -935,6 +935,27 @@ COHORTS['native-codec-binary-contracts'] = {
 COHORTS['native-source-throwable-owner-original-analysis'] = {
     'source_throwable_owner_contracts': None,
 }
+COHORTS['native-codec-inherited-throwable-display'] = {
+    'native_source_throwable_display_contracts': None,
+    'source_throwable_owner_contracts': None,
+    'native_source_throwable_birth_contracts': None,
+    'native_throwable_cast_contracts': None,
+}
+UNIT_CONTRACTS['native-codec-inherited-throwable-display'] = [
+    'lower::source_throwable_display::contracts::' + name for name in (
+        'inherited_throwable_text_uses_original_owner_and_logical_native_base',
+        'inherited_throwable_text_refuses_exact_source_virtual_getter_callbacks',
+        'inherited_throwable_text_requires_current_authority_and_audited_native_text',
+    )
+] + [
+    'lower::source_default_object_string_shape_contracts::source_inherited_throwable_string_publishes_one_required_header_before_equals',
+    'lower::source_default_object_string_shape_contracts::source_default_string_plan_preserves_nullable_override_and_java_snake_method',
+    'stdlib::source_object_string_collision_contracts::ordinary_java_snake_display_uses_exact_shared_header_or_requires_repair',
+    'lower::source_default_object_string_shape_contracts::borrowed_throwable_formatter_does_not_invoke_ordinary_java_snake_method',
+    'lower::source_default_object_string_shape_contracts::borrowed_object_snake_formatter_refuses_missing_header_without_poisoning_java_protocol',
+    'aliasing::source_object_erasure_contracts::source_object_erasure_keeps_immutable_headers_under_conservative_virtual_effects',
+    'aliasing::source_object_erasure_contracts::source_object_erasure_requires_current_slots_complete_variants_and_native_transport',
+]
 UNIT_CONTRACTS['native-codec-binary-contracts'] = [
     *('call_plan::source_abi_contracts::' + name for name in (
         'source_implicit_constructor_keeps_abi_despite_external_same_leaf_arities',

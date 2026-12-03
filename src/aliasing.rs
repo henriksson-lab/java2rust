@@ -185,6 +185,8 @@ pub(crate) fn report_observable_aliases(
 ) {
     for alias in observable_aliases_with_signatures(program, usage, facts, Some(signatures)) {
         if alias.native_allocation_preserved
+            || alias.source_transfer_shapes.as_ref().is_some_and(|(actual, target)|
+                representations.source_object_erasure_reference_receipt(actual, target, facts, support_program).is_some())
             || source_parent_reference_copy_is_represented(&alias, support_program, facts, representations)
             || native_throwable_suppression_alias_is_represented(&alias, support_program, facts)
             || native_protocol_reference_alias_is_represented(&alias, program, facts, representations)
@@ -2903,3 +2905,7 @@ mod native_character_store_contracts;
 #[cfg(test)]
 #[path = "aliasing_native_date_tests.rs"]
 mod native_date_alias_contracts;
+
+#[cfg(test)]
+#[path = "aliasing_source_object_erasure_tests.rs"]
+mod source_object_erasure_contracts;

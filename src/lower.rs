@@ -2702,13 +2702,9 @@ fn collect_source_object_to_string_fallback_items(
             && !occupied_inherent_methods.contains(&(rust_name.clone(), "to_string".to_string()))
         {
             let mut method = source_object_to_string_fallback_function();
-            if source_exception_embedded_base(&JavaType::Named { name: ty.name.clone(), args: vec![] }, ctx).is_some() {
-                // Throwable inherits class/message rendering from its actual
-                // native base, rather than Object's identity string.
+            if let Some(value) = source_throwable_display::inherent_expr(ty, ctx) {
                 method.return_type = Some(rust_type_for_java_type_with_facts(&JavaType::String, ctx.facts));
-                method.body = vec![RustStmt::Return(Some(receiver_method_call_projection_exact(
-                    field_projection(this_expr(), "__java_super"), "to_string", vec![],
-                )))];
+                method.body = vec![RustStmt::Return(Some(value))];
             }
             methods.push(method);
         }
@@ -2777,8 +2773,22 @@ fn source_object_display_string_expr(ty: &TypeDecl, ctx: LowerCtx) -> RustExpr {
     let Some((declaring_ty, method, rust_method)) =
         source_object_to_string_contract(ty, ctx.support_local_type_program)
     else {
-        let text =
-            receiver_method_call_projection(RustExpr::Var("self".into()), "to_string", Vec::new());
+        // An ordinary Java to_string() is a separate callable. Select the
+        // certified native Throwable projection without Rust method lookup.
+        let inherited = source_throwable_display::inherent_expr(ty, ctx);
+        if inherited.is_none() && type_declares_zero_arg_rust_method(ty, "to_string") {
+            // Java calls use the owning reference protocol. A borrowed raw
+            // Rust payload cannot recover that original Object identity and
+            // must not invoke a distinct Java method or invent an @0 token.
+            let diagnostic = format!(
+                "native implementation repair required: borrowed SOURCE {} display has no original owning header; use its canonical Java Object.toString protocol",
+                ty.name,
+            );
+            return macro_call_projection("panic", vec![RustExpr::Literal(format!("{diagnostic:?}"))]);
+        }
+        let text = inherited.unwrap_or_else(||
+            receiver_method_call_projection(RustExpr::Var("self".into()), "to_string", Vec::new())
+        );
         if ctx.facts.java_string_identity_representation {
             // An inherited facade can return JavaString while the native
             // Object fallback returns String. The formatter borrows their
@@ -5368,6 +5378,8 @@ fn source_java_display_impl_item_for_type(ty: &TypeDecl, ctx: LowerCtx<'_>, runt
             format!("({call}).into_java_erased_display_result()"),
             bounds,
         )
+    } else if let Some(body) = source_throwable_display::protocol_body(ty, ctx) {
+        (body, vec![])
     } else if crate::stdlib::source_java_hash_protocol_is_supported(
         ty,
         ctx.support_local_type_program,
@@ -24206,7 +24218,8 @@ fn equality_operand_shape(
     shape_ctx: ExprShapeContext,
 ) -> RustSlotShape {
     let inferred = infer_expr_shape_with_context(expr, env, shape_ctx);
-    let mut shape = properties::result_shape(expr, env, ctx)
+    let mut shape = source_default_object_string_call_shape(expr, env, ctx)
+        .or_else(|| properties::result_shape(expr, env, ctx))
         .or_else(|| lower_source_string_constant_value(expr, env, ctx).map(|(_, actual)| actual))
         .or_else(|| existing_collection_array_plan(expr, env, ctx).map(|plan| plan.result))
         .or_else(|| static_storage_value_shape(expr, env, ctx))
@@ -70900,6 +70913,7 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = source_default_object_string_call_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_primitive_array_cast::produced_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_primitive_array_cast::creation_shape(expr, ctx) { return actual; }
     if let Some(actual) = native_primitive_array_cast::factory_shape(expr, env, ctx) { return actual; }
@@ -129525,12 +129539,16 @@ fn lower_native_object_append(
 
 /// Default Object display is an operation on the retained Java reference.
 /// The raw payload's Rust Display bridge cannot recover that reference's token.
-fn lower_source_default_object_string_result(
+/// Pure eligibility shared by SOURCE display emission and physical-result
+/// publication. A nullable SOURCE override keeps its declaration-level ABI.
+fn source_default_object_string_receiver_shape(
     receiver: &Expr,
     env: &ShapeEnv,
     ctx: LowerCtx,
-    null_as_text: bool,
-) -> Option<RustExpr> {
+) -> Option<RustSlotShape> {
+    if ctx.representations.world_plan().is_jvm() {
+        return None;
+    }
     let shape = current_instance_field_shape_with_env(receiver, env, ctx)
         .or_else(|| static_storage_value_shape(receiver, env, ctx))
         .unwrap_or_else(|| infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context()));
@@ -129552,15 +129570,60 @@ fn lower_source_default_object_string_result(
         {
             return None;
         }
-    } else if !crate::stdlib::source_java_hash_protocol_is_supported(
-        owner,
-        ctx.support_local_type_program,
-        ctx.facts,
-        ctx.representations,
-        ctx.signatures,
-    ) {
+    } else if !source_throwable_display::selected(owner, ctx)
+        && !crate::stdlib::source_java_hash_protocol_is_supported(
+            owner,
+            ctx.support_local_type_program,
+            ctx.facts,
+            ctx.representations,
+            ctx.signatures,
+        )
+    {
         return None;
     }
+    Some(shape)
+}
+
+/// The default SOURCE display protocol returns one required logical String.
+/// Its physical result must precede unrelated resolved compatibility summaries.
+fn source_default_object_string_call_shape(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+) -> Option<RustSlotShape> {
+    let Expr::Call { receiver: Some(receiver), name, args, type_args, resolved, .. } = expr else {
+        return None;
+    };
+    if !args.is_empty() || !type_args.is_empty() || matches!(receiver.as_ref(), Expr::Super) {
+        return None;
+    }
+    // Java source is case-sensitive. An ordinary Java to_string() method is
+    // not Object.toString merely because the Rust names happen to coincide.
+    let java_name = resolved.as_ref().and_then(|call| call.invocation.as_ref())
+        .map(|invocation| invocation.declaration.java_name.as_str());
+    if java_name.is_some_and(|selected| selected != "toString")
+        || (name != "toString" && !(name == "to_string" && java_name == Some("toString")))
+    {
+        return None;
+    }
+    if resolved.as_ref().is_some_and(|call| !call.invocation_is_consistent()
+        || call.kind != crate::java_ir::CallKind::Instance) {
+        return None;
+    }
+    source_default_object_string_receiver_shape(receiver, env, ctx)?;
+    let result = value_shape(JavaType::String);
+    crate::native_jdk_string::header_slot_schema(
+        &result, &crate::effective_facts::EffectiveFacts::new(ctx.facts),
+    ).then_some(result)
+}
+
+fn lower_source_default_object_string_result(
+    receiver: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    null_as_text: bool,
+) -> Option<RustExpr> {
+    let shape = source_default_object_string_receiver_shape(receiver, env, ctx)?;
     let optional = shape.optional_element_type().is_some();
     let mut snapshot = shape;
     snapshot.ownership = OwnershipShape::Owned;
@@ -129873,10 +129936,12 @@ fn lower_java_object_to_string_call_expr_for_slot(
     // real inherited Java `toString` through the erased helper loses its
     // declaration-level exception and return ABI (and can impose a spurious
     // `'static` bound on a borrowed receiver).
-    if let Some(result) = lower_source_default_object_string_result(receiver, env, ctx, false) {
+    if let Some(actual) = source_default_object_string_call_shape(expr, env, ctx)
+        && let Some(result) = lower_source_default_object_string_result(receiver, env, ctx, false)
+    {
         return Some(crate::coercion::LoweredExpr::new(
             apply_result_value_policy_from_ctx(result, ctx),
-            LoweredType::Slot(Box::new(value_shape(JavaType::String))),
+            LoweredType::Slot(Box::new(actual)),
         ));
     }
     if source_receiver_has_to_string {
@@ -160659,6 +160724,9 @@ mod reference_identity;
 #[path = "lower_source_throwable.rs"]
 mod source_throwable;
 
+#[path = "lower_source_throwable_display.rs"]
+mod source_throwable_display;
+
 #[path = "lower_source_throwable_catch.rs"]
 mod source_throwable_catch;
 
@@ -160816,3 +160884,7 @@ mod native_generic_null_composition;
 #[cfg(test)]
 #[path = "lower_source_native_generic_composition_contracts.rs"]
 mod source_native_generic_composition_contracts;
+
+#[cfg(test)]
+#[path = "lower_source_default_object_string_shape_tests.rs"]
+mod source_default_object_string_shape_contracts;

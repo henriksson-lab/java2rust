@@ -7674,3 +7674,6 @@ mod source_producer_declaration_contracts;
 #[cfg(test)]
 #[path="representation_source_producer_uniform_tests.rs"]
 mod source_producer_uniform_contracts;
+
+#[path = "representation_source_object_erasure.rs"]
+mod source_object_erasure;

@@ -20852,6 +20852,19 @@ fn source_object_protocol_storage_rust_type(
     crate::emit::emit_type(&rust_type)
 }
 
+fn source_object_protocol_storage_placement(
+    decl: &TypeDecl,
+    facts: &FactSet,
+    representations: Option<&RepresentationPlan>,
+) -> crate::storage_strategy::StoragePlacement {
+    let from_facts = facts.storage_placement_for(&decl.name);
+    if from_facts.is_implemented() && from_facts.shared() {
+        from_facts
+    } else {
+        representations.map(|plan| plan.storage_placement_for(&decl.name)).unwrap_or(from_facts)
+    }
+}
+
 fn source_object_string_downcast_arms(
     java_ty: &JavaType,
     decl: &TypeDecl,
@@ -20876,14 +20889,7 @@ fn source_object_string_downcast_arms(
                 .find(|inherited| source_method_is_java_to_string(inherited.method()))
                 .map(|inherited| inherited.rust_name().to_string())
         });
-    let fact_placement = facts.storage_placement_for(&decl.name);
-    let placement = if fact_placement.is_implemented() && fact_placement.shared() {
-        fact_placement
-    } else {
-        representations
-            .map(|plan| plan.storage_placement_for(&decl.name))
-            .unwrap_or(fact_placement)
-    };
+    let placement = source_object_protocol_storage_placement(decl, facts, representations);
     let shared = placement.is_implemented() && placement.shared();
     let call = if let Some(method) = method {
         if shared {
@@ -21797,25 +21803,20 @@ fn collect_source_erased_object_to_string_downcasts(
         && !source_type_is_source_hierarchy_carrier_root(ty, representations)
         && source_type_has_java_object_stringification(ty, program)
     {
-        let rust_name = rust_name_for_java_named_type(&ty.name);
         let has_to_string_name_collision = ty.members.iter().any(|member| {
             matches!(member, Member::Method(method) if crate::java_signature::source_method_rust_name(method) == "to_string")
         }) && !source_type_has_effective_java_to_string(ty, program);
-        if has_to_string_name_collision && !result_mode {
-            let java_name = if ty.name.contains('.') {
-                ty.name.clone()
-            } else {
-                program
-                    .package
-                    .as_deref()
-                    .filter(|package| !package.is_empty())
-                    .map(|package| format!("{package}.{}", ty.name))
-                    .unwrap_or_else(|| ty.name.clone())
-            };
-            arms.insert(erased_display_object_fallback_downcast_arms(
-                &rust_name, &java_name,
-            ));
-        } else if !has_to_string_name_collision {
+        let placement = source_object_protocol_storage_placement(ty, facts, representations);
+        if has_to_string_name_collision && !(placement.is_implemented() && placement.shared()) {
+            // A Java method named to_string is not Object.toString. Without
+            // an original owning header neither its payload Display nor an
+            // invented identity suffix can implement the inherited protocol.
+            let diagnostic = format!(
+                "native SOURCE Object.toString for {} requires implementation repair: ordinary Java to_string collides with borrowed Rust display and the original owning header is not retained",
+                ty.name,
+            );
+            arms.insert(format!("    compile_error!({diagnostic:?});"));
+        } else {
             arms.insert(source_object_string_downcast_arms(
                 &JavaType::Named {
                     name: ty.name.clone(),
@@ -21841,14 +21842,6 @@ fn collect_source_erased_object_to_string_downcasts(
             );
         }
     }
-}
-
-fn erased_display_object_fallback_downcast_arms(rust_type: &str, java_name: &str) -> String {
-    let fallback = format!("{}@0", java_name);
-    let fallback_literal = format!("{fallback:?}");
-    format!(
-        "    if value.is::<{rust_type}>() || value.is::<&{rust_type}>() || value.is::<std::rc::Rc<{rust_type}>>() || value.is::<std::sync::Arc<{rust_type}>>() {{\n        return {fallback_literal}.to_string();\n    }}"
-    )
 }
 
 fn source_type_is_erased_alias(
@@ -21913,7 +21906,7 @@ fn source_type_declares_java_to_string(ty: &TypeDecl) -> bool {
 pub(crate) fn source_method_is_java_to_string(method: &crate::java_ir::MethodDecl) -> bool {
     method.params.is_empty()
         && !method.modifiers.contains(&crate::java_ir::Modifier::Static)
-        && matches!(method.name.as_str(), "toString" | "to_string")
+        && method.name == "toString"
         && (matches!(method.return_type, JavaType::String)
             || matches!(&method.return_type, JavaType::Named { name, args } if name == "java.lang.String" && args.is_empty()))
 }
@@ -52764,3 +52757,7 @@ mod boolean_value_contracts;
 #[cfg(test)]
 #[path = "java_stream_iterator_runtime_contracts.rs"]
 mod stream_iterator_runtime_contracts;
+
+#[cfg(test)]
+#[path = "stdlib_source_object_string_collision_tests.rs"]
+mod source_object_string_collision_contracts;
