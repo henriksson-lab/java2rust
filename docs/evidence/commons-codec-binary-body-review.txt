@@ -1,0 +1,109 @@
+FINAL BinaryCodec selected-body review
+2026-12-03T04:15:30.272455+00:00
+
+SCOPE: independent read-only review of the exact DisplayR5/f37b9a5 generated candidate.
+NOT execution parity, preservation, whole-runtime acceptance, or whole Commons Codec delivery.
+Pinned Commons Codec1.17.1 commit965109705c5236b05011e1c45f47d991abfa521e; nine unchanged production inputs plus observer.
+Baseline /big/temp/java2rust-codec-binary-entry-20261203-r5
+Status COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE
+Terminal baseline guards equal=True; children reaped=True.
+
+PRODUCER INITIAL BOOKENDS
+17ac56d2ff4acc05a5cf39f05ccbe7f534a30acd6896c03a72ca33d38a149ebd  /big/temp/java2rust-codec-throwable-display-build-20261203-r5/target/debug/new-java2rust
+976c6b31522139f54c1a57984ed4f9ee24ad830b8d94652e19ee21cdc0702c01  /big/temp/java2rust-codec-throwable-display-build-20261203-r5/target/debug/libnew_java2rust.rlib
+
+EXACT BODY COMPARISON
+00001_CodecBinaryOracle.rs: byte-identical to audited R6 production/observer body.
+00002_BinaryDecoder.rs: byte-identical to audited R6 production/observer body.
+00003_BinaryEncoder.rs: byte-identical to audited R6 production/observer body.
+00004_Decoder.rs: byte-identical to audited R6 production/observer body.
+00005_DecoderException.rs: changed; independently reviewed below.
+00006_Encoder.rs: byte-identical to audited R6 production/observer body.
+00007_EncoderException.rs: changed; independently reviewed below.
+00008_BinaryCodec.rs: byte-identical to audited R6 production/observer body.
+00009_package_info.rs: byte-identical to audited R6 production/observer body.
+00010_package_info.rs: byte-identical to audited R6 production/observer body.
+
+All BinaryCodec algorithm bodies, four interface declaration/forwarding modules, observer and package modules are byte-identical to the previous R6 body review. The only two changed production modules have unchanged constructors/state/accessors; their exact differences are the inherited owning display implementation and borrowed Rust formatter projection.
+
+FINAL SELECTED SOURCE THROWABLE TEXT PATH
+Both 00005_DecoderException.rs and 00007_EncoderException.rs:51-53 implement JavaArraysDeepToStringElement for Arc<SourceException>. java_object_display_result clones that original Arc, converts it through Into<JavaException>, calls native .to_string(), then converts logical text losslessly. It no longer calls virtual hashCode or constructs FQN@identity.
+lib.rs:9230/9234 From<Arc<DecoderException/EncoderException>> clones the existing __java_super native envelope and attaches exact source binary class information plus with_original_source_owner(value). No source payload copy/new source object replaces the original owner. Runtime class and shared cause state remain those of the source allocation.
+lib.rs:9151 native JavaException.to_string uses java_exception_text_value(binary_name, get_localized_message()). get_localized_message:9095 delegates to get_message:9098, which clones stored Option<JavaExceptionText>. java_exception_text_value:21673 constructs UTF16 class text and appends colon-space plus the original message payload only when nonnull. Null and empty remain distinct, and isolated surrogate code units never pass through scalar/lossy String conversion.
+Both exception modules:59-60 have inherited logical to_string(&self)->JavaString returning __java_super.to_string(). Their Rust Display:69-71 passes that native base result directly to java_native_format_text; it does not use Rust self.to_string lookup and cannot bind an unrelated Java to_string method.
+Pinned source exception classes directly extend java.lang.Exception and declare only serialVersionUID plus four constructors each. They declare no SOURCE toString/getLocalizedMessage/getMessage callback; the closed ten-input packet has no SOURCE subclass overriding their virtual getters. Therefore stored-native text is the correct selected ordinary inherited Throwable behavior. General known SOURCE getter overrides outside this packet currently require an explicit owning fallible callback implementation repair; this review does not bless a silent stored-message approximation for them.
+Observer 00001:267/268 selects the owning JavaArraysDeepToStringElement::java_object_display_result route for the two inherited exception toString observations. Current observer bytes and source remain unchanged from R6; the differing output is repaired by translator/provider contracts.
+
+ALGORITHM / TRANSPORT REVIEW (applies to these exact unchanged BinaryCodec bytes)
+1. Both fromAscii methods return the same canonical empty byte[] static for null/empty input. For nonempty input, output length is int length>>3, jj begins length-1, bits loops0..7, and jj decreases8 after each result byte. Complete groups are consumed from the right, and only the left incomplete prefix is discarded. Exactly code unit/byte49 contributes a bit; Unicode lookalikes and isolated surrogate char units are ignored as in Java.
+2. Byte compound |= reads an i8, sign-extends it to i32, ORs the int mask, and explicitly narrows as i8 before writing. Both encoders sign-extend each input i8 for int AND, write48/49 at jj-bits, and move backwards by groups of8. No unsigned reinterpretation/saturating cast changes signed-byte behavior. Java int updates/left shifts use wrapping i32 arithmetic.
+3. All four production dimension births use explicit Vec<i8>/Vec<JavaCodeUnit> before constructing and registering their Arc<Mutex<Vec<...>>> [B]/[C] header. Partial decode lengths1..7 produce fresh zero-length byte[] allocations; nonempty toAsciiChars makes a fresh char[] header every call. Null/empty encoder/decode paths clone shared statics. Inputs are never mutated.
+4. decode(Object) order is null, byte[], char[], String, then original DecoderException. Both production/observer String instanceof tests recover the exact JavaString owning header, not a placeholder JavaLangString alias. Typed encode returns byte[]; Object encode accepts only byte[] and returns erased char[]. Wrong-object handling does not invoke its toString.
+5. Primitive-array checkcast capture retains a short shared borrow (&ascii/&raw) after operand completion, and the checked helper clones the registered original header. It neither consumes the original Object alias nor creates a payload copy/new array as a cast result.
+6. toByteArray null returns the shared byte[]. Nonnull String takes a fresh raw-UTF16 char snapshot and delegates to fromAscii(char[]). toAsciiString snapshots the produced char[] raw units and uses JavaString::from_payload for a new immutable String header, including empty input.
+7. Empty-char, empty-byte and BITS initialization remains source ordered, with registered [C]/[B]/[I] headers. Masks are1,2,4,8,16,32,64,128. Getters clone existing array headers. The implicit constructor performs native class active-use initialization.
+8. All selected original SOURCE callable roots below have actual algorithm/constructor bodies or interface declarations with overload-correct forwarding. No algorithm body is replaced by a JVM call, todo/unimplemented macro, no-op or placeholder success. The broad emitted runtime/interface support still contains unselected fallback/provider arms; this is not whole-runtime approval.
+
+ALL24 SOURCE CALLABLE ROOTS
+15 explicit methods (11 BinaryCodec bodies +4 interface declarations),8 explicit exception constructors,1 derived implicit BinaryCodec constructor. Derived trait adapters, static storage/class initialization and inherited text bridges are supporting implementations, not additional original callable declarations.
+BinaryCodec.decode(byte[]) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs:27
+BinaryCodec.decode(Object) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs:35
+BinaryCodec.encode(byte[]) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs:55
+BinaryCodec.encode(Object) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs:63
+BinaryCodec.toByteArray(String) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs:77
+BinaryCodec.fromAscii(byte[]) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs:93
+BinaryCodec.fromAscii(char[]) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs:116
+BinaryCodec.isEmpty(byte[]) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs:139
+BinaryCodec.toAsciiBytes(byte[]) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs:144
+BinaryCodec.toAsciiChars(byte[]) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs:169
+BinaryCodec.toAsciiString(byte[]) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs:194
+BinaryDecoder.decode(byte[]) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00002_BinaryDecoder.rs:7
+BinaryEncoder.encode(byte[]) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00003_BinaryEncoder.rs:7
+Decoder.decode(Object) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00004_Decoder.rs:6
+Encoder.encode(Object) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00006_Encoder.rs:6
+DecoderException() -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00005_DecoderException.rs:10
+DecoderException(String) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00005_DecoderException.rs:14
+DecoderException(String,Throwable) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00005_DecoderException.rs:21
+DecoderException(Throwable) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00005_DecoderException.rs:28
+EncoderException() -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00007_EncoderException.rs:10
+EncoderException(String) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00007_EncoderException.rs:14
+EncoderException(String,Throwable) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00007_EncoderException.rs:21
+EncoderException(Throwable) -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00007_EncoderException.rs:28
+BinaryCodec() [derived implicit] -> /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs:88
+
+Exception constructor semantics: noarg/String use open-cause constructor; String+Throwable uses explicitly initialized-cause constructor even null; Throwable-only uses cause-derived-message and closed cause state even null. Original SOURCE owner export, getCause identity, initCause state/validation ordering are implemented by the shared native envelope rather than payload replacement. Their focused native component tests are separate execution evidence, not asserted as proved solely by this body read.
+
+LIMITS / REMAINING ADMISSION
+At review start parity was active; no execution/parity or preservation result is inferred here. Root must separately combine exact6633-row stdout/stderr/ELF/dependency closure, every original declaration decision and selected runtime/counter audit, plus RNG/Ranking preservation under this same producer pair.
+Raw baseline diagnostic counters are retained rather than erased by successful whole-crate compilation: {"cargo_check": "ok", "cargo_check_errors": "0", "files": "10", "invalid_pattern_files": "0", "noop_facade_call_sites": "0", "noop_facade_methods": "11", "stubbed_constants": "0", "unmodelled_call_sites": "20", "unmodelled_types": "160", "unmodelled_upcast_conversions": "59", "unsupported_expressions": "0", "unsupported_members": "0", "unsupported_statements": "0"}
+Closed analyzed packet and selected native providers only. Arbitrary future Java loading/callback inputs, raw-payload Object identity, unselected interface anonymous/fallback support and matrix/reference-array row ownership are not approved by this review. Constructor message inputs in this6633-row observer are ASCII; lossless exceptional UTF16 transport is structural here and separately exercised by the focused display fixture.
+
+ARTIFACT HASHES (BEFORE/AFTER BOOKENDS)
+17ac56d2ff4acc05a5cf39f05ccbe7f534a30acd6896c03a72ca33d38a149ebd  /big/temp/java2rust-codec-throwable-display-build-20261203-r5/target/debug/new-java2rust
+976c6b31522139f54c1a57984ed4f9ee24ad830b8d94652e19ee21cdc0702c01  /big/temp/java2rust-codec-throwable-display-build-20261203-r5/target/debug/libnew_java2rust.rlib
+38535942396153c96186a2123b9eaf4ad665527dbbe3af65c8cd2e5a60e7bf8f  /big/temp/java2rust-codec-binary-entry-20261203-r5/RESULT.json
+0be0419f298f092542973e3765747e645a0fc47e2cfd55d3531638496571c01e  /big/temp/java2rust-codec-binary-entry-20261203-r5/original-declarations.json
+f6abbfad0c7a7ee0f6a96bfdeb3d6365696ba7a4fee7e30ce5b7e85ef83e0d0c  /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00001_CodecBinaryOracle.rs
+8fa5bebebccef322adfb869a41df62149658877f7287fdc75f61334f3d1dc7c0  /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00002_BinaryDecoder.rs
+1be1ebbfbbed4d1668269122cd6d22e2cc27223cf50d5206114ed1496f704f11  /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00003_BinaryEncoder.rs
+c06634484337c98cf2ee00a30d7ba6507de908476b8d4c1b390f5dbbb46fedea  /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00004_Decoder.rs
+4b2f2dccb977c18b777e6a5fc58805d5f86e87246bf458891da2a07e90f265cf  /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00005_DecoderException.rs
+7df874634e443350cfdf2b27e057269c9911dd5a461abc0bba816bdc18b98315  /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00006_Encoder.rs
+64526f3e131c3828082850962a48219bc90b9d36abed11965e0065bf180c11e1  /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00007_EncoderException.rs
+e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1  /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs
+d6413ccffde5d6e160da80e2c6f1a57ff3224640ec83bd5dc432116fe6d60c9a  /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00009_package_info.rs
+d6413ccffde5d6e160da80e2c6f1a57ff3224640ec83bd5dc432116fe6d60c9a  /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00010_package_info.rs
+0a1bf20e74871a28525da4bfe297610046bebee73e5e00913f4b49f8d34186e7  /big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/lib.rs
+74f5502542396a8d47e96854758efba6a9e89e7b0ea1ee84482395ad193dde73  /data/henriksson/github/claude/new_java2rust/scripts/corpus-observers/CodecBinaryOracle.java
+06a7ec8aff4917ccbb55d77326b085627a300909322656fe06ed17aa25b9f0bc  /data/henriksson/github/claude/new_java2rust/scripts/corpus-observers/codec_binary.rs
+7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d  /data/henriksson/github/claude/new_java2rust/.tmp/corpus-sweep-candidates/commons-codec-1.17.1/src/main/java/org/apache/commons/codec/binary/BinaryCodec.java
+fd93fc31fcb236e324ae0f120a273ffda11fb0efbe715f46b532ad0bd36207df  /data/henriksson/github/claude/new_java2rust/.tmp/corpus-sweep-candidates/commons-codec-1.17.1/src/main/java/org/apache/commons/codec/binary/package-info.java
+45844266221693ed61e4f3b5c3678e5d22b0243ce7e6495696ae14fa0e120fbe  /data/henriksson/github/claude/new_java2rust/.tmp/corpus-sweep-candidates/commons-codec-1.17.1/src/main/java/org/apache/commons/codec/BinaryEncoder.java
+cd00573287b6b70b87fd5d8de193ba167267892d3fad70e4fea811432dc0158d  /data/henriksson/github/claude/new_java2rust/.tmp/corpus-sweep-candidates/commons-codec-1.17.1/src/main/java/org/apache/commons/codec/BinaryDecoder.java
+22675a7b9594a975b3f544fb7c91cc65af93c84ac739142626b8c842cf7c9f08  /data/henriksson/github/claude/new_java2rust/.tmp/corpus-sweep-candidates/commons-codec-1.17.1/src/main/java/org/apache/commons/codec/Encoder.java
+6ef7cdeebf42b22b4b7d76012b11def2a13b6c92cef6a8ef33ed52854ce65e99  /data/henriksson/github/claude/new_java2rust/.tmp/corpus-sweep-candidates/commons-codec-1.17.1/src/main/java/org/apache/commons/codec/Decoder.java
+3d17d5822ff2646eee472c6f3c4db661fd676d8e7139bf0c5fd7be5b3a0d7145  /data/henriksson/github/claude/new_java2rust/.tmp/corpus-sweep-candidates/commons-codec-1.17.1/src/main/java/org/apache/commons/codec/EncoderException.java
+856666e789ef1b2b62860e9e47a5f99cc079d66cf98c9cc3e05da5bef8aed4d8  /data/henriksson/github/claude/new_java2rust/.tmp/corpus-sweep-candidates/commons-codec-1.17.1/src/main/java/org/apache/commons/codec/DecoderException.java
+20b15c885a05e987c7bb85134dca91e508b2628d5dd13de7eb0ca11fb1405428  /data/henriksson/github/claude/new_java2rust/.tmp/corpus-sweep-candidates/commons-codec-1.17.1/src/main/java/org/apache/commons/codec/package-info.java
+
+All listed artifact and producer hashes matched after this read. No maintained/generated source edits, builds or emission were performed. Only this requested scratch review was written.

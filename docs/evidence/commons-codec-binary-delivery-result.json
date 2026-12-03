@@ -1,0 +1,27 @@
+{
+  "status": "PASS_EXPLICITLY_REVIEWED_BINARYCODEC_NATIVE_DELIVERY",
+  "native_translation_accepted": true,
+  "scope": {
+    "production_files": 9,
+    "original_resources": 0,
+    "explicit_declarations": 43,
+    "derived_constructors": 1,
+    "callable_roots": 24,
+    "whole_codec_accepted": false,
+    "whole_codec_outstanding": {
+      "production_files": 80,
+      "resources": 128
+    },
+    "execution_model": "closed analyzed AOT packet with recorded native providers; additional Java inputs require fresh analysis/translation"
+  },
+  "trusted_review": {
+    "path": "/data/henriksson/github/claude/new_java2rust/docs/evidence/commons-codec-binary-reviewed-delivery.json",
+    "sha256": "92f4f005ab3fef8da746f9def45519e17f34b1e9e06fd31a211bbd45c16ed1fb"
+  },
+  "producer": {
+    "cli_sha256": "17ac56d2ff4acc05a5cf39f05ccbe7f534a30acd6896c03a72ca33d38a149ebd",
+    "regular_rlib_sha256": "976c6b31522139f54c1a57984ed4f9ee24ad830b8d94652e19ee21cdc0702c01"
+  },
+  "decision": "Root explicitly combines the exact declaration map, independent selected body/runtime/data reviews, two guarded native parity runs and eight-world preservation. Historical diagnostic flags and failed receipts remain unchanged.",
+  "remaining_required_work": []
+}

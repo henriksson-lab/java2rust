@@ -1,0 +1,145 @@
+{
+  "driver": {
+    "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-driver/RESULT.json",
+    "sha256": "4c6266b0ec84c99141edcb0cede4b0e4337f1e07c87cb2c2348ffe03ceae941d",
+    "status": "PASS_EIGHT_WORLD_BEHAVIORAL_PRESERVATION"
+  },
+  "worlds": [
+    {
+      "probe": "rng-scalar",
+      "baseline": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-rng-scalar-baseline/RESULT.json",
+        "sha256": "1482f98c04fc9c100cc7a9f92dec6be5ff00fb7a0a0e973172bfe458dd5fab33",
+        "status": "COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      },
+      "parity": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-rng-scalar-parity/RESULT.json",
+        "sha256": "28601b029bacb4089688d7f9f9b4728eb7e2adbb303fb70ad22165f7067f3f65",
+        "status": "PASS_RNG_CLIENT_API_SCALAR_DIAGNOSTIC_NOT_BODY_ADMISSION",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      }
+    },
+    {
+      "probe": "rng-stream",
+      "baseline": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-rng-stream-baseline/RESULT.json",
+        "sha256": "317f87fa80c37dd0a99778fdf2a09237b1936bce18df89f2f0d4e2d7cffd70d4",
+        "status": "COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      },
+      "parity": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-rng-stream-parity/RESULT.json",
+        "sha256": "a695fc05f13a0fb8138b27312547bc2f7a463ddffe42a03c93f1303bc3697ab5",
+        "status": "PASS_RNG_CLIENT_API_STREAM_DIAGNOSTIC_NOT_BODY_ADMISSION",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      }
+    },
+    {
+      "probe": "rng-provider",
+      "baseline": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-rng-provider-baseline/RESULT.json",
+        "sha256": "56eefa85606108ae156e14aa23f9c95f5412612c7d09bf2437baaf3b40e9d278",
+        "status": "COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      },
+      "parity": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-rng-provider-parity/RESULT.json",
+        "sha256": "0adbe9082b189cd4bbb348c90188b0e52d938982a1f3d47126a648a5d8b42ebc",
+        "status": "PASS_RNG_CLIENT_API_PROVIDER_DIAGNOSTIC_NOT_BODY_ADMISSION",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      }
+    },
+    {
+      "probe": "matrix",
+      "baseline": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-matrix-baseline/RESULT.json",
+        "sha256": "144c8a312ddf9098f9683454c07d650320f66114ecad0f6f7b00c95c897eb4eb",
+        "status": "COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      },
+      "parity": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-matrix-parity/RESULT.json",
+        "sha256": "fa9d20deb8694818d4b17bab0599271aa269a5b5dc541456d50379818e4ce9cd",
+        "status": "PASS_RANKING207_DIAGNOSTIC_NOT_BODY_ADMISSION",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      }
+    },
+    {
+      "probe": "functional",
+      "baseline": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-functional-baseline/RESULT.json",
+        "sha256": "3d574a30e9984cdf269dffdd53304329a2e21b4022ef31407af84ab91ea49269",
+        "status": "COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      },
+      "parity": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-functional-parity/RESULT.json",
+        "sha256": "a751c53736f24329b257e7732293ffcf6650c94ad5195804706eca6551f90052",
+        "status": "PASS_RANKING_FUNCTIONAL_DIAGNOSTIC_NOT_BODY_ADMISSION",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      }
+    },
+    {
+      "probe": "random",
+      "baseline": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-random-baseline/RESULT.json",
+        "sha256": "dd683820ca219d324a9f1d71bb5e9e4dd0e62dc96bf11b8adb58c2edd5c2e268",
+        "status": "COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      },
+      "parity": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-random-parity/RESULT.json",
+        "sha256": "92b8efc9e64be6190d7db46cf8670b14e89b45f70e179882694b03d34d7814ec",
+        "status": "PASS_RANKING_RANDOM_DIAGNOSTIC_NOT_BODY_ADMISSION",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      }
+    },
+    {
+      "probe": "boundary",
+      "baseline": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-boundary-baseline/RESULT.json",
+        "sha256": "2ce801bf4c083c77932ee24cebdb8f5352f20f6a1683dc4683b522c27dd80cc0",
+        "status": "COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      },
+      "parity": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-boundary-parity/RESULT.json",
+        "sha256": "94d109e44fec50c20e5ad6bc7cb0909bd4b909cd576ab1b8f5ca382597d6539d",
+        "status": "PASS_RANKING_BOUNDARY_DIAGNOSTIC_NOT_BODY_ADMISSION",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      }
+    },
+    {
+      "probe": "reentry",
+      "baseline": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-reentry-baseline/RESULT.json",
+        "sha256": "905894cefd33b1033602479d21754299d721e70c3a021025e1190d62227e9a19",
+        "status": "COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      },
+      "parity": {
+        "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-reentry-parity/RESULT.json",
+        "sha256": "2a12a1d65760e4743ee1ed60ecaa98a60f0cf8ceb911f78f0e4784d1cb1e3ee9",
+        "status": "PASS_RANKING_REENTRY_DIAGNOSTIC_NOT_BODY_ADMISSION",
+        "final_guards_equal": true,
+        "all_started_children_reaped": true
+      }
+    }
+  ]
+}

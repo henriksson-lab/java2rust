@@ -1,0 +1,2404 @@
+{
+  "status": "PASS_EXPLICITLY_REVIEWED_BINARYCODEC_NATIVE_DELIVERY",
+  "scope": "exact nine-file BinaryCodec incremental native slice",
+  "pin": "965109705c5236b05011e1c45f47d991abfa521e",
+  "original_census": {
+    "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/original-declarations.json",
+    "sha256": "0be0419f298f092542973e3765747e645a0fc47e2cfd55d3531638496571c01e"
+  },
+  "explicit_production_declarations": [
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/BinaryDecoder.java",
+        "source_sha256": "cd00573287b6b70b87fd5d8de193ba167267892d3fad70e4fea811432dc0158d",
+        "parse_ordinal": 0,
+        "kind": "type",
+        "tree_kind": "INTERFACE",
+        "element_kind": "INTERFACE",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.BinaryDecoder",
+        "name": "BinaryDecoder",
+        "erased_descriptor": "Lorg/apache/commons/codec/BinaryDecoder;",
+        "declared_type": "org.apache.commons.codec.BinaryDecoder",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "abstract",
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 907,
+          "end_utf16": 1422,
+          "start_line": 23,
+          "start_column_utf16": 1,
+          "sha256_utf8": "7320fd1ee90d2fecad77d230eb2a28ada585ef7f2b6f699d34f4fcc81530ff9a"
+        },
+        "body_or_initializer_span": null,
+        "has_source_body_or_initializer": false,
+        "written_type": null,
+        "type_parameters": [],
+        "written_name": "BinaryDecoder",
+        "enclosing_owner_binary": null,
+        "id_sha256": "3736ae8caab921a11df08a1f10c910d570fddd745841fc414a77a987220d81b2"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00002_BinaryDecoder.rs",
+          "sha256": "8fa5bebebccef322adfb869a41df62149658877f7287fdc75f61334f3d1dc7c0",
+          "line": 5,
+          "symbol": "BinaryDecoder"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/BinaryDecoder.java",
+        "source_sha256": "cd00573287b6b70b87fd5d8de193ba167267892d3fad70e4fea811432dc0158d",
+        "parse_ordinal": 1,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.BinaryDecoder",
+        "name": "decode",
+        "erased_descriptor": "([B)[B",
+        "declared_type": "(byte[])byte[]",
+        "parse_tree_modifier_flags": [],
+        "effective_modifiers": [
+          "abstract",
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1367,
+          "end_utf16": 1420,
+          "start_line": 34,
+          "start_column_utf16": 5,
+          "sha256_utf8": "acbff372d292986fdc20aeb3858b064d5c06fb8c3920ca08db494a3aeca19190"
+        },
+        "body_or_initializer_span": null,
+        "has_source_body_or_initializer": false,
+        "written_type": "byte[]",
+        "type_parameters": [],
+        "id_sha256": "14857e2bf2bed11acb4c06c9836c92ace8bd9a635ae4dda863e6ca8ca9a9e4ae"
+      },
+      "review": "abstract slot and concrete dispatch",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00002_BinaryDecoder.rs",
+          "sha256": "8fa5bebebccef322adfb869a41df62149658877f7287fdc75f61334f3d1dc7c0",
+          "line": 7,
+          "symbol": "decode_byte_array"
+        },
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 27,
+          "symbol": "decode_byte_array"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/BinaryEncoder.java",
+        "source_sha256": "45844266221693ed61e4f3b5c3678e5d22b0243ce7e6495696ae14fa0e120fbe",
+        "parse_ordinal": 0,
+        "kind": "type",
+        "tree_kind": "INTERFACE",
+        "element_kind": "INTERFACE",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.BinaryEncoder",
+        "name": "BinaryEncoder",
+        "erased_descriptor": "Lorg/apache/commons/codec/BinaryEncoder;",
+        "declared_type": "org.apache.commons.codec.BinaryEncoder",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "abstract",
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 907,
+          "end_utf16": 1359,
+          "start_line": 23,
+          "start_column_utf16": 1,
+          "sha256_utf8": "8fb7a4a22ab882ba6fc06c7b776506beb11e16e19c249b141e5fa3f5c67d584a"
+        },
+        "body_or_initializer_span": null,
+        "has_source_body_or_initializer": false,
+        "written_type": null,
+        "type_parameters": [],
+        "written_name": "BinaryEncoder",
+        "enclosing_owner_binary": null,
+        "id_sha256": "0919ce208b9131698e59bf550e285cbf60bd167824522879eb54a0d38018a8d1"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00003_BinaryEncoder.rs",
+          "sha256": "1be1ebbfbbed4d1668269122cd6d22e2cc27223cf50d5206114ed1496f704f11",
+          "line": 5,
+          "symbol": "BinaryEncoder"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/BinaryEncoder.java",
+        "source_sha256": "45844266221693ed61e4f3b5c3678e5d22b0243ce7e6495696ae14fa0e120fbe",
+        "parse_ordinal": 1,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.BinaryEncoder",
+        "name": "encode",
+        "erased_descriptor": "([B)[B",
+        "declared_type": "(byte[])byte[]",
+        "parse_tree_modifier_flags": [],
+        "effective_modifiers": [
+          "abstract",
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1304,
+          "end_utf16": 1357,
+          "start_line": 34,
+          "start_column_utf16": 5,
+          "sha256_utf8": "f6c89396825daa5113ee8f3dd62677fab7f8705164e57be20b5d2f550631073e"
+        },
+        "body_or_initializer_span": null,
+        "has_source_body_or_initializer": false,
+        "written_type": "byte[]",
+        "type_parameters": [],
+        "id_sha256": "0e5d7681bf0ae3f4213c906a7acc54cbafe8242c9713b5f42908110a6460a0bb"
+      },
+      "review": "abstract slot and concrete dispatch",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00003_BinaryEncoder.rs",
+          "sha256": "1be1ebbfbbed4d1668269122cd6d22e2cc27223cf50d5206114ed1496f704f11",
+          "line": 7,
+          "symbol": "encode_byte_array"
+        },
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 55,
+          "symbol": "encode_byte_array"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/Decoder.java",
+        "source_sha256": "6ef7cdeebf42b22b4b7d76012b11def2a13b6c92cef6a8ef33ed52854ce65e99",
+        "parse_ordinal": 0,
+        "kind": "type",
+        "tree_kind": "INTERFACE",
+        "element_kind": "INTERFACE",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.Decoder",
+        "name": "Decoder",
+        "erased_descriptor": "Lorg/apache/commons/codec/Decoder;",
+        "declared_type": "org.apache.commons.codec.Decoder",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "abstract",
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1201,
+          "end_utf16": 2026,
+          "start_line": 30,
+          "start_column_utf16": 1,
+          "sha256_utf8": "262f9c6f363c2f8b73fbc18d67a04f5f17a8e5451017bce1d4ffa9829c5bb87d"
+        },
+        "body_or_initializer_span": null,
+        "has_source_body_or_initializer": false,
+        "written_type": null,
+        "type_parameters": [],
+        "written_name": "Decoder",
+        "enclosing_owner_binary": null,
+        "id_sha256": "16b126bdcf27e65676d94394a2fbf01a12f956d899ea648fa277b687200c7ab9"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00004_Decoder.rs",
+          "sha256": "c06634484337c98cf2ee00a30d7ba6507de908476b8d4c1b390f5dbbb46fedea",
+          "line": 5,
+          "symbol": "Decoder"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/Decoder.java",
+        "source_sha256": "6ef7cdeebf42b22b4b7d76012b11def2a13b6c92cef6a8ef33ed52854ce65e99",
+        "parse_ordinal": 1,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.Decoder",
+        "name": "decode",
+        "erased_descriptor": "(Ljava/lang/Object;)Ljava/lang/Object;",
+        "declared_type": "(java.lang.Object)java.lang.Object",
+        "parse_tree_modifier_flags": [],
+        "effective_modifiers": [
+          "abstract",
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1971,
+          "end_utf16": 2024,
+          "start_line": 45,
+          "start_column_utf16": 5,
+          "sha256_utf8": "411ac5c67aaecdb1a65c5e377512923d6318346591d683314e4e62a5939b9ef3"
+        },
+        "body_or_initializer_span": null,
+        "has_source_body_or_initializer": false,
+        "written_type": "Object",
+        "type_parameters": [],
+        "id_sha256": "3a1ff923e42da82864e3d0ceffafd0f5059d2e451acb57751e7051d76e45aefb"
+      },
+      "review": "abstract slot and concrete dispatch",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00004_Decoder.rs",
+          "sha256": "c06634484337c98cf2ee00a30d7ba6507de908476b8d4c1b390f5dbbb46fedea",
+          "line": 6,
+          "symbol": "decode"
+        },
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 35,
+          "symbol": "decode_object"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/DecoderException.java",
+        "source_sha256": "856666e789ef1b2b62860e9e47a5f99cc079d66cf98c9cc3e05da5bef8aed4d8",
+        "parse_ordinal": 0,
+        "kind": "type",
+        "tree_kind": "CLASS",
+        "element_kind": "CLASS",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.DecoderException",
+        "name": "DecoderException",
+        "erased_descriptor": "Lorg/apache/commons/codec/DecoderException;",
+        "declared_type": "org.apache.commons.codec.DecoderException",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1079,
+          "end_utf16": 3466,
+          "start_line": 24,
+          "start_column_utf16": 1,
+          "sha256_utf8": "9ce565ec67a86816a4dc460711580789a9c6f70b98c94238737c24ef0612625e"
+        },
+        "body_or_initializer_span": null,
+        "has_source_body_or_initializer": false,
+        "written_type": null,
+        "type_parameters": [],
+        "written_name": "DecoderException",
+        "enclosing_owner_binary": null,
+        "id_sha256": "93c3daddc311597fbe171bc058a1547624e25ca37ace3255121d4cf478e4abab"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00005_DecoderException.rs",
+          "sha256": "4b2f2dccb977c18b777e6a5fc58805d5f86e87246bf458891da2a07e90f265cf",
+          "line": 3,
+          "symbol": "DecoderException"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/DecoderException.java",
+        "source_sha256": "856666e789ef1b2b62860e9e47a5f99cc079d66cf98c9cc3e05da5bef8aed4d8",
+        "parse_ordinal": 1,
+        "kind": "field",
+        "tree_kind": "VARIABLE",
+        "element_kind": "FIELD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.DecoderException",
+        "name": "serialVersionUID",
+        "erased_descriptor": "J",
+        "declared_type": "long",
+        "parse_tree_modifier_flags": [
+          "final",
+          "private",
+          "static"
+        ],
+        "effective_modifiers": [
+          "final",
+          "private",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1311,
+          "end_utf16": 1359,
+          "start_line": 31,
+          "start_column_utf16": 5,
+          "sha256_utf8": "c81e8a3763697c4d381a23b6bd2d5e99b9cc5b06971b667752e60074e3846ad5"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 1356,
+          "end_utf16": 1358,
+          "start_line": 31,
+          "start_column_utf16": 50,
+          "sha256_utf8": "102d42b9cc007c87b1041173cfb4ccaa75f7761611ac4c11238e289e0283e42b"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "long",
+        "constant_value": 1,
+        "constant_value_boxed_kind": "java.lang.Long",
+        "id_sha256": "69d53e9a3bf499d65f6c8ae42669ada75afca6ee6cb4ec79ee1bf4b18973bc0d"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00005_DecoderException.rs",
+          "sha256": "4b2f2dccb977c18b777e6a5fc58805d5f86e87246bf458891da2a07e90f265cf",
+          "line": 8,
+          "symbol": "serial_version_u_i_d"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/DecoderException.java",
+        "source_sha256": "856666e789ef1b2b62860e9e47a5f99cc079d66cf98c9cc3e05da5bef8aed4d8",
+        "parse_ordinal": 2,
+        "kind": "constructor",
+        "tree_kind": "METHOD",
+        "element_kind": "CONSTRUCTOR",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.DecoderException",
+        "name": "<init>",
+        "erased_descriptor": "()V",
+        "declared_type": "()void",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1587,
+          "end_utf16": 1620,
+          "start_line": 39,
+          "start_column_utf16": 5,
+          "sha256_utf8": "39ada252808ec819b2cfb53371f29cbee1c74151ee0aecbadb1dff921d33d8b9"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 1613,
+          "end_utf16": 1620,
+          "start_line": 39,
+          "start_column_utf16": 31,
+          "sha256_utf8": "9265619237dc049c9efd5c01a5c74a7e99db1a67aa7ef3e2e396e54563e1bc57"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": null,
+        "type_parameters": [],
+        "id_sha256": "7a88bef767e5916e7e3dcb0affe77e93c467054b29610dfad4ed76f919adeab5"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00005_DecoderException.rs",
+          "sha256": "4b2f2dccb977c18b777e6a5fc58805d5f86e87246bf458891da2a07e90f265cf",
+          "line": 10,
+          "symbol": "new"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/DecoderException.java",
+        "source_sha256": "856666e789ef1b2b62860e9e47a5f99cc079d66cf98c9cc3e05da5bef8aed4d8",
+        "parse_ordinal": 3,
+        "kind": "constructor",
+        "tree_kind": "METHOD",
+        "element_kind": "CONSTRUCTOR",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.DecoderException",
+        "name": "<init>",
+        "erased_descriptor": "(Ljava/lang/String;)V",
+        "declared_type": "(java.lang.String)void",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1955,
+          "end_utf16": 2032,
+          "start_line": 49,
+          "start_column_utf16": 5,
+          "sha256_utf8": "9e645f93e956b35811c983573bea161f5c054dddfb1d59ee0ba85272cb523ffa"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 2001,
+          "end_utf16": 2032,
+          "start_line": 49,
+          "start_column_utf16": 51,
+          "sha256_utf8": "f11768b9ef98f3fdf90fdda23a49c18f0c9239524743b774e83baa3476c4dca5"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": null,
+        "type_parameters": [],
+        "id_sha256": "1f864562c9a4dd0dafd07711914948ad51342999658568c50ea8df18295cbabf"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00005_DecoderException.rs",
+          "sha256": "4b2f2dccb977c18b777e6a5fc58805d5f86e87246bf458891da2a07e90f265cf",
+          "line": 14,
+          "symbol": "new_string"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/DecoderException.java",
+        "source_sha256": "856666e789ef1b2b62860e9e47a5f99cc079d66cf98c9cc3e05da5bef8aed4d8",
+        "parse_ordinal": 4,
+        "kind": "constructor",
+        "tree_kind": "METHOD",
+        "element_kind": "CONSTRUCTOR",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.DecoderException",
+        "name": "<init>",
+        "erased_descriptor": "(Ljava/lang/String;Ljava/lang/Throwable;)V",
+        "declared_type": "(java.lang.String,java.lang.Throwable)void",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 2684,
+          "end_utf16": 2791,
+          "start_line": 67,
+          "start_column_utf16": 5,
+          "sha256_utf8": "95e8aa477e9ed1ae152a1975d7b0ffb8d49138ec6df8fbeb69dadeaaa7dcf1a0"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 2753,
+          "end_utf16": 2791,
+          "start_line": 67,
+          "start_column_utf16": 74,
+          "sha256_utf8": "292a2f0d73fdce760fa33456baedfb334cde839bdec4203ef2a0c6e6192bb034"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": null,
+        "type_parameters": [],
+        "id_sha256": "7e4ccb54703e8443c7e4ab97559b73569ff9fb69b77ae23ba2847f21365ba9b0"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00005_DecoderException.rs",
+          "sha256": "4b2f2dccb977c18b777e6a5fc58805d5f86e87246bf458891da2a07e90f265cf",
+          "line": 21,
+          "symbol": "new_string_throwable"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/DecoderException.java",
+        "source_sha256": "856666e789ef1b2b62860e9e47a5f99cc079d66cf98c9cc3e05da5bef8aed4d8",
+        "parse_ordinal": 5,
+        "kind": "constructor",
+        "tree_kind": "METHOD",
+        "element_kind": "CONSTRUCTOR",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.DecoderException",
+        "name": "<init>",
+        "erased_descriptor": "(Ljava/lang/Throwable;)V",
+        "declared_type": "(java.lang.Throwable)void",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 3388,
+          "end_utf16": 3464,
+          "start_line": 81,
+          "start_column_utf16": 5,
+          "sha256_utf8": "9fa154b180ef31b6b4530025e12ea7fbf1135c89ab03524d9f2dd945b9bb8b02"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 3435,
+          "end_utf16": 3464,
+          "start_line": 81,
+          "start_column_utf16": 52,
+          "sha256_utf8": "4ca7e531ae9e6ba840e8b5964fb1f4bf2776ecb5e8fba63bb4934a6afd08bb94"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": null,
+        "type_parameters": [],
+        "id_sha256": "476b74e804ab29c85b7be1a5986b8c15ba9ce9d896eb9ad55dea6b8154c76d0b"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00005_DecoderException.rs",
+          "sha256": "4b2f2dccb977c18b777e6a5fc58805d5f86e87246bf458891da2a07e90f265cf",
+          "line": 28,
+          "symbol": "new_throwable"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/Encoder.java",
+        "source_sha256": "22675a7b9594a975b3f544fb7c91cc65af93c84ac739142626b8c842cf7c9f08",
+        "parse_ordinal": 0,
+        "kind": "type",
+        "tree_kind": "INTERFACE",
+        "element_kind": "INTERFACE",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.Encoder",
+        "name": "Encoder",
+        "erased_descriptor": "Lorg/apache/commons/codec/Encoder;",
+        "declared_type": "org.apache.commons.codec.Encoder",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "abstract",
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1148,
+          "end_utf16": 1710,
+          "start_line": 28,
+          "start_column_utf16": 1,
+          "sha256_utf8": "17aac5c844ce0aca24a701d0291c05186099f7451cf081d8a937111cfc1d7fc8"
+        },
+        "body_or_initializer_span": null,
+        "has_source_body_or_initializer": false,
+        "written_type": null,
+        "type_parameters": [],
+        "written_name": "Encoder",
+        "enclosing_owner_binary": null,
+        "id_sha256": "2c07a23e3f53b7b0a4a6d58fa6c501014190a6bb80fe652b308ebc70f2da6326"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00006_Encoder.rs",
+          "sha256": "7df874634e443350cfdf2b27e057269c9911dd5a461abc0bba816bdc18b98315",
+          "line": 5,
+          "symbol": "Encoder"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/Encoder.java",
+        "source_sha256": "22675a7b9594a975b3f544fb7c91cc65af93c84ac739142626b8c842cf7c9f08",
+        "parse_ordinal": 1,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.Encoder",
+        "name": "encode",
+        "erased_descriptor": "(Ljava/lang/Object;)Ljava/lang/Object;",
+        "declared_type": "(java.lang.Object)java.lang.Object",
+        "parse_tree_modifier_flags": [],
+        "effective_modifiers": [
+          "abstract",
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1655,
+          "end_utf16": 1708,
+          "start_line": 41,
+          "start_column_utf16": 5,
+          "sha256_utf8": "f5efba9b663f845d239d9b98073b63560e230110ddd601e0a111a32c3fdcd4bd"
+        },
+        "body_or_initializer_span": null,
+        "has_source_body_or_initializer": false,
+        "written_type": "Object",
+        "type_parameters": [],
+        "id_sha256": "c565f2849159d4d59d46cf5a68c82cfaa0b8e32d1b32d619ffbacf07fe1a9476"
+      },
+      "review": "abstract slot and concrete dispatch",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00006_Encoder.rs",
+          "sha256": "7df874634e443350cfdf2b27e057269c9911dd5a461abc0bba816bdc18b98315",
+          "line": 6,
+          "symbol": "encode"
+        },
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 63,
+          "symbol": "encode_object"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/EncoderException.java",
+        "source_sha256": "3d17d5822ff2646eee472c6f3c4db661fd676d8e7139bf0c5fd7be5b3a0d7145",
+        "parse_ordinal": 0,
+        "kind": "type",
+        "tree_kind": "CLASS",
+        "element_kind": "CLASS",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.EncoderException",
+        "name": "EncoderException",
+        "erased_descriptor": "Lorg/apache/commons/codec/EncoderException;",
+        "declared_type": "org.apache.commons.codec.EncoderException",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1116,
+          "end_utf16": 3476,
+          "start_line": 25,
+          "start_column_utf16": 1,
+          "sha256_utf8": "9a37db4ece62233a907097a1b234b6115421e3d302e45b1a58203e0549e357d2"
+        },
+        "body_or_initializer_span": null,
+        "has_source_body_or_initializer": false,
+        "written_type": null,
+        "type_parameters": [],
+        "written_name": "EncoderException",
+        "enclosing_owner_binary": null,
+        "id_sha256": "fa22c4f9224cf4cbe2ef72c68093dd11aa45c9c16c6c23b8eaa36f7dbed1b165"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00007_EncoderException.rs",
+          "sha256": "64526f3e131c3828082850962a48219bc90b9d36abed11965e0065bf180c11e1",
+          "line": 3,
+          "symbol": "EncoderException"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/EncoderException.java",
+        "source_sha256": "3d17d5822ff2646eee472c6f3c4db661fd676d8e7139bf0c5fd7be5b3a0d7145",
+        "parse_ordinal": 1,
+        "kind": "field",
+        "tree_kind": "VARIABLE",
+        "element_kind": "FIELD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.EncoderException",
+        "name": "serialVersionUID",
+        "erased_descriptor": "J",
+        "declared_type": "long",
+        "parse_tree_modifier_flags": [
+          "final",
+          "private",
+          "static"
+        ],
+        "effective_modifiers": [
+          "final",
+          "private",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1348,
+          "end_utf16": 1396,
+          "start_line": 32,
+          "start_column_utf16": 5,
+          "sha256_utf8": "c81e8a3763697c4d381a23b6bd2d5e99b9cc5b06971b667752e60074e3846ad5"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 1393,
+          "end_utf16": 1395,
+          "start_line": 32,
+          "start_column_utf16": 50,
+          "sha256_utf8": "102d42b9cc007c87b1041173cfb4ccaa75f7761611ac4c11238e289e0283e42b"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "long",
+        "constant_value": 1,
+        "constant_value_boxed_kind": "java.lang.Long",
+        "id_sha256": "a70cec1221ec6f3f8829f7ef3c86a48c0d69cf2ccc812c5fc36866f8ac521184"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00007_EncoderException.rs",
+          "sha256": "64526f3e131c3828082850962a48219bc90b9d36abed11965e0065bf180c11e1",
+          "line": 8,
+          "symbol": "serial_version_u_i_d"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/EncoderException.java",
+        "source_sha256": "3d17d5822ff2646eee472c6f3c4db661fd676d8e7139bf0c5fd7be5b3a0d7145",
+        "parse_ordinal": 2,
+        "kind": "constructor",
+        "tree_kind": "METHOD",
+        "element_kind": "CONSTRUCTOR",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.EncoderException",
+        "name": "<init>",
+        "erased_descriptor": "()V",
+        "declared_type": "()void",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1624,
+          "end_utf16": 1657,
+          "start_line": 40,
+          "start_column_utf16": 5,
+          "sha256_utf8": "968be72be9e3bfff9d58dbec89b1a2c475d87f62a6bbca19c7d27be9bf311cec"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 1650,
+          "end_utf16": 1657,
+          "start_line": 40,
+          "start_column_utf16": 31,
+          "sha256_utf8": "9265619237dc049c9efd5c01a5c74a7e99db1a67aa7ef3e2e396e54563e1bc57"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": null,
+        "type_parameters": [],
+        "id_sha256": "09d7ffa91a37bcefd2aa1986671c5fc917562a0d2ee783c64fef15ecb0576b3d"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00007_EncoderException.rs",
+          "sha256": "64526f3e131c3828082850962a48219bc90b9d36abed11965e0065bf180c11e1",
+          "line": 10,
+          "symbol": "new"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/EncoderException.java",
+        "source_sha256": "3d17d5822ff2646eee472c6f3c4db661fd676d8e7139bf0c5fd7be5b3a0d7145",
+        "parse_ordinal": 3,
+        "kind": "constructor",
+        "tree_kind": "METHOD",
+        "element_kind": "CONSTRUCTOR",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.EncoderException",
+        "name": "<init>",
+        "erased_descriptor": "(Ljava/lang/String;)V",
+        "declared_type": "(java.lang.String)void",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1958,
+          "end_utf16": 2035,
+          "start_line": 50,
+          "start_column_utf16": 5,
+          "sha256_utf8": "f38253cd6c7e9ddf70a7acf6f6b355f39e498e494bced02026237db791c62ef9"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 2004,
+          "end_utf16": 2035,
+          "start_line": 50,
+          "start_column_utf16": 51,
+          "sha256_utf8": "f11768b9ef98f3fdf90fdda23a49c18f0c9239524743b774e83baa3476c4dca5"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": null,
+        "type_parameters": [],
+        "id_sha256": "e709a0b6968e26c32168279fb992b9da5236aefe0a84b1f49c1941f4530d0b5b"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00007_EncoderException.rs",
+          "sha256": "64526f3e131c3828082850962a48219bc90b9d36abed11965e0065bf180c11e1",
+          "line": 14,
+          "symbol": "new_string"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/EncoderException.java",
+        "source_sha256": "3d17d5822ff2646eee472c6f3c4db661fd676d8e7139bf0c5fd7be5b3a0d7145",
+        "parse_ordinal": 4,
+        "kind": "constructor",
+        "tree_kind": "METHOD",
+        "element_kind": "CONSTRUCTOR",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.EncoderException",
+        "name": "<init>",
+        "erased_descriptor": "(Ljava/lang/String;Ljava/lang/Throwable;)V",
+        "declared_type": "(java.lang.String,java.lang.Throwable)void",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 2694,
+          "end_utf16": 2801,
+          "start_line": 69,
+          "start_column_utf16": 5,
+          "sha256_utf8": "e076fbf501b69984b91dafdccfaa8c8568064e91e38453c6feb07f0717c2a347"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 2763,
+          "end_utf16": 2801,
+          "start_line": 69,
+          "start_column_utf16": 74,
+          "sha256_utf8": "292a2f0d73fdce760fa33456baedfb334cde839bdec4203ef2a0c6e6192bb034"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": null,
+        "type_parameters": [],
+        "id_sha256": "b165490f674eeb64e2a07948b20dac7eab867c028fdcf58ea4b748400289f5c3"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00007_EncoderException.rs",
+          "sha256": "64526f3e131c3828082850962a48219bc90b9d36abed11965e0065bf180c11e1",
+          "line": 21,
+          "symbol": "new_string_throwable"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/EncoderException.java",
+        "source_sha256": "3d17d5822ff2646eee472c6f3c4db661fd676d8e7139bf0c5fd7be5b3a0d7145",
+        "parse_ordinal": 5,
+        "kind": "constructor",
+        "tree_kind": "METHOD",
+        "element_kind": "CONSTRUCTOR",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.EncoderException",
+        "name": "<init>",
+        "erased_descriptor": "(Ljava/lang/Throwable;)V",
+        "declared_type": "(java.lang.Throwable)void",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 3398,
+          "end_utf16": 3474,
+          "start_line": 83,
+          "start_column_utf16": 5,
+          "sha256_utf8": "82f153e6e30933134d9aef1f042c42118b1f0e872ec512ee0c07edeca7d82cd2"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 3445,
+          "end_utf16": 3474,
+          "start_line": 83,
+          "start_column_utf16": 52,
+          "sha256_utf8": "4ca7e531ae9e6ba840e8b5964fb1f4bf2776ecb5e8fba63bb4934a6afd08bb94"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": null,
+        "type_parameters": [],
+        "id_sha256": "4ad159b09c6008a839294ed3347b91e7b5db013852328aa4dca996a47a0d68b3"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00007_EncoderException.rs",
+          "sha256": "64526f3e131c3828082850962a48219bc90b9d36abed11965e0065bf180c11e1",
+          "line": 28,
+          "symbol": "new_throwable"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 0,
+        "kind": "type",
+        "tree_kind": "CLASS",
+        "element_kind": "CLASS",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "BinaryCodec",
+        "erased_descriptor": "Lorg/apache/commons/codec/binary/BinaryCodec;",
+        "declared_type": "org.apache.commons.codec.binary.BinaryCodec",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1330,
+          "end_utf16": 10816,
+          "start_line": 35,
+          "start_column_utf16": 1,
+          "sha256_utf8": "e21d41f0006e2cd22d752ea611e4f48cc618c20afa55fb665b59cf99ccf51702"
+        },
+        "body_or_initializer_span": null,
+        "has_source_body_or_initializer": false,
+        "written_type": null,
+        "type_parameters": [],
+        "written_name": "BinaryCodec",
+        "enclosing_owner_binary": null,
+        "id_sha256": "1afb23cb48c3dd5b80ab219795c4134fe9868db230e684b47eac5c3aeaf56a2e"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 3,
+          "symbol": "BinaryCodec"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 1,
+        "kind": "field",
+        "tree_kind": "VARIABLE",
+        "element_kind": "FIELD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "EMPTY_CHAR_ARRAY",
+        "erased_descriptor": "[C",
+        "declared_type": "char[]",
+        "parse_tree_modifier_flags": [
+          "final",
+          "private",
+          "static"
+        ],
+        "effective_modifiers": [
+          "final",
+          "private",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1575,
+          "end_utf16": 1625,
+          "start_line": 41,
+          "start_column_utf16": 5,
+          "sha256_utf8": "6cb2f6c9f4cde9fe2bf08615442f1fa613e72e03dfcfd9d757da6c217dbe7a16"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 1622,
+          "end_utf16": 1624,
+          "start_line": 41,
+          "start_column_utf16": 52,
+          "sha256_utf8": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "char[]",
+        "constant_value": null,
+        "constant_value_boxed_kind": null,
+        "id_sha256": "b8823e5346eb42b6641d686d7097a6702db72fb1527d81b26e80f3ed8158e2f6"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 206,
+          "symbol": "__static_EMPTY_CHAR_ARRAY"
+        },
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 211,
+          "symbol": "__set_static_EMPTY_CHAR_ARRAY"
+        },
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 199,
+          "symbol": "__java_class_init_body"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 2,
+        "kind": "field",
+        "tree_kind": "VARIABLE",
+        "element_kind": "FIELD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "EMPTY_BYTE_ARRAY",
+        "erased_descriptor": "[B",
+        "declared_type": "byte[]",
+        "parse_tree_modifier_flags": [
+          "final",
+          "private",
+          "static"
+        ],
+        "effective_modifiers": [
+          "final",
+          "private",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1660,
+          "end_utf16": 1710,
+          "start_line": 44,
+          "start_column_utf16": 5,
+          "sha256_utf8": "adf53ca24f1f25728db85482976f046c8bb359a439b5b7af6407d6ae5ff1813a"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 1707,
+          "end_utf16": 1709,
+          "start_line": 44,
+          "start_column_utf16": 52,
+          "sha256_utf8": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "byte[]",
+        "constant_value": null,
+        "constant_value_boxed_kind": null,
+        "id_sha256": "b00d9d1051aef836047533f8004a30bdfbaf6976780085f5a52f9921defa8645"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 217,
+          "symbol": "__static_EMPTY_BYTE_ARRAY"
+        },
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 222,
+          "symbol": "__set_static_EMPTY_BYTE_ARRAY"
+        },
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 199,
+          "symbol": "__java_class_init_body"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 3,
+        "kind": "field",
+        "tree_kind": "VARIABLE",
+        "element_kind": "FIELD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "BIT_0",
+        "erased_descriptor": "I",
+        "declared_type": "int",
+        "parse_tree_modifier_flags": [
+          "final",
+          "private",
+          "static"
+        ],
+        "effective_modifiers": [
+          "final",
+          "private",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1753,
+          "end_utf16": 1788,
+          "start_line": 47,
+          "start_column_utf16": 5,
+          "sha256_utf8": "9b5642e44bd2e2f227ac63794ecfd7333f882df4780c1edc2fd09a0b13bb6d29"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 1786,
+          "end_utf16": 1787,
+          "start_line": 47,
+          "start_column_utf16": 38,
+          "sha256_utf8": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "int",
+        "constant_value": 1,
+        "constant_value_boxed_kind": "java.lang.Integer",
+        "id_sha256": "d2c7cc7cd3fe76a3be6be81912be16b90333a04af5eb7d5248e895019a1bf492"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 11,
+          "symbol": "BIT_0"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 4,
+        "kind": "field",
+        "tree_kind": "VARIABLE",
+        "element_kind": "FIELD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "BIT_1",
+        "erased_descriptor": "I",
+        "declared_type": "int",
+        "parse_tree_modifier_flags": [
+          "final",
+          "private",
+          "static"
+        ],
+        "effective_modifiers": [
+          "final",
+          "private",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1831,
+          "end_utf16": 1869,
+          "start_line": 50,
+          "start_column_utf16": 5,
+          "sha256_utf8": "402bfc91c010ab564dac63dea8fa651431b4a41e52044972905e99166f850850"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 1864,
+          "end_utf16": 1868,
+          "start_line": 50,
+          "start_column_utf16": 38,
+          "sha256_utf8": "e6bdd4a65e4b668e8fd8d4da89121dc2f865522c7925fffd1848dc3292426079"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "int",
+        "constant_value": 2,
+        "constant_value_boxed_kind": "java.lang.Integer",
+        "id_sha256": "a1cafc8133ca7fe5e50660f1f2b48497cdec9dbddcfba4d638bff50976e7a244"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 13,
+          "symbol": "BIT_1"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 5,
+        "kind": "field",
+        "tree_kind": "VARIABLE",
+        "element_kind": "FIELD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "BIT_2",
+        "erased_descriptor": "I",
+        "declared_type": "int",
+        "parse_tree_modifier_flags": [
+          "final",
+          "private",
+          "static"
+        ],
+        "effective_modifiers": [
+          "final",
+          "private",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1912,
+          "end_utf16": 1950,
+          "start_line": 53,
+          "start_column_utf16": 5,
+          "sha256_utf8": "048c67d92cd4b6acd31c1a9389b2cfbf5c6d31c0791445bd13365a7d75c89905"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 1945,
+          "end_utf16": 1949,
+          "start_line": 53,
+          "start_column_utf16": 38,
+          "sha256_utf8": "b03a82d312479eee2907c627ad3d9ba5dfb28f7c8b65b94ef9dc85999f1a2d77"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "int",
+        "constant_value": 4,
+        "constant_value_boxed_kind": "java.lang.Integer",
+        "id_sha256": "ef2cd3c2fe3431da839db5a8f58475d7f510794237557d21785451adcdfbd3d9"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 15,
+          "symbol": "BIT_2"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 6,
+        "kind": "field",
+        "tree_kind": "VARIABLE",
+        "element_kind": "FIELD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "BIT_3",
+        "erased_descriptor": "I",
+        "declared_type": "int",
+        "parse_tree_modifier_flags": [
+          "final",
+          "private",
+          "static"
+        ],
+        "effective_modifiers": [
+          "final",
+          "private",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 1993,
+          "end_utf16": 2031,
+          "start_line": 56,
+          "start_column_utf16": 5,
+          "sha256_utf8": "fb22ddb61ecdfebcef422ca2424121702477bdffa394494bcb280d390519d5cb"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 2026,
+          "end_utf16": 2030,
+          "start_line": 56,
+          "start_column_utf16": 38,
+          "sha256_utf8": "1ec89870d1d54b0f5870d24ac30b9567ac230e3abfeb73aa6d0358dd19a6306b"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "int",
+        "constant_value": 8,
+        "constant_value_boxed_kind": "java.lang.Integer",
+        "id_sha256": "c6c4e8f4c67073d13963328ddbed94e2fbd9f0b98be6e991915f6d00b6ccb21a"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 17,
+          "symbol": "BIT_3"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 7,
+        "kind": "field",
+        "tree_kind": "VARIABLE",
+        "element_kind": "FIELD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "BIT_4",
+        "erased_descriptor": "I",
+        "declared_type": "int",
+        "parse_tree_modifier_flags": [
+          "final",
+          "private",
+          "static"
+        ],
+        "effective_modifiers": [
+          "final",
+          "private",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 2074,
+          "end_utf16": 2112,
+          "start_line": 59,
+          "start_column_utf16": 5,
+          "sha256_utf8": "1c715a119b8ca83c59e0cb9cb447708a0be63787cdaa95279640fb96a9f012fe"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 2107,
+          "end_utf16": 2111,
+          "start_line": 59,
+          "start_column_utf16": 38,
+          "sha256_utf8": "bf9c4d8ecd7280186783365c73316cd064c58d6abdfe7ffbb79b6b99a21f56d0"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "int",
+        "constant_value": 16,
+        "constant_value_boxed_kind": "java.lang.Integer",
+        "id_sha256": "c77e19d3c8054f44eec5bdd2e6f7880c72c994b7a0cf8359e529d386a04b013d"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 19,
+          "symbol": "BIT_4"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 8,
+        "kind": "field",
+        "tree_kind": "VARIABLE",
+        "element_kind": "FIELD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "BIT_5",
+        "erased_descriptor": "I",
+        "declared_type": "int",
+        "parse_tree_modifier_flags": [
+          "final",
+          "private",
+          "static"
+        ],
+        "effective_modifiers": [
+          "final",
+          "private",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 2155,
+          "end_utf16": 2193,
+          "start_line": 62,
+          "start_column_utf16": 5,
+          "sha256_utf8": "8b7cc81704ad00ca2fb76b3314ae3c2f8a8eee93d575f0048aaad7af79aba534"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 2188,
+          "end_utf16": 2192,
+          "start_line": 62,
+          "start_column_utf16": 38,
+          "sha256_utf8": "a766b7b336b982ec85609aa5fe6b51e33e87b879398183ae546a96138a61402a"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "int",
+        "constant_value": 32,
+        "constant_value_boxed_kind": "java.lang.Integer",
+        "id_sha256": "f0cc6105c7e07d340944a977ff0cbdccd0d65b7902a8e9dee0024b4727bf9be2"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 21,
+          "symbol": "BIT_5"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 9,
+        "kind": "field",
+        "tree_kind": "VARIABLE",
+        "element_kind": "FIELD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "BIT_6",
+        "erased_descriptor": "I",
+        "declared_type": "int",
+        "parse_tree_modifier_flags": [
+          "final",
+          "private",
+          "static"
+        ],
+        "effective_modifiers": [
+          "final",
+          "private",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 2236,
+          "end_utf16": 2274,
+          "start_line": 65,
+          "start_column_utf16": 5,
+          "sha256_utf8": "ef6d1bcd0d5284807d29c173b2b22744fae71db1c9962c4ee03fa5fff89fd411"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 2269,
+          "end_utf16": 2273,
+          "start_line": 65,
+          "start_column_utf16": 38,
+          "sha256_utf8": "1af302cbcb594c73c489ac71a3dc19888e22ab2a73175576e9c2f6d0bd491640"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "int",
+        "constant_value": 64,
+        "constant_value_boxed_kind": "java.lang.Integer",
+        "id_sha256": "685cb4bbcb26996fe205598a6738a32a91229d13c538d448513ec138f54f3d4a"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 23,
+          "symbol": "BIT_6"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 10,
+        "kind": "field",
+        "tree_kind": "VARIABLE",
+        "element_kind": "FIELD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "BIT_7",
+        "erased_descriptor": "I",
+        "declared_type": "int",
+        "parse_tree_modifier_flags": [
+          "final",
+          "private",
+          "static"
+        ],
+        "effective_modifiers": [
+          "final",
+          "private",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 2317,
+          "end_utf16": 2355,
+          "start_line": 68,
+          "start_column_utf16": 5,
+          "sha256_utf8": "d9f1eb046f48431388c8c8c31f05eb2d6c859f5dcd82cd3124370f2a4409c714"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 2350,
+          "end_utf16": 2354,
+          "start_line": 68,
+          "start_column_utf16": 38,
+          "sha256_utf8": "d41c1e812186a1d9d4ba8a6aefe210f78b90b2852ba02e852f27167db36a527f"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "int",
+        "constant_value": 128,
+        "constant_value_boxed_kind": "java.lang.Integer",
+        "id_sha256": "e9ff2c323f928876c072c566c6f9500635c096f45b8d6c45afae4f69f00c2a1e"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 25,
+          "symbol": "BIT_7"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 11,
+        "kind": "field",
+        "tree_kind": "VARIABLE",
+        "element_kind": "FIELD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "BITS",
+        "erased_descriptor": "[I",
+        "declared_type": "int[]",
+        "parse_tree_modifier_flags": [
+          "final",
+          "private",
+          "static"
+        ],
+        "effective_modifiers": [
+          "final",
+          "private",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 2361,
+          "end_utf16": 2452,
+          "start_line": 70,
+          "start_column_utf16": 5,
+          "sha256_utf8": "d03e86c6eb570a86ff13666522afd127bc0f6c544dea0e038be8c3270ee08b18"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 2395,
+          "end_utf16": 2451,
+          "start_line": 70,
+          "start_column_utf16": 39,
+          "sha256_utf8": "24896a0c0f225de33306f486f39dcc2e78eb0f2c62ff2bf94df11f3a53452654"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "int[]",
+        "constant_value": null,
+        "constant_value_boxed_kind": null,
+        "id_sha256": "aeaa3087432e38ed719c4dce170961a84f0bb1e66795a8ac0bbb5f011c8d2358"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 228,
+          "symbol": "__static_BITS"
+        },
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 233,
+          "symbol": "__set_static_BITS"
+        },
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 199,
+          "symbol": "__java_class_init_body"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 12,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "fromAscii",
+        "erased_descriptor": "([B)[B",
+        "declared_type": "(byte[])byte[]",
+        "parse_tree_modifier_flags": [
+          "public",
+          "static"
+        ],
+        "effective_modifiers": [
+          "public",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 2744,
+          "end_utf16": 3511,
+          "start_line": 79,
+          "start_column_utf16": 5,
+          "sha256_utf8": "2ec182ef45a2feadfcc7c5eda068fc430dd8dafd7f51efe4cdeb09da7d37c6eb"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 2795,
+          "end_utf16": 3511,
+          "start_line": 79,
+          "start_column_utf16": 56,
+          "sha256_utf8": "2f56b9755f3c3321e0299e35b9f5515803e28afc067c9219e0e9e64d11a0064f"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "byte[]",
+        "type_parameters": [],
+        "id_sha256": "8f1dc27cde5fdd3a48463265b74ba7ada31f38a52efeab83a778660a7ac0048b"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 93,
+          "symbol": "from_ascii_byte_array"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 13,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "fromAscii",
+        "erased_descriptor": "([C)[B",
+        "declared_type": "(char[])byte[]",
+        "parse_tree_modifier_flags": [
+          "public",
+          "static"
+        ],
+        "effective_modifiers": [
+          "public",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 3803,
+          "end_utf16": 4590,
+          "start_line": 107,
+          "start_column_utf16": 5,
+          "sha256_utf8": "43b98baa9f2fcecf1a10da474819cb75cfe449e777ef1a12396f401e696fbbd6"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 3854,
+          "end_utf16": 4590,
+          "start_line": 107,
+          "start_column_utf16": 56,
+          "sha256_utf8": "15ff032228f33edd9101bf5d72db7e31f4cb438c534cc08d8d40f3955f9828a9"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "byte[]",
+        "type_parameters": [],
+        "id_sha256": "882c03aef3f9469a60f5bd8c94a82d0f42bba60b44d4912f05dbd4840e5927e8"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 116,
+          "symbol": "from_ascii_char_array"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 14,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "isEmpty",
+        "erased_descriptor": "([B)Z",
+        "declared_type": "(byte[])boolean",
+        "parse_tree_modifier_flags": [
+          "static"
+        ],
+        "effective_modifiers": [
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 4838,
+          "end_utf16": 4939,
+          "start_line": 135,
+          "start_column_utf16": 5,
+          "sha256_utf8": "c57330b1e171c9cac38026341f5e41469122fc445ee8322b76a815b1a2b04186"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 4881,
+          "end_utf16": 4939,
+          "start_line": 135,
+          "start_column_utf16": 48,
+          "sha256_utf8": "f6cc55cd19a3cdb57e0cf2a03535489a88c74b0423056ad294b320f2e9d6f33c"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "boolean",
+        "type_parameters": [],
+        "id_sha256": "4164f2c1f64fb7e45cc095be34773fa30e9ae7d5fba14c753bb5b3d36b7c5a39"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 139,
+          "symbol": "is_empty"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 15,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "toAsciiBytes",
+        "erased_descriptor": "([B)[B",
+        "declared_type": "(byte[])byte[]",
+        "parse_tree_modifier_flags": [
+          "public",
+          "static"
+        ],
+        "effective_modifiers": [
+          "public",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 5318,
+          "end_utf16": 6162,
+          "start_line": 148,
+          "start_column_utf16": 5,
+          "sha256_utf8": "760cec6f214876eedb8ab00e6adc82a6e0add6f07fee0252cf3bcb5ee8e3a6fa"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 5370,
+          "end_utf16": 6162,
+          "start_line": 148,
+          "start_column_utf16": 57,
+          "sha256_utf8": "e24659242a4dce465fc012106cfd89adab33431f9a0edb110d87eb54eb51331c"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "byte[]",
+        "type_parameters": [],
+        "id_sha256": "3e41905ea7847b6950b6b7585dac78a0017e712ad24f7508e695647566dce532"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 144,
+          "symbol": "to_ascii_bytes"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 16,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "toAsciiChars",
+        "erased_descriptor": "([B)[C",
+        "declared_type": "(byte[])char[]",
+        "parse_tree_modifier_flags": [
+          "public",
+          "static"
+        ],
+        "effective_modifiers": [
+          "public",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 6492,
+          "end_utf16": 7336,
+          "start_line": 179,
+          "start_column_utf16": 5,
+          "sha256_utf8": "17ac54f91218824c909ec63a4ed1d3e6d73886ffde745f90824706382ee40c41"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 6544,
+          "end_utf16": 7336,
+          "start_line": 179,
+          "start_column_utf16": 57,
+          "sha256_utf8": "8994b45200f305c88a7748597a1acfb7333e5e2525c0bc927ad1cf7124074de8"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "char[]",
+        "type_parameters": [],
+        "id_sha256": "6ed0873f8e28ad84c3141ab72243f236ace853588cf6c75a667b259edc2190bc"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 169,
+          "symbol": "to_ascii_chars"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 17,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "toAsciiString",
+        "erased_descriptor": "([B)Ljava/lang/String;",
+        "declared_type": "(byte[])java.lang.String",
+        "parse_tree_modifier_flags": [
+          "public",
+          "static"
+        ],
+        "effective_modifiers": [
+          "public",
+          "static"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 7666,
+          "end_utf16": 7772,
+          "start_line": 210,
+          "start_column_utf16": 5,
+          "sha256_utf8": "f8d293abc483243d10c79cb44ea2dbd8afbaa735ef59cf83bd91a1ea31c58ab6"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 7719,
+          "end_utf16": 7772,
+          "start_line": 210,
+          "start_column_utf16": 58,
+          "sha256_utf8": "c3cbe437588be6d5441e3ff530f3cf1b1a2eee768771a0e7249d4eda9253e731"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "String",
+        "type_parameters": [],
+        "id_sha256": "32ed5f8de02348c9897a69636a05efa04fb8d425ad6544ea025cf28aeb41f194"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 194,
+          "symbol": "to_ascii_string"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 18,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "decode",
+        "erased_descriptor": "([B)[B",
+        "declared_type": "(byte[])byte[]",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 8124,
+          "end_utf16": 8219,
+          "start_line": 222,
+          "start_column_utf16": 5,
+          "sha256_utf8": "9ed07160486b49608e2bd81589664a24af66ce92ceb2e0f63a36449dee9811f5"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 8179,
+          "end_utf16": 8219,
+          "start_line": 223,
+          "start_column_utf16": 46,
+          "sha256_utf8": "9a849cecf96c2a9a8e9a79db19f810b83d547b9fa0dcb154400dd0e0e9b60133"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "byte[]",
+        "type_parameters": [],
+        "id_sha256": "bb0804e760a88c729b9f1bb59885f66a63dc2f2cd8df47323e9cbc39eed8bb6e"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 27,
+          "symbol": "decode_byte_array"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 19,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "decode",
+        "erased_descriptor": "(Ljava/lang/Object;)Ljava/lang/Object;",
+        "declared_type": "(java.lang.Object)java.lang.Object",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 8673,
+          "end_utf16": 9201,
+          "start_line": 237,
+          "start_column_utf16": 5,
+          "sha256_utf8": "bf84cfce1c2a9440d27b4198f57374f93192806d13c0d599dfe81baa99fc8809"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 8752,
+          "end_utf16": 9201,
+          "start_line": 238,
+          "start_column_utf16": 70,
+          "sha256_utf8": "4015a8e72c0b4071af3d8b5f13829aa0f4fcddc931a3fc8465b3a0dd9b05269d"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "Object",
+        "type_parameters": [],
+        "id_sha256": "95257c958a119a6fac78af8e2224455a5f8436da9f719348c21c733ba2b3c6d1"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 35,
+          "symbol": "decode_object"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 20,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "encode",
+        "erased_descriptor": "([B)[B",
+        "declared_type": "(byte[])byte[]",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 9534,
+          "end_utf16": 9628,
+          "start_line": 262,
+          "start_column_utf16": 5,
+          "sha256_utf8": "dd27ed3bf371ed35366e405bb1f510ab569f265f84d4b57856c2e57915bd730c"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 9587,
+          "end_utf16": 9628,
+          "start_line": 263,
+          "start_column_utf16": 44,
+          "sha256_utf8": "8452bd9f4b8b1ea904fa08303e80e797836f8399ff7dd680f65bf26359f63198"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "byte[]",
+        "type_parameters": [],
+        "id_sha256": "a0f22a9e92b4c950bff2577f367a1dc38b712d62cdca6b8d2d55e01c487e7eea"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 55,
+          "symbol": "encode_byte_array"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 21,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "encode",
+        "erased_descriptor": "(Ljava/lang/Object;)Ljava/lang/Object;",
+        "declared_type": "(java.lang.Object)java.lang.Object",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 10038,
+          "end_utf16": 10284,
+          "start_line": 277,
+          "start_column_utf16": 5,
+          "sha256_utf8": "1165213cbfcb02c1c9fbb59959d19f5becfdaa7421d4bb0aca47ddde8aae45dc"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 10115,
+          "end_utf16": 10284,
+          "start_line": 278,
+          "start_column_utf16": 68,
+          "sha256_utf8": "46c7f73429149e1c9f5948da80f18ac625ed02dc473ce9f5e641c9d44a8ea8bb"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "Object",
+        "type_parameters": [],
+        "id_sha256": "9d6b21976bec9e35da51c16266c3aa96c81a41fba5b11af12c933ac9973db355"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 63,
+          "symbol": "encode_object"
+        }
+      ]
+    },
+    {
+      "original": {
+        "origin": "explicit_source",
+        "relative_path": "src/main/java/org/apache/commons/codec/binary/BinaryCodec.java",
+        "source_sha256": "7ad96e05075d0e2cf264af28e97afc35af3e440bb8f1ff29d2b8f011749cbf3d",
+        "parse_ordinal": 22,
+        "kind": "method",
+        "tree_kind": "METHOD",
+        "element_kind": "METHOD",
+        "element_resolved": true,
+        "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+        "name": "toByteArray",
+        "erased_descriptor": "(Ljava/lang/String;)[B",
+        "declared_type": "(java.lang.String)byte[]",
+        "parse_tree_modifier_flags": [
+          "public"
+        ],
+        "effective_modifiers": [
+          "public"
+        ],
+        "span": {
+          "valid": true,
+          "start_utf16": 10638,
+          "end_utf16": 10814,
+          "start_line": 293,
+          "start_column_utf16": 5,
+          "sha256_utf8": "3f487244e47af08f9bfdd989a5aa5eedad65da2b1c3dfceac4d8c83b93da3eb7"
+        },
+        "body_or_initializer_span": {
+          "valid": true,
+          "start_utf16": 10684,
+          "end_utf16": 10814,
+          "start_line": 293,
+          "start_column_utf16": 51,
+          "sha256_utf8": "82e7022cb96bea35dd95e97b846b84e3a4b9d3d5c04baabbbd5f9a7ef07fb759"
+        },
+        "has_source_body_or_initializer": true,
+        "written_type": "byte[]",
+        "type_parameters": [],
+        "id_sha256": "4e82dec739a544afcde380d2436e6b0f74682b2097694d9611c6b28726699598"
+      },
+      "review": "native declaration/body retained",
+      "generated": [
+        {
+          "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+          "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+          "line": 77,
+          "symbol": "to_byte_array"
+        }
+      ]
+    }
+  ],
+  "derived_constructor": {
+    "original": {
+      "origin": "javac_analyzed_not_explicit_parse_member",
+      "owner_binary": "org.apache.commons.codec.binary.BinaryCodec",
+      "kind": "CONSTRUCTOR",
+      "name": "<init>",
+      "type": "()void",
+      "erased_descriptor": "()V",
+      "effective_modifiers": [
+        "public"
+      ],
+      "has_javac_tree": true
+    },
+    "generated": {
+      "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/translation/generated-crate/src/generated/00008_BinaryCodec.rs",
+      "sha256": "e07e3f92d0a97fffe80e4ed0cc4a2a50cf25f3313512b796d0af080145b175c1",
+      "line": 88,
+      "symbol": "new"
+    }
+  },
+  "package_metadata_inputs": [
+    {
+      "relative_path": "src/main/java/org/apache/commons/codec/binary/package-info.java",
+      "sha256": "fd93fc31fcb236e324ae0f120a273ffda11fb0efbe715f46b532ad0bd36207df",
+      "package": "org.apache.commons.codec.binary",
+      "package_info": true,
+      "top_level_declaration_count": 0,
+      "unit_disposition": "no_source_type_declarations"
+    },
+    {
+      "relative_path": "src/main/java/org/apache/commons/codec/package-info.java",
+      "sha256": "20b15c885a05e987c7bb85134dca91e508b2628d5dd13de7eb0ca11fb1405428",
+      "package": "org.apache.commons.codec",
+      "package_info": true,
+      "top_level_declaration_count": 0,
+      "unit_disposition": "no_source_type_declarations"
+    }
+  ],
+  "callable_roots": 24,
+  "unsupported_original_production_declarations": [],
+  "review_notes": [
+    {
+      "path": "/data/henriksson/github/claude/new_java2rust/docs/evidence/commons-codec-binary-body-review.txt",
+      "sha256": "1d2546ab1643a01a4612d69fc101693aed0cceda5c2621b8cf9aa4ca8b5549e4"
+    },
+    {
+      "path": "/data/henriksson/github/claude/new_java2rust/docs/evidence/commons-codec-binary-runtime-review.txt",
+      "sha256": "0b2d256cc977449e62960c0c8007142c3d4578005ed92b5a6410b0e173066466"
+    }
+  ],
+  "preservation": "all three RNG and all five Ranking worlds passed on the same final producer",
+  "native_translation_accepted": true,
+  "acceptance_scope": {
+    "production_files": 9,
+    "original_resources": 0,
+    "explicit_declarations": 43,
+    "derived_constructors": 1,
+    "callable_roots": 24,
+    "whole_codec_accepted": false,
+    "whole_codec_outstanding": {
+      "production_files": 80,
+      "resources": 128
+    },
+    "execution_model": "closed analyzed AOT packet with recorded native providers; additional Java inputs require fresh analysis/translation"
+  },
+  "raw_diagnostic_counts": {
+    "unmodelled_types": 160,
+    "unmodelled_call_sites": 20,
+    "noop_facade_methods": 11,
+    "noop_facade_call_sites": 0,
+    "unmodelled_upcast_conversions": 59
+  },
+  "runtime_limits": [
+    "No whole-runtime or arbitrary foreign Rust ABI admission; inherited stack-trace, serialization and unmapped JDK operations are not admitted by this source slice.",
+    "Known SOURCE virtual message getters require an owning fallible callback bridge and currently produce explicit native implementation-repair diagnostics. The nine production files contain no such overrides.",
+    "Raw source payload formatting without its original owning header is not admitted; canonical Java header paths are used here.",
+    "Arbitrary untranslated Java supplied after translation has no compiled native executable input and is unsupported. Metadata names alone do not provide executable loading."
+  ],
+  "execution_receipts": [
+    {
+      "label": "normal-producer",
+      "path": "/big/temp/java2rust-codec-throwable-display-component-20261203-r5/RESULT.json",
+      "sha256": "9a4f06876af6c6f233b7d827914a2d382a970993484c0ae7de8df0f46e62bddc",
+      "status": "PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE",
+      "final_guards_equal": true,
+      "all_started_children_reaped": true
+    },
+    {
+      "label": "canonical-array-contracts",
+      "path": "/big/temp/java2rust-codec-canonical-arrays-component-20261203-r6/RESULT.json",
+      "sha256": "bf816b3bf04e4a11d22e2360fa0b9fdf85789cca6ad0ce4c1ad2c924b7300ccd",
+      "status": "PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE",
+      "final_guards_equal": true,
+      "all_started_children_reaped": true
+    },
+    {
+      "label": "full-baseline",
+      "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5/RESULT.json",
+      "sha256": "38535942396153c96186a2123b9eaf4ad665527dbbe3af65c8cd2e5a60e7bf8f",
+      "status": "COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE",
+      "final_guards_equal": true,
+      "all_started_children_reaped": true
+    },
+    {
+      "label": "parity",
+      "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5-parity/RESULT.json",
+      "sha256": "80bb2aa5fcea9a410fe7983c3ae345c1112246753cc4e7cef4355fbdf4c0608a",
+      "status": "PASS_CODEC_BINARY6633_DIAGNOSTIC_NOT_BODY_ADMISSION",
+      "final_guards_equal": true,
+      "all_started_children_reaped": true
+    },
+    {
+      "label": "repeat-parity",
+      "path": "/big/temp/java2rust-codec-binary-entry-20261203-r5-repeat-parity/RESULT.json",
+      "sha256": "6486ab3c60ea7b92c5bd662b7233cf91ea5a01e4c27cf9037ced0bb8dd451391",
+      "status": "PASS_CODEC_BINARY6633_DIAGNOSTIC_NOT_BODY_ADMISSION",
+      "final_guards_equal": true,
+      "all_started_children_reaped": true
+    },
+    {
+      "label": "preservation-driver",
+      "path": "/big/temp/java2rust-codec-final-preservation-20261203-r1-driver/RESULT.json",
+      "sha256": "4c6266b0ec84c99141edcb0cede4b0e4337f1e07c87cb2c2348ffe03ceae941d",
+      "status": "PASS_EIGHT_WORLD_BEHAVIORAL_PRESERVATION",
+      "final_guards_equal": true,
+      "all_started_children_reaped": true
+    }
+  ]
+}

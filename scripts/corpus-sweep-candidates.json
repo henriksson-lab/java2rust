@@ -199,7 +199,7 @@
       "resource_files": 0,
       "production_dependencies": [],
       "scope": "Complete BinaryCodec class, its six production dependencies and both package metadata files only; incremental nine-file slice, not whole Commons Codec acceptance. The full 80-file/128-resource Codec goal remains unfinished.",
-      "translator_baseline": "pending"
+      "translator_baseline": "reviewed-native-nine-file-delivery; see docs/commons-codec-binary-completion-audit.md; whole Codec remains unfinished"
     }
   ],
   "non_commons_reserve": [
