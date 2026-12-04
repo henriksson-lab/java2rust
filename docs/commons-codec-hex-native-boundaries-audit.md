@@ -1,6 +1,50 @@
 # Hex native boundary batch
 
-## Current verified checkpoint (2026-12-04)
+## Current verified checkpoint: array assignment and constant bridge (2026-12-04)
+
+`/tmp/java2rust-codec-hex-constant-assignment-component-20261204-r2` passes
+34 compiler contracts and nine native cases across eight hosts. Final source
+guards and process reaping pass; standalone hosts use `RUST_MIN_STACK=8388608`.
+Result SHA256: `1915809780c9c02192ff3e6f38a13d5011361dbe6142a0dd34a431551c8fe9d3`.
+Normal producer:
+`/tmp/java2rust-codec-hex-constant-assignment-build-20261204-r2/target/debug/new-java2rust`,
+SHA256 `f3281ea6847a833180091719c310f72a2c38ac96649021a0298005ed5e04201b`.
+Regular rlib SHA256:
+`8072a230418d48e3896aaacf8dc9aac6fea5f90b8cedbf6a72eec9b4daa1a8df`.
+
+The new array assignment probe verifies that checked Object-to-array recovery
+retains its physical header through local reassignment, return and reuse. It
+checks alias mutation, identity, null, wrong-class failure and single operand
+evaluation. The existing eight native cases also pass. The fix consumes the
+completed producer's physical slot and preserves it when rebuilding result
+wrappers; it adds no replacement array allocation or payload copy.
+
+The separate declaration product is now captured before raw TYPE binding and
+retained independently in the preparation receipt. A borrowed current-field
+view validates the exact program continuation, independent expected execution,
+complete source/path/role universe and original field bijection. Queries use
+actual owner/field membership. Tests cover preparation, merge, empty Summary
+units, preserved-ID mutations, copied fields, foreign metadata and context
+replacement. Missing metadata and derived-field queries remain explicit
+frontiers, never implicit Runtime classifications. TYPE success alone grants no
+constant authority. Initialization/emission consumers are **not yet wired**.
+
+Fresh whole-Hex measurement `/tmp/java2rust-codec-hex-current-20261204-r3`
+passes original javac, the 65-declaration census and generation of all ten files.
+Whole generated compilation now has **one error**: the legacy classifier emits
+`CharEncoding::UTF_8` as an associated constant. Both previous array adapter
+errors are gone. Final guards and process reaping pass. This remains diagnostic
+evidence, not whole-class compilation, native parity or completion acceptance.
+
+Next: thread the independently retained constant product through specific
+symbol-preparation/class-initialization producers and their settled copy layout,
+then signatures, usage and lowering. Keep Java ConstantValue distinct from Rust
+materialization: enum constants are not Java constant variables. The known null
+Charset, cast-message, ByteBuffer Object-provider and whole-Hex oracle/runtime
+audits remain pending. No new full BinaryCodec/RNG/Ranking acceptance run is
+claimed. The unrelated array-erasure candidate remains unadopted.
+
+## Previous owning-text checkpoint (2026-12-04)
 
 `/tmp/java2rust-codec-hex-owning-component-20261204-r10` passes all 30 compiler
 contracts and eight native cases across seven hosts. Final source guards and

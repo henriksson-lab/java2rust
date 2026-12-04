@@ -303,6 +303,10 @@ impl VerifiedSourceConstantCensus {
         self.environment.execution == other.environment.execution
             && self.environment == other.environment
     }
+    pub(super) fn matches_environment(&self, environment: &VerifiedOriginalEnvironment) -> bool {
+        self.environment.execution == environment.execution
+            && self.environment.as_ref() == environment
+    }
 }
 
 fn named_fields<'a>(types: &'a [TypeDecl], out: &mut Vec<(&'a TypeDecl, &'a FieldDecl)>) {

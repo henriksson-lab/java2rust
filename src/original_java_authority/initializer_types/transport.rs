@@ -4,6 +4,9 @@
 use super::*;
 use crate::java_ir::*;
 use binding::InitializerTypeContext;
+#[path = "constant_fields.rs"]
+mod constant_fields;
+pub(crate) use constant_fields::{CurrentSourceConstants, current_source_constants};
 #[derive(Clone,PartialEq)]
 struct InitializerInputFrame {path:PathBuf,role:OriginalTypeUnitRole}
 #[derive(Clone,PartialEq)]

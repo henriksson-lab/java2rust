@@ -41,6 +41,9 @@ mod native_throwable_init_cause;
 #[path = "lower_native_primitive_array_cast.rs"]
 mod native_primitive_array_cast;
 #[cfg(test)]
+#[path = "lower_native_array_assignment_contracts.rs"]
+mod native_array_assignment_contracts;
+#[cfg(test)]
 #[path = "lower_native_throwable_ingress_contracts.rs"]
 mod native_throwable_ingress_contracts;
 #[cfg(test)]
@@ -13076,12 +13079,22 @@ fn clear_result_projection_from_constructed_optional(expr: RustExpr) -> RustExpr
     match expr {
         RustExpr::Shaped {
             shape: RustExprShape::ResultPropagated,
+            actual,
             expr,
-            ..
         } => match *expr {
-            RustExpr::Try(inner) if rust_expr_is_constructed_some(&inner) => *inner,
-            inner if rust_expr_is_constructed_some(&inner) => inner,
-            inner => RustExpr::shaped(RustExprShape::ResultPropagated, inner),
+            RustExpr::Try(inner) if rust_expr_is_constructed_some(&inner) => {
+                match actual {
+                    Some(actual) => RustExpr::shaped_as(RustExprShape::OptionalConstructed, Some(*actual), *inner),
+                    None => *inner,
+                }
+            }
+            inner if rust_expr_is_constructed_some(&inner) => {
+                match actual {
+                    Some(actual) => RustExpr::shaped_as(RustExprShape::OptionalConstructed, Some(*actual), inner),
+                    None => inner,
+                }
+            }
+            inner => RustExpr::shaped_as(RustExprShape::ResultPropagated, actual.map(|shape| *shape), inner),
         },
         RustExpr::Try(inner) if rust_expr_is_constructed_some(&inner) => *inner,
         other => other,
@@ -23613,14 +23626,16 @@ fn wrap_optional_assignment_value_if_needed(
     // A selected slot producer may surround its completed value with ordered
     // initialization work. Its exact produced slot remains authoritative even
     // though the outer expression is no longer syntactically Some(handle).
-    // Comparing the complete shape avoids borrowing completion from a payload,
-    // another allocation domain or an otherwise different destination.
-    if lowered_value.recorded_slot_shape() == Some(target)
-        && matches!(lowered_value.recorded_shape(), Some(
+    // This is a whole-value proof, never an optional element projection.
+    // The produced slot can differ in identity or mutability from the local
+    // destination. Convert from that physical slot instead of re-inferring
+    // the Java cast's pre-recovery Vec and losing its canonical array header.
+    if matches!(lowered_value.recorded_shape(), Some(
             RustExprShape::SlotAdapted | RustExprShape::OptionalConstructed
             | RustExprShape::ResultPropagated | RustExprShape::ResultPanicRecovered))
+        && let Some(produced) = lowered_value.recorded_slot_shape().cloned()
     {
-        return lowered_value;
+        return apply_expr_to_slot_via_plan(lowered_value, produced, &slot, ctx.facts);
     }
     let lowered_value = clear_result_projection_from_constructed_optional(lowered_value);
     if target.view==ViewShape::ReferenceArray

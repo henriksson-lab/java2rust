@@ -1012,6 +1012,17 @@ COHORTS['native-codec-hex-native-boundaries-tail-diagnostic'] = {
     name: COHORTS['native-codec-hex-native-boundaries'][name]
     for name in ('native_character_digit_contracts', 'buffer_wrap_constructor_contracts')
 }
+COHORTS['native-codec-hex-constant-assignment'] = {
+    'native_primitive_array_cast_assignment_contracts': None,
+    **COHORTS['native-codec-hex-owning-contracts'],
+}
+UNIT_CONTRACTS['native-codec-hex-constant-assignment'] = [
+    *UNIT_CONTRACTS['native-codec-hex-owning-contracts'],
+    'lower::native_array_assignment_contracts::original_checked_array_cast_keeps_its_header_through_local_assignment',
+    'lower::native_array_assignment_contracts::clearing_optional_result_projection_retains_the_completed_physical_slot',
+    'original_java_authority::initializer_types::transport::constant_fields::tests::constant_current_view_joins_explicit_values_through_preparation_merge_and_zero_field_units',
+    'original_java_authority::initializer_types::transport::constant_fields::tests::constant_current_view_rejects_same_id_mutations_and_foreign_owned_execution',
+]
 UNIT_CONTRACTS['native-codec-inherited-throwable-display'] = [
     'lower::source_throwable_display::contracts::' + name for name in (
         'inherited_throwable_text_uses_original_owner_and_logical_native_base',

@@ -3,11 +3,13 @@
 Current override (2026-12-04): the goal service still has the complete pinned
 Commons Codec Hex ten-file Native delivery active. Follow
 `docs/commons-codec-hex-delivery-goal.md` and the current checkpoint in
-`docs/commons-codec-hex-native-boundaries-audit.md`. Thirty compiler contracts
-and eight native boundary cases pass; whole Hex still has three compilation
-errors and no whole-class parity acceptance. Declaration constants need a
-current-program phase handoff; the Object-to-byte-array cast needs its existing
-owning header preserved through slot conversion. Do not return to CLI.
+`docs/commons-codec-hex-native-boundaries-audit.md`. Thirty-four compiler contracts
+and nine native boundary cases pass; whole Hex has one compilation error and no
+whole-class parity acceptance. The Object-to-byte-array assignment preserves its
+existing header. Constant declarations have an independent, verified borrowed
+current-program bridge, but initialization/signature/usage/emission consumers
+still use the legacy classifier and require a coherent phase integration. Do
+not return to CLI.
 
 The user requested a different piece; XXHash32 was selected and its proposed
 objective saved in `docs/commons-codec-xxhash32-delivery-goal.md`. Goal creation

@@ -1884,6 +1884,9 @@ fn declaration_header_demand(ty: &TypeDecl) -> bool {
 #[derive(Debug)]
 pub(crate) struct OriginalTypeCensusReceipt {
     frames: Vec<OriginalTypeUnitFrame>,
+    // Independent declaration metadata, captured before TYPE binding. Missing
+    // or unsupported joins remain explicit; they never imply Runtime fields.
+    source_constants: Option<Result<std::sync::Arc<crate::original_java_authority::VerifiedSourceConstantCensus>, String>>,
     // Captured only from whole exact raw parser images before binding. These
     // policies carry no TYPE/body permission and cannot be supplied by a caller.
     raw_value_origin_policies: Vec<(String, bool)>,
@@ -2046,6 +2049,9 @@ pub(crate) struct PreparedOriginalMethod<'a> {
     pub(crate) method: &'a MethodDecl,
 }
 impl PreparedOriginalTypeUnits {
+    pub(crate) fn source_constants(&self) -> Result<&std::sync::Arc<crate::original_java_authority::VerifiedSourceConstantCensus>, String> {
+        self._census.source_constants()
+    }
     pub(crate) fn has_owned_class_literal_authority(&self) -> bool {
         self._census.class_literals.is_some()
     }
@@ -2258,6 +2264,15 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     units: &mut [(&mut Program, &str)],
     binding: Option<OriginalTypeContextBinding<'_>>,
 ) -> Result<OriginalTypeCensusReceipt, Vec<String>> {
+    let source_constants = binding.map(|binding| {
+        if binding.units.len() != units.len() {
+            return Err("constant declaration path/role census length mismatch".into());
+        }
+        let inputs = units.iter().zip(binding.units).map(|((program, source), (path, role))|
+            OriginalTypeSelectionInput { path: *path, role: *role, source, program: &**program }
+        ).collect::<Vec<_>>();
+        binding.context.validate_raw_units(&inputs)?.source_constants()
+    });
     // This is the last raw-input boundary. Neither prepared AST names nor
     // companion equals/hash contexts can create an executable TYPE receipt.
     let class_literals = (|| -> Result<Option<Vec<PreparedClassLiteralIdentity>>, String> {
@@ -2350,12 +2365,17 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     }).collect();
     let bound_units = units.iter().map(|(program, source)|
         ((**program).clone(), (*source).to_owned())).collect();
-    Ok(OriginalTypeCensusReceipt { frames, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners, class_literals })
+    Ok(OriginalTypeCensusReceipt { frames, source_constants, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners, class_literals })
 }
 /// Exact namespace assembly used by the owning translation entry point.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum PreparedNamespaceMerge { Empty, PrimaryInput }
 impl OriginalTypeCensusReceipt {
+    pub(crate) fn source_constants(&self) -> Result<&std::sync::Arc<crate::original_java_authority::VerifiedSourceConstantCensus>, String> {
+        self.source_constants.as_ref()
+            .ok_or_else(|| "owned constant declaration metadata unavailable".to_string())?
+            .as_ref().map_err(Clone::clone)
+    }
     pub(crate) fn hierarchy_owner_scope(&self,units:&[(&Program,&str,crate::original_java_authority::OriginalTypeUnitRole)])
         ->Option<crate::original_java_authority::PreparedOriginalHierarchyOwners>{
         self.hierarchy_owners.as_ref()?.prepare(units).ok()
