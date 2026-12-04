@@ -1023,6 +1023,24 @@ UNIT_CONTRACTS['native-codec-hex-constant-assignment'] = [
     'original_java_authority::initializer_types::transport::constant_fields::tests::constant_current_view_joins_explicit_values_through_preparation_merge_and_zero_field_units',
     'original_java_authority::initializer_types::transport::constant_fields::tests::constant_current_view_rejects_same_id_mutations_and_foreign_owned_execution',
 ]
+COHORTS['native-codec-hex-constant-consumers'] = {
+    'native_constant_initialization_contracts': None,
+    **COHORTS['native-codec-hex-constant-assignment'],
+}
+UNIT_CONTRACTS['native-codec-hex-constant-consumers'] = [
+    *UNIT_CONTRACTS['native-codec-hex-constant-assignment'],
+    'class_initialization::tests::settled_copy_layout_survives_runtime_initializer_becoming_rust_const_syntax',
+    'class_initialization::tests::settled_copy_layout_rejects_replaced_field_declaration_without_partial_refresh',
+    'class_initialization::tests::layout_catalog_includes_nested_and_local_types_and_rejects_clones',
+    'class_initialization::constant_tests::owned_runtime_alias_is_initialized_and_failed_frame_does_not_partially_materialize',
+    'item_assembly::source_constant_materialization_contracts::owned_metadata_controls_materialization_without_initializer_guesses',
+    'item_assembly::source_constant_materialization_contracts::explicit_unowned_compatibility_keeps_legacy_overrides',
+    'signature::source_constant_contracts::owned_constant_contracts_drive_storage_nullability_and_shape_environment',
+    'signature::source_constant_contracts::owned_constant_pending_is_a_signature_diagnostic',
+    'usage::class_initialization_effects::owned_constant_tests::owned_constant_graph_runtime_alias_triggers_and_true_constant_does_not',
+    'lower::constant_initialization_contracts::owned_nonconstant_boxed_initializer_executes_its_original_field_store',
+]
+COHORTS['native-codec-hex-constant-consumers-runtime'] = dict(COHORTS['native-codec-hex-constant-consumers'])
 UNIT_CONTRACTS['native-codec-inherited-throwable-display'] = [
     'lower::source_throwable_display::contracts::' + name for name in (
         'inherited_throwable_text_uses_original_owner_and_logical_native_base',
@@ -1726,6 +1744,7 @@ def main():
                 'tests/owning_source_producer_ingress_contracts.rs',  # reviewed original-analysis production recipe only
                 'tests/source_throwable_owner_contracts.rs',  # reviewed original-analysis request only; Java inputs/assertions unchanged
                 'tests/native_erased_array_argument_contracts.rs',  # reviewed exact oracle fixture paths only; Java/native assertions unchanged
+                'tests/native_constant_initialization_contracts.rs',  # reviewed exact oracle fixture path only; Java/native assertions unchanged
                 'tests/native_primitive_array_policy_alias_contracts.rs',  # reviewed removal of unselected process bootstrap from thin caller only
                 'tests/native_primitive_array_policy_factory_contracts.rs',  # reviewed removal of unselected process bootstrap from thin caller only
                 'tests/fixtures/native_erased_array_argument/ErasedArrayArgumentOracle.java',  # oracle reports the existing successful run result; no production/translated fixture changes

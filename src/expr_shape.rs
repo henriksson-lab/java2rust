@@ -153,6 +153,7 @@ mod source_binding_alias_contracts {
 #[derive(Debug, Clone, Default)]
 pub struct ShapeEnv {
     types: TypeEnv,
+    field_materialization_errors: Vec<String>,
     rejected_field_initializer_scope: bool,
     local_shapes: HashMap<String, RustSlotShape>,
     field_shapes: HashMap<String, RustSlotShape>,
@@ -220,6 +221,12 @@ pub struct ShapeEnv {
 }
 
 impl ShapeEnv {
+    pub(crate) fn field_materialization_errors(&self) -> &[String] {
+        &self.field_materialization_errors
+    }
+    pub(crate) fn record_field_materialization_error(&mut self, reason:String) {
+        self.field_materialization_errors.push(reason);
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -4183,6 +4190,18 @@ fn shape_env_for_type_with_fields(
     let source_static_field_rust_names = crate::java_naming::source_static_field_rust_names(ty);
     for member in &ty.members {
         if let Member::Field(field) = member {
+            let constant_materialization = match signatures.field_materialization(ty, field) {
+                Ok(crate::signature::SignatureFieldMaterialization::Owned { materialization, .. }) =>
+                    !matches!(materialization, crate::item_assembly::StaticFieldMaterialization::RuntimeStorage),
+                Ok(crate::signature::SignatureFieldMaterialization::UnownedCompatibility) =>
+                    crate::item_assembly::static_final_field_has_associated_const(ty, field),
+                Err(reason) => {
+                    env.field_materialization_errors.push(format!("{}::{}: {reason}", ty.name, field.name));
+                    // Pending authority must not silently register this field
+                    // as either a constant or an admitted runtime location.
+                    continue;
+                }
+            };
             let shape = signatures.required_declared_field_shape(ty, field);
             let field_shape_java_ty = shape.java_ty.clone();
             let instance_access_name = source_instance_field_rust_names
@@ -4193,7 +4212,7 @@ fn shape_env_for_type_with_fields(
                 .get(&field.name)
                 .cloned()
                 .unwrap_or_else(|| field.name.clone());
-            if crate::item_assembly::static_final_field_has_associated_const(ty, field) {
+            if constant_materialization {
                 env.insert_type_field_shape_with_java_type(
                     &ty.name,
                     field.name.clone(),

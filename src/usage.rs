@@ -2590,8 +2590,10 @@ pub(crate) fn build_call_graph_with_source_callback_symbols(
             }
         }
     });
+    let constants=crate::source_constant_plan::SourceConstantViews::from_prepared(
+        source_symbols.prepared_original_types(), &[program]);
     let mut graph = CallGraph::default();
-    graph.initialization = class_initialization_effects::InitializationEffects::build(program, facts);
+    graph.initialization = class_initialization_effects::InitializationEffects::build(program, facts, &constants);
     for key in graph.initialization.ensures.clone() { graph.nodes.insert(key); }
     class_initialization_effects::install_plan_edges(&mut graph);
     graph.source_lambda_frame = Some(SourceLambdaFrame {
@@ -2605,7 +2607,7 @@ pub(crate) fn build_call_graph_with_source_callback_symbols(
     let constructor_owners = crate::constructor_targets::OwnerIndex::new(program);
     graph.constructor_namespace=Some(constructor_owners.namespace());
     for ty in &program.types {
-        build_type_call_graph(ty, program, source_symbols, &constructor_owners, &mut graph, facts, callbacks);
+        build_type_call_graph(ty, program, source_symbols, &constructor_owners, &constants, &mut graph, facts, callbacks);
     }
     graph
 }
@@ -2881,6 +2883,7 @@ fn build_type_call_graph(
     program: &Program,
     source_symbols: &crate::resolve::SourceSymbols,
     constructor_owners: &crate::constructor_targets::OwnerIndex<'_>,
+    constants: &crate::source_constant_plan::SourceConstantViews<'_>,
     graph: &mut CallGraph,
     facts: &FactSet,
     callbacks: Option<&crate::source_callbacks::SourceCallbackPlan>,
@@ -2920,6 +2923,7 @@ fn build_type_call_graph(
                         program,
                         source_symbols,
                         constructor_owners,
+                        constants,
                         callable_env(&[], &[], &[]),
                     );
                     context.source_callbacks = callbacks;
@@ -2952,6 +2956,7 @@ fn build_type_call_graph(
                         program,
                         source_symbols,
                         constructor_owners,
+                        constants,
                         callable_env(
                             &method.params,
                             &method.type_params,
@@ -3019,6 +3024,7 @@ fn build_type_call_graph(
                         program,
                         source_symbols,
                         constructor_owners,
+                        constants,
                         callable_env(&ctor.params, &ctor.type_params, &ctor.type_param_bounds),
                     );
                     context.source_callbacks = callbacks;
@@ -3026,7 +3032,7 @@ fn build_type_call_graph(
                 }
             }
             Member::Type(nested) => {
-                build_type_call_graph(nested, program, source_symbols, constructor_owners, graph, facts, callbacks)
+                build_type_call_graph(nested, program, source_symbols, constructor_owners, constants, graph, facts, callbacks)
             }
             _ => {}
         }
@@ -3052,7 +3058,7 @@ fn build_type_call_graph(
 
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct CallGraphBuildContext<'a> {
     current_type: String,
     internal_methods: HashSet<String>,
@@ -3060,6 +3066,7 @@ struct CallGraphBuildContext<'a> {
     program: &'a Program,
     source_symbols: &'a crate::resolve::SourceSymbols,
     constructor_owners: &'a crate::constructor_targets::OwnerIndex<'a>,
+    constants: &'a crate::source_constant_plan::SourceConstantViews<'a>,
     source_callbacks: Option<&'a crate::source_callbacks::SourceCallbackPlan>,
     callback_parameters: HashMap<String, (CallableKey, JavaType)>,
     return_type: Option<JavaType>,
@@ -3081,6 +3088,7 @@ impl<'a> CallGraphBuildContext<'a> {
         program: &'a Program,
         source_symbols: &'a crate::resolve::SourceSymbols,
         constructor_owners: &'a crate::constructor_targets::OwnerIndex<'a>,
+        constants: &'a crate::source_constant_plan::SourceConstantViews<'a>,
         type_env: TypeEnv,
     ) -> Self {
         Self {
@@ -3090,6 +3098,7 @@ impl<'a> CallGraphBuildContext<'a> {
             program,
             source_symbols,
             constructor_owners,
+            constants,
             source_callbacks: None,
             callback_parameters: HashMap::new(),
             return_type: None,
@@ -3112,6 +3121,7 @@ impl<'a> CallGraphBuildContext<'a> {
             program: self.program,
             source_symbols: self.source_symbols,
             constructor_owners: self.constructor_owners,
+            constants: self.constants,
             source_callbacks: self.source_callbacks,
             callback_parameters: self.callback_parameters.clone(),
             return_type: None,
@@ -3413,6 +3423,7 @@ fn collect_call_graph_edges_from_stmt(
             context.program,
             context.source_symbols,
             context.constructor_owners,
+            context.constants,
             graph,
             facts,
             context.source_callbacks,

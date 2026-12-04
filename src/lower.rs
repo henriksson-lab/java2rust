@@ -44,6 +44,9 @@ mod native_primitive_array_cast;
 #[path = "lower_native_array_assignment_contracts.rs"]
 mod native_array_assignment_contracts;
 #[cfg(test)]
+#[path = "lower_constant_initialization_contracts.rs"]
+mod constant_initialization_contracts;
+#[cfg(test)]
 #[path = "lower_native_throwable_ingress_contracts.rs"]
 mod native_throwable_ingress_contracts;
 #[cfg(test)]
@@ -276,7 +279,7 @@ use crate::facts::{
 use crate::item_assembly::{
     CloneRequirementCache, constructor_default_field_value_with_facts,
     constructor_function_shell_with_facts_and_support_contexts, constructor_return_body,
-    delegating_constructor_return_body, impl_items_for_type_with_static_partition,
+    delegating_constructor_return_body,
     method_function_shell_with_facts_exception_plan_and_support_contexts,
     rust_use_name_for_source_type, static_storage_initial_fallback_value,
     struct_item_for_type_with_facts_representations_and_support_context,
@@ -431,6 +434,7 @@ struct InitializerLowerTypeScope<'a> {
 #[derive(Debug, Clone, Copy)]
 struct LowerCtx<'a> {
     native_capability_refusals: &'a std::cell::RefCell<std::collections::BTreeSet<String>>,
+    source_constants: Option<&'a crate::source_constant_plan::SourceConstantViews<'a>>,
     jvm_receiver_body: Option<&'a crate::jvm_existing_receiver::BodyPlan<'a>>,
     jvm_world_body: Option<&'a crate::jvm_operation_plan::BoundBodyPlan<'a, 'a>>,
     jvm_completion_scope: bool,
@@ -1227,8 +1231,16 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         crate::constructor_targets::OwnerIndex::with_namespace(support_local_type_program,namespace)
     }else{crate::constructor_targets::OwnerIndex::new(support_local_type_program)};
     let native_capability_refusals = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let source_constants = crate::source_constant_plan::SourceConstantViews::from_prepared(
+        callable_context.prepared_original_types.as_ref(),
+        &[program, support_local_type_program, source_summary_type_program],
+    );
+    if let Err(reason) = source_constants.validate() {
+        native_capability_refusals.borrow_mut().insert(format!("constant phase: {reason}"));
+    }
     let ctx = LowerCtx {
         native_capability_refusals: &native_capability_refusals,
+        source_constants: Some(&source_constants),
         constructor_owners:Some(&constructor_owners),
         prepared_original_types: callable_context.prepared_original_types.as_ref(),
         source_throwable_ancestry: None,
@@ -3595,9 +3607,90 @@ fn static_storage_accessor_for_name(name: &str, env: &ShapeEnv, ctx: LowerCtx) -
         .unwrap_or(value)
 }
 
+fn with_lowering_constant_frame<R>(
+    ctx: LowerCtx,
+    query: impl FnOnce(&crate::source_constant_plan::SourceConstantViews<'_>) -> Result<R, String>,
+) -> Result<R, String> {
+    if let Some(constants) = ctx.source_constants { return query(constants); }
+    if ctx.prepared_original_types.is_some_and(|prepared|prepared.has_owned_source_constant_authority()) {
+        return Err("owned constant read lacks its current lowering frame".into());
+    }
+    let compatibility = crate::source_constant_plan::SourceConstantViews::from_census(None, &[]);
+    query(&compatibility)
+}
+
+fn source_static_field_materialization(
+    owner:&TypeDecl,field:&FieldDecl,ctx:LowerCtx,
+)->Result<crate::item_assembly::StaticFieldMaterialization,String>{
+    if !field.modifiers.contains(&Modifier::Static) || !field.modifiers.contains(&Modifier::Final) {
+        return Ok(crate::item_assembly::StaticFieldMaterialization::RuntimeStorage);
+    }
+    with_lowering_constant_frame(ctx,|constants|crate::item_assembly::static_field_materialization(owner,field,constants))
+}
+
+fn source_static_field_uses_constant_materialization(owner:&TypeDecl,field:&FieldDecl,ctx:LowerCtx)->bool {
+    match source_static_field_materialization(owner,field,ctx) {
+        Ok(crate::item_assembly::StaticFieldMaterialization::RuntimeStorage)=>false,
+        Ok(_)=>true,
+        Err(reason)=>{ctx.native_capability_refusals.borrow_mut().insert(format!("constant {}::{}: {reason}",owner.name,field.name));false},
+    }
+}
+
+fn source_requires_initialization(owner:&TypeDecl,ctx:LowerCtx)->bool {
+    match with_lowering_constant_frame(ctx,|constants|crate::class_initialization::requires_initialization_with_constants(owner,constants)) {
+        Ok(required)=>required,
+        Err(reason)=>{ctx.native_capability_refusals.borrow_mut().insert(format!("initialization {}: {reason}",owner.name));false},
+    }
+}
+
+fn source_associated_consts_for_type(
+    owner:&TypeDecl,overrides:&std::collections::BTreeMap<String,RustExpr>,support:&Program,ctx:LowerCtx,
+)->Vec<crate::rust_ir::RustAssociatedConst>{
+    match with_lowering_constant_frame(ctx,|constants|crate::item_assembly::associated_consts_for_type_with_constants(owner,overrides,support,constants)) {
+        Ok(values)=>values,
+        Err(reason)=>{ctx.native_capability_refusals.borrow_mut().insert(format!("constant declarations {}: {reason}",owner.name));Vec::new()},
+    }
+}
+
+fn source_impl_items_for_type_with_static_partition(
+    owner:&TypeDecl,instance:Vec<RustFunction>,statics:Vec<RustFunction>,support:&Program,
+    representations:Option<&RepresentationPlan>,overrides:&std::collections::BTreeMap<String,RustExpr>,ctx:LowerCtx,
+)->Vec<RustItem>{
+    match with_lowering_constant_frame(ctx,|constants|crate::item_assembly::impl_items_for_type_with_static_partition_and_constants(
+        owner,instance,statics,support,representations,overrides,constants,
+    )) {
+        Ok(items)=>items,
+        Err(reason)=>{ctx.native_capability_refusals.borrow_mut().insert(format!("constant declarations {}: {reason}",owner.name));Vec::new()},
+    }
+}
+
+fn source_metadata_string_constant_read(owner:&TypeDecl,field:&FieldDecl,ctx:LowerCtx)->Option<RustExpr>{
+    if !field.modifiers.contains(&Modifier::Static) || !field.modifiers.contains(&Modifier::Final) { return None; }
+    let constants=ctx.source_constants?;
+    let crate::source_constant_plan::FieldConstantSelection::Owned(
+        crate::original_java_authority::SourceConstantValue::Constant(crate::original_java_authority::FieldConstantValue::String(units))
+    )=constants.field(owner,field).ok()? else{return None};
+    if !ctx.facts.java_string_identity_representation {
+        ctx.native_capability_refusals.borrow_mut().insert("native String constant getter requires the selected String header".into());
+        return Some(RustExpr::Raw("compile_error!(\"native String constant getter requires the selected String header\")".into()));
+    }
+    let text=function_call_projection(RustExpr::path(["JavaUtf16","from_units"]),vec![RustExpr::VecLiteral(
+        units.iter().map(|unit|RustExpr::Literal(format!("{unit}u16"))).collect(),
+    )]);
+    Some(RustExpr::shaped_as(RustExprShape::SlotAdapted,Some(value_shape(JavaType::String)),
+        function_call_projection(RustExpr::path(["JavaString","intern_literal"]),vec![text])))
+}
+
+fn source_initializer_statement_field<'a>(owner:&'a TypeDecl,ordinal:usize,ctx:LowerCtx)->Option<&'a FieldDecl>{
+    match with_lowering_constant_frame(ctx,|constants|crate::class_initialization::initializer_statement_field_with_constants(owner,ordinal,constants)) {
+        Ok(field)=>field,
+        Err(reason)=>{ctx.native_capability_refusals.borrow_mut().insert(format!("initializer {}: {reason}",owner.name));None},
+    }
+}
+
 fn static_storage_target_returns_result(target: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
     static_storage_field_decl_for_expr(target, env, ctx).is_some_and(|(owner, field)|
-        !crate::item_assembly::static_final_field_has_associated_const(owner, field)
+        !source_static_field_uses_constant_materialization(owner, field, ctx)
             && ctx.call_graph.class_initialization_required(&owner.name))
 }
 
@@ -3745,7 +3838,12 @@ fn seed_context_type_fields_for_type(
                     .get(&field.name)
                     .cloned()
                     .unwrap_or_else(|| field.name.clone());
-                if crate::item_assembly::static_final_field_has_associated_const(ty, field) {
+                let constant_materialization=match signatures.field_materialization(ty,field) {
+                    Ok(crate::signature::SignatureFieldMaterialization::Owned{materialization,..})=>!matches!(materialization,crate::item_assembly::StaticFieldMaterialization::RuntimeStorage),
+                    Ok(crate::signature::SignatureFieldMaterialization::UnownedCompatibility)=>crate::item_assembly::static_final_field_has_associated_const(ty,field),
+                    Err(reason)=>{env.record_field_materialization_error(format!("{}::{}: {reason}",ty.name,field.name));continue;},
+                };
+                if constant_materialization {
                     if authoritative {
                         env.insert_preferred_static_field_shape_for_owner_with_access_name(
                             &ty.name,
@@ -3860,7 +3958,7 @@ fn seed_inherited_method_declaring_fields(env: &mut ShapeEnv, ty: &TypeDecl, ctx
                 .signatures
                 .required_declared_field_shape(declaring_ty, field);
             let access = static_storage_rust_field_name_for_owner(declaring_ty, &field.name);
-            if crate::item_assembly::static_final_field_has_associated_const(declaring_ty, field) {
+            if source_static_field_uses_constant_materialization(declaring_ty, field, ctx) {
                 env.insert_preferred_static_field_shape_for_owner_with_access_name(
                     &declaring_ty.name,
                     field.name.clone(),
@@ -4053,14 +4151,13 @@ fn lower_type(
             }
         }
         statics.extend(static_storage_accessor_functions_for_type(ty, ctx));
-        file.items.extend(impl_items_for_type_with_static_partition(
+        file.items.extend(source_impl_items_for_type_with_static_partition(
             ty,
             Vec::new(),
             statics,
             ctx.support_local_type_program,
             Some(ctx.representations),
-            &associated_const_value_overrides_for_type(ty, ctx),
-        ));
+            &associated_const_value_overrides_for_type(ty, ctx), ctx));
         file.items
             .extend(source_hierarchy_dispatch_items_for_type(ty, ctx));
         // The owning carrier still exists for this abstract declaration.
@@ -4130,11 +4227,10 @@ fn lower_type(
                 .collect::<Vec<_>>();
             functions.extend(enum_lowering::constructors(ty, ctx));
             functions.extend(static_storage_accessor_functions_for_type(ty, ctx));
-            let associated_consts = crate::item_assembly::associated_consts_for_type(
+            let associated_consts = source_associated_consts_for_type(
                 ty,
                 &associated_const_value_overrides_for_type(ty, ctx),
-                ctx.support_local_type_program,
-            );
+                ctx.support_local_type_program, ctx);
             if !functions.is_empty() || !associated_consts.is_empty() {
                 file.items.push(RustItem::Impl(RustImpl {
                     target: crate::java_naming::rust_name_for_java_named_type(&ty.name),
@@ -4352,14 +4448,13 @@ fn lower_type(
     }
     let associated_const_value_overrides = associated_const_value_overrides_for_type(ty, ctx);
     let emitted_method_names = functions.iter().map(|method| method.name.clone()).collect();
-    file.items.extend(impl_items_for_type_with_static_partition(
+    file.items.extend(source_impl_items_for_type_with_static_partition(
         ty,
         functions,
         static_functions,
         ctx.support_local_type_program,
         Some(ctx.representations),
-        &associated_const_value_overrides,
-    ));
+        &associated_const_value_overrides, ctx));
     if construction_only {
         // The raw abstract base supplies layout/construction; valid runtime
         // objects are its concrete descendants (or anonymous implementations).
@@ -6995,9 +7090,8 @@ fn lower_interface_static_namespace(
     file.items.push(RustItem::Impl(RustImpl {
         target: owner,
         trait_name: None,
-        associated_consts: crate::item_assembly::associated_consts_for_type(
-            ty, &associated_const_value_overrides_for_type(ty, ctx), ctx.support_local_type_program,
-        ),
+        associated_consts: source_associated_consts_for_type(
+            ty, &associated_const_value_overrides_for_type(ty, ctx), ctx.support_local_type_program, ctx),
         functions,
     }));
 
@@ -7405,7 +7499,7 @@ fn static_storage_field_items_for_type(ty: &TypeDecl, ctx: LowerCtx, runtime_fra
                 return None;
             };
             if !field.modifiers.contains(&Modifier::Static)
-                || crate::item_assembly::static_final_field_has_associated_const(ty, field)
+                || source_static_field_uses_constant_materialization(ty, field, ctx)
                 || source_java_enum_constant_field(ty, field)
             {
                 return None;
@@ -7460,7 +7554,7 @@ fn static_storage_accessor_functions_for_type(ty: &TypeDecl, ctx: LowerCtx) -> V
                 return None;
             };
             if !field.modifiers.contains(&Modifier::Static)
-                || crate::item_assembly::static_final_field_has_associated_const(ty, field)
+                || source_static_field_uses_constant_materialization(ty, field, ctx)
                 || source_java_enum_constant_field(ty, field)
             {
                 return None;
@@ -7549,7 +7643,7 @@ fn class_init_function_for_type(ty: &TypeDecl, ctx: LowerCtx) -> Option<RustFunc
                 RustExpr::Try(Box::new(call))
             } else { call };
             initializer_body.push(RustStmt::Expr(call));
-        } else if crate::class_initialization::requires_initialization(ty) {
+        } else if source_requires_initialization(ty, ctx) {
             initializer_body.push(RustStmt::Expr(crate::unsupported::compile_error_expr(
                 "SOURCE initialization requires its materialized raw callable",
             )));
@@ -7713,7 +7807,7 @@ fn static_field_uses_final_shared_reference_storage(
     field.modifiers.contains(&Modifier::Static)
         && field.modifiers.contains(&Modifier::Final)
         && field.initializer.is_some()
-        && !crate::class_initialization::requires_initialization(owner)
+        && !source_requires_initialization(owner, ctx)
         && matches!(&field.ty, JavaType::Named { name, .. }
             if find_context_type_by_key(ctx.program, name)
                 .or_else(|| SourceContextOwnerKey::new(name).find_context_type(ctx))
@@ -7921,6 +8015,14 @@ fn static_storage_initial_value_expr(
     let Some(initializer) = field.initializer.as_ref() else {
         return static_storage_initial_fallback_value(shape, ctx.facts);
     };
+    let payload = shape.optional_element_type().unwrap_or_else(||shape.java_ty.clone());
+    if crate::effective_facts::EffectiveFacts::new(ctx.facts).native_boxed_number_primitive(&payload).is_some() {
+        // A nonconstant wrapper field stores a Java reference. Literal and
+        // platform-constant shortcuts below describe primitive carriers;
+        // ordinary assignment conversion owns boxing and its cached identity.
+        let env=static_initializer_shape_env(ty,ctx);
+        return lower_expr_for_slot(initializer,&env,Slot::Assignment(shape.clone()),ctx);
+    }
     if matches!(initializer,Expr::ArrayInitializer(_)) && shape.view==ViewShape::ReferenceArray {
         let env=static_initializer_shape_env(ty,ctx);
         return lower_expr_for_slot(initializer,&env,Slot::Assignment(shape.clone()),ctx);
@@ -7958,6 +8060,10 @@ fn static_storage_initial_value_expr(
         Expr::Literal(Literal::Null) if shape.optional_element_type().is_some() => {
             return typed_none_for_slot(&Slot::Return(shape.clone()), ctx)
                 .unwrap_or_else(|| RustExpr::path(["None"]));
+        }
+        Expr::Literal(_) if !matches!(payload,JavaType::Primitive(_)) => {
+            let env=static_initializer_shape_env(ty,ctx);
+            return lower_expr_for_slot(initializer,&env,Slot::Assignment(shape.clone()),ctx);
         }
         Expr::Literal(literal) => literal_expr(literal),
         Expr::Var(_, _) => {
@@ -8416,10 +8522,11 @@ fn static_storage_reference_expr(
         None => current_ty,
     };
     let field = crate::java_naming::source_static_field_decl(owner_ty, field_name)?;
+    if let Some(value)=source_metadata_string_constant_read(owner_ty,field,ctx){return Some(value);}
     let member = static_const_reference_name_for_type(owner_ty, field_name);
     let owner = (owner_name.is_some() || owner_ty.kind == TypeKind::Interface)
         .then(|| source_static_owner_use_name(owner_ty, ctx));
-    if crate::item_assembly::static_final_field_has_associated_const(owner_ty, field) {
+    if source_static_field_uses_constant_materialization(owner_ty, field, ctx) {
         return Some(match owner {
             Some(owner) => owner_associated_path_projection(&owner, &member),
             None => self_associated_path_projection(&member),
@@ -8509,12 +8616,13 @@ fn static_string_storage_reference_expr(
         None => current_ty,
     };
     let field = crate::java_naming::source_static_field_decl(owner_ty, field_name)?;
+    if let Some(value)=source_metadata_string_constant_read(owner_ty,field,ctx){return Some(value);}
     if !matches!(field.ty, JavaType::String) {
         return None;
     }
     let member = static_const_reference_name_for_type(owner_ty, field_name);
     let owner = owner_name.map(|_| source_static_owner_use_name(owner_ty, ctx));
-    if crate::item_assembly::static_final_field_has_associated_const(owner_ty, field) {
+    if source_static_field_uses_constant_materialization(owner_ty, field, ctx) {
         let path = if let Some(owner) = owner {
             owner_associated_path_projection(&owner, &member)
         } else {
@@ -21214,9 +21322,18 @@ fn lower_class_initializer_field_step(
     let owner=ctx.current_class_initializer_owner?;
     let method=ctx.current_method_decl.filter(|method|crate::class_initialization::is_initializer(method))?;
     if !method.body.as_ref().is_some_and(|actual|std::ptr::eq(actual,block)){return None;}
-    if !matches!(crate::class_initialization::ordered_initializers(owner).get(ordinal),
-        Some(crate::class_initialization::InitializationStep::Field(_))){return None;}
-    let Some(field)=crate::class_initialization::initializer_statement_field(owner,ordinal)else{
+    let field_step=with_lowering_constant_frame(ctx,|constants| {
+        Ok(matches!(crate::class_initialization::ordered_initializers_with_constants(owner,constants)?.get(ordinal),
+            Some(crate::class_initialization::InitializationStep::Field(_))))
+    });
+    match field_step {
+        Ok(true)=>{}, Ok(false)=>return None,
+        Err(reason)=>{
+            ctx.native_capability_refusals.borrow_mut().insert(reason);
+            return Some(RustStmt::Expr(crate::unsupported::compile_error_expr("class initializer constant layout is pending")));
+        }
+    }
+    let Some(field)=source_initializer_statement_field(owner,ordinal, ctx)else{
         return Some(RustStmt::Expr(crate::unsupported::compile_error_expr("class initializer field execution lost its original producer")));
     };
     // Stateful enum constants have their own original allocation/header
@@ -21240,6 +21357,9 @@ fn lower_block_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Vec<RustStmt> {
+    for reason in env.field_materialization_errors() {
+        ctx.native_capability_refusals.borrow_mut().insert(reason.clone());
+    }
     lower_statements_with_refinements(
         &block.statements, Some(block), env, wrap_returns_in_ok, ctx, refinements,
     )
@@ -24456,7 +24576,10 @@ fn native_class_literal_original_context(
     let shared = crate::class_initialization::initializer(owner)?;
     if method.span != shared.span || method.body != shared.body || method.original_type_context.is_some() { return None; }
     let body = method.body.as_ref()?;
-    let steps = crate::class_initialization::ordered_initializers(owner);
+    let steps = match with_lowering_constant_frame(ctx,|constants|crate::class_initialization::ordered_initializers_with_constants(owner,constants)) {
+        Ok(steps)=>steps,
+        Err(reason)=>{ctx.native_capability_refusals.borrow_mut().insert(reason);return None;},
+    };
     if body.statements.len() != steps.len() { return None; }
     for (ordinal, (step, statement)) in steps.iter().zip(&body.statements).enumerate() {
         match (step, statement) {
@@ -24464,7 +24587,7 @@ fn native_class_literal_original_context(
                 if in_expr(value, ty, origin, true) =>
             {
                 // Enum allocations may use the ordinary statement dispatcher.
-                let field = crate::class_initialization::initializer_statement_field(owner, ordinal)?;
+                let field = source_initializer_statement_field(owner, ordinal, ctx)?;
                 let expected = field_context(field)?;
                 return (&expected == site.executable_context()).then_some(expected);
             }
@@ -41559,9 +41682,8 @@ fn lower_expr_with_refinements_impl(
                 && env.local_type(name).is_none()
                 && lexical_source_field_decl(name, ctx).is_some_and(|(owner, field, _)| {
                     field.modifiers.contains(&Modifier::Static)
-                        && !crate::item_assembly::static_final_field_has_associated_const(
-                            owner, field,
-                        )
+                        && !source_static_field_uses_constant_materialization(
+                            owner, field, ctx)
                 })
             {
                 static_storage_accessor_for_name(name, env, ctx)
@@ -44352,6 +44474,7 @@ fn lower_imported_java_enum_constant(
 fn lower_lexical_static_constant(name: &str, env: &ShapeEnv, ctx: LowerCtx) -> Option<RustExpr> {
     if let Some((owner_ty, field, declared_on_current_type)) = lexical_source_field_decl(name, ctx)
     {
+        if let Some(value)=source_metadata_string_constant_read(owner_ty,field,ctx){return Some(value);}
         // Java field lookup is case-sensitive and considers instance and
         // static declarations together.  In particular, an exact instance
         // field `x` must win over a static field `X` that happens to share the
@@ -44360,7 +44483,7 @@ fn lower_lexical_static_constant(name: &str, env: &ShapeEnv, ctx: LowerCtx) -> O
         // import of the same spelling.
         if !field.modifiers.contains(&Modifier::Static)
             || !matches!(field.ty, JavaType::Primitive(_) | JavaType::String)
-            || !crate::item_assembly::static_final_field_has_associated_const(owner_ty, field)
+            || !source_static_field_uses_constant_materialization(owner_ty, field, ctx)
         {
             return None;
         }
@@ -44380,8 +44503,9 @@ fn lower_lexical_static_constant(name: &str, env: &ShapeEnv, ctx: LowerCtx) -> O
         let ty = find_context_type_decl_by_erased_name(ctx, owner)
             .or_else(|| SourceContextOwnerKey::new(owner).find_context_type(ctx))?;
         let field = crate::java_naming::source_static_field_decl(ty, name)?;
+        if let Some(value)=source_metadata_string_constant_read(ty,field,ctx){return Some(value);}
         if field.ty != JavaType::String
-            || !crate::item_assembly::static_final_field_has_associated_const(ty, field)
+            || !source_static_field_uses_constant_materialization(ty, field, ctx)
         {
             return None;
         }
@@ -44395,7 +44519,7 @@ fn lower_lexical_static_constant(name: &str, env: &ShapeEnv, ctx: LowerCtx) -> O
     let matching_constant = |ty: &TypeDecl| {
         let field = crate::java_naming::source_static_field_decl(ty, name)?;
         (matches!(field.ty, JavaType::Primitive(_) | JavaType::String)
-            && crate::item_assembly::static_final_field_has_associated_const(ty, field))
+            && source_static_field_uses_constant_materialization(ty, field, ctx))
         .then(|| field.name.clone())
     };
 
@@ -44427,6 +44551,7 @@ fn lower_lexical_static_constant(name: &str, env: &ShapeEnv, ctx: LowerCtx) -> O
             &static_const_reference_name_for_type(ty, &field_name),
         );
         let field = crate::java_naming::source_static_field_decl(ty, &field_name)?;
+        if let Some(value)=source_metadata_string_constant_read(ty,field,ctx){return Some(value);}
         return Some(source_constant_read_projection(value, &field.ty, ctx));
     }
     None
@@ -44511,7 +44636,7 @@ fn current_anonymous_lexical_static_field<'a>(query:&str,ctx:LowerCtx<'a>)->Opti
 fn anonymous_static_storage_place(name:&str,env:&ShapeEnv,ctx:LowerCtx<'_>)->Option<StaticStorageUpdatePlan>{
     if env.local_type(name).is_some()||env.local_shape(name).is_some(){return None;}
     let(owner,field)=current_anonymous_lexical_static_field(name,ctx)?;
-    if crate::item_assembly::static_final_field_has_associated_const(owner,field){return None;}
+    if source_static_field_uses_constant_materialization(owner,field, ctx){return None;}
     let rust_owner=source_static_owner_use_name(owner,ctx);
     let access=static_storage_rust_field_name_for_owner(owner,&field.name);
     Some(StaticStorageUpdatePlan{
@@ -44530,7 +44655,7 @@ fn seed_anonymous_lexical_static_fields(env:&mut ShapeEnv,ty:&TypeDecl,ctx:Lower
         let shape=ctx.signatures.field_shape(&owner.name,&field.name).unwrap().clone();
         let access=static_storage_rust_field_name_for_owner(owner,&field.name);
         env.insert_type_field_shape(&owner.name,field.name.clone(),shape.clone());
-        if crate::item_assembly::static_final_field_has_associated_const(owner,field){
+        if source_static_field_uses_constant_materialization(owner,field, ctx){
             env.insert_preferred_static_field_shape_for_owner_with_access_name(&owner.name,field.name.clone(),access,shape);
         }else{
             env.insert_type_static_storage_field_shape_with_access_name(&owner.name,field.name.clone(),access.clone(),shape.clone());
@@ -48638,7 +48763,7 @@ fn captured_plain_assignment_value_route(target:&Expr,env:&ShapeEnv,ctx:LowerCtx
     if anonymous_static_storage_place(name,env,ctx).is_some(){return true;}
     let Some((owner,field,_))=lexical_source_field_decl(name,ctx) else{return false;};
     if !field.modifiers.contains(&Modifier::Static)
-        || crate::item_assembly::static_final_field_has_associated_const(owner,field)
+        || source_static_field_uses_constant_materialization(owner,field, ctx)
         || !ctx.source_emission.contains_declaration(owner)
         || ctx.signatures.field_shape(&owner.name,&field.name).is_none()
     {return false;}
@@ -48688,7 +48813,7 @@ fn capture_local_static_assignment_place(
         field.modifiers.contains(&Modifier::Static).then_some((declaring,field))
     })).flatten();
     if let Some((owner,field))=declaration {
-        if crate::item_assembly::static_final_field_has_associated_const(owner,field){return None;}
+        if source_static_field_uses_constant_materialization(owner,field, ctx){return None;}
         let shape=ctx.signatures.required_declared_field_shape(owner,field);
         let rust_owner=source_static_owner_use_name(owner,ctx);
         let access=static_storage_rust_field_name_for_owner(owner,&field.name);
@@ -52656,11 +52781,12 @@ fn lower_source_associated_const_field_access(
     let Some((owner_ty,field_decl))=selected else {
         if crate::resolve::trace_field_owner_enabled(){crate::resolve::trace_field_owner_stage("constant-declaration-none",format_args!("owner={:?} field={:?}",owner.chars().take(160).collect::<String>(),field.chars().take(160).collect::<String>()));}return None;
     };
-    let constant=crate::item_assembly::static_final_field_has_associated_const(owner_ty,field_decl);
+    let constant=source_static_field_uses_constant_materialization(owner_ty,field_decl, ctx);
     if crate::resolve::trace_field_owner_enabled(){crate::resolve::trace_field_owner_stage("constant-declaration",format_args!("owner={:?} field={:?} static={} final={} field_origin={} owner_origin={} associated_constant={constant}",owner_ty.name.chars().take(160).collect::<String>(),field_decl.name.chars().take(160).collect::<String>(),field_decl.modifiers.contains(&Modifier::Static),field_decl.modifiers.contains(&Modifier::Final),field_decl.original_type_use.is_some(),owner_ty.source_names.as_ref().is_some_and(|n|n.original_declaration.is_some())));}
     if !constant {
         return None;
     }
+    if let Some(value)=source_metadata_string_constant_read(owner_ty,field_decl,ctx){return Some(value);}
     let rust_owner = emitted_static_storage_rust_owner(&owner_ty.name, ctx);
     let rust_field_name =
         crate::java_naming::source_static_field_rust_name(owner_ty, &field_decl.name);
@@ -53806,7 +53932,7 @@ fn lower_selected_source_static_storage_field_access(
     let Some((owner, declaration)) = find_static_storage_owner_field(
         &selected.declaring_owner, &selected.java_name, ctx,
     ) else { return Some(unsupported()); };
-    if crate::item_assembly::static_final_field_has_associated_const(owner, declaration)
+    if source_static_field_uses_constant_materialization(owner, declaration, ctx)
         || ctx.representations.java_enum_variant_path_for_label(
             &owner.name, &declaration.name,
         ).is_some()
@@ -53883,7 +54009,7 @@ fn lower_declared_static_storage_field_access(
         .representations
         .java_enum_variant_path_for_label(&owner_ty.name, &field_decl.name)
         .is_some()
-        || crate::item_assembly::static_final_field_has_associated_const(owner_ty, field_decl)
+        || source_static_field_uses_constant_materialization(owner_ty, field_decl, ctx)
     {
         return None;
     }
@@ -53949,7 +54075,7 @@ fn static_field_access_is_associated_const(owner: &str, field: &str, ctx: LowerC
     preferred_static_storage_context_type(owner, ctx)
         .and_then(|owner_ty| {
             crate::java_naming::source_static_field_decl(owner_ty, field).map(|decl| {
-                crate::item_assembly::static_final_field_has_associated_const(owner_ty, decl)
+                source_static_field_uses_constant_materialization(owner_ty, decl, ctx)
             })
         })
         .unwrap_or(false)
@@ -54658,7 +54784,7 @@ fn qualified_static_storage_assignment_plan(
         return None;
     };
     if let Some((owner, declaration)) = static_storage_field_decl_for_expr(target, env, ctx) {
-        if crate::item_assembly::static_final_field_has_associated_const(owner, declaration) {
+        if source_static_field_uses_constant_materialization(owner, declaration, ctx) {
             return None;
         }
         return Some(QualifiedStaticStorageAssignmentPlan {
@@ -86275,9 +86401,8 @@ fn arraycopy_operands_allow_deferred_plain_places(
                     true
                 } else if let Some((owner, field, _)) = lexical_source_field_decl(name, ctx) {
                     !field.modifiers.contains(&Modifier::Static)
-                        || crate::item_assembly::static_final_field_has_associated_const(
-                            owner, field,
-                        )
+                        || source_static_field_uses_constant_materialization(
+                            owner, field, ctx)
                 } else {
                     env.is_instance_field(name)
                 }
@@ -126605,7 +126730,7 @@ fn lower_static_native_collection_mutation_call(
         return None;
     }
     let mut stmts = Vec::new();
-    if crate::class_initialization::requires_initialization(owner) {
+    if source_requires_initialization(owner, ctx) {
         stmts.push(RustStmt::Expr(function_call_projection(
             owner_associated_path_projection(
                 &crate::java_naming::rust_name_for_java_named_type(&owner.name),
@@ -143258,6 +143383,7 @@ class CallbackHolder {
         let liveness = Box::leak(Box::new(crate::liveness::LivenessAnalysis::default()));
         LowerCtx {
         native_capability_refusals: Box::leak(Box::new(std::cell::RefCell::new(std::collections::BTreeSet::new()))),
+        source_constants: None,
         prepared_original_types: None,
         source_throwable_ancestry: None,
         runtime_frame: None, // Test-only detached expression context; no file frame claim.
@@ -155854,6 +155980,7 @@ class NumericBox {
         let env = ShapeEnv::default();
         let ctx = LowerCtx {
         native_capability_refusals: Box::leak(Box::new(std::cell::RefCell::new(std::collections::BTreeSet::new()))),
+        source_constants: None,
         prepared_original_types: None,
         source_throwable_ancestry: None,
         runtime_frame: None, // Test-only detached expression context; no file frame claim.

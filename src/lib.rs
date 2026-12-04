@@ -275,6 +275,7 @@ mod source_callbacks;
 mod source_producer_ingress;
 mod source_callback_erasure;
 mod source_constant_values;
+mod source_constant_plan;
 mod source_emission;
 mod source_generic_allocations;
 mod source_interface_refs;

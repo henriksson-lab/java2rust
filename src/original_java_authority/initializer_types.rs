@@ -10,6 +10,7 @@ pub(in crate::original_java_authority) use binding::{project as project_body_typ
 mod transport;
 pub use transport::InitializerProgramContext;
 pub(crate) use transport::{CurrentSourceConstants, current_source_constants};
+pub(crate) use transport::{prepare_source_symbol_program,prepare_source_symbol_names,materialize_source_class_initializers,prepare_resolver_declaration_surface,assign_source_local_bindings,prepare_resolver_declaration_names};
 pub(crate) use transport::{summary as initializer_summary_declarations,optional as normalize_initializer_optional,context_names as assign_initializer_context_names,capture as capture_initializer_program,lift_anonymous as lift_initializer_anonymous,resolve as resolve_initializer_program,CurrentInitializerTypeScope,ResolverInitializerPermit,ResolverInitializerExpressionSite,ResolverInitializerOwner,ResolverInitializerScope,current_scope as current_initializer_scope,bind_raw_units as bind_original_raw_units, prepare as prepare_initializer_unit, prepare_with_scopes as prepare_initializer_unit_with_scopes, normalize_binders as normalize_initializer_binders, duplicate_names as normalize_initializer_duplicate_names, merge as merge_initializer_units};
 pub(crate) use binding::{InitializerTypeContext,OriginalInitializerTypeSelection,has_exact_raw_binding};
 pub(super) fn raw_initializer_values(program:&crate::java_ir::Program)->Vec<crate::java_ir::InstanceInitializerDecl>{

@@ -174,6 +174,194 @@ pub(crate) fn ordered_initializers(ty: &TypeDecl) -> Vec<InitializationStep<'_>>
     }
     steps
 }
+/// Java ConstantValue classification is independent of the Rust expression
+/// representation selected by item assembly. Failed owned membership is an error.
+pub(crate) fn ordered_initializers_with_constants<'a>(
+    ty: &'a TypeDecl,
+    constants: &crate::source_constant_plan::SourceConstantViews<'_>,
+) -> Result<Vec<InitializationStep<'a>>, String> {
+    use crate::source_constant_plan::FieldConstantSelection;
+    use crate::original_java_authority::SourceConstantValue;
+    constants.validate()?;
+    let mut runtime = Vec::new();
+    for member in &ty.members {
+        if let Member::Field(field) = member {
+            let needs_store = match constants.field(ty, field)? {
+                FieldConstantSelection::Owned(SourceConstantValue::Constant(_)) => false,
+                FieldConstantSelection::Owned(SourceConstantValue::NotConstant) => true,
+                FieldConstantSelection::UnownedCompatibility =>
+                    !crate::item_assembly::static_final_field_has_associated_const(ty, field),
+            };
+            runtime.push(needs_store);
+        }
+    }
+    let mut field_ordinal = 0;
+    let mut steps = Vec::new();
+    for index in 0..=ty.members.len() {
+        for block in &ty.static_init_blocks {
+            if block.member_index == index { steps.push(InitializationStep::Block(block)); }
+        }
+        if let Some(Member::Field(field)) = ty.members.get(index) {
+            let needs_store = runtime[field_ordinal];
+            field_ordinal += 1;
+            if field.modifiers.contains(&Modifier::Static) && field.initializer.is_some()
+                && needs_store && (!field.is_enum_constant()
+                    || crate::constructor_plan::enum_requires_instance_initialization(ty))
+            { steps.push(InitializationStep::Field(field)); }
+        }
+    }
+    Ok(steps)
+}
+
+/// A settled pass-local layout. Field initializer expressions may change after
+/// capture, but source member positions and declaration headers may not.
+#[derive(Clone)]
+pub(crate) struct InitializationLayout {
+    owner_header: TypeDecl,
+    slots: Vec<InitializationSlot>,
+}
+#[derive(Clone)]
+enum InitializationSlot {
+    Field { member_index: usize, declaration: FieldDecl },
+    Block { source_ordinal: usize, member_index: usize },
+}
+impl InitializationLayout {
+    pub(crate) fn capture_with_constants(
+        ty: &TypeDecl, constants: &crate::source_constant_plan::SourceConstantViews<'_>,
+    ) -> Result<Self, String> {
+        Ok(Self::from_steps(ty, ordered_initializers_with_constants(ty, constants)?))
+    }
+    fn compatibility(ty: &TypeDecl) -> Self {
+        Self::from_steps(ty, ordered_initializers(ty))
+    }
+    fn from_steps(ty: &TypeDecl, steps: Vec<InitializationStep<'_>>) -> Self {
+        let slots = steps.into_iter().map(|step| match step {
+            InitializationStep::Field(field) => {
+                let member_index = ty.members.iter().position(|member|
+                    matches!(member, Member::Field(candidate) if std::ptr::eq(candidate,field)))
+                    .expect("current field step");
+                let mut declaration = field.clone(); declaration.initializer = None;
+                InitializationSlot::Field { member_index, declaration }
+            }
+            InitializationStep::Block(block) => InitializationSlot::Block {
+                source_ordinal: ty.static_init_blocks.iter().position(|candidate|
+                    std::ptr::eq(candidate,block)).expect("current block step"),
+                member_index: block.member_index,
+            },
+        }).collect();
+        Self { owner_header: FieldInitializerCopies::owner_header(ty), slots }
+    }
+    fn steps<'a>(&self, ty: &'a TypeDecl) -> Option<Vec<InitializationStep<'a>>> {
+        if FieldInitializerCopies::owner_header(ty) != self.owner_header { return None; }
+        self.slots.iter().map(|slot| match slot {
+            InitializationSlot::Field { member_index, declaration } => {
+                let Member::Field(field) = ty.members.get(*member_index)? else { return None; };
+                let mut header=field.clone(); header.initializer=None;
+                (header==*declaration).then_some(InitializationStep::Field(field))
+            }
+            InitializationSlot::Block { source_ordinal, member_index } => {
+                let block=ty.static_init_blocks.get(*source_ordinal)?;
+                (block.member_index==*member_index).then_some(InitializationStep::Block(block))
+            }
+        }).collect()
+    }
+}
+
+/// Exact owner addresses for one immutable compiler phase. This catalog is
+/// intentionally not transferable to a same-looking cloned program.
+#[derive(Clone)]
+pub(crate) struct InitializationLayoutCatalog {
+    entries: Vec<(usize, InitializationLayout)>,
+}
+impl InitializationLayoutCatalog {
+    pub(crate) fn capture(program: &Program,
+        constants: &crate::source_constant_plan::SourceConstantViews<'_>,
+    ) -> Result<Self, String> {
+        struct Collector<'a,'b> {
+            constants: &'a crate::source_constant_plan::SourceConstantViews<'b>,
+            entries: Vec<(usize,InitializationLayout)>,
+            error: Option<String>,
+        }
+        impl Collector<'_, '_> {
+            fn block(&mut self,body:&Block) {
+                crate::semantic_analysis::walk_block_stmts(body,&mut |stmt| {
+                    if let Stmt::LocalType(ty)=stmt { self.owner(ty); }
+                });
+                crate::semantic_analysis::walk_block_exprs(body,&mut |value|self.expression(value));
+            }
+            fn expression(&mut self,value:&Expr) {
+                match value {
+                    Expr::New { body:Some(body),.. } => self.members(body),
+                    Expr::Lambda { body:crate::java_ir::LambdaBody::Block(body),.. } => self.block(body),
+                    _ => {}
+                }
+            }
+            fn members(&mut self,values:&[Member]) {
+                for member in values {
+                    match member {
+                        Member::Type(ty) => self.owner(ty),
+                        Member::Method(method) => if let Some(body)=&method.body { self.block(body); },
+                        Member::InstanceInitializer(init) => if let Some(body)=&init.frame.body { self.block(body); },
+                        Member::Constructor(ctor) => if let Some(body)=&ctor.body { self.block(body); },
+                        Member::Field(field) => if let Some(value)=&field.initializer {
+                            crate::semantic_analysis::walk_expr(value,&mut |value|self.expression(value));
+                        },
+                        _ => {}
+                    }
+                }
+            }
+            fn owner(&mut self,ty:&TypeDecl) {
+                let pointer=ty as *const TypeDecl as usize;
+                if self.error.is_some() || self.entries.iter().any(|(current,_)|*current==pointer) { return; }
+                match InitializationLayout::capture_with_constants(ty,self.constants) {
+                    Ok(layout)=>self.entries.push((pointer,layout)),
+                    Err(reason)=>{ self.error=Some(reason); return; }
+                }
+                self.members(&ty.members);
+                for init in &ty.static_init_blocks { self.block(&init.block); }
+            }
+        }
+        constants.validate()?;
+        let mut collector=Collector { constants,entries:Vec::new(),error:None };
+        for ty in &program.types { collector.owner(ty); }
+        if let Some(reason)=collector.error { return Err(reason); }
+        Ok(Self { entries:collector.entries })
+    }
+    pub(crate) fn for_type(&self, ty: &TypeDecl) -> Result<&InitializationLayout, String> {
+        self.entries.iter().find(|(pointer,_)|*pointer==ty as *const TypeDecl as usize)
+            .map(|(_,layout)|layout)
+            .ok_or_else(||"class initializer layout does not name this exact current owner".into())
+    }
+}
+
+pub(crate) fn requires_initialization_with_constants(ty:&TypeDecl,
+    constants:&crate::source_constant_plan::SourceConstantViews<'_>,
+) -> Result<bool,String> {
+    let steps=ordered_initializers_with_constants(ty,constants)?;
+    Ok(initializer(ty).is_some() || !steps.is_empty()
+        || crate::constructor_plan::enum_requires_instance_initialization(ty))
+}
+
+pub(crate) fn reference_field_requires_prepared_null_with_constants(owner:&TypeDecl,field:&FieldDecl,
+    constants:&crate::source_constant_plan::SourceConstantViews<'_>,
+) -> Result<bool,String> {
+    let is_constant=constants.java_constant_variable(owner,field)?;
+    Ok(field.modifiers.contains(&Modifier::Static)
+        && !matches!(crate::types::without_nullable(&field.ty),JavaType::Primitive(_)|JavaType::Void)
+        && !is_constant)
+}
+
+pub(crate) fn initializer_statement_field_with_constants<'a>(ty:&'a TypeDecl,ordinal:usize,
+    constants:&crate::source_constant_plan::SourceConstantViews<'_>,
+) -> Result<Option<&'a FieldDecl>,String> {
+    let steps=ordered_initializers_with_constants(ty,constants)?;
+    let Some(InitializationStep::Field(field))=steps.get(ordinal) else { return Ok(None); };
+    let Some(Stmt::Assign { target:Expr::Var(name,_),value })=
+        initializer(ty).and_then(|method|method.body.as_ref()).and_then(|body|body.statements.get(ordinal))
+        else { return Ok(None); };
+    Ok((name==&field.name && field.initializer.as_ref()==Some(value)).then_some(*field))
+}
+
 /// Join only a current synthetic assignment to its exact original field. Graph
 /// consumers can use the field's initializer key instead of minting a second
 /// lexical lambda under `<clinit>`. No fake MethodDecl source lease is created.
@@ -191,6 +379,7 @@ pub(crate) struct FieldInitializerCopies {
     header: MethodDecl,
     statement_count: usize,
     fields: Vec<(usize, FieldDecl, Expr)>,
+    layout: InitializationLayout,
 }
 impl FieldInitializerCopies {
     fn owner_header(ty: &TypeDecl) -> TypeDecl {
@@ -204,6 +393,9 @@ impl FieldInitializerCopies {
             Member::Method(method) if is_initializer(method))).count() == 1
     }
     pub(crate) fn capture(ty: &TypeDecl) -> Option<Self> {
+        Self::capture_from_layout(ty, InitializationLayout::compatibility(ty))
+    }
+    pub(crate) fn capture_from_layout(ty: &TypeDecl, layout: InitializationLayout) -> Option<Self> {
         if !Self::unique_initializer(ty) { return None; }
         let method = initializer(ty)?;
         if method.span != ty.span || method.original_type_context.is_some()
@@ -212,13 +404,14 @@ impl FieldInitializerCopies {
             || !method.throws.is_empty()
             || method.modifiers != [Modifier::Private, Modifier::Static] { return None; }
         let body = method.body.as_ref()?;
-        let steps = ordered_initializers(ty);
+        let steps = layout.steps(ty)?;
         if body.statements.len() != steps.len() { return None; }
         let mut fields = Vec::new();
         for (ordinal, step) in steps.into_iter().enumerate() {
             match step {
-                InitializationStep::Field(_) => {
-                    let field = initializer_statement_field(ty, ordinal)?;
+                InitializationStep::Field(field) => {
+                    let Stmt::Assign { target: Expr::Var(name, _), value } = body.statements.get(ordinal)? else { return None; };
+                    if name != &field.name || field.initializer.as_ref() != Some(value) { return None; }
                     let mut declaration = field.clone(); declaration.initializer = None;
                     fields.push((ordinal, declaration, field.initializer.clone()?));
                 }
@@ -228,7 +421,7 @@ impl FieldInitializerCopies {
             }
         }
         let mut header = method.clone(); header.body = None;
-        Some(Self { owner_header: Self::owner_header(ty), header, statement_count: body.statements.len(), fields })
+        Some(Self { owner_header: Self::owner_header(ty), header, statement_count: body.statements.len(), fields, layout })
     }
     pub(crate) fn contains(&self, ordinal: usize) -> bool {
         self.fields.iter().any(|(index, _, _)| *index == ordinal)
@@ -239,7 +432,7 @@ impl FieldInitializerCopies {
         let mut header = method.clone(); header.body = None;
         let Some(body) = method.body.as_ref() else { return false; };
         if header != self.header || body.statements.len() != self.statement_count { return false; }
-        let steps = ordered_initializers(ty);
+        let Some(steps) = self.layout.steps(ty) else { return false; };
         if steps.len() != self.statement_count { return false; }
         let mut replacements = Vec::new();
         for (ordinal, declaration, copied) in self.fields {
@@ -272,6 +465,7 @@ pub(crate) struct StaticInitializerCopies {
     statement_address: usize,
     statement_count: usize,
     layout: Vec<StaticCopyStep>,
+    settled: InitializationLayout,
 }
 enum StaticCopyStep {
     Field(FieldDecl),
@@ -284,14 +478,17 @@ enum StaticCopyStep {
 }
 impl StaticInitializerCopies {
     pub(crate) fn capture(ty: &TypeDecl) -> Option<Self> {
+        Self::capture_from_layout(ty, InitializationLayout::compatibility(ty))
+    }
+    pub(crate) fn capture_from_layout(ty: &TypeDecl, settled: InitializationLayout) -> Option<Self> {
         if ty.static_init_blocks.is_empty() {
             return None;
         }
-        let fields = FieldInitializerCopies::capture(ty)?;
+        let fields = FieldInitializerCopies::capture_from_layout(ty, settled.clone())?;
         let body = initializer(ty)?.body.as_ref()?;
         let mut layout = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
-        for (ordinal, step) in ordered_initializers(ty).into_iter().enumerate() {
+        for (ordinal, step) in settled.steps(ty)?.into_iter().enumerate() {
             match step {
                 InitializationStep::Field(field) => {
                     let mut declaration = field.clone();
@@ -331,6 +528,7 @@ impl StaticInitializerCopies {
             statement_address: body.statements.as_ptr() as usize,
             statement_count: body.statements.len(),
             layout,
+            settled,
         })
     }
     pub(crate) fn refresh(self, ty: &mut TypeDecl) -> bool {
@@ -354,7 +552,7 @@ impl StaticInitializerCopies {
         {
             return false;
         }
-        let steps = ordered_initializers(ty);
+        let Some(steps) = self.settled.steps(ty) else { return false; };
         if steps.len() != self.layout.len() {
             return false;
         }
@@ -412,6 +610,57 @@ impl StaticInitializerCopies {
     }
 }
 
+/// Plan every original owner before changing any AST. A failed owned frame or
+/// field join leaves the entire program untouched. The transport wrapper owns
+/// continuation publication after this specific append-only producer.
+pub(crate) fn materialize_with_census(
+    program: &mut Program,
+    census: Option<&crate::original_java_authority::VerifiedSourceConstantCensus>,
+) -> Result<(), String> {
+    fn plan(ty: &TypeDecl, path: &mut Vec<usize>,
+        constants: &crate::source_constant_plan::SourceConstantViews<'_>,
+        commands: &mut Vec<(Vec<usize>, Vec<Stmt>)>,
+    ) -> Result<(), String> {
+        let layout = InitializationLayout::capture_with_constants(ty, constants)?;
+        let steps = layout.steps(ty).ok_or("class initializer layout lost current owner")?;
+        if initializer(ty).is_none() && (!steps.is_empty()
+            || crate::constructor_plan::enum_requires_instance_initialization(ty)) {
+            let statements = steps.into_iter().map(|step| match step {
+                InitializationStep::Block(block) => Stmt::Block(block.block.clone()),
+                InitializationStep::Field(field) => Stmt::Assign {
+                    target: Expr::Var(field.name.clone(), Default::default()),
+                    value: field.initializer.clone().expect("selected initializer"),
+                },
+            }).collect();
+            commands.push((path.clone(), statements));
+        }
+        for (index, member) in ty.members.iter().enumerate() {
+            if let Member::Type(nested) = member {
+                path.push(index); plan(nested,path,constants,commands)?; path.pop();
+            }
+        }
+        Ok(())
+    }
+    let commands = {
+        let constants=crate::source_constant_plan::SourceConstantViews::from_census(census,&[program]);
+        constants.validate()?;
+        let mut commands=Vec::new();
+        for (index,ty) in program.types.iter().enumerate() {
+            plan(ty,&mut vec![index],&constants,&mut commands)?;
+        }
+        commands
+    };
+    for (path,statements) in commands {
+        let mut ty=&mut program.types[path[0]];
+        for index in &path[1..] {
+            let Member::Type(nested)=&mut ty.members[*index] else { unreachable!("planned nested owner") };
+            ty=nested;
+        }
+        append_initializer(ty,statements);
+    }
+    Ok(())
+}
+
 pub(crate) fn materialize(program: &mut Program) {
     for ty in &mut program.types {
         materialize_type(ty);
@@ -439,6 +688,10 @@ fn materialize_type(ty: &mut TypeDecl) {
             },
         });
     }
+    append_initializer(ty, statements);
+}
+
+fn append_initializer(ty: &mut TypeDecl, statements: Vec<Stmt>) {
     ty.members.push(Member::Method(MethodDecl {
             original_type_context: None,
         name: INITIALIZER_NAME.into(),
@@ -457,6 +710,71 @@ fn materialize_type(ty: &mut TypeDecl) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settled_copy_layout_survives_runtime_initializer_becoming_rust_const_syntax() {
+        let mut program = crate::parser::parse_java_source(
+            "class Init { static final int value = first(); static { sink(1); } static int first(){return 1;} static void sink(int x){} }",
+        ).program;
+        materialize(&mut program);
+        let ty = &mut program.types[0];
+        let fields = FieldInitializerCopies::capture(ty).unwrap();
+        let blocks = StaticInitializerCopies::capture(ty).unwrap();
+        let replacement = crate::parser::parse_java_source(
+            "class Replacement { static final int value = 7; static { sink(9); } }",
+        ).program;
+        let Member::Field(replacement_field) = &replacement.types[0].members[0] else { panic!() };
+        let Member::Field(field) = &mut ty.members[0] else { panic!() };
+        field.initializer = replacement_field.initializer.clone();
+        // Rewrite the executed block in place, retaining its exact endpoint.
+        let method = ty.members.iter_mut().find_map(|member| match member {
+            Member::Method(method) if is_initializer(method) => Some(method), _ => None,
+        }).unwrap();
+        let Stmt::Block(block) = &mut method.body.as_mut().unwrap().statements[1] else { panic!() };
+        block.statements[0] = replacement.types[0].static_init_blocks[0].block.statements[0].clone();
+        assert!(fields.refresh(ty));
+        assert!(blocks.refresh(ty));
+        let Member::Field(field) = &ty.members[0] else { panic!() };
+        let Stmt::Assign { value, .. } = &initializer(ty).unwrap().body.as_ref().unwrap().statements[0] else { panic!() };
+        assert_eq!(field.initializer.as_ref(), Some(value));
+        assert_eq!(ty.static_init_blocks[0].block, replacement.types[0].static_init_blocks[0].block);
+    }
+
+    #[test]
+    fn settled_copy_layout_rejects_replaced_field_declaration_without_partial_refresh() {
+        let mut program=crate::parser::parse_java_source(
+            "class Init { static final int value = first(); static int first(){return 1;} }",
+        ).program;
+        materialize(&mut program);
+        let ty=&mut program.types[0];
+        let fields=FieldInitializerCopies::capture(ty).unwrap();
+        let Member::Field(field)=&mut ty.members[0] else { panic!() };
+        field.name="replacement".into();
+        let before=ty.clone();
+        assert!(!fields.refresh(ty));
+        assert_eq!(*ty,before);
+    }
+
+    #[test]
+    fn layout_catalog_includes_nested_and_local_types_and_rejects_clones() {
+        let program=crate::parser::parse_java_source(
+            "class Outer { class Nested {} void method(){ class Local {} } }",
+        ).program;
+        let constants=crate::source_constant_plan::SourceConstantViews::from_census(None,&[&program]);
+        let catalog=InitializationLayoutCatalog::capture(&program,&constants).unwrap();
+        let outer=&program.types[0];
+        let nested=outer.members.iter().find_map(|member|match member {
+            Member::Type(ty)=>Some(ty),_=>None,
+        }).unwrap();
+        assert!(catalog.for_type(outer).is_ok());
+        assert!(catalog.for_type(nested).is_ok());
+        assert!(catalog.for_type(&outer.clone()).is_err());
+        let method=outer.members.iter().find_map(|member|match member {
+            Member::Method(method) if method.name=="method"=>Some(method),_=>None,
+        }).unwrap();
+        let Stmt::LocalType(local)=&method.body.as_ref().unwrap().statements[0] else { panic!() };
+        assert!(catalog.for_type(local).is_ok());
+    }
 
     #[test]
     fn same_typed_enum_aliases_remain_ordinary_ordered_static_fields() {
@@ -504,3 +822,7 @@ mod tests {
         assert!(matches!(&body.statements[3], Stmt::Block(_)));
     }
 }
+
+#[cfg(test)]
+#[path = "class_initialization_constant_tests.rs"]
+mod constant_tests;

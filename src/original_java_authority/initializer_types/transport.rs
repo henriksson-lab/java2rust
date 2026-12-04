@@ -99,6 +99,46 @@ pub(crate) fn bind_raw_units(units:&mut[(&mut Program,&str)],binding:Option<crat
 pub(crate) fn prepare(program:&mut Program,source:&str)->Vec<String>{
     let pass=begin(program);let pending=crate::prepare_program_after_parse_implementation(program,source);finish(pass,program);pending
 }
+pub(crate) fn prepare_source_symbol_program(
+    program:&mut Program,canonical:bool,prepared:bool,
+)->(crate::scoped_type_parameters::BinderCatalog,Vec<String>){
+    let pass=begin(program);
+    let result=crate::resolve::prepare_source_symbol_program_implementation(program,canonical,prepared);
+    finish(pass,program);result
+}
+pub(crate) fn prepare_source_symbol_names(
+    program:&mut Program,inputs:crate::resolve::SourceSymbolNamingInputs,
+)->crate::resolve::SourceSymbolNamingResult{
+    let pass=begin(program);
+    let result=crate::resolve::prepare_source_symbol_names_implementation(program,inputs);
+    finish(pass,program);result
+}
+pub(crate) fn materialize_source_class_initializers(
+    program:&mut Program,census:Option<&VerifiedSourceConstantCensus>,
+)->Result<(),String>{
+    let pass=begin(program);
+    let result=crate::class_initialization::materialize_with_census(program,census);
+    finish(pass,program);result
+}
+pub(crate) fn prepare_resolver_declaration_surface(program:&mut Program,symbols:&crate::resolve::SourceSymbols){
+    let pass=begin(program);
+    crate::resolve::prepare_resolver_declaration_surface_implementation(program,symbols);
+    finish(pass,program);
+}
+pub(crate) fn assign_source_local_bindings(
+    program:&mut Program,layouts:&crate::class_initialization::InitializationLayoutCatalog,
+)->Result<(),String>{
+    let pass=begin(program);
+    let result=crate::resolve::assign_local_binding_ids_with_layouts(program,layouts);
+    finish(pass,program);result
+}
+pub(crate) fn prepare_resolver_declaration_names(
+    program:&mut Program,diagnostics:&mut crate::diagnostics::DiagnosticBag,symbols:&crate::resolve::SourceSymbols,
+){
+    let pass=begin(program);
+    crate::resolve::prepare_resolver_declaration_names_implementation(program,diagnostics,symbols);
+    finish(pass,program);
+}
 pub(crate) fn prepare_with_scopes(program:&mut Program,source:&str,scopes:&Result<Arc<crate::original_binder_body_scopes::OriginalBinderBodyScopes>,String>,used:&mut std::collections::BTreeSet<String>)->Vec<String>{
     let pass=begin(program);let pending=crate::prepare_program_after_parse_with_scopes_implementation(program,source,scopes,used);finish(pass,program);pending
 }
@@ -155,6 +195,7 @@ pub(crate) struct ResolverInitializerPermit {
     allowed:Vec<Arc<join::InitializerSelection>>,verified_program:bool,
     types:Vec<(usize,ResolverInitializerOwner)>,
     anonymous:Vec<(ResolverInitializerExpressionSite,crate::original_java_authority::OriginalAnonymousClassId,ResolverInitializerOwner)>,
+    constant_layouts:Result<Option<crate::class_initialization::InitializationLayoutCatalog>,String>,
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
 pub(crate) struct ResolverInitializerExpressionSite(usize);
@@ -197,7 +238,7 @@ impl ResolverInitializerPermit {
         let checked=begin(program);let valid=checked.valid&&checked.universe.is_some();
         let mut allowed=Vec::new();
         if valid{tree::visit(program,&mut|init|if let Some(context)=&init.original_initializer_context{allowed.push(context.selection.clone());});}
-        let mut result=Self{allowed,verified_program:valid&&program.initializer_type_context.is_some(),types:Vec::new(),anonymous:Vec::new()};
+        let mut result=Self{allowed,verified_program:valid&&program.initializer_type_context.is_some(),types:Vec::new(),anonymous:Vec::new(),constant_layouts:Ok(None)};
         fn capture_type(permit:&mut ResolverInitializerPermit,ty:&TypeDecl){
             let pointer=ty as *const TypeDecl as usize;
             if permit.types.iter().any(|(current,_)|*current==pointer){return;}
@@ -229,6 +270,14 @@ impl ResolverInitializerPermit {
         let mut matches=self.types.iter().filter(|(pointer,_)|*pointer==owner as *const TypeDecl as usize);
         let result=matches.next()?.1.clone();if matches.next().is_some(){return None;}Some(result)
     }
+    pub(crate) fn initialization_layout_for_type(&self,owner:&TypeDecl)
+        ->Result<Option<&crate::class_initialization::InitializationLayout>,String>
+    {
+        match self.constant_layouts.as_ref().map_err(Clone::clone)? {
+            Some(layouts)=>layouts.for_type(owner).map(Some),
+            None=>Ok(None),
+        }
+    }
     pub(crate) fn owner_for_anonymous(&self,site:ResolverInitializerExpressionSite,original:&crate::original_java_authority::OriginalAnonymousClassId)->Option<ResolverInitializerOwner>{
         let mut matches=self.anonymous.iter().filter(|(current,id,_)|*current==site&&id==original);
         let result=matches.next()?.2.clone();if matches.next().is_some(){return None;}Some(result)
@@ -251,7 +300,13 @@ pub(crate) fn resolve(mut program:Program,mut diagnostics:crate::diagnostics::Di
     crate::resolve::prepare_resolver_declarations_implementation(&mut program,&mut diagnostics,symbols);
     finish(preparation,&mut program);
     let pass=begin(&program);
-    let permit=Arc::new(ResolverInitializerPermit::for_current_program(&program));
+    let mut permit=ResolverInitializerPermit::for_current_program(&program);
+    if symbols.prepared_original_types().is_some_and(|prepared|prepared.has_owned_source_constant_authority()) {
+        let constants=crate::source_constant_plan::SourceConstantViews::from_prepared(symbols.prepared_original_types(),&[&program]);
+        permit.constant_layouts=crate::class_initialization::InitializationLayoutCatalog::capture(&program,&constants).map(Some);
+        if let Err(reason)=&permit.constant_layouts { diagnostics.error("source_constant_initializer_layout_pending",reason.clone()); }
+    }
+    let permit=Arc::new(permit);
     let mut result=crate::resolve::resolve_program_after_original_type_interpretation_implementation(program,diagnostics,symbols,facts,permit);
     finish(pass,&mut result.program);result
 }

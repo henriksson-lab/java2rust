@@ -2049,6 +2049,9 @@ pub(crate) struct PreparedOriginalMethod<'a> {
     pub(crate) method: &'a MethodDecl,
 }
 impl PreparedOriginalTypeUnits {
+    pub(crate) fn has_owned_source_constant_authority(&self) -> bool {
+        self._census.source_constants.is_some()
+    }
     pub(crate) fn source_constants(&self) -> Result<&std::sync::Arc<crate::original_java_authority::VerifiedSourceConstantCensus>, String> {
         self._census.source_constants()
     }

@@ -1,6 +1,57 @@
 # Hex native boundary batch
 
-## Current verified checkpoint: array assignment and constant bridge (2026-12-04)
+## Current verified checkpoint: constant consumers and whole-closure compilation (2026-12-04)
+
+`/tmp/java2rust-codec-hex-constant-consumers-component-20261204-r6` passes
+44 compiler contracts and ten native cases across nine standalone hosts, with
+`RUST_MIN_STACK=8388608`. Final guards are equal and all started children are
+reaped. Result SHA256:
+`956eba9c76deb353c0e236f435143a296bee281b5af1e1b018527e4687418a8f`.
+Normal CLI:
+`/tmp/java2rust-codec-hex-constant-consumers-build-20261204-r6/target/debug/new-java2rust`,
+SHA256 `26d6130eaf196636d0bd122c8a4c6025012bf7453e152d1595e8e9882a3922a7`.
+Regular rlib SHA256:
+`5aabdc1cca3cb8d48c297890098fa1e5025777501c76b3e0f45a12667340b07e`.
+
+The independently retained declaration product now drives controlled symbol
+preparation, class initialization, initializer copy layouts, signature/shape
+planning, usage and lowering. A fresh immutable phase frame validates the
+current program against its independent preparation receipt; pending metadata
+remains a refusal, never a fallback to syntax guesses. Java constant variables
+remain distinct from Rust associated constants and interned String materialization.
+Nonconstant static String aliases use storage/getters and initialization ordering.
+Boxed numeric field initializers use ordinary slot conversion, preserving boxing
+and cached identity. The new native probe checks alias ordering and identity,
+boxed initialization, recursive prepared-null reads, unpaired UTF-16 constants
+and a nonconstant conditional initializer. Previous nine native cases also pass.
+
+Fresh whole-Hex measurement `/tmp/java2rust-codec-hex-current-20261204-r4`
+passes original javac, independent census of all 65 original declarations
+(8 types, 13 fields, 12 constructors, 32 methods), generation of all ten files,
+and complete generated Rust compilation with **zero errors**. Guards and child
+reaping pass. Result SHA256:
+`c48ff54739d3a249a96c8081f83f9b0e626969b9d308750fe5fb9be0440fcc24`.
+This is whole-closure compilation evidence, **not execution/parity acceptance**.
+
+A separate source audit found that legacy declaration-fact producers still fold
+nonemitted Source summary fields syntactically; downstream summary facades can
+therefore mistake a runtime initializer for a constant. This batch does not
+claim that global summary path repaired. The complete Hex packet emits all its
+production owners, and independent review found no corresponding bypass in its
+owned constant-consumer paths. Keep the summary frontier explicit and repair it
+as a coherent producer/consumer contract, retaining NotConstant decisions and
+requiring actual native storage/initialization for runtime owners.
+
+Next: repair nullable facade receiver invocation independently of the callee's
+Rust return ABI, with exact field diagnostics, argument evaluation order and
+callback completion scope. Then finish cast-origin diagnostics, ByteBuffer
+Object transport, full Hex observer/native parity and runtime/data/admission
+review. All six mandatory charset semantics and the recorded deployment profile
+remain acceptance requirements. No new complete BinaryCodec/RNG/Ranking parity
+run is claimed; the unrelated array-erasure candidate remains unadopted.
+Hex remains incomplete.
+
+## Previous array assignment and constant bridge checkpoint (2026-12-04)
 
 `/tmp/java2rust-codec-hex-constant-assignment-component-20261204-r2` passes
 34 compiler contracts and nine native cases across eight hosts. Final source

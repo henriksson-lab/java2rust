@@ -21,14 +21,26 @@ impl InitializationEffects {
     }
     pub(super) fn required(&self, owner: &str) -> bool { self.owners.contains_key(owner) }
     pub(super) fn owner_key(&self,owner:&str)->Option<&CallableKey>{self.owners.get(owner)}
-    pub(super) fn build(program: &Program, facts: &FactSet) -> Self {
+    pub(super) fn build(program: &Program, facts: &FactSet,
+        constants: &crate::source_constant_plan::SourceConstantViews<'_>,
+    ) -> Self {
         use crate::class_initialization::plan::{plan_for_with_external_interfaces,InitializationDependency as Dependency};
         let mut result=Self::default();
+        if let Err(reason)=constants.validate() {
+            result.unresolved.insert("<constant-frame>".into(),format!("unproved SOURCE constant frame: {reason}"));
+        }
         let owners=types(program);
         let mut dependencies=HashMap::<String,Vec<String>>::new();
         let mut required=HashSet::new();
         for owner in &owners {
-            if crate::class_initialization::requires_initialization(owner) {required.insert(owner.name.clone());}
+            match crate::class_initialization::requires_initialization_with_constants(owner, constants) {
+                Ok(true)=>{required.insert(owner.name.clone());}
+                Ok(false)=>{}
+                Err(reason)=>{
+                    required.insert(owner.name.clone());
+                    result.unresolved.insert(owner.name.clone(),format!("unproved SOURCE constant classification: {reason}"));
+                }
+            }
             match plan_for_with_external_interfaces(owner,program,|name|
                 crate::class_initialization::native_external_interface_descriptor_with_facts(name,facts)) {
                 Ok(plan)=>for dependency in plan.dependencies {
@@ -89,12 +101,12 @@ pub(super) fn record_entry(owner:&str,caller:&CallableKey,graph:&mut CallGraph) 
 }
 fn field_owner(expr:&Expr,context:&CallGraphBuildContext<'_>)->Option<(String,String)> {
     match expr {
-        Expr::Var(name, _) if !context.type_env.is_callable_local(name)=>context.source_symbols.source_lexical_field_identity(&context.current_type,name).map(|(o,n,_)|(o,n)),
+        Expr::Var(name, _) if !context.type_env.is_callable_local(name)=>context.source_symbols.source_exact_lexical_field_identity(&context.current_type,name).map(|(o,n,_)|(o,n)),
         Expr::FieldAccess(receiver,name, _)=>{
             if let Some(scope)=context.source_symbols.scoped_type_prefix_bindings(&context.current_type,&context.program.imports)
-                && let Some(field)=scope.source_static_field(receiver,name,&context.type_env){return Some((field.declaring_owner,field.java_name));}
+                && let Some(field)=scope.source_static_field(receiver,name,&context.type_env){return Some((field.declaring_owner,name.clone()));}
             let ty=crate::types::infer_expr_type(receiver,&context.type_env);
-            context.source_symbols.source_field_identity_for_receiver(&ty,name).map(|(o,n,_)|(o,n))
+            context.source_symbols.source_field_identity_for_receiver(&ty,name).map(|(owner,_,_)|(owner,name.clone()))
         }
         _=>None,
     }
@@ -102,13 +114,24 @@ fn field_owner(expr:&Expr,context:&CallGraphBuildContext<'_>)->Option<(String,St
 pub(super) fn record_expression(expr:&Expr,graph:&mut CallGraph,context:&CallGraphBuildContext<'_>,facts:&FactSet) {
     if let Some((owner,name))=field_owner(expr,context)
         && let Some(ty)=context.constructor_owners.exact(&owner) {
-        let mut fields=ty.members.iter().filter_map(|m|match m{Member::Field(f)if f.name==name||crate::parser::to_snake_case(&f.name)==crate::parser::to_snake_case(&name)=>Some(f),_=>None});
+        let mut fields=ty.members.iter().filter_map(|m|match m{Member::Field(f)if f.name==name=>Some(f),_=>None});
         if let Some(field)=fields.next(){
             if fields.next().is_some(){
                 graph.initialization.unresolved.insert(owner.clone(),format!("ambiguous SOURCE field initialization trigger {name}"));
                 record_owner(&owner,graph,context,facts);
-            }else if field.modifiers.contains(&Modifier::Static)
-                && !crate::item_assembly::static_final_field_has_associated_const(ty,field){record_owner(&owner,graph,context,facts);}
+            }else if field.modifiers.contains(&Modifier::Static) {
+                match context.constants.java_constant_variable(ty,field) {
+                    Ok(true)=>{},
+                    Ok(false)=>record_owner(&owner,graph,context,facts),
+                    Err(reason)=>{
+                        graph.initialization.unresolved.insert(owner.clone(),format!("unproved SOURCE field constant classification {name}: {reason}"));
+                        record_owner(&owner,graph,context,facts);
+                    }
+                }
+            }
+        }else{
+            graph.initialization.unresolved.insert(owner.clone(),format!("missing exact SOURCE field initialization trigger {name}"));
+            record_owner(&owner,graph,context,facts);
         }
     }
     match expr {
@@ -127,11 +150,21 @@ pub(super) fn record_expression(expr:&Expr,graph:&mut CallGraph,context:&CallGra
 /// The raw execution body invokes the original field initializer producer;
 /// copying its syntax must not register a second set of deferred callbacks.
 pub(super) fn record_initializer_field(ty:&TypeDecl,ordinal:usize,statement:&Stmt,graph:&mut CallGraph,context:&CallGraphBuildContext<'_>)->bool {
-    let steps=crate::class_initialization::ordered_initializers(ty);
+    let steps=match crate::class_initialization::ordered_initializers_with_constants(ty,context.constants) {
+        Ok(steps)=>steps,
+        Err(reason)=>{
+            graph.initialization.unresolved.insert(ty.name.clone(),format!("unproved resolved <clinit> layout at statement {ordinal}: {reason}"));
+            return true;
+        }
+    };
     if !matches!(steps.get(ordinal),Some(crate::class_initialization::InitializationStep::Field(_))){return false;}
-    let Some(field)=crate::class_initialization::initializer_statement_field(ty,ordinal)else{
-        graph.initialization.unresolved.insert(ty.name.clone(),format!("unproved resolved <clinit>/field initializer join at statement {ordinal}"));
-        return true;
+    let field=match crate::class_initialization::initializer_statement_field_with_constants(ty,ordinal,context.constants) {
+        Ok(Some(field))=>field,
+        result=>{
+            let reason=result.err().unwrap_or_else(||"synthetic statement differs from original field".into());
+            graph.initialization.unresolved.insert(ty.name.clone(),format!("unproved resolved <clinit>/field initializer join at statement {ordinal}: {reason}"));
+            return true;
+        }
     };
     // The checked own-field store has the same active-use completion as its
     // accessor. Keep that Rust Result ABI even though same-thread recursion
@@ -174,3 +207,7 @@ pub(super) fn record_initializer_field(ty:&TypeDecl,ordinal:usize,statement:&Stm
 #[cfg(test)]
 #[path="usage_class_initialization_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path="usage_owned_constant_tests.rs"]
+mod owned_constant_tests;

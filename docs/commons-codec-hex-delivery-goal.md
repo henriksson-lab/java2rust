@@ -45,3 +45,10 @@ and Ranking through justified regression coverage and unchanged gates. Commit
 coherent compiling verified work, reusable tools and requirement evidence; keep
 scratch, build outputs and pinned checkouts out of commits. Complete only after
 the entire audited ten-file scope is proved.
+
+
+Checkpoint 2026-12-04: constant-consumer component R6 passes 44 compiler
+contracts and ten native cases; fresh whole Hex R4 passes all ten-file generation
+and compilation with zero Rust errors and the independent 65-declaration census.
+Full behavioral acceptance remains outstanding. See the current boundary audit
+for authenticated receipts, legacy-summary limitations and remaining repairs.

@@ -332,6 +332,10 @@ class P { static Function<java.lang.String,Path> run() { return Paths::get; } }
 /// Shared original-attributed batch preparation for selection diagnostics only.
 /// Inputs are actual independent compilation units, never forged selected calls.
 pub(super) struct PreparedOriginalBatch {
+    // This batch is leaked for borrowed test contexts. Its authenticated
+    // source files must remain available for the same lifetime, including
+    // subsequent exact-current constant queries and per-unit resolutions.
+    _original_workspace: std::path::PathBuf,
     context: crate::BatchTranslationContext,
     // Keep the prepared compilation units, not the aggregate as a substitute
     // primary. Production resolves each of these against the shared context.
@@ -488,8 +492,8 @@ pub(super) fn prepared_original_batch(rows: Vec<(&str, &str)>) -> &'static Prepa
         Some(prepared),
     );
     assert!(!built.diagnostics.has_errors(), "{:?}", built.diagnostics);
-    std::fs::remove_dir_all(root).unwrap();
     Box::leak(Box::new(PreparedOriginalBatch {
+        _original_workspace: root,
         context: built.context,
         units,
     }))
@@ -564,7 +568,11 @@ pub(super) fn prepared_batch_method(
         );
     }
     let emission = Box::leak(Box::new(std::sync::Arc::new(emission)));
+    let constant_views=Box::leak(Box::new(crate::source_constant_plan::SourceConstantViews::from_prepared(
+        batch.callable_context.prepared_original_types(), &[program,&batch.support_program,&batch.summary_program],
+    )));
     let ctx = LowerCtx {
+        source_constants:Some(constant_views),
         program,
         support_local_type_program: &batch.support_program,
         source_summary_type_program: &batch.summary_program,

@@ -67,11 +67,15 @@ use crate::usage::{
 #[cfg(test)]
 #[path = "signature_canonical_primitive_array_contracts.rs"]
 mod canonical_primitive_array_contracts;
+#[cfg(test)]
+#[path = "signature_source_constant_contracts.rs"]
+mod source_constant_contracts;
 
 pub type SolvedSlotShape = RustSlotShape;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SignaturePlan {
+    source_field_constants: Arc<SignatureSourceConstants>,
     execution_world: crate::execution_world::ExecutionWorld,
     array_root_queries: Arc<crate::source_array_query::Catalog>,
     method_generic_bounds: HashMap<(MethodKey, usize), RustSlotShape>,
@@ -94,6 +98,108 @@ pub struct SignaturePlan {
     interface_return_shapes: HashMap<MethodKey, Option<RustSlotShape>>,
     solve_iterations: usize,
     diagnostics: Vec<SignatureDiagnostic>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+enum SignatureSourceConstants {
+    #[default]
+    UnownedCompatibility,
+    Owned(Vec<SignatureSourceConstantField>),
+    Pending(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct SignatureSourceConstantField {
+    owner: Arc<TypeDecl>,
+    field: FieldDecl,
+    value: crate::original_java_authority::SourceConstantValue,
+    materialization: crate::item_assembly::StaticFieldMaterialization,
+}
+
+pub(crate) enum SignatureFieldMaterialization<'a> {
+    Owned {
+        value: &'a crate::original_java_authority::SourceConstantValue,
+        materialization: &'a crate::item_assembly::StaticFieldMaterialization,
+    },
+    UnownedCompatibility,
+}
+
+impl SignatureSourceConstants {
+    fn from_prepared(prepared: Option<&PreparedOriginalTypeReplay>, programs: &[&Program]) -> Self {
+        let constants = crate::source_constant_plan::SourceConstantViews::from_prepared(prepared, programs);
+        if let Err(reason) = constants.validate() { return Self::Pending(reason); }
+        if prepared.is_none_or(|prepared| !prepared.has_owned_source_constant_authority()) {
+            return Self::UnownedCompatibility;
+        }
+        let mut rows = Vec::new();
+        let mut seen_programs = HashSet::new();
+        for program in programs {
+            if !seen_programs.insert(*program as *const Program) { continue; }
+            for owner in program.types.iter().flat_map(signature_constant_owner_tree) {
+                let owner_snapshot = Arc::new(owner.clone());
+                for member in &owner.members {
+                    let Member::Field(field) = member else { continue; };
+                    let value = match constants.field(owner, field) {
+                        Ok(crate::source_constant_plan::FieldConstantSelection::Owned(value)) => value.clone(),
+                        Ok(crate::source_constant_plan::FieldConstantSelection::UnownedCompatibility) =>
+                            return Self::Pending("owned signature phase lost its constant authority".into()),
+                        Err(reason) => return Self::Pending(reason),
+                    };
+                    let materialization = match crate::item_assembly::static_field_materialization(owner, field, &constants) {
+                        Ok(value) => value, Err(reason) => return Self::Pending(reason),
+                    };
+                    rows.push(SignatureSourceConstantField {
+                        owner: owner_snapshot.clone(), field: field.clone(), value, materialization,
+                    });
+                }
+            }
+        }
+        Self::Owned(rows)
+    }
+
+    fn field(&self, owner: &TypeDecl, field: &FieldDecl) -> Result<SignatureFieldMaterialization<'_>, String> {
+        match self {
+            Self::UnownedCompatibility => Ok(SignatureFieldMaterialization::UnownedCompatibility),
+            Self::Pending(reason) => Err(reason.clone()),
+            Self::Owned(rows) => rows.iter().find(|row| row.owner.as_ref() == owner && &row.field == field)
+                .map(|row| SignatureFieldMaterialization::Owned { value: &row.value, materialization: &row.materialization })
+                .ok_or_else(|| "signature constant query has no exact current owner/field schema".into()),
+        }
+    }
+
+    fn field_has_constant_materialization(&self, owner: &TypeDecl, field: &FieldDecl) -> bool {
+        match self.field(owner, field) {
+            Ok(SignatureFieldMaterialization::Owned { materialization, .. }) => !matches!(materialization,
+                crate::item_assembly::StaticFieldMaterialization::RuntimeStorage),
+            Ok(SignatureFieldMaterialization::UnownedCompatibility) => crate::item_assembly::static_final_field_has_associated_const(owner, field),
+            Err(_) => false, // Pending is a blocking phase diagnostic.
+        }
+    }
+
+    fn reference_field_requires_prepared_null(&self, owner: &TypeDecl, field: &FieldDecl) -> bool {
+        match self.field(owner, field) {
+            Ok(SignatureFieldMaterialization::Owned { value, .. }) => field.modifiers.contains(&Modifier::Static)
+                && !matches!(crate::types::without_nullable(&field.ty), JavaType::Primitive(_) | JavaType::Void)
+                && !matches!(value, crate::original_java_authority::SourceConstantValue::Constant(_)),
+            Ok(SignatureFieldMaterialization::UnownedCompatibility) => crate::class_initialization::reference_field_requires_prepared_null(owner, field),
+            Err(_) => field.modifiers.contains(&Modifier::Static)
+                && !matches!(crate::types::without_nullable(&field.ty), JavaType::Primitive(_) | JavaType::Void),
+        }
+    }
+}
+
+fn signature_constant_owner_tree(owner: &TypeDecl) -> Vec<&TypeDecl> {
+    let mut owners = vec![owner];
+    for member in &owner.members {
+        if let Member::Type(child) = member { owners.extend(signature_constant_owner_tree(child)); }
+    }
+    owners
+}
+
+impl SignaturePlan {
+    pub(crate) fn field_materialization(&self, owner: &TypeDecl, field: &FieldDecl)
+        -> Result<SignatureFieldMaterialization<'_>, String>
+    { self.source_field_constants.field(owner, field) }
 }
 
 /// A replayed storage-demand lineage, not an executable adapter or WRITE
@@ -1767,6 +1873,7 @@ impl ImmutableStringAllocationProjection {
 
 #[derive(Debug, Clone, Default)]
 pub struct SignatureConstraintState {
+    source_field_constants: Arc<SignatureSourceConstants>,
     array_root_queries: Arc<crate::source_array_query::Catalog>,
     original_storage_origins: HashMap<SignatureDependencyNode,crate::original_java_authority::OriginalTypeUseId>,
     source_spliterator_ingress: Arc<Vec<source_spliterator_ingress::Demand>>,
@@ -2752,13 +2859,16 @@ fn solve_signatures_with_source_protocol_context(
     emission: Option<&crate::source_emission::SourceEmissionPlan>,
     prepared: Option<&PreparedOriginalTypeReplay>,
 ) -> ProfiledSignaturePlan {
+    let mut constant_programs = vec![program, support_program];
+    if let Some(summaries) = summaries { constant_programs.push(summaries); }
+    let constants = Arc::new(SignatureSourceConstants::from_prepared(prepared, &constant_programs));
     let mut nullable_returns = HashSet::new();
     let mut write_requirements=Vec::<crate::java_consumer_write::SelectedSourceWriteRequirement>::new();
     let mut nullable_ingress_items=Vec::<crate::plan_contracts::NativeSlotKey>::new();
     let mut previous: Option<SignatureSolverProfile> = None;
     loop {
         let mut solved = solve_signature_round_with_protocol_items(
-            program, representations, usage, facts, support_program, progress_sink, &nullable_returns, &write_requirements, &nullable_ingress_items, emission, prepared,
+            program, representations, usage, facts, support_program, progress_sink, &nullable_returns, &write_requirements, &nullable_ingress_items, emission, prepared, &constants,
         );
         let discovered = nullable_source_protocol_item_returns(&solved.plan, facts, representations);
         let mut grew = false;
@@ -2811,6 +2921,7 @@ fn solve_signature_round_with_protocol_items(
     nullable_ingress_items:&[crate::plan_contracts::NativeSlotKey],
     emission: Option<&crate::source_emission::SourceEmissionPlan>,
     prepared: Option<&PreparedOriginalTypeReplay>,
+    constants: &Arc<SignatureSourceConstants>,
 ) -> ProfiledSignaturePlan {
     emit_signature_solver_progress(
         progress_sink,
@@ -2821,10 +2932,10 @@ fn solve_signature_round_with_protocol_items(
     );
     let collect_start = std::time::Instant::now();
     let mut constraints =
-        collect_signature_constraints_with_optional_representations(program, Some(representations), usage, facts, emission);
+        collect_signature_constraints_with_constant_context(program, Some(representations), usage, facts, emission, constants);
     if !std::ptr::eq(program, support_program) {
-        let support_constraints = collect_signature_constraints_with_optional_representations(
-            support_program, Some(representations), usage, facts, emission,
+        let support_constraints = collect_signature_constraints_with_constant_context(
+            support_program, Some(representations), usage, facts, emission, constants,
         );
         merge_support_context_nullability_constraints(&mut constraints, support_constraints);
     }
@@ -3157,7 +3268,20 @@ fn collect_signature_constraints_with_optional_representations(
     facts: &FactSet,
     emission: Option<&crate::source_emission::SourceEmissionPlan>,
 ) -> SignatureConstraintState {
+    collect_signature_constraints_with_constant_context(program, representations, usage, facts, emission,
+        &Arc::new(SignatureSourceConstants::UnownedCompatibility))
+}
+
+fn collect_signature_constraints_with_constant_context(
+    program: &Program,
+    representations: Option<&RepresentationPlan>,
+    usage: &UsageFacts,
+    facts: &FactSet,
+    emission: Option<&crate::source_emission::SourceEmissionPlan>,
+    constants: &Arc<SignatureSourceConstants>,
+) -> SignatureConstraintState {
     let mut constraints = SignatureConstraintState::default();
+    constraints.source_field_constants = constants.clone();
     constraints.array_root_queries=Arc::new(emission.map(|scope|crate::source_array_query::Catalog::collect_for_emission(program,scope)).unwrap_or_default());
     let declared_source_types = program_declared_source_type_names(program);
     let external_index = facts.external_lookup_index();
@@ -14378,10 +14502,14 @@ fn build_signature_plan_from_constraints(
     usage: &UsageFacts,
 ) -> SignaturePlan {
     let mut plan = SignaturePlan {
+        source_field_constants: constraints.source_field_constants.clone(),
         array_root_queries:constraints.array_root_queries.clone(),
         solve_iterations,
         diagnostics: {
             let mut diagnostics = fixpoint_diagnostics;
+            if let SignatureSourceConstants::Pending(reason) = constraints.source_field_constants.as_ref() {
+                diagnostics.push(SignatureDiagnostic::new("source_constant_materialization_pending", reason.clone()));
+            }
             diagnostics.extend(signature_diagnostics_for_constraints(
                 program,
                 constraints,
@@ -20735,8 +20863,17 @@ pub fn field_shape_constraints_with_facts(
     field: &FieldDecl,
     facts: &FactSet,
 ) -> Vec<SignatureConstraint> {
+    field_shape_constraints_with_constant_context(ty, field, facts, &SignatureSourceConstants::UnownedCompatibility)
+}
+
+fn field_shape_constraints_with_constant_context(
+    ty: &TypeDecl,
+    field: &FieldDecl,
+    facts: &FactSet,
+    constants: &SignatureSourceConstants,
+) -> Vec<SignatureConstraint> {
     let mut constraints = field_shape_constraints_with_owner_name(&ty.name, field, facts);
-    if crate::class_initialization::reference_field_requires_prepared_null(ty, field) {
+    if constants.reference_field_requires_prepared_null(ty, field) {
         push_unique_signature_constraints(&mut constraints, &[
             SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
         ]);
@@ -20795,7 +20932,7 @@ pub fn field_shape_constraints_with_facts(
         || (synchronized_payload && (effective.native_number_reference_carrier(&field.ty)
             || effective.native_erased_object_carrier(&field.ty)));
     if (retained_root || synchronized_payload || effective.native_map_entry_type_args(&field.ty).is_some())
-        && !crate::item_assembly::static_final_field_has_associated_const(ty, field)
+        && !constants.field_has_constant_materialization(ty, field)
     {
         // Stored Java arrays and native containers are allocation references,
         // not copied Rust values. The same policy covers field rebinding,
@@ -20989,8 +21126,9 @@ fn field_shape_constraints_with_usage_and_declared_source_types(
     usage: &UsageFacts,
     facts: &FactSet,
     declared_source_types: &HashSet<String>,
+    constants: &SignatureSourceConstants,
 ) -> Vec<SignatureConstraint> {
-    let mut constraints = field_shape_constraints_with_facts(ty, field, facts);
+    let mut constraints = field_shape_constraints_with_constant_context(ty, field, facts, constants);
     push_unique_signature_constraints(
         &mut constraints,
         &java_platform_facade_concrete_native_constraints(&field.ty, declared_source_types),
@@ -21973,6 +22111,7 @@ fn collect_type_signature_constraints(
                         usage,
                         facts,
                         declared_source_types,
+                        &constraints.source_field_constants,
                     ),
                 );
                 #[cfg(test)]
@@ -22163,12 +22302,13 @@ fn collect_type_signature_constraints(
                         param_names,
                         params,
                         return_constraints:
-                            method_return_shape_constraints_with_declared_source_types(
+                            method_return_shape_constraints_with_constant_context(
                                 ty,
                                 method,
                                 usage,
                                 facts,
                                 declared_source_types,
+                                &constraints.source_field_constants,
                             ),
                         locals,
                         receiver: receiver_constraints_with_facts_or_usage(
@@ -22986,7 +23126,7 @@ pub(crate) fn typed_source_method_return_nullability_constraints(
     method: &MethodDecl,
     facts: &FactSet,
 ) -> Vec<SignatureConstraint> {
-    typed_source_method_return_nullability_constraints_with_active_calls(ty, method, facts, &[])
+    typed_source_method_return_nullability_constraints_with_active_calls(ty, method, facts, &[], &SignatureSourceConstants::UnownedCompatibility)
 }
 
 fn typed_source_method_return_nullability_constraints_with_active_calls(
@@ -22994,6 +23134,7 @@ fn typed_source_method_return_nullability_constraints_with_active_calls(
     method: &MethodDecl,
     facts: &FactSet,
     active_calls: &[SourceReturnNullabilityCallKey],
+    constants: &SignatureSourceConstants,
 ) -> Vec<SignatureConstraint> {
     let Some(body) = &method.body else {
         return Vec::new();
@@ -23004,7 +23145,7 @@ fn typed_source_method_return_nullability_constraints_with_active_calls(
     }
     let mut active_calls = active_calls.to_vec();
     active_calls.push(key);
-    let ctx = SourceReturnNullabilityContext::for_method(ty, method, body, facts, active_calls);
+    let ctx = SourceReturnNullabilityContext::for_method_with_constants(ty, method, body, facts, active_calls, constants);
     source_method_return_nullability_constraints_with_context(method, Some(&ctx))
 }
 
@@ -23153,7 +23294,7 @@ fn same_type_source_call_nullability_state(
     expr: &Expr,
     facts: &FactSet,
 ) -> Option<NullabilityState> {
-    same_type_source_call_nullability_state_with_active_calls(ty, current_method, expr, facts, &[])
+    same_type_source_call_nullability_state_with_active_calls(ty, current_method, expr, facts, &[], &SignatureSourceConstants::UnownedCompatibility)
 }
 
 fn same_type_source_call_nullability_state_with_active_calls(
@@ -23162,6 +23303,7 @@ fn same_type_source_call_nullability_state_with_active_calls(
     expr: &Expr,
     facts: &FactSet,
     active_calls: &[SourceReturnNullabilityCallKey],
+    constants: &SignatureSourceConstants,
 ) -> Option<NullabilityState> {
     let Expr::Call {
         receiver,
@@ -23193,6 +23335,7 @@ fn same_type_source_call_nullability_state_with_active_calls(
             callee,
             facts,
             active_calls,
+            constants,
         )
         .into_iter()
         .find_map(|constraint| match constraint {
@@ -23210,6 +23353,7 @@ fn source_return_nullability_call_key(method: &MethodDecl) -> SourceReturnNullab
 
 struct SourceReturnNullabilityContext<'a> {
     owner: &'a TypeDecl,
+    constants: &'a SignatureSourceConstants,
     current_method: &'a MethodDecl,
     type_name: &'a str,
     declared_return_type: &'a JavaType,
@@ -23227,6 +23371,13 @@ impl<'a> SourceReturnNullabilityContext<'a> {
         body: &Block,
         facts: &'a FactSet,
         active_calls: Vec<SourceReturnNullabilityCallKey>,
+    ) -> Self {
+        Self::for_method_with_constants(ty, method, body, facts, active_calls, &SignatureSourceConstants::UnownedCompatibility)
+    }
+
+    fn for_method_with_constants(
+        ty: &'a TypeDecl, method: &'a MethodDecl, body: &Block, facts: &'a FactSet,
+        active_calls: Vec<SourceReturnNullabilityCallKey>, constants: &'a SignatureSourceConstants,
     ) -> Self {
         let mut field_names = HashSet::new();
         let mut binding_types = method
@@ -23267,6 +23418,7 @@ impl<'a> SourceReturnNullabilityContext<'a> {
         }
         Self {
             owner: ty,
+            constants,
             current_method: method,
             type_name: &ty.name,
             declared_return_type: &method.return_type,
@@ -23319,7 +23471,7 @@ impl<'a> SourceReturnNullabilityContext<'a> {
                 })
             });
         if declared.is_some_and(|field| {
-            crate::class_initialization::reference_field_requires_prepared_null(self.owner, field)
+            self.constants.reference_field_requires_prepared_null(self.owner, field)
                 || constructor_reference_field_needs_null_storage(self.type_name, field, self.facts)
         }) {
             // A method may run through a published partial receiver. Reads
@@ -23370,6 +23522,7 @@ impl<'a> SourceReturnNullabilityContext<'a> {
             expr,
             self.facts,
             &self.active_calls,
+            self.constants,
         ) {
             return Some(state);
         }
@@ -41727,6 +41880,13 @@ fn method_return_shape_constraints_with_declared_source_types(
     facts: &FactSet,
     declared_source_types: &HashSet<String>,
 ) -> Vec<SignatureConstraint> {
+    method_return_shape_constraints_with_constant_context(ty, method, usage, facts, declared_source_types, &SignatureSourceConstants::UnownedCompatibility)
+}
+
+fn method_return_shape_constraints_with_constant_context(
+    ty: &TypeDecl, method: &MethodDecl, usage: &UsageFacts, facts: &FactSet,
+    declared_source_types: &HashSet<String>, constants: &SignatureSourceConstants,
+) -> Vec<SignatureConstraint> {
     if method.body.is_none()
         && !method.modifiers.contains(&Modifier::Abstract)
         && method_return_type_param_name(method).is_none()
@@ -41817,7 +41977,7 @@ fn method_return_shape_constraints_with_declared_source_types(
     });
     let returns_call_result_alias = method_returns_local_initialized_from_call(method);
     let typed_return_nullability =
-        typed_source_method_return_nullability_constraints(ty, method, facts);
+        typed_source_method_return_nullability_constraints_with_active_calls(ty, method, facts, &[], constants);
     let flow_return_nullability = if boundary_kind == Some(SignatureBoundaryKind::PublicApi) {
         nullable_storage_constraints(&typed_return_nullability)
     } else {

@@ -3,13 +3,14 @@
 Current override (2026-12-04): the goal service still has the complete pinned
 Commons Codec Hex ten-file Native delivery active. Follow
 `docs/commons-codec-hex-delivery-goal.md` and the current checkpoint in
-`docs/commons-codec-hex-native-boundaries-audit.md`. Thirty-four compiler contracts
-and nine native boundary cases pass; whole Hex has one compilation error and no
-whole-class parity acceptance. The Object-to-byte-array assignment preserves its
-existing header. Constant declarations have an independent, verified borrowed
-current-program bridge, but initialization/signature/usage/emission consumers
-still use the legacy classifier and require a coherent phase integration. Do
-not return to CLI.
+`docs/commons-codec-hex-native-boundaries-audit.md`. The constant-consumer batch
+passes 44 compiler contracts and ten native cases; fresh full Hex generation and
+whole ten-file compilation pass with zero Rust errors and all 65 declarations
+censused. Whole-class behavioral acceptance is still pending. Metadata now drives
+owned initialization, signatures, usage and emission. Legacy nonemitted summary
+constant guesses remain a separate explicit frontier. Next repair the nullable
+Plain-ABI facade receiver contract and field diagnostics, then cast diagnostics,
+ByteBuffer Object transport and full observer/native parity. Do not return to CLI.
 
 The user requested a different piece; XXHash32 was selected and its proposed
 objective saved in `docs/commons-codec-xxhash32-delivery-goal.md`. Goal creation

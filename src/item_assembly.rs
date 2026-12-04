@@ -28,6 +28,10 @@ use crate::slot_render::{
     rust_type_for_slot_with_facts, rust_type_for_slot_with_facts_and_representations,
 };
 use crate::slot_shape::{OwnershipShape, RustSlotShape};
+
+#[cfg(test)]
+#[path = "item_assembly_source_constant_contracts.rs"]
+mod source_constant_materialization_contracts;
 #[cfg(test)]
 use crate::source_callbacks::{
     expr_references_callback_param, expr_stores_priority_queue_comparator_callback,
@@ -207,6 +211,36 @@ pub(crate) fn impl_items_for_type_with_static_partition(
 ) -> Vec<RustItem> {
     let associated_consts =
         associated_consts_for_type(ty, associated_const_value_overrides, support_program);
+    impl_items_for_type_with_static_partition_and_associated_consts(
+        ty, instance_functions, static_functions, support_program, representations, associated_consts,
+    )
+}
+
+pub(crate) fn impl_items_for_type_with_static_partition_and_constants(
+    ty: &TypeDecl,
+    instance_functions: Vec<RustFunction>,
+    static_functions: Vec<RustFunction>,
+    support_program: &Program,
+    representations: Option<&RepresentationPlan>,
+    associated_const_value_overrides: &std::collections::BTreeMap<String, RustExpr>,
+    constants: &crate::source_constant_plan::SourceConstantViews<'_>,
+) -> Result<Vec<RustItem>, String> {
+    let associated_consts = associated_consts_for_type_with_constants(
+        ty, associated_const_value_overrides, support_program, constants,
+    )?;
+    Ok(impl_items_for_type_with_static_partition_and_associated_consts(
+        ty, instance_functions, static_functions, support_program, representations, associated_consts,
+    ))
+}
+
+fn impl_items_for_type_with_static_partition_and_associated_consts(
+    ty: &TypeDecl,
+    instance_functions: Vec<RustFunction>,
+    static_functions: Vec<RustFunction>,
+    support_program: &Program,
+    representations: Option<&RepresentationPlan>,
+    associated_consts: Vec<RustAssociatedConst>,
+) -> Vec<RustItem> {
     if ty.type_params.is_empty() {
         let mut functions = instance_functions;
         functions.extend(static_functions);
@@ -12971,6 +13005,116 @@ fn is_static_final_field(field: &FieldDecl) -> bool {
     field.modifiers.contains(&Modifier::Static) && field.modifiers.contains(&Modifier::Final)
 }
 
+/// Rust materialization and Java constant-variable status are different
+/// decisions: an unpaired UTF-16 String is a Java constant even though it
+/// cannot inhabit an associated Rust str constant.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum StaticFieldMaterialization {
+    AssociatedConst { ty: RustType, value: RustExpr },
+    InternedString(Vec<u16>),
+    RuntimeStorage,
+}
+
+pub(crate) fn static_field_materialization(
+    owner: &TypeDecl,
+    field: &FieldDecl,
+    constants: &crate::source_constant_plan::SourceConstantViews<'_>,
+) -> Result<StaticFieldMaterialization, String> {
+    use crate::source_constant_plan::FieldConstantSelection;
+    use crate::original_java_authority::SourceConstantValue;
+    let selection = constants.field(owner, field)?;
+    if !is_static_final_field(field) {
+        return Ok(StaticFieldMaterialization::RuntimeStorage);
+    }
+    match selection {
+        FieldConstantSelection::Owned(SourceConstantValue::NotConstant) =>
+            Ok(StaticFieldMaterialization::RuntimeStorage),
+        FieldConstantSelection::Owned(SourceConstantValue::Constant(value)) =>
+            Ok(owned_static_constant_materialization(value)),
+        FieldConstantSelection::UnownedCompatibility => {
+            let infos = static_final_const_infos(owner);
+            Ok(match associated_const_for_field(field, &field.name, &infos, None) {
+                Some(constant) => StaticFieldMaterialization::AssociatedConst {
+                    ty: constant.ty, value: constant.value,
+                },
+                None => StaticFieldMaterialization::RuntimeStorage,
+            })
+        }
+    }
+}
+
+fn owned_static_constant_materialization(
+    value: &crate::original_java_authority::FieldConstantValue,
+) -> StaticFieldMaterialization {
+    use crate::original_java_authority::FieldConstantValue as V;
+    let (ty, value) = match value {
+        V::Boolean(value) => (RustType::Bool, RustExpr::Literal(value.to_string())),
+        V::Byte(value) => (RustType::I8, RustExpr::Literal(format!("{value}i8"))),
+        V::Short(value) => (RustType::I16, RustExpr::Literal(format!("{value}i16"))),
+        V::Int(value) => (RustType::I32, RustExpr::Literal(format!("{value}i32"))),
+        V::Long(value) => (RustType::I64, RustExpr::Literal(format!("{value}i64"))),
+        V::Char(value) => (RustType::Named("JavaCodeUnit".into()), function_call_projection(
+            RustExpr::path(["JavaCodeUnit"]), vec![RustExpr::Literal(format!("{value}u16"))],
+        )),
+        V::FloatBits(bits) => (RustType::F32, function_call_projection(
+            RustExpr::path(["f32", "from_bits"]), vec![RustExpr::Literal(format!("0x{bits:08x}u32"))],
+        )),
+        V::DoubleBits(bits) => (RustType::F64, function_call_projection(
+            RustExpr::path(["f64", "from_bits"]), vec![RustExpr::Literal(format!("0x{bits:016x}u64"))],
+        )),
+        V::String(units) => {
+            let Ok(value) = String::from_utf16(units) else {
+                return StaticFieldMaterialization::InternedString(units.clone());
+            };
+            (RustType::Ref { mutable: false, lifetime: Some("'static".into()),
+                inner: Box::new(RustType::Str) }, rust_string_literal_projection(&value))
+        }
+    };
+    StaticFieldMaterialization::AssociatedConst { ty, value }
+}
+
+pub(crate) fn static_final_field_has_associated_const_with_constants(
+    ty: &TypeDecl,
+    field: &FieldDecl,
+    constants: &crate::source_constant_plan::SourceConstantViews<'_>,
+) -> Result<bool, String> {
+    Ok(matches!(static_field_materialization(ty, field, constants)?,
+        StaticFieldMaterialization::AssociatedConst { .. }))
+}
+
+pub(crate) fn associated_consts_for_type_with_constants(
+    ty: &TypeDecl,
+    value_overrides: &std::collections::BTreeMap<String, RustExpr>,
+    support_program: &Program,
+    constants: &crate::source_constant_plan::SourceConstantViews<'_>,
+) -> Result<Vec<RustAssociatedConst>, String> {
+    constants.validate()?;
+    let names = crate::java_naming::source_static_field_rust_names(ty);
+    let crosses_module = source_type_has_context_subtypes(ty, support_program);
+    let mut result = Vec::new();
+    for member in &ty.members {
+        let Member::Field(field) = member else { continue; };
+        if !is_static_final_field(field) { continue; }
+        let StaticFieldMaterialization::AssociatedConst { ty: rust_ty, mut value } =
+            static_field_materialization(ty, field, constants)? else { continue; };
+        // Legacy overrides are expression-derived arithmetic/facade adapters.
+        // Owned values already supply the exact assignment-converted value;
+        // overriding them would reopen the unauthenticated initializer guess.
+        if matches!(constants.field(ty, field)?,
+            crate::source_constant_plan::FieldConstantSelection::UnownedCompatibility)
+            && let Some(overridden) = value_overrides.get(&field.name)
+        { value = overridden.clone(); }
+        let is_pub = !field.modifiers.contains(&Modifier::Private);
+        result.push(RustAssociatedConst {
+            name: names.get(&field.name).cloned().unwrap_or_else(|| field.name.clone()),
+            ty: rust_ty, value, is_pub, is_pub_crate: !is_pub && crosses_module,
+        });
+    }
+    Ok(result)
+}
+
+/// Explicit source-only compatibility. Owned compiler phases use the
+/// context-aware API above and never fall back here after failed admission.
 pub(crate) fn associated_consts_for_type(
     ty: &TypeDecl,
     value_overrides: &std::collections::BTreeMap<String, RustExpr>,

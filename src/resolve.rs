@@ -419,6 +419,9 @@ impl CurrentPreparedSourceAliases<'_> {
 }
 
 impl SourceSymbols {
+    pub(crate) fn prepared_original_types(&self) -> Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay> {
+        self.prepared_original_types.as_ref()
+    }
     /// Retain only the compiler-sealed original TYPE baseline. This does not
     /// certify a current body or turn a raw symbol table into prepared symbols.
     pub(crate) fn prepared_original_type_replay(
@@ -1328,6 +1331,41 @@ pub(crate) fn source_symbols_from_prepared_original_types(
     Ok(symbols)
 }
 
+pub(crate) struct SourceSymbolNamingInputs {
+    members: unit_imports::MemberScopes,
+    abi: source_abi::InputMembers,
+}
+pub(crate) struct SourceSymbolNamingResult { naming: source_abi::Naming }
+
+pub(crate) fn prepare_source_symbol_program_implementation(
+    program: &mut Program, canonical: bool, prepared: bool,
+) -> (crate::scoped_type_parameters::BinderCatalog, Vec<String>) {
+    let catalog = crate::scoped_type_parameters::BinderCatalog::collect(program);
+    if !prepared { crate::original_string_type_binding::bind_owned_raw_program(program); }
+    let pending = catalog.normalize(program);
+    if !canonical { normalize_native_optional_units(&mut [program]); }
+    (catalog, pending)
+}
+
+pub(crate) fn prepare_source_symbol_names_implementation(
+    program: &mut Program, inputs: SourceSymbolNamingInputs,
+) -> SourceSymbolNamingResult {
+    let mut naming_program = program.clone();
+    prepare_symbol_declaration_surface(&mut naming_program);
+    inputs.members.qualify(program);
+    prepare_symbol_declaration_surface(program);
+    let naming = source_abi::Naming::from_views(inputs.abi, &naming_program, program);
+    let mut counts = ProgramMethodCounts::new();
+    for ty in &program.types { collect_program_method_counts(ty, &mut counts); }
+    let symbols = ProgramSymbols::from_program(program);
+    let mut diagnostics = DiagnosticBag::new();
+    for ty in &mut program.types {
+        assign_type_rust_names_with_source_symbols(ty, &mut diagnostics, &counts, &symbols, Some(&naming));
+    }
+    align_inherited_interface_contract_names(program);
+    SourceSymbolNamingResult { naming }
+}
+
 fn source_symbols_from_program_mode(
     source_program: &Program, canonical: bool,
     prepared_original_types: Option<std::sync::Arc<crate::original_string_type_binding::PreparedOriginalTypeUnits>>,
@@ -1341,29 +1379,16 @@ fn source_symbols_from_program_mode(
     // Compatibility binding may perform the first alpha rename. Retain the
     // actual caller declaration-index recipe before that pass so raw summary
     // and primary inputs are normalized (or refused) by the same catalogue.
-    let type_parameter_catalog =
-        crate::scoped_type_parameters::BinderCatalog::collect(&mut symbol_program);
-    if prepared_original_types.is_none() {
-        crate::original_string_type_binding::bind_owned_raw_program(&mut symbol_program);
-    }
-    let binder_body_scope_pending=type_parameter_catalog.normalize(&mut symbol_program);
-    if !canonical { normalize_native_optional_units(&mut [&mut symbol_program]); }
-    crate::class_initialization::materialize(&mut symbol_program);
-    let mut diagnostics = DiagnosticBag::new();
-    let mut naming_program=symbol_program.clone();
-    prepare_symbol_declaration_surface(&mut naming_program);
-    member_scopes.qualify(&mut symbol_program);
-    prepare_symbol_declaration_surface(&mut symbol_program);
-    let abi_naming=source_abi::Naming::from_views(abi_authority,&naming_program,&symbol_program);
-    let mut program_counts = ProgramMethodCounts::new();
-    for ty in &symbol_program.types {
-        collect_program_method_counts(ty, &mut program_counts);
-    }
-    let naming_symbols=ProgramSymbols::from_program(&symbol_program);
-    for ty in &mut symbol_program.types {
-        assign_type_rust_names_with_source_symbols(ty, &mut diagnostics, &program_counts, &naming_symbols, Some(&abi_naming));
-    }
-    align_inherited_interface_contract_names(&mut symbol_program);
+    let (type_parameter_catalog, mut binder_body_scope_pending) =
+        crate::original_java_authority::prepare_source_symbol_program(
+            &mut symbol_program, canonical, prepared_original_types.is_some(),
+        );
+    let materialized = crate::source_constant_plan::census_from_prepared(prepared_original_types.as_ref())
+        .and_then(|census| crate::original_java_authority::materialize_source_class_initializers(&mut symbol_program, census));
+    if let Err(reason) = materialized { binder_body_scope_pending.push(reason); }
+    let abi_naming = crate::original_java_authority::prepare_source_symbol_names(
+        &mut symbol_program, SourceSymbolNamingInputs { members: member_scopes, abi: abi_authority },
+    ).naming;
     let mut symbols = ProgramSymbols::from_program(&symbol_program);
     symbols.binder_body_scope_pending=binder_body_scope_pending;
     native_parents.install(&symbol_program,&mut symbols);
@@ -1506,7 +1531,23 @@ pub(crate) fn prepare_resolver_declarations_implementation(
 ){
     for reason in source_symbols.normalize_type_parameters(&mut program){diagnostics.error("original_binder_body_scope_pending",reason);}
     if !source_symbols.native_optional_units_canonical { normalize_native_optional_units(&mut [&mut program]); }
-    crate::class_initialization::materialize(&mut program);
+    if let Err(reason) = crate::source_constant_plan::census_from_prepared(source_symbols.prepared_original_types())
+        .and_then(|census| crate::original_java_authority::materialize_source_class_initializers(program,census))
+    { diagnostics.error("source_constant_initialization_pending",reason); }
+    crate::original_java_authority::prepare_resolver_declaration_surface(program,source_symbols);
+    let layouts = {
+        let constants = crate::source_constant_plan::SourceConstantViews::from_prepared(
+            source_symbols.prepared_original_types(), &[&*program],
+        );
+        crate::class_initialization::InitializationLayoutCatalog::capture(program,&constants)
+    };
+    match layouts.and_then(|layouts|crate::original_java_authority::assign_source_local_bindings(program,&layouts)) {
+        Ok(()) => {}, Err(reason) => diagnostics.error("source_constant_initializer_layout_pending",reason),
+    }
+    crate::original_java_authority::prepare_resolver_declaration_names(program,diagnostics,source_symbols);
+}
+
+pub(crate) fn prepare_resolver_declaration_surface_implementation(mut program:&mut Program,source_symbols:&SourceSymbols){
     qualify_explicitly_imported_nested_type_names(&mut program);
     qualify_nested_type_names(&mut program);
     let mut inherited_member_types = source_symbols.symbols.inherited_member_type_aliases.clone();
@@ -1523,14 +1564,19 @@ pub(crate) fn prepare_resolver_declarations_implementation(
     let symbols = &source_symbols.symbols;
     qualify_inherited_nested_type_names(&mut program, symbols);
     materialize_platform_number_defaults(&mut program, symbols);
-    assign_local_binding_ids(&mut program);
+}
+
+pub(crate) fn prepare_resolver_declaration_names_implementation(
+    program:&mut Program, diagnostics:&mut DiagnosticBag, source_symbols:&SourceSymbols,
+){
+    let symbols=&source_symbols.symbols;
     let mut program_counts = ProgramMethodCounts::new();
     for ty in &program.types {
         collect_program_method_counts(ty, &mut program_counts);
     }
     let abi_naming=source_symbols.abi_naming.for_program(&program);
     for ty in &mut program.types {
-        assign_type_rust_names_with_source_symbols(ty, &mut diagnostics, &program_counts, symbols, Some(&abi_naming));
+        assign_type_rust_names_with_source_symbols(ty, diagnostics, &program_counts, symbols, Some(&abi_naming));
     }
     align_inherited_interface_contract_names(program);
 }
@@ -2115,20 +2161,61 @@ pub(crate) fn replay_local_binding_annotations(program: &Program) -> Program {
 }
 
 fn assign_local_binding_ids(program: &mut Program) {
+    let mut layout_context=BindingInitializationLayouts { catalog:None,error:None };
     for ty in &mut program.types {
-        assign_local_binding_ids_for_type(ty);
+        assign_local_binding_ids_for_type(ty,&mut layout_context);
     }
 }
 
-fn assign_local_binding_ids_for_type(ty: &mut TypeDecl) {
-    let copies = crate::class_initialization::FieldInitializerCopies::capture(ty);
-    let static_copies = crate::class_initialization::StaticInitializerCopies::capture(ty);
-    assign_local_binding_ids_for_members(&mut ty.members, copies.as_ref());
-    if let Some(copies) = copies { let _ = copies.refresh(ty); }
-    if let Some(copies) = static_copies { let _ = copies.refresh(ty); }
+pub(crate) fn assign_local_binding_ids_with_layouts(
+    program:&mut Program,catalog:&crate::class_initialization::InitializationLayoutCatalog,
+) -> Result<(),String> {
+    let mut layout_context=BindingInitializationLayouts { catalog:Some(catalog),error:None };
+    for ty in &mut program.types {
+        assign_local_binding_ids_for_type(ty,&mut layout_context);
+    }
+    layout_context.error.map_or(Ok(()),Err)
 }
 
-fn assign_local_binding_ids_for_members(members: &mut [Member], copies: Option<&crate::class_initialization::FieldInitializerCopies>) {
+struct BindingInitializationLayouts<'a> {
+    catalog:Option<&'a crate::class_initialization::InitializationLayoutCatalog>,
+    error:Option<String>,
+}
+
+fn assign_local_binding_ids_for_type(ty: &mut TypeDecl, layout_context: &mut BindingInitializationLayouts<'_>) {
+    if layout_context.error.is_some() { return; }
+    let (copies,static_copies)=match layout_context.catalog {
+        None=>(crate::class_initialization::FieldInitializerCopies::capture(ty),
+            crate::class_initialization::StaticInitializerCopies::capture(ty)),
+        Some(catalog)=>{
+            let layout=match catalog.for_type(ty) {
+                Ok(layout)=>layout,
+                Err(reason)=>{layout_context.error=Some(reason);return;}
+            };
+            let copies=crate::class_initialization::FieldInitializerCopies::capture_from_layout(ty,layout.clone());
+            let static_copies=crate::class_initialization::StaticInitializerCopies::capture_from_layout(ty,layout.clone());
+            if crate::class_initialization::initializer(ty).is_some()
+                && (copies.is_none() || (!ty.static_init_blocks.is_empty() && static_copies.is_none())) {
+                layout_context.error=Some("class initializer layout changed before binding assignment".into());
+                return;
+            }
+            (copies,static_copies)
+        }
+    };
+    assign_local_binding_ids_for_members(&mut ty.members, copies.as_ref(), layout_context);
+    if let Some(copies)=copies {
+        if !copies.refresh(ty) && layout_context.catalog.is_some() {
+            layout_context.error=Some("class initializer field transport changed during binding assignment".into());
+        }
+    }
+    if let Some(copies)=static_copies {
+        if !copies.refresh(ty) && layout_context.catalog.is_some() {
+            layout_context.error=Some("class initializer static block transport changed during binding assignment".into());
+        }
+    }
+}
+
+fn assign_local_binding_ids_for_members(members: &mut [Member], copies: Option<&crate::class_initialization::FieldInitializerCopies>, layout_context: &mut BindingInitializationLayouts<'_>) {
     for member in members {
         match member {
             Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
@@ -2145,11 +2232,11 @@ fn assign_local_binding_ids_for_members(members: &mut [Member], copies: Option<&
                     if is_initializer && copies.is_some() {
                         for (ordinal, statement) in body.statements.iter_mut().enumerate() {
                             if !copies.unwrap().contains(ordinal) {
-                                assign_local_binding_ids_for_stmt(statement, &mut occurrences);
+                                assign_local_binding_ids_for_stmt(statement, &mut occurrences, layout_context);
                             }
                         }
                     } else {
-                        assign_local_binding_ids_for_block(body, &mut occurrences);
+                        assign_local_binding_ids_for_block(body, &mut occurrences, layout_context);
                     }
                 }
             }
@@ -2163,13 +2250,13 @@ fn assign_local_binding_ids_for_members(members: &mut [Member], copies: Option<&
                     ));
                 }
                 if let Some(body) = &mut constructor.body {
-                    assign_local_binding_ids_for_block(body, &mut occurrences);
+                    assign_local_binding_ids_for_block(body, &mut occurrences, layout_context);
                 }
             }
-            Member::Type(nested) => assign_local_binding_ids_for_type(nested),
+            Member::Type(nested) => assign_local_binding_ids_for_type(nested, layout_context),
             Member::Field(field) => {
                 if let Some(expr) = &mut field.initializer {
-                    assign_local_binding_ids_for_expr(expr, &mut HashMap::new());
+                    assign_local_binding_ids_for_expr(expr, &mut HashMap::new(), layout_context);
                 }
             }
             _ => {}
@@ -2180,16 +2267,16 @@ fn assign_local_binding_ids_for_members(members: &mut [Member], copies: Option<&
 fn assign_local_binding_ids_for_block(
     block: &mut Block,
     occurrences: &mut HashMap<(BindingKind, String), usize>,
-) {
+ layout_context: &mut BindingInitializationLayouts<'_>) {
     for stmt in &mut block.statements {
-        assign_local_binding_ids_for_stmt(stmt, occurrences);
+        assign_local_binding_ids_for_stmt(stmt, occurrences, layout_context);
     }
 }
 
 fn assign_local_binding_ids_for_stmt(
     stmt: &mut Stmt,
     occurrences: &mut HashMap<(BindingKind, String), usize>,
-) {
+ layout_context: &mut BindingInitializationLayouts<'_>) {
     match stmt {
         Stmt::VarDecl {
             source_name,
@@ -2203,7 +2290,7 @@ fn assign_local_binding_ids_for_stmt(
                 occurrences,
             ));
             if let Some(expr) = initializer {
-                assign_local_binding_ids_for_expr(expr, occurrences);
+                assign_local_binding_ids_for_expr(expr, occurrences, layout_context);
             }
         }
         Stmt::For {
@@ -2214,15 +2301,15 @@ fn assign_local_binding_ids_for_stmt(
             ..
         } => {
             for init_stmt in init {
-                assign_local_binding_ids_for_stmt(init_stmt, occurrences);
+                assign_local_binding_ids_for_stmt(init_stmt, occurrences, layout_context);
             }
             if let Some(expr) = condition {
-                assign_local_binding_ids_for_expr(expr, occurrences);
+                assign_local_binding_ids_for_expr(expr, occurrences, layout_context);
             }
             for expr in update {
-                assign_local_binding_ids_for_expr(expr, occurrences);
+                assign_local_binding_ids_for_expr(expr, occurrences, layout_context);
             }
-            assign_local_binding_ids_for_block(body, occurrences);
+            assign_local_binding_ids_for_block(body, occurrences, layout_context);
         }
         Stmt::EnhancedFor {
             source_var_name,
@@ -2236,8 +2323,8 @@ fn assign_local_binding_ids_for_stmt(
                 source_var_name,
                 occurrences,
             ));
-            assign_local_binding_ids_for_expr(iterable, occurrences);
-            assign_local_binding_ids_for_block(body, occurrences);
+            assign_local_binding_ids_for_expr(iterable, occurrences, layout_context);
+            assign_local_binding_ids_for_block(body, occurrences, layout_context);
         }
         Stmt::If {
             condition,
@@ -2245,10 +2332,10 @@ fn assign_local_binding_ids_for_stmt(
             else_block,
             ..
         } => {
-            assign_local_binding_ids_for_expr(condition, occurrences);
-            assign_local_binding_ids_for_block(then_block, occurrences);
+            assign_local_binding_ids_for_expr(condition, occurrences, layout_context);
+            assign_local_binding_ids_for_block(then_block, occurrences, layout_context);
             if let Some(else_block) = else_block {
-                assign_local_binding_ids_for_block(else_block, occurrences);
+                assign_local_binding_ids_for_block(else_block, occurrences, layout_context);
             }
         }
         Stmt::While {
@@ -2257,22 +2344,22 @@ fn assign_local_binding_ids_for_stmt(
         | Stmt::DoWhile {
             condition, body, ..
         } => {
-            assign_local_binding_ids_for_expr(condition, occurrences);
-            assign_local_binding_ids_for_block(body, occurrences);
+            assign_local_binding_ids_for_expr(condition, occurrences, layout_context);
+            assign_local_binding_ids_for_block(body, occurrences, layout_context);
         }
         Stmt::Block(body) | Stmt::LabeledBlock { body, .. } => {
-            assign_local_binding_ids_for_block(body, occurrences);
+            assign_local_binding_ids_for_block(body, occurrences, layout_context);
         }
         Stmt::Switch { selector, cases } => {
-            assign_local_binding_ids_for_expr(selector, occurrences);
+            assign_local_binding_ids_for_expr(selector, occurrences, layout_context);
             for case in cases {
                 for label in &mut case.labels {
                     if let SwitchLabel::Expr(expr) = label {
-                        assign_local_binding_ids_for_expr(expr, occurrences);
+                        assign_local_binding_ids_for_expr(expr, occurrences, layout_context);
                     }
                 }
                 for stmt in &mut case.statements {
-                    assign_local_binding_ids_for_stmt(stmt, occurrences);
+                    assign_local_binding_ids_for_stmt(stmt, occurrences, layout_context);
                 }
             }
         }
@@ -2283,32 +2370,32 @@ fn assign_local_binding_ids_for_stmt(
             finally_block,
         } => {
             for resource in resources {
-                assign_local_binding_ids_for_stmt(resource, occurrences);
+                assign_local_binding_ids_for_stmt(resource, occurrences, layout_context);
             }
-            assign_local_binding_ids_for_block(body, occurrences);
+            assign_local_binding_ids_for_block(body, occurrences, layout_context);
             for catch in catches {
                 catch.binding = Some(next_binding_id(
                     BindingKind::CatchParam,
                     &catch.source_name,
                     occurrences,
                 ));
-                assign_local_binding_ids_for_block(&mut catch.body, occurrences);
+                assign_local_binding_ids_for_block(&mut catch.body, occurrences, layout_context);
             }
             if let Some(finally_block) = finally_block {
-                assign_local_binding_ids_for_block(finally_block, occurrences);
+                assign_local_binding_ids_for_block(finally_block, occurrences, layout_context);
             }
         }
-        Stmt::LocalType(local) => assign_local_binding_ids_for_type(local),
+        Stmt::LocalType(local) => assign_local_binding_ids_for_type(local, layout_context),
         Stmt::Assign { target, value } => {
-            assign_local_binding_ids_for_expr(target, occurrences);
-            assign_local_binding_ids_for_expr(value, occurrences);
+            assign_local_binding_ids_for_expr(target, occurrences, layout_context);
+            assign_local_binding_ids_for_expr(value, occurrences, layout_context);
         }
         Stmt::Expr(expr) | Stmt::Return(Some(expr)) | Stmt::Throw(expr) => {
-            assign_local_binding_ids_for_expr(expr, occurrences)
+            assign_local_binding_ids_for_expr(expr, occurrences, layout_context)
         }
         Stmt::ConstructorInvocation { args, .. } => {
             for arg in args {
-                assign_local_binding_ids_for_expr(arg, occurrences);
+                assign_local_binding_ids_for_expr(arg, occurrences, layout_context);
             }
         }
         Stmt::Return(None) | Stmt::Break(_) | Stmt::Continue(_) | Stmt::Unsupported(_) => {}
@@ -2318,7 +2405,7 @@ fn assign_local_binding_ids_for_stmt(
 fn assign_local_binding_ids_for_expr(
     expr: &mut Expr,
     occurrences: &mut HashMap<(BindingKind, String), usize>,
-) {
+ layout_context: &mut BindingInitializationLayouts<'_>) {
     match expr {
         Expr::Lambda { params, body, ..} => {
             for param in params {
@@ -2329,28 +2416,28 @@ fn assign_local_binding_ids_for_expr(
                 ));
             }
             match body {
-                LambdaBody::Expr(expr) => assign_local_binding_ids_for_expr(expr, occurrences),
-                LambdaBody::Block(body) => assign_local_binding_ids_for_block(body, occurrences),
+                LambdaBody::Expr(expr) => assign_local_binding_ids_for_expr(expr, occurrences, layout_context),
+                LambdaBody::Block(body) => assign_local_binding_ids_for_block(body, occurrences, layout_context),
             }
         }
         Expr::FieldAccess(expr, _, _)
         | Expr::Unary { expr, .. }
         | Expr::Cast { expr, .. }
-        | Expr::InstanceOf { expr, .. } => assign_local_binding_ids_for_expr(expr, occurrences),
+        | Expr::InstanceOf { expr, .. } => assign_local_binding_ids_for_expr(expr, occurrences, layout_context),
         Expr::MethodReference {
             receiver: Some(expr),
             ..
-        } => assign_local_binding_ids_for_expr(expr, occurrences),
+        } => assign_local_binding_ids_for_expr(expr, occurrences, layout_context),
         Expr::ArrayAccess(left, right) | Expr::Binary { left, right, .. } => {
-            assign_local_binding_ids_for_expr(left, occurrences);
-            assign_local_binding_ids_for_expr(right, occurrences);
+            assign_local_binding_ids_for_expr(left, occurrences, layout_context);
+            assign_local_binding_ids_for_expr(right, occurrences, layout_context);
         }
         Expr::Call { receiver, args, .. } => {
             if let Some(receiver) = receiver {
-                assign_local_binding_ids_for_expr(receiver, occurrences);
+                assign_local_binding_ids_for_expr(receiver, occurrences, layout_context);
             }
             for arg in args {
-                assign_local_binding_ids_for_expr(arg, occurrences);
+                assign_local_binding_ids_for_expr(arg, occurrences, layout_context);
             }
         }
         Expr::New {
@@ -2360,13 +2447,13 @@ fn assign_local_binding_ids_for_expr(
             ..
         } => {
             if let Some(qualifier) = qualifier {
-                assign_local_binding_ids_for_expr(qualifier, occurrences);
+                assign_local_binding_ids_for_expr(qualifier, occurrences, layout_context);
             }
             for arg in args {
-                assign_local_binding_ids_for_expr(arg, occurrences);
+                assign_local_binding_ids_for_expr(arg, occurrences, layout_context);
             }
             if let Some(members) = body {
-                assign_local_binding_ids_for_members(members, None);
+                assign_local_binding_ids_for_members(members, None, layout_context);
             }
         }
         Expr::ArrayCreation {
@@ -2375,15 +2462,15 @@ fn assign_local_binding_ids_for_expr(
             ..
         } => {
             for expr in dimensions {
-                assign_local_binding_ids_for_expr(expr, occurrences);
+                assign_local_binding_ids_for_expr(expr, occurrences, layout_context);
             }
             for expr in initializer.iter_mut().flatten() {
-                assign_local_binding_ids_for_expr(expr, occurrences);
+                assign_local_binding_ids_for_expr(expr, occurrences, layout_context);
             }
         }
         Expr::ArrayInitializer(items) => {
             for expr in items {
-                assign_local_binding_ids_for_expr(expr, occurrences);
+                assign_local_binding_ids_for_expr(expr, occurrences, layout_context);
             }
         }
         Expr::Ternary {
@@ -2393,18 +2480,18 @@ fn assign_local_binding_ids_for_expr(
             else_expr,
         } => {
             for expr in [condition, then_expr, else_expr] {
-                assign_local_binding_ids_for_expr(expr, occurrences);
+                assign_local_binding_ids_for_expr(expr, occurrences, layout_context);
             }
         }
         Expr::Switch { selector, cases } => {
-            assign_local_binding_ids_for_expr(selector, occurrences);
+            assign_local_binding_ids_for_expr(selector, occurrences, layout_context);
             for case in cases {
                 for label in &mut case.labels {
                     if let SwitchLabel::Expr(expr) = label {
-                        assign_local_binding_ids_for_expr(expr, occurrences);
+                        assign_local_binding_ids_for_expr(expr, occurrences, layout_context);
                     }
                 }
-                assign_local_binding_ids_for_expr(&mut case.value, occurrences);
+                assign_local_binding_ids_for_expr(&mut case.value, occurrences, layout_context);
             }
         }
         _ => {}
@@ -3319,8 +3406,27 @@ fn resolve_type_calls(
     facts: &mut FactSet,
     external_facts: &ResolverExternalFacts<'_>,
 ) {
-    let copies = crate::class_initialization::FieldInitializerCopies::capture(ty);
-    let static_copies = crate::class_initialization::StaticInitializerCopies::capture(ty);
+    let layout=match external_facts.initializer_permit.as_ref() {
+        Some(permit)=>match permit.initialization_layout_for_type(ty) {
+            Ok(layout)=>layout,
+            Err(reason)=>{diagnostics.error("class_initializer_constant_plan_pending",reason);return;}
+        },
+        None=>None,
+    };
+    let (copies,static_copies)=match layout {
+        Some(layout)=>{
+            let copies=crate::class_initialization::FieldInitializerCopies::capture_from_layout(ty,layout.clone());
+            let static_copies=crate::class_initialization::StaticInitializerCopies::capture_from_layout(ty,layout.clone());
+            if crate::class_initialization::initializer(ty).is_some()
+                && (copies.is_none() || (!ty.static_init_blocks.is_empty() && static_copies.is_none())) {
+                diagnostics.error("class_initializer_constant_plan_pending","class initializer layout changed before call resolution");
+                return;
+            }
+            (copies,static_copies)
+        }
+        None=>(crate::class_initialization::FieldInitializerCopies::capture(ty),
+            crate::class_initialization::StaticInitializerCopies::capture(ty)),
+    };
     let methods = symbols.methods_for_hierarchy(&ty.name);
     let constructors = symbols.constructors_for(&ty.name);
     let mut fields = collect_field_env(ty, symbols);
