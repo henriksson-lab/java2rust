@@ -3438,6 +3438,14 @@ fn retarget_call_target_with_facade_abi_args<'a>(
     {
         return target;
     }
+    facade_target_from_abi(receiver, abi, facts)
+}
+
+fn facade_target_from_abi<'a>(
+    receiver: &'a Expr,
+    abi: &FacadeAbiFact,
+    facts: &FactSet,
+) -> CallTargetPlan<'a> {
     CallTargetPlan::ExternalFacadeReceiver {
         receiver,
         rust_path: abi.rust_path.clone(),
@@ -10241,6 +10249,103 @@ pub(crate) fn facade_abi_for_receiver_call<'a>(
     )?;
     let arg_types = inferred_argument_java_types(args, types);
     facts.facade_abi_for_external_call(&receiver_name, name, args.len(), &arg_types)
+}
+
+/// Select the current facade ABI from a caller-proved physical receiver type.
+/// This does not resolve a Java invocation or prove that a value owns a native
+/// header. Lowering supplies that independent solved storage proof before
+/// using this API to refine an otherwise unresolved receiver fallback.
+pub(crate) fn facade_target_for_typed_instance_receiver<'a>(
+    receiver: &'a Expr,
+    receiver_ty: &JavaType,
+    name: &str,
+    args: &[Expr],
+    facts: &FactSet,
+    types: &TypeEnv,
+) -> Option<CallTargetPlan<'a>> {
+    let payload = crate::types::without_nullable(receiver_ty);
+    if matches!(payload, JavaType::Unknown(_)) { return None; }
+    let owner = crate::stdlib::external_api_method_receiver_owner_key(payload, types, name)?;
+    for candidate in std::iter::once(owner.as_str()).chain(java_type_name(payload)) {
+        if types.is_type_parameter_name(candidate)
+            || java_type_owner_is_parsed_source(candidate, types, facts)
+        { return None; }
+        let effective = EffectiveFacts::new(facts);
+        if effective.external_crate_rust_type_name_for(candidate).is_some()
+            || effective.external_rust_crate_mapping_pack_for_type(candidate).is_some()
+            || facts.external_crate_api_mapping_for_receiver(candidate, name, Some(args.len())).is_some()
+        { return None; }
+    }
+    let arg_types = inferred_argument_java_types(args, types);
+    let key = CallableKey::method(&owner, name, Staticness::Instance, args.len());
+    let abi = facts.facade_abi_for_call(&key, &arg_types)?;
+    (abi.args.len() == args.len() && matches!(abi.receiver,
+        ReceiverAbi::BorrowedSelf | ReceiverAbi::MutBorrowedSelf | ReceiverAbi::OwnedSelf))
+        .then(|| facade_target_from_abi(receiver, abi, facts))
+}
+
+#[cfg(test)]
+mod typed_receiver_facade_contracts {
+    use super::*;
+
+    fn unresolved_field_call() -> (Expr, JavaType, FactSet) {
+        let parsed = crate::parser::parse_java_source(
+            "class Holder { java.util.Date date; } class Use { static Holder receiver(){return null;} static long argument(){return 1L;} static void run(){receiver().date.setTime(argument());} }",
+        );
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        let resolved = crate::resolve::resolve_program_with_source_program_and_facts(
+            &parsed.program, parsed.diagnostics, &parsed.program, &facts,
+        );
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        facts.extend_from(resolved.facts);
+        let field_ty = resolved.program.types[0].members.iter().find_map(|member| match member {
+            crate::java_ir::Member::Field(field) if field.name == "date" => Some(field.ty.clone()), _ => None,
+        }).unwrap();
+        let mut selected = None;
+        crate::semantic_analysis::walk_program_exprs(&resolved.program, &mut |expr| {
+            if matches!(expr, Expr::Call { name, .. } if name == "setTime") { selected = Some(expr.clone()); }
+        });
+        (selected.unwrap(), crate::types::optional_java_type(field_ty), facts)
+    }
+
+    #[test]
+    fn solved_receiver_type_selects_plain_facade_without_fabricating_invocation() {
+        let (expr, receiver_ty, facts) = unresolved_field_call();
+        let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = &expr
+            else { panic!("actual field call"); };
+        assert!(resolved.is_none(), "this regression must retain the actual missing receipt");
+        let types = TypeEnv::new();
+        assert!(matches!(infer_expr_type(receiver, &types), JavaType::Unknown(_)));
+        let target = facade_target_for_typed_instance_receiver(receiver, &receiver_ty, name, args, &facts, &types)
+            .expect("provided actual nullable Date field type owns its current facade ABI");
+        assert!(matches!(target, CallTargetPlan::ExternalFacadeReceiver {
+            ref rust_path, receiver_abi: ReceiverAbi::BorrowedSelf, result_abi: ResultAbi::Plain, ..
+        } if rust_path == "JavaUtilDate::set_time"), "{target:?}");
+        assert!(resolved.is_none());
+    }
+
+    #[test]
+    fn solved_receiver_type_refuses_source_binder_unknown_and_mapped_backends() {
+        let (expr, receiver_ty, facts) = unresolved_field_call();
+        let Expr::Call { receiver: Some(receiver), name, args, .. } = &expr else { panic!("actual field call"); };
+        let types = TypeEnv::new();
+        let mut shadowed = facts.clone();
+        let source = crate::parser::parse_java_source("package java.util; class Date { void setTime(long value){} }");
+        shadowed.extend_from(crate::resolve::declaration_facts_from_program(&source.program));
+        // The helper's source-owner guard consumes the actual selected name.
+        let source_ty = JavaType::Named { name: "Date".into(), args: vec![] };
+        assert!(facade_target_for_typed_instance_receiver(receiver, &source_ty, name, args, &shadowed, &types).is_none());
+        let mut mapped = facts.clone();
+        mapped.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: "java.util.Date".into(), rust_type_name: "custom::Date".into(),
+            reference_identity_method: None, provenance: FactProvenance::UserOverride,
+        });
+        assert!(facade_target_for_typed_instance_receiver(receiver, &receiver_ty, name, args, &mapped, &types).is_none());
+        let mut binder = TypeEnv::new(); binder.insert_type_param_declaration("T", None);
+        let binder_ty = JavaType::Named { name: "T".into(), args: vec![] };
+        assert!(facade_target_for_typed_instance_receiver(receiver, &binder_ty, name, args, &facts, &binder).is_none());
+        assert!(facade_target_for_typed_instance_receiver(receiver, &JavaType::Unknown("date".into()), name, args, &facts, &types).is_none());
+    }
 }
 
 fn facade_abi_argument_lowering_plan(

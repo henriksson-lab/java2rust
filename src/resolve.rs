@@ -13692,186 +13692,142 @@ impl CaptureAnalyzer<'_> {
     }
 
     fn analyze_block(
-        &mut self,
-        block: &Block,
-        ctx: &mut CaptureContext,
-        owner_captures: Option<&mut Vec<Capture>>,
+        &mut self, block: &Block, ctx: &mut CaptureContext,
+        captures: Option<&mut Vec<Capture>>,
     ) {
-        let mut owner_captures = owner_captures;
-        for stmt in &block.statements {
-            match &mut owner_captures {
-                Some(captures) => self.collect_stmt_captures(stmt, ctx, captures),
-                None => self.analyze_stmt(stmt, ctx),
+        self.analyze_statements(&block.statements,ctx,captures);
+    }
+
+    fn analyze_statements(
+        &mut self, statements: &[Stmt], ctx: &mut CaptureContext,
+        mut captures: Option<&mut Vec<Capture>>,
+    ) {
+        for stmt in statements {
+            if let Some(captures)=captures.as_deref_mut() {
+                self.collect_stmt_captures(stmt,ctx,captures);
+            } else {
+                self.analyze_stmt(stmt,ctx);
             }
-            if let Stmt::VarDecl {
-                ty, name, binding, ..
-            } = stmt
-            {
-                add_symbol(
-                    ctx,
-                    name,
-                    ty.clone(),
-                    CaptureSource::Local,
-                    false,
-                    binding.clone(),
-                );
+            // A declaration is visible after its initializer, in this scope.
+            if let Stmt::VarDecl { ty,name,binding,.. }=stmt {
+                add_symbol(ctx,name,ty.clone(),CaptureSource::Local,false,binding.clone());
             }
         }
     }
 
-    fn analyze_stmt(&mut self, stmt: &Stmt, ctx: &mut CaptureContext) {
+    fn nested_capture_scope(ctx:&CaptureContext)->CaptureContext {
+        let mut nested=ctx.clone();
+        nested.scopes.push(ScopeFrame { symbols:HashMap::new(),capturable:false });
+        nested
+    }
+
+    fn analyze_stmt(&mut self,stmt:&Stmt,ctx:&mut CaptureContext) {
+        self.analyze_stmt_with_captures(stmt,ctx,None);
+    }
+
+    fn analyze_capture_operand(
+        &mut self,expr:&Expr,ctx:&mut CaptureContext,captures:Option<&mut Vec<Capture>>,
+        target:Option<&JavaType>,
+    ) {
+        match (captures,target) {
+            (Some(captures),Some(target))=>self.collect_expr_captures_with_target(expr,ctx,captures,target),
+            (Some(captures),None)=>self.collect_expr_captures(expr,ctx,captures),
+            (None,Some(target))=>self.analyze_expr_with_target(expr,ctx,target),
+            (None,None)=>self.analyze_expr(expr,ctx),
+        }
+    }
+
+    // Both discovery and enclosing-owner capture collection use this same
+    // exhaustive statement walk. Structured children must never discard the
+    // current accumulator when they introduce a lexical scope.
+    fn analyze_stmt_with_captures(
+        &mut self,stmt:&Stmt,ctx:&mut CaptureContext,mut captures:Option<&mut Vec<Capture>>,
+    ) {
         match stmt {
-            Stmt::VarDecl {
-                ty,
-                initializer: Some(expr),
-                ..
-            } => {
-                self.analyze_expr_with_target(expr, ctx, ty);
-            }
-            Stmt::VarDecl { .. } => {}
-            Stmt::Assign { target, value } => {
-                self.analyze_expr(target, ctx);
-                self.analyze_expr(value, ctx);
-            }
-            Stmt::Return(Some(expr)) => {
-                if let Some(target) = ctx.return_type.clone() {
-                    self.analyze_expr_with_target(expr, ctx, &target);
-                } else {
-                    self.analyze_expr(expr, ctx);
+            Stmt::VarDecl { ty,initializer,.. }=>{
+                if let Some(expr)=initializer {
+                    self.analyze_capture_operand(expr,ctx,captures,Some(ty));
                 }
             }
-            Stmt::Expr(expr) | Stmt::Throw(expr) => {
-                self.analyze_expr(expr, ctx);
+            Stmt::Assign { target,value }=>{
+                self.analyze_capture_operand(target,ctx,captures.as_deref_mut(),None);
+                self.analyze_capture_operand(value,ctx,captures,None);
             }
-            Stmt::If {
-                condition,
-                then_block,
-                else_block,
-            } => {
-                self.analyze_expr(condition, ctx);
-                self.analyze_block(then_block, &mut ctx.clone(), None);
-                if let Some(block) = else_block {
-                    self.analyze_block(block, &mut ctx.clone(), None);
+            Stmt::Return(Some(expr))=>{
+                let target=ctx.return_type.clone();
+                self.analyze_capture_operand(expr,ctx,captures,target.as_ref());
+            }
+            Stmt::Expr(expr)|Stmt::Throw(expr)=>self.analyze_capture_operand(expr,ctx,captures,None),
+            Stmt::If { condition,then_block,else_block }=>{
+                self.analyze_capture_operand(condition,ctx,captures.as_deref_mut(),None);
+                self.analyze_block(then_block,&mut Self::nested_capture_scope(ctx),captures.as_deref_mut());
+                if let Some(body)=else_block {
+                    self.analyze_block(body,&mut Self::nested_capture_scope(ctx),captures);
                 }
             }
-            Stmt::While {
-                condition, body, ..
+            Stmt::While { condition,body,.. }|Stmt::DoWhile { condition,body,.. }=>{
+                self.analyze_capture_operand(condition,ctx,captures.as_deref_mut(),None);
+                self.analyze_block(body,&mut Self::nested_capture_scope(ctx),captures);
             }
-            | Stmt::DoWhile {
-                condition, body, ..
-            } => {
-                self.analyze_expr(condition, ctx);
-                self.analyze_block(body, &mut ctx.clone(), None);
-            }
-            Stmt::For {
-                init,
-                condition,
-                update,
-                body,
-                ..
-            } => {
-                let mut loop_ctx = ctx.clone();
-                for stmt in init {
-                    self.analyze_stmt(stmt, &mut loop_ctx);
-                    if let Stmt::VarDecl {
-                        ty, name, binding, ..
-                    } = stmt
-                    {
-                        add_symbol(
-                            &mut loop_ctx,
-                            name,
-                            ty.clone(),
-                            CaptureSource::Local,
-                            false,
-                            binding.clone(),
-                        );
-                    }
-                }
-                if let Some(expr) = condition {
-                    self.analyze_expr(expr, &mut loop_ctx);
+            Stmt::For { init,condition,update,body,.. }=>{
+                let mut scope=Self::nested_capture_scope(ctx);
+                self.analyze_statements(init,&mut scope,captures.as_deref_mut());
+                if let Some(expr)=condition {
+                    self.analyze_capture_operand(expr,&mut scope,captures.as_deref_mut(),None);
                 }
                 for expr in update {
-                    self.analyze_expr(expr, &mut loop_ctx);
+                    self.analyze_capture_operand(expr,&mut scope,captures.as_deref_mut(),None);
                 }
-                self.analyze_block(body, &mut loop_ctx, None);
+                self.analyze_block(body,&mut Self::nested_capture_scope(&scope),captures);
             }
-            Stmt::EnhancedFor {
-                var_type,
-                var_name,
-                iterable,
-                body,
-                binding,
-                ..
-            } => {
-                self.analyze_expr(iterable, ctx);
-                let mut body_ctx = ctx.clone();
-                add_symbol(
-                    &mut body_ctx,
-                    var_name,
-                    var_type.clone(),
-                    CaptureSource::Local,
-                    false,
-                    binding.clone(),
-                );
-                self.analyze_block(body, &mut body_ctx, None);
+            Stmt::EnhancedFor { var_type,var_name,iterable,body,binding,.. }=>{
+                // The loop variable is not visible in its iterable expression.
+                self.analyze_capture_operand(iterable,ctx,captures.as_deref_mut(),None);
+                let mut scope=Self::nested_capture_scope(ctx);
+                add_symbol(&mut scope,var_name,var_type.clone(),CaptureSource::Local,false,binding.clone());
+                self.analyze_block(body,&mut scope,captures);
             }
-            Stmt::Switch { selector, cases } => {
-                self.analyze_expr(selector, ctx);
+            Stmt::Switch { selector,cases }=>{
+                self.analyze_capture_operand(selector,ctx,captures.as_deref_mut(),None);
+                let mut scope=Self::nested_capture_scope(ctx);
                 for case in cases {
+                    // Java case labels are constants/enum names, not runtime
+                    // reads of same-spelled surrounding values. Retain nested
+                    // syntax discovery without manufacturing lexical captures.
                     for label in &case.labels {
-                        if let crate::java_ir::SwitchLabel::Expr(expr) = label {
-                            self.analyze_expr(expr, ctx);
-                        }
+                        if let SwitchLabel::Expr(expr)=label { self.analyze_expr(expr,&mut scope); }
                     }
-                    let block = Block {
-                        statements: case.statements.clone(),
-                    };
-                    self.analyze_block(&block, &mut ctx.clone(), None);
+                    // Colon cases share the switch block's declaration scope.
+                    self.analyze_statements(&case.statements,&mut scope,captures.as_deref_mut());
                 }
             }
-            Stmt::Try {
-                resources,
-                body,
-                catches,
-                finally_block,
-            } => {
-                for resource in resources {
-                    self.analyze_stmt(resource, ctx);
-                }
-                self.analyze_block(body, &mut ctx.clone(), None);
+            Stmt::Try { resources,body,catches,finally_block }=>{
+                let mut scope=Self::nested_capture_scope(ctx);
+                self.analyze_statements(resources,&mut scope,captures.as_deref_mut());
+                self.analyze_block(body,&mut Self::nested_capture_scope(&scope),captures.as_deref_mut());
                 for catch in catches {
-                    let mut catch_ctx = ctx.clone();
-                    let ty = catch
-                        .types
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(|| JavaType::Unknown(catch.source_name.clone()));
-                    add_symbol(
-                        &mut catch_ctx,
-                        &catch.source_name,
-                        ty,
-                        CaptureSource::Local,
-                        false,
-                        None,
-                    );
-                    self.analyze_block(&catch.body, &mut catch_ctx, None);
+                    // Resource declarations are outside catch/finally scope.
+                    let mut scope=Self::nested_capture_scope(ctx);
+                    let ty=catch.types.first().cloned()
+                        .unwrap_or_else(||JavaType::Unknown(catch.source_name.clone()));
+                    add_symbol(&mut scope,&catch.name,ty,CaptureSource::Local,false,catch.binding.clone());
+                    self.analyze_block(&catch.body,&mut scope,captures.as_deref_mut());
                 }
-                if let Some(block) = finally_block {
-                    self.analyze_block(block, &mut ctx.clone(), None);
+                if let Some(body)=finally_block {
+                    self.analyze_block(body,&mut Self::nested_capture_scope(ctx),captures);
                 }
             }
-            Stmt::LocalType(local) => self.analyze_local_type(local, ctx),
-            Stmt::ConstructorInvocation { args, resolved, .. } => {
+            Stmt::LocalType(local)=>self.analyze_local_type(local,ctx),
+            Stmt::ConstructorInvocation { args,resolved,.. }=>{
                 for (index,arg) in args.iter().enumerate() {
-                    if let Some(target)=resolved.as_ref().and_then(|call|selected_constructor_capture_target(call,index,args.len())) {
-                        self.analyze_expr_with_target(arg,ctx,target);
-                    } else { self.analyze_expr(arg, ctx); }
+                    let target=resolved.as_ref().and_then(|call|selected_constructor_capture_target(call,index,args.len()));
+                    self.analyze_capture_operand(arg,ctx,captures.as_deref_mut(),target);
                 }
             }
-            Stmt::Block(block) | Stmt::LabeledBlock { body: block, .. } => {
-                self.analyze_block(block, &mut ctx.clone(), None)
+            Stmt::Block(body)|Stmt::LabeledBlock { body,.. }=>{
+                self.analyze_block(body,&mut Self::nested_capture_scope(ctx),captures);
             }
-            _ => {}
+            Stmt::Return(None)|Stmt::Break(_)|Stmt::Continue(_)|Stmt::Unsupported(_)=>{},
         }
     }
 
@@ -13975,45 +13931,9 @@ impl CaptureAnalyzer<'_> {
     }
 
     fn collect_stmt_captures(
-        &mut self,
-        stmt: &Stmt,
-        ctx: &mut CaptureContext,
-        captures: &mut Vec<Capture>,
+        &mut self,stmt:&Stmt,ctx:&mut CaptureContext,captures:&mut Vec<Capture>,
     ) {
-        match stmt {
-            Stmt::VarDecl { ty, initializer, .. } => {
-                if let Some(expr) = initializer {
-                    self.collect_expr_captures_with_target(expr, ctx, captures, ty);
-                }
-            }
-            Stmt::Assign { target, value } => {
-                self.collect_expr_captures(target, ctx, captures);
-                self.collect_expr_captures(value, ctx, captures);
-            }
-            Stmt::Return(Some(expr)) => {
-                if let Some(target)=ctx.return_type.clone() {
-                    self.collect_expr_captures_with_target(expr,ctx,captures,&target);
-                } else { self.collect_expr_captures(expr,ctx,captures); }
-            }
-            Stmt::Expr(expr) | Stmt::Throw(expr) => {
-                self.collect_expr_captures(expr, ctx, captures);
-            }
-            Stmt::If {
-                condition,
-                then_block,
-                else_block,
-            } => {
-                self.collect_expr_captures(condition, ctx, captures);
-                self.collect_block_captures(then_block, &mut ctx.clone(), captures);
-                if let Some(block) = else_block {
-                    self.collect_block_captures(block, &mut ctx.clone(), captures);
-                }
-            }
-            Stmt::Block(block) | Stmt::LabeledBlock { body: block, .. } => {
-                self.collect_block_captures(block, &mut ctx.clone(), captures)
-            }
-            _ => self.analyze_stmt(stmt, ctx),
-        }
+        self.analyze_stmt_with_captures(stmt,ctx,Some(captures));
     }
 
     fn analyze_expr(&mut self, expr: &Expr, ctx: &mut CaptureContext) {
@@ -18909,3 +18829,7 @@ mod primitive_conditional_argument_contracts {
 #[cfg(test)]
 #[path = "resolve_callback_argument_target_contracts.rs"]
 mod callback_argument_target_contracts;
+
+#[cfg(test)]
+#[path = "resolve_structured_capture_contracts.rs"]
+mod structured_capture_contracts;

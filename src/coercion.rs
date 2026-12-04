@@ -3463,6 +3463,17 @@ pub(crate) fn fallible_optional_receiver_projection(
     lowered: RustExpr,
     projection: OptionalReceiverProjection,
 ) -> RustExpr {
+    fallible_optional_receiver_projection_with_failure(lowered, projection, None)
+}
+
+/// Override only the failure of this invocation's new receiver check. The
+/// operand, including any earlier checks or argument failures, stays intact.
+/// A supplied source diagnostic retains its provenance marker unchanged.
+pub(crate) fn fallible_optional_receiver_projection_with_failure(
+    lowered: RustExpr,
+    projection: OptionalReceiverProjection,
+    failure: Option<RustExpr>,
+) -> RustExpr {
     let receiver = match projection {
         OptionalReceiverProjection::Shared | OptionalReceiverProjection::SharedUnchecked => {
             receiver_method_call_projection_exact(lowered, "as_ref", Vec::new())
@@ -3480,7 +3491,7 @@ pub(crate) fn fallible_optional_receiver_projection(
             params: Vec::new(),
             return_type: None,
             body: RustClosureBody::Expr(Box::new(
-                crate::exception_lowering::java_null_pointer_exception_expr(),
+                failure.unwrap_or_else(crate::exception_lowering::java_null_pointer_exception_expr),
             )),
         }],
     ))
@@ -19154,6 +19165,67 @@ mod nominal_downcast_target_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn receiver_failure_override_preserves_operand_and_argument_failures() {
+        use super::*;
+        let earlier_check = fallible_optional_receiver_projection(
+            RustExpr::Var("argument".into()), OptionalReceiverProjection::Shared,
+        );
+        let argument_failure = crate::exception_lowering::new_exception_expr(
+            "IllegalArgumentException", rust_string_literal_projection("argument failure"),
+        );
+        let operand = function_call_projection(
+            RustExpr::path(["produce_receiver"]),
+            vec![earlier_check, argument_failure],
+        );
+        let failure = RustExpr::shaped(
+            RustExprShape::SourceNullDiagnostic,
+            crate::exception_lowering::new_exception_expr(
+                "NullPointerException", rust_string_literal_projection("receiver failure"),
+            ),
+        );
+        for projection in [
+            OptionalReceiverProjection::Shared,
+            OptionalReceiverProjection::SharedUnchecked,
+            OptionalReceiverProjection::Mutable,
+            OptionalReceiverProjection::MutableUnchecked,
+            OptionalReceiverProjection::Borrowed,
+        ] {
+            let result = fallible_optional_receiver_projection_with_failure(
+                operand.clone(), projection, Some(failure.clone()),
+            );
+            let RustExpr::Try(checked) = result.unshaped() else { panic!("checked result"); };
+            let RustExpr::MethodCall { receiver, method, args } = checked.unshaped() else {
+                panic!("receiver check");
+            };
+            assert_eq!(method, "ok_or_else");
+            let original = match projection {
+                OptionalReceiverProjection::Borrowed => receiver.as_ref(),
+                _ => {
+                    let RustExpr::MethodCall { receiver, method, args } = receiver.unshaped() else {
+                        panic!("reference projection");
+                    };
+                    assert!(args.is_empty());
+                    assert_eq!(method, if matches!(projection,
+                        OptionalReceiverProjection::Mutable | OptionalReceiverProjection::MutableUnchecked
+                    ) { "as_mut" } else { "as_ref" });
+                    receiver.as_ref()
+                }
+            };
+            assert_eq!(original, &operand, "earlier evaluation failures are unchanged");
+            let [RustExpr::Closure { body: RustClosureBody::Expr(body), .. }] = args.as_slice() else {
+                panic!("new failure closure");
+            };
+            assert_eq!(body.as_ref(), &failure);
+            assert_eq!(body.recorded_shape(), Some(RustExprShape::SourceNullDiagnostic));
+            assert_eq!(
+                fallible_optional_receiver_projection(operand.clone(), projection),
+                fallible_optional_receiver_projection_with_failure(operand.clone(), projection, None),
+                "existing callers retain the default failure",
+            );
+        }
+    }
+
     #[test]
     fn nullable_shared_reference_erasure_borrows_shell_and_clones_handle() {
         use super::*;

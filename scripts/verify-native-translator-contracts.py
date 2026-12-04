@@ -1041,6 +1041,41 @@ UNIT_CONTRACTS['native-codec-hex-constant-consumers'] = [
     'lower::constant_initialization_contracts::owned_nonconstant_boxed_initializer_executes_its_original_field_store',
 ]
 COHORTS['native-codec-hex-constant-consumers-runtime'] = dict(COHORTS['native-codec-hex-constant-consumers'])
+COHORTS['native-codec-hex-nullable-plain'] = {
+    'native_sam_completion_contracts': None,
+    'native_plain_facade_receiver_contracts': None,
+    'native_nullable_sam_contracts': None,
+    'null_diagnostic_contracts': None,
+    'native_charset_contracts': [
+        'native_charset_factories_names_identity_errors_and_escaping_handles_match_java',
+        'source_charset_short_name_keeps_precedence_over_the_native_qualified_owner',
+    ],
+}
+COHORTS['native-codec-hex-nullable-plain-tail'] = {name: COHORTS['native-codec-hex-nullable-plain'][name] for name in ('null_diagnostic_contracts', 'native_charset_contracts')}
+COHORTS['native-codec-hex-nullable-plain-charset-tail'] = {'native_charset_contracts': COHORTS['native-codec-hex-nullable-plain']['native_charset_contracts']}
+UNIT_CONTRACTS['native-codec-hex-nullable-plain'] = [
+    'lower::nullable_plain_contracts::actual_sam_factory_return_keeps_plain_completion_after_constructor_check',
+    'class_initialization::plan::tests::selected_appendable_and_int_supplier_descriptors_preserve_char_sequence_defaults',
+    'class_initialization::plan::tests::selected_no_default_descriptors_do_not_erase_source_shadow_initializers',
+    'class_initialization::plan::tests::selected_text_and_supplier_descriptors_refuse_unproved_names_scopes_and_backends',
+    'resolve::structured_capture_contracts::structured_lambda_operands_retain_actual_outer_binding_ids',
+    'resolve::structured_capture_contracts::structured_scope_locals_do_not_become_creator_captures',
+    'resolve::structured_capture_contracts::try_resources_do_not_leak_into_catch_finally_or_following_scope',
+    'resolve::structured_capture_contracts::constructor_arguments_keep_enclosing_capture_and_nested_owner',
+    'resolve::structured_capture_contracts::catch_parameter_binding_is_preserved_for_a_nested_callback',
+    'lower::nullable_plain_contracts::native_sam_converted_slot_survives_initialization_and_repeated_assignment',
+    'lower::nullable_plain_contracts::actual_escaping_charset_lambdas_capture_owned_parameter_slots',
+
+    'usage::class_initialization_effects::owned_constant_tests::owned_camel_case_active_uses_keep_selected_declaration_key_and_reject_storage_collision',
+    'call_plan::typed_receiver_facade_contracts::solved_receiver_type_selects_plain_facade_without_fabricating_invocation',
+    'call_plan::typed_receiver_facade_contracts::solved_receiver_type_refuses_source_binder_unknown_and_mapped_backends',
+    'coercion::tests::receiver_failure_override_preserves_operand_and_argument_failures',
+    'conversion_lowering::tests::explicit_receiver_failure_keeps_slot_metadata_and_existing_operand_check',
+    'lower::nullable_plain_contracts::plain_facade_receiver_check_has_exact_field_origin_and_callback_permission',
+    'lower::nullable_plain_contracts::retained_plain_receiver_is_captured_before_rebinding_arguments',
+    'lower::nullable_plain_contracts::full_native_receiver_owner_keeps_its_static_initialization_plan',
+]
+
 UNIT_CONTRACTS['native-codec-inherited-throwable-display'] = [
     'lower::source_throwable_display::contracts::' + name for name in (
         'inherited_throwable_text_uses_original_owner_and_logical_native_base',

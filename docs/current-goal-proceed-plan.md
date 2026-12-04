@@ -1,21 +1,20 @@
 # Current Goal Proceed Plan
 
-Current override (2026-12-04): the goal service still has the complete pinned
-Commons Codec Hex ten-file Native delivery active. Follow
-`docs/commons-codec-hex-delivery-goal.md` and the current checkpoint in
-`docs/commons-codec-hex-native-boundaries-audit.md`. The constant-consumer batch
-passes 44 compiler contracts and ten native cases; fresh full Hex generation and
-whole ten-file compilation pass with zero Rust errors and all 65 declarations
-censused. Whole-class behavioral acceptance is still pending. Metadata now drives
-owned initialization, signatures, usage and emission. Legacy nonemitted summary
-constant guesses remain a separate explicit frontier. Next repair the nullable
-Plain-ABI facade receiver contract and field diagnostics, then cast diagnostics,
-ByteBuffer Object transport and full observer/native parity. Do not return to CLI.
+Current override (2026-12-05): the active goal service still tracks the complete
+pinned Commons Codec Hex ten-file Native delivery. The nullable receiver/callback
+batch passes 19 compiler contracts and seven native cases; fresh full ten-file
+compilation passes with all 65 declarations censused. See the current checkpoint
+in `docs/commons-codec-hex-native-boundaries-audit.md` for exact producer/result
+hashes and limitations. Sources are unfrozen and all verification children reaped.
+Next establish the expanded observer's actual generated-code baseline, then repair
+coherent failure families and audit every production body/runtime path. Whole-class
+parity, cast-origin metadata, ByteBuffer Object transport and charset deployment
+review remain unfinished; raw shared-scaffold gap counters have not been waived.
 
-The user requested a different piece; XXHash32 was selected and its proposed
-objective saved in `docs/commons-codec-xxhash32-delivery-goal.md`. Goal creation
-was rejected because Hex is unfinished. The latest continuation explicitly
-requests work on the active goal. Do not mark Hex complete to replace it.
+The user requested a different piece; XXHash32 was selected and its objective
+saved in `docs/commons-codec-xxhash32-delivery-goal.md`. Goal creation was rejected
+because Hex is unfinished. The latest continuation explicitly requests the active
+goal; do not mark Hex complete to replace it. Preserve all work for a future switch.
 All older overrides below are historical.
 
 Current override (2026-11-17): the active delivery is the complete pinned Apache

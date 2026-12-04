@@ -379,6 +379,10 @@ pub enum RustExprShape {
     /// batch-global) consumer can recognize that ownership/dispatch/nullability
     /// adaptation has already happened.
     SlotAdapted,
+    /// A selected native functional producer completed its requested physical
+    /// slot. Source construction/checks may occur inside, but the result is a
+    /// plain facade value (possibly nullable), never a fresh Rust Result.
+    NativeFunctionalValue,
     /// A Java reference whose outer Option is a nullable carrier, not a
     /// semantic java.util.Optional value. Consumers must check this carrier
     /// only at the Java operation's specified evaluation boundary.
@@ -418,7 +422,7 @@ impl RustExpr {
     pub(crate) fn is_plain_value(&self) -> bool {
         match self {
             Self::Shaped {
-                shape: RustExprShape::PlainValue,
+                shape: RustExprShape::PlainValue | RustExprShape::NativeFunctionalValue,
                 ..
             } => true,
             Self::Grouped(expr)

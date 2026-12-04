@@ -504,6 +504,8 @@ struct LowerCtx<'a> {
     /// It supplies class namespace only, never a forged Java callable lease.
     current_class_initializer_owner: Option<&'a TypeDecl>,
     null_diagnostic: Option<&'a crate::null_diagnostic::ParameterNullDiagnostic>,
+    /// Original invocation provenance, applied only to its new receiver check.
+    receiver_null_failure: Option<&'a RustExpr>,
     null_operation_override: Option<&'a Expr>,
     parameter_null_diagnostics_enabled: bool,
     /// Locals a `try` scope must pre-initialize before the guarded block.
@@ -1291,6 +1293,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         initialized_new_expression: None,
         current_class_initializer_owner: None,
         null_diagnostic: None,
+        receiver_null_failure: None,
         null_operation_override: None,
         parameter_null_diagnostics_enabled: true,
         liveness: &empty_liveness,
@@ -21508,6 +21511,7 @@ fn lower_lambda_block_with_result_carrier(
         completion_boundary: None,
         parameter_null_diagnostics_enabled: false,
         null_diagnostic: None,
+        receiver_null_failure: None,
         ..ctx
     };
     let try_capture_preinitialized_names =
@@ -23752,6 +23756,7 @@ fn wrap_optional_assignment_value_if_needed(
     // the Java cast's pre-recovery Vec and losing its canonical array header.
     if matches!(lowered_value.recorded_shape(), Some(
             RustExprShape::SlotAdapted | RustExprShape::OptionalConstructed
+            | RustExprShape::NativeFunctionalValue
             | RustExprShape::ResultPropagated | RustExprShape::ResultPanicRecovered))
         && let Some(produced) = lowered_value.recorded_slot_shape().cloned()
     {
@@ -35296,7 +35301,31 @@ fn plan_call_expr_with_lower_context<'a>(
         resolved,
         ctx,
     );
+    let plan = retarget_native_facade_from_solved_receiver(plan, receiver, name, args, env, ctx);
     retarget_erased_source_static_call_to_free_function(plan, receiver, resolved, ctx, env)
+}
+
+/// Lightweight TypeEnv may lose a field reached through a call. Its solved
+/// declaration still supplies the actual retained native carrier. Preserve that
+/// producer contract before invocation staging and argument ABI selection.
+fn retarget_native_facade_from_solved_receiver<'a>(
+    plan: CallExprPlan<'a>, receiver: Option<&'a Expr>, name: &str,
+    args: &[Expr], env: &ShapeEnv, ctx: LowerCtx,
+) -> CallExprPlan<'a> {
+    if !matches!(&plan, CallExprPlan::Target(CallTargetPlan::FallbackReceiver { .. })) {
+        return plan;
+    }
+    let Some(receiver) = receiver else { return plan; };
+    let shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
+    let ty = shape.optional_element_type().unwrap_or_else(|| shape.java_ty.clone());
+    let native_header = external_original_reference::native_builtin_header(&shape, env.type_env(), ctx)
+        || crate::effective_facts::EffectiveFacts::new(ctx.facts).native_shared_reference_carrier(&ty);
+    if java_type_is_in_scope_type_parameter(&ty, ctx) || !native_header {
+        return plan;
+    }
+    crate::call_plan::facade_target_for_typed_instance_receiver(
+        receiver, &ty, name, args, ctx.facts, env.type_env(),
+    ).map(CallExprPlan::Target).unwrap_or(plan)
 }
 
 /// Positively admit literal regexes, without guessing from a Java name or a
@@ -37547,6 +37576,7 @@ fn lower_iterable_for_each_stmt(
     let ctx = LowerCtx {
         parameter_null_diagnostics_enabled: false,
         null_diagnostic: None,
+        receiver_null_failure: None,
         ..ctx
     };
     // `forEach` becomes a real loop, so the lambda body needs the same
@@ -39812,6 +39842,7 @@ fn lower_for_each_lambda_body_expr(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -
     let ctx = LowerCtx {
         parameter_null_diagnostics_enabled: false,
         null_diagnostic: None,
+        receiver_null_failure: None,
         ..ctx
     };
     let Expr::Call {
@@ -40281,6 +40312,21 @@ fn source_parameter_null_diagnostic(
             format!("read field {field:?}")
         }
     } else {
+        source_null_invocation_operation(expr, source_ty, env, ctx)?
+    };
+    Some(crate::null_diagnostic::ParameterNullDiagnostic {
+        rust_name: env
+            .binding_access_name(name)
+            .unwrap_or(fallback_name)
+            .to_string(),
+        message: format!("Cannot {operation} because \"{reference}\" is null"),
+    })
+}
+
+
+fn source_null_invocation_operation(
+    expr: &Expr, source_ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<String> {
         let Expr::Call {
             name,
             args,
@@ -40327,15 +40373,41 @@ fn source_parameter_null_diagnostic(
             .map(|ty| null_diagnostic_java_type_name(ty, ctx))
             .collect::<Option<Vec<_>>>()?
             .join(", ");
-        format!("invoke \"{owner}.{name}({arguments})\"")
+        Some(format!("invoke \"{owner}.{name}({arguments})\""))
+}
+
+/// Bind diagnostic text to the source invocation, never to rendered Rust.
+/// Getters and arbitrary paths require their own source origin model.
+fn source_invocation_null_failure(
+    expr: &Expr, env: &ShapeEnv, ctx: LowerCtx,
+    lexical: Option<&crate::null_diagnostic::ParameterNullDiagnostic>,
+) -> Option<RustExpr> {
+    if !ctx.parameter_null_diagnostics_enabled { return None; }
+    if ctx.null_operation_override.is_some_and(|expanded| expanded == expr) {
+        return ctx.receiver_null_failure.cloned();
+    }
+    let message = if let Some(lexical) = lexical {
+        lexical.message.clone()
+    } else {
+        let Expr::Call { receiver: Some(receiver), resolved, .. } = expr else { return None; };
+        if resolved.as_ref().is_some_and(|call| call.kind == crate::java_ir::CallKind::Static)
+            || ctx.self_is_anonymous_adapter || ctx.anonymous_adapter_fields.is_some()
+            || bare_local_name_shadows_field(receiver, env) { return None; }
+        let name = current_instance_field_name(receiver).or_else(|| match receiver.as_ref() {
+            Expr::Var(name, _) if env.field_shape(name).is_some() && !env.is_static_field(name) => Some(name.as_str()),
+            _ => None,
+        })?;
+        let (owner, field, own) = lexical_source_field_decl(name, ctx)?;
+        if !own || field.modifiers.contains(&Modifier::Static)
+            || !current_field_initializer_origin_is_valid(owner, field, ctx) { return None; }
+        let original = captured_source_field_original_name(field)?;
+        current_instance_field_shape_with_env(receiver, env, ctx)?;
+        let operation = source_null_invocation_operation(expr, &field.ty, env, ctx)?;
+        format!("Cannot {operation} because \"this.{original}\" is null")
     };
-    Some(crate::null_diagnostic::ParameterNullDiagnostic {
-        rust_name: env
-            .binding_access_name(name)
-            .unwrap_or(fallback_name)
-            .to_string(),
-        message: format!("Cannot {operation} because \"{reference}\" is null"),
-    })
+    Some(RustExpr::shaped(RustExprShape::SourceNullDiagnostic,
+        crate::exception_lowering::new_exception_expr("NullPointerException",
+            crate::coercion::rust_string_literal_projection(&message))))
 }
 
 fn null_diagnostic_java_type_name_in_env(
@@ -41123,7 +41195,9 @@ fn lower_expr_with_refinements(
         return value;
     }
     let diagnostic = source_parameter_null_diagnostic(expr, env, ctx);
+    let receiver_null_failure = source_invocation_null_failure(expr, env, ctx, diagnostic.as_ref());
     let ctx = LowerCtx {
+        receiver_null_failure: receiver_null_failure.as_ref(),
         null_diagnostic: diagnostic.as_ref(),
         ..ctx
     };
@@ -47420,6 +47494,7 @@ fn lower_callback_lambda_expr_with_entry(
     let ctx = LowerCtx {
         parameter_null_diagnostics_enabled: false,
         null_diagnostic: None,
+        receiver_null_failure: None,
         ..ctx
     };
     let captures = crate::resolve::captures_for_lambda(
@@ -61906,7 +61981,10 @@ fn lower_staged_nullable_instance_call(
                 ctx.source_emission.contains_declaration(owner) && placement.shared() && placement.is_implemented()
             })
             && rust_type_is_top_level_shared_handle(physical_payload);
-        let owned_snapshot = concrete_source_header || shared_carrier
+        let native_facade_header = matches!(target, CallTargetPlan::ExternalFacadeReceiver { .. })
+            && (external_original_reference::native_builtin_header(&shape, env.type_env(), ctx)
+                || crate::effective_facts::EffectiveFacts::new(ctx.facts).native_shared_reference_carrier(&ty));
+        let owned_snapshot = native_facade_header || concrete_source_header || shared_carrier
             || class_token
             || source_owned_interface_reference_shape(receiver, env, ctx).is_some()
             || owned_call_result_shape(receiver, env, ctx).is_some()
@@ -62002,6 +62080,13 @@ fn lower_staged_nullable_instance_call(
                 actual_snapshot_shape.ownership = OwnershipShape::Owned;
                 actual_snapshot_shape.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
             }
+            // Drop every temporary owner/field guard before evaluating even
+            // the first argument. Tuple element boundaries do not drop guards.
+            let raw_receiver = if native_facade_header {
+                crate::coercion::staged_owned_result_block_projection(
+                    Vec::new(), env.fresh_local_name("__java_retained_receiver"), raw_receiver,
+                )
+            } else { raw_receiver };
             let (raw_receiver, argument_temporaries) = receiver_before_argument_temporaries(
                 raw_receiver,
                 lowered_args.temporaries.clone(),
@@ -62015,7 +62100,7 @@ fn lower_staged_nullable_instance_call(
                     |bound, arguments| {
                         let snapshot_value_ty = actual_snapshot_shape.optional_element_type()
                             .unwrap_or_else(|| actual_snapshot_shape.java_ty.clone());
-                        let bound = if crate::effective_facts::EffectiveFacts::new(ctx.facts)
+                        let bound = if native_facade_header || crate::effective_facts::EffectiveFacts::new(ctx.facts)
                             .native_functional_carrier(&snapshot_value_ty).is_some()
                         {
                             RustExpr::shaped_as(
@@ -62026,7 +62111,14 @@ fn lower_staged_nullable_instance_call(
                         } else {
                             bound
                         };
-                        let checked = if inline_local {
+                        let checked = if native_facade_header {
+                            // Consume the captured physical value. General
+                            // source/cast/static adapters may evaluate the
+                            // original Java expression again and are invalid
+                            // after its receiver has already been captured.
+                            adapt_external_facade_receiver_slot(target, receiver, bound.clone(), env, ctx)
+                                .unwrap_or(bound)
+                        } else if inline_local {
                             let mut payload = actual_snapshot_shape.clone();
                             payload.java_ty = payload.optional_element_type().expect("inline nullable source receiver");
                             let loan = receiver_method_call_projection_exact(
@@ -81055,19 +81147,18 @@ fn adapt_external_facade_receiver_slot(
 ) -> Option<RustExpr> {
     let CallTargetPlan::ExternalFacadeReceiver {
         receiver_abi,
-        result_abi,
         ..
     } = target
     else {
         return None;
     };
-    let actual_shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
+    let actual_shape = lowered.recorded_slot_shape().cloned()
+        .unwrap_or_else(|| infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context()));
     let receiver_slot_ty = actual_shape
         .optional_element_type()
         .unwrap_or_else(|| actual_shape.java_ty.clone());
     let slot=facade_receiver_slot_plan(*receiver_abi,receiver_slot_ty.clone(),ctx.facts).into_slot()?;
     if actual_shape.optional_element_type().is_some()
-        && external_facade_target_returns_result(*result_abi)
         && context_allows_fallible_receiver_projection(ctx)
     {
         let projected=if matches!(receiver_abi,crate::facts::ReceiverAbi::OwnedSelf|crate::facts::ReceiverAbi::FreeFunction){
@@ -81110,7 +81201,7 @@ fn lower_fallible_owned_facade_receiver(
         || target_type.as_ref()!=Some(&carrier){
         return crate::unsupported::compile_error_expr("owned facade receiver requires recovery of the exact existing physical carrier");
     }
-    let checked=apply_source_null_diagnostic(apply_fallible_optional_receiver_slot_projection(lowered,projection,Some(&produced),None),ctx);
+    let checked=apply_source_null_diagnostic(apply_fallible_optional_receiver_slot_projection_with_failure(lowered,projection,Some(&produced),None,ctx.receiver_null_failure.cloned()),ctx);
     let lowered=crate::coercion::LoweredExpr::new(checked,LoweredType::Slot(Box::new(produced)));
     let plan=plan_lowered_slot_conversion(lowered.actual(),slot.clone(),ctx.facts);
     apply_lowered_slot_expr_conversion(lowered,&plan)
@@ -81133,18 +81224,15 @@ fn adapt_nullable_facade_producer_receiver(
         },
         Vec::new(),
     );
-    let checked = unwrap_java_null_receiver_projection(optional);
-    // A Result-returning source method can have an uncaught-panic local
-    // policy while its completion ABI still transports Java failures.
-    // A callback retains that lexical method but has its OWN return ABI;
-    // never borrow the creator's Result permission for a plain callback.
-    let checked = if context_allows_fallible_receiver_projection(ctx)
-        && (!ctx.callback_return_boundary
-            || ctx.result_propagation_mode == ResultPropagationMode::Propagate)
-    {
-        apply_source_null_diagnostic(make_java_null_expect_catchable(checked), ctx)
+    // Receiver failure belongs to this invocation, independently of the
+    // selected facade body's completion and of any prior operand failures.
+    let checked = if context_allows_fallible_receiver_projection(ctx) {
+        apply_fallible_optional_receiver_slot_projection_with_failure(
+            optional, OptionalReceiverProjection::Borrowed, None, None,
+            ctx.receiver_null_failure.cloned(),
+        )
     } else {
-        checked
+        unwrap_java_null_receiver_projection(optional)
     };
     Some(parenthesize_borrowed_method_receiver(checked))
 }
@@ -81196,13 +81284,17 @@ fn receiver_call_returns_option_wrapped_facade_value(
 
 fn context_allows_fallible_receiver_projection(ctx: LowerCtx) -> bool {
     ctx.result_propagation_mode == ResultPropagationMode::Propagate
-        || current_method_exception_plan(ctx).is_some_and(|plan| plan.wrap_returns_in_result())
+        || (!ctx.callback_return_boundary
+            && current_method_exception_plan(ctx).is_some_and(|plan| plan.wrap_returns_in_result()))
 }
 
 fn current_method_exception_plan(ctx: LowerCtx) -> Option<MethodExceptionPlan> {
-    let current_type = ctx.current_type?;
-    let ty = SourceContextOwnerKey::new(current_type).find_context_type(ctx)?;
     let method = ctx.current_method_decl?;
+    let ty = ctx.inherited_method_declaring_type.or_else(|| {
+        let current_type = ctx.current_type?;
+        find_preferred_emitted_context_type_by_key(ctx, current_type)
+            .or_else(|| SourceContextOwnerKey::new(current_type).find_context_type(ctx))
+    })?;
     Some(ctx.exceptions.method_plan(ty, method))
 }
 
@@ -83086,9 +83178,11 @@ fn adapt_optional_instance_receiver_with_slot_plan_impl(
         );
     }
 
-    let inferred_shape = physical_call_value_shape(receiver, env, ctx);
+    let captured_shape = lowered.recorded_slot_shape().cloned();
+    let inferred_shape = captured_shape.clone().unwrap_or_else(|| physical_call_value_shape(receiver, env, ctx));
     let mut receiver_shapes = vec![inferred_shape];
-    if let Some(field_shape) = current_instance_field_shape_with_env(receiver, env, ctx) {
+    if captured_shape.is_none()
+        && let Some(field_shape) = current_instance_field_shape_with_env(receiver, env, ctx) {
         receiver_shapes.push(field_shape);
     }
     let Some(receiver_ty) = receiver_shapes
@@ -83253,11 +83347,12 @@ fn adapt_fallible_optional_instance_receiver_with_slot_plan_impl(
     let plan =
         optional_receiver_plan_for_physical_shape(&option_shape, receiver_ty, mutable, false, ctx);
     let projection_plan = plan.projection_plan_for_option_shape(option_shape, ctx.facts);
-    strip_redundant_java_null_expect_after_unwrap(apply_fallible_optional_receiver_slot_projection(
+    strip_redundant_java_null_expect_after_unwrap(apply_fallible_optional_receiver_slot_projection_with_failure(
         lowered,
         plan.projection(),
         projection_plan.element_shape(),
         projection_plan.conversion(),
+        ctx.receiver_null_failure.cloned(),
     ))
 }
 
@@ -83327,17 +83422,28 @@ fn apply_fallible_optional_receiver_slot_projection(
     element_shape: Option<&RustSlotShape>,
     conversion_plan: Option<&crate::conversion_plan::LoweredSlotExprConversionPlan>,
 ) -> RustExpr {
+    apply_fallible_optional_receiver_slot_projection_with_failure(lowered, projection, element_shape, conversion_plan, None)
+}
+
+fn apply_fallible_optional_receiver_slot_projection_with_failure(
+    lowered: RustExpr,
+    projection: OptionalReceiverProjection,
+    element_shape: Option<&RustSlotShape>,
+    conversion_plan: Option<&crate::conversion_plan::LoweredSlotExprConversionPlan>,
+    failure: Option<RustExpr>,
+) -> RustExpr {
     let conversion_plan = conversion_plan.filter(|plan| {
         !fallible_projected_erased_element_satisfies_optional_borrowed_facade_conversion(
             element_shape,
             plan,
         )
     });
-    crate::conversion_lowering::apply_fallible_optional_receiver_slot_projection(
+    crate::conversion_lowering::apply_fallible_optional_receiver_slot_projection_with_failure(
         lowered,
         projection,
         element_shape,
         conversion_plan,
+        failure,
     )
 }
 
@@ -95721,7 +95827,9 @@ fn lower_expr_for_slot_with_refinements(
             RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Boolean)), &slot, ctx.facts);
     }
     let diagnostic = source_parameter_null_diagnostic(expr, env, ctx);
+    let receiver_null_failure = source_invocation_null_failure(expr, env, ctx, diagnostic.as_ref());
     let ctx = LowerCtx {
+        receiver_null_failure: receiver_null_failure.as_ref(),
         null_diagnostic: diagnostic.as_ref(),
         ..ctx
     };
@@ -104250,7 +104358,9 @@ fn lower_optional_receiver_field_access_for_slot(
     };
     let operation = Expr::FieldAccess(Box::new(receiver.clone()), field.into(), Default::default());
     let diagnostic = source_parameter_null_diagnostic(&operation, env, ctx);
+    let receiver_null_failure = source_invocation_null_failure(&operation, env, ctx, diagnostic.as_ref());
     let ctx = LowerCtx {
+        receiver_null_failure: receiver_null_failure.as_ref(),
         null_diagnostic: diagnostic.as_ref(),
         ..ctx
     };
@@ -104462,7 +104572,9 @@ fn lower_shared_storage_field_access_plain(
 ) -> Option<RustExpr> {
     let operation = Expr::FieldAccess(Box::new(receiver.clone()), field.into(), Default::default());
     let diagnostic = source_parameter_null_diagnostic(&operation, env, ctx);
+    let receiver_null_failure = source_invocation_null_failure(&operation, env, ctx, diagnostic.as_ref());
     let ctx = LowerCtx {
+        receiver_null_failure: receiver_null_failure.as_ref(),
         null_diagnostic: diagnostic.as_ref(),
         ..ctx
     };
@@ -104668,7 +104780,9 @@ fn lower_optional_receiver_field_access_plain(
     }
     let operation = Expr::FieldAccess(Box::new(receiver.clone()), field.into(), Default::default());
     let diagnostic = source_parameter_null_diagnostic(&operation, env, ctx);
+    let receiver_null_failure = source_invocation_null_failure(&operation, env, ctx, diagnostic.as_ref());
     let ctx = LowerCtx {
+        receiver_null_failure: receiver_null_failure.as_ref(),
         null_diagnostic: diagnostic.as_ref(),
         ..ctx
     };
@@ -105843,6 +105957,7 @@ fn lower_functional_slot_lambda(
         LowerCtx {
             parameter_null_diagnostics_enabled: false,
             null_diagnostic: None,
+        receiver_null_failure: None,
             ..ctx
         }
     } else {
@@ -108245,12 +108360,17 @@ fn lower_native_functional_object_for_slot(
     produced.native_allocation = target.native_allocation;
     produced.nested_native_allocations = target.nested_native_allocations.clone();
     produced.nested_collection_views = target.nested_collection_views.clone();
-    Some(apply_expr_to_slot_via_plan(
+    let converted = apply_expr_to_slot_via_plan(
         RustExpr::shaped_as(RustExprShape::PlainValue, Some(produced.clone()), adapted),
         produced,
         slot,
         ctx.facts,
-    ))
+    );
+    // This producer has completed the whole requested slot, including nullable
+    // mapping/wrapping. Ordered initialization may surround it afterwards;
+    // retain its physical result so assignment does not infer a fresh source
+    // object and add a second Option layer. Operand completion stays inside.
+    Some(RustExpr::shaped_as(RustExprShape::NativeFunctionalValue, Some(target.clone()), converted))
 }
 
 fn native_source_composition_overrides(
@@ -143432,6 +143552,7 @@ class CallbackHolder {
         initialized_new_expression: None,
         current_class_initializer_owner: None,
             null_diagnostic: None,
+        receiver_null_failure: None,
             null_operation_override: None,
             parameter_null_diagnostics_enabled: true,
             try_capture_preinitialized_names: None,
@@ -156029,6 +156150,7 @@ class NumericBox {
         initialized_new_expression: None,
         current_class_initializer_owner: None,
             null_diagnostic: None,
+        receiver_null_failure: None,
             null_operation_override: None,
             parameter_null_diagnostics_enabled: true,
             try_capture_preinitialized_names: None,
@@ -161101,3 +161223,7 @@ mod source_native_generic_composition_contracts;
 #[cfg(test)]
 #[path = "lower_source_default_object_string_shape_tests.rs"]
 mod source_default_object_string_shape_contracts;
+
+#[cfg(test)]
+#[path = "lower_nullable_plain_contracts.rs"]
+mod nullable_plain_contracts;

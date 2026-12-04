@@ -589,3 +589,112 @@ fn spliterator_initialization_refuses_foreign_stale_and_replaced_ancestors() {
             crate::class_initialization::native_external_interface_descriptor_with_facts(owner, &facts)).is_err());
     }
 }
+
+#[test]
+fn selected_appendable_and_int_supplier_descriptors_preserve_char_sequence_defaults() {
+    let facts = crate::facts::FactSet::default();
+    let select = |owner: &str| crate::class_initialization::native_external_interface_descriptor_with_facts(owner, &facts);
+    for owner in ["java.lang.Appendable", "java.util.function.IntSupplier"] {
+        let descriptor = select(owner).unwrap();
+        assert!(descriptor.superinterfaces.is_empty());
+        assert!(!descriptor.declares_default_methods);
+        assert!(!crate::class_initialization::native_prerequisite_is_ready(owner));
+        assert!(!crate::class_initialization::native_prerequisite_has_empty_initializer_with_facts(owner, &facts));
+    }
+    let sequence = select("java.lang.CharSequence").unwrap();
+    assert!(sequence.superinterfaces.is_empty());
+    assert!(sequence.declares_default_methods);
+    for source in [
+        "abstract class Actor implements java.lang.Appendable, java.lang.CharSequence {}",
+        "abstract class Actor implements java.util.function.IntSupplier, java.lang.Appendable, java.lang.CharSequence {}",
+    ] {
+        let program = parsed(source);
+        let plan = plan_for_with_external_interfaces(&program.types[0], &program, select).unwrap();
+        assert_eq!(names(&plan), ["java.lang.Object", "java.lang.CharSequence"]);
+        let graph = crate::usage::build_call_graph_with_facts(&program, &facts);
+        assert!(graph.class_initialization_unresolved().is_empty());
+        assert!(!graph.class_initialization_required("Actor"));
+    }
+    let program = parsed("abstract class Actor implements java.util.function.IntSupplier {}");
+    assert_eq!(names(&plan_for_with_external_interfaces(&program.types[0], &program, select).unwrap()), ["java.lang.Object"]);
+}
+
+#[test]
+fn selected_no_default_descriptors_do_not_erase_source_shadow_initializers() {
+    let facts = crate::facts::FactSet::default();
+    let select = |owner: &str| crate::class_initialization::native_external_interface_descriptor_with_facts(owner, &facts);
+    for shadow in ["Appendable", "IntSupplier", "CharSequence"] {
+        let source = format!("class Counter {{static int mark(){{return 7;}}}} interface {shadow} {{int MARK=Counter.mark();default void own(){{}}}} class Actor implements {shadow} {{}}");
+        let program = parsed(&source);
+        let selected = &program.types[1];
+        let plan = plan_for_with_external_interfaces(&program.types[2], &program, select).unwrap();
+        assert_eq!(names(&plan), ["java.lang.Object", shadow]);
+        assert!(matches!(&plan.dependencies[1], InitializationDependency::DefaultMethodInterface(owner) if std::ptr::eq(*owner, selected)));
+        let graph = crate::usage::build_call_graph_with_facts(&program, &facts);
+        assert!(graph.class_initialization_unresolved().is_empty());
+        assert!(graph.class_initialization_required(shadow));
+        assert!(graph.class_initialization_required("Actor"));
+        assert_eq!(graph.class_initialization_dependencies("Actor"), [shadow]);
+    }
+}
+
+#[test]
+fn selected_text_and_supplier_descriptors_refuse_unproved_names_scopes_and_backends() {
+    use crate::facts::{ExternalCrateConstructorMappingFact, ExternalCrateTypeMappingFact, FactProvenance, FactSet, HierarchyOverride, HierarchyStrategy, TypeCapabilityOverride};
+    let facts = FactSet::default();
+    for name in ["Appendable", "IntSupplier", "CharSequence", "foreign.Appendable", "foreign.IntSupplier", "java.lang.UnknownInterface", "java.util.function.FutureSupplier"] {
+        assert!(crate::class_initialization::native_external_interface_descriptor_with_facts(name, &facts).is_none());
+    }
+    for source in [
+        "class Actor<Appendable> implements Appendable {}",
+        "class Actor<IntSupplier> implements IntSupplier {}",
+        "class Actor<CharSequence> implements CharSequence {}",
+        "class Actor implements foreign.Appendable {}",
+        "class Actor implements foreign.IntSupplier {}",
+        "class Actor implements java.lang.UnknownInterface {}",
+    ] {
+        let program = parsed(source);
+        assert!(plan_for_with_external_interfaces(&program.types[0], &program, |owner|
+            crate::class_initialization::native_external_interface_descriptor_with_facts(owner, &facts)).is_err(), "{source}");
+    }
+    for (owner, rust_name) in [
+        ("java.lang.Appendable", "Appendable"),
+        ("java.util.function.IntSupplier", "IntSupplier"),
+        ("java.lang.CharSequence", "JavaLocalCharSequence"),
+    ] {
+        let program = parsed(&format!("abstract class Actor implements {owner} {{}}"));
+        for provenance in [FactProvenance::UserOverride, FactProvenance::ExternalLibraryPack] {
+            for replacement in 0..4 {
+                let mut replaced = facts.clone();
+                match replacement {
+                    0 => replaced.external_crate_type_mapping_facts.push(ExternalCrateTypeMappingFact {
+                        type_name: owner.into(), rust_type_name: rust_name.into(), reference_identity_method: None, provenance,
+                    }),
+                    1 => replaced.external_crate_constructor_mapping_facts.push(ExternalCrateConstructorMappingFact {
+                        pack_name: None, type_name: owner.into(), arg_count: 0, rust_type_name: Some(rust_name.into()), rust_name: "new".into(), provenance,
+                    }),
+                    2 => replaced.hierarchy_overrides.push(HierarchyOverride {
+                        type_name: owner.into(), strategy: HierarchyStrategy::ConcreteStruct, provenance,
+                    }),
+                    _ => replaced.type_capability_overrides.push(TypeCapabilityOverride {
+                        type_name: owner.into(), copy: None, clone: None, string_like: None, sequence_like: None,
+                        implements: Vec::new(), extends: None, final_type: None, object_safe_trait: None, provenance,
+                    }),
+                }
+                assert!(crate::class_initialization::native_external_interface_descriptor_with_facts(owner, &replaced).is_none(), "{owner}: {provenance:?} replacement={replacement}");
+                assert!(!crate::usage::build_call_graph_with_facts(&program, &replaced).class_initialization_unresolved().is_empty(), "actual graph must retain refusal: {owner}: {provenance:?} replacement={replacement}");
+            }
+        }
+        let mut source = facts.clone();
+        source.type_capability_overrides.push(TypeCapabilityOverride {
+            type_name: owner.into(), copy: None, clone: None, string_like: None, sequence_like: None,
+            implements: Vec::new(), extends: None, final_type: None, object_safe_trait: None,
+            provenance: FactProvenance::ParsedSource,
+        });
+        assert!(crate::class_initialization::native_external_interface_descriptor_with_facts(owner, &source).is_none());
+        let mut stale = program.clone();
+        stale.types[0].implements = vec!["foreign.Changed".into()];
+        assert!(plan_for_with_external_interfaces(&stale.types[0], &stale, |name|
+            crate::class_initialization::native_external_interface_descriptor_with_facts(name, &facts)).is_err());
+    }
+}

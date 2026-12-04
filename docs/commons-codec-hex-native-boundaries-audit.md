@@ -1,6 +1,69 @@
 # Hex native boundary batch
 
-## Current verified checkpoint: constant consumers and whole-closure compilation (2026-12-04)
+## Current verified checkpoint: nullable facade receivers and callbacks (2026-12-05)
+
+`/tmp/java2rust-codec-hex-nullable-plain-component-20261204-r11` passes
+19 compiler contracts and seven native cases across five standalone hosts.
+The actual environment includes `RUST_MIN_STACK=8388608`; final source guards
+are equal and every started child is reaped. Result SHA256:
+`67f46916c23cf6e29eea796cb8b7c09ad7240d8c2acc10b3b938f5302e71fc09`.
+Normal CLI:
+`/big/temp/java2rust-codec-hex-nullable-plain-build-20261204-r11/target/debug/new-java2rust`,
+SHA256 `7dc9ddb33e70ae436da2a10f0a16641f82752a8e3cad9316603bc7a320383882`.
+Regular rlib SHA256:
+`8a3e308856d6702ff3b8b420a6b2f106210e82626e025e59ed67aae2ddb98fbe`.
+
+Nullable native facade receivers now retain their physical header before
+argument evaluation, release temporary source-owner locks before reentry, and
+check null after arguments even when the facade callee returns a plain Rust
+value. Exact source-field diagnostics stay scoped to the receiver failure.
+The native probe covers instance/static receiver rebinding, effectful casts,
+old-null receivers, throwing arguments, all six standard Charset names,
+concatenation and null library arguments. Callback exception completion is
+independent of the creator's completion context.
+
+The shared capture walker now traverses structured statements with the real
+capture accumulator and lexical scopes, including resources, catches, finally,
+loops and constructor arguments. Escaping Charset callbacks retain owned
+parameters. Native functional-object conversion records its completed physical
+slot and plain completion with a dedicated marker: no duplicate optional wrapper
+or extra caller `?`, while source constructor failure still propagates before
+assignment. The new native constructor probe verifies identity, failed-assignment
+preservation and deferred callback invocation. Exact selected static-field keys
+and authenticated no-default Appendable/IntSupplier interface descriptors are
+also covered, without broadening class-initialization readiness tables.
+Independent read-only reviews found no concrete defect in the capture/marker
+contracts; that review does not replace execution evidence.
+
+Fresh `/big/temp/java2rust-codec-hex-current-20261204-r5` verifies all ten pinned
+production files, original javac, independent census of 65 declarations
+(8 types, 13 fields, 12 constructors, 32 methods), complete generation and whole
+Rust compilation with zero errors. Final guards/reaping pass. Result SHA256:
+`7d1f34aac93e7401ef485095954f747046eff18bf0a02a1d0cec2634469de121`.
+This is compilation evidence, not whole-class execution or admission acceptance.
+Raw shared-scaffold counters remain nonzero: 160 unmodelled types, 26 call sites,
+11 no-op facade methods, 59 upcast conversions. All unsupported statement/member/
+expression and stubbed-constant counters are zero. Do not waive these counters
+or infer that they are harmless without a declaration/body/runtime audit.
+
+Expanded observer v2 original-only preparation is retained at
+`/big/temp/codec-hex-observer-v2-original-20261204-r1`:
+12,150 identical rows in two original-Java runs, guarded production sources,
+observer SHA256 `c236e5948134815982e99f96378f95c8b0eff2fa28e4c71145b8006015d4fd29`,
+stdout SHA256 `3e566ea1c637d9828fca0e1dca8c819e4b31d38efb1ffba39457227a4c9b0913`.
+No native observer parity is claimed. New coverage includes backing-array identity,
+view offsets/mutation, buffer state after alphabet failures and malformed decoders.
+
+Next run the full observer generation/compilation baseline with the authenticated
+R11 producer before repairs. Audit actual failures and admission counters rather
+than relaxing the paired runner's zero-gap gate. Outstanding whole-Hex requirements
+include cast diagnostics with authenticated origin metadata, complete ByteBuffer
+Object transport, charset deployment/data review and all-callable runtime parity.
+Legacy nonemitted summary constant guesses remain unresolved. No new complete
+BinaryCodec/RNG/Ranking parity run is claimed. Preserve the unrelated unverified
+array-erasure candidate outside this batch. Hex remains incomplete.
+
+## Historical checkpoint: constant consumers and whole-closure compilation (2026-12-04)
 
 `/tmp/java2rust-codec-hex-constant-consumers-component-20261204-r6` passes
 44 compiler contracts and ten native cases across nine standalone hosts, with

@@ -17,7 +17,21 @@ pub(crate) fn apply_fallible_optional_receiver_slot_projection(
     element_shape: Option<&RustSlotShape>,
     conversion_plan: Option<&LoweredSlotExprConversionPlan>,
 ) -> RustExpr {
-    let projected = crate::coercion::fallible_optional_receiver_projection(lowered, projection);
+    apply_fallible_optional_receiver_slot_projection_with_failure(
+        lowered, projection, element_shape, conversion_plan, None,
+    )
+}
+
+pub(crate) fn apply_fallible_optional_receiver_slot_projection_with_failure(
+    lowered: RustExpr,
+    projection: OptionalReceiverProjection,
+    element_shape: Option<&RustSlotShape>,
+    conversion_plan: Option<&LoweredSlotExprConversionPlan>,
+    failure: Option<RustExpr>,
+) -> RustExpr {
+    let projected = crate::coercion::fallible_optional_receiver_projection_with_failure(
+        lowered, projection, failure,
+    );
     let projected = if let Some(element_shape) = element_shape {
         let mut produced = element_shape.clone();
         produced.ownership = match projection {
@@ -306,6 +320,44 @@ mod tests {
     use crate::slot_shape::OwnershipShape;
     use crate::storage_strategy::{Escape, StoragePlan, TypeStorageFacts};
     use crate::types::optional_java_type;
+
+    #[test]
+    fn explicit_receiver_failure_keeps_slot_metadata_and_existing_operand_check() {
+        let operand = crate::coercion::fallible_optional_receiver_projection(
+            RustExpr::Var("producer_argument".into()), OptionalReceiverProjection::Shared,
+        );
+        let failure = RustExpr::shaped(
+            RustExprShape::SourceNullDiagnostic,
+            crate::exception_lowering::new_exception_expr(
+                "NullPointerException", crate::coercion::rust_string_literal_projection("this.field"),
+            ),
+        );
+        let element = RustSlotShape::for_storage(JavaType::String);
+        let result = apply_fallible_optional_receiver_slot_projection_with_failure(
+            operand.clone(), OptionalReceiverProjection::Borrowed, Some(&element), None,
+            Some(failure.clone()),
+        );
+        assert_eq!(result.recorded_shape(), Some(RustExprShape::OptionalProjected));
+        assert_eq!(result.recorded_slot_shape(), Some(&element));
+        let RustExpr::Try(checked) = result.unshaped() else { panic!("checked receiver"); };
+        let RustExpr::MethodCall { receiver, method, args } = checked.unshaped() else {
+            panic!("receiver check");
+        };
+        assert_eq!(method, "ok_or_else");
+        assert_eq!(receiver.as_ref(), &operand);
+        let [RustExpr::Closure { body: crate::rust_ir::RustClosureBody::Expr(body), .. }] = args.as_slice() else {
+            panic!("new receiver failure");
+        };
+        assert_eq!(body.as_ref(), &failure);
+        assert_eq!(
+            apply_fallible_optional_receiver_slot_projection(
+                operand.clone(), OptionalReceiverProjection::Borrowed, Some(&element), None,
+            ),
+            apply_fallible_optional_receiver_slot_projection_with_failure(
+                operand, OptionalReceiverProjection::Borrowed, Some(&element), None, None,
+            ),
+        );
+    }
 
     #[test]
     fn cast_and_instanceof_application_stays_structured() {

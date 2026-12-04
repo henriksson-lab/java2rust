@@ -103,10 +103,13 @@ fn field_owner(expr:&Expr,context:&CallGraphBuildContext<'_>)->Option<(String,St
     match expr {
         Expr::Var(name, _) if !context.type_env.is_callable_local(name)=>context.source_symbols.source_exact_lexical_field_identity(&context.current_type,name).map(|(o,n,_)|(o,n)),
         Expr::FieldAccess(receiver,name, _)=>{
+            // Selection returns the declaration key used by OwnerIndex and
+            // ConstantValue joins. The expression can retain Java camelCase
+            // while that exact declaration has a normalized storage name.
             if let Some(scope)=context.source_symbols.scoped_type_prefix_bindings(&context.current_type,&context.program.imports)
-                && let Some(field)=scope.source_static_field(receiver,name,&context.type_env){return Some((field.declaring_owner,name.clone()));}
+                && let Some(field)=scope.source_static_field(receiver,name,&context.type_env){return Some((field.declaring_owner,field.java_name));}
             let ty=crate::types::infer_expr_type(receiver,&context.type_env);
-            context.source_symbols.source_field_identity_for_receiver(&ty,name).map(|(owner,_,_)|(owner,name.clone()))
+            context.source_symbols.source_field_identity_for_receiver(&ty,name).map(|(owner,name,_)|(owner,name))
         }
         _=>None,
     }

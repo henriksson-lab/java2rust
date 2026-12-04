@@ -52,3 +52,11 @@ contracts and ten native cases; fresh whole Hex R4 passes all ten-file generatio
 and compilation with zero Rust errors and the independent 65-declaration census.
 Full behavioral acceptance remains outstanding. See the current boundary audit
 for authenticated receipts, legacy-summary limitations and remaining repairs.
+
+Checkpoint 2026-12-05: nullable facade receiver/callback batch passes 19 compiler
+contracts and seven native cases (R11); fresh full ten-file closure R5 compiles
+with zero errors and independent 65-declaration census. Both receipts have equal
+final guards and all children reaped. Exact paths/hashes, remaining admission
+counters and next observer-baseline step are recorded in
+`docs/commons-codec-hex-native-boundaries-audit.md`. This is not whole-Hex parity
+or completion; the original goal and remaining requirements are unchanged.

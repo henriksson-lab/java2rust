@@ -113,6 +113,16 @@ impl std::fmt::Display for JavaNioCharsetCharset {
         f.write_str(self.object.canonical_name)
     }
 }
+impl JavaAppendValue for JavaNioCharsetCharset {
+    fn into_java_append_string(self) -> JavaUtf16 {
+        JavaTextView::java_text_view(&self.name()).into_owned()
+    }
+}
+impl JavaAppendValue for &JavaNioCharsetCharset {
+    fn into_java_append_string(self) -> JavaUtf16 {
+        JavaTextView::java_text_view(&self.name()).into_owned()
+    }
+}
 impl JavaReferenceIdentity for JavaNioCharsetCharset {
     fn java_reference_identity(&self) -> *const () {
         self.object as *const JavaCharsetObject as *const ()
@@ -129,4 +139,27 @@ impl JavaNioCharsetStandardCharsets {
     pub const UTF_16BE: JavaNioCharsetCharset = JavaNioCharsetCharset::new("UTF-16BE");
     pub const UTF_16LE: JavaNioCharsetCharset = JavaNioCharsetCharset::new("UTF-16LE");
     pub const UTF_16: JavaNioCharsetCharset = JavaNioCharsetCharset::new("UTF-16");
+}
+
+#[cfg(test)]
+mod java_native_charset_append_tests {
+    use super::*;
+
+    #[test]
+    fn charset_append_preserves_canonical_names_and_nullable_object_semantics() {
+        for name in ["US-ASCII", "ISO-8859-1", "UTF-8", "UTF-16BE", "UTF-16LE", "UTF-16"] {
+            let charset = JavaNioCharsetCharset::new(name);
+            let expected = JavaUtf16::from_scalar(name);
+            assert_eq!(charset.into_java_append_string(), expected);
+            assert_eq!((&charset).into_java_append_string(), expected);
+            assert_eq!(Some(charset).into_java_append_string(), expected);
+            assert_eq!((&Some(charset)).into_java_append_string(), expected);
+            assert_eq!(Some(&charset).into_java_append_string(), expected);
+        }
+        let provider = JavaNioCharsetCharset::from_canonical("windows-1252", true);
+        assert_eq!(provider.into_java_append_string(), JavaUtf16::from_scalar("windows-1252"));
+        assert_eq!(Option::<JavaNioCharsetCharset>::None.into_java_append_string(), JavaUtf16::from_scalar("null"));
+        assert_eq!((&Option::<JavaNioCharsetCharset>::None).into_java_append_string(), JavaUtf16::from_scalar("null"));
+        assert_eq!(Option::<&JavaNioCharsetCharset>::None.into_java_append_string(), JavaUtf16::from_scalar("null"));
+    }
 }

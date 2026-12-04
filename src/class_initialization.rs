@@ -105,6 +105,31 @@ fn native_spliterator_initialization_backend(owner: &str, facts: &crate::facts::
 pub(crate) fn native_external_interface_descriptor_with_facts(
     owner: &str, facts: &crate::facts::FactSet,
 ) -> Option<plan::ExternalInterfaceDescriptor> {
+    // Complete JDK19 java.base surfaces, not a rule for arbitrary interfaces:
+    // Appendable.class SHA256
+    // 650c419dc3b8948a060b1e66abb88e920914c493a3809735988772912de69f4f;
+    // IntSupplier.class SHA256
+    // 62edd9993c63cff03743bf24a44b2483f4871141296a86fdad9e85e6595549eb.
+    // Both have zero superinterfaces/fields, only abstract methods, and no
+    // <clinit>. Implementing classes therefore acquire no initialization
+    // prerequisite from either interface. CharSequence, in contrast, declares
+    // defaults and must retain its existing initialization prerequisite.
+    if matches!(owner, "java.lang.Appendable" | "java.util.function.IntSupplier" | "java.lang.CharSequence") {
+        if !crate::native_operation_backend::default_owner(owner, facts) { return None; }
+        let effective = crate::effective_facts::EffectiveFacts::new(facts);
+        let ty = JavaType::Named { name: owner.into(), args: Vec::new() };
+        let selected = match owner {
+            "java.lang.Appendable" => effective.native_appendable_reference_carrier(&ty),
+            "java.util.function.IntSupplier" => effective.native_functional_carrier(&ty).is_some(),
+            "java.lang.CharSequence" => effective.native_sequence_reference_carrier(&ty),
+            _ => unreachable!(),
+        };
+        if !selected { return None; }
+        return Some(plan::ExternalInterfaceDescriptor {
+            superinterfaces: Vec::new(),
+            declares_default_methods: owner == "java.lang.CharSequence",
+        });
+    }
     if let Some(parents) = native_spliterator_superinterfaces(owner) {
         if !native_spliterator_initialization_backend(owner, facts) { return None; }
         return Some(plan::ExternalInterfaceDescriptor {

@@ -32,6 +32,17 @@ public class NativeNullableSamProbe {
         Holder(Supplier<String> callback) { this.callback = callback; }
         String get() { return callback.get(); }
     }
+    static Supplier<String> nullableCharsetName(java.nio.charset.Charset value) throws Exception {
+        if (value == java.nio.charset.StandardCharsets.UTF_16) throw new Exception("creator");
+        return () -> value.name();
+    }
+    static Supplier<String> caughtCharsetName(java.nio.charset.Charset value) throws Exception {
+        if (value == java.nio.charset.StandardCharsets.UTF_16) throw new Exception("creator");
+        return () -> {
+            try { return value.name(); }
+            catch (NullPointerException expected) { return "caught"; }
+        };
+    }
     public static int run() throws Exception {
         Source source = new Source();
         Appendable view = source;
@@ -62,6 +73,10 @@ public class NativeNullableSamProbe {
         Appendable strict = boxed;
         try { strict.append(marker); return 15; } catch (NullPointerException expected) { }
         if (!boxed.toString().equals("null")) return 16;
+        Supplier<String> nullName = nullableCharsetName(null);
+        try { nullName.get(); return 17; } catch (NullPointerException expected) { }
+        if (!"caught".equals(caughtCharsetName(null).get())) return 18;
+        if (!"UTF-8".equals(nullableCharsetName(java.nio.charset.StandardCharsets.UTF_8).get())) return 19;
         return source.texts == 11 && source.slices == 4 ? 0 : 11;
     }
     public static void main(String[] args) throws Exception { System.out.println(run()); }
