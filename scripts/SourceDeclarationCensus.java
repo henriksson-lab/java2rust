@@ -84,7 +84,7 @@ public final class SourceDeclarationCensus {
                 case '\r': result.append("\\r"); break;
                 case '\t': result.append("\\t"); break;
                 default:
-                    if (character < 32) {
+                    if (character < 32 || Character.isSurrogate(character)) {
                         result.append(String.format("\\u%04x", (int) character));
                     } else {
                         result.append(character);

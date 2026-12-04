@@ -25,6 +25,8 @@ mod declared_callable_types;
 mod type_operation_sites;
 mod executable_adaptation;
 mod field_selection;
+mod source_constants;
+pub(crate) use source_constants::{VerifiedSourceConstantCensus, VerifiedSourceFieldConstant, SourceConstantUnit, SourceConstantValue};
 mod conditional_selection;
 mod planning_queries;
 pub(crate) use planning_queries::PlanningQueries;
@@ -677,6 +679,7 @@ pub struct VerifiedOriginalEnvironment {
     executable_type_rows:Vec<executable_types::OwnedExecutableType>,
     invocation_adaptations:Vec<executable_adaptation::OwnedInvocationAdaptation>,
     field_selections:Vec<field_selection::OwnedFieldSelection>,
+    source_constants:Option<source_constants::DeclaredFieldConstantEpoch>,
     conditional_selections:Vec<conditional_selection::OwnedConditionalSelection>,
     result_uses: Option<result_use::ResultUseEpoch>,
     functional_selections: Option<functional_selection::FunctionalEpoch>,
@@ -1446,8 +1449,9 @@ impl VerifiedOriginalEnvironment {
         let (functional_tail,functional_selections)=if jvm_result_use {let (tail,epoch)=functional_selection::parse_epoch(&result_tail,&sources,&mut constructor_units)?;(tail,Some(epoch))}else{(String::new(),None)};
         let result_uses=if jvm_result_use {Some(result_use::parse_epoch(&functional_tail,&sources,&mut constructor_units)?)}else{None};
         if let Some(epoch)=&result_uses {result_use::validate_dependency_epoch(legacy_observations,epoch)?;}
+        let source_constants=source_constants::parse_epoch(legacy_observations,&sources)?;
         let environment=Self {
-            constructor_edges,constructor_argument_adaptations,executable_edges,executable_type_rows,invocation_adaptations,field_selections,conditional_selections,
+            source_constants,constructor_edges,constructor_argument_adaptations,executable_edges,executable_type_rows,invocation_adaptations,field_selections,conditional_selections,
             result_uses,functional_selections,catch_selections,type_operations,iterations,
             // Only completed, validated actual execution mints this witness.
             execution: OwnedAnalysisExecution(Arc::new(())),
@@ -4134,7 +4138,7 @@ mod source_type_observation_index_contracts {
     fn environment(path: &Path, types: Vec<OwnedBinding>, formals: Vec<OwnedFormalBinding>) -> VerifiedOriginalEnvironment {
         // Query-only test data. No owned execution/context is minted or used.
         VerifiedOriginalEnvironment {
-            constructor_edges: Vec::new(),constructor_argument_adaptations:None,executable_edges:Vec::new(),executable_type_rows:Vec::new(),invocation_adaptations:Vec::new(),field_selections:Vec::new(),conditional_selections:Vec::new(),
+            source_constants:None,constructor_edges: Vec::new(),constructor_argument_adaptations:None,executable_edges:Vec::new(),executable_type_rows:Vec::new(),invocation_adaptations:Vec::new(),field_selections:Vec::new(),conditional_selections:Vec::new(),
             result_uses: None,functional_selections:None,catch_selections:None,type_operations:None,iterations:None,
             execution: OwnedAnalysisExecution(Arc::new(())), encoding: OwnedEncodingPolicy::UniformV1(OriginalEncoding::Utf8),
             source_plan: None, observations: String::new(), input_bytes: BTreeMap::new(),

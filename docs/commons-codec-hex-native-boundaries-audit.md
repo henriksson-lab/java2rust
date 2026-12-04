@@ -1,0 +1,137 @@
+# Hex native boundary batch
+
+## Current verified checkpoint (2026-12-04)
+
+`/tmp/java2rust-codec-hex-owning-component-20261204-r10` passes all 30 compiler
+contracts and eight native cases across seven hosts. Final source guards and
+process reaping pass. Actual standalone environment: `RUST_MIN_STACK=8388608`.
+Result SHA256: `989453b33e3c8737b10c2c0ea2fdd8de8d52f0c30a8844473cda53357b7b0659`.
+Normal producer:
+`/tmp/java2rust-codec-hex-owning-build-20261204-r10/target/debug/new-java2rust`,
+SHA256 `e5437b9833c6e755ea18a048ed82710219a2070241d7a2bf29bf412497ae61df`.
+Regular rlib SHA256:
+`930305df9626b1ac2d22c4c37c255b0cec40aaf592ad8333dc7ea2a55c8589a3`.
+
+Verified native cases cover typed String byte factories, reentrant field-array
+snapshots, lexical Object super text with owning identity and virtual hash,
+guarded String casts, ByteBuffer views/state/backing aliases, Character digit
+and checked unboxing, and both existing buffer-wrap cases. The original Java
+oracle remains separate; native callers disable Java discovery at execution.
+Production repairs preserve source/interface/hierarchy text dispatch and field
+initializer exception propagation. Java methods literally named `hash_code`
+remain distinct from Object's `hashCode`, including Rust spelling collisions.
+
+The fresh whole ten-file Hex measurement is
+`/tmp/java2rust-codec-hex-current-20261204-r2`: original javac and independent
+65-declaration census pass; all ten files generate; whole generated compilation
+still fails with three errors across two families. Two errors occur in the
+ordinary and owning-companion copies of `encode(Object)`'s byte-array cast,
+whose logical/physical allocation bridge is not preserved. The other is
+`DEFAULT_CHARSET_NAME` incorrectly referring to `CharEncoding::UTF_8` as an
+associated constant. Final guards and process reaping pass. This is diagnostic
+evidence, **not whole-Hex translation or parity acceptance**.
+
+Declaration ConstantValue protocol preparation R6 also passes with all prior
+observations unchanged and ten Ranking enum constants retained as explicit
+NotConstant. Result SHA256:
+`f27058c0b2113e809fabf743d4febf866bb6708d25e2e38656fec244ce9f38da`.
+The verified declaration product is implemented; its exact-current-program
+handoff and phase consumers remain unwired. Hex's two serial IDs are constants;
+its charset-name fields require runtime initialization. Do not reuse the old
+syntax-only static-final classifier as declaration authority.
+
+Remaining work includes the two compilation families, null Charset behavior,
+cast exception messages, complete ByteBuffer Object behavior, full native
+oracle adoption/runtime audit and preservation checks. Previous BinaryCodec,
+RNG and Ranking deliveries remain historical receipts; no fresh full acceptance
+rerun of those corpora is claimed here. The unrelated unverified array-erasure
+candidate remains separate. Hex remains incomplete.
+
+## Historical initial verification
+
+Status: repairs in progress; the complete batch has **not passed** and Hex has no
+native parity or completion claim. See the [entry audit](commons-codec-hex-entry-audit.md).
+
+Normal producer built successfully in 8m23s from the frozen source at
+`/tmp/java2rust-codec-hex-boundaries-component-20261204-r1/source`.
+CLI: `/tmp/java2rust-codec-hex-boundaries-build-20261204-r1/target/debug/new-java2rust`,
+SHA256 `6fedc210796e289ee312a446b7408be7f77c450c80f96e928bc6f9674fb095d7`.
+Regular rlib SHA256:
+`cc6f1b30d39b68a3755f124cb0833d6690f5ed94ebf09c3cfaf1de538b25cf0d`.
+
+The full `native-codec-hex-native-boundaries` component stopped at the String
+host with `FAIL_PRESERVED`. Final guards are equal and all started children are
+reaped. Result SHA256:
+`0c8f955c3be6cb9d653edd675b649f20732aa5a25bd9940c4a0a22b980fc7f6f`.
+
+| Check on this producer | Observed outcome |
+| --- | --- |
+| New buffer view/cursor/backing/alias/exception probe | One native case passes, 35.58s |
+| Guarded String cast probe | Fails whole-crate Rust compilation at native getBytes result assignment |
+| Digit/unboxing/order probe, diagnostic continuation | One native case passes, 92.27s |
+| Existing buffer wrapping/backing/range regressions, diagnostic continuation | Both native cases pass, 27.02s |
+| Compiler selector contracts | Not run: the complete batch stopped before its compiler lane |
+
+The continuation used the same authenticated normal CLI/rlib with a reviewed
+uncompiled verifier-cohort delta, not a rebuilt or guessed target. Its checkpoint
+is `/tmp/java2rust-codec-hex-boundaries-tail-component-20261204-r1`, result
+`PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE`, SHA256
+`e528d55b81609b586e5816a673606ec2250e9090652234367a41c723f16dd508`.
+Its final guards and process reaping pass. This subset does not relabel or replace
+the failed complete batch. Actual standalone test environment includes
+`RUST_MIN_STACK=8388608`.
+
+Independent digit-leaf preparation additionally compares all 65,536 UTF-16 units
+at radices -2 through 38: 2,686,976 exact JDK19/Rust values match. Byte-stream
+SHA256 `aac1173dd52b3f0b2f08b7fb242b0fc65533f1685841ab9c60cf0446e9ad66e0`;
+scratch `/tmp/character-digit-leaf-c7igaas9`. This complements the actual translated
+probe; it does not prove selector/backend authority, which still needs its units.
+
+## Newly exposed factory contract
+
+The guarded cast now uses the canonical JavaString header and retains the erased
+source. Compilation next fails because a typed-only local is declared `Vec<i8>`
+while `java_string_get_bytes_result` returns `Arc<Mutex<Vec<i8>>>`.
+Preserved fixture output:
+`/tmp/java2rust-codec-hex-boundaries-build-20261204-r1/tmp/new_java2rust_batch_native_string_guarded_cast_1796396037801360542/out`.
+No generated code or fixture was changed to obtain this diagnosis.
+
+The audit traces three contracts to repair together:
+
+1. Publish the selected native getBytes operation's actual owning-array result
+   shape, independently of whether byte-array casts/erasure occur in this packet.
+2. Register exact qualified `java.lang.String` ABI/allocation facts as well as
+   `String`, preserving source/backend vetoes and actual Rust-path matching.
+3. Distinguish an already-owning factory result from a raw Vec factory. Register
+   `[B]` on the existing header without double wrapping or payload copying.
+   Preserve selective primitive-array descriptor policy for raw producers.
+
+Cover typed-only local, field, return and argument consumers, both getBytes
+overloads, nullable inputs, aliases and source/foreign decoys before rerunning
+the complete batch. Forcing an Object array cast into the reproducer would hide
+this missing producer/signature contract and is not an acceptable repair.
+
+## Subsequent architecture work
+
+Static-final classification must distinguish Java constant authority from Rust
+materialization. The existing value fold does not prove both ternary branches
+constant and cannot make boxed variables Java ConstantValue fields. Original
+javac FIELD-use observations already contain exact target constant metadata, but
+unreferenced declarations need a separate verified declaration product. A proposed
+declaration-only channel, current-phase plan and all consumer sites are recorded
+in `.tmp/codec-hex-entry/static-constant-plan.txt`. No protocol/product implementation
+or protocol-only PASS is claimed yet. Independent declaration preparation retains
+all 13 fields and all 44 callable descriptors, with nine eligible static-final
+primitive/String declarations; only the two exception serialVersionUID fields
+have ConstantValue. Receipt:
+`.tmp/codec-hex-entry/static-constant-declaration-preparation.json`.
+
+Lexical Object.super.toString still needs exact selection, owning companion demand
+and virtual hash effects. Reuse existing canonical owning companions. Native
+ByteBuffer Object transport also needs admission of its four real runtime kinds
+if the complete provider protocol is used; content equality/hash must not be
+replaced with identity. Detailed preparation is saved under `.tmp/codec-hex-entry`.
+These are implementation tasks, not inherently untranslatable Java constructs.
+
+No BinaryCodec/RNG/Ranking preservation rerun has been performed for this batch.
+No new batch commit or whole-Hex admission has been made.

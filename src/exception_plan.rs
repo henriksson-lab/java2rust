@@ -13,6 +13,10 @@ use crate::usage::{CallGraph, CallableKey};
 #[path = "exception_native_iterator_contracts.rs"]
 mod native_iterator_contracts;
 
+#[cfg(test)]
+#[path = "exception_field_object_dispatch_contracts.rs"]
+mod field_object_dispatch_contracts;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ThrowExprPlan<'a> {
     NewException {
@@ -1100,7 +1104,9 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
         },
         None,
         block_has_unhandled_virtual_object_dispatch,
-    ) {
+    ).into_iter().chain(virtual_object_field_initializer_throw_callables(
+        program, facts, signatures, representations,
+    )) {
         let entry = callables.entry(key).or_default();
         entry.returns_result = true;
         entry
@@ -2413,6 +2419,65 @@ fn block_has_unhandled_checked_hash(
     )
 }
 
+/// Field initializers are real callable roots, including when Java supplies
+/// the constructor implicitly. Their immediate virtual callback effects must
+/// enter that existing graph edge rather than a fabricated constructor body.
+fn virtual_object_field_initializer_throw_callables(
+    program: &Program,
+    facts: &FactSet,
+    signatures: Option<&crate::signature::SignaturePlan>,
+    representations: Option<&crate::representation::RepresentationPlan>,
+) -> Vec<CallableKey> {
+    let fallback_signatures = crate::signature::SignaturePlan::default();
+    let signatures = signatures.unwrap_or(&fallback_signatures);
+    let symbols = crate::resolve::source_symbols_from_program(program);
+    let external_index = facts.external_lookup_index();
+    let base_ctx = crate::expr_shape::ExprShapeContext::new(
+        Some(signatures), representations, Some(facts),
+    ).with_external_index(&external_index);
+    let mut types = Vec::new();
+    for ty in &program.types { collect_type_decls(ty, &mut types); }
+    let mut keys = Vec::new();
+    for ty in types {
+        let owner = ty.source_names.as_ref().map(|names| names.canonical.as_str())
+            .unwrap_or(&ty.name);
+        let ctx = base_ctx.with_source_context(&symbols, Some(owner));
+        for member in &ty.members {
+            let Member::Field(field) = member else { continue; };
+            let Some(initializer) = &field.initializer else { continue; };
+            let mut candidate = false;
+            crate::semantic_analysis::walk_expr_outside_lambdas(initializer, &mut |expr| {
+                candidate |= matches!(expr, Expr::Call { .. }
+                    | Expr::Binary { op: BinaryOp::Add, .. });
+            });
+            if !candidate { continue; }
+            let mut env = crate::expr_shape::shape_env_for_type(ty, signatures);
+            seed_source_field_effect_inherited_fields(&mut env, ty, signatures, program, representations);
+            if let Some(outer) = facts.captures.outer_this_type_for_type(&ty.name)
+                && let Some(outer_decl) = crate::inherited_members::find_type_decl_for_owner_context(
+                    program, &ty.name, outer,
+                )
+            {
+                let mut outer_env = crate::expr_shape::shape_env_for_type(outer_decl, signatures);
+                seed_source_field_effect_inherited_fields(&mut outer_env, outer_decl, signatures, program, representations);
+                env.seed_lexical_outer_instance_fields(&outer_env);
+            }
+            // This block is an effect-traversal adapter only. It creates no
+            // MethodDecl, original executable scope or emitted body authority.
+            let body = Block { statements: vec![Stmt::Expr(initializer.clone())] };
+            if block_has_unhandled_virtual_object_dispatch(
+                &body, &env, ctx, signatures.field_initializer_locals(ty, field), signatures,
+            ) {
+                keys.push(CallableKey::FieldInitializer {
+                    type_name: crate::java_signature::JavaOwnerKey::source_type(ty),
+                    field_name: field.name.clone(),
+                });
+            }
+        }
+    }
+    keys
+}
+
 fn block_has_unhandled_virtual_object_dispatch(
     body: &Block,
     env: &crate::expr_shape::ShapeEnv,
@@ -2429,6 +2494,10 @@ fn block_has_unhandled_virtual_object_dispatch(
     let expression = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
         let mut found = false;
         crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |expr| {
+            // Object's lexical body still invokes virtual SOURCE hashCode.
+            // Its callback exception channel is independent of Java's empty
+            // checked-throws list on Object.toString itself.
+            found |= crate::resolve::resolved_native_object_super_text_call(expr, facts);
             if crate::java_append_plan::plan_object_append(expr, env.type_env(), facts).is_some() {
                 found = true;
             }

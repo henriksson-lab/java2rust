@@ -941,6 +941,77 @@ COHORTS['native-codec-inherited-throwable-display'] = {
     'native_source_throwable_birth_contracts': None,
     'native_throwable_cast_contracts': None,
 }
+COHORTS['native-codec-hex-native-boundaries'] = {
+    'native_string_guarded_cast_contracts': None,
+    'native_string_byte_factory_contracts': None,
+    'native_byte_buffer_views_contracts': None,
+    'native_character_digit_contracts': None,
+    'buffer_wrap_constructor_contracts': [
+        'byte_buffer_wrap_keeps_header_backing_range_state_and_exception_contracts',
+        'byte_buffer_wrap_propagates_canonical_backing_through_fields_parameters_and_fresh_arrays',
+    ],
+}
+UNIT_CONTRACTS['native-codec-hex-native-boundaries'] = [
+    'call_plan::character_digit_contracts::' + name for name in (
+        'native_character_digit_char_selects_exact_int_result_and_evaluates_operands_once',
+        'native_character_digit_char_refuses_code_point_overload_and_wrong_member_receipts',
+        'native_character_digit_char_requires_current_original_type_and_default_member_backend',
+    )
+] + [
+    'call_plan::native_string_factory_contracts::' + name for name in (
+        'native_string_byte_factories_publish_header_results_for_both_original_overloads',
+        'qualified_string_factory_contracts_are_exact_and_do_not_escape_to_source_or_mapped_owners',
+    )
+]
+# Continue diagnostic coverage on the same authenticated normal producer after
+# a failed earlier host. This subset never replaces the complete batch result.
+COHORTS['native-codec-hex-owning-contracts'] = {
+    'native_string_byte_factory_contracts': None,
+    'native_field_array_snapshot_contracts': None,
+    'native_object_super_text_contracts': None,
+    **COHORTS['native-codec-hex-native-boundaries'],
+}
+# Same native checks after a separately guarded compiler-only checkpoint.
+# This cohort makes no compiler-unit acceptance claim of its own.
+COHORTS['native-codec-hex-owning-runtime'] = dict(COHORTS['native-codec-hex-owning-contracts'])
+UNIT_CONTRACTS['native-codec-hex-owning-contracts'] = [
+    *UNIT_CONTRACTS['native-codec-hex-native-boundaries'],
+    *('signature::native_field_array_snapshot_contracts::' + name for name in (
+        'primitive_array_field_snapshot_ownership_covers_all_eight_header_payloads',
+        'primitive_array_field_alias_locals_retain_owners_after_reference_replacement',
+    )),
+    *('resolve::native_object_text::tests::' + name for name in (
+        'implicit_and_qualified_object_roots_publish_real_invocations',
+        'source_ancestor_override_wins_but_inherited_body_retains_lexical_owner',
+        'ordinary_snake_method_and_varargs_overload_do_not_mask_exact_java_member',
+        'actual_source_root_and_unknown_external_parent_never_supply_native_authority',
+        'package_binder_and_replacement_backends_veto_lookup_and_replay',
+        'replay_rejects_missing_inconsistent_or_wrong_declaration_receipts',
+        'replay_rechecks_current_parent_override_and_unique_source_identity',
+        'normal_resolver_selects_only_actual_super_text_with_original_java_name',
+        'receipt_demand_is_separate_from_current_lexical_execution_permission',
+    )),
+    *('original_java_authority::source_constants::tests::' + name for name in (
+        'source_constant_census_keeps_unreferenced_imported_runtime_and_raw_values_separate',
+        'source_constant_epoch_rejects_missing_duplicate_wrong_counts_and_type_payloads',
+        'source_constant_census_retains_unjoined_record_local_and_anonymous_scope_rows',
+    )),
+    'stdlib::source_hash_name_contracts::virtual_object_hash_uses_exact_java_name_with_or_without_snake_collision',
+    'stdlib::source_object_text_consumer_contracts::erased_source_interface_text_uses_the_selected_virtual_slot',
+    'stdlib::source_object_text_consumer_contracts::ordinary_snake_method_is_not_an_interface_java_text_slot',
+    'representation_lowering::type_emission_tests::source_hierarchy_display_keeps_the_owning_header_for_virtual_text',
+    'exception_plan::field_object_dispatch_contracts::virtual_object_field_effects_reach_implicit_explicit_and_transitive_constructors',
+    'lower::source_number_access::tests::unresolved_inherited_call_retains_the_concrete_companion_owner',
+    'lower::source_number_access::tests::prepared_inherited_text_call_uses_the_actual_owning_companion',
+    'java_hash_plan::tests::ordinary_java_snake_name_never_selects_the_object_hash_protocol',
+    'java_hash_plan::tests::hash_planning_distinguishes_value_carriers_and_preserves_source_precedence',
+    'original_java_authority::source_constants::tests::source_constant_census_joins_ranking_enum_shapes_as_exact_nonconstants',
+    'original_java_authority::source_constants::tests::source_constant_census_distinguishes_member_enum_constants_from_alias_and_scalar_fields',
+]
+COHORTS['native-codec-hex-native-boundaries-tail-diagnostic'] = {
+    name: COHORTS['native-codec-hex-native-boundaries'][name]
+    for name in ('native_character_digit_contracts', 'buffer_wrap_constructor_contracts')
+}
 UNIT_CONTRACTS['native-codec-inherited-throwable-display'] = [
     'lower::source_throwable_display::contracts::' + name for name in (
         'inherited_throwable_text_uses_original_owner_and_logical_native_base',
@@ -1609,7 +1680,7 @@ def main():
     # These batches lead with the actual repaired native path, before spending
     # time on the compiler suite. PASS still requires every native and unit gate.
     native_first = args.cohort in ('native-rng-stream-contracts', 'native-rng-stream-iterator', 'native-rng-stream-physical-slots',
-        'native-codec-canonical-primitive-arrays')
+        'native-codec-canonical-primitive-arrays', 'native-codec-hex-native-boundaries')
     result['verification_order'] = 'native-then-compiler' if native_first else 'compiler-then-native'
     try:
         if args.cohort in UNIT_CONTRACTS and args.reuse_producer:

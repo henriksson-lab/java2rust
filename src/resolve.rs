@@ -6,10 +6,13 @@ mod source_abi;
 mod invocation;
 #[path = "resolve_native_object_clone.rs"]
 mod native_object_clone;
+#[path = "resolve_native_object_text.rs"]
+mod native_object_text;
 #[cfg(test)]
 #[path = "resolve_native_spliterator_contracts.rs"]
 mod native_spliterator_contracts;
 pub(crate) use native_object_clone::NativeObjectSuperCloneSelection;
+pub(crate) use native_object_text::{NativeObjectSuperTextSelection, resolved_native_object_super_text_call};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -7212,6 +7215,10 @@ fn resolve_expr_calls_with_target(
                 })
                 .collect::<Vec<_>>();
             if let Some(call) = native_object_clone::resolve(
+                receiver.as_deref(), name, args, &arg_types, type_args, current_type,
+                symbols, env, external_facts,
+            ) { *resolved = Some(call); return; }
+            if let Some(call) = native_object_text::resolve(
                 receiver.as_deref(), name, args, &arg_types, type_args, current_type,
                 symbols, env, external_facts,
             ) { *resolved = Some(call); return; }

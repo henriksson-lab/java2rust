@@ -15,3 +15,21 @@ pub fn java_numeric_decimal_digit(character: u16) -> Option<u8> {
             .map(|value| value as u8)
     })
 }
+
+/// Character.digit(char, int): one UTF-16 unit, never an int code point.
+/// Decimal digits and ASCII/fullwidth Latin letters share Java's radix rule.
+pub fn java_numeric_digit_char(character: u16, radix: i32) -> i32 {
+    if !(2..=36).contains(&radix) {
+        return -1;
+    }
+    let digit = java_numeric_decimal_digit(character)
+        .map(i32::from)
+        .or_else(|| match character {
+            0x0041..=0x005a => Some(i32::from(character - 0x0041) + 10),
+            0x0061..=0x007a => Some(i32::from(character - 0x0061) + 10),
+            0xff21..=0xff3a => Some(i32::from(character - 0xff21) + 10),
+            0xff41..=0xff5a => Some(i32::from(character - 0xff41) + 10),
+            _ => None,
+        });
+    digit.filter(|value| *value < radix).unwrap_or(-1)
+}

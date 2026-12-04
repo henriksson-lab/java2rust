@@ -24,6 +24,24 @@ pub(crate) struct JavaHashCall<'a> {
     pub(crate) kind: JavaHashKind,
 }
 
+/// Rust spelling alone cannot identify Java's Object member: a source method
+/// literally named `hash_code` is an unrelated callable.
+pub(crate) fn is_java_hash_code_member(
+    name: &str,
+    resolved: Option<&crate::java_ir::ResolvedCall>,
+) -> bool {
+    if !matches!(name, "hashCode" | "hash_code") {
+        return false;
+    }
+    if let Some(call) = resolved
+        && let Some(invocation) = &call.invocation
+    {
+        return call.invocation_is_consistent()
+            && invocation.declaration.java_name == "hashCode";
+    }
+    name == "hashCode"
+}
+
 pub(crate) fn plan_java_hash_call<'a>(
     expr: &'a Expr,
     types: &TypeEnv,
@@ -33,12 +51,13 @@ pub(crate) fn plan_java_hash_call<'a>(
         receiver: Some(receiver),
         name,
         args,
+        resolved,
         ..
     } = expr
     else {
         return None;
     };
-    if !matches!(name.as_str(), "hashCode" | "hash_code") || !args.is_empty() {
+    if !is_java_hash_code_member(name, resolved.as_ref()) || !args.is_empty() {
         return None;
     }
     if matches!(receiver.as_ref(), Expr::Super) {
@@ -88,6 +107,34 @@ pub(crate) fn plan_java_hash_call<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_java_snake_name_never_selects_the_object_hash_protocol() {
+        let parsed = crate::parser::parse_java_source(
+            "class C { int hash_code(){return 7;} public int hashCode(){return 17;} static int read(C value){return value.hash_code()+value.hashCode();} }",
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut types = TypeEnv::default();
+        types.insert_param("value", crate::parser::parse_hierarchy_type("C"));
+        let mut checked = 0;
+        for member in &resolved.program.types[0].members {
+            let crate::java_ir::Member::Method(method) = member else { continue; };
+            if method.name != "read" { continue; }
+            crate::semantic_analysis::walk_block_exprs(method.body.as_ref().unwrap(), &mut |expr| {
+                if let Expr::Call { name, resolved: call, .. } = expr {
+                    assert!(call.is_some(), "{expr:?}");
+                    let is_hash = name == "hashCode";
+                    assert_eq!(is_java_hash_code_member(name, call.as_ref()), is_hash, "{expr:?}");
+                    assert!(!is_java_hash_code_member("unrelated", call.as_ref()));
+                    assert_eq!(plan_java_hash_call(expr, &types, &resolved.facts).is_some(), is_hash);
+                    checked += 1;
+                }
+            });
+        }
+        assert_eq!(checked, 2);
+        assert!(!is_java_hash_code_member("hash_code", None));
+        assert!(plan_java_hash_call(&crate::parser::parse_expr("value.hash_code()"), &types, &resolved.facts).is_none());
+    }
 
     #[test]
     fn hash_planning_distinguishes_value_carriers_and_preserves_source_precedence() {

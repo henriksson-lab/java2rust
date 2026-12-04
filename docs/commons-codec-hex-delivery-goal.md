@@ -1,0 +1,47 @@
+# Commons Codec Hex native delivery
+
+Selected 2026-12-04 after completed BinaryCodec delivery (`923af5a`).
+
+Deliver the complete `binary/Hex.java` at Commons Codec 1.17.1 commit
+`965109705c5236b05011e1c45f47d991abfa521e`, with `CharEncoding.java`, the six
+shared encoder/decoder interfaces and exceptions, and root/binary package-info
+files. The exact ten-file registry entry is `commons-codec-hex-1.17.1`.
+Whole Codec remains unfinished; this goal does not expand to BaseN or CLI.
+
+First establish an authenticated current native baseline, independent original
+javac declaration/resource census and actual generated-failure audit. Trace
+minimal correct Rust rewrites through storage, signatures, producers and
+consumers; distinguish local fixes, cross-function contracts and redesign.
+Explain substantial architectural gaps before starting repairs. Source-only
+inspection is preparation, not baseline or feasibility proof.
+
+Repair the general translator/runtime, preserving pinned Java and generated
+algorithm bodies. Acceptance requires complete generation/compilation, every
+original declaration audited, no unsupported/stub/no-op admitted production
+algorithm, repeatable Java/native parity and reviewed native runtime/data paths.
+Exercise all callable paths; byte values and randomized arrays; upper/lower case,
+Unicode digits and custom alphabets; output offsets, aliasing, partial writes and
+exception order; typed/Object/interface overloads and return array kinds; nulls
+and invalid inputs; ByteBuffer heap/direct/read-only/sliced state, backing-array
+identity, position/limit and state after failure; charset constructors, aliases,
+all six mandatory standard charsets, malformed input replacement and UTF-16 BOMs.
+Use relational assertions for identity text across independent processes.
+
+Define the native charset/provider deployment profile during entry audit. Known
+encoding gaps are repair tasks. Arbitrary future untranslated Java providers need
+explicit unsupported-path evidence, not a fallback or disguised original Java
+exception. Retain all rejected declarations and assumptions; unresolved limits
+prevent an unqualified whole-class completion claim. Delivered programs run as
+native Rust without JVM/JNI/Java subprocess/untranslated Java; original Java is
+only an independent oracle.
+
+Use independent parallel semantic reviews, focused regressions and coherent
+repair batches. Census newly eligible owned-javac types including return operands
+and run authenticated protocol-only preparation before widening observations.
+Keep heavy builds serial, monitor space, prefer `/big/temp` when it has capacity,
+and use `RUST_MIN_STACK=8388608` for standalone libtests. Preserve the unrelated
+unverified array-erasure candidate. Preserve accepted BinaryCodec, RNG client-api
+and Ranking through justified regression coverage and unchanged gates. Commit
+coherent compiling verified work, reusable tools and requirement evidence; keep
+scratch, build outputs and pinned checkouts out of commits. Complete only after
+the entire audited ten-file scope is proved.

@@ -1,5 +1,20 @@
 # Current Goal Proceed Plan
 
+Current override (2026-12-04): the goal service still has the complete pinned
+Commons Codec Hex ten-file Native delivery active. Follow
+`docs/commons-codec-hex-delivery-goal.md` and the current checkpoint in
+`docs/commons-codec-hex-native-boundaries-audit.md`. Thirty compiler contracts
+and eight native boundary cases pass; whole Hex still has three compilation
+errors and no whole-class parity acceptance. Declaration constants need a
+current-program phase handoff; the Object-to-byte-array cast needs its existing
+owning header preserved through slot conversion. Do not return to CLI.
+
+The user requested a different piece; XXHash32 was selected and its proposed
+objective saved in `docs/commons-codec-xxhash32-delivery-goal.md`. Goal creation
+was rejected because Hex is unfinished. The latest continuation explicitly
+requests work on the active goal. Do not mark Hex complete to replace it.
+All older overrides below are historical.
+
 Current override (2026-11-17): the active delivery is the complete pinned Apache
 Commons CLI 1.9.0 corpus. Follow `docs/apache-commons-cli-delivery-goal.txt`,
 including its user-authorized architectural blocker audit and coherent-batch

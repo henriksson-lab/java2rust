@@ -3344,6 +3344,17 @@ impl FactSet {
     ) -> Option<&NativeReturnAllocationContract> {
         let abi = self.facade_abi_for_external_method(receiver, method, arity)?;
         let contract = self.native_return_allocations.get(&abi.key)?;
+        // This builtin String snapshot layout belongs to its selected native
+        // implementation, not a replacement backend with the same Java name.
+        if matches!(receiver, "String" | "java.lang.String")
+            && matches!(method, "getBytes" | "get_bytes")
+            && crate::native_jdk_string::owner(
+                &crate::java_ir::JavaType::String,
+                &crate::effective_facts::EffectiveFacts::new(self),
+            ).is_none()
+        {
+            return None;
+        }
         (contract.rust_path == abi.rust_path).then_some(contract)
     }
 

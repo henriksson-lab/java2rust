@@ -12,6 +12,9 @@ mod erased_forwarding_flow;
 #[path = "signature_reference_return_nullability.rs"]
 mod reference_return_nullability;
 #[cfg(test)]
+#[path = "signature_native_field_array_snapshot_tests.rs"]
+mod native_field_array_snapshot_contracts;
+#[cfg(test)]
 #[path = "signature_nullable_source_result_diagnostics.rs"]
 mod nullable_source_result_diagnostics;
 
@@ -3792,7 +3795,7 @@ fn seed_native_external_returns(
         let owner = ty
             .as_ref()
             .and_then(|ty| match ty {
-                JavaType::String => Some("String"),
+                JavaType::String => Some("java.lang.String"),
                 JavaType::Named { name, .. } | JavaType::Unknown(name) => Some(name.as_str()),
                 _ => None,
             })
@@ -10090,6 +10093,27 @@ fn propagate_native_collection_child_allocations(
     let mut pending = Vec::new();
     let mut synchronized_children_scanned = HashSet::new();
     for (left, right, retain, root_only) in native_collection_storage_edges(constraints, usage) {
+        // Reading a stored Java array into a local snapshots its reference.
+        // The field can be rebound before that local is used, including by a
+        // later call. A loan into the field (or into a temporary field-read
+        // snapshot) cannot implement that contract. Retain the positively
+        // shared native header at this exact field-to-local alias edge.
+        if matches!(root_only, CollectionStorageProjection::Alias | CollectionStorageProjection::Value)
+            && left.1.is_empty() && right.1.is_empty()
+            && matches!(left.0, SignatureDependencyNode::Field { .. })
+            && matches!(right.0, SignatureDependencyNode::MethodLocal { .. }
+                | SignatureDependencyNode::ConstructorLocal { .. }
+                | SignatureDependencyNode::FieldInitializerLocal { .. })
+            && crate::native_primitive_array_policy::descriptor(&left.2).is_some()
+            && crate::native_primitive_array_policy::descriptor(&left.2)
+                == crate::native_primitive_array_policy::descriptor(&right.2)
+            && collection_storage_node_constraints(constraints, &left.0)
+                .unwrap_or_default().iter().any(|requirement| matches!(requirement,
+                    SignatureConstraint::RequiredNativeAllocation(placement) if placement.shared()))
+        {
+            pending.push((right.0.clone(), SignatureConstraint::RequiredOwnership(OwnershipShape::Owned)));
+            pending.push((right.0.clone(), SignatureConstraint::RequiredView(ViewShape::Native)));
+        }
         for endpoint in [&left, &right] {
             if !synchronized_children_scanned.insert(endpoint.0.clone()) { continue; }
             for requirement in collection_storage_node_constraints(constraints, &endpoint.0).unwrap_or_default() {

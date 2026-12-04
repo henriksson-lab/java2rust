@@ -89,7 +89,7 @@ impl ValueExprOrigin {
         self.site = selected;
     }
 }
-fn logical_name(name: &str) -> String {
+pub(super) fn logical_name(name: &str) -> String {
     crate::java_literal::normalize_unicode_escape_spelling(name)
         .map(|normal| normal.source.to_string())
         .unwrap_or_else(|_| name.to_string())
@@ -341,7 +341,7 @@ fn source_owner<'a>(
         }
     }
 }
-fn original_owner(
+pub(super) fn original_owner(
     unit: &crate::parser::ParsedProgram,
     range: Span,
     binary: &str,
@@ -359,7 +359,7 @@ fn original_owner(
 /// original TYPE census owns the exact variable_declarator. Join the genuine
 /// owner, selected name AND containing compiler tree span; never scan text for a
 /// nearest identifier or manufacture a declaration from the selected binary.
-fn original_field(
+pub(super) fn original_field(
     unit: &crate::parser::ParsedProgram,
     owner: &OriginalDeclarationId,
     range: Span,
@@ -449,7 +449,7 @@ fn original_field(
     }
     Ok(None)
 }
-fn constant(
+pub(super) fn constant(
     kind: &str,
     value: &str,
     descriptor: &str,

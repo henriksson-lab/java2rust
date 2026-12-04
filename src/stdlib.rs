@@ -1503,6 +1503,8 @@ jdk_exception_catalog! {
         IllegalArgumentException => ("java.lang.IllegalArgumentException", RuntimeException),
         IllegalStateException => ("java.lang.IllegalStateException", RuntimeException),
         BufferOverflowException => ("java.nio.BufferOverflowException", RuntimeException),
+        BufferUnderflowException => ("java.nio.BufferUnderflowException", RuntimeException),
+        ReadOnlyBufferException => ("java.nio.ReadOnlyBufferException", UnsupportedOperationException),
         NoSuchElementException => ("java.util.NoSuchElementException", RuntimeException),
         NumberFormatException => ("java.lang.NumberFormatException", IllegalArgumentException),
         PatternSyntaxException => ("java.util.regex.PatternSyntaxException", IllegalArgumentException),
@@ -2168,22 +2170,6 @@ pub fn rust_stdlib_signature_facts() -> FactSet {
             vec![FacadeSlot::Borrowed, FacadeSlot::Owned],
             FacadeSlot::Owned,
         ),
-        jdk_result_method_abi(
-            "String",
-            "getBytes",
-            1,
-            "java_string_get_bytes_result",
-            vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))],
-            FacadeSlot::Owned,
-        ),
-        jdk_result_method_abi(
-            "String",
-            "get_bytes",
-            1,
-            "java_string_get_bytes_result",
-            vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))],
-            FacadeSlot::Owned,
-        ),
         rust_stdlib_static_abi(
             "Byte",
             "parseByte",
@@ -2396,37 +2382,41 @@ pub fn rust_stdlib_signature_facts() -> FactSet {
             FacadeSlot::Owned,
         ));
     }
-    for method in ["getBytes", "get_bytes"] {
-        let mut effect = jdk_instance_api_fact(
-            "String",
-            method,
-            1,
-            JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte))),
-        );
-        effect.thrown = vec![JavaType::Named {
-            name: "UnsupportedEncodingException".to_string(),
-            args: Vec::new(),
-        }];
-        facts.external_api_effect_facts.push(effect);
-    }
-    for method in ["getBytes", "get_bytes"] {
-        facts.facade_abi_facts.push(rust_stdlib_method_abi(
-            "String", method, 0, "java_string_get_bytes", vec![], FacadeSlot::Owned,
-        ));
-        facts.external_api_effect_facts.push(jdk_instance_api_fact(
-            "String", method, 0,
-            JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte))),
-        ));
-        for arity in [0, 1] {
-            let abi = facts.facade_abi_for_external_method("String", method, arity)
-                .expect("String byte encoder ABI").clone();
-            facts.native_return_allocations.insert(
-                abi.key,
-                crate::facts::NativeReturnAllocationContract {
-                    rust_path: abi.rust_path,
-                    allocations: vec![(vec![], crate::storage_strategy::StoragePlacement::new(true, true, true))],
-                },
-            );
+    // Keep exact qualified owner rows: a source String may coexist with the
+    // selected java.lang.String backend, and allocation lookup is exact.
+    for owner in ["String", "java.lang.String"] {
+        for method in ["getBytes", "get_bytes"] {
+            for arity in [0, 1] {
+                let abi = if arity == 0 {
+                    rust_stdlib_method_abi(
+                        owner, method, 0, "java_string_get_bytes", vec![], FacadeSlot::Owned,
+                    )
+                } else {
+                    jdk_result_method_abi(
+                        owner, method, 1, "java_string_get_bytes_result",
+                        vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))],
+                        FacadeSlot::Owned,
+                    )
+                };
+                facts.native_return_allocations.insert(
+                    abi.key.clone(),
+                    crate::facts::NativeReturnAllocationContract {
+                        rust_path: abi.rust_path.clone(),
+                        allocations: vec![(vec![], crate::storage_strategy::StoragePlacement::new(true, true, true))],
+                    },
+                );
+                facts.facade_abi_facts.push(abi);
+                let mut effect = jdk_instance_api_fact(
+                    owner, method, arity,
+                    JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte))),
+                );
+                if arity == 1 {
+                    effect.thrown = vec![JavaType::Named {
+                        name: "UnsupportedEncodingException".into(), args: vec![],
+                    }];
+                }
+                facts.external_api_effect_facts.push(effect);
+            }
         }
     }
     for method in ["getChars", "get_chars"] {
@@ -4202,6 +4192,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             args: vec![],
         };
         add_jdk_byte_buffer_wrap_facts(facts, owner);
+        add_jdk_byte_buffer_bulk_get_facts(facts, owner);
         for (java_name, rust_name, params, result, checked, is_static) in [
             (
                 "allocate",
@@ -4211,6 +4202,16 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
                 true,
                 true,
             ),
+            ("allocateDirect", "allocate_direct", vec![PrimitiveType::Int], buffer.clone(), true, true),
+            ("position", "set_position", vec![PrimitiveType::Int], buffer.clone(), true, false),
+            ("limit", "set_limit", vec![PrimitiveType::Int], buffer.clone(), true, false),
+            ("slice", "slice", vec![], buffer.clone(), false, false),
+            ("duplicate", "duplicate", vec![], buffer.clone(), false, false),
+            ("asReadOnlyBuffer", "as_read_only_buffer", vec![], buffer.clone(), false, false),
+            ("hasArray", "has_array", vec![], JavaType::Primitive(PrimitiveType::Boolean), false, false),
+            ("isReadOnly", "is_read_only", vec![], JavaType::Primitive(PrimitiveType::Boolean), false, false),
+            ("isDirect", "is_direct", vec![], JavaType::Primitive(PrimitiveType::Boolean), false, false),
+            ("arrayOffset", "array_offset", vec![], JavaType::Primitive(PrimitiveType::Int), true, false),
             (
                 "putInt",
                 "put_int",
@@ -4232,7 +4233,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
                 "array",
                 vec![],
                 JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte))),
-                false,
+                true,
                 false,
             ),
             (
@@ -4282,15 +4283,12 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
                 let mut effect =
                     jdk_instance_api_fact(owner, &method, params.len(), result.clone());
                 if checked {
-                    effect.thrown.push(JavaType::Named {
-                        name: if is_static {
-                            "IllegalArgumentException"
-                        } else {
-                            "java.nio.BufferOverflowException"
-                        }
-                        .into(),
-                        args: vec![],
-                    });
+                    let thrown: &[&str] = match java_name {
+                        "putInt" | "putLong" => &["java.nio.BufferOverflowException", "java.nio.ReadOnlyBufferException"],
+                        "array" | "arrayOffset" => &["UnsupportedOperationException", "java.nio.ReadOnlyBufferException"],
+                        _ => &["IllegalArgumentException"],
+                    };
+                    effect.thrown.extend(thrown.iter().map(|name| JavaType::Named { name: (*name).into(), args: vec![] }));
                 }
                 if !is_static && !params.is_empty() {
                     effect.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
@@ -5305,6 +5303,38 @@ fn add_jdk_regex_matcher_facts(facts: &mut FactSet) {
             argument_mutability:ReceiverMutabilityFact::ReadOnly,alias_policy:ExternalArgumentAliasPolicy::Escapes,provenance:FactProvenance::BuiltinExternalModel,
         });
     }
+}
+
+fn add_jdk_byte_buffer_bulk_get_facts(facts: &mut FactSet, owner: &str) {
+    let buffer = JavaType::Named { name: "java.nio.ByteBuffer".into(), args: vec![] };
+    let mut effect = jdk_instance_api_fact(owner, "get", 1, buffer);
+    effect.parameter_patterns = Some(vec![TypePattern::exact("byte[]")]);
+    effect.role = ExternalApiRole::FluentMutator;
+    effect.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
+    effect.thrown = ["NullPointerException", "java.nio.BufferUnderflowException"].iter()
+        .map(|name| JavaType::Named { name: (*name).into(), args: vec![] }).collect();
+    facts.external_api_effect_facts.push(effect);
+    facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {
+        receiver_type: Some(owner.into()), method_name: "get".into(), arg_count: Some(1),
+        returns_result: true, provenance: FactProvenance::BuiltinExternalModel,
+    });
+    facts.external_api_argument_effect_facts.push(ExternalApiArgumentEffectFact {
+        null_message_function: None, receiver_type: Some(owner.into()), method_name: "get".into(),
+        arg_count: Some(1), parameter_index: 0,
+        parameter_type: Some(JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte)))),
+        parameter_nullability: NullabilityState::MaybeNull,
+        argument_mutability: ReceiverMutabilityFact::MutatesReceiver,
+        alias_policy: ExternalArgumentAliasPolicy::Borrowed,
+        provenance: FactProvenance::BuiltinExternalModel,
+    });
+    let abi = jdk_result_method_abi_with_params(owner, "get", "JavaNioByteBuffer::get_array",
+        vec![TypePattern::exact("byte[]")],
+        vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))], FacadeSlot::Owned);
+    facts.native_argument_allocations.insert(abi.key.clone(), crate::facts::NativeArgumentAllocationContract {
+        rust_path: abi.rust_path.clone(),
+        arguments: vec![(0, vec![], crate::storage_strategy::StoragePlacement::new(true, true, true))],
+    });
+    facts.facade_abi_facts.push(abi);
 }
 
 fn add_jdk_byte_buffer_wrap_facts(facts: &mut FactSet, owner: &str) {
@@ -20836,11 +20866,19 @@ fn source_object_protocol_storage_rust_type(
     facts: &FactSet,
     representations: Option<&RepresentationPlan>,
 ) -> String {
+    crate::emit::emit_type(&source_object_protocol_storage_type(java_ty, facts, representations))
+}
+
+fn source_object_protocol_storage_type(
+    java_ty: &JavaType,
+    facts: &FactSet,
+    representations: Option<&RepresentationPlan>,
+) -> RustType {
     let shape = crate::shape_projection::storage_arg_shape_with_effective_facts(
         java_ty.clone(),
         &crate::effective_facts::EffectiveFacts::new(facts),
     );
-    let rust_type = if let Some(representations) = representations {
+    if let Some(representations) = representations {
         crate::slot_render::rust_type_for_slot_with_facts_and_representations(
             &shape,
             facts,
@@ -20848,8 +20886,7 @@ fn source_object_protocol_storage_rust_type(
         )
     } else {
         crate::slot_render::rust_type_for_slot_with_facts(&shape, facts)
-    };
-    crate::emit::emit_type(&rust_type)
+    }
 }
 
 fn source_object_protocol_storage_placement(
@@ -20873,7 +20910,8 @@ fn source_object_string_downcast_arms(
     representations: Option<&RepresentationPlan>,
     result_mode: bool,
 ) -> String {
-    let rust_type = source_object_protocol_storage_rust_type(java_ty, facts, representations);
+    let storage_type = source_object_protocol_storage_type(java_ty, facts, representations);
+    let rust_type = crate::emit::emit_type(&storage_type);
     let method = decl
         .members
         .iter()
@@ -20892,7 +20930,16 @@ fn source_object_string_downcast_arms(
     let placement = source_object_protocol_storage_placement(decl, facts, representations);
     let shared = placement.is_implemented() && placement.shared();
     let call = if let Some(method) = method {
-        if shared {
+        if decl.kind == TypeKind::Interface
+            && let RustType::Generic { base, args } = &storage_type
+            && matches!(base.as_str(), "Box" | "std::boxed::Box" | "std::rc::Rc" | "std::sync::Arc" | "Rc" | "Arc")
+            && let [RustType::DynTrait(trait_name)] = args.as_slice()
+        {
+            // Call the emitted Java virtual slot, not Rust's ToString on its
+            // owning wrapper. The adapter behind the trait retains the exact
+            // Source header and owns its receiver/exception/result contract.
+            format!("<dyn {trait_name}>::{method}(&**value)")
+        } else if shared {
             let owner = rust_name_for_java_named_type(&decl.name);
             format!("{owner}::{method}_with_outer(std::clone::Clone::clone(value))")
         } else {
@@ -21919,22 +21966,25 @@ pub(crate) fn source_method_uses_borrowed_object_dispatch(
 ) -> bool {
     source_method_is_java_to_string(method)
         || crate::semantic_analysis::method_overrides_object_equals(owner, method, program, facts)
-        || (method.params.is_empty()
-            && !method.modifiers.contains(&crate::java_ir::Modifier::Static)
-            && matches!(method.name.as_str(), "hashCode" | "hash_code")
-            && method.return_type == JavaType::Primitive(PrimitiveType::Int))
+        || source_method_is_java_hash_code(method)
 }
+
+pub(crate) fn source_method_is_java_hash_code(method: &MethodDecl) -> bool {
+    method.params.is_empty()
+        && !method.modifiers.contains(&Modifier::Static)
+        && method.name == "hashCode"
+        && method.return_type == JavaType::Primitive(PrimitiveType::Int)
+}
+
+#[cfg(test)]
+#[path = "stdlib_source_hash_name_tests.rs"]
+mod source_hash_name_contracts;
 
 pub(crate) fn source_java_hash_method_for_type<'a>(
     ty: &'a TypeDecl,
     program: &'a Program,
 ) -> Option<crate::inherited_members::InheritedInstanceMethodRef<'a>> {
-    let is_hash = |method: &MethodDecl| {
-        method.params.is_empty()
-            && !method.modifiers.contains(&Modifier::Static)
-            && matches!(method.name.as_str(), "hashCode" | "hash_code")
-            && method.return_type == JavaType::Primitive(PrimitiveType::Int)
-    };
+    let is_hash = source_method_is_java_hash_code;
     ty.members
         .iter()
         .find_map(|member| match member {
@@ -52761,3 +52811,7 @@ mod stream_iterator_runtime_contracts;
 #[cfg(test)]
 #[path = "stdlib_source_object_string_collision_tests.rs"]
 mod source_object_string_collision_contracts;
+
+#[cfg(test)]
+#[path = "stdlib_source_object_text_consumer_tests.rs"]
+mod source_object_text_consumer_contracts;

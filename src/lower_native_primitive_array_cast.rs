@@ -205,14 +205,19 @@ pub(super) fn lower_creation(
     Some((value, owner))
 }
 
-fn factory_actual(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<RustSlotShape> {
+struct FactoryPlan {
+    actual: RustSlotShape,
+    owner: RustSlotShape,
+}
+
+fn factory_plan(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<FactoryPlan> {
+    if ctx.representations.world_plan().is_jvm() {
+        return None;
+    }
     if let Some(raw) = fresh_native_array_result_shape(expr, env, ctx)
-        && ctx
-            .representations
-            .canonical_native_primitive_array_allocation(&raw.java_ty)
-            .is_some()
+        && let Some(owner) = canonical_owner(raw.java_ty.clone(), ctx)
     {
-        return Some(raw);
+        return Some(FactoryPlan { actual: raw, owner });
     }
     let Expr::Call {
         receiver,
@@ -232,29 +237,34 @@ fn factory_actual(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<RustSlot
     }
     // Both getBytes runtime overloads already allocate Arc<Mutex<Vec<i8>>>.
     // They need their class registered, never a second payload allocation.
-    if matches!(
-        plan_call_expr_with_lower_context(
-            receiver.as_deref(),
-            name,
-            args,
-            resolved.as_ref(),
-            ctx,
-            env
-        ),
-        CallExprPlan::Target(CallTargetPlan::NativeJavaInstance {
-            method: NativeJavaInstanceMethod::StringGetBytes
+    if let CallExprPlan::Target(
+        target @ CallTargetPlan::NativeJavaInstance {
+            method:
+                NativeJavaInstanceMethod::StringGetBytes
                 | NativeJavaInstanceMethod::StringGetBytesWithCharset,
             ..
-        })
+        },
+    ) = plan_call_expr_with_lower_context(
+        receiver.as_deref(),
+        name,
+        args,
+        resolved.as_ref(),
+        ctx,
+        env,
     ) {
-        let ty = JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte)));
-        return canonical_owner(ty, ctx);
+        let actual = crate::call_plan::native_java_call_lowered_type(&target)?.into_slot_shape();
+        // The native producer owns this header even in a typed-only packet
+        // with no [B] cast/erasure participation. No payload wrapping is due.
+        return Some(FactoryPlan {
+            owner: actual.clone(),
+            actual,
+        });
     }
     None
 }
 
 pub(super) fn factory_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<RustSlotShape> {
-    canonical_owner(factory_actual(expr, env, ctx)?.java_ty, ctx)
+    Some(factory_plan(expr, env, ctx)?.owner)
 }
 
 pub(super) fn lower_factory(
@@ -263,8 +273,7 @@ pub(super) fn lower_factory(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<(RustExpr, RustSlotShape)> {
-    let actual = factory_actual(expr, env, ctx)?;
-    let owner = canonical_owner(actual.java_ty.clone(), ctx)?;
+    let FactoryPlan { actual, owner } = factory_plan(expr, env, ctx)?;
     // Bypass only this completed-factory hook, not the selected native call's
     // receiver/argument staging, provider checks or checked exception policy.
     let value = lower_call_expr_variant_with_refinements(expr, env, ctx, refinements);

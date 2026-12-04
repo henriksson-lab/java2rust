@@ -1827,6 +1827,78 @@ public final class OwnedBindingAnalysis {
         }}
     }
 
+    /** Declaration-only ConstantValue census. No synthetic reads or source execution. */
+    static final class DeclaredFieldConstants {
+        static final String PROOF="PUBLIC_JAVAC_DECLARED_FIELD_CONSTANT_V1";
+        static final class Site {
+            final CompilationUnitTree unit; final VariableTree variable; final ClassTree owner;
+            final long oa,ob,fa,fb,ia,ib; final String text;
+            Site(CompilationUnitTree u,VariableTree v,ClassTree o,Trees trees) throws IOException {
+                unit=u;variable=v;owner=o;text=u.getSourceFile().getCharContent(true).toString();
+                SourcePositions p=trees.getSourcePositions();oa=p.getStartPosition(u,o);ob=p.getEndPosition(u,o);
+                fa=p.getStartPosition(u,v);fb=p.getEndPosition(u,v);
+                ia=v.getInitializer()==null?-1:p.getStartPosition(u,v.getInitializer());
+                ib=v.getInitializer()==null?-1:p.getEndPosition(u,v.getInitializer());
+                if(oa<0||ob<=oa||fa<oa||fb<=fa||fb>ob||ob>text.length())
+                    throw new IllegalStateException("original declared field has no exact owner/declaration span");
+            }
+        }
+        final List<Site> sites=new ArrayList<>();
+        final LinkedHashMap<String,Integer> counts=new LinkedHashMap<>();
+        void capture(List<CompilationUnitTree> units,Trees trees) {
+            for(CompilationUnitTree unit:units) {
+                counts.put(unit.getSourceFile().toUri().toString(),0);
+                new TreePathScanner<Void,Void>() {
+                    @Override public Void visitVariable(VariableTree variable,Void unused) {
+                        TreePath parent=getCurrentPath().getParentPath();
+                        if(parent!=null&&parent.getLeaf() instanceof ClassTree) {
+                            try {sites.add(new Site(unit,variable,(ClassTree)parent.getLeaf(),trees));}
+                            catch(IOException error){throw new UncheckedIOException(error);}
+                        }
+                        return super.visitVariable(variable,unused);
+                    }
+                }.scan(unit,null);
+            }
+        }
+        void emit(Trees trees,Elements elements,Types types) throws IOException {
+            Set<String> seen=new HashSet<>();
+            for(Site site:sites) {
+                Element declaration=trees.getElement(TreePath.getPath(site.unit,site.variable));
+                Element enclosing=trees.getElement(TreePath.getPath(site.unit,site.owner));
+                if(!(declaration instanceof VariableElement)||!(enclosing instanceof TypeElement)
+                    ||declaration.getEnclosingElement()!=enclosing
+                    ||!Set.of(ElementKind.FIELD,ElementKind.ENUM_CONSTANT).contains(declaration.getKind()))
+                    throw new IllegalStateException("original declared field did not resolve exactly");
+                VariableElement field=(VariableElement)declaration;TypeElement owner=(TypeElement)enclosing;
+                String uri=site.unit.getSourceFile().toUri().toString(),name=field.getSimpleName().toString();
+                String key=uri+"\t"+site.oa+"\t"+site.ob+"\t"+site.fa+"\t"+site.fb+"\t"+name;
+                if(!seen.add(key))throw new IllegalStateException("duplicate original declared field");
+                String sourceKind=field.getKind()==ElementKind.ENUM_CONSTANT?"ENUM_CONSTANT":"EXPLICIT_FIELD";
+                if(owner.getKind()==ElementKind.RECORD&&owner.getRecordComponents().stream()
+                    .anyMatch(component->component.getSimpleName().contentEquals(name)))sourceKind="RECORD_COMPONENT_FIELD";
+                boolean originalInitializer=site.ia>=site.fa&&site.ib>site.ia&&site.ib<=site.fb;
+                if(site.variable.getInitializer()!=null&&!originalInitializer&&field.getKind()!=ElementKind.ENUM_CONSTANT)
+                    throw new IllegalStateException("original declared field has no exact initializer span");
+                // Enum NewClassTree is compiler construction syntax, not an invented source initializer.
+                Scan scan=new Scan(trees,elements,types,site.unit);Object constant=field.getConstantValue();
+                String descriptor=scan.jvmTypeDescriptor(field.asType());
+                String kind=constant==null?"NONE":constant instanceof String?"STRING":descriptor;
+                record("DECLARED_FIELD_CONSTANT_V1",uri,Long.toString(site.oa),Long.toString(site.ob),
+                    site.text.substring((int)site.oa,(int)site.ob),elements.getBinaryName(owner).toString(),
+                    owner.getQualifiedName().toString(),owner.getNestingKind().name(),owner.getKind().name(),
+                    Long.toString(site.fa),Long.toString(site.fb),site.text.substring((int)site.fa,(int)site.fb),
+                    name,descriptor,scan.modifiers(field),field.getKind().name(),sourceKind,
+                    !originalInitializer?"":Long.toString(site.ia),!originalInitializer?"":Long.toString(site.ib),
+                    !originalInitializer?"":site.text.substring((int)site.ia,(int)site.ib),kind,scan.constantPayload(constant),PROOF);
+                counts.put(uri,counts.get(uri)+1);
+            }
+            StringJoiner census=new StringJoiner("\n");
+            for(Map.Entry<String,Integer> count:counts.entrySet())census.add(count.getKey()+"\t"+count.getValue());
+            record("DECLARED_FIELD_CONSTANT_EPOCH_V1",Integer.toString(counts.size()),Integer.toString(sites.size()),
+                "0",census.toString(),PROOF);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         if(args.length!=2&&(args.length!=3||!args[2].equals("--jvm-result-use-v1")))throw new IOException("invalid owned analysis arguments");
         boolean resultUse=args.length==3;
@@ -1855,14 +1927,17 @@ public final class OwnedBindingAnalysis {
             record("OPTIONS",String.join("\u0000",options));
             JavacTask task=(JavacTask)compiler.getTask(null,manager,diagnostics,options,null,files);
             List<CompilationUnitTree> units=new ArrayList<>(); for(CompilationUnitTree unit:task.parse())units.add(unit);
-            task.analyze();
             Trees trees=Trees.instance(task);
+            DeclaredFieldConstants declaredConstants=new DeclaredFieldConstants();
+            declaredConstants.capture(units,trees);
+            task.analyze();
             for(CompilationUnitTree unit:units) {
                 SnapshotSource snapshot=files.stream().filter(file->file.toUri().equals(unit.getSourceFile().toUri())).findFirst().orElseThrow();
                 String decoded=unit.getSourceFile().getCharContent(true).toString();
                 record(perSource?"SOURCEv2":"SOURCE",unit.getSourceFile().toUri().toString(),sha(snapshot.originalBytes),sha(decoded.getBytes(StandardCharsets.UTF_16LE)),snapshot.encoding);
                 new Scan(trees,task.getElements(),task.getTypes(),unit).scan(unit,null);
             }
+            declaredConstants.emit(trees,task.getElements(),task.getTypes());
             // Freeze the old protocol completely before the new generation epoch.
             ResultUses resultUses=resultUse?new ResultUses(task,trees):null;
             if(resultUse){suppressRecords=true;try{for(CompilationUnitTree unit:units)resultUses.capture(unit);}finally{suppressRecords=false;}}

@@ -1871,22 +1871,28 @@ fn source_hierarchy_carrier_display_impl(
     has_anonymous_variant: bool,
     anonymous_sync: bool,
 ) -> String {
+    let mut display_bounds = Vec::new();
     let mut arms = variants
         .iter()
         .map(|variant| {
-            let placement = storage_placement_for_emitted_type_name(representations, variant);
-            let value = if placement.shared() && placement.interior_mutable() {
-                if placement.sync() {
-                    "&*value.lock().unwrap()"
-                } else {
-                    "&*value.borrow()"
-                }
-            } else if placement.shared() {
-                "&**value"
-            } else {
-                "value"
-            };
-            format!("            Self::{variant}(value, ..) => std::fmt::Display::fmt({value}, f),")
+            if has_anonymous_variant {
+                // This carrier's anonymous dispatch contract still exposes
+                // only fmt, not the checked Java Object text protocol.
+                let placement = storage_placement_for_emitted_type_name(representations, variant);
+                let value = if placement.shared() && placement.interior_mutable() {
+                    if placement.sync() { "&*value.lock().unwrap()" } else { "&*value.borrow()" }
+                } else if placement.shared() { "&**value" } else { "value" };
+                return format!("            Self::{variant}(value, ..) => std::fmt::Display::fmt({value}, f),");
+            }
+            let payload = emitted_carrier_variant_payload_name(support_program, &owner.name, variant);
+            let physical =
+                source_hierarchy_carrier_variant_payload_type(variant, &payload, representations);
+            display_bounds.push(format!("{physical}: JavaObjectDisplay"));
+            // A carrier retains the original Java reference. Formatting its
+            // payload can lose the owning receiver, or hold a mutable payload
+            // loan while virtual toString/hashCode re-enters that receiver.
+            // Consume exactly the same checked header protocol as Java text.
+            format!("            Self::{variant}(value, ..) => java_native_format_text(f, &java_erased_display_unwrap(JavaObjectDisplay::java_object_display_result(value))),")
         })
         .collect::<Vec<_>>();
     if has_anonymous_variant {
@@ -1921,8 +1927,13 @@ fn source_hierarchy_carrier_display_impl(
         format!("impl<{}>", params.join(", "))
     };
     let use_name = source_hierarchy_carrier_use_name(enum_name, owner);
+    let clause = if display_bounds.is_empty() {
+        String::new()
+    } else {
+        format!(" where {}", display_bounds.join(", "))
+    };
     format!(
-        "{impl_prefix} std::fmt::Display for {use_name} {{\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        match self {{\n{}\n        }}\n    }}\n}}",
+        "{impl_prefix} std::fmt::Display for {use_name}{clause} {{\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        match self {{\n{}\n        }}\n    }}\n}}",
         arms.join("\n")
     )
 }
@@ -12739,6 +12750,46 @@ interface SpecificFirst extends Specific, General {}
             ),
             "{rendered}"
         );
+    }
+
+    #[test]
+    fn source_hierarchy_display_keeps_the_owning_header_for_virtual_text() {
+        use crate::storage_strategy::Escape;
+        let parsed = parse_java_source(
+            "class Base { public String toString() { return super.toString(); } } class Child extends Base {}",
+        );
+        let base = &parsed.program.types[0];
+        for mutable in [false, true] {
+            for sync in [false, true] {
+                let storage = TypeStorageFacts::default()
+                    .with_escape(Escape::Stored)
+                    .with_mutated(mutable)
+                    .with_static_reachable(sync);
+                let mut plan = plan_representations(&parsed.program, &FactSet::default());
+                // This is a carrier-consumer contract test, not storage
+                // inference: install each intended solved placement in the
+                // plan actually consumed by the emitter. Input FactSet
+                // storage alone is recomputed by plan_representations.
+                for owner in ["Base", "Child"] {
+                    plan.insert_test_storage_facts(owner, storage.clone());
+                    assert_eq!(plan.storage_placement_for(owner), storage.placement());
+                }
+                let rendered = super::source_hierarchy_carrier_display_impl(
+                    "BaseValue", &["Base".into(), "Child".into()],
+                    &plan, base, &parsed.program, false, false,
+                );
+                for variant in ["Base", "Child"] {
+                    assert!(rendered.contains(&format!(
+                        "{}: JavaObjectDisplay", storage.placement().wrap(variant.into())
+                    )), "{rendered}");
+                    assert!(rendered.contains(&format!(
+                        "Self::{variant}(value, ..) => java_native_format_text(f, &java_erased_display_unwrap(JavaObjectDisplay::java_object_display_result(value)))"
+                    )), "{rendered}");
+                }
+                assert!(!rendered.contains("value.borrow()") && !rendered.contains("value.lock()")
+                    && !rendered.contains("Display::fmt(&**value"), "{rendered}");
+            }
+        }
     }
 
     #[test]

@@ -74,6 +74,8 @@ mod native_print_writer_contracts;
 mod class_reference;
 #[path = "lower_source_object_clone.rs"]
 mod source_object_clone;
+#[path = "lower_source_object_text.rs"]
+mod source_object_text;
 use source_reference_array_element::{source_reference_array_element_plan, lower_source_reference_array_element};
 
 use crate::access_lowering::{lower_bare_name, lower_field_access_with_facts};
@@ -1884,6 +1886,15 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         file.items
             .push(RustItem::Raw(include_str!("java_text.rs").to_string()));
     }
+    // Character.digit(char,int) is a primitive operation and cannot depend on
+    // a source unit also using String. The identity String bundle already
+    // exports this shared numeric kernel; install it explicitly for every
+    // other core-text unit, without duplicating those root declarations.
+    if !facts.java_string_identity_representation {
+        file.items.push(RustItem::Raw(
+            include_str!("../runtime/java-math/src/numeric_text.rs").into(),
+        ));
+    }
     if uses_checked_java_hash {
         file.items.push(RustItem::Raw(
             crate::stdlib::java_checked_hash_runtime_support().into(),
@@ -2885,6 +2896,12 @@ fn display_string_write_expr(call: &str, _fallible: bool, _optional: bool) -> Ru
 fn source_object_needs_display_impl(ty: &TypeDecl, ctx: LowerCtx) -> bool {
     matches!(ty.kind, TypeKind::Class | TypeKind::Record)
         && !source_type_lowers_as_replacement_dispatch_item(ty, ctx)
+        // A raw Rust payload cannot recreate the owner required by this Java
+        // override. Java text uses the canonical owning protocol instead.
+        && !source_object_to_string_contract(ty, ctx.support_local_type_program)
+            .is_some_and(|(_, method, _)| source_method_transitively_needs_outer_identity_handle(
+                ty, method, ctx, &mut HashSet::new(),
+            ))
 }
 
 fn generic_source_type_has_primary_inherent_impl(ty: &TypeDecl) -> bool {
@@ -41250,6 +41267,7 @@ fn lower_expr_with_refinements_impl(
     if let Some((value, _)) = lower_native_ordering_extremum(expr, env, ctx, refinements) {
         return value;
     }
+    if let Some((value, _)) = source_object_text::lower(expr, env, ctx) { return value; }
     if let Some((value, _)) = source_object_clone::lower(expr, env, ctx) { return value; }
     if let Expr::Call {
         receiver: Some(receiver),
@@ -43852,6 +43870,14 @@ fn lower_cast_expr_variant_with_refinements(
                     matches!(shape.dispatch, DispatchShape::ErasedObject)
                         && shape.optional_element_type().is_none()
                 })
+                // The native String backend owns its reference header. Its
+                // checked bridge below borrows the erased source and clones
+                // that header; the legacy consuming Any shortcut cannot use
+                // a nominal JavaLangString facade as the stored runtime type.
+                && crate::native_jdk_string::owner(
+                    crate::types::without_nullable(ty),
+                    &crate::effective_facts::EffectiveFacts::new(ctx.facts),
+                ).is_none()
                 && let Some(target_name) = concrete_java_type_name(ty)
             {
                 let placement = crate::storage_strategy::effective_storage_placement(
@@ -63813,6 +63839,15 @@ fn exact_erased_object_cast_initializer_local_shape(
     refinements: &ExprRefinements,
 ) -> Option<RustSlotShape> {
     let (cast_ty, local_name) = exact_erased_object_cast_parts(initializer?)?;
+    // A native String cast produces another owning reference, even when a
+    // successful instanceof proves its runtime class. Keep the ordinary
+    // header slot rather than replacing it with a borrowed nominal payload.
+    if crate::native_jdk_string::owner(
+        crate::types::without_nullable(cast_ty),
+        &crate::effective_facts::EffectiveFacts::new(ctx.facts),
+    ).is_some() {
+        return None;
+    }
     if env
         .local_shape(local_name)
         .is_some_and(|shape| !matches!(shape.dispatch, DispatchShape::ErasedObject))
@@ -63891,6 +63926,14 @@ fn lower_exact_erased_object_cast_for_slot(
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
     let (cast_ty, local_name) = exact_erased_object_cast_parts(expr)?;
+    // Reuse the canonical checked native-reference bridge, including its
+    // nullable source/result shells and non-consuming owning-header recovery.
+    if crate::native_jdk_string::owner(
+        crate::types::without_nullable(cast_ty),
+        &crate::effective_facts::EffectiveFacts::new(ctx.facts),
+    ).is_some() {
+        return None;
+    }
     if env
         .local_shape(local_name)
         .is_some_and(|shape| !matches!(shape.dispatch, DispatchShape::ErasedObject))
@@ -65542,6 +65585,12 @@ fn native_numeric_parse_argument_plan(
         }
         crate::call_plan::NativeJavaStaticMethod::CharacterValueOf | crate::call_plan::NativeJavaStaticMethod::CharacterScalarValueOf | crate::call_plan::NativeJavaStaticMethod::CharacterIsJavaIdentifierPartChar if arg_count == 1 => {
             Some(ArgumentLoweringPlan::Shaped(vec![value_shape(JavaType::Primitive(PrimitiveType::Char))]))
+        }
+        crate::call_plan::NativeJavaStaticMethod::CharacterDigitChar if arg_count == 2 => {
+            Some(ArgumentLoweringPlan::Shaped(vec![
+                value_shape(JavaType::Primitive(PrimitiveType::Char)),
+                value_shape(JavaType::Primitive(PrimitiveType::Int)),
+            ]))
         }
         crate::call_plan::NativeJavaStaticMethod::BooleanParseBoolean if arg_count == 1 => {
             let mut shape =
@@ -70913,6 +70962,7 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = source_object_text::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = source_default_object_string_call_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_primitive_array_cast::produced_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_primitive_array_cast::creation_shape(expr, ctx) { return actual; }
@@ -73622,8 +73672,13 @@ fn source_method_transitively_needs_outer_handle(
             body,
             ctx.support_local_type_program,
         );
+    let mut super_text_needs_identity = false;
+    crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+        super_text_needs_identity |= crate::resolve::resolved_native_object_super_text_call(expr, ctx.facts);
+    });
     let direct = captures_receiver
         || default_equals_needs_identity
+        || super_text_needs_identity
         || (if receiver_mutation_requires_handle {
             block_mentions_this_or_super(body)
         } else {
@@ -74215,7 +74270,7 @@ fn source_instance_method_for_outer_companion_receiver_call<'a>(
     // be passed to `Base::method_with_outer`, even though Java resolution
     // correctly records `Base` as the method declaration owner.
     if let Some(receiver_name) = concrete_java_type_name(receiver_ty)
-        && resolved.is_some_and(|resolved| {
+        && resolved.is_none_or(|resolved| {
             !canonical_java_type_names_match(&resolved.declaring_type, receiver_name)
         })
         && let Some(receiver_ty) = find_context_type_in_current_source_program(receiver_name, ctx)
@@ -83966,8 +84021,8 @@ fn lower_checked_java_hash_call(
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
     let call = crate::java_hash_plan::plan_java_hash_call(expr, env.type_env(), ctx.facts).or_else(|| {
-        let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else { return None; };
-        if !matches!(name.as_str(), "hashCode" | "hash_code") || !args.is_empty() { return None; }
+        let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return None; };
+        if !crate::java_hash_plan::is_java_hash_code_member(name, resolved.as_ref()) || !args.is_empty() { return None; }
         let actual = physical_call_value_shape(receiver, env, ctx);
         (external_original_reference::native_builtin_header(&actual, env.type_env(), ctx)
             || (class_reference::retained_capture(&actual, env, ctx)
@@ -96993,6 +97048,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
     if let Expr::Cast { ty, expr: source, .. } = expr
         && let Some((value, actual)) = source_object_clone::cast(ty, source, env, ctx) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = source_object_text::lower(expr, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     if let Some((value, actual)) = source_object_clone::lower(expr, env, ctx) {
@@ -129879,6 +129937,7 @@ fn lower_java_object_to_string_call_expr_for_slot(
         receiver: Some(receiver),
         name,
         args,
+        resolved,
         ..
     } = expr
     else {
@@ -129912,7 +129971,19 @@ fn lower_java_object_to_string_call_expr_for_slot(
 
     let receiver_declared_ty = crate::types::infer_expr_type(receiver, env.type_env());
     let source_declared_ty = source_method_param_type(receiver, ctx);
-    let source_receiver_has_to_string = source_receiver_owner_key(receiver, env, ctx)
+    // Source resolution can retain the declaring superclass while the
+    // receiver's contextual declaration is a summary without inherited
+    // members. That selected source method still owns the call's nullable
+    // result and exception ABI; the default text shortcut must not replace it.
+    let selected_source_to_string = resolved.as_ref().is_some_and(|resolved| {
+        resolved.invocation_is_consistent()
+            && resolved.invocation.as_ref().is_some_and(|invocation| {
+                invocation.declaration.java_name == "toString"
+            })
+            && resolved_source_instance_method_for_outer_companion(resolved, 0, ctx)
+                .is_some_and(|(_, method)| method.name == "toString")
+    });
+    let source_receiver_has_to_string = selected_source_to_string || source_receiver_owner_key(receiver, env, ctx)
         .and_then(|owner| {
             find_context_type_by_key(ctx.program, owner.as_str())
                 .or_else(|| owner.find_context_type(ctx))

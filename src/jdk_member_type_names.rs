@@ -97,6 +97,8 @@ pub(super) fn inherited_types(
         "java.net.UnknownHostException" => "java.net",
         "java.net.UnknownServiceException" => "java.net",
         "java.nio.BufferOverflowException" => "java.nio",
+        "java.nio.BufferUnderflowException" => "java.nio",
+        "java.nio.ReadOnlyBufferException" => "java.nio",
         "java.nio.channels.ClosedChannelException" => "java.nio.channels",
         "java.nio.file.AccessDeniedException" => "java.nio.file",
         "java.nio.file.FileAlreadyExistsException" => "java.nio.file",
@@ -295,6 +297,8 @@ pub(super) fn inherited_types(
         | "java.net.UnknownHostException"
         | "java.net.UnknownServiceException"
         | "java.nio.BufferOverflowException"
+        | "java.nio.BufferUnderflowException"
+        | "java.nio.ReadOnlyBufferException"
         | "java.nio.channels.ClosedChannelException"
         | "java.nio.file.AccessDeniedException"
         | "java.nio.file.FileAlreadyExistsException"

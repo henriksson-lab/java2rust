@@ -1,4 +1,66 @@
 use super::*;
+
+#[test]
+fn prepared_inherited_text_call_uses_the_actual_owning_companion() {
+    let batch = super::super::native_path_original_contracts::prepared_original_batch(vec![(
+        "NativeObjectSuperTextProbe.java",
+        include_str!("../tests/fixtures/native_object_super_text/NativeObjectSuperTextProbe.java"),
+    )]);
+    let (ctx, mut env, method) = super::super::native_path_original_contracts::prepared_batch_method(
+        batch, "NativeObjectSuperTextProbe", "run",
+    );
+    let owner = find_context_type_by_key(ctx.program, ctx.current_type.unwrap()).unwrap();
+    let signature = ctx.signatures.required_method_signature(owner, method);
+    for stmt in &method.body.as_ref().unwrap().statements {
+        let body = Block { statements: vec![stmt.clone()] };
+        let mut selected = None;
+        crate::semantic_analysis::walk_block_exprs(&body, &mut |expr| {
+            if let Expr::Call { receiver: Some(receiver), name, .. } = expr
+                && matches!(receiver.as_ref(), Expr::Var(name, _) if name == "child")
+                && name == "toString"
+            { selected = Some(expr.clone()); }
+        });
+        if let Some(expr) = selected {
+            let Expr::Call { receiver: Some(receiver), resolved, args, .. } = &expr else { unreachable!() };
+            let target = crate::call_plan::plan_call_target_with_external_index_and_args(
+                Some(receiver), "toString", args, resolved.as_ref(), ctx.facts,
+                ctx.external_index, env.type_env(),
+            );
+            let contract = shared_outer_handle_companion_receiver_contract(
+                &target, Some(receiver), resolved.as_ref(), args, args.len(), &env, ctx,
+            );
+            assert!(contract.is_some(), "target={target:?}; resolved={resolved:?}; physical={:?}; declared={:?}; closed={}",
+                physical_call_value_shape(receiver, &env, ctx),
+                source_receiver_declared_java_type(receiver, &env, ctx),
+                expr_receiver_uses_closed_enum_dispatch(receiver, &env, ctx));
+            let rendered = crate::emit::emit_expr(&lower_expr(&expr, &env, ctx));
+            assert!(rendered.contains("NativeObjectSuperTextProbe_Child::to_string_with_outer"), "{rendered}");
+            assert!(!rendered.contains("child.to_string("), "{rendered}");
+            return;
+        }
+        crate::expr_shape::learn_stmt_shapes_with_context(
+            stmt, &mut env, signature.locals(), ctx.signatures, Some(ctx.expr_shape_context()),
+        );
+    }
+    panic!("original child.toString production-shaped call missing");
+}
+
+#[test]
+fn unresolved_inherited_call_retains_the_concrete_companion_owner() {
+    with_context("package p; class Base { public String toString(){return super.toString();} } class Child extends Base { public int hashCode(){return -1;} }", |ctx| {
+        let child = owner(ctx, "Child");
+        let receiver = Expr::Var("child".into(), Default::default());
+        let target = CallTargetPlan::InstanceReceiver { receiver: &receiver, rust_name: "to_string" };
+        let selected = source_instance_method_for_outer_companion_receiver_call(
+            &target, &JavaType::Named { name: child.name.clone(), args: vec![] },
+            None, Some(&[]), None, 0, ctx,
+        ).expect("inherited method selection must not require resolved metadata");
+        assert_eq!(selected.emitted_owner.name, child.name);
+        assert_eq!(selected.declaring_owner.name, owner(ctx, "Base").name);
+        assert_eq!(selected.method.name, "toString");
+        assert_eq!(selected.rust_name, "to_string");
+    });
+}
 const SOURCE: &str = include_str!("../tests/fixtures/source_number_access/SourceNumberAccessProbe.java");
 fn with_context<R>(source: &str, test: impl FnOnce(LowerCtx<'_>) -> R) -> R {
     with_context_binding(source, None, test)

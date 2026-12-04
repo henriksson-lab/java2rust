@@ -1217,6 +1217,16 @@ fn apply_native_java_static_method(
             };
             function_call_projection(RustExpr::path(["java_character_is_whitespace"]), vec![arg])
         }
+        NativeJavaStaticMethod::CharacterDigitChar => {
+            let mut arguments = args.into_iter();
+            let (Some(character), Some(radix), None) =
+                (arguments.next(), arguments.next(), arguments.next())
+            else {
+                return compile_error_call("Character.digit(char,int) requires two arguments");
+            };
+            let unit = receiver_method_call_projection_exact(character, "as_u16", Vec::new());
+            function_call_projection(RustExpr::path(["java_numeric_digit_char"]), vec![unit, radix])
+        }
         NativeJavaStaticMethod::CharacterIsJavaIdentifierPartChar => {
             let mut arguments = args.into_iter();
             let Some(arg) = arguments.next() else {

@@ -4,6 +4,14 @@ use std::collections::BTreeSet;
 #[path = "call_plan_character_identifier_tests.rs"]
 mod character_identifier_contracts;
 
+#[cfg(test)]
+#[path = "call_plan_character_digit_tests.rs"]
+mod character_digit_contracts;
+
+#[cfg(test)]
+#[path = "call_plan_native_string_factory_tests.rs"]
+mod native_string_factory_contracts;
+
 pub(crate) fn native_map_entry_accessor_index(name: &str) -> Option<usize> {
     match name {
         "getKey" | "get_key" => Some(0),
@@ -1199,6 +1207,7 @@ pub enum NativeJavaStaticMethod {
     CharacterToString,
     CharacterIsWhitespace,
     CharacterIsJavaIdentifierPartChar,
+    CharacterDigitChar,
     CharacterPredicate {
         java_name: &'static str,
         rust_method: &'static str,
@@ -1539,11 +1548,27 @@ pub(crate) fn intrinsic_call_result_abi(target: &CallTargetPlan<'_>) -> Option<R
             method: NativeJavaInstanceMethod::StringGetBytes,
             ..
         } => Some(ResultAbi::Plain),
+        CallTargetPlan::NativeJavaInstance {
+            method: NativeJavaInstanceMethod::StringGetBytesWithCharset,
+            ..
+        } => Some(ResultAbi::ResultWrapped),
         _ => None,
     }
 }
 
 pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<LoweredType> {
+    if matches!(target, CallTargetPlan::NativeJavaInstance {
+        method: NativeJavaInstanceMethod::StringGetBytes
+            | NativeJavaInstanceMethod::StringGetBytesWithCharset, ..
+    }) {
+        // Both selected native encoders already return the owning byte-array
+        // header. This physical ABI does not depend on a later Object cast.
+        let mut shape = RustSlotShape::for_storage(JavaType::Array(Box::new(
+            JavaType::Primitive(PrimitiveType::Byte),
+        )));
+        shape.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, true);
+        return Some(LoweredType::Slot(Box::new(shape)));
+    }
     if matches!(target,CallTargetPlan::NativeJavaStatic {method:NativeJavaStaticMethod::SystemCurrentTimeMillis}) {
         return Some(LoweredType::from_java(JavaType::Primitive(PrimitiveType::Long)));
     }
@@ -1587,6 +1612,7 @@ pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<Lowe
         CallTargetPlan::NativeJavaStatic {
             method:
                 NativeJavaStaticMethod::IntegerParseInt
+                | NativeJavaStaticMethod::CharacterDigitChar
                 | NativeJavaStaticMethod::FloatingCompare { .. }
                 | NativeJavaStaticMethod::IntegralCompare { .. }
                 | NativeJavaStaticMethod::IntegralSignum { .. }
@@ -4956,7 +4982,7 @@ fn plan_java_source_hash_code_fallback<'a>(
     facts: &FactSet,
     types: &TypeEnv,
 ) -> Option<CallTargetPlan<'a>> {
-    if matches!(name, "hashCode" | "hash_code")
+    if crate::java_hash_plan::is_java_hash_code_member(name, None)
         && arg_count == 0
         && receiver_declared_source_hash_code_type(receiver, facts, types).is_some()
     {
@@ -4981,6 +5007,18 @@ fn plan_resolved_java_object_to_string_fallback<'a>(
         || arg_count != 0
         || call.rust_name != "to_string"
         || call.return_type != JavaType::String
+    {
+        return None;
+    }
+    // An inherited SOURCE override remains a source call even when the
+    // receiver has no override of its own. Preserve its selected member ABI
+    // instead of relabeling it as the native default Object text operation.
+    if call.invocation_is_consistent()
+        && call.invocation.as_ref().is_some_and(|invocation| {
+            invocation.declaration.java_name == "toString"
+        })
+        && EffectiveFacts::new(facts)
+            .has_parsed_source_type_capability_for_name(&call.declaring_type)
     {
         return None;
     }
@@ -5020,7 +5058,7 @@ fn plan_resolved_java_source_hash_code_fallback<'a>(
     facts: &FactSet,
     types: &TypeEnv,
 ) -> Option<CallTargetPlan<'a>> {
-    if !matches!(name, "hashCode" | "hash_code")
+    if !crate::java_hash_plan::is_java_hash_code_member(name, Some(call))
         || arg_count != 0
         || call.rust_name != "hash_code"
         || call.return_type != JavaType::Primitive(PrimitiveType::Int)
@@ -6993,6 +7031,15 @@ fn plan_native_java_static_call<'a>(
     resolved: Option<&ResolvedCall>,
 ) -> Option<CallTargetPlan<'a>> {
     if resolved.is_some_and(|call|types.scoped_type_prefix_bindings().is_some_and(|scope|scope.committed_source_static_call(call))){return None;}
+    if name == "digit"
+        && resolved.is_some_and(|call| call.kind != CallKind::Static
+            || !call.invocation_is_consistent()
+            || !matches!(call.declaring_type.as_str(), "Character" | "java.lang.Character")
+            || call.arg_target_types != [JavaType::Primitive(PrimitiveType::Char), JavaType::Primitive(PrimitiveType::Int)]
+            || call.return_type != JavaType::Primitive(PrimitiveType::Int)
+            || call.invocation.as_ref().is_some_and(|invocation|
+                invocation.declaration.java_name != "digit"))
+    { return None; }
     if matches!(name, "isJavaIdentifierPart" | "is_java_identifier_part")
         && resolved.is_some_and(|call| call.kind != CallKind::Static
             || !call.invocation_is_consistent()
@@ -7290,6 +7337,19 @@ pub(crate) fn plan_native_java_static_owner_call_with_facts<'a>(
         {return Some(target);}
     }
     let target=plan_native_java_static_owner_call(receiver_name,name,args,types)?;
+    if matches!(target, CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterDigitChar }) {
+        let owner = native_static_namespace_owner(receiver_name, types, "Character")?;
+        let ty = JavaType::Named { name: owner.into(), args: vec![] };
+        let [character, radix] = args? else { return None; };
+        if !native_static_owner_matches(owner, "Character")
+            || global_native_member_override(facts, "digit", 2)
+            || !crate::java_character_reference_plan::selected(&ty, types, facts)
+            || !crate::java_character_reference_plan::char_argument(&infer_expr_type(character, types), types, facts)
+            || !matches!(infer_expr_type(radix, types), JavaType::Primitive(PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Char | PrimitiveType::Int))
+            || !crate::java_character_reference_plan::member_backend("digit",
+                &[JavaType::Primitive(PrimitiveType::Char), JavaType::Primitive(PrimitiveType::Int)], facts)
+        { return None; }
+    }
     if matches!(target, CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterIsJavaIdentifierPartChar }) {
         let owner = native_static_namespace_owner(receiver_name, types, "Character")?;
         let ty = JavaType::Named { name: owner.into(), args: vec![] };
@@ -7666,6 +7726,18 @@ fn native_static_method_for_selected_owner<'a>(
                 || matches!(crate::types::without_nullable(&ty), JavaType::Named { name, args } if args.is_empty() && matches!(name.as_str(), "Character" | "java.lang.Character"))
         }) => NativeJavaStaticMethod::CharacterValueOf,
         ("Character", "toChars" | "to_chars") => NativeJavaStaticMethod::CharacterToChars,
+        ("Character", "digit")
+            if args.is_some_and(|args| {
+                let [character, radix] = args else { return false; };
+                (matches!(infer_expr_type(character, types), JavaType::Primitive(PrimitiveType::Char))
+                    || matches!(crate::types::without_nullable(&infer_expr_type(character, types)),
+                        JavaType::Named { name, args } if args.is_empty()
+                            && matches!(name.as_str(), "Character" | "java.lang.Character")))
+                    && matches!(infer_expr_type(radix, types), JavaType::Primitive(PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Char | PrimitiveType::Int))
+            }) =>
+        {
+            NativeJavaStaticMethod::CharacterDigitChar
+        }
         ("Character", "toString" | "to_string") => NativeJavaStaticMethod::CharacterToString,
         ("Double" | "Float", "isNaN" | "is_na_n") => NativeJavaStaticMethod::FloatingIsNaN,
         ("Double" | "Float", "compare") => NativeJavaStaticMethod::FloatingCompare {

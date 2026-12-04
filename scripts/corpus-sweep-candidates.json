@@ -200,6 +200,32 @@
       "production_dependencies": [],
       "scope": "Complete BinaryCodec class, its six production dependencies and both package metadata files only; incremental nine-file slice, not whole Commons Codec acceptance. The full 80-file/128-resource Codec goal remains unfinished.",
       "translator_baseline": "reviewed-native-nine-file-delivery; see docs/commons-codec-binary-completion-audit.md; whole Codec remains unfinished"
+    },
+    {
+      "id": "commons-codec-hex-1.17.1",
+      "checkout": ".tmp/corpus-sweep-candidates/commons-codec-1.17.1",
+      "repository": "https://github.com/apache/commons-codec.git",
+      "tag": "rel/commons-codec-1.17.1",
+      "commit": "965109705c5236b05011e1c45f47d991abfa521e",
+      "source_roots": [],
+      "source_files": [
+        "src/main/java/org/apache/commons/codec/binary/Hex.java",
+        "src/main/java/org/apache/commons/codec/binary/package-info.java",
+        "src/main/java/org/apache/commons/codec/CharEncoding.java",
+        "src/main/java/org/apache/commons/codec/BinaryEncoder.java",
+        "src/main/java/org/apache/commons/codec/BinaryDecoder.java",
+        "src/main/java/org/apache/commons/codec/Encoder.java",
+        "src/main/java/org/apache/commons/codec/Decoder.java",
+        "src/main/java/org/apache/commons/codec/EncoderException.java",
+        "src/main/java/org/apache/commons/codec/DecoderException.java",
+        "src/main/java/org/apache/commons/codec/package-info.java"
+      ],
+      "own_files": 10,
+      "closure_files": 10,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "scope": "Complete Hex class, its seven production dependencies and both package metadata files; ten-file incremental slice, not whole Commons Codec acceptance.",
+      "translator_baseline": "pending authenticated baseline and generated-code entry audit"
     }
   ],
   "non_commons_reserve": [

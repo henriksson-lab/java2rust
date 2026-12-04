@@ -1106,7 +1106,7 @@ fn plan_storage_strategies_with_provider_requirements(
         collect_inner_outer_capture_storage_requirements(program, facts, &declared, &mut types);
         collect_constructor_inner_identity_requirements(program, facts, &mut types);
     }
-    collect_constructor_self_publication_requirements(program, &mut types);
+    collect_constructor_self_publication_requirements(program, collection_context.erasure_facts, &mut types);
     // Opaque callbacks retain their captures even though no source
     // declaration exposes those fields. Include these hidden storage edges
     // in the same process-wide reachability calculation as ordinary fields.
@@ -2500,6 +2500,7 @@ struct ConstructorPublicationScan {
     fields: BTreeSet<String>,
     self_calls: BTreeSet<(String, usize)>,
     exceptional_aliases: Option<BTreeSet<String>>,
+    native_super_text_calls: BTreeSet<usize>,
 }
 impl ConstructorPublicationScan {
     fn expression(&mut self, expr: &Expr, locals: &mut BTreeMap<String, bool>) -> bool {
@@ -2539,6 +2540,9 @@ impl ConstructorPublicationScan {
                 Self::merge(locals, &left, &right); a || b
             }
             Expr::Call { receiver, name, args, resolved, .. } => {
+                // This invocation exposes the original receiver to virtual
+                // hashCode even though `super` is not a first-class value.
+                self.needs_header |= self.native_super_text_calls.contains(&(expr as *const Expr as usize));
                 let receiver_is_self = receiver.as_ref().is_some_and(|r| self.expression(r, locals));
                 let mut argument_is_self = false;
                 for arg in args { argument_is_self |= self.expression(arg, locals); }
@@ -2566,7 +2570,11 @@ impl ConstructorPublicationScan {
             }
             Expr::ArrayInitializer(items) => { for item in items { let retained = self.expression(item, locals); self.needs_header |= retained; } false }
             Expr::Lambda { params, body, ..} => {
-                let mut captured = Self { fields: self.fields.clone(), self_calls: self.self_calls.clone(), ..Self::default() };
+                let mut captured = Self {
+                    fields: self.fields.clone(), self_calls: self.self_calls.clone(),
+                    native_super_text_calls: self.native_super_text_calls.clone(),
+                    ..Self::default()
+                };
                 let mut scope = locals.clone(); for param in params { scope.insert(param.name.clone(), false); scope.insert(param.source_name.clone(), false); }
                 match body { LambdaBody::Expr(body) => { captured.expression(body, &mut scope); }, LambdaBody::Block(body) => captured.block(body, &mut scope) }
                 self.needs_header |= captured.mentions_this || captured.needs_header;
@@ -2700,9 +2708,20 @@ impl ConstructorPublicationScan {
     }
 }
 
-fn collect_constructor_self_publication_requirements(program: &Program, types: &mut BTreeMap<String, TypeStorageFacts>) {
-    fn visit(ty: &TypeDecl, program: &Program, types: &mut BTreeMap<String, TypeStorageFacts>) {
-        let mut scan = ConstructorPublicationScan::default();
+fn collect_constructor_self_publication_requirements(program: &Program, semantic_facts: &FactSet, types: &mut BTreeMap<String, TypeStorageFacts>) {
+    // Addresses belong only to this immutable scan, never a later mutated
+    // program or an independent compilation frame.
+    let mut native_super_text_calls = BTreeSet::new();
+    crate::semantic_analysis::walk_program_exprs(program, &mut |expr| {
+        if crate::resolve::resolved_native_object_super_text_call(expr, semantic_facts) {
+            native_super_text_calls.insert(expr as *const Expr as usize);
+        }
+    });
+    fn visit(ty: &TypeDecl, program: &Program, native_super_text_calls: &BTreeSet<usize>, types: &mut BTreeMap<String, TypeStorageFacts>) {
+        let mut scan = ConstructorPublicationScan {
+            native_super_text_calls: native_super_text_calls.clone(),
+            ..ConstructorPublicationScan::default()
+        };
         for member in &ty.members {
             match member {
                 Member::Field(field) if !field.modifiers.contains(&Modifier::Static) => {
@@ -2741,9 +2760,9 @@ fn collect_constructor_self_publication_requirements(program: &Program, types: &
                 facts.constructor_mutates_canonical_self |= scan.writes_self;
             }
         }
-        for member in &ty.members { if let Member::Type(nested) = member { visit(nested, program, types); } }
+        for member in &ty.members { if let Member::Type(nested) = member { visit(nested, program, native_super_text_calls, types); } }
     }
-    for ty in &program.types { visit(ty, program, types); }
+    for ty in &program.types { visit(ty, program, &native_super_text_calls, types); }
 }
 
 fn collect_type_facts(
@@ -2756,7 +2775,11 @@ fn collect_type_facts(
 ) {
     let _type_binders=program.binder_scope(&ty.type_params);
     let implicit_identity_body = |body: &Block| {
-        crate::semantic_analysis::block_invokes_default_object_equals_on_this(ty, body, program)
+        let mut native_super_text = false;
+        crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+            native_super_text |= crate::resolve::resolved_native_object_super_text_call(expr, program.erasure_facts);
+        });
+        native_super_text || crate::semantic_analysis::block_invokes_default_object_equals_on_this(ty, body, program)
     };
     let needs_identity_dispatch = ty.members.iter().any(|member| {
         matches!(member,
