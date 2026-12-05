@@ -1051,6 +1051,31 @@ COHORTS['native-codec-hex-nullable-plain'] = {
         'source_charset_short_name_keeps_precedence_over_the_native_qualified_owner',
     ],
 }
+COHORTS['native-codec-hex-native-value-origins'] = {
+    'native_invalid_value_origin_contracts': None,
+    'native_charset_contracts': [
+        'native_charset_factories_names_identity_errors_and_escaping_handles_match_java',
+        'source_charset_short_name_keeps_precedence_over_the_native_qualified_owner',
+    ],
+    'native_byte_buffer_original_contracts': None,
+    'native_implicit_cast_origin_contracts': None,
+}
+UNIT_CONTRACTS['native-codec-hex-native-value-origins'] = [
+    'lower::reference_identity::native_provider_snapshot_contracts::current_native_provider_aliases_retain_owning_slots_and_refuse_replacements',
+    'lower::reference_identity::native_provider_snapshot_contracts::original_native_provider_identity_snapshots_precede_rhs_reference_mutation',
+    'native_charset_class_metadata::tests::exact_original_packet_retains_profiles_origins_ancestry_and_provenance',
+    'native_charset_class_metadata::tests::packet_rejects_duplicate_missing_malformed_and_unproven_profiles',
+] + [
+    'native_charset_original_provider::tests::' + name for name in (
+        'native_charset_provider_uses_complete_original_and_cached_logical_text_contracts',
+        'charset_provider_requires_current_executable_abi_and_identity_layout',
+        'charset_provider_rejects_replaced_profile_ancestry_and_operations',
+        'owning_charset_selection_replays_lexical_and_source_identity',
+    )
+] + [
+    'runtime_class_origin::native_value_contracts::observed_native_value_origins_require_current_carriers_and_providers',
+    'runtime_class_origin::native_value_contracts::observed_roles_do_not_infer_unrecorded_module_or_loader_origins',
+]
 COHORTS['native-codec-hex-buffer-originals'] = {
     'native_byte_buffer_original_contracts': None,
     'native_byte_buffer_views_contracts': None,
@@ -1414,6 +1439,7 @@ UNIT_CONTRACTS['native-cli-provider-display-contracts'] = [
 
 
 UNIT_CONTRACTS['native-codec-hex-buffer-originals'] += UNIT_CONTRACTS['native-cli-provider-display-contracts']
+UNIT_CONTRACTS['native-codec-hex-native-value-origins'] += UNIT_CONTRACTS['native-codec-hex-buffer-originals']
 
 UNIT_ONLY_COHORTS.add('diagnostic-output-selection')
 COHORTS['diagnostic-output-selection'] = {}

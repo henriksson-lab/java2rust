@@ -14,7 +14,10 @@ pub(super) fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a
         || actual.dispatch != DispatchShape::Concrete
         || !actual.nested_native_allocations.is_empty()
         || !actual.nested_collection_views.is_empty()
-        || actual.erased_reference_storage.has_nested()
+        // A complete typed provider header is not an erased Object carrier,
+        // even when a renderer happens to preserve the same nominal spelling.
+        // Reject root canonical-erasure requirements as well as nested ones.
+        || actual.erased_reference_storage.paths().next().is_some()
     {
         return None;
     }
@@ -25,7 +28,7 @@ pub(super) fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a
         return None;
     }
     let recipe = external_original_reference_provider::selected(java, env, ctx.facts)?;
-    if recipe.is_default_native_file() || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer() || recipe.is_default_native_byte_buffer() || recipe.is_default_native_date() || recipe.is_default_native_url()) {
+    if recipe.is_default_native_file() || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer() || recipe.is_default_native_byte_buffer() || recipe.is_default_native_charset() || recipe.is_default_native_date() || recipe.is_default_native_url()) {
         if crate::stdlib::programs_declare_java_platform_facade_support_type(&[
             ctx.program,
             ctx.support_local_type_program,
@@ -47,11 +50,11 @@ pub(super) fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a
     owner.java_ty = java.clone();
     owner.ownership = OwnershipShape::Owned;
     owner.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
-    if emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+    if !recipe.matches_emitted_owner(&emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
         &owner,
         ctx.facts,
         ctx.representations,
-    )) != recipe.physical_owner()
+    )))
     {
         return None;
     }
@@ -67,7 +70,7 @@ pub(super) fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a
                 ctx.facts,
                 ctx.representations,
             );
-            if !matches!(physical, RustType::Ref { inner, .. } if emit::emit_type(&inner) == recipe.physical_owner())
+            if !matches!(physical, RustType::Ref { inner, .. } if recipe.matches_emitted_owner(&emit::emit_type(&inner)))
             {
                 return None;
             }
@@ -90,7 +93,7 @@ pub(super) fn native_character_header(actual: &RustSlotShape, env: &TypeEnv, ctx
 pub(super) fn native_builtin_header(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx) -> bool {
     header(actual, env, ctx).is_some_and(|recipe|
         recipe.is_default_native_file() || recipe.is_default_native_character()
-            || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer() || recipe.is_default_native_byte_buffer() || recipe.is_default_native_date() || recipe.is_default_native_url()))
+            || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer() || recipe.is_default_native_byte_buffer() || recipe.is_default_native_charset() || recipe.is_default_native_date() || recipe.is_default_native_url()))
 }
 
 fn legacy_destination(target: &RustSlotShape, ctx: LowerCtx) -> bool {
@@ -149,17 +152,15 @@ pub(super) fn cast_actual_shape(
     if source.optional_element_type().is_some() {
         actual.java_ty = crate::types::nullable_java_type(actual.java_ty);
     }
-    let expected = if source.optional_element_type().is_some() {
-        format!("Option<{}>", recipe.physical_owner())
-    } else {
-        recipe.physical_owner()
+    let physical = rust_type_for_slot_with_facts_and_representations(
+        &actual, ctx.facts, ctx.representations,
+    );
+    let header = match (&physical, source.optional_element_type().is_some()) {
+        (RustType::Option(inner), true) => inner.as_ref(),
+        (_, false) => &physical,
+        _ => return None,
     };
-    (emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
-        &actual,
-        ctx.facts,
-        ctx.representations,
-    )) == expected)
-        .then_some(actual)
+    recipe.matches_emitted_owner(&emit::emit_type(header)).then_some(actual)
 }
 
 pub(super) fn number_cast_source(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> bool {

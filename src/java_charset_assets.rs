@@ -71,6 +71,7 @@ pub(crate) const FILES: &[crate::runtime_assets::RuntimeAsset] = &[
     crate::runtime_assets::RuntimeAsset { path: "runtime/java-charset/data/jis/double-byte.tsv", bytes: include_bytes!("../runtime/java-charset/data/jis/double-byte.tsv") },
     crate::runtime_assets::RuntimeAsset { path: "runtime/java-charset/data/jis/x-MS932_0213.jdb", bytes: include_bytes!("../runtime/java-charset/data/jis/x-MS932_0213.jdb") },
     crate::runtime_assets::RuntimeAsset { path: "runtime/java-charset/data/jis/x-SJIS_0213.jdb", bytes: include_bytes!("../runtime/java-charset/data/jis/x-SJIS_0213.jdb") },
+    crate::runtime_assets::RuntimeAsset { path: "runtime/java-charset/data/original-classes.tsv", bytes: include_bytes!("../runtime/java-charset/data/original-classes.tsv") },
     crate::runtime_assets::RuntimeAsset { path: "runtime/java-charset/data/provider-shapes.tsv", bytes: include_bytes!("../runtime/java-charset/data/provider-shapes.tsv") },
     crate::runtime_assets::RuntimeAsset { path: "runtime/java-charset/data/registry.tsv", bytes: include_bytes!("../runtime/java-charset/data/registry.tsv") },
     crate::runtime_assets::RuntimeAsset { path: "runtime/java-charset/data/single-byte.tsv", bytes: include_bytes!("../runtime/java-charset/data/single-byte.tsv") },

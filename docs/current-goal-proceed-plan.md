@@ -1,5 +1,14 @@
 # Current Goal Proceed Plan
 
+Latest verified checkpoint (2026-12-05): native value metadata/Charset Object
+operations pass 21 compiler contracts, six native cases, whole Hex closure
+compilation and exact **15,935 V5 Java/native rows**. This remains
+NOT_BODY_ADMISSION. Source-Throwable cause-only virtual text has a reproduced
+native failure and is the next repair batch. See
+[the current checkpoint](commons-codec-hex-native-value-checkpoint.md) and
+[its native protocol plan](commons-codec-hex-throwable-virtual-text-plan.md).
+All earlier checkpoint counts below are historical.
+
 Latest checkpoint (2026-12-05): native ByteBuffer original references preserve
 identity, content equality/hash and live state. The whole unchanged Hex closure
 compiles and all **12,249 V4 Java/native rows match exactly**. This remains

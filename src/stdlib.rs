@@ -17216,8 +17216,13 @@ pub mod logger {
 }"#,
         JAVA_MATH_SCALAR_SUPPORT,
         include_str!("java_byte_buffer.rs"),
+        crate::native_charset_class_metadata::runtime_support().as_str(),
+        include_str!("java_charset_original.rs"),
         include_str!("java_float_parse.rs"),
     ].concat()
+        .replace("__JAVA_CHARSET_ORIGINAL_TEXT_VALUE__", if lossless {
+            "self.to_string()"
+        } else { "String::from_utf16_lossy(&self.java_object_to_string_utf16())" })
         .replace("__JAVA_WRITER_RUNTIME__", &(include_str!("java_io_writer.rs").to_string()
             + "\nmod java_print_writer_core {\n" + include_str!("java_print_writer_core.rs") + "\n}\n"
             + include_str!("java_print_writer.rs")))

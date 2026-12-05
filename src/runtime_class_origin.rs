@@ -136,9 +136,43 @@ fn render_support<'a>(names: impl Iterator<Item = &'a str>, facts: &FactSet) -> 
     arms.extend(native.into_iter().map(|name| {
         format!("        {name:?} => Some(JavaRuntimeClassOrigin::Jdk19JavaBaseBootstrap),")
     }));
+    // Metadata rows are original JDK19 observations. They grant diagnostic
+    // origin only when the corresponding native carrier/provider is current.
+    for row in crate::native_charset_class_metadata::throwable_rows() {
+        let ty = JavaType::Named { name: row.actual_class.into(), args: vec![] };
+        if effective.native_throwable_reference_carrier(&ty)
+            && crate::native_operation_backend::default_owner(row.actual_class, facts)
+        {
+            if let Some(role) = observed_native_origin_role(row.module, row.loader) {
+                arms.push(format!("        {:?} => Some(JavaRuntimeClassOrigin::{}),", row.actual_class, role));
+            }
+        }
+    }
+    let providers = crate::external_original_reference_runtime::inventory(facts);
+    if providers.iter().any(|recipe| recipe.is_default_native_date()) {
+        let row = crate::native_charset_class_metadata::date_row();
+        if let Some(role) = observed_native_origin_role(row.module, row.loader) {
+            arms.push(format!("        {:?} => Some(JavaRuntimeClassOrigin::{}),", row.actual_class, role));
+        }
+    }
+    if providers.iter().any(|recipe| recipe.is_default_native_charset()) {
+        for row in crate::native_charset_class_metadata::charset_rows() {
+            if let Some(role) = observed_native_origin_role(row.module, row.loader) {
+                arms.push(format!("        {:?} => Some(JavaRuntimeClassOrigin::{}),", row.actual_class, role));
+            }
+        }
+    }
     RUNTIME
         .replace("/* BLOCKED_SOURCE_ORIGIN_ARMS */", &blocked)
         .replace("/* KNOWN_CLASS_ORIGIN_ARMS */", &arms.join("\n"))
+}
+
+fn observed_native_origin_role(module: &str, loader: &str) -> Option<&'static str> {
+    match (module, loader) {
+        ("java.base", "bootstrap") => Some("Jdk19JavaBaseBootstrap"),
+        ("jdk.charsets", "platform") => Some("Jdk19JdkCharsetsPlatform"),
+        _ => None,
+    }
 }
 
 const RUNTIME: &str = r#"
@@ -147,6 +181,7 @@ const RUNTIME: &str = r#"
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JavaRuntimeClassOrigin {
     Jdk19JavaBaseBootstrap,
+    Jdk19JdkCharsetsPlatform,
     Jdk19UnnamedApp,
 }
 
@@ -180,8 +215,9 @@ static JAVA_NATIVE_CLASS_ORIGIN_PROFILE:
 
 /// Select the JDK19 ordinary java -cp deployment assumptions for this native
 /// packet. Exact emitted SOURCE members use the app loader's unnamed module;
-/// the finite native core set uses java.base/bootstrap. Named modules, custom
-/// loaders and future untranslated classes are not admitted by this receipt.
+/// finite native rows use their authenticated java.base/bootstrap or
+/// jdk.charsets/platform role. Other modules, custom loaders and future
+/// untranslated classes are not admitted by this receipt.
 /// This does not install process properties or grant executable capabilities.
 impl JavaNativeClassOriginProfile {
     // Keep the externally selected startup operation with its retained profile
@@ -248,6 +284,7 @@ impl JavaRuntimeClassOrigin {
     fn implicit_cast_clause(self) -> &'static str {
         match self {
             Self::Jdk19JavaBaseBootstrap => "module java.base of loader 'bootstrap'",
+            Self::Jdk19JdkCharsetsPlatform => "module jdk.charsets of loader 'platform'",
             Self::Jdk19UnnamedApp => "unnamed module of loader 'app'",
         }
     }
@@ -461,5 +498,51 @@ mod contracts {
             blocked < native,
             "prohibited SOURCE selection must precede finite native fallback"
         );
+    }
+}
+
+#[cfg(test)]
+mod native_value_contracts {
+    use super::*;
+
+    #[test]
+    fn observed_native_value_origins_require_current_carriers_and_providers() {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        // Date's complete original text ABI requires the lossless String
+        // profile, as used by the full Hex packet.
+        facts.java_string_identity_representation = true;
+        let native = support(&Default::default(), &facts);
+        let charset = crate::native_charset_class_metadata::charset_rows().iter()
+            .find(|row| row.module == "jdk.charsets").unwrap();
+        for (name, role) in [
+            ("java.lang.IllegalArgumentException", "Jdk19JavaBaseBootstrap"),
+            ("java.util.Date", "Jdk19JavaBaseBootstrap"),
+            ("sun.nio.cs.UTF_8", "Jdk19JavaBaseBootstrap"),
+            (charset.actual_class, "Jdk19JdkCharsetsPlatform"),
+        ] {
+            assert!(native.contains(&format!("{name:?} => Some(JavaRuntimeClassOrigin::{role}),")), "{name}");
+        }
+        for (owner, refused_class) in [
+            ("java.lang.IllegalArgumentException", "java.lang.IllegalArgumentException"),
+            ("java.util.Date", "java.util.Date"),
+            ("java.nio.charset.Charset", "sun.nio.cs.UTF_8"),
+        ] {
+            let mut changed = facts.clone();
+            changed.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: owner.into(), rust_type_name: "ForeignHeader".into(),
+                reference_identity_method: None, provenance: crate::facts::FactProvenance::UserOverride,
+            });
+            let refused = support(&Default::default(), &changed);
+            assert!(!refused.contains(&format!("{refused_class:?} => Some(JavaRuntimeClassOrigin::")), "{owner}");
+        }
+    }
+
+    #[test]
+    fn observed_roles_do_not_infer_unrecorded_module_or_loader_origins() {
+        assert_eq!(observed_native_origin_role("java.base", "bootstrap"), Some("Jdk19JavaBaseBootstrap"));
+        assert_eq!(observed_native_origin_role("jdk.charsets", "platform"), Some("Jdk19JdkCharsetsPlatform"));
+        for (module, loader) in [("java.base", "platform"), ("jdk.charsets", "bootstrap"), ("custom.module", "app")] {
+            assert_eq!(observed_native_origin_role(module, loader), None);
+        }
     }
 }

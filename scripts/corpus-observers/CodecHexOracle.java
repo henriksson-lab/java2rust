@@ -208,6 +208,15 @@ public final class CodecHexOracle {
         final ByteBuffer empty = ByteBuffer.wrap(new byte[0]);
         chars("buffer/empty", Hex.encodeHex(empty)); state("buffer/empty-state", empty);
     }
+    private static void nativeWrongInput(final String label, final Hex codec, final Object input) {
+        erasedEncode(label + "/interface-encode", codec, input);
+        erasedDecode(label + "/interface-decode", codec, input);
+        try { object(label + "/concrete-encode", codec.encode(input)); }
+        catch (Exception error) { failure(label + "/concrete-encode", error); }
+        try { object(label + "/concrete-decode", codec.decode(input)); }
+        catch (Exception error) { failure(label + "/concrete-decode", error); }
+    }
+
     private static void charsetCase(final String name) throws Exception {
         final Hex named = new Hex(name);
         final Charset charset = Charset.forName(name);
@@ -216,6 +225,14 @@ public final class CodecHexOracle {
         text(label + "/name", named.getCharsetName());
         row(label + "/typed-identity", "" + (typed.getCharset() == charset));
         row(label + "/named-identity", "" + (named.getCharset() == charset));
+        final Object erasedCharset = charset;
+        final Object erasedAgain = named.getCharset();
+        row(label + "/object-identity", "" + (erasedCharset == erasedAgain));
+        text(label + "/object-class", erasedCharset.getClass().getName());
+        row(label + "/object-equals", "" + erasedCharset.equals(erasedAgain));
+        row(label + "/object-hash", "" + erasedCharset.hashCode());
+        row(label + "/object-text-identity", "" + (erasedCharset.toString() == charset.name()));
+        nativeWrongInput(label + "/invalid-native", named, charset);
         final byte[] raw = new byte[]{0, 1, -128, -1};
         row(label + "/can-encode", "" + charset.canEncode());
         try { bytes(label + "/encode", named.encode(raw)); }
@@ -1587,6 +1604,8 @@ public final class CodecHexOracle {
         ranges(); rangeOrder(); digits(); buffers(codec); bufferLengths();
         charsets(); nullCharsetPaths(); aliases(codec); wrongInputs(codec); exceptionConstructors();
         bufferBackingRelations(); bufferAlphabetFailures(); malformedDecoders(); supplementalNullsAndDigitIndices(codec);
+        nativeWrongInput("wrong/native-throwable", codec, new IllegalArgumentException("bad"));
+        nativeWrongInput("wrong/native-date", codec, new java.util.Date(0L));
     }
     public static void main(final String[] args) throws Exception { run(); }
 }

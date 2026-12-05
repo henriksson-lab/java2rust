@@ -263,6 +263,8 @@ pub mod rewrite;
 mod runtime_class;
 mod runtime_class_origin;
 mod native_byte_buffer_class_evidence;
+mod native_charset_class_metadata;
+mod native_charset_original_provider;
 mod native_byte_buffer_original_provider;
 mod native_primitive_array_cast_plan;
 mod source_origin_membership;

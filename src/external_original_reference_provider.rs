@@ -31,6 +31,7 @@ pub(crate) enum Recipe<'a> {
     DefaultNativeUnixPath(crate::native_path_original_provider::NativePathRecipe),
     DefaultNativePrintWriter(crate::native_print_writer_original_provider::NativePrintWriterRecipe),
     DefaultNativeByteBuffer(crate::native_byte_buffer_original_provider::NativeByteBufferRecipe),
+    DefaultNativeCharset(crate::native_charset_original_provider::NativeCharsetRecipe),
 }
 /// A provider's logical operation owner need not be its concrete runtime class.
 /// This is finite class metadata, never a grant to load or execute new classes.
@@ -66,6 +67,22 @@ pub(crate) struct Operations<'a> {
 impl<'a> Recipe<'a> {
     pub(crate) fn operations(self) -> Operations<'a> {
         match self {
+            Self::DefaultNativeCharset(_) => Operations {
+                rust_target: "",
+                rust_type_name: "JavaNioCharsetCharset",
+                original: "java_original_reference",
+                identity: "java_reference_identity",
+                equals: "java_object_equals",
+                hash: "java_object_hash_code",
+                equals_abi: ExternalOriginalOperationAbi::Value,
+                hash_abi: ExternalOriginalOperationAbi::Value,
+                text: "java_object_to_string",
+                class: "java_original_class_name",
+                parents: "java_original_class_parents",
+                sync_original: Some("java_sync_original_reference"),
+                number: None,
+                text_kind: TextKind::LogicalStringHeader,
+            },
             Self::DefaultNativeByteBuffer(_) => Operations {
                 rust_target: "",
                 rust_type_name: "JavaNioByteBuffer",
@@ -248,8 +265,15 @@ impl<'a> Recipe<'a> {
     pub(crate) fn is_default_native_byte_buffer(self) -> bool {
         matches!(self, Self::DefaultNativeByteBuffer(_))
     }
+    pub(crate) fn is_default_native_charset(self) -> bool {
+        matches!(self, Self::DefaultNativeCharset(_))
+    }
     pub(crate) fn runtime_class_policy(self) -> RuntimeClassPolicy<'a> {
-        if self.is_default_native_byte_buffer() {
+        if self.is_default_native_charset() {
+            RuntimeClassPolicy::Finite(
+                crate::native_charset_class_metadata::charset_runtime_classes(),
+            )
+        } else if self.is_default_native_byte_buffer() {
             RuntimeClassPolicy::Finite(crate::native_byte_buffer_original_provider::RUNTIME_CLASSES)
         } else {
             RuntimeClassPolicy::Singleton(self.original_class_owner())
@@ -275,6 +299,7 @@ impl<'a> Recipe<'a> {
             Self::DefaultNativeUnixPath(_) => "java.nio.file.Path",
             Self::DefaultNativePrintWriter(_) => "java.io.PrintWriter",
             Self::DefaultNativeByteBuffer(_) => "java.nio.ByteBuffer",
+            Self::DefaultNativeCharset(_) => "java.nio.charset.Charset",
         }
     }
     pub(crate) fn physical_owner(self) -> String {
@@ -288,8 +313,21 @@ impl<'a> Recipe<'a> {
             Self::DefaultNativeUnixPath(_) => "Path".into(),
             Self::DefaultNativePrintWriter(_) => "JavaIoPrintWriter".into(),
             Self::DefaultNativeByteBuffer(_) => "JavaNioByteBuffer".into(),
+            Self::DefaultNativeCharset(_) => "JavaNioCharsetCharset".into(),
         }
     }
+    /// Native facade emission declares these aliases for the same owning
+    /// header. Callers must first select this CURRENT provider and prove the
+    /// actual slot/namespace; a rendered alias alone grants no reference ABI.
+    pub(crate) fn matches_emitted_owner(self, rendered: &str) -> bool {
+        rendered == self.physical_owner()
+            || match self {
+                Self::DefaultNativeCharset(_) => rendered == "Charset",
+                Self::DefaultNativeByteBuffer(_) => rendered == "ByteBuffer",
+                _ => false,
+            }
+    }
+
     pub(crate) fn current(self, ty: &JavaType, env: &TypeEnv, facts: &FactSet) -> bool {
         selected(ty, env, facts) == Some(self)
     }
@@ -365,6 +403,9 @@ pub(crate) fn selected<'a>(ty: &JavaType, env: &TypeEnv, facts: &'a FactSet) -> 
     }
     if let Some(native) = crate::native_byte_buffer_original_provider::selected(owner, facts) {
         return Some(Recipe::DefaultNativeByteBuffer(native));
+    }
+    if let Some(native) = crate::native_charset_original_provider::selected(owner, facts) {
+        return Some(Recipe::DefaultNativeCharset(native));
     }
     let pack = facts.external_rust_crate_mapping_pack_for_type(owner)?;
     let mapping = facts.external_crate_type_mapping_for(owner)?;

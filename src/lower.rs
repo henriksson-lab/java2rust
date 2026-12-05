@@ -100389,7 +100389,7 @@ fn erased_producer_result_projection(
         && let Some(path) = crate::external_original_reference_runtime::native_input_stream_cast_path(ctx.facts)
     { return format!("{path}(&__java_erased)"); }
     if let Some(recipe) = external_original_reference::cast_recipe(ty, env.type_env(), ctx)
-        && (recipe.is_default_native_file_input_stream() || recipe.is_default_native_unix_path() || recipe.is_default_native_date() || recipe.is_default_native_url() || recipe.is_default_native_byte_buffer()) && recipe.physical_owner() == rust_type
+        && (recipe.is_default_native_file_input_stream() || recipe.is_default_native_unix_path() || recipe.is_default_native_date() || recipe.is_default_native_url() || recipe.is_default_native_byte_buffer() || recipe.is_default_native_charset()) && recipe.matches_emitted_owner(rust_type)
         && let Some(path) = crate::external_original_reference_runtime::checked_cast_path(recipe, ctx.facts)
     { return format!("{path}(&__java_erased)"); }
 

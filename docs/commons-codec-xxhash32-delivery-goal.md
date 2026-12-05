@@ -37,3 +37,8 @@ admission remain open; see `commons-codec-hex-cast-origin-checkpoint.md`.
 Latest evidence, 2026-12-05: the ByteBuffer provider batch compiles the whole Hex
 closure and matches all 12,249 V4 observation rows. Whole-class acceptance remains
 unproven; see [the current checkpoint](commons-codec-hex-buffer-original-checkpoint.md).
+
+Latest 2026-12-05 evidence: full Hex closure compilation and all 15,935 V5
+Java/native rows pass. Hex remains incomplete because of reproduced source-cause
+virtual text and unfinished admission. See the
+[current checkpoint](commons-codec-hex-native-value-checkpoint.md).

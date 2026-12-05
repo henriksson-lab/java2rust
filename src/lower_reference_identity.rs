@@ -181,8 +181,12 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
             native_spliterator: false,
         });
     }
-    // An external mapping owns its reference protocol, even if its selected
-    // Rust type happens to look like a built-in header or Arc.
+    // A current complete native provider independently certifies that Clone
+    // retains its original allocation. Its builtin type-map row must not
+    // force identity comparisons back to borrowed operands across RHS effects.
+    let native_provider = external_original_reference::native_builtin_header(actual, env.type_env(), ctx);
+    // Other external mappings own their reference protocol, even when their
+    // selected Rust type happens to look like a built-in header or Arc.
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
     if concrete_java_type_name(
         &actual
@@ -195,7 +199,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
             .is_some()
             || effective.external_crate_rust_type_name_for(name).is_some()
             || crate::native_jdk_string::replacement_backend_selected(name, &effective)
-    }) {
+    }) && !native_provider {
         return None;
     }
     let mut owned = actual.clone();
@@ -300,7 +304,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
     // a nominal source type cannot obtain this permission from its base class.
     let native_throwable = matches!(&header, RustType::Named(name) if name == "JavaException")
         && effective.native_throwable_reference_carrier(&actual.java_ty);
-    let native_file = external_original_reference::native_builtin_header(actual, env.type_env(), ctx);
+    let native_file = native_provider;
     let native_spliterator = native_spliterator_identity_header(actual,env,ctx)
         .is_some_and(|selected|selected==header);
     let text = native_text_identity_header_name(actual, ctx).is_some();
@@ -1106,6 +1110,105 @@ mod source_interface_array_identity_contracts {
                 type_name: name.clone(), rust_type_name: emit::emit_type(&header), reference_identity_method: None, provenance,
             });
             assert!(source_interface_identity_header(&actual, &env, LowerCtx { facts: &facts, ..ctx }).is_none());
+        }
+    }
+}
+
+#[cfg(test)]
+mod native_provider_snapshot_contracts {
+    use super::*;
+
+    #[test]
+    fn current_native_provider_aliases_retain_owning_slots_and_refuse_replacements() {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.java_string_identity_representation = true;
+        let ctx = tests::lower_test_ctx_with_facts(facts);
+        let env = ShapeEnv::new();
+        for (short, full) in [("Charset", "java.nio.charset.Charset"), ("ByteBuffer", "java.nio.ByteBuffer")] {
+            for name in [short, full] {
+                for nullable in [false, true] {
+                    let mut actual = RustSlotShape::for_storage(crate::parser::parse_type(name));
+                    if nullable { actual.java_ty = crate::types::nullable_java_type(actual.java_ty); }
+                    let recipe = external_original_reference::header(&actual, env.type_env(), ctx)
+                        .expect("current native provider certifies the actual emitted alias");
+                    let Some(Retain::Header { header, .. }) = plan(&actual, &env, ctx) else {
+                        panic!("builtin mapping must not bypass owning snapshots: {actual:?}");
+                    };
+                    assert!(recipe.matches_emitted_owner(&emit::emit_type(&header)));
+                    for ownership in [OwnershipShape::SharedBorrow, OwnershipShape::MutableBorrow] {
+                        let mut loan = actual.clone();
+                        loan.ownership = ownership;
+                        loan.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+                        assert!(matches!(plan(&loan, &env, ctx), Some(Retain::Header { .. })), "{loan:?}");
+                    }
+                    for axis in 0..4 {
+                        let mut bad = actual.clone();
+                        match axis {
+                            0 => bad.view = ViewShape::Str,
+                            1 => bad.dispatch = DispatchShape::ErasedObject,
+                            2 => bad.nominal_java_ty = Some(crate::parser::parse_type("foreign.Charset")),
+                            _ => bad.erased_reference_storage.require_canonical_at(&[]),
+                        }
+                        assert!(external_original_reference::header(&bad, env.type_env(), ctx).is_none(),
+                            "invalid physical slot must not borrow a native provider receipt {axis}: {bad:?}");
+                    }
+                    let mut replaced = ctx.facts.clone();
+                    replaced.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                        type_name: full.into(), rust_type_name: recipe.physical_owner(),
+                        reference_identity_method: Some("java_identity_eq".into()),
+                        provenance: crate::facts::FactProvenance::UserOverride,
+                    });
+                    assert!(plan(&actual, &env, LowerCtx { facts: &replaced, ..ctx }).is_none(), "same-path replacement {name}");
+                }
+            }
+            let mut binder = env.clone();
+            binder.insert_type_param_declaration(short, None);
+            let actual = RustSlotShape::for_storage(crate::parser::parse_type(short));
+            assert!(plan(&actual, &binder, ctx).is_none(), "lexical binder {short}");
+        }
+    }
+
+    #[test]
+    fn original_native_provider_identity_snapshots_precede_rhs_reference_mutation() {
+        const SOURCE: &str = r#"
+import java.nio.charset.Charset;
+import java.nio.ByteBuffer;
+class NativeProviderIdentityProbe {
+    static boolean charsetQualified(Charset shortReference, java.nio.charset.Charset qualified, Charset replacement) {
+        return qualified == (shortReference = (qualified = replacement));
+    }
+    static boolean charsetShort(Charset shortReference, java.nio.charset.Charset qualified, Charset replacement) {
+        return shortReference == (qualified = (shortReference = replacement));
+    }
+    static boolean bufferQualified(ByteBuffer shortReference, java.nio.ByteBuffer qualified, ByteBuffer replacement) {
+        return qualified == (shortReference = (qualified = replacement));
+    }
+    static boolean bufferShort(ByteBuffer shortReference, java.nio.ByteBuffer qualified, ByteBuffer replacement) {
+        return shortReference == (qualified = (shortReference = replacement));
+    }
+}
+"#;
+        let batch = native_path_original_contracts::prepared_original_batch(vec![("NativeProviderIdentityProbe.java", SOURCE)]);
+        // The helper selects the actual Java declaration by its emitted
+        // snake-case method key; keep the original camel-case source intact.
+        for name in ["charset_qualified", "charset_short", "buffer_qualified", "buffer_short"] {
+            let (ctx, env, method) = native_path_original_contracts::prepared_batch_method(batch, "NativeProviderIdentityProbe", name);
+            let Stmt::Return(Some(Expr::Binary { left, right, .. })) = &method.body.as_ref().unwrap().statements[0] else { panic!("actual source identity operation"); };
+            for operand in [left.as_ref(), right.as_ref()] {
+                let actual = physical_call_value_shape(operand, &env, ctx);
+                assert!(matches!(plan(&actual, &env, ctx), Some(Retain::Header { .. })), "{name}: {actual:?}");
+            }
+            let value = lower(BinaryOp::Eq, left, right, &env, ctx, &ExprRefinements::default())
+                .expect("complete native owners use the ordered snapshot seam");
+            let text = emit::emit_expr(&value);
+            assert!(text.contains("java_reference_equals("), "{name}: {text}");
+            assert!(!text.contains("compile_error!") && !text.contains(".as_ref() =="), "{name}: {text}");
+            let first_snapshot = text.find("let __java_reference_snapshot").expect("retained lhs owner");
+            let first_clone = text.find("::clone(").expect("reference-owning Clone, not a held operand borrow");
+            let mutation = ["qualified =", "short_reference ="].iter().filter_map(|needle| text.find(needle)).min()
+                .expect("actual nested rhs assignments remain emitted");
+            assert!(first_snapshot < mutation && first_clone < mutation, "lhs owner must be retained before either rhs assignment: {name}: {text}");
+            assert!(text.matches("let __java_reference_snapshot").count() >= 2, "both operands retain their original owners: {name}: {text}");
         }
     }
 }

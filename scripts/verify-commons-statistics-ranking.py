@@ -49,7 +49,7 @@ PROBES = {
     'rng-stream': ('org.apache.commons.rng.ClientApiStreamOracle', 'client_api_stream.rs', 'RNG_CLIENT_API_STREAM'),
     'rng-provider': ('ClientApiProviderOracle', 'client_api_provider.rs', 'RNG_CLIENT_API_PROVIDER'),
     'codec-binary': ('org.apache.commons.codec.binary.CodecBinaryOracle', 'codec_binary.rs', 'CODEC_BINARY6633'),
-    'codec-hex': ('org.apache.commons.codec.binary.CodecHexOracle', 'codec_hex.rs', 'CODEC_HEX12249'),
+    'codec-hex': ('org.apache.commons.codec.binary.CodecHexOracle', 'codec_hex.rs', 'CODEC_HEX15935'),
 }
 
 CODEC_BINARY_SOURCES = {
@@ -64,7 +64,7 @@ CODEC_HEX_SOURCES = (CODEC_BINARY_SOURCES - {
     'src/main/java/org/apache/commons/codec/CharEncoding.java',
     'src/main/java/org/apache/commons/codec/binary/Hex.java',
 }
-CODEC_HEX_OBSERVER_SHA256 = 'f78168788365452ec9c4134dc1d0a5e15991b841129f51e96671d82a7e91cca8'
+CODEC_HEX_OBSERVER_SHA256 = '77815c63ad311a132fdb8a6b19c2eabce39990d95b38a455d82833b960b2b068'
 
 
 def probe_inputs(repo, base, baseline, probe):
@@ -159,8 +159,8 @@ def verify_probe_output(original, native, probe):
                 'Exactly6633 complete Codec observation rows required')
     elif probe == 'codec-hex':
         rows = original.splitlines()
-        require(original.endswith(b'\n') and len(rows) == 12249,
-                'Exactly12249 complete Hex observation rows required')
+        require(original.endswith(b'\n') and len(rows) == 15935,
+                'Exactly15935 complete Hex observation rows required')
         require(all(label and separator and value
                     for label, separator, value in (row.partition(b'=') for row in rows)),
                 'Hex observation rows require nonempty labels and values')
