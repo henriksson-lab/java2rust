@@ -1051,6 +1051,17 @@ COHORTS['native-codec-hex-nullable-plain'] = {
         'source_charset_short_name_keeps_precedence_over_the_native_qualified_owner',
     ],
 }
+COHORTS['native-codec-hex-factory-diagnostics'] = {
+    'native_fresh_array_diagnostic_contracts': None,
+    'null_diagnostic_contracts': None,
+    'native_array_load_diagnostic_contracts': None,
+}
+UNIT_CONTRACTS['native-codec-hex-factory-diagnostics'] = [
+    'lower::native_primitive_array_cast::factory_null_contracts::direct_factory_arguments_rebind_parameter_local_and_field_invocation_origin',
+    'lower::native_primitive_array_cast::factory_null_contracts::factory_children_clear_parent_provenance_and_keep_disabled_diagnostics_disabled',
+    'coercion::tests::receiver_failure_override_preserves_operand_and_argument_failures',
+    'conversion_lowering::tests::explicit_receiver_failure_keeps_slot_metadata_and_existing_operand_check',
+]
 COHORTS['native-codec-hex-exception-contracts'] = {
     'native_charset_exception_contracts': None,
     'native_array_load_diagnostic_contracts': None,

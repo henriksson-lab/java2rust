@@ -1,6 +1,68 @@
 # Hex native boundary batch
 
-## Latest verified checkpoint: exception contracts (2026-12-05)
+## Latest verified checkpoint: native array factory diagnostics (2026-12-05)
+
+The canonical primitive-array factory hook could be entered directly from a
+nullable retained-array argument, bypassing the expression entry point that
+attaches the child invocation's source origin. Ordinary String.toCharArray
+returns already worked. The general factory hook now recomputes both lexical
+and receiver failure provenance for its own expression, clearing unrelated
+parent provenance even when the child origin is unavailable. It retains the
+direct call-lowering route to avoid recursive factory selection. The common
+optional receiver projection also carries the explicit invocation failure.
+Pinned Java and generated algorithm bodies are untouched.
+
+Component `/tmp/java2rust-codec-hex-factory-component-20261205-r2` passes four
+compiler contracts and four native cases across three hosts, including the
+existing null-diagnostic and array-load probes. Actual standalone environment:
+`RUST_MIN_STACK=8388608`. Tests cover parameter/local/own-field messages,
+disabled/unknown origins, parent-provenance leakage, earlier operand failures,
+later argument effects, fresh array identity and exact surrogate code units.
+Result SHA256 `a6c1a7c546e419e8ad8d08a4aae7a4e3732ce105610d2952d04a2b4eec3dfd3a`.
+R1 is preserved as failed test preparation: its fixture did not select canonical
+array classes, so neither new factory assertion reached the hook. R2 adds actual
+Object-to-array casts and exercises their identity; no production gate was relaxed.
+
+Normal CLI `/big/temp/java2rust-codec-hex-factory-build-20261205-r2/target/debug/new-java2rust`,
+SHA256 `27b4040a8f979d1256644b30e1b232b83fbf7249dc40d7a35a8ab21535dbf16b`;
+regular rlib SHA256 `ef3c0b5b00e00cae35b5ee61f761558c78371234941318575be0fa5db23f3725`.
+
+Whole unchanged ten-file production closure plus V3 observer compiles with zero
+Rust errors at `/big/temp/java2rust-codec-hex-factory-baseline-20261205-r1`.
+Independent original javac census: all 65 production declarations and 40 observer
+declarations. Result SHA256
+`802c41fd43935a715bb8bdb9f99cb05a3fb64fa3e1ff6364a28d94fbe0ab872a`.
+
+Fixed diagnostic `/big/temp/java2rust-codec-hex-factory-parity-20261205-r1`:
+Java and native both exit zero, emit 12,150 rows and have empty stderr.
+Exactly **12,138 rows match; twelve cast/wrapper/cause-text differences remain**.
+Both former null/static-string-decode rows now match. Result SHA256
+`bbb608182cb2960049376a5037954d8f04bb33fc074f9244eef67eb358e652a8`.
+Its status remains FAIL_RANKING_DIAGNOSTIC_PRESERVED, not behavioral acceptance.
+All three terminal receipts have equal final guards and all children reaped.
+No observation filtering, tolerance or body-admission waiver was introduced.
+These are focused preservation checks, not fresh full BinaryCodec/RNG/Ranking runs.
+
+Independent read-only review also identified two ByteBuffer coverage gaps:
+repeated independent erasure of the same buffer uses fresh erased storage
+identity instead of the shared buffer state's identity (fresh factory baseline
+observer line 302 and current runtime inspection; execution regression still needed),
+and direct.asReadOnlyBuffer is absent from the V3 kind set. Preserve the existing
+slice/duplicate backing-array checks; add targeted repeated-erasure and direct
+read-only typed/Object/interface cases before any unqualified acceptance claim.
+A complete original-reference provider must retain truthful runtime classes and
+content equality/hash; identity placeholders are not acceptable substitutes.
+
+The cast-message repair needs exact emitted-source origin membership, full
+prepared-census/name replay, and a separately selected JDK19 ordinary-classpath
+startup profile. Process-property installation does not prove loader/module
+origin. Construct CCE only from a proved failed assignability check; unknown class
+metadata or failed Rust carrier recovery after a positive subtype check must
+not be disguised as CCE. Keep origin separate from loading/init/constructors.
+Full parity, original whole-scope body/runtime/data admission and these uncovered
+identity/state cases remain unfinished. The following checkpoints are historical.
+
+## Historical checkpoint: exception contracts (2026-12-05)
 
 Component `/tmp/java2rust-codec-hex-exception-component-20261205-r6` passes
 12 compiler contracts and six native cases across four hosts, with actual

@@ -83297,11 +83297,12 @@ fn apply_known_optional_receiver_with_slot_plan_impl(
     let projection_plan = plan.projection_plan_for_option_shape(option_shape, ctx.facts);
     if context_allows_fallible_receiver_projection(ctx) {
         return strip_redundant_java_null_expect_after_unwrap(
-            apply_fallible_optional_receiver_slot_projection(
+            apply_fallible_optional_receiver_slot_projection_with_failure(
                 lowered,
                 plan.projection(),
                 projection_plan.element_shape(),
                 projection_plan.conversion(),
+                ctx.receiver_null_failure.cloned(),
             ),
         );
     }

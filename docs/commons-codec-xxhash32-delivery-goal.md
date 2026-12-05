@@ -13,11 +13,18 @@ The proposed packet includes root/digest package-info.java; verify this closure
 and resource requirements during entry preparation rather than assuming them.
 No translation baseline or feasibility result for this packet is claimed yet.
 
-Hex handoff boundary: the last full owning-contract run is
-`/tmp/java2rust-codec-hex-owning-component-20261204-r2/RESULT.json`,
-FAIL_PRESERVED with guards true and children reaped. Twenty compiler contracts,
-native String-byte factory and field-array snapshot probes passed; native
-Object-super-text compilation failed with six errors. The source freeze is
-released. In-flight agents were asked to finish only coherent existing edits
-and record status, without builds or widening scope. Static-constant phase
-integration, other Hex runtime boundaries and full Hex parity remain unfinished.
+Hex handoff boundary (updated 2026-12-05): the verified native array-factory
+diagnostic batch repairs the remaining null String invocation messages. The
+complete unchanged Hex production closure and V3 observer compile; original Java
+and native Rust both finish all 12,150 observation rows, with 12,138 exact matches
+and twelve cast/wrapper/cause-text differences. The factory component passes four
+compiler tests and four native cases. Independent review also found repeated
+ByteBuffer Object-erasure identity and direct-read-only coverage work. This is
+diagnostic evidence, not full acceptance or completion. See the latest checkpoint
+and exact receipts in `docs/commons-codec-hex-native-boundaries-audit.md`.
+Preserve all Hex evidence, all correctness gates and the unrelated unverified
+array-erasure work.
+
+The user renewed the request to select another piece and set its goal on
+2026-12-05. XXHash32 is the selected next work; the goal-service switch must
+be reported truthfully and must never be achieved by declaring Hex complete.

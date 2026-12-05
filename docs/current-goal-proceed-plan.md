@@ -1,21 +1,27 @@
 # Current Goal Proceed Plan
 
-Current override (2026-12-05): complete pinned ten-file Native Hex remains active.
-Exception contracts pass 12 compiler tests and six native cases; the full unchanged
-production+V3 observer packet compiles with all 65 production declarations censused.
-Both original Java and native executions now complete 12,150 rows with empty stderr:
-12,136 match exactly. Remaining differences are twelve wrong-type cast/wrapper/cause
-text rows requiring authenticated class-origin formatting, and two source-bound
-null String.toCharArray diagnostic rows. Next repair those general contracts and
-repeat the full comparison. No full parity/body admission claim. Exact receipts,
-remaining runtime/data review and native assurance are in the boundary audit.
-All started children are reaped. Existing correctness gates remain unchanged.
+Current service/selection state (2026-12-05): the user selected another piece,
+XXHash32; its bounded objective is saved in `docs/commons-codec-xxhash32-delivery-goal.md`.
+The goal service rejected creation because unfinished Hex remains active. A later
+active-goal continuation explicitly requested Hex work, producing the checkpoint
+below. Preserve the requested XXHash32 selection and all unfinished Hex evidence;
+never mark Hex complete to replace it. The service must actually switch before
+claiming the new goal is active.
 
-The user requested a different piece; XXHash32 was selected and its objective
-saved in `docs/commons-codec-xxhash32-delivery-goal.md`. Goal creation was rejected
-because Hex is unfinished. The latest continuation explicitly requests the active
-goal; do not mark Hex complete to replace it. Preserve all work for a future switch.
-All older overrides below are historical.
+Latest Hex checkpoint: native factory diagnostics R2 passes four compiler tests
+and four native cases with actual RUST_MIN_STACK=8388608. The complete unchanged
+production+V3 observer packet compiles, with all 65 production declarations censused.
+Both original Java/native runs finish 12,150 rows with empty stderr: 12,138 match
+exactly. The two null String.toCharArray differences are repaired; twelve cast/
+wrapper/cause-text rows remain. Next Hex batch requires authenticated source-origin
+membership and explicit deployment selection, not module/loader spelling guesses.
+Independent read-only review also found untested repeated ByteBuffer Object-erasure
+identity and direct-read-only cases; preserve these as acceptance work, not a
+completed runtime claim. Exact paths/hashes, repair contracts, historical failures
+and remaining whole-body/runtime/data admission are in
+`docs/commons-codec-hex-native-boundaries-audit.md`. All started children are reaped,
+final guards pass, and correctness gates remain unchanged. No whole-class parity
+or completion claim. All older overrides below are historical.
 
 Current override (2026-11-17): the active delivery is the complete pinned Apache
 Commons CLI 1.9.0 corpus. Follow `docs/apache-commons-cli-delivery-goal.txt`,

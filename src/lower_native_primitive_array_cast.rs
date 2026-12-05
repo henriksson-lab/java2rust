@@ -274,6 +274,18 @@ pub(super) fn lower_factory(
     refinements: &ExprRefinements,
 ) -> Option<(RustExpr, RustSlotShape)> {
     let FactoryPlan { actual, owner } = factory_plan(expr, env, ctx)?;
+    // Arguments can enter this hook directly, before the ordinary expression
+    // entry point attaches their invocation provenance. The enclosing call's
+    // diagnostic belongs to a different dereference; recompute even when the
+    // child has no supported source origin. Re-entering lower_expr here would
+    // recursively select this same completed-factory hook.
+    let diagnostic = source_parameter_null_diagnostic(expr, env, ctx);
+    let receiver_null_failure = source_invocation_null_failure(expr, env, ctx, diagnostic.as_ref());
+    let ctx = LowerCtx {
+        null_diagnostic: diagnostic.as_ref(),
+        receiver_null_failure: receiver_null_failure.as_ref(),
+        ..ctx
+    };
     // Bypass only this completed-factory hook, not the selected native call's
     // receiver/argument staging, provider checks or checked exception policy.
     let value = lower_call_expr_variant_with_refinements(expr, env, ctx, refinements);
@@ -371,3 +383,74 @@ pub(super) fn lower_copy(
 #[cfg(test)]
 #[path = "lower_native_primitive_array_cast_tests.rs"]
 mod contracts;
+
+#[cfg(test)]
+mod factory_null_contracts {
+    use super::*;
+    use super::super::native_path_original_contracts::{prepared_batch_method, prepared_original_batch};
+
+    const SOURCE: &str = include_str!("../tests/fixtures/NativeFreshArrayDiagnosticProbe.java");
+
+    fn child<'a>(method: &'a MethodDecl) -> &'a Expr {
+        let Stmt::Return(Some(Expr::Call { args, .. })) = &method.body.as_ref().unwrap().statements[0] else {
+            panic!("original call containing factory argument")
+        };
+        &args[0]
+    }
+
+    #[test]
+    fn direct_factory_arguments_rebind_parameter_local_and_field_invocation_origin() {
+        let batch = prepared_original_batch(vec![("NativeFreshArrayDiagnosticProbe.java", SOURCE)]);
+        for (method_name, operation, origin) in [
+            ("chars", "String.toCharArray()", "<parameter1>"),
+            ("bytes", "String.getBytes()", "<parameter1>"),
+            ("field", "String.toCharArray()", "this.text"),
+        ] {
+            let (ctx, env, method) = prepared_batch_method(batch, "NativeFreshArrayDiagnosticProbe", method_name);
+            let ctx = LowerCtx { parameter_null_diagnostics_enabled: true, ..ctx };
+            let expr = child(method);
+            let (value, owner) = lower_factory(expr, &env, ctx, &ExprRefinements::default())
+                .expect("actual packet canonical primitive-array factory");
+            assert!(owner.native_allocation.shared());
+            let text = emit::emit_expr(&value);
+            assert!(text.contains(operation) && text.contains(origin), "{method_name}: {text}");
+            assert!(!text.contains("Java null receiver") && !text.contains("compile_error!"), "{method_name}: {text}");
+        }
+        let (ctx, mut env, method) = prepared_batch_method(batch, "NativeFreshArrayDiagnosticProbe", "local");
+        let owner = find_preferred_emitted_context_type_by_key(ctx, ctx.current_type.unwrap()).unwrap();
+        let signature = ctx.signatures.required_method_signature(owner, method);
+        let ctx = LowerCtx {
+            parameter_null_diagnostics_enabled: true,
+            current_return_shape: signature.return_shape(),
+            ..ctx
+        };
+        let body = lower_block(method.body.as_ref().unwrap(), &mut env, true, ctx);
+        let text = emit::emit_expr(&RustExpr::Block { stmts: body, tail: None });
+        assert!(text.contains("String.toCharArray()") && text.contains("<local1>"), "{text}");
+        assert!(!text.contains("Java null receiver") && !text.contains("compile_error!"), "{text}");
+    }
+
+    #[test]
+    fn factory_children_clear_parent_provenance_and_keep_disabled_diagnostics_disabled() {
+        let batch = prepared_original_batch(vec![("NativeFreshArrayDiagnosticProbe.java", SOURCE)]);
+        let parent = crate::null_diagnostic::ParameterNullDiagnostic {
+            rust_name: "value".into(), message: "unrelated parent receiver".into(),
+        };
+        let failure = RustExpr::shaped(RustExprShape::SourceNullDiagnostic,
+            crate::exception_lowering::new_exception_expr("NullPointerException",
+                rust_string_literal_projection(&parent.message)));
+        for (method_name, enabled) in [("computed", true), ("chars", false), ("field", false)] {
+            let (ctx, env, method) = prepared_batch_method(batch, "NativeFreshArrayDiagnosticProbe", method_name);
+            let ctx = LowerCtx {
+                parameter_null_diagnostics_enabled: enabled,
+                null_diagnostic: Some(&parent), receiver_null_failure: Some(&failure), ..ctx
+            };
+            let (value, _) = lower_factory(child(method), &env, ctx, &ExprRefinements::default())
+                .expect("actual packet canonical primitive-array factory");
+            let text = emit::emit_expr(&value);
+            assert!(!text.contains(&parent.message), "{method_name}: {text}");
+            assert!(!text.contains("Cannot invoke") && !text.contains("<parameter") && !text.contains("this.text"), "{method_name}: {text}");
+            assert!(text.contains("Java null receiver"), "unsupported/disabled origins keep ordinary null failure: {text}");
+        }
+    }
+}

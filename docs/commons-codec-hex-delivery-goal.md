@@ -74,3 +74,12 @@ runs now complete all 12,150 observations with empty stderr: 12,136 equal, fourt
 message differences remain (twelve cast/wrapper/cause, two null String invocation).
 Exact receipts and next repairs are in the latest boundary audit. Full parity/body
 admission and the original goal remain unfinished; no gates or scope were relaxed.
+
+Checkpoint 2026-12-05: factory diagnostic R2 passes four compiler contracts and
+four native cases. Full unchanged production+V3 observer compilation passes;
+all 65 production declarations remain accounted for. Java/native both complete
+12,150 rows: 12,138 equal, twelve cast/wrapper/cause-text differences remain.
+The two null String invocation differences are repaired. Fresh independent
+review also identifies repeated ByteBuffer Object-erasure identity and direct
+read-only coverage work. Full parity, body/runtime/data admission and the
+original goal remain unfinished; see the latest boundary audit for receipts.
