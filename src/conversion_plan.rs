@@ -2551,6 +2551,12 @@ impl BorrowedElementAdapterPolicy {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+enum SelectedBorrowedElementValueAbi {
+    RustCrateMapped,
+    NativeSharedCarrier,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BorrowedElementSlotAdapterPolicy {
     target: RustSlotShape,
     carrier_shape: RustSlotShape,
@@ -2559,7 +2565,7 @@ pub struct BorrowedElementSlotAdapterPolicy {
     matches: bool,
     adapter: Option<BorrowedElementAdapterPolicy>,
     string_reference_view: bool,
-    mapped_value_abi_matches: bool,
+    selected_value_abi: Option<SelectedBorrowedElementValueAbi>,
 }
 
 impl BorrowedElementSlotAdapterPolicy {
@@ -2579,12 +2585,18 @@ impl BorrowedElementSlotAdapterPolicy {
             matches,
             adapter,
             string_reference_view: false,
-            mapped_value_abi_matches: false,
+            selected_value_abi: None,
         }
     }
 
     pub fn mapped_value_abi_matches(&self) -> bool {
-        self.mapped_value_abi_matches
+        self.selected_value_abi == Some(SelectedBorrowedElementValueAbi::RustCrateMapped)
+    }
+
+    /// The already-projected value has the same selected physical carrier.
+    /// This does not authorize skipping the carrier's null/recovery adapter.
+    pub fn selected_value_abi_matches(&self) -> bool {
+        self.selected_value_abi.is_some()
     }
 
     pub fn string_reference_view(&self) -> bool {
@@ -2725,7 +2737,7 @@ pub fn borrowed_element_slot_adapter_policy(
     );
     plan.string_reference_view = string_reference_view;
     let effective = EffectiveFacts::new(facts);
-    plan.mapped_value_abi_matches = !effective.has_parsed_source_definition(&element_shape.java_ty)
+    let mapped_value_abi_matches = !effective.has_parsed_source_definition(&element_shape.java_ty)
         && !effective.has_parsed_source_definition(&plan.target.java_ty)
         && matches!(element_shape.dispatch, DispatchShape::Concrete)
         && matches!(plan.target.dispatch, DispatchShape::Concrete)
@@ -2733,7 +2745,30 @@ pub fn borrowed_element_slot_adapter_policy(
         && EffectiveFacts::new(facts).external_rust_crate_mapping_pack_for_type(
             java_type_name_for_dispatch(crate::types::without_nullable(&plan.target.java_ty)).unwrap_or(""),
         ).is_some();
+    plan.selected_value_abi = if mapped_value_abi_matches {
+        Some(SelectedBorrowedElementValueAbi::RustCrateMapped)
+    } else if native_borrowed_element_value_abi_matches(element_shape, &plan.target, facts) {
+        Some(SelectedBorrowedElementValueAbi::NativeSharedCarrier)
+    } else {
+        None
+    };
     plan
+}
+
+fn native_borrowed_element_value_abi_matches(
+    element: &RustSlotShape, target: &RustSlotShape, facts: &FactSet,
+) -> bool {
+    // Compare the value after the independently selected null adapter. Peel
+    // only one explicit physical null shell, never a Java Optional or child.
+    let element_payload = element.optional_element_type()
+        .map(|ty| optional_element_slot_shape_with_facts(element, ty, facts));
+    let target_payload = target.optional_element_type()
+        .map(|ty| optional_element_slot_shape_with_facts(target, ty, facts));
+    native_shared_carrier_alias_value_abi_is_identical(
+        element_payload.as_ref().unwrap_or(element),
+        target_payload.as_ref().unwrap_or(target),
+        facts,
+    )
 }
 
 fn normalize_borrowed_element_adapter_target(
@@ -3571,6 +3606,9 @@ fn concrete_nominal_rust_abi_is_identical(
         return native_stream_alias_value_abi_is_identical(actual, target, facts);
     }
     let effective = EffectiveFacts::new(facts);
+    if native_shared_carrier_alias_value_abi_is_identical(actual, target, facts) {
+        return true;
+    }
     let actual_mapping = (!effective.has_parsed_source_definition(&actual.java_ty))
         .then(|| effective.external_rust_crate_mapping_pack_for_type(actual_name)).flatten();
     let target_mapping = (!effective.has_parsed_source_definition(&target.java_ty))
@@ -3610,6 +3648,110 @@ fn concrete_nominal_rust_abi_is_identical(
         }
         _ => false,
     }
+}
+
+/// A selected builtin shared carrier is a value, even when an imported Java
+/// spelling differs from the qualified descriptor returned by its facade.
+/// Prove that owning value's complete ABI before adapting null/borrow axes;
+/// never manufacture the unit facade marker used by synthetic external shims.
+fn native_shared_carrier_alias_value_abi_is_identical(
+    actual: &RustSlotShape, target: &RustSlotShape, facts: &FactSet,
+) -> bool {
+    use crate::facts::{CallableKind, FacadeSlot, FactProvenance, ReceiverAbi, Staticness};
+    let (JavaType::Named { name: from, args: from_args },
+        JavaType::Named { name: to, args: to_args }) = (&actual.java_ty, &target.java_ty)
+    else { return false; };
+    if !from_args.is_empty() || !to_args.is_empty() { return false; }
+    let (qualified, imported) = if from.contains('.') && !to.contains('.') {
+        (from.as_str(), to.as_str())
+    } else if to.contains('.') && !from.contains('.') {
+        (to.as_str(), from.as_str())
+    } else { return false; };
+    if qualified.rsplit('.').next() != Some(imported) { return false; }
+    let key = crate::stdlib::canonical_external_receiver_type_key(qualified);
+    if key != imported { return false; }
+    let effective = EffectiveFacts::new(facts);
+    for owner in [qualified, imported] {
+        let ty = JavaType::Named { name: owner.into(), args: Vec::new() };
+        if !crate::native_operation_backend::default_owner(owner, facts)
+            || !effective.native_shared_reference_carrier(&ty)
+            || !facts.type_capability_overrides.iter().any(|row|
+                row.type_name == owner && row.provenance == FactProvenance::BuiltinExternalModel
+                    && row.copy == Some(false) && row.clone == Some(true))
+        { return false; }
+    }
+    // A broad clone/header list alone is not a selected facade declaration.
+    // Require an actual current typed builtin instance signature on the exact
+    // qualified owner, whose Rust receiver is this same native carrier. No
+    // unknown/foreign leaf or replacement row may borrow that authority.
+    let controls = |owner: &str| owner == qualified || owner == imported;
+    if facts.facade_abi_facts.iter().any(|row|
+        controls(row.key.owner_type()) && row.provenance != FactProvenance::BuiltinExternalModel)
+    { return false; }
+    let witnessed = facts.facade_abi_facts.iter().any(|row| {
+        row.provenance == FactProvenance::BuiltinExternalModel
+            && row.key.owner_type() == qualified
+            && row.key.kind() == CallableKind::Method
+            // Builtin family keys use Unknown for lookup compatibility. The
+            // selected executable BorrowedSelf ABI below proves a real Rust
+            // instance receiver; an associated/static key never supplies it.
+            && matches!(row.key.staticness(), Staticness::Instance | Staticness::Unknown)
+            && row.key.params().is_empty() && row.args.is_empty()
+            && row.receiver == ReceiverAbi::BorrowedSelf
+            && row.return_slot == FacadeSlot::Owned
+            && row.borrow_source.is_none() && row.borrowed_return_recovery.is_none()
+            && row.rust_path.rsplit_once("::").is_some_and(|(owner, method)|
+                !method.is_empty() && crate::stdlib::canonical_external_receiver_type_key(owner) == key)
+            && crate::native_operation_backend::default_member(qualified, row.key.member_name(), 0, &[], facts)
+            && facts.facade_abi_for_external_call(qualified, row.key.member_name(), 0, &[])
+                .is_some_and(|current| {
+                    // Lookup canonicalizes qualified builtin owners to their
+                    // imported family row. Normalize only that independently
+                    // proved owner alias; every other key/ABI axis must agree.
+                    if !controls(current.key.owner_type()) { return false; }
+                    let mut current = current.clone();
+                    current.key = current.key.with_owner_type(qualified);
+                    current == *row
+                })
+    });
+    if !witnessed { return false; }
+    let normalize = |slot: &RustSlotShape| -> Option<RustSlotShape> {
+        if slot.dispatch != DispatchShape::Concrete || slot.view != ViewShape::Native {
+            return None;
+        }
+        let mut slot = slot.clone();
+        let normalize_type = |ty: &mut JavaType| {
+            let JavaType::Named { name, args } = ty else { return false; };
+            if !args.is_empty() || !controls(name) { return false; }
+            *name = qualified.into();
+            true
+        };
+        if !normalize_type(&mut slot.java_ty) { return None; }
+        if let Some(nominal) = &mut slot.nominal_java_ty
+            && !normalize_type(nominal)
+        { return None; }
+        // A solved nullable formal retains its original descriptor while a
+        // native factory can have only its physical Java owner. A validated
+        // redundant nominal descriptor and its absence denote the same owner;
+        // never erase a foreign/binder/generic nominal rejected above.
+        slot.nominal_java_ty = Some(slot.java_ty.clone());
+        slot.ownership = OwnershipShape::Owned;
+        slot.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        slot.mutability = crate::slot_shape::MutabilityShape::Immutable;
+        Some(slot)
+    };
+    let (Some(a), Some(b)) = (normalize(actual), normalize(target)) else { return false; };
+    if a != b { return false; }
+    // Compare the independently rendered original owning slots too. Alias
+    // normalization must not hide a distinct physical allocation or view.
+    let owned_rust = |slot: &RustSlotShape| {
+        let mut slot = slot.clone();
+        slot.ownership = OwnershipShape::Owned;
+        slot.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        slot.mutability = crate::slot_shape::MutabilityShape::Immutable;
+        crate::slot_render::rust_type_for_slot_with_facts(&slot, facts)
+    };
+    owned_rust(actual) == owned_rust(target)
 }
 
 /// Imported and qualified native Stream spellings denote the same owning
@@ -8633,3 +8775,312 @@ mod character_instanceof_contracts;
 #[cfg(test)]
 #[path="jvm_reference_slot_conversion_tests.rs"]
 mod jvm_reference_slot_conversion_contracts;
+
+#[cfg(test)]
+mod native_shared_carrier_alias_contracts {
+    use super::*;
+
+    fn shape(owner: &str, nullable: bool, ownership: OwnershipShape) -> RustSlotShape {
+        let ty = JavaType::Named { name: owner.into(), args: Vec::new() };
+        let mut slot = RustSlotShape::for_storage(if nullable { crate::types::nullable_java_type(ty) } else { ty });
+        slot.ownership = ownership;
+        slot
+    }
+
+    #[test]
+    fn selected_native_carrier_alias_preserves_owned_temporary_and_nullable_borrows() {
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        for (from, to) in [("java.nio.ByteBuffer", "ByteBuffer"), ("ByteBuffer", "java.nio.ByteBuffer")] {
+            for (source_null, target_null, ownership) in [
+                (false, false, OwnershipShape::Owned), (false, true, OwnershipShape::Owned),
+                (true, false, OwnershipShape::Owned), (true, true, OwnershipShape::Owned),
+                (false, true, OwnershipShape::SharedBorrow), (true, true, OwnershipShape::SharedBorrow),
+                (true, true, OwnershipShape::MutableBorrow),
+            ] {
+                let actual = shape(from, source_null, ownership);
+                let target = shape(to, target_null, OwnershipShape::SharedBorrow);
+                assert!(concrete_nominal_rust_abi_is_identical(&actual, &target, &facts), "{actual:?} -> {target:?}");
+                let plan = shape_coercion_plan_with_facts(&actual, &target, &facts);
+                assert!(matches!(plan.dispatch(), DispatchCoercionPolicy::NoDispatchChange), "{plan:?}");
+                let value = crate::conversion_lowering::apply_slot_expr_conversion(
+                    crate::rust_ir::RustExpr::Var("staged_buffer".into()),
+                    &plan_slot_conversion(actual, Slot::Argument(target), &facts),
+                );
+                let text = crate::emit::emit_expr(&value);
+                assert!(!text.contains("let _java_value") && !text.contains("&ByteBuffer") && !text.contains("&JavaNioByteBuffer"), "{text}");
+                assert_eq!(text.matches("staged_buffer").count(), 1, "{text}");
+                if source_null && !target_null { assert!(text.contains("Java null"), "{text}"); }
+            }
+        }
+        let actual = shape("java.nio.ByteBuffer", false, OwnershipShape::Owned);
+        let target = shape("ByteBuffer", true, OwnershipShape::SharedBorrow);
+        let expression = crate::rust_ir::RustExpr::Call {
+            function: Box::new(crate::rust_ir::RustExpr::Var("make_buffer".into())), args: Vec::new(),
+        };
+        let text = crate::emit::emit_expr(&crate::conversion_lowering::apply_slot_expr_conversion(
+            expression, &plan_slot_conversion(actual, Slot::Argument(target), &facts),
+        ));
+        assert_eq!(text.matches("make_buffer").count(), 1, "{text}");
+        assert!(!text.contains("let _java_value") && !text.contains("&ByteBuffer"), "{text}");
+    }
+
+    #[test]
+    fn native_alias_redundant_nominal_matrix_preserves_required_and_nullable_borrows() {
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        for (from, to) in [("java.nio.ByteBuffer", "ByteBuffer"), ("ByteBuffer", "java.nio.ByteBuffer")] {
+            for source_null in [false, true] {
+                for target_null in [false, true] {
+                    for source_nominal in [false, true] {
+                        for target_nominal in [false, true] {
+                            let mut actual = shape(from, source_null, OwnershipShape::Owned);
+                            let mut target = shape(to, target_null, OwnershipShape::SharedBorrow);
+                            if source_nominal {
+                                actual.nominal_java_ty = Some(JavaType::Named { name: from.into(), args: Vec::new() });
+                            }
+                            if target_nominal {
+                                target.nominal_java_ty = Some(JavaType::Named { name: to.into(), args: Vec::new() });
+                            }
+                            assert!(concrete_nominal_rust_abi_is_identical(&actual, &target, &facts), "{actual:?} -> {target:?}");
+                            let converted = crate::conversion_lowering::apply_slot_expr_conversion(
+                                crate::rust_ir::RustExpr::Var("staged_buffer".into()),
+                                &plan_slot_conversion(actual, Slot::Argument(target), &facts),
+                            );
+                            let text = crate::emit::emit_expr(&converted);
+                            assert!(!text.contains("let _java_value") && !text.contains("&ByteBuffer"), "{text}");
+                            if source_null && !target_null { assert!(text.contains("Java null"), "{text}"); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn actual_solved_facade_formal_and_factory_keep_same_native_owner_with_nominal_receipt() {
+        use crate::java_ir::{Member, Stmt};
+        let source = include_str!("../tests/fixtures/NativeFacadeBorrowProbe.java");
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let external = crate::stdlib::rust_stdlib_signature_facts();
+        let resolved = crate::resolve::resolve_program_with_source_program_and_facts(
+            &parsed.program, parsed.diagnostics, &parsed.program, &external,
+        );
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &resolved.facts, &external);
+        let representations = crate::representation::plan_representations(&resolved.program, &semantic.facts);
+        let signatures = crate::signature::solve_signatures_with_facts(
+            &resolved.program, &representations, &semantic.usage, &semantic.facts,
+        );
+        let owner = &resolved.program.types[0];
+        let method = |name: &str| owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == name => Some(method), _ => None,
+        }).unwrap();
+        let run = method("run");
+        let inspect = method("inspect");
+        let target = signatures.required_method_signature(owner, inspect).params()[1].shape().clone();
+        assert!(target.optional_element_type().is_some());
+        assert!(target.nominal_java_ty.is_some(), "actual formal retains its original descriptor");
+        let env = crate::expr_shape::shape_env_for_method(
+            owner, run, signatures.required_method_signature(owner, run), &signatures,
+        );
+        let factory = run.body.as_ref().unwrap().statements.iter().find_map(|statement| {
+            let Stmt::If { condition, .. } = statement else { return None; };
+            let Expr::Binary { left, .. } = condition else { return None; };
+            let Expr::Call { name, args, .. } = left.as_ref() else { return None; };
+            if name != "inspect" { return None; }
+            matches!(&args[1], Expr::Call { name, .. } if name == "allocateDirect").then_some(&args[1])
+        }).unwrap();
+        let actual = crate::expr_shape::infer_expr_shape_with_context(factory, &env,
+            crate::expr_shape::ExprShapeContext::new(Some(&signatures), Some(&representations), Some(&semantic.facts)));
+        assert_eq!(actual.java_ty, JavaType::Named { name: "java.nio.ByteBuffer".into(), args: Vec::new() });
+        assert!(actual.nominal_java_ty.is_none(), "actual native result needs no duplicate descriptor");
+        let converted = crate::conversion_lowering::apply_slot_expr_conversion(
+            crate::rust_ir::RustExpr::Var("actual_bound".into()),
+            &plan_slot_conversion(actual, Slot::Argument(target), &semantic.facts),
+        );
+        let text = crate::emit::emit_expr(&converted);
+        assert!(text.contains("Some") && text.contains("&actual_bound"), "{text}");
+        assert!(!text.contains("let _java_value") && !text.contains("&ByteBuffer"), "{text}");
+    }
+
+    #[test]
+    fn native_carrier_alias_requires_current_typed_native_authority_and_exact_storage() {
+        use crate::facts::{ExternalCrateConstructorMappingFact, ExternalCrateTypeMappingFact, FactProvenance};
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let actual = shape("java.nio.ByteBuffer", false, OwnershipShape::Owned);
+        let target = shape("ByteBuffer", false, OwnershipShape::SharedBorrow);
+        assert!(native_shared_carrier_alias_value_abi_is_identical(&actual, &target, &facts));
+        assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &target, &FactSet::default()));
+        for axis in 0..9 {
+            let mut changed = target.clone();
+            match axis {
+                0 => changed.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, true),
+                1 => changed.nested_native_allocations.push((vec![0], crate::storage_strategy::StoragePlacement::new(true, true, true))),
+                2 => changed.erased_reference_storage.require_canonical_at(&[0]),
+                3 => changed.view = ViewShape::ErasedObjectView,
+                4 => changed.nominal_java_ty = Some(JavaType::Named { name: "__java_type_parameter_0".into(), args: Vec::new() }),
+                5 => changed.java_ty = JavaType::Named { name: "ByteBuffer".into(), args: vec![JavaType::String] },
+                6 => changed.nominal_java_ty = Some(JavaType::Named { name: "foreign.ByteBuffer".into(), args: Vec::new() }),
+                7 => changed.nominal_java_ty = Some(JavaType::Named { name: "ByteBuffer".into(), args: vec![JavaType::String] }),
+                _ => changed.dispatch = DispatchShape::ErasedObject,
+            }
+            assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &changed, &facts), "axis{axis}");
+        }
+        let binder = shape("__java_type_parameter_0", false, OwnershipShape::SharedBorrow);
+        assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &binder, &facts));
+        assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &shape("foreign.ByteBuffer", false, OwnershipShape::SharedBorrow), &facts));
+        let parsed = crate::parser::parse_java_source("class ByteBuffer {}");
+        let mut source = facts.clone();
+        source.extend_from(crate::resolve::declaration_facts_from_program(&parsed.program));
+        assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &target, &source));
+        for owner in ["ByteBuffer", "java.nio.ByteBuffer"] {
+            for provenance in [FactProvenance::UserOverride, FactProvenance::ExternalLibraryPack] {
+                for constructor in [false, true] {
+                    let mut replaced = facts.clone();
+                    if constructor {
+                        replaced.external_crate_constructor_mapping_facts.push(ExternalCrateConstructorMappingFact {
+                            pack_name: None, type_name: owner.into(), arg_count: 0,
+                            rust_type_name: Some("ByteBuffer".into()), rust_name: "new".into(), provenance,
+                        });
+                    } else {
+                        replaced.external_crate_type_mapping_facts.push(ExternalCrateTypeMappingFact {
+                            type_name: owner.into(), rust_type_name: "ByteBuffer".into(), reference_identity_method: None, provenance,
+                        });
+                    }
+                    assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &target, &replaced));
+                }
+            }
+        }
+        let mut no_signatures = facts.clone();
+        no_signatures.facade_abi_facts.retain(|row| row.key.owner_type() != "java.nio.ByteBuffer");
+        assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &target, &no_signatures));
+        let mut selected_override = facts.clone();
+        let mut replacement = selected_override.facade_abi_facts.iter().find(|row| row.key.owner_type() == "java.nio.ByteBuffer").unwrap().clone();
+        replacement.provenance = FactProvenance::UserOverride;
+        selected_override.facade_abi_facts.push(replacement);
+        assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &target, &selected_override));
+    }
+
+    #[test]
+    fn native_alias_witness_requires_executable_instance_receiver_not_static_key() {
+        use crate::facts::{CallableKind, FactProvenance, ReceiverAbi, Staticness};
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let actual = shape("java.nio.ByteBuffer", false, OwnershipShape::Owned);
+        let target = shape("ByteBuffer", false, OwnershipShape::SharedBorrow);
+        let eligible = |row: &crate::facts::FacadeAbiFact| {
+            row.provenance == FactProvenance::BuiltinExternalModel
+                && row.key.owner_type() == "java.nio.ByteBuffer"
+                && row.key.kind() == CallableKind::Method
+                && row.key.params().is_empty() && row.args.is_empty()
+        };
+        let witnesses = facts.facade_abi_facts.iter().filter(|row|
+            eligible(row) && row.receiver == ReceiverAbi::BorrowedSelf).collect::<Vec<_>>();
+        assert!(!witnesses.is_empty(), "actual builtin receiver ABI inventory");
+        assert!(witnesses.iter().all(|row| row.key.staticness() == Staticness::Unknown),
+            "stdlib family lookup keys intentionally leave Java staticness unknown");
+        let declared = witnesses.iter().find(|row| row.key.member_name() == "remaining").unwrap();
+        let selected = facts.facade_abi_for_external_call("java.nio.ByteBuffer", "remaining", 0, &[]).unwrap();
+        assert_eq!(selected.key.owner_type(), "ByteBuffer", "actual builtin lookup selects the imported owner family");
+        assert_ne!(selected, *declared, "qualified and selected owner keys are distinct");
+        let mut normalized = selected.clone();
+        normalized.key = normalized.key.with_owner_type("java.nio.ByteBuffer");
+        assert_eq!(&normalized, *declared, "only the authenticated owner spelling may differ");
+        assert!(native_shared_carrier_alias_value_abi_is_identical(&actual, &target, &facts));
+
+        let mut static_keys = facts.clone();
+        for row in static_keys.facade_abi_facts.iter_mut().filter(|row| eligible(row)) {
+            row.key = crate::facts::CallableKey::method(row.key.owner_type(), row.key.member_name(), Staticness::Static, 0);
+        }
+        assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &target, &static_keys),
+            "an explicit static key cannot supply an instance value witness");
+        for receiver in [ReceiverAbi::AssociatedFunction, ReceiverAbi::FreeFunction] {
+            let mut associated = facts.clone();
+            for row in associated.facade_abi_facts.iter_mut().filter(|row| eligible(row)) {
+                row.receiver = receiver;
+            }
+            assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &target, &associated),
+                "Unknown keys alone grant no executable instance receiver: {receiver:?}");
+        }
+        let mut mismatched = facts.clone();
+        mismatched.facade_abi_facts.retain(|row| row.key.owner_type() != "java.nio.ByteBuffer"
+            || row.key.member_name() == "remaining");
+        for row in mismatched.facade_abi_facts.iter_mut().filter(|row|
+            row.key.owner_type() == "ByteBuffer" && row.key.member_name() == "remaining")
+        {
+            row.result = crate::facts::ResultAbi::OptionWrapped;
+        }
+        assert_eq!(mismatched.facade_abi_for_external_call("java.nio.ByteBuffer", "remaining", 0, &[]).unwrap().result,
+            crate::facts::ResultAbi::OptionWrapped, "exercise the actual selected imported row");
+        assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &target, &mismatched),
+            "owner normalization must not hide a different selected result ABI");
+    }
+
+    #[test]
+    fn admitted_native_alias_family_requires_real_source_binder_alpha_hygiene() {
+        use crate::facts::FactProvenance;
+        use crate::instantiated_native_ancestry::{OriginalTypeNameBinding as Binding,
+            OriginalTypeNameRole as Role,OriginalTypeNameScopes};
+        let facts=crate::stdlib::rust_stdlib_signature_facts();
+        let mut families=std::collections::BTreeSet::new();
+        for capability in &facts.type_capability_overrides {
+            let qualified=&capability.type_name;
+            if capability.provenance!=FactProvenance::BuiltinExternalModel
+                || capability.copy!=Some(false) || capability.clone!=Some(true)
+                || !qualified.contains('.') {continue;}
+            let imported=qualified.rsplit('.').next().unwrap();
+            let actual=shape(qualified,false,OwnershipShape::Owned);
+            let target=shape(imported,false,OwnershipShape::SharedBorrow);
+            if native_shared_carrier_alias_value_abi_is_identical(&actual,&target,&facts) {
+                families.insert((qualified.clone(),imported.to_string()));
+            }
+        }
+        assert_eq!(families,std::collections::BTreeSet::from([
+            ("java.nio.ByteBuffer".into(),"ByteBuffer".into()),
+        ]),"changes to the positive native family require a new scope census");
+        for (qualified,imported) in families {
+            assert!(crate::platform_type_parameter_requires_distinct_identity(&imported),
+                "admitted imported name must be alpha-separated from source binders: {imported}");
+            let source=format!("class Scoped<{imported}> {{ {imported} identity({imported} value){{return value;}} {qualified} nativeIdentity({qualified} value){{return value;}} }}");
+            let mut parsed=crate::parser::parse_java_source(&source);
+            assert!(!parsed.diagnostics.has_errors());
+            let original_binding={
+                let names=OriginalTypeNameScopes::from_original_units(&[&parsed.program]).unwrap();
+                names.bind_name("Scoped",None,None,&imported,Role::Header).unwrap()
+            };
+            assert!(matches!(&original_binding,Binding::Binder(id) if id.java_name()==imported),
+                "actual lexical type parameter, not a manually manufactured alpha token");
+            assert!(crate::prepare_program_after_parse_implementation(&mut parsed.program,&source).is_empty());
+            let owner=&parsed.program.types[0];
+            assert_ne!(owner.type_params[0],imported);
+            let method=owner.members.iter().find_map(|member|match member {
+                crate::java_ir::Member::Method(method) if method.name=="identity"=>Some(method),_=>None,
+            }).unwrap();
+            assert_eq!(method.params[0].ty,JavaType::Named{name:owner.type_params[0].clone(),args:vec![]});
+            assert_eq!(method.return_type,method.params[0].ty);
+            let mut binder=RustSlotShape::for_storage(method.params[0].ty.clone());
+            binder.ownership=OwnershipShape::SharedBorrow;
+            let native=shape(&qualified,false,OwnershipShape::Owned);
+            assert!(!native_shared_carrier_alias_value_abi_is_identical(&native,&binder,&facts));
+            assert!(!native_shared_carrier_alias_value_abi_is_identical(&binder,&native,&facts));
+            let native_method=owner.members.iter().find_map(|member|match member {
+                crate::java_ir::Member::Method(method) if method.name=="nativeIdentity"=>Some(method),_=>None,
+            }).unwrap();
+            assert_eq!(native_method.params[0].ty,JavaType::Named{name:qualified.clone(),args:vec![]});
+            assert!(native_shared_carrier_alias_value_abi_is_identical(&native,
+                &shape(&imported,false,OwnershipShape::SharedBorrow),&facts),
+                "the independent actual native alias remains eligible");
+        }
+    }
+
+    #[test]
+    fn synthetic_unit_facade_conversion_remains_a_distinct_contract() {
+        let actual = shape("SourceFacade", false, OwnershipShape::Owned);
+        let target = shape("ReadableFacade", false, OwnershipShape::SharedBorrow);
+        assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &target, &FactSet::default()));
+        let expression = crate::coercion::apply_coercions(
+            crate::rust_ir::RustExpr::Var("source".into()),
+            &[crate::coercion::Coercion::BorrowConcreteFacade { target_type: "ReadableFacade".into() }],
+        );
+        assert_eq!(crate::emit::emit_expr(&expression), "{ let _java_value = source; &ReadableFacade }");
+    }
+}

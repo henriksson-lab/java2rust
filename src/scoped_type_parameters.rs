@@ -801,6 +801,87 @@ mod tests {
         assert!(prepare_alpha(&mut parsed.program,scopes,&mut names).is_empty());parsed.program
     }
     #[test]
+    fn native_bytebuffer_binders_keep_original_scoped_identity() {
+        use crate::instantiated_native_ancestry::{OriginalTypeNameBinding as Binding,
+            OriginalTypeNameRole as Role,OriginalTypeNameScopes};
+        let source=r#"class BoundProbe<ByteBuffer extends java.nio.ByteBuffer> {
+ static int read(java.nio.ByteBuffer value){return value.remaining();}
+ int pass(ByteBuffer value){return read(value);}
+}
+class CastProbe<ByteBuffer> {
+ ByteBuffer toBinder(java.nio.ByteBuffer value){return (ByteBuffer)(Object)value;}
+ java.nio.ByteBuffer toNative(ByteBuffer value){return (java.nio.ByteBuffer)(Object)value;}
+}
+class Scoped<ByteBuffer> {
+ ByteBuffer field;
+ <ByteBuffer> ByteBuffer method(ByteBuffer value){return value;}
+ <ByteBuffer> Scoped(ByteBuffer value){}
+}"#;
+        let raw=crate::parser::parse_java_source(source).program;
+        let scoped=&raw.types[2];
+        let method=scoped.members.iter().find_map(|m|if let Member::Method(m)=m{Some(m)}else{None}).unwrap();
+        let ctor=scoped.members.iter().find_map(|m|if let Member::Constructor(c)=m{Some(c)}else{None}).unwrap();
+        let names=OriginalTypeNameScopes::from_original_units(&[&raw]).unwrap();
+        let class_id=names.bind_name("Scoped",None,None,"ByteBuffer",Role::Header).unwrap();
+        let method_id=names.bind_name("Scoped",Some(method),None,"ByteBuffer",Role::Header).unwrap();
+        let ctor_id=names.bind_name("Scoped",None,Some(ctor),"ByteBuffer",Role::Header).unwrap();
+        assert!(matches!(&class_id,Binding::Binder(id) if id.java_name()=="ByteBuffer"));
+        assert!(matches!(&method_id,Binding::Binder(id) if id.java_name()=="ByteBuffer"));
+        assert!(matches!(&ctor_id,Binding::Binder(id) if id.java_name()=="ByteBuffer"));
+        assert_ne!(class_id,method_id);assert_ne!(class_id,ctor_id);assert_ne!(method_id,ctor_id);
+        let scopes=original_scopes_for_programs(&[&raw]).unwrap();
+        assert!(scopes.class_rename(scoped,0).unwrap().matches_class(scoped,0));
+        assert!(scopes.method_rename(method,0).unwrap().matches_method(method,0));
+        assert!(scopes.constructor_rename(ctor,0).unwrap().matches_constructor(ctor,0));
+        let mut prepared=original_alpha(source);
+        for ty in &prepared.types {assert_ne!(ty.type_params[0],"ByteBuffer");}
+        let bound=&prepared.types[0];
+        assert_eq!(bound.type_param_bounds[0],Some(crate::parser::parse_hierarchy_type("java.nio.ByteBuffer")));
+        let read=bound.members.iter().find_map(|m|match m{Member::Method(m)if m.name=="read"=>Some(m),_=>None}).unwrap();
+        let pass=bound.members.iter().find_map(|m|match m{Member::Method(m)if m.name=="pass"=>Some(m),_=>None}).unwrap();
+        assert_eq!(named(&read.params[0].ty),"java.nio.ByteBuffer");
+        assert_eq!(named(&pass.params[0].ty),bound.type_params[0]);
+        let cast=&prepared.types[1];
+        for member in &cast.members {
+            let Member::Method(method)=member else{continue};
+            let Stmt::Return(Some(Expr::Cast{ty,expr,..}))=&method.body.as_ref().unwrap().statements[0]else{panic!("original cast");};
+            assert!(matches!(expr.as_ref(),Expr::Cast{..}),"Object cast remains present");
+            if method.name=="toBinder" {
+                assert_eq!(named(&method.return_type),cast.type_params[0]);
+                assert_eq!(named(ty),cast.type_params[0]);
+                assert_eq!(named(&method.params[0].ty),"java.nio.ByteBuffer");
+            }else{
+                assert_eq!(named(&method.return_type),"java.nio.ByteBuffer");
+                assert_eq!(named(ty),"java.nio.ByteBuffer");
+                assert_eq!(named(&method.params[0].ty),cast.type_params[0]);
+            }
+        }
+        let scoped=&prepared.types[2];
+        let Member::Field(field)=&scoped.members[0]else{panic!("field");};
+        assert_eq!(named(&field.ty),scoped.type_params[0]);
+        let method=scoped.members.iter().find_map(|m|if let Member::Method(m)=m{Some(m)}else{None}).unwrap();
+        let ctor=scoped.members.iter().find_map(|m|if let Member::Constructor(c)=m{Some(c)}else{None}).unwrap();
+        assert_ne!(method.type_params[0],scoped.type_params[0]);
+        assert_ne!(ctor.type_params[0],scoped.type_params[0]);
+        assert_ne!(method.type_params[0],ctor.type_params[0]);
+        assert_eq!(named(&method.params[0].ty),method.type_params[0]);
+        assert_eq!(named(&method.return_type),method.type_params[0]);
+        assert_eq!(named(&ctor.params[0].ty),ctor.type_params[0]);
+        let catalog=BinderCatalog::collect(&mut prepared);
+        let mut replay=raw.clone();
+        assert!(catalog.normalize(&mut replay).is_empty());
+        assert_eq!(replay,prepared,"raw sibling replays the same original binder-index recipe");
+        // This is preparation identity coverage, not bounded native class delivery.
+    }
+
+    #[test]
+    fn imported_native_bytebuffer_without_binders_is_unchanged() {
+        let source="import java.nio.ByteBuffer; class Positive { ByteBuffer pass(ByteBuffer value){return value;} java.nio.ByteBuffer qualified(java.nio.ByteBuffer value){return value;} }";
+        let raw=crate::parser::parse_java_source(source).program;
+        assert_eq!(original_alpha(source),raw);
+    }
+
+    #[test]
     fn rebuilt_original_recipe_reuses_own_names_and_distinguishes_overloaded_declarations() {
         let source="class Token{} class TokenMethod{} class TokenConstructor{} class O<Token>{<Token>Token f(Token x,int y){return x;} <Token>Token f(int x,Token y){return y;} <Token>O(Token x){}}";
         let expected=original_alpha(source);let mut prepared=expected.clone();let catalog=BinderCatalog::collect(&mut prepared);

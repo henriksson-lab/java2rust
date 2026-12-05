@@ -1051,6 +1051,51 @@ COHORTS['native-codec-hex-nullable-plain'] = {
         'source_charset_short_name_keeps_precedence_over_the_native_qualified_owner',
     ],
 }
+COHORTS['native-codec-hex-carrier-borrow'] = {
+    'native_facade_borrow_contracts': None,
+    'native_byte_buffer_views_contracts': None,
+    'native_plain_facade_receiver_contracts': None,
+}
+UNIT_CONTRACTS['native-codec-hex-carrier-borrow'] = [
+    'conversion_plan::native_shared_carrier_alias_contracts::' + name for name in (
+        'selected_native_carrier_alias_preserves_owned_temporary_and_nullable_borrows',
+        'native_alias_redundant_nominal_matrix_preserves_required_and_nullable_borrows',
+        'actual_solved_facade_formal_and_factory_keep_same_native_owner_with_nominal_receipt',
+        'native_carrier_alias_requires_current_typed_native_authority_and_exact_storage',
+        'native_alias_witness_requires_executable_instance_receiver_not_static_key',
+        'admitted_native_alias_family_requires_real_source_binder_alpha_hygiene',
+        'synthetic_unit_facade_conversion_remains_a_distinct_contract',
+    )
+] + [
+    'conversion_plan::mapped_numeric_nominal_abi_contracts::' + name for name in (
+        'mapped_numeric_nominal_abi_keeps_selected_short_and_qualified_values',
+        'mapped_numeric_nominal_abi_denies_source_and_distinct_java_mapping_owners',
+        'mapped_numeric_nominal_abi_requires_generic_args_and_complete_value_carrier',
+        'mapped_numeric_nominal_abi_requires_positive_selected_type_mapping',
+        'mapped_numeric_nominal_abi_borrowed_element_keeps_checked_value',
+        'mapped_numeric_nominal_abi_source_element_never_claims_mapped_policy',
+        'mapped_numeric_nominal_abi_preserves_legacy_nonmapped_source_alias_proof',
+    )
+] + [
+    'conversion_plan::stream_alias_contracts::' + name for name in (
+        'native_stream_alias_reborrows_the_actual_value_without_a_facade_marker',
+        'native_stream_alias_preserves_item_storage_and_independent_null_adapters',
+        'native_stream_alias_refuses_source_raw_binder_foreign_and_replaced_owners',
+    )
+
+] + [
+    'slot_render::native_byte_buffer_alias_render_contracts::default_byte_buffer_qualified_owner_renders_same_carrier_and_null_borrow_slots',
+    'slot_render::native_byte_buffer_alias_render_contracts::byte_buffer_alias_render_respects_source_foreign_and_selected_backends',
+    'scoped_type_parameters::tests::native_bytebuffer_binders_keep_original_scoped_identity',
+    'scoped_type_parameters::tests::imported_native_bytebuffer_without_binders_is_unchanged',
+    'lower::native_facade_borrow_contracts::original_native_facade_arguments_borrow_their_completed_temporary_headers',
+    'lower::native_facade_borrow_contracts::original_native_getter_argument_retains_checked_borrowed_header',
+    'coercion::native_borrowed_element_identity_contracts::native_alias_element_identity_keeps_required_check_and_nullable_carrier',
+    'coercion::native_borrowed_element_identity_contracts::actual_source_map_getter_and_solved_formal_preserve_selected_reference',
+    'coercion::native_borrowed_element_identity_contracts::native_element_identity_refuses_source_binder_backend_and_physical_changes',
+    'coercion::native_borrowed_element_identity_contracts::mapped_element_identity_retains_its_separate_selected_policy',
+    'coercion::tests::borrow_producers_record_borrow_shapes_for_idempotence',
+]
 COHORTS['native-codec-hex-nullable-plain-tail'] = {name: COHORTS['native-codec-hex-nullable-plain'][name] for name in ('null_diagnostic_contracts', 'native_charset_contracts')}
 COHORTS['native-codec-hex-nullable-plain-charset-tail'] = {'native_charset_contracts': COHORTS['native-codec-hex-nullable-plain']['native_charset_contracts']}
 UNIT_CONTRACTS['native-codec-hex-nullable-plain'] = [

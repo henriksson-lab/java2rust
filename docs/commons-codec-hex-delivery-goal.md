@@ -60,3 +60,10 @@ final guards and all children reaped. Exact paths/hashes, remaining admission
 counters and next observer-baseline step are recorded in
 `docs/commons-codec-hex-native-boundaries-audit.md`. This is not whole-Hex parity
 or completion; the original goal and remaining requirements are unchanged.
+
+Checkpoint 2026-12-05: carrier R5 passes 28 compiler contracts and three native
+hosts. Complete pinned production+V3 observer compilation passes. Native diagnostic
+reaches 11,773 rows: 11,771 match Java; two helpful NPE messages differ, then a charset
+exception escapes its correct catch. Java completes 12,150 rows. Full parity and
+admission remain unfinished. Exact receipts and next repairs are in the boundary
+audit; original scope and completion requirements are unchanged.

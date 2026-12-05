@@ -15749,10 +15749,10 @@ fn apply_borrowed_element_target_view(
     if let Some(projected) = apply_required_borrowed_element_target_view(&expr, policy) {
         return projected;
     }
-    // The facts-aware planner proved the same selected mapped value ABI.
+    // The facts-aware planner proved the same selected native or mapped ABI.
     // The checked borrow above already produced that value; do not discard
     // it and borrow a nominal facade marker just because Java spelling differs.
-    if policy.mapped_value_abi_matches() { return expr; }
+    if policy.selected_value_abi_matches() { return expr; }
     match &policy.target().dispatch {
         DispatchShape::DynTrait { trait_name } => {
             let trait_name = normalize_emitted_java_type_name(trait_name);
@@ -19162,6 +19162,10 @@ mod nominal_downcast_target_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "coercion_native_borrowed_element_identity_tests.rs"]
+mod native_borrowed_element_identity_contracts;
 
 #[cfg(test)]
 mod tests {

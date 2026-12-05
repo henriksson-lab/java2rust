@@ -24,11 +24,15 @@ class RankingProbeGuards(unittest.TestCase):
             callers = self.directory(probe)
             callers.mkdir(parents=True, exist_ok=True)
             simple = name.rsplit('.', 1)[-1]
-            (callers / (simple + '.java')).write_text('class ' + simple + ' {}\n')
+            if probe == 'codec-hex':
+                (callers / (simple + '.java')).write_bytes(
+                    (SCRIPT.parent / 'corpus-observers/CodecHexOracle.java').read_bytes())
+            else:
+                (callers / (simple + '.java')).write_text('class ' + simple + ' {}\n')
             (callers / rust).write_text('fn main() {}\n')
 
     def directory(self, probe):
-        if probe == 'codec-binary':
+        if probe in ('codec-binary', 'codec-hex'):
             return self.repo / 'scripts/corpus-observers'
         return (self.repo / 'tests/corpus/rng/client-api-acceptance'
                 if probe in ('rng-scalar', 'rng-stream', 'rng-provider') else self.callers)
@@ -55,6 +59,11 @@ class RankingProbeGuards(unittest.TestCase):
             result['original_declarations']['input_count'] = 10
             result['original_declarations']['counts']['production'] = dict(type=7, field=13, constructor=8, method=15)
             result['pipeline_summary']['files'] = '10'
+        if probe == 'codec-hex':
+            result['sources'] = {name: {} for name in VERIFIER.CODEC_HEX_SOURCES}
+            result['original_declarations']['input_count'] = 11
+            result['original_declarations']['counts']['production'] = dict(type=8, field=13, constructor=12, method=32)
+            result['pipeline_summary']['files'] = '11'
         return result
 
     def select(self, packet, probe):
@@ -237,6 +246,86 @@ class RankingProbeGuards(unittest.TestCase):
                 packet['original_declarations']['counts']['production']['constructor'] = 9
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 self.select(packet, 'codec-binary')
+
+    def test_hex_fixed_observer_requires_exact_ten_file_scope_and_declarations(self):
+        self.assertEqual(VERIFIER.probe_corpus('codec-hex'),
+                         ('commons-codec-hex-1.17.1', '965109705c5236b05011e1c45f47d991abfa521e'))
+        self.assertEqual(self.select(self.packet('codec-hex'), 'codec-hex'),
+                         ('org.apache.commons.codec.binary.CodecHexOracle',
+                          self.repo / 'scripts/corpus-observers/CodecHexOracle.java',
+                          self.repo / 'scripts/corpus-observers/codec_hex.rs', 'CODEC_HEX12150'))
+        self.assertEqual(VERIFIER.probe_launches('codec-hex'), (('default', ()),))
+        self.assertEqual(len(VERIFIER.CODEC_HEX_SOURCES), 10)
+        for change in ('wrong_directory', 'missing', 'extra', 'hash', 'staged', 'count',
+                       'wrong_source', 'type', 'field', 'constructor', 'method', 'observer_census'):
+            packet = self.packet('codec-hex')
+            key = next(iter(packet['extensions']))
+            if change == 'wrong_directory':
+                packet['extensions'][key]['path'] = str(self.callers / 'CodecHexOracle.java')
+            elif change == 'missing':
+                packet['extensions'].clear()
+            elif change == 'extra':
+                packet['extensions']['acceptance/Other.java'] = packet['extensions'][key]
+            elif change == 'hash':
+                packet['extensions'][key]['sha256'] = '0' * 64
+            elif change == 'staged':
+                (self.base / 'staged' / key).write_text('changed')
+            elif change == 'count':
+                packet['sources'].pop(next(iter(packet['sources'])))
+            elif change == 'wrong_source':
+                packet['sources'].pop('src/main/java/org/apache/commons/codec/binary/Hex.java')
+                packet['sources']['src/main/java/org/apache/commons/codec/binary/BinaryCodec.java'] = {}
+            elif change == 'observer_census':
+                packet['original_declarations']['counts'].pop('observer')
+            else:
+                packet['original_declarations']['counts']['production'][change] += 1
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                self.select(packet, 'codec-hex')
+        for other in ('codec-binary', 'functional', 'rng-provider'):
+            with self.subTest(other=other), self.assertRaises(RuntimeError):
+                self.select(self.packet(other), 'codec-hex')
+            with self.subTest(other=other), self.assertRaises(RuntimeError):
+                self.select(self.packet('codec-hex'), other)
+        # A self-consistent new hash cannot silently replace the fixed version.
+        packet = self.packet('codec-hex')
+        key, row = next(iter(packet['extensions'].items()))
+        original = Path(row['path'])
+        original.write_bytes(original.read_bytes() + b'// changed observer\n')
+        row['sha256'] = VERIFIER.sha(original)
+        (self.base / 'staged' / key).write_bytes(original.read_bytes())
+        with self.assertRaisesRegex(RuntimeError, 'Fixed Hex observer bytes differ'):
+            self.select(packet, 'codec-hex')
+
+    def test_hex_requires_complete_nonempty_rows_exact_parity_and_fixed_launch(self):
+        valid = b''.join(('row/%d=value\n' % i).encode() for i in range(12150))
+        self.assertEqual(VERIFIER.verify_probe_output(valid, valid, 'codec-hex'), 12150)
+        good = dict(arguments=[], original=valid, native=valid, original_stderr=b'', native_stderr=b'')
+        self.assertEqual(VERIFIER.verify_case_outputs({'default': good}, 'codec-hex'), (valid, valid))
+        for output in (b'', b'0\n', valid[:-1], valid + b'extra=value\n',
+                       b'\n'.join(valid.splitlines()[:-1]) + b'\n', b'\n' * 12150,
+                       valid.replace(b'row/0=value\n', b'=value\n', 1),
+                       valid.replace(b'row/0=value\n', b'row/0=\n', 1),
+                       valid.replace(b'row/0=value\n', b'row/0\n', 1)):
+            with self.subTest(output_length=len(output)), self.assertRaises(RuntimeError):
+                VERIFIER.verify_probe_output(output, output, 'codec-hex')
+        for change in ('native', 'stderr', 'equal_stderr', 'arguments', 'missing', 'extra', 'short_equal'):
+            outputs = {'default': good.copy()}
+            if change == 'native':
+                outputs['default']['native'] = valid.replace(b'value', b'wrong', 1)
+            elif change == 'stderr':
+                outputs['default']['native_stderr'] = b'warning'
+            elif change == 'equal_stderr':
+                outputs['default'].update(original_stderr=b'warning', native_stderr=b'warning')
+            elif change == 'arguments':
+                outputs['default']['arguments'] = ['extra']
+            elif change == 'missing':
+                outputs.clear()
+            elif change == 'extra':
+                outputs['unchecked'] = good.copy()
+            else:
+                outputs['default'].update(original=b'0\n', native=b'0\n')
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                VERIFIER.verify_case_outputs(outputs, 'codec-hex')
 
     def test_codec_exact_rows_parity_stderr_and_fixed_arguments(self):
         valid = b''.join(('row/%d=value\n' % i).encode() for i in range(6633))

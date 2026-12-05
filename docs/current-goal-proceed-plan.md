@@ -1,15 +1,15 @@
 # Current Goal Proceed Plan
 
-Current override (2026-12-05): the active goal service still tracks the complete
-pinned Commons Codec Hex ten-file Native delivery. The nullable receiver/callback
-batch passes 19 compiler contracts and seven native cases; fresh full ten-file
-compilation passes with all 65 declarations censused. See the current checkpoint
-in `docs/commons-codec-hex-native-boundaries-audit.md` for exact producer/result
-hashes and limitations. Sources are unfrozen and all verification children reaped.
-Next establish the expanded observer's actual generated-code baseline, then repair
-coherent failure families and audit every production body/runtime path. Whole-class
-parity, cast-origin metadata, ByteBuffer Object transport and charset deployment
-review remain unfinished; raw shared-scaffold gap counters have not been waived.
+Current override (2026-12-05): complete pinned ten-file Native Hex remains active.
+Carrier borrowing passes 28 compiler contracts and three native hosts; full
+production+V3 observer compilation passes with all 65 production declarations.
+First native diagnostic reaches 11,773 rows: 11,771 equal Java, two null-alphabet
+NPE messages differ, then a charset exception escapes its correct RuntimeException
+catch. Java completes 12,150 rows; whole parity/admission remains unfinished.
+Next repair exact JDK charset exception metadata/factories and array-load helpful
+null diagnostics with preserved evaluation order, then rerun the full observer.
+See current boundary audit for exact receipts, remaining limits and native evidence.
+All started verification children are reaped. Existing correctness gates remain.
 
 The user requested a different piece; XXHash32 was selected and its objective
 saved in `docs/commons-codec-xxhash32-delivery-goal.md`. Goal creation was rejected

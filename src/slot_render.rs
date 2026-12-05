@@ -3310,6 +3310,17 @@ pub fn native_java_rust_type_policy_with_effective_facts(
     {
         return NativeJavaRustTypePolicy::Direct { ty };
     }
+    // The default native runtime exports ByteBuffer as an alias of its
+    // stateful JavaNioByteBuffer carrier. Qualified facade return descriptors
+    // and imported parameter spellings must render the same owning value.
+    // SOURCE and selected crate mappings were handled above; owner/capability
+    // replacements must retain their independently selected nominal backend.
+    if matches!(ty, JavaType::Named { name, args } if name == "java.nio.ByteBuffer" && args.is_empty())
+        && crate::native_operation_backend::default_owner("java.nio.ByteBuffer", facts.base_facts())
+        && facts.native_shared_reference_carrier(ty)
+    {
+        return NativeJavaRustTypePolicy::Direct { ty: RustType::Named("ByteBuffer".into()) };
+    }
     if let JavaType::Named { name, args } = ty
         && matches!(
             crate::stdlib::canonical_external_receiver_type_key(name).as_str(),
@@ -6723,5 +6734,70 @@ mod native_reflection_constructor_render_contracts {
         let mut custom=f;let mapping=custom.external_crate_type_mapping_facts.iter_mut().find(|r|r.type_name=="Constructor").unwrap();mapping.provenance=crate::facts::FactProvenance::UserOverride;mapping.rust_type_name="CustomConstructor".into();
         assert_ne!(rust_type_for_java_type_with_effective_facts(&java,&EffectiveFacts::new(&custom)),RustType::Named("JavaNativeConstructor".into()));
         assert_ne!(rust_type_for_java_type_with_facts_and_representations(&java,&custom,&RepresentationPlan::default()),RustType::Named("JavaNativeConstructor".into()));
+    }
+}
+
+#[cfg(test)]
+mod native_byte_buffer_alias_render_contracts {
+    use super::*;
+
+    fn shape(owner: &str, nullable: bool, ownership: OwnershipShape) -> RustSlotShape {
+        let ty = JavaType::Named { name: owner.into(), args: Vec::new() };
+        let mut slot = RustSlotShape::for_storage(if nullable { crate::types::nullable_java_type(ty) } else { ty });
+        slot.ownership = ownership;
+        slot
+    }
+    fn render(slot: &RustSlotShape, facts: &FactSet, representations: bool) -> String {
+        crate::emit::emit_type(&if representations {
+            rust_type_for_slot_with_facts_and_representations(slot, facts, &RepresentationPlan::default())
+        } else { rust_type_for_slot_with_facts(slot, facts) })
+    }
+
+    #[test]
+    fn default_byte_buffer_qualified_owner_renders_same_carrier_and_null_borrow_slots() {
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        for representations in [false, true] {
+            for nullable in [false, true] {
+                for ownership in [OwnershipShape::Owned, OwnershipShape::SharedBorrow, OwnershipShape::MutableBorrow] {
+                    let qualified = shape("java.nio.ByteBuffer", nullable, ownership);
+                    let imported = shape("ByteBuffer", nullable, ownership);
+                    assert_eq!(render(&qualified, &facts, representations), render(&imported, &facts, representations),
+                        "{qualified:?}; representations={representations}");
+                }
+            }
+            assert_eq!(render(&shape("java.nio.ByteBuffer", false, OwnershipShape::Owned), &facts, representations), "ByteBuffer");
+        }
+    }
+
+    #[test]
+    fn byte_buffer_alias_render_respects_source_foreign_and_selected_backends() {
+        use crate::facts::{ExternalApiCoverage, ExternalCrateTypeMappingFact, ExternalLibraryMode, ExternalLibraryPackFact, ExternalStringAbi, FactProvenance};
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let qualified = shape("java.nio.ByteBuffer", false, OwnershipShape::Owned);
+        let parsed = crate::parser::parse_java_source("package java.nio; class ByteBuffer {}");
+        let mut source = facts.clone();
+        source.extend_from(crate::resolve::declaration_facts_from_program(&parsed.program));
+        for representations in [false, true] {
+            assert_ne!(render(&qualified, &source, representations), "ByteBuffer");
+            assert_ne!(render(&shape("foreign.ByteBuffer", false, OwnershipShape::Owned), &facts, representations), "ByteBuffer");
+            assert_ne!(render(&shape("__java_type_parameter_0", false, OwnershipShape::Owned), &facts, representations), "ByteBuffer");
+        }
+        let mut selected = facts.clone();
+        selected.external_crate_type_mapping_facts.push(ExternalCrateTypeMappingFact {
+            type_name: "java.nio.ByteBuffer".into(), rust_type_name: "SelectedBuffer".into(),
+            reference_identity_method: None, provenance: FactProvenance::UserOverride,
+        });
+        for representations in [false, true] {
+            assert_ne!(render(&qualified, &selected, representations), "ByteBuffer", "standalone replacement is not native alias authority");
+        }
+        selected.external_library_packs.push(ExternalLibraryPackFact {
+            pack_name: "selected-buffer".into(), package_prefix: "java.nio.ByteBuffer".into(),
+            mode: ExternalLibraryMode::RustCrateMapping, coverage: ExternalApiCoverage::Mapped,
+            rust_target: Some("selected_buffer".into()), string_abi: ExternalStringAbi::Utf8,
+            provenance: FactProvenance::UserOverride,
+        });
+        for representations in [false, true] {
+            assert_eq!(render(&qualified, &selected, representations), "selected_buffer::SelectedBuffer");
+        }
     }
 }

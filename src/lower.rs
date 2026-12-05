@@ -53,6 +53,9 @@ mod native_throwable_ingress_contracts;
 #[path = "lower_native_path_original_contracts.rs"]
 mod native_path_original_contracts;
 #[cfg(test)]
+#[path = "lower_native_facade_borrow_contracts.rs"]
+mod native_facade_borrow_contracts;
+#[cfg(test)]
 #[path = "lower_rng_stream_diagnostics.rs"]
 mod rng_stream_diagnostics;
 #[cfg(test)]

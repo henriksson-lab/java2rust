@@ -1,5 +1,201 @@
 # Hex native boundary batch
 
+## Latest verified checkpoint: carrier borrowing (2026-12-05)
+
+Component `/tmp/java2rust-codec-hex-carrier-borrow-component-20261205-r5`
+passes 28 compiler contracts and three native hosts, with actual
+`RUST_MIN_STACK=8388608`, equal final source guards and all children reaped.
+Result SHA256 `609db91ea048174951bbf44ed13f0b0564331818e85db359568d99b8d96e4c7d`.
+Normal CLI `/big/temp/java2rust-codec-hex-carrier-borrow-build-20261205-r5/target/debug/new-java2rust`,
+SHA256 `5e4e8305b0b5062d75bcb4dfd5ea26c3b015d7b332cd3cf7f5e33f1473611984`;
+regular rlib SHA256 `1f87ca0c0c756af72748d22eae8e7ae3088768d9b90b4c10de2613c18ad0b8af`.
+Native tests cover temporary/named/nullable ByteBuffer arguments, evaluation order,
+factory failures, Map getter state/identity/replacement, backing/view cursor and
+facade receiver preservation. Staged headers and validated redundant nominal
+metadata are preserved; Native/Mapped identity reuse follows existing null recovery.
+
+`/big/temp/java2rust-codec-hex-observer-v3-baseline-20261205-r1` passes original
+javac, independent census of all 65 production declarations plus 40 observer
+declarations, all eleven-file generation and whole generated Rust compilation
+with zero errors. Guards/reaping pass. Result SHA256
+`568b40f063c74eaa5f47c37f8e832ff447d4f8d950379a4e82f33ba609827f55`.
+
+First fixed diagnostic execution
+`/big/temp/java2rust-codec-hex-observer-v3-parity-20261205-r1` builds the native
+executable but fails runtime execution: 11,773 native rows, 11,771 matching Java's
+corresponding prefix. Two null-alphabet NPE text rows differ (`Java null receiver`
+versus `Cannot load from char array because "<parameter4>" is null`). It then lets
+UnsupportedCharsetException escape the correct RuntimeException catch because
+native charset factories/catalog lack its qualified class identity and ancestry.
+Java completes 12,150 rows; the remaining 377 rows are unverified natively.
+Result SHA256 `a801359daee138b188b2ae0c178b2f95d86330a1aa4efd2e77fa6b02d72c3874`;
+final guards/reaping pass. Native source/dep-info and ELF linkage checks run;
+recorded libraries are libgcc_s, libm, libc and the Linux loader. This diagnostic
+is not whole-class parity or body admission, and existing acceptance gates remain.
+
+Next repair exact JDK charset exception metadata/factories (qualified-only catalog
+entries, preserving SOURCE lookalikes) and source array-load null diagnostics
+without changing the already-correct array/index evaluation order. Then compare
+the entire observer. Cast-origin metadata, ByteBuffer Object transport and remaining
+runtime/data/body admission stay explicit; Hex remains incomplete. Preserve the
+unrelated unverified array-erasure candidate. The earlier failed gates below are
+historical preparation, not current success claims.
+
+## Expanded observer baseline and next repair (2026-12-05)
+
+`/big/temp/java2rust-codec-hex-observer-v2-baseline-20261205-r1` is terminal
+FAIL_DIAGNOSTIC_NOT_ACCEPTANCE, with final guards equal and all started children
+reaped. Result SHA256:
+`663008aefbd51ca6712db1685565dc229b3e7f1545fe0cb2d469946b40269452`.
+The authenticated R11 producer generated all eleven inputs: the untouched ten-file
+production packet plus observer v2. Original javac and independent census pass:
+65 production declarations, plus two observer types, one field and 37 methods.
+Rust compilation reports exactly two E0423 errors, both in the observer's
+`buffer_backing_relations` method: read-only/direct temporary ByteBuffers are
+converted to `Some({ let _java_value = bound; &ByteBuffer })`, incorrectly
+replacing the retained stateful value with a synthetic facade marker.
+
+The required rewrite is to retain the staged owning header and pass `Some(&bound)`
+for the duration of the invocation. This is a conversion contract repair: storage
+and borrowed signatures already express the correct ownership and lifetime.
+Prove exact selected native value ABI before ordinary borrowing, preserving
+independent null/ownership adapters, SOURCE/binder/backend exclusions and genuine
+synthetic-unit facade behavior. No ByteBuffer spelling-only exception or generated
+algorithm patch is acceptable. A focused original-Java probe passes; native
+verification of the repair is pending. The first carrier-borrow component run
+(`/tmp/java2rust-codec-hex-carrier-borrow-component-20261205-r1`) ended
+FAIL_PRESERVED with equal guards and all children reaped: twelve preservation
+contracts pass, while two new positive alias tests reject the valid native pair.
+The concrete rejected premise was `Staticness::Instance`; current builtin family
+lookup keys use `Unknown` alongside an explicit executable `BorrowedSelf` ABI.
+The corrected proof accepts that legacy key only with the positive borrowed Rust
+receiver; new negatives exclude explicit static, associated and free functions.
+No normal producer or native execution was built after the failed compiler gate.
+The second component run (R2) is also terminal FAIL_PRESERVED, with twelve
+preservation tests passing and three positive witness tests failing; guards and
+reaping pass. No normal producer/native build followed that failed gate. Cheap
+public metadata diagnostics against the authenticated R11 library then identify
+two further concrete mismatches: qualified lookup selects the short-owner ABI
+row, and qualified/imported owning slots render JavaNioByteBuffer/ByteBuffer even
+though the runtime defines that exact type alias. Evidence:
+`/tmp/codec-hex-alias-proof-diagnostic/RESULT.json` and
+`/tmp/hex-alias-r2-facts-render-diagnostic.txt` (historical compiler metadata only).
+The candidate now normalizes only the authenticated selected row owner while
+comparing every other ABI/key field, and canonically renders the default native
+qualified ByteBuffer after SOURCE/mapping/backend guards. Physical equality
+remains mandatory.
+
+The metadata census at `/tmp/native-alias-metadata-census/RESULT-r4.json` finds
+exactly one eligible qualified/imported family: ByteBuffer, with 19 witness
+spellings. A real historical source-producer probe shows a bounded type variable
+named ByteBuffer can retain its raw name and reach the old facade conversion
+family. The candidate therefore adds ByteBuffer to existing original-BinderId
+alpha preparation. Real class/method/constructor and cast regressions check scoped
+identity, replay, preserved qualified JDK references and rejection of prepared
+binders by the native alias proof. A dynamic family census test requires explicit
+scope review when that eligible family changes. The existing original declaration
+census covers all 105 declarations across the eleven inputs and has zero lexical
+type parameters; this scope repair does not widen the owned observation protocol.
+The historical bounded-native-class Rust trait-bound failure is separate and is
+not claimed repaired by alpha hygiene. R3 passes all twenty compiler contracts and the normal build, but its new native
+fixture still fails generated compilation with three E0423 markers. It is terminal
+FAIL_PRESERVED with equal guards and all children reaped. Result SHA256:
+`f3b3d88bb49fb06dff17249642936b88c89249ef5240dae3bead7c9c5698e04e`.
+R3 CLI SHA256 `26664e9d79774a6178de32f999f6d404340cf7b85a9503c3d724befad1fa367b`,
+regular rlib SHA256 `ba09aebbdc02eb25f586ed249787a6041be8eccd685d7a923aced02fdab8d3d5`.
+This failed cohort is not acceptance evidence.
+
+Cheap source-derived R3-library diagnostics identify the remaining real caller
+mismatch: factory slot nominal=None, while the solved nullable formal retains
+nominal=Some(ByteBuffer). Both name the same independently validated native owner.
+The candidate now reconciles only this redundant nominal metadata in comparison
+clones; foreign/binder/generic nominal descriptors and physical differences still
+reject. Original physical-render equality remains mandatory. New source-solved
+signature and authentic owned-source lowering regressions cover the actual fixture,
+including statement/local/liveness context, rather than only manual slot shapes.
+
+A separate public source-derived Map getter counterexample shows an already checked
+native ByteBuffer reference being discarded in the borrowed-element consumer,
+because its identity flag admitted Rust-crate mappings only. The candidate carries
+a private typed Native-or-Mapped identity receipt into that final view conversion.
+It preserves existing carrier null projection, recovery and unwrap first, and does
+not adopt the historical Source-name identity fallback. New tests cover required
+and nullable references, both alias directions, actual getter/formal slots and
+source/binder/backend/physical exclusions. The native fixture also checks getter
+cursor state, retained identity and replacement; original Java reports zero.
+
+Current-profile owned protocol-only preparation for the small getter probe passes:
+`/tmp/codec-hex-getter-original-r3/RESULT.json`, SHA256
+`74f3ad5f1feab3fe39d68f3d900a0d3cecd45e69bbc90192686df51539232005`.
+The JDK Map declaration return V erases to Object; its instantiated/logical result
+is ByteBuffer, not a new source binder. No observation channel/profile was widened.
+This is preparation, not native execution or parity. The integrated R4 candidate
+runs 28 compiler contracts and three native hosts before broad observer checks.
+R4 is terminal FAIL_PRESERVED with equal guards/reaping: 27 compiler tests pass,
+including both authentic owned-source lowering regressions, and one negative test
+panics because it assumes an erased destination must use BorrowedElement. The
+actual valid planner route is OptionalRustBorrowedFacadeReturn; no native identity
+receipt was granted. Result SHA256:
+`1b878cfe26bfccb8975dcdf3cb4f0c541e4e95a48c002c8ac69c00b459b24e60`.
+The candidate corrects only that negative test to assert absence of the selected
+identity receipt across valid route choices. Production code is unchanged by this
+recipe correction; normal/native stages did not start after R4's compiler failure.
+Fresh R5 verification remains pending.
+
+A read-only audit of a real nullable getter finds no additional double-borrow
+failure. Its existing OptionalProjected loan survives normalization and selects no
+extra target-view adapter; required-target recovery remains separate. Evidence:
+`/tmp/codec-hex-nullable-getter-r3/RESULT.json`, SHA256
+`5e8eac1fffcbb0706ba3a714c5b9b1131babbb3babf4ff4b3045614d7621a537`.
+No extra production change is inferred from an untagged synthetic counterexample.
+
+The current v3 observer is preserved under
+`scripts/corpus-observers/CodecHexOracle.java`, with a thin native bootstrap at
+`scripts/corpus-observers/codec_hex.rs`; that native bootstrap has not executed.
+V3 changes only ten known-null constructor message reports to use the existing
+UTF-16/null-aware text reporter, distinguishing Java null from a String containing
+"null". It retains all 12 constructor paths, six CharEncoding public fields,
+interface entry paths and 12,150 rows. The exact v2 bytes remain in the guarded
+baseline's staged observer. V3 SHA256:
+`329b3db520e8e737f34394283c08597a369963be888b2f8300996f180b4e54c1`.
+Fresh original-only preparation:
+`/tmp/codec-hex-observer-v3-original-20261205-hbz1we81/RESULT.json`, SHA256
+`6ba56097eb64a5b44cbeb8b1da1e75df453b7ebaa4f8d76d33b4bb08fb50e8b6`.
+Two original runs are byte-identical to each other and to v2's recorded stdout,
+with empty stderr and unchanged source/staged/JDK guards. The fixed diagnostic
+lane pins this new hash; twelve Python guard tests pass. This is preparation,
+not native execution or body admission.
+
+The observer-inclusive packet correctly gives `Hex.new_charset` an optional
+Charset argument and retains legal null construction. This closes the earlier
+production-only signature concern at the generation boundary; execution remains
+unverified. Independent emitted-body review found no escaping observer lambdas
+or additional proven reporting-helper defects.
+
+Selected-body admission review of the production-only R5 output traces all 26
+unmodelled-call and 59 unsupported-upcast markers to shared support, with no
+identified production-body use. The 160 type markers are literal `Box<dyn Any>`
+occurrences (136 shared, 24 synthetic interface clone glue). Nine of eleven no-op
+markers are legitimate clone bodies; two are unused synthetic String constructors.
+Actual Hex uses native digit conversion, charset factories, buffer operations and
+real interface dispatch. This bounded review does not waive counters or constitute
+whole-corpus admission. The confirmed runtime mismatch remains wrong-type array
+CCE formatting forwarded by Hex's original exception wrappers. ByteBuffer's
+complete Object class/operation provider is absent, but no current dispatch failure
+has been inferred solely from that absence.
+
+Finite JDK origin preparation:
+`/tmp/codec-hex-origin-evidence-20261205-v8ucnbvt/RESULT.json`, SHA256
+`1122cda0f451cacaa6c8c55959bae395b05f0d99703c0dd3ae3f1e74c56c961f`.
+Two identical 19-row runs with unchanged java/javac/modules/release hashes observe
+all eight primitive types, eight primitive-array types, String and Object in
+java.base with null classloader, plus an explicitly declared nested source control
+in the unnamed module with loader name app under the recorded ordinary classpath
+launch. This is original metadata preparation only, not a widened owned protocol
+or native parity. A future origin formatter must require an explicit deployment
+profile and exact emitted source membership, never infer origin by spelling or
+mistake missing metadata/payload for a proven Java cast failure.
+
 ## Current verified checkpoint: nullable facade receivers and callbacks (2026-12-05)
 
 `/tmp/java2rust-codec-hex-nullable-plain-component-20261204-r11` passes
