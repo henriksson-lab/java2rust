@@ -208,6 +208,42 @@ pub(super) struct PreparedVirtualTextContract {
     header: RustType,
 }
 
+/// A primary unit may repeat part of its owning namespace. Those copies must
+/// agree before either view can supply an authenticated body. Otherwise a
+/// stale primary could donate its ancestor body to a changed support view.
+fn current_declaration<'a>(
+    id: &OriginalDeclarationId,
+    wire: &str,
+    ctx: LowerCtx<'a>,
+) -> Result<&'a TypeDecl, String> {
+    let mut selected: Option<&TypeDecl> = None;
+    for program in [ctx.support_local_type_program, ctx.program] {
+        let mut declarations = program
+            .types
+            .iter()
+            .flat_map(type_decl_and_nested_types)
+            .filter(|candidate| {
+                candidate
+                    .source_names
+                    .as_ref()
+                    .and_then(|names| names.original_declaration.as_ref())
+                    == Some(id)
+            });
+        let Some(current) = declarations.next() else {
+            // A real primary unit need not contain its cross-file ancestors.
+            continue;
+        };
+        if declarations.next().is_some() {
+            return Err("SOURCE Throwable current text owner is duplicated within one view".into());
+        }
+        if current.name != wire || selected.is_some_and(|previous| previous != current) {
+            return Err("SOURCE Throwable current text declaration differs between primary and owning namespace views".into());
+        }
+        selected = Some(current);
+    }
+    selected.ok_or_else(|| "SOURCE Throwable original ancestor has no current declaration".into())
+}
+
 /// No callback ABI or fn-pointer existence is inferred here. The exact
 /// original/current body, ancestry, storage and native backend checks are shared
 /// by early native-call admission and the later actual emission endpoint gate.
@@ -288,8 +324,10 @@ pub(super) fn prepare_current_contract(
         .as_ref()
         .and_then(|names| names.original_declaration.clone());
     for wire in proof.owners() {
-        let current = find_context_type_decl_by_erased_name(ctx, wire)
-            .ok_or("SOURCE Throwable original ancestor has no current declaration")?;
+        let id = expected_owner
+            .as_ref()
+            .ok_or("SOURCE Throwable current ancestry extends beyond its original SOURCE chain")?;
+        let current = current_declaration(id, wire, ctx)?;
         let names = current
             .source_names
             .as_ref()

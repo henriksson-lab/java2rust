@@ -134,8 +134,103 @@ fn source_init_cause_exports_existing_owner_before_calling_native_state() {
         "{output}"
     );
     assert!(
-        !output.contains(".__java_super") && !output.contains("Arc::new("),
+        !output.contains(".__java_super")
+            && !output.contains("Arc::new(")
+            && !output.contains("Rc::new("),
         "export original SOURCE header: {output}"
+    );
+}
+
+#[test]
+fn source_capture_materializes_fallible_birth_before_exporting_its_original_owner() {
+    let (ctx, expr, env) = selected(
+        "class Fault extends Exception { Fault(Throwable cause) { super(cause); } } class P { static Fault run(Throwable cause) { return new Fault(cause); } }",
+    );
+    assert!(matches!(expr, Expr::New { .. }));
+    let actual = physical_call_value_shape(&expr, &env, ctx);
+    assert!(source_throwable::authenticated(&actual.java_ty, ctx));
+    assert!(capture_supported(&expr, &actual, &env, ctx));
+    let placement = shared_assignment_slot_storage_placement(&actual, ctx)
+        .expect("fresh SOURCE payload requires its solved canonical storage");
+    let handle = placement.handle_path().expect("owning SOURCE reference");
+    let value = capture(&expr, &actual, &env, ctx, &ExprRefinements::default())
+        .expect("authenticated SOURCE capture");
+    let output = emit::emit_expr(&value);
+    let handle_call = format!("{handle}::new(");
+    assert_eq!(output.matches(handle_call.as_str()).count(), 1, "{output}");
+    let constructor = output.find("Fault::new").expect("SOURCE constructor");
+    let allocation = output.find(&handle_call).unwrap();
+    assert!(allocation < constructor, "constructor Result belongs inside allocation: {output}");
+    let completion = constructor
+        + output[constructor..].find('?').expect("fallible cause constructor");
+    let open = allocation + handle_call.len() - 1;
+    let mut depth = 0;
+    let close = output[open..]
+        .char_indices()
+        .find_map(|(offset, ch)| {
+            if ch == '(' { depth += 1; }
+            if ch == ')' {
+                depth -= 1;
+                if depth == 0 { return Some(open + offset); }
+            }
+            None
+        })
+        .expect("complete canonical allocation expression");
+    assert!(completion < close, "propagate the constructor Result before allocation: {output}");
+    assert!(output.contains("Into::<JavaException>::into(&"), "{output}");
+    assert!(
+        !output.contains("Into::<JavaException>::into(&Fault::new")
+            && !output.contains(".__java_super")
+            && !output.contains("compile_error!"),
+        "only the original owning header may be exported: {output}"
+    );
+}
+
+#[test]
+fn source_capture_keeps_existing_header_alias_without_a_second_allocation() {
+    let (ctx, expr, env) = selected(
+        "class Fault extends Exception {} class P { static Fault run(Fault original) { return original; } }",
+    );
+    let actual = physical_call_value_shape(&expr, &env, ctx);
+    assert!(capture_supported(&expr, &actual, &env, ctx));
+    let value = capture(&expr, &actual, &env, ctx, &ExprRefinements::default())
+        .expect("retain existing SOURCE owner");
+    let output = emit::emit_expr(&value);
+    assert!(output.contains("Into::<JavaException>::into("), "{output}");
+    assert!(output.contains("original"), "{output}");
+    assert!(
+        !output.contains("Arc::new(")
+            && !output.contains("Rc::new(")
+            && !output.contains("Fault::new")
+            && !output.contains(".__java_super")
+            && !output.contains("compile_error!"),
+        "capture must retain the original alias, not allocate a payload copy: {output}"
+    );
+}
+
+#[test]
+fn source_capture_does_not_wrap_a_constructor_that_already_owns_its_header() {
+    let (ctx, expr, env) = selected(
+        "class Fault extends Exception { static Fault last; Fault() { last = this; } } class P { static Fault run() { return new Fault(); } }",
+    );
+    let fault = find_context_type_decl_by_erased_name(ctx, "Fault").unwrap();
+    assert!(
+        ctx.facts.constructor_self_escapes_for("Fault")
+            || source_constructor_owns_canonical_header(fault, ctx),
+        "escaping this requires the constructor to publish its own canonical header"
+    );
+    let actual = physical_call_value_shape(&expr, &env, ctx);
+    let value = capture(&expr, &actual, &env, ctx, &ExprRefinements::default())
+        .expect("already owning SOURCE construction");
+    let output = emit::emit_expr(&value);
+    assert!(output.contains("Fault::new"), "{output}");
+    assert!(output.contains("Into::<JavaException>::into("), "{output}");
+    assert!(
+        !output.contains("Arc::new(")
+            && !output.contains("Rc::new(")
+            && !output.contains(".__java_super")
+            && !output.contains("compile_error!"),
+        "the constructor already owns the original header: {output}"
     );
 }
 

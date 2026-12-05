@@ -1902,6 +1902,7 @@ pub(crate) struct OriginalTypeCensusReceipt {
     superclass_owners: Vec<OriginalSelectedSuperclassOwner>,
     class_literals: Option<Vec<PreparedClassLiteralIdentity>>,
     constructor_selections: Option<crate::original_java_authority::PreparedOriginalConstructorSelections>,
+    method_selections: Option<crate::original_java_authority::PreparedOriginalMethodSelections>,
 }
 
 /// A captured original TYPE identity and the exact compiler-published operand
@@ -2055,6 +2056,11 @@ pub(crate) struct PreparedOriginalMethod<'a> {
     pub(crate) method: &'a MethodDecl,
 }
 impl PreparedOriginalTypeUnits {
+    /// Original METHOD declaration/access metadata only; no current-body,
+    /// effects, native provider or executable ABI permission is implied.
+    pub(crate) fn method_selections(&self) -> Option<&crate::original_java_authority::PreparedOriginalMethodSelections> {
+        self._census.method_selections.as_ref()
+    }
     /// Original declaration/access metadata only. Consumers must separately
     /// validate the current body, constructor effects and native implementation.
     pub(crate) fn constructor_selections(&self) -> Option<&crate::original_java_authority::PreparedOriginalConstructorSelections> {
@@ -2278,6 +2284,14 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     units: &mut [(&mut Program, &str)],
     binding: Option<OriginalTypeContextBinding<'_>>,
 ) -> Result<OriginalTypeCensusReceipt, Vec<String>> {
+    let method_selections = (|| -> Result<Option<crate::original_java_authority::PreparedOriginalMethodSelections>, String> {
+        let Some(binding) = binding else { return Ok(None); };
+        if binding.units.len() != units.len() { return Err("METHOD selection path/role census length mismatch".into()); }
+        let inputs = units.iter().zip(binding.units).map(|((program, source), (path, role))|
+            OriginalTypeSelectionInput { path: *path, role: *role, source, program: &**program }
+        ).collect::<Vec<_>>();
+        Ok(Some(binding.context.validate_raw_units(&inputs)?.method_selections()?))
+    })();
     let constructor_selections = (|| -> Result<Option<crate::original_java_authority::PreparedOriginalConstructorSelections>, String> {
         let Some(binding) = binding else { return Ok(None); };
         if binding.units.len() != units.len() {
@@ -2350,6 +2364,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     if !pending.is_empty() { return Err(pending); }
     let class_literals = class_literals.map_err(|reason| vec![reason])?;
     let constructor_selections = constructor_selections.map_err(|reason| vec![reason])?;
+    let method_selections = method_selections.map_err(|reason| vec![reason])?;
     let raw_value_origin_policies = raw_value_origin_policies
         .ok_or_else(|| vec!["raw parser policy requires an exact original-unit census".into()])?;
     fn anonymous_in_expr(expr: &Expr, ids: &mut Vec<crate::original_java_authority::OriginalAnonymousClassId>) {
@@ -2390,7 +2405,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     }).collect();
     let bound_units = units.iter().map(|(program, source)|
         ((**program).clone(), (*source).to_owned())).collect();
-    Ok(OriginalTypeCensusReceipt { frames, source_constants, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners, class_literals, constructor_selections })
+    Ok(OriginalTypeCensusReceipt { frames, source_constants, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners, class_literals, constructor_selections, method_selections })
 }
 /// Exact namespace assembly used by the owning translation entry point.
 #[derive(Debug, Clone, Copy)]

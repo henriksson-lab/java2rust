@@ -2308,6 +2308,7 @@ fn infer_expr_shape_with_context_and_external_index(
     ctx: ExprShapeContext<'_>,
     external_index: Option<&ExternalFactLookupIndex<'_>>,
 ) -> RustSlotShape {
+    if let Some(actual) = native_throwable_text_result_shape(expr, ctx) { return actual; }
     if let Some(actual) = native_throwable_accessor_result_shape(expr, env, ctx) { return actual; }
     if let Expr::Call { receiver: Some(receiver), name, args, .. } = expr
         && crate::native_spliterator_call::Operation::for_call(name, args.len()).is_some()
@@ -3953,6 +3954,23 @@ pub(crate) fn native_functional_call_result_shape(
         sam.returns()?,
     );
     Some(result)
+}
+
+/// Finite original-selected text annotation, before stale facade nullability.
+/// This logical result schema grants no current-body or executable endpoint
+/// permission. Actual lowering independently replays those owning contracts.
+pub(crate) fn native_throwable_text_result_shape(
+    expr: &Expr,
+    ctx: ExprShapeContext<'_>,
+) -> Option<RustSlotShape> {
+    let (slot, lexical) =
+        crate::resolve::resolved_native_throwable_text_operation(expr, ctx.facts?)?;
+    let java = if slot.result_nullability(lexical) == crate::facts::NullabilityState::MaybeNull {
+        crate::types::optional_java_type(JavaType::String)
+    } else {
+        JavaType::String
+    };
+    Some(value_shape_or_conservative(ctx, java))
 }
 
 /// A default native Throwable accessor publishes the runtime's actual value

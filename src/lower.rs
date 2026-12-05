@@ -96,6 +96,8 @@ mod source_object_clone;
 mod source_object_text;
 #[path = "lower_native_throwable_constructor.rs"]
 mod native_throwable_constructor;
+#[path = "lower_native_throwable_text.rs"]
+mod native_throwable_text;
 #[path = "lower_source_throwable_virtual_text.rs"]
 mod source_throwable_virtual_text;
 use source_reference_array_element::{source_reference_array_element_plan, lower_source_reference_array_element};
@@ -2753,6 +2755,7 @@ fn collect_source_object_to_string_fallback_items(
         if !type_declares_zero_arg_rust_method(ty, "to_string")
             && source_object_to_string_contract(ty, ctx.support_local_type_program).is_none()
             && !occupied_inherent_methods.contains(&(rust_name.clone(), "to_string".to_string()))
+            && !source_throwable_display::requires_owning_text(ty, ctx)
         {
             let mut method = source_object_to_string_fallback_function();
             if let Some(value) = source_throwable_display::inherent_expr(ty, ctx) {
@@ -2780,7 +2783,9 @@ fn collect_source_object_to_string_fallback_items(
             }));
         }
     }
-    if source_object_needs_display_impl(ty, ctx) {
+    if source_object_needs_display_impl(ty, ctx)
+        && !source_throwable_display::requires_owning_text(ty, ctx)
+    {
         let display_string = source_object_display_string_expr(ty, ctx);
         items.push(RustItem::Impl(RustImpl {
             target: source_object_display_impl_target(ty, ctx),
@@ -4898,6 +4903,11 @@ fn lower_native_string_owned_reference_read(
         // A null refinement may expose a loan, but copying a Java local read
         // starts at its original declared carrier and collision-safe access name.
         (crate::access_lowering::lower_bare_name_with_facts(name, env, ctx.facts), actual.clone())
+    } else if let Some(producer) = lower_source_string_constant_value(expr, env, ctx) {
+        // A selected interned constant is a required reference producer,
+        // independently of nullable mutable-field storage. Local bindings
+        // still win above; copy the actual producer's complete header schema.
+        producer
     } else if let Some(actual) = static_storage_value_shape(expr, env, ctx) {
         (lower_expr_with_refinements(expr, env, ctx, refinements), actual)
     } else if let Some(field) = shared_self_field_read_name_with_ctx(expr, env, ctx) {
@@ -35884,6 +35894,7 @@ fn receiverless_call_reads_self(
 /// use this helper so nested operands cannot drift back to free-function Rust
 /// syntax.
 fn receiverless_instance_call_with_explicit_this(expr: &Expr, ctx: LowerCtx) -> Option<Expr> {
+    if let Some(call) = native_throwable_text::implicit_native_receiver(expr, ctx) { return Some(call); }
     let Expr::Call {
         origin,
         receiver: None,
@@ -41447,6 +41458,7 @@ fn lower_expr_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value, _)) = native_throwable_text::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_throwable_init_cause::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_primitive_array_cast::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_primitive_array_cast::lower_creation(expr, env, ctx, refinements) { return value; }
@@ -71197,6 +71209,9 @@ fn preferred_planned_or_external_call_result_shape(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
+    if let Some(actual) = native_throwable_text::shape(expr, ctx) {
+        return Some(actual);
+    }
     if let Some(actual) = native_spliterator::produced_shape(expr, env, ctx) {
         return Some(actual);
     }
@@ -71308,6 +71323,7 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = native_throwable_text::shape(expr, ctx) { return actual; }
     if let Some(actual) = source_object_text::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = source_default_object_string_call_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_primitive_array_cast::produced_shape(expr, env, ctx) { return actual; }
@@ -74021,6 +74037,7 @@ fn source_method_transitively_needs_outer_handle(
     let mut super_text_needs_identity = false;
     crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
         super_text_needs_identity |= crate::resolve::resolved_native_object_super_text_call(expr, ctx.facts);
+        super_text_needs_identity |= crate::native_throwable_text_operation::current_receiver_needs_owner(expr, ctx.facts);
     });
     let direct = captures_receiver
         || default_equals_needs_identity
@@ -97402,6 +97419,9 @@ fn lower_expr_for_slot_with_refinements_impl(
         .or_else(|| native_primitive_array_cast::lower_factory(expr, env, ctx, refinements))
         .or_else(|| native_primitive_array_cast::lower_copy(expr, env, ctx, refinements))
     { return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts); }
+    if let Some((value, actual)) = native_throwable_text::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some((value, actual)) = native_throwable_init_cause::lower(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }

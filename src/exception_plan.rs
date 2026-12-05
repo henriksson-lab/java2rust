@@ -802,6 +802,15 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
         entry.returns_result = true;
         entry.reasons.push(FallibilityReason::NativeSpliteratorCallThrow);
     }
+    // The real caller can be a deferred lambda without a retained typed body.
+    // Its checked text ABI belongs to that callable, never to its creator.
+    for key in call_graph.native_throwable_text_calls() {
+        let entry = callables.entry(key.clone()).or_default();
+        entry.returns_result = true;
+        if !entry.reasons.contains(&FallibilityReason::NativeThrowableVirtualTextThrow) {
+            entry.reasons.push(FallibilityReason::NativeThrowableVirtualTextThrow);
+        }
+    }
     for key in shaped_immediate_effect_callables(
         program, facts, signatures, representations,
         |expr| matches!(expr, Expr::Call { name, args, .. }

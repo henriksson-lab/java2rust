@@ -2713,7 +2713,8 @@ fn collect_constructor_self_publication_requirements(program: &Program, semantic
     // program or an independent compilation frame.
     let mut native_super_text_calls = BTreeSet::new();
     crate::semantic_analysis::walk_program_exprs(program, &mut |expr| {
-        if crate::resolve::resolved_native_object_super_text_call(expr, semantic_facts) {
+        if crate::resolve::resolved_native_object_super_text_call(expr, semantic_facts)
+            || crate::native_throwable_text_operation::current_receiver_needs_owner(expr, semantic_facts) {
             native_super_text_calls.insert(expr as *const Expr as usize);
         }
     });
@@ -2777,7 +2778,8 @@ fn collect_type_facts(
     let implicit_identity_body = |body: &Block| {
         let mut native_super_text = false;
         crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
-            native_super_text |= crate::resolve::resolved_native_object_super_text_call(expr, program.erasure_facts);
+            native_super_text |= crate::resolve::resolved_native_object_super_text_call(expr, program.erasure_facts)
+                || crate::native_throwable_text_operation::current_receiver_needs_owner(expr, program.erasure_facts);
         });
         native_super_text || crate::semantic_analysis::block_invokes_default_object_equals_on_this(ty, body, program)
     };

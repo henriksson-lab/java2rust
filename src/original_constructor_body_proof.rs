@@ -17,6 +17,17 @@ pub(crate) struct PreparedCurrentConstructorSelection<'a> {
     original: &'a PreparedOriginalConstructorSelection,
     current: &'a Program,
 }
+/// A current expression joined to immutable original METHOD metadata. This
+/// certifies declaration selection, never an executable backend or SOURCE ABI.
+#[derive(Debug)]
+pub(crate) struct PreparedCurrentMethodSelection<'a> {
+    original: &'a crate::original_java_authority::PreparedOriginalMethodSelection,
+}
+impl PreparedCurrentMethodSelection<'_> {
+    pub(crate) fn original_selection(&self) -> &crate::original_java_authority::PreparedOriginalMethodSelection {
+        self.original
+    }
+}
 impl PreparedCurrentConstructorSelection<'_> {
     pub(crate) fn original_selection(&self) -> &PreparedOriginalConstructorSelection { self.original }
     pub(crate) fn current_program(&self) -> &Program { self.current }
@@ -55,6 +66,29 @@ impl PreparedOriginalTypeUnits {
     }
 }
 impl<'a> PreparedConstructorBodyScope<'a> {
+    pub(crate) fn method_selection(&self, owner: &TypeDecl, current: &Expr)
+        -> Result<Option<PreparedCurrentMethodSelection<'a>>, String> {
+        if !self.contains_current_type(owner) { return Ok(None); }
+        let Expr::Call { origin, .. } = current else { return Ok(None); };
+        let Some(site) = origin.original_site() else { return Ok(None); };
+        let context = site.executable_context();
+        let belongs = owner.members.iter().any(|member| {
+            named_executable_context(member).as_ref() == Some(context)
+                || matches!((context, member),
+                    (OriginalExecutableContext::FieldInitializer { field, .. }, Member::Field(current))
+                    if current.original_type_use.as_ref().map(|origin| origin.declaration()) == Some(field))
+        }) || matches!(context, OriginalExecutableContext::InitializerBlock { owner: id, .. }
+            if owner.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) == Some(id));
+        if !belongs { return Ok(None); }
+        let mut occurrences = 0;
+        let roots = visit_context(self.current, context, &mut |expression| {
+            if expression == current { occurrences += 1; }
+        });
+        if roots != 1 || occurrences != 1 { return Ok(None); }
+        let Some(catalogue) = self.replay.method_selections() else { return Ok(None); };
+        let original = catalogue.selection_for_call_snapshot(site)?;
+        Ok(original.map(|original| PreparedCurrentMethodSelection { original }))
+    }
     pub(crate) fn new_selection_for_type(&self, owner: &TypeDecl, current: &Expr)
         -> Result<Option<PreparedCurrentConstructorSelection<'a>>, String> {
         if !self.contains_current_type(owner) { return Ok(None); }

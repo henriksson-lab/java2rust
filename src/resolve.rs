@@ -8,6 +8,9 @@ mod invocation;
 mod native_object_clone;
 #[path = "resolve_native_object_text.rs"]
 mod native_object_text;
+#[path = "resolve_native_throwable_text.rs"]
+mod native_throwable_text;
+pub(crate) use native_throwable_text::{selected_operation as native_throwable_text_operation, resolved_operation as resolved_native_throwable_text_operation};
 #[cfg(test)]
 #[path = "resolve_native_spliterator_contracts.rs"]
 mod native_spliterator_contracts;
@@ -1391,6 +1394,7 @@ fn source_symbols_from_program_mode(
     ).naming;
     let mut symbols = ProgramSymbols::from_program(&symbol_program);
     symbols.binder_body_scope_pending=binder_body_scope_pending;
+    symbols.original_method_selection_replay = prepared_original_types.clone();
     native_parents.install(&symbol_program,&mut symbols);
     SourceSymbols {
         native_optional_units_canonical: canonical,
@@ -1517,6 +1521,12 @@ pub(crate) fn resolve_prepared_program_with_source_symbols_and_facts(
         diagnostics.error("original_string_type_preparation_mismatch",
             "current resolver input does not match its prepared original-census frame");
         return ResolvedProgram { program: rejected, diagnostics, facts: FactSet::default() };
+    }
+    if let Some(catalogue) = source_symbols.prepared_original_types.as_ref().and_then(|prepared| prepared.method_selections())
+        && let Err(reason) = catalogue.validate_environment()
+    {
+        diagnostics.error("original_method_selection_environment_stale", reason);
+        return ResolvedProgram { program: program.clone(), diagnostics, facts: FactSet::default() };
     }
     let mut resolved = resolve_program_after_original_type_interpretation(
         program.clone(), diagnostics, source_symbols, external_facts,
@@ -4124,6 +4134,8 @@ impl OriginalNativeParentInventory {
 #[derive(Debug, Clone, Default)]
 struct ProgramSymbols {
     binder_body_scope_pending:Vec<String>,
+    // Original logical METHOD observations only; never current-body/ABI permission.
+    original_method_selection_replay: Option<crate::original_string_type_binding::PreparedOriginalTypeReplay>,
     methods_by_type: HashMap<String, Vec<MethodSymbol>>,
     constructors_by_type: HashMap<String, Vec<ConstructorSymbol>>,
     fields_by_type: HashMap<String, Vec<FieldSymbol>>,
@@ -7257,6 +7269,7 @@ fn resolve_expr_calls_with_target(
             }
         }
         Expr::Call {
+            origin,
             receiver,
             name,
             args,
@@ -7366,6 +7379,10 @@ fn resolve_expr_calls_with_target(
                     )
                 })
                 .collect::<Vec<_>>();
+            if let Some(call) = native_throwable_text::resolve(
+                origin, receiver.as_deref(), name, args, type_args, current_type,
+                symbols, env, external_facts,
+            ) { *resolved = Some(call); return; }
             if let Some(call) = native_object_clone::resolve(
                 receiver.as_deref(), name, args, &arg_types, type_args, current_type,
                 symbols, env, external_facts,

@@ -23316,7 +23316,7 @@ fn same_type_source_call_nullability_state_with_active_calls(
     };
     if !matches!(
         receiver.as_deref(),
-        None | Some(Expr::This) | Some(Expr::Super)
+        None | Some(Expr::This)
     ) {
         return None;
     }
@@ -23539,6 +23539,11 @@ impl<'a> SourceReturnNullabilityContext<'a> {
     }
 
     fn external_call_nullability_state(&self, expr: &Expr) -> Option<NullabilityState> {
+        if let Some((slot, lexical_native_body)) =
+            crate::resolve::resolved_native_throwable_text_operation(expr, self.facts)
+        {
+            return Some(slot.result_nullability(lexical_native_body));
+        }
         let Expr::Call {
             receiver,
             name,
@@ -47145,3 +47150,7 @@ pub(crate) fn same_original_expression_for_native_callback(a: &Expr, b: &Expr) -
 #[cfg(test)]
 #[path = "signature_spliterator_ingress_item_contracts.rs"]
 mod spliterator_ingress_item_contracts;
+
+#[cfg(test)]
+#[path = "signature_super_return_nullability_tests.rs"]
+mod super_return_nullability_contracts;

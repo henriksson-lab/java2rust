@@ -1,11 +1,12 @@
 //! Inherited native Throwable text is distinct from Object identity text.
-//! This bounded bridge admits ordinary native Throwable getters only. Known
-//! SOURCE virtual getters require an owning callback bridge, not a stored-base
-//! approximation. Explicit SOURCE toString dispatch takes precedence upstream.
+//! SOURCE text callbacks execute through the original owning header. Semantic
+//! admission is distinct from mandatory actual companion/dispatcher emission.
+//! Explicit SOURCE toString dispatch takes precedence upstream.
 use super::*;
 
 enum InheritedText {
     Plain,
+    OwningChecked,
     Repair(String),
 }
 
@@ -31,145 +32,68 @@ fn classify(ty: &TypeDecl, ctx: LowerCtx) -> Option<InheritedText> {
             "current original SOURCE Throwable ancestry is not proven",
         ));
     }
-    let Some(proof) = ctx
-        .signatures
-        .native_contract_inventory()
-        .source_throwable_owners
-        .iter()
-        .find(|proof| proof.owner() == ty.name)
-    else {
-        return Some(repair(
-            ty,
-            "current SOURCE Throwable ancestry receipt is missing",
-        ));
-    };
-    // Constructor transparency alone does not certify virtual text behavior.
-    // Additional native superclass getters must be audited before admission.
-    if !matches!(
-        proof.native_binary_name(),
-        "java.lang.Throwable"
-            | "java.lang.Exception"
-            | "java.lang.RuntimeException"
-            | "java.lang.IllegalStateException"
-            | "java.lang.Error"
-    ) {
-        return Some(repair(
-            ty,
-            "the selected native superclass has no certified ordinary Throwable text contract",
-        ));
-    }
-    let native_chain: &[&str] = match proof.native_binary_name() {
-        "java.lang.Throwable" => &["java.lang.Throwable"],
-        "java.lang.Exception" => &["java.lang.Exception", "java.lang.Throwable"],
-        "java.lang.RuntimeException" => &[
-            "java.lang.RuntimeException",
-            "java.lang.Exception",
-            "java.lang.Throwable",
-        ],
-        // Pinned JDK19 leaf declares only forwarding constructors and UID;
-        // all virtual message/text methods are inherited from this chain.
-        "java.lang.IllegalStateException" => &[
-            "java.lang.IllegalStateException", "java.lang.RuntimeException",
-            "java.lang.Exception", "java.lang.Throwable",
-        ],
-        "java.lang.Error" => &["java.lang.Error", "java.lang.Throwable"],
-        _ => unreachable!("audited terminal above"),
-    };
-    if native_chain.iter().any(|owner| {
-        !crate::native_operation_backend::default_owner(owner, ctx.facts)
-            || ["toString", "getLocalizedMessage", "getMessage"]
-                .iter()
-                .any(|method| {
-                    !crate::native_operation_backend::default_member(
-                        owner,
-                        method,
-                        0,
-                        &[],
-                        ctx.facts,
-                    )
-                })
-    }) {
-        return Some(repair(
-            ty,
-            "the selected native superclass text or getter backend is replaced",
-        ));
-    }
-    // A SOURCE hierarchy header may retain a known descendant allocation.
-    // Absence of getters on the lexical base is not a virtual-dispatch proof.
-    let mut ancestors = std::collections::BTreeSet::new();
-    for candidate in &ctx
+    // Validate every possible concrete owner, not merely the lexical class.
+    // Each preparation checks the complete original/current ancestor census.
+    // Actual endpoint publication remains mandatory in lower_type::emit; this
+    // semantic contract cannot donate a companion or infer an executable ABI.
+    let mut found = false;
+    let mut owning = false;
+    for proof in &ctx
         .signatures
         .native_contract_inventory()
         .source_throwable_owners
     {
-        if !candidate.owners().any(|owner| owner == ty.name) {
+        if !proof.owners().any(|owner| owner == ty.name) {
             continue;
         }
-        if !source_throwable::authenticated(
-            &JavaType::Named {
-                name: candidate.owner().into(),
-                args: vec![],
-            },
-            ctx,
-        ) {
+        let Some(declaration) = find_context_type_decl_by_erased_name(ctx, proof.owner()) else {
             return Some(repair(
                 ty,
-                "a known SOURCE descendant has stale original ancestry",
+                "a current SOURCE runtime owner declaration is missing",
             ));
+        };
+        // Abstract allocations are impossible; their declarations are still
+        // audited by each concrete descendant's complete preparation.
+        if declaration.modifiers.contains(&Modifier::Abstract) {
+            continue;
         }
-        ancestors.extend(candidate.owners());
-    }
-    for ancestor in ancestors {
-        let Some(declaration) = find_context_type_decl_by_erased_name(ctx, ancestor) else {
-            return Some(repair(
-                ty,
-                "a current SOURCE ancestor declaration is missing",
-            ));
-        };
-        // An original getter cannot disappear merely because a later current
-        // AST mutation removed or changed its signature. Ancestry receipts
-        // certify type headers, not method-body or method-census identity.
-        let Some(prepared) = ctx.prepared_original_types else {
-            return Some(repair(ty, "original SOURCE getter census is missing"));
-        };
-        let mut originals = prepared
-            .units()
-            .iter()
-            .flat_map(|unit| &unit.types)
-            .flat_map(type_decl_and_nested_types)
-            .filter(|candidate| candidate.source_names == declaration.source_names);
-        let Some(original) = originals.next() else {
-            return Some(repair(
-                ty,
-                "original SOURCE ancestor getter census is missing",
-            ));
-        };
-        if originals.next().is_some() {
-            return Some(repair(
-                ty,
-                "original SOURCE ancestor getter census is ambiguous",
-            ));
-        }
-        for member in declaration.members.iter().chain(original.members.iter()) {
-            let Member::Method(method) = member else {
-                continue;
-            };
-            if method.params.is_empty()
-                && !method.modifiers.contains(&Modifier::Static)
-                && matches!(method.name.as_str(), "getLocalizedMessage" | "getMessage")
-                && (matches!(
-                    crate::types::without_nullable(&method.return_type),
-                    JavaType::String
-                ) || matches!(crate::types::without_nullable(&method.return_type),
-                        JavaType::Named { name, args }
-                        if name == "java.lang.String" && args.is_empty()))
-            {
-                return Some(repair(ty, &format!(
-                    "known SOURCE {}.{}() needs an owning fallible virtual text callback bridge to preserve callback effects and nullable UTF16 results",
-                    declaration.name, method.name
-                )));
+        match source_throwable_virtual_text::prepare_current_contract(declaration, ctx) {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return Some(repair(
+                    ty,
+                    "a SOURCE runtime owner lacks its current text contract",
+                ));
             }
+            Err(reason) => return Some(repair(ty, &reason)),
         }
+        found = true;
+        for ancestor in proof.owners() {
+            let Some(declaration) = find_context_type_decl_by_erased_name(ctx, ancestor) else {
+                return Some(repair(
+                    ty,
+                    "a current SOURCE ancestor declaration is missing",
+                ));
+            };
+            // This is only callback classification after exact preparation,
+            // never endpoint selection from a method spelling. Preparation
+            // already checked signatures and original declaration/body joins.
+            owning |= declaration.members.iter().any(|member| {
+                let Member::Method(method) = member else { return false; };
+                method.params.is_empty()
+                    && !method.modifiers.contains(&Modifier::Static)
+                    && matches!(method.name.as_str(), "toString" | "getLocalizedMessage" | "getMessage")
+                    && (matches!(crate::types::without_nullable(&method.return_type), JavaType::String)
+                        || matches!(crate::types::without_nullable(&method.return_type), JavaType::Named { name, args }
+                            if name == "java.lang.String" && args.is_empty()))
+            });
+        }
+    }
+    if !found {
+        return Some(repair(
+            ty,
+            "no concrete SOURCE runtime owner has a current text contract",
+        ));
     }
     // Inspect the actual emitted payload, not a superclass spelling. Both the
     // owning protocol and borrowed inherent route below require this field.
@@ -191,26 +115,46 @@ fn classify(ty: &TypeDecl, ctx: LowerCtx) -> Option<InheritedText> {
         field.name == "__java_super" && field.ty == RustType::Named("JavaException".into())
     }) || source_throwable::recovery_shape(&target, ctx).is_none()
     {
-        return Some(repair(ty, "the selected SOURCE layout lacks a certified original owning header and embedded JavaException projection"));
+        return Some(repair(
+            ty,
+            "the selected SOURCE layout lacks a certified original owning header and embedded JavaException projection",
+        ));
     }
-    Some(InheritedText::Plain)
+    Some(if owning {
+        InheritedText::OwningChecked
+    } else {
+        InheritedText::Plain
+    })
 }
 
 pub(super) fn selected(ty: &TypeDecl, ctx: LowerCtx) -> bool {
     classify(ty, ctx).is_some()
 }
 
+/// True only for authenticated callback-bearing text. Callers must omit
+/// borrowed payload Java-text fallbacks; failed contracts still diagnose via
+/// protocol_body/inherent_expr rather than silently becoming ordinary Object.
+pub(super) fn requires_owning_text(ty: &TypeDecl, ctx: LowerCtx) -> bool {
+    matches!(classify(ty, ctx), Some(InheritedText::OwningChecked))
+}
+
 pub(super) fn protocol_body(ty: &TypeDecl, ctx: LowerCtx) -> Option<String> {
     Some(match classify(ty, ctx)? {
-        InheritedText::Plain => {
+        InheritedText::Plain | InheritedText::OwningChecked => {
             // Export the existing original header, retaining most-derived class
             // identity. No payload loan survives into native formatting.
             let base = source_exception_into_runtime(apply_clone_projection(RustExpr::shaped(
                 RustExprShape::Borrowed,
                 RustExpr::Var("self".into()),
             )));
-            let call = receiver_method_call_projection_exact(base, "to_string", vec![]);
-            format!("Ok(({}).into())", emit::emit_expr(&call))
+            let checked = receiver_method_call_projection_exact(base, "to_string_result", vec![]);
+            // This is a display boundary, whose existing ABI consumes null.
+            // Direct Java toString calls must retain their nullable result.
+            emit::emit_expr(&receiver_method_call_projection_exact(
+                checked,
+                "into_java_erased_display_result",
+                vec![],
+            ))
         }
         InheritedText::Repair(message) => {
             emit::emit_expr(&crate::unsupported::compile_error_expr(&message))
@@ -224,6 +168,9 @@ pub(super) fn inherent_expr(ty: &TypeDecl, ctx: LowerCtx) -> Option<RustExpr> {
             field_projection(this_expr(), "__java_super"),
             "to_string",
             vec![],
+        ),
+        InheritedText::OwningChecked => crate::unsupported::compile_error_expr(
+            "native SOURCE Throwable text callbacks require the canonical owning protocol; borrowed payload text is not executable Java dispatch",
         ),
         InheritedText::Repair(message) => crate::unsupported::compile_error_expr(&message),
     })

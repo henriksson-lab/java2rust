@@ -16,6 +16,8 @@ mod constructor_selection;
 mod constructor_argument_adaptation;
 mod executable_sites;
 mod executable_selection;
+mod prepared_method_selection;
+pub(crate) use prepared_method_selection::{PreparedOriginalMethodSelection, PreparedOriginalMethodSelections};
 mod executable_types;
 mod type_operations;
 mod iterations;

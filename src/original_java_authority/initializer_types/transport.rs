@@ -316,6 +316,22 @@ pub(crate) fn resolve(mut program:Program,mut diagnostics:crate::diagnostics::Di
 pub(crate) struct CurrentInitializerTypeScope<'a>{context:&'a InitializerTypeContext,init:&'a InstanceInitializerDecl}
 impl std::fmt::Debug for CurrentInitializerTypeScope<'_>{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.debug_struct("CurrentInitializerTypeScope").field("original",&self.context.selection.id).finish()}}
 impl<'a> CurrentInitializerTypeScope<'a>{
+    /// A selected call must belong to this actual current block, not merely
+    /// to another original initializer retained in the same source owner.
+    pub(crate) fn method_call_context(&self, expression:&Expr)->Option<crate::original_java_authority::OriginalExecutableContext>{
+        use crate::original_java_authority::OriginalExecutableContext;
+        let Expr::Call{origin,..}=expression else{return None;};
+        let site=origin.original_site()?;
+        let OriginalExecutableContext::InitializerBlock{owner,span,is_static:false,..}=site.executable_context() else{return None;};
+        let original=&self.context.selection.id;
+        if original.named_owner()!=Some(owner)
+            ||site.original_source()!=original.original_source_arc().as_ref()
+            ||span.start()!=original.original_byte_range().start
+            ||span.end()!=original.original_byte_range().end{return None;}
+        let mut count=0;
+        crate::semantic_analysis::walk_block_exprs(self.init.body(),&mut|actual|if actual==expression{count+=1;});
+        (count==1).then(||site.executable_context().clone())
+    }
     /// Join an actual current literal to this validated original block. The
     /// saved site alone cannot authenticate a literal transplanted elsewhere.
     pub(crate) fn class_literal_context(

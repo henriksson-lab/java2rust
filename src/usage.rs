@@ -22,6 +22,10 @@ mod native_bulk_child_transfer_contracts;
 #[path = "usage_collection_stream_birth_tests.rs"]
 mod collection_stream_birth_contracts;
 
+#[cfg(test)]
+#[path = "usage_native_throwable_text_tests.rs"]
+mod native_throwable_text_contracts;
+
 #[path = "usage_reference_return_nullability.rs"]
 mod reference_return_nullability;
 #[path = "usage_class_initialization.rs"]
@@ -156,6 +160,7 @@ pub struct CallGraph {
     callback_adapter_throws: HashSet<CallableKey>,
     native_stream_births: HashSet<CallableKey>,
     native_spliterator_calls: HashSet<CallableKey>,
+    native_throwable_text_calls: HashSet<CallableKey>,
     eager_source_callback_bodies: HashSet<CallableKey>,
     source_lambda_frame: Option<SourceLambdaFrame>,
     constructor_namespace: Option<std::sync::Arc<crate::constructor_targets::NamespaceIndex>>,
@@ -242,6 +247,14 @@ impl CallGraph {
         &self.native_spliterator_calls
     }
 
+    /// Intrinsic effects belong to the actual executing frame, including a
+    /// deferred lambda with no typed synthetic-body payload. This is only an
+    /// effect upper bound; original-body and native execution authority remain
+    /// the lowering selector's independent obligations.
+    pub(crate) fn native_throwable_text_calls(&self) -> &HashSet<CallableKey> {
+        &self.native_throwable_text_calls
+    }
+
     pub fn nodes(&self) -> &HashSet<CallableKey> {
         &self.nodes
     }
@@ -291,6 +304,7 @@ impl CallGraph {
             callback_adapter_throws: HashSet::new(),
             native_stream_births: HashSet::new(),
             native_spliterator_calls: HashSet::new(),
+            native_throwable_text_calls: HashSet::new(),
             eager_source_callback_bodies: HashSet::new(),
             source_lambda_frame: None,
             initialization: Default::default(),
@@ -307,6 +321,7 @@ impl CallGraph {
             callback_adapter_throws: HashSet::new(),
             native_stream_births: HashSet::new(),
             native_spliterator_calls: HashSet::new(),
+            native_throwable_text_calls: HashSet::new(),
             eager_source_callback_bodies: HashSet::new(),
             source_lambda_frame: None,
             initialization: Default::default(),
@@ -3914,6 +3929,14 @@ fn collect_call_graph_edges_from_expr(
             resolved,
             ..
         } => {
+            if crate::resolve::resolved_native_throwable_text_operation(expr, facts).is_some()
+                && !native_throwable_text_callback_is_caught(
+                    &context.handled_catch_types, &context.type_env, facts,
+                )
+            {
+                graph.nodes.insert(context.current_callable.clone());
+                graph.native_throwable_text_calls.insert(context.current_callable.clone());
+            }
             if crate::native_spliterator_call::Operation::for_call(name, args.len()).is_some()
                 && let Some(receiver) = receiver
             {
@@ -4352,6 +4375,25 @@ fn collect_call_graph_edges_from_expr(
         | Expr::Raw(_)
         | Expr::Unsupported { .. } => {}
     }
+}
+
+/// A checked text callback can throw any Java Throwable, including Error.
+/// Exception, RuntimeException and other narrow catches cannot discharge this
+/// intrinsic. A SOURCE lookalike or replacement backend is not java.base's
+/// root Throwable catch even when its leaf/Rust spelling is the same.
+fn native_throwable_text_callback_is_caught(
+    catches: &[JavaType], env: &TypeEnv, facts: &FactSet,
+) -> bool {
+    catches.iter().any(|ty| {
+        let JavaType::Named { name, args } = ty else { return false; };
+        args.is_empty()
+            && !env.is_type_parameter_name(name)
+            && crate::stdlib::jdk_exception_binary_name(name) == Some("java.lang.Throwable")
+            && !crate::call_plan::java_type_owner_is_parsed_source(name, env, facts)
+            && crate::native_operation_backend::default_owner("java.lang.Throwable", facts)
+            && crate::effective_facts::EffectiveFacts::new(facts)
+                .native_throwable_reference_carrier(ty)
+    })
 }
 
 fn record_indexed_null_comparison_use(
@@ -9602,28 +9644,39 @@ fn record_native_value_domain_storage(
     // Native calls have no source method-return node. Their selected physical
     // nullable result still qualifies the destination, including a SAM's
     // projected result child. Never infer this from a method spelling alone.
-    if let Expr::Call { receiver: Some(receiver), name, args, .. } = expr
-        && !matches!(destination.ty, JavaType::Primitive(_) | JavaType::Void)
-        && context.nullable_native_results.contains(&(name.clone(), args.len()))
-    {
+    // Successful reference casts preserve null. Follow only that value path;
+    // primitive conversions and other producers do not forward this contract.
+    let mut text_result = expr;
+    while let Expr::Cast { ty, expr: inner, .. } = text_result {
+        if !matches!(ty, JavaType::String | JavaType::Array(_) | JavaType::Named { .. }) {
+            break;
+        }
+        text_result = inner;
+    }
+    let selected_text_nullable = crate::resolve::resolved_native_throwable_text_operation(text_result, context.facts)
+        .is_some_and(|(slot, lexical)| slot.result_nullability(lexical) == crate::facts::NullabilityState::MaybeNull);
+    let facade_nullable = (|| {
+        let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else { return false; };
+        if !context.nullable_native_results.contains(&(name.clone(), args.len())) { return false; }
         let mut operands = vec![receiver.as_ref()];
         operands.extend(args.iter());
         let storage_types = native_storage_type_env(&operands, facts, owner, types, context);
         let receiver_ty = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
-        if !crate::effective_facts::EffectiveFacts::new(context.facts).has_parsed_source_definition(&receiver_ty)
-            && let Some(abi) = crate::call_plan::facade_abi_for_receiver_call(
+        !crate::effective_facts::EffectiveFacts::new(context.facts).has_parsed_source_definition(&receiver_ty)
+            && crate::call_plan::facade_abi_for_receiver_call(
                 receiver, name, args, context.facts, &context.external_lookup, &storage_types,
-            )
-            && matches!(abi.return_slot, crate::facts::FacadeSlot::Optional(_))
-        {
-            let mut nullable = destination.clone();
-            nullable.ty = crate::types::optional_java_type(
-                crate::types::optional_element_type(&nullable.ty).unwrap_or_else(|| nullable.ty.clone()),
-            );
-            let requirement = (nullable.clone(), nullable);
-            if !facts.nullable_collection_storage_flows.contains(&requirement) {
-                facts.nullable_collection_storage_flows.push(requirement);
-            }
+            ).is_some_and(|abi| matches!(abi.return_slot, crate::facts::FacadeSlot::Optional(_)))
+    })();
+    if !matches!(destination.ty, JavaType::Primitive(_) | JavaType::Void)
+        && (selected_text_nullable || facade_nullable)
+    {
+        let mut nullable = destination.clone();
+        nullable.ty = crate::types::optional_java_type(
+            crate::types::optional_element_type(&nullable.ty).unwrap_or_else(|| nullable.ty.clone()),
+        );
+        let requirement = (nullable.clone(), nullable);
+        if !facts.nullable_collection_storage_flows.contains(&requirement) {
+            facts.nullable_collection_storage_flows.push(requirement);
         }
     }
     if let Expr::Call { receiver: Some(receiver), name, args, .. } = expr
@@ -12237,6 +12290,11 @@ fn source_call_arg_nullability(
     else {
         return None;
     };
+    // Selected native calls have no SOURCE return node. Publish their actual
+    // nullable value contract to the formal receiving this argument as well.
+    if let Some((slot, lexical)) = crate::resolve::resolved_native_throwable_text_operation(arg, semantic_facts.facts) {
+        return Some(slot.result_nullability(lexical));
+    }
     if let Some(call) = resolved
         && let Some(table) = semantic_facts.source_return_table(&call.declaring_type)
     {

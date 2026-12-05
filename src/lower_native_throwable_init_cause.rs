@@ -563,7 +563,7 @@ pub(super) fn produced_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Opti
 
 /// Capture the Java reference into an optional owning native envelope. SOURCE
 /// conversions export the existing Rc/Arc owner, never the embedded base alone.
-fn capture(
+pub(super) fn capture(
     expr: &Expr,
     actual: &RustSlotShape,
     env: &ShapeEnv,
@@ -596,8 +596,18 @@ fn capture(
     let mut owned = actual.clone();
     owned.ownership = OwnershipShape::Owned;
     owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
-    let value =
-        lower_expr_for_slot_with_refinements(expr, env, argument_slot(owned), ctx, refinements);
+    // SOURCE capture owns the canonical reference, including when its producer
+    // is a fresh constructor whose successful Rust payload is still bare.
+    // The ordinary storage boundary completes Constructor()? before creating
+    // its Rc/Arc; it also leaves an existing header (or an already owning
+    // constructor) intact. An argument slot alone does not materialize that
+    // storage and cannot justify exporting a borrowed SOURCE payload.
+    let slot = if source {
+        Slot::Assignment(owned)
+    } else {
+        argument_slot(owned)
+    };
+    let value = lower_expr_for_slot_with_refinements(expr, env, slot, ctx, refinements);
     let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
     let convert = |value| source_exception_into_runtime(value);
     Some(if actual.optional_element_type().is_some() {

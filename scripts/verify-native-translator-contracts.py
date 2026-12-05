@@ -1455,6 +1455,9 @@ UNIT_CONTRACTS['native-constructor-selection-preparation'] = [
 COHORTS['native-source-throwable-cause-text'] = {
     'native_source_throwable_virtual_text_contracts': None,
 }
+COHORTS['native-source-throwable-getter-super'] = {
+    'native_source_throwable_getter_super_contracts': None,
+}
 # Targeted unchanged Codec string, Ranking callback/array and RNG default-view
 # boundaries. Host-only reuse does not replace full corpus acceptance receipts.
 COHORTS['native-codec-throwable-boundary-preservation'] = {
@@ -1505,6 +1508,62 @@ UNIT_CONTRACTS['native-source-throwable-cause-text'] = [
         'original_text_census_requires_direct_declarations_and_rejects_signature_donation',
         'native_fallback_exports_original_owner_and_bypasses_only_selected_slot',
     )),
+]
+
+# One coherent getter/super batch, retaining constructor and boundary coverage.
+COHORTS['native-source-throwable-getter-super'].update({
+    'native_source_throwable_virtual_text_contracts': None,
+    **COHORTS['native-codec-throwable-boundary-preservation'],
+})
+UNIT_CONTRACTS['native-source-throwable-getter-super'] = [
+    'lower::native_throwable_init_cause::contracts::source_capture_materializes_fallible_birth_before_exporting_its_original_owner',
+    'lower::native_throwable_init_cause::contracts::source_capture_keeps_existing_header_alias_without_a_second_allocation',
+    'lower::native_throwable_init_cause::contracts::source_capture_does_not_wrap_a_constructor_that_already_owns_its_header',
+    'lower::native_throwable_text::contracts::native_text_common_shape_precedes_facade_required_summary',
+    'lower::native_throwable_text::contracts::native_text_actual_nullable_argument_does_not_add_second_option_shell',
+    'lower::native_throwable_text::contracts::native_text_common_shape_keeps_lexical_required_and_source_selected_contracts',
+    'usage::native_throwable_text_contracts::selected_nullable_text_results_flow_into_source_argument_signatures',
+    *UNIT_CONTRACTS['native-source-throwable-cause-text'],
+    *('original_java_authority::prepared_method_selection::tests::' + name for name in (
+        'prepared_method_catalogue_retains_actual_super_source_overload_and_initializer_selections',
+        'prepared_method_catalogue_refuses_duplicate_rows_and_missing_authority_never_guesses',
+    )),
+    *('resolve::native_throwable_text::tests::' + name for name in (
+        'original_native_throwable_text_resolution_preserves_lexical_virtual_and_source_selection',
+        'native_throwable_text_logical_annotation_requires_origin_exact_receipt_and_backend',
+    )),
+    *('lower::source_throwable_display::contracts::' + name for name in (
+        'inherited_throwable_text_uses_original_owner_and_logical_native_base',
+        'inherited_throwable_text_uses_checked_owning_source_virtual_getters',
+        'inherited_throwable_text_requires_current_authority_and_audited_native_text',
+        'owning_text_rejects_replaced_native_backend_and_header',
+        'owning_text_reconciles_exact_primary_and_namespace_declaration_copies',
+    )),
+    *('lower::native_throwable_text::contracts::' + name for name in (
+        'native_envelope_getter_uses_nullable_checked_owner_capture_and_callback_effect',
+        'lexical_super_keeps_nullable_base_message_and_requires_original_owning_header',
+        'text_callback_error_is_not_absorbed_by_exception_catch',
+        'text_call_cannot_borrow_another_current_field_initializer_frame',
+        'text_call_cannot_borrow_another_current_instance_initializer_block',
+    )),
+    'usage::native_throwable_text_contracts::selected_text_markers_keep_actual_deferred_nullable_void_and_native_lambda_keys',
+    'usage::native_throwable_text_contracts::selected_nullable_text_results_flow_through_native_callback_signatures_and_storage',
+    'usage::native_throwable_text_contracts::callback_root_catch_requires_native_owner_and_rejects_narrow_shadow_and_backend',
+    *('native_operation_backend::tests::' + name for name in (
+        'source_namespaces_do_not_veto_unrelated_qualified_native_owners',
+        'external_alias_and_same_rust_backend_replacements_still_veto_native_owners',
+        'source_member_rows_and_selected_lookup_tails_use_exact_source_namespaces',
+    )),
+    'native_throwable_text_operation::tests::native_body_and_virtual_slot_have_distinct_nullability_and_dispatch',
+    'signature::super_return_nullability_contracts::lexical_super_return_does_not_borrow_current_override_nullability',
+]
+
+# Retained targeted namespace/catch diagnostic recipe from R4. It does not
+# replace the complete getter/super cohort or its full unit census.
+COHORTS['native-source-throwable-getter-super-recipe-repair'] = dict(
+    COHORTS['native-source-throwable-getter-super'])
+UNIT_CONTRACTS['native-source-throwable-getter-super-recipe-repair'] = [
+    'usage::native_throwable_text_contracts::callback_root_catch_requires_native_owner_and_rejects_narrow_shadow_and_backend',
 ]
 
 UNIT_ONLY_COHORTS.add('diagnostic-output-selection')
@@ -1993,6 +2052,32 @@ def main():
     def run_compiler_contracts():
         if args.cohort not in UNIT_CONTRACTS:
             return
+        # Fail fast on the newly repaired shared namespace veto before the
+        # longer owned-javac unit group. The complete unchanged census below
+        # remains mandatory; priority execution never replaces any gate.
+        if args.cohort == 'native-source-throwable-getter-super':
+            wanted = UNIT_CONTRACTS[args.cohort]
+            priority = [name for name in wanted if name.startswith('native_operation_backend::tests::')
+                or name in {
+                    'usage::native_throwable_text_contracts::callback_root_catch_requires_native_owner_and_rejects_narrow_shadow_and_backend',
+                    'usage::native_throwable_text_contracts::selected_nullable_text_results_flow_through_native_callback_signatures_and_storage',
+                    'lower::native_throwable_init_cause::contracts::source_capture_materializes_fallible_birth_before_exporting_its_original_owner',
+                    'lower::native_throwable_init_cause::contracts::source_capture_keeps_existing_header_alias_without_a_second_allocation',
+                    'lower::native_throwable_init_cause::contracts::source_capture_does_not_wrap_a_constructor_that_already_owns_its_header',
+                    'lower::native_throwable_text::contracts::native_text_common_shape_precedes_facade_required_summary',
+                    'lower::native_throwable_text::contracts::native_text_actual_nullable_argument_does_not_add_second_option_shell',
+                    'lower::native_throwable_text::contracts::native_text_common_shape_keeps_lexical_required_and_source_selected_contracts',
+                    'usage::native_throwable_text_contracts::selected_nullable_text_results_flow_into_source_argument_signatures',
+                }]
+            if not priority or len(priority) != len(set(priority)) or not set(priority) <= set(wanted):
+                raise RuntimeError('invalid getter/super priority unit census')
+            entry = run('compiler-getter-super-entry-contracts', [str(tc/'cargo'), 'test', '--offline', '--locked',
+                '--config', 'profile.test.opt-level=0', '--config', 'profile.test.debug=0',
+                '--lib', '--', '--exact', *priority, '--nocapture', '--test-threads=1'], timeout=3600)
+            entry['verdict'] = verdict((work/'compiler-getter-super-entry-contracts.stdout').read_text(), priority)
+            save()
+            if not entry['verdict']['exact_nonzero_pass']:
+                raise RuntimeError('getter/super entry unit contract census/verdict failed')
         entry = run('compiler-late-empty-units', [str(tc/'cargo'), 'test', '--offline', '--locked',
             '--config', 'profile.test.opt-level=0', '--config', 'profile.test.debug=0',
             '--lib', '--', '--exact', *UNIT_CONTRACTS[args.cohort], '--nocapture', '--test-threads=1'],
@@ -2047,11 +2132,19 @@ def main():
                 'tests/native_primitive_array_policy_factory_contracts.rs',  # reviewed removal of unselected process bootstrap from thin caller only
                 'tests/fixtures/native_erased_array_argument/ErasedArrayArgumentOracle.java',  # oracle reports the existing successful run result; no production/translated fixture changes
                 'tests/constructor_staging_contracts.rs',  # reviewed exact fixture/oracle recipe correction only
+                'tests/native_source_throwable_getter_super_contracts.rs',  # new diagnostic host, not a compiled producer input
+                'tests/fixtures/NativeThrowableGetterProbe.java',  # new unchanged original-Java probe
+                'tests/fixtures/NativeThrowableSuperTextProbe.java',  # new unchanged original-Java probe
                 'tests/fixtures/native_callback_capture_array/NativeCallbackCaptureArrayProbe.java',  # reviewed CLI same-owner builder static fixture correction only
                 'tests/fixtures/OrderedFrozenInitializerProbe.java',  # new oracle input, no producer source change
                 'tests/fixtures/DependentFrozenInitializerProbe.java',  # new oracle input, no producer source change
                 'docs/commons-cli-native-scope-correction.txt',  # policy documentation; no compiled input
                 'docs/commons-codec-xxhash32-delivery-goal.md',  # reviewed next-goal/status note only; no compiled input
+                'docs/current-goal-proceed-plan.md',  # reviewed committed checkpoint only
+                'docs/commons-codec-hex-throwable-virtual-text-plan.md',
+                'docs/commons-codec-hex-throwable-text-checkpoint.md',
+                'docs/commons-codec-hex-runtime-closure-audit.md',
+                'docs/commons-codec-hex-getter-super-next-batch.md',
                 'tests/fixtures/native_url/NativeUrlProductionProbe.java'}
             delta={rel for rel in set(old_manifest)|set(manifest) if old_manifest.get(rel)!=manifest.get(rel)}
             if not delta<=allowed:raise RuntimeError('producer reuse has unreviewed source changes: '+str(sorted(delta)))

@@ -22,6 +22,10 @@ pub(super) fn callables(
             let mut found = false;
             crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |expr| {
                 found |= new_has_virtual_text(&scope, owner, expr, facts, representations);
+                found |= scope.method_selection(owner, expr).ok().flatten()
+                    .is_some_and(|selected| crate::resolve::native_throwable_text_operation(
+                        selected.original_selection(), facts,
+                    ).is_some());
                 found |= init_cause_callback_effect(expr, owner, env, facts, signatures, program);
             });
             found

@@ -59,3 +59,15 @@ the cause-text checkpoint for the retained failure and concrete repair path.
 The coherent repair is documented in `commons-codec-hex-throwable-text-checkpoint.md`.
 Whole-Hex body/runtime admission and
 remaining generated virtual accessor/super paths are explicitly unfinished.
+
+
+Latest 2026-12-05 handoff: the getter/super repair passes 59 compiler contracts,
+seven native/preservation cases, complete unchanged Hex closure compilation and
+all 15,935 V5 rows with producer d4143d72bf9878b1633f8d819176135f7cb36022b8386466b8ba1f44702aa498.
+See `commons-codec-hex-getter-super-checkpoint.md`. Whole Hex remains incomplete:
+selected runtime/data admission and the directly constructed known SOURCE Charset
+boundary remain open. The latter requires retained owner/factory semantics rather
+than descriptor-name substitution; original Java's counterexample is documented
+in `commons-codec-hex-known-charset-boundary.md`. No native custom-provider support
+or whole-class completion is claimed. XXHash32 remains the requested next target;
+the unfinished Hex service goal must be cleared before create_goal can install it.
