@@ -1331,6 +1331,20 @@ pub(crate) fn native_functional_runtime_parent_names(binary: &str) -> Option<Vec
 }
 
 pub fn is_known_java_subtype(actual: &str, target: &str) -> bool {
+    // A qualified-only catalog entry intentionally reserves no global short
+    // alias: that spelling may identify a default-package SOURCE class. Do
+    // not recreate the forbidden alias through the legacy leaf-equality path.
+    let qualified_only_short_collision = |qualified: &str, short: &str| {
+        qualified.contains('.') && !short.contains('.')
+            && jdk_exception_binary_name(qualified).is_some()
+            && jdk_exception_binary_name(short).is_none()
+            && qualified.rsplit('.').next() == Some(short)
+    };
+    if qualified_only_short_collision(actual, target)
+        || qualified_only_short_collision(target, actual)
+    {
+        return false;
+    }
     // Qualified-only native families deliberately have no short-name alias:
     // that spelling can still name a genuine SOURCE declaration. Preserve
     // their exact binary authority before the legacy nominal leaf view.
@@ -1538,6 +1552,8 @@ jdk_exception_catalog! {
     // This short name is also used by co-translated SOURCE classes (including
     // Commons CLI). Native metadata must not claim that unqualified identity.
     qualified {
+        "java.nio.charset.IllegalCharsetNameException" => "java.lang.IllegalArgumentException",
+        "java.nio.charset.UnsupportedCharsetException" => "java.lang.IllegalArgumentException",
         "java.text.ParseException" => "java.lang.Exception",
         "java.lang.LinkageError" => "java.lang.Error",
         "java.lang.ExceptionInInitializerError" => "java.lang.LinkageError",
@@ -4954,11 +4970,11 @@ fn add_jdk_charset_facts(facts: &mut FactSet) {
                     for name in if java == "forName" {
                         &[
                             "IllegalArgumentException",
-                            "IllegalCharsetNameException",
-                            "UnsupportedCharsetException",
+                            "java.nio.charset.IllegalCharsetNameException",
+                            "java.nio.charset.UnsupportedCharsetException",
                         ][..]
                     } else {
-                        &["IllegalArgumentException", "IllegalCharsetNameException"][..]
+                        &["IllegalArgumentException", "java.nio.charset.IllegalCharsetNameException"][..]
                     } {
                         effect.thrown.push(JavaType::Named {
                             name: (*name).into(),
@@ -48580,6 +48596,10 @@ class Child extends Base<String> {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "charset_exception_catalog_tests.rs"]
+mod charset_exception_contracts;
 
 #[cfg(test)]
 mod jdk_exception_hierarchy_tests {

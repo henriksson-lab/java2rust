@@ -99,6 +99,8 @@ pub(super) fn inherited_types(
         "java.nio.BufferOverflowException" => "java.nio",
         "java.nio.BufferUnderflowException" => "java.nio",
         "java.nio.ReadOnlyBufferException" => "java.nio",
+        "java.nio.charset.IllegalCharsetNameException" => "java.nio.charset",
+        "java.nio.charset.UnsupportedCharsetException" => "java.nio.charset",
         "java.nio.channels.ClosedChannelException" => "java.nio.channels",
         "java.nio.file.AccessDeniedException" => "java.nio.file",
         "java.nio.file.FileAlreadyExistsException" => "java.nio.file",
@@ -299,6 +301,8 @@ pub(super) fn inherited_types(
         | "java.nio.BufferOverflowException"
         | "java.nio.BufferUnderflowException"
         | "java.nio.ReadOnlyBufferException"
+        | "java.nio.charset.IllegalCharsetNameException"
+        | "java.nio.charset.UnsupportedCharsetException"
         | "java.nio.channels.ClosedChannelException"
         | "java.nio.file.AccessDeniedException"
         | "java.nio.file.FileAlreadyExistsException"
@@ -784,5 +788,26 @@ mod audited_text_parse_exception_member_type_contracts {
         ] {
             let (_,pending)=bind(source);assert!(!pending.is_empty(),"unknown inherited TYPE namespace must remain pending: {source}");
         }
+    }
+}
+
+#[cfg(test)]
+mod charset_exception_member_contracts {
+    use super::*;
+
+    #[test]
+    fn charset_exception_member_types_require_exact_qualified_owner_and_visibility() {
+        // JDK19 class-literal reflection: both immediate parents are
+        // IllegalArgumentException; neither ancestry exposes public/protected
+        // member classes. Same-package private visibility stays unproved.
+        for owner in ["java.nio.charset.UnsupportedCharsetException", "java.nio.charset.IllegalCharsetNameException"] {
+            assert_eq!(inherited_types(owner, Some("application")), Some(&[][..]));
+            assert_eq!(inherited_types(owner, Some("java.nio.charset")), None);
+            let short = owner.rsplit('.').next().unwrap();
+            assert_eq!(inherited_types(short, Some("application")), None);
+            assert_eq!(inherited_types(&format!("foreign.{short}"), Some("application")), None);
+            assert_eq!(inherited_types(&format!("java.lang.{short}"), Some("application")), None);
+        }
+        assert_eq!(inherited_types("T", Some("application")), None);
     }
 }

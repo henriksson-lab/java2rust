@@ -6252,6 +6252,26 @@ fn resolve_stmt_calls(
                 expected_return_type,
             );
             for catch in catches {
+                // Qualified-only native exception identities deliberately have
+                // no global short alias. Resolve a written short catch through
+                // this callable's positive lexical TYPE selection instead of
+                // teaching runtime subtype checks to guess its package.
+                for ty in &mut catch.types {
+                    let JavaType::Named { name, args } = ty else { continue; };
+                    if !args.is_empty() || name.contains('.') || env.is_type_parameter_name(name) {
+                        continue;
+                    }
+                    let selected = env.scoped_type_prefix_bindings()
+                        .and_then(|scope| scope.get(name)).flatten();
+                    if let Some(selected) = selected
+                        && selected != name.as_str()
+                        && crate::stdlib::jdk_exception_binary_name(selected) == Some(selected)
+                        && crate::stdlib::jdk_exception_binary_name(name).is_none()
+                        && !symbols.kind_by_type.contains_key(selected)
+                    {
+                        *name = selected.to_owned();
+                    }
+                }
                 let mut catch_env = env.clone();
                 for ty in &catch.types {
                     catch_env.insert_local(catch.source_name.clone(), ty.clone());
@@ -18833,3 +18853,7 @@ mod callback_argument_target_contracts;
 #[cfg(test)]
 #[path = "resolve_structured_capture_contracts.rs"]
 mod structured_capture_contracts;
+
+#[cfg(test)]
+#[path = "resolve_qualified_exception_catch_tests.rs"]
+mod qualified_exception_catch_contracts;

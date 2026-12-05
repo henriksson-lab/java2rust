@@ -50,6 +50,7 @@ fn classify(ty: &TypeDecl, ctx: LowerCtx) -> Option<InheritedText> {
         "java.lang.Throwable"
             | "java.lang.Exception"
             | "java.lang.RuntimeException"
+            | "java.lang.IllegalStateException"
             | "java.lang.Error"
     ) {
         return Some(repair(
@@ -64,6 +65,12 @@ fn classify(ty: &TypeDecl, ctx: LowerCtx) -> Option<InheritedText> {
             "java.lang.RuntimeException",
             "java.lang.Exception",
             "java.lang.Throwable",
+        ],
+        // Pinned JDK19 leaf declares only forwarding constructors and UID;
+        // all virtual message/text methods are inherited from this chain.
+        "java.lang.IllegalStateException" => &[
+            "java.lang.IllegalStateException", "java.lang.RuntimeException",
+            "java.lang.Exception", "java.lang.Throwable",
         ],
         "java.lang.Error" => &["java.lang.Error", "java.lang.Throwable"],
         _ => unreachable!("audited terminal above"),

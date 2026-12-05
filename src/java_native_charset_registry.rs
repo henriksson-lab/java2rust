@@ -10,7 +10,7 @@ fn java_charset_lookup_result<N: JavaCharsetNameInput>(
     let result = java_charset_runtime::lookup_units(name.units());
     if result == Err(java_charset_runtime::LookupError::IllegalName) {
         return Err(JavaException::new(
-            "IllegalCharsetNameException",
+            "java.nio.charset.IllegalCharsetNameException",
             __JAVA_CHARSET_NAME_MESSAGE__,
         ));
     }
@@ -32,7 +32,7 @@ pub fn java_charset_for_name_result<N: JavaCharsetNameInput>(
             let name: std::borrow::Cow<'_, JavaUtf16> =
                 std::borrow::Cow::Owned(text.expect("lookup checked null name"));
             Err(JavaException::new(
-                "UnsupportedCharsetException",
+                "java.nio.charset.UnsupportedCharsetException",
                 __JAVA_CHARSET_NAME_MESSAGE__,
             ))
         }

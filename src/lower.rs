@@ -56,6 +56,12 @@ mod native_path_original_contracts;
 #[path = "lower_native_facade_borrow_contracts.rs"]
 mod native_facade_borrow_contracts;
 #[cfg(test)]
+#[path = "lower_charset_exception_contracts.rs"]
+mod charset_exception_contracts;
+#[cfg(test)]
+#[path = "lower_array_load_null_contracts.rs"]
+mod array_load_null_contracts;
+#[cfg(test)]
 #[path = "lower_rng_stream_diagnostics.rs"]
 mod rng_stream_diagnostics;
 #[cfg(test)]
@@ -40276,6 +40282,34 @@ fn source_parameter_null_diagnostic(
         }
         _ => return None,
     };
+    let bound = bound_source_null_reference(receiver, env, ctx)?;
+    let source_ty = &bound.java_ty;
+    let operation = if let Some(field) = operation {
+        if field == "length" && matches!(source_ty, JavaType::Array(_)) {
+            "read the array length".to_string()
+        } else {
+            format!("read field {field:?}")
+        }
+    } else {
+        source_null_invocation_operation(expr, source_ty, env, ctx)?
+    };
+    Some(crate::null_diagnostic::ParameterNullDiagnostic {
+        rust_name: bound.rust_name,
+        message: format!("Cannot {operation} because \"{}\" is null", bound.reference),
+    })
+}
+
+/// The original bound source reference, independent of any emitted staging
+/// name. Its descriptor determines the Java operation's diagnostic family.
+struct BoundSourceNullReference {
+    java_ty: JavaType,
+    reference: String,
+    rust_name: String,
+}
+
+fn bound_source_null_reference(
+    receiver: &Expr, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<BoundSourceNullReference> {
     let Expr::Var(name, _) = receiver else {
         return None;
     };
@@ -40308,22 +40342,34 @@ fn source_parameter_null_diagnostic(
             name.as_str(),
         )
     };
-    let operation = if let Some(field) = operation {
-        if field == "length" && matches!(source_ty, JavaType::Array(_)) {
-            "read the array length".to_string()
-        } else {
-            format!("read field {field:?}")
-        }
-    } else {
-        source_null_invocation_operation(expr, source_ty, env, ctx)?
-    };
-    Some(crate::null_diagnostic::ParameterNullDiagnostic {
-        rust_name: env
-            .binding_access_name(name)
-            .unwrap_or(fallback_name)
-            .to_string(),
-        message: format!("Cannot {operation} because \"{reference}\" is null"),
+    Some(BoundSourceNullReference {
+        java_ty: source_ty.clone(),
+        reference,
+        rust_name: env.binding_access_name(name).unwrap_or(fallback_name).to_string(),
     })
+}
+
+/// Array bytecode families, not Rust element spellings. Reference arrays
+/// (including another array as element) use aaload; byte and boolean share
+/// baload. Unknown/erased descriptors cannot supply this provenance.
+fn source_array_load_null_failure(array: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<RustExpr> {
+    if !ctx.parameter_null_diagnostics_enabled { return None; }
+    let bound = bound_source_null_reference(array, env, ctx)?;
+    let JavaType::Array(element) = crate::types::without_nullable(&bound.java_ty) else { return None; };
+    let family = match element.as_ref() {
+        JavaType::Primitive(PrimitiveType::Boolean | PrimitiveType::Byte) => "byte/boolean",
+        JavaType::Primitive(PrimitiveType::Char) => "char",
+        JavaType::Primitive(PrimitiveType::Short) => "short",
+        JavaType::Primitive(PrimitiveType::Int) => "int",
+        JavaType::Primitive(PrimitiveType::Long) => "long",
+        JavaType::Primitive(PrimitiveType::Float) => "float",
+        JavaType::Primitive(PrimitiveType::Double) => "double",
+        JavaType::Array(_) | JavaType::Named { .. } | JavaType::String => "object",
+        _ => return None,
+    };
+    Some(RustExpr::shaped(RustExprShape::SourceNullDiagnostic,
+        crate::exception_lowering::new_exception_expr("NullPointerException",
+            rust_string_literal_projection(&format!("Cannot load from {family} array because \"{}\" is null", bound.reference)))))
 }
 
 
@@ -102713,11 +102759,25 @@ fn lower_source_subtype_to_supertype_slot(
         find_source_conversion_context_type_by_key(ctx, actual_name, true, true)
         && source_external_super_conversion_available(actual_ty, target_name, ctx)
     {
-        return Some(target_typed_source_into_projection(
-            lowered_expr.clone(),
-            &target,
-            ctx,
-        ));
+        let value = if source_throwable::authenticated(&actual.java_ty, ctx)
+            && crate::effective_facts::EffectiveFacts::new(ctx.facts)
+                .native_throwable_reference_carrier(&target.java_ty)
+            && source_constructor_result_needs_storage(lowered_expr, actual_name, ctx)
+        {
+            // A fresh SOURCE Throwable constructor returns a payload. Its
+            // emitted native-base adapter consumes the canonical SOURCE
+            // allocation, not a copied payload or the destination envelope's
+            // own storage. Constructors with escaping this already return
+            // their handle and are excluded by the solved birth contract.
+            let placement = ctx.representations.storage_placement_for(actual_name);
+            if !placement.shared() || !placement.is_implemented() {
+                return Some(crate::unsupported::compile_error_expr_consuming(
+                    lowered_expr, "native SOURCE Throwable upcast requires its canonical source allocation",
+                ));
+            }
+            crate::slot_render::storage_placement_construction_expr(placement, lowered_expr.clone())
+        } else { lowered_expr.clone() };
+        return Some(target_typed_source_into_projection(value, &target, ctx));
     }
     if matches!(target.dispatch, DispatchShape::BoxedDynTrait { .. })
         && source_subtype_conversion_available(actual_name, target_name, ctx)
@@ -110021,11 +110081,15 @@ fn lower_retained_array_read_with_projection(
         } else {
             handle
         };
-        let receiver = native_allocation_sequence_receiver(
+        // Capture source provenance before introducing the allocation alias.
+        // It belongs only to the delayed header check, never to the index.
+        let null_failure = source_array_load_null_failure(array, env, ctx);
+        let receiver = native_allocation_sequence_receiver_with_null_failure(
             RustExpr::Var(allocation_name.clone()),
             &owned,
             false,
             ctx,
+            null_failure,
         );
         let access =
             fallible_array_index_read_expr(receiver, RustExpr::Var(index_name.clone()), &element);
@@ -110187,13 +110251,20 @@ fn lower_immediate_erased_array_read(
         &position,
         fallible_array_index_original_index_expr(lower_index_expr(index, env, ctx)),
     ));
-    let view = apply_result_value_policy_from_ctx(
-        function_call_projection(
-            RustExpr::path(["java_reference_array_non_null"]),
-            vec![RustExpr::Var(view)],
-        ),
-        ctx,
-    );
+    let null_failure = source_array_load_null_failure(array, env, ctx);
+    let view = if null_failure.is_some() && ctx.result_propagation_mode == ResultPropagationMode::Propagate {
+        apply_fallible_optional_receiver_slot_projection_with_failure(
+            RustExpr::Var(view), OptionalReceiverProjection::Borrowed, None, None, null_failure,
+        )
+    } else {
+        apply_result_value_policy_from_ctx(
+            function_call_projection(
+                RustExpr::path(["java_reference_array_non_null"]),
+                vec![RustExpr::Var(view)],
+            ),
+            ctx,
+        )
+    };
     let element = immediate_erased_array_element_shape(array, env, ctx);
     let read = apply_result_value_policy_from_ctx(
         receiver_method_call_projection_exact(view, if element.native_allocation.sync() { "get_sync_result" } else { "get_result" }, vec![RustExpr::Var(position)]),
@@ -112636,25 +112707,38 @@ pub(crate) fn render_retained_native_collection_call(
 }
 
 fn native_allocation_sequence_receiver(
-    mut lowered: RustExpr,
+    lowered: RustExpr,
     shape: &RustSlotShape,
     mutable: bool,
     ctx: LowerCtx,
 ) -> RustExpr {
+    native_allocation_sequence_receiver_with_null_failure(lowered, shape, mutable, ctx, None)
+}
+
+fn native_allocation_sequence_receiver_with_null_failure(
+    mut lowered: RustExpr,
+    shape: &RustSlotShape,
+    mutable: bool,
+    ctx: LowerCtx,
+    null_failure: Option<RustExpr>,
+) -> RustExpr {
     if shape.optional_element_type().is_some() {
         // Mutation is through the cell, not through the Java reference slot.
         // A final/borrowed nullable handle therefore only needs as_ref here.
-        lowered = make_java_null_expect_catchable_in_propagating_ctx(
-            project_optional_receiver(
-                lowered,
-                if mutable && !shape.native_allocation.shared() {
-                    OptionalReceiverProjection::Mutable
-                } else {
-                    OptionalReceiverProjection::Shared
-                },
-            ),
-            ctx,
-        );
+        let projection = if mutable && !shape.native_allocation.shared() {
+            OptionalReceiverProjection::Mutable
+        } else {
+            OptionalReceiverProjection::Shared
+        };
+        lowered = if null_failure.is_some() && ctx.result_propagation_mode == ResultPropagationMode::Propagate {
+            apply_fallible_optional_receiver_slot_projection_with_failure(
+                lowered, projection, None, None, null_failure,
+            )
+        } else {
+            make_java_null_expect_catchable_in_propagating_ctx(
+                project_optional_receiver(lowered, projection), ctx,
+            )
+        };
     }
     if shape.native_allocation.shared() {
         shared_storage_receiver_projection(lowered, shape.native_allocation, mutable)

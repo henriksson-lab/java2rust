@@ -1,5 +1,59 @@
 # Hex native boundary batch
 
+## Latest verified checkpoint: exception contracts (2026-12-05)
+
+Component `/tmp/java2rust-codec-hex-exception-component-20261205-r6` passes
+12 compiler contracts and six native cases across four hosts, with actual
+`RUST_MIN_STACK=8388608`, equal final source guards and all children reaped.
+Result SHA256 `c4797b18532c983075f82ffb312a09ca394d5f99990c0f0a8cabf0a92ec216b0`.
+Normal CLI `/big/temp/java2rust-codec-hex-exception-build-20261205-r6/target/debug/new-java2rust`,
+SHA256 `f69f6988af7e374401d67e5235d104179a4f401608d6490ae369cc7246cbc7de`;
+regular rlib SHA256 `1501cf7eacb549780f8260b0644e00315a99ba3ecdf111e4a547036c32e18da1`.
+
+Native charset factories now retain exact qualified exception identities and
+catalog ancestry. Qualified-only names remain distinct from default-package SOURCE
+lookalikes; imported catch types use positive lexical TYPE selections instead of
+runtime package guesses. Source subclasses of the audited JDK19 IllegalStateException
+use its empty-initializer and inherited-text contracts behind current backend guards.
+Fresh authenticated SOURCE Throwable construction allocates the canonical SOURCE
+header before native-envelope conversion; escaping-this constructors retain their
+existing birth contract. Array-load helpful null provenance is captured before
+staging and applied only after index evaluation, including nested load precedence,
+all primitive/object opcode families and reference snapshots across rebinding.
+
+Native probes cover source/native same-name exception separation, messages/cause,
+parent catches, fresh upcasts, array diagnostics/order/snapshots and existing
+null-message/charset behavior. The compiler tests also cover scoped imported
+catches and SOURCE/backend refusals. Fixed JDK metadata preparation is retained at
+`/tmp/codec-hex-illegalstate-metadata/RESULT.json`; IllegalStateException class SHA256
+`5c2bc0dcb4883f5dee07cd07c3bde33d16ef59de1b8d81fffac7c17721822a48`.
+It declares only a ConstantValue UID and forwarding constructors, with no class
+initializer or virtual message/text overrides. This is a finite initialization
+operation contract, not blanket startup readiness.
+
+Full unchanged eleven-input Hex+V3 observer compilation passes at
+`/big/temp/java2rust-codec-hex-observer-v3-baseline-20261205-r2`: original javac,
+independent census of all 65 production declarations plus 40 observer declarations,
+complete generation and zero Rust errors. Guards/reaping pass. Result SHA256
+`a918883e96885dcf257b07f2d4c745826e153e83d624f750945d0da364203dfc`.
+
+The fixed diagnostic at
+`/big/temp/java2rust-codec-hex-observer-v3-parity-20261205-r2` now completes BOTH
+Java and native runs successfully with 12,150 rows and empty stderr. Exactly
+12,136 rows match. Four wrong-type cast paths account for twelve wrapper/message/
+cause-text differences; they require authenticated class-origin cast formatting.
+Two static String decode rows differ because native still emits generic null text
+instead of the source-bound String.toCharArray invocation diagnostic. Result status
+remains FAIL_RANKING_DIAGNOSTIC_PRESERVED; no tolerance, filtering or generated
+algorithm changes are applied. Guards/reaping pass. Result SHA256
+`2db0c8fb7ab2230dc02f0c0b180108caf36e539b2351eac940246797fbf55d08`.
+
+Next repair these two concrete message contracts, then repeat full comparison.
+Whole-class parity and body admission remain unfinished. Preserve the existing
+native assurance gates, the original ten-file scope, shared-runtime/data audit
+requirements and the unrelated unverified array-erasure candidate. The earlier
+checkpoint below is historical; its native abort is repaired by this batch.
+
 ## Latest verified checkpoint: carrier borrowing (2026-12-05)
 
 Component `/tmp/java2rust-codec-hex-carrier-borrow-component-20261205-r5`

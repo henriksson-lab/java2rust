@@ -1051,6 +1051,29 @@ COHORTS['native-codec-hex-nullable-plain'] = {
         'source_charset_short_name_keeps_precedence_over_the_native_qualified_owner',
     ],
 }
+COHORTS['native-codec-hex-exception-contracts'] = {
+    'native_charset_exception_contracts': None,
+    'native_array_load_diagnostic_contracts': None,
+    'null_diagnostic_contracts': None,
+    'native_charset_contracts': [
+        'native_charset_factories_names_identity_errors_and_escaping_handles_match_java',
+        'source_charset_short_name_keeps_precedence_over_the_native_qualified_owner',
+    ],
+}
+UNIT_CONTRACTS['native-codec-hex-exception-contracts'] = [
+    'resolve::qualified_exception_catch_contracts::qualified_only_exception_catches_follow_positive_import_scope',
+    'resolve::qualified_exception_catch_contracts::qualified_only_exception_catches_never_infer_unregistered_short_names',
+    'lower::charset_exception_contracts::actual_charset_source_shadow_birth_allocates_before_native_throwable_upcast',
+    'lower::charset_exception_contracts::illegal_state_empty_initializer_and_text_contract_keep_backend_authority',
+    'stdlib::charset_exception_contracts::qualified_charset_exceptions_keep_binary_names_and_transitive_parent_closure',
+    'stdlib::charset_exception_contracts::native_charset_factories_and_effects_keep_qualified_exception_identity_and_raw_message_producer',
+    'stdlib::charset_exception_contracts::source_charset_exception_lookalikes_keep_source_binary_identity_and_checked_parent',
+    'instantiated_native_ancestry::jdk_member_type_names::charset_exception_member_contracts::charset_exception_member_types_require_exact_qualified_owner_and_visibility',
+    'lower::array_load_null_contracts::original_array_load_checks_keep_parameter_opcode_and_nested_index_provenance',
+    'lower::array_load_null_contracts::original_array_load_opcode_families_use_source_descriptors',
+    'coercion::tests::receiver_failure_override_preserves_operand_and_argument_failures',
+    'conversion_lowering::tests::explicit_receiver_failure_keeps_slot_metadata_and_existing_operand_check',
+]
 COHORTS['native-codec-hex-carrier-borrow'] = {
     'native_facade_borrow_contracts': None,
     'native_byte_buffer_views_contracts': None,

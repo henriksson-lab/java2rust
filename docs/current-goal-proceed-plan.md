@@ -1,15 +1,15 @@
 # Current Goal Proceed Plan
 
 Current override (2026-12-05): complete pinned ten-file Native Hex remains active.
-Carrier borrowing passes 28 compiler contracts and three native hosts; full
-production+V3 observer compilation passes with all 65 production declarations.
-First native diagnostic reaches 11,773 rows: 11,771 equal Java, two null-alphabet
-NPE messages differ, then a charset exception escapes its correct RuntimeException
-catch. Java completes 12,150 rows; whole parity/admission remains unfinished.
-Next repair exact JDK charset exception metadata/factories and array-load helpful
-null diagnostics with preserved evaluation order, then rerun the full observer.
-See current boundary audit for exact receipts, remaining limits and native evidence.
-All started verification children are reaped. Existing correctness gates remain.
+Exception contracts pass 12 compiler tests and six native cases; the full unchanged
+production+V3 observer packet compiles with all 65 production declarations censused.
+Both original Java and native executions now complete 12,150 rows with empty stderr:
+12,136 match exactly. Remaining differences are twelve wrong-type cast/wrapper/cause
+text rows requiring authenticated class-origin formatting, and two source-bound
+null String.toCharArray diagnostic rows. Next repair those general contracts and
+repeat the full comparison. No full parity/body admission claim. Exact receipts,
+remaining runtime/data review and native assurance are in the boundary audit.
+All started children are reaped. Existing correctness gates remain unchanged.
 
 The user requested a different piece; XXHash32 was selected and its objective
 saved in `docs/commons-codec-xxhash32-delivery-goal.md`. Goal creation was rejected

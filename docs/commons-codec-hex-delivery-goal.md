@@ -67,3 +67,10 @@ reaches 11,773 rows: 11,771 match Java; two helpful NPE messages differ, then a 
 exception escapes its correct catch. Java completes 12,150 rows. Full parity and
 admission remain unfinished. Exact receipts and next repairs are in the boundary
 audit; original scope and completion requirements are unchanged.
+
+Checkpoint 2026-12-05: exception R6 passes 12 compiler contracts and six native
+cases; unchanged full production+V3 observer compilation passes. Both Java/native
+runs now complete all 12,150 observations with empty stderr: 12,136 equal, fourteen
+message differences remain (twelve cast/wrapper/cause, two null String invocation).
+Exact receipts and next repairs are in the latest boundary audit. Full parity/body
+admission and the original goal remain unfinished; no gates or scope were relaxed.

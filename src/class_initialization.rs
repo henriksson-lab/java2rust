@@ -154,7 +154,15 @@ pub(crate) fn native_prerequisite_has_empty_initializer_with_facts(
 ) -> bool {
     // UnaryOperator is traversed for ancestry but is not itself a declared
     // default-method prerequisite of implementing classes.
-    owner == "java.util.function.Function" && native_function_initialization_backend(owner, facts)
+    // JDK19 IllegalStateException.class SHA256
+    // 5c2bc0dcb4883f5dee07cd07c3bde33d16ef59de1b8d81fffac7c17721822a48:
+    // only a ConstantValue serialVersionUID and four forwarding constructors;
+    // no <clinit>. RuntimeException is an existing ready prerequisite. This
+    // proves an empty native operation, not startup readiness of other leaves.
+    (owner == "java.lang.IllegalStateException"
+        && [owner, "java.lang.RuntimeException", "java.lang.Exception", "java.lang.Throwable"]
+            .iter().all(|owner| crate::native_operation_backend::default_owner(owner, facts)))
+        || owner == "java.util.function.Function" && native_function_initialization_backend(owner, facts)
         || native_spliterator_initialization_backend(owner, facts)
         || native_prerequisite_has_empty_initializer(owner)
 }
