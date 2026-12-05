@@ -1,4 +1,5 @@
 use super::*;
+use crate::java_ir::{Expr, Stmt};
 
 const SOURCE: &str = r#"class Probe extends Exception {
     Probe() { this((Throwable)null); }
@@ -9,7 +10,10 @@ const SOURCE: &str = r#"class Probe extends Exception {
     static Object text() { return new Exception((String)null); }
     Object field = new Exception((Throwable)null);
     { Object local = new AssertionError((Object)null); }
-}"#;
+    static { Object local = new Exception((Throwable)null); }
+}
+class Other { static Object make() { return new Exception((Throwable)null); } }
+"#;
 
 fn owned() -> (PathBuf, PathBuf, Arc<VerifiedOriginalEnvironment>, crate::parser::ParsedProgram) {
     let root = std::env::temp_dir().join(format!("prepared-constructor-{}-{}", std::process::id(),
@@ -59,7 +63,8 @@ fn prepared_constructor_selections_retain_exact_overloads_contexts_and_chain_sit
     assert!(descriptors.contains(&("new Exception(cause)".into(), "java.lang.Exception".into(), "(Ljava/lang/Throwable;)V".into())));
     assert!(descriptors.contains(&("new AssertionError(cause)".into(), "java.lang.AssertionError".into(), "(Ljava/lang/Object;)V".into())));
     assert!(descriptors.contains(&("new Exception((String)null)".into(), "java.lang.Exception".into(), "(Ljava/lang/String;)V".into())));
-    assert!(initializer_kinds.contains(&"FIELD_INITIALIZER") && initializer_kinds.contains(&"INSTANCE_INITIALIZER"));
+    assert!(initializer_kinds.contains(&"FIELD_INITIALIZER") && initializer_kinds.contains(&"INSTANCE_INITIALIZER")
+        && initializer_kinds.contains(&"STATIC_INITIALIZER"));
     let mut kinds = Vec::new();
     for edge in environment.constructor_edges.iter().filter(|edge| edge.kind != ConstructorEdgeKind::New) {
         let caller = edge.caller.as_ref().unwrap();
@@ -79,7 +84,97 @@ fn prepared_constructor_selections_retain_exact_overloads_contexts_and_chain_sit
     }
     assert!(kinds.contains(&ConstructorEdgeKind::This) && kinds.contains(&ConstructorEdgeKind::Super)
         && kinds.contains(&ConstructorEdgeKind::ImplicitSuper));
+    check_current_body_replay(&replay, &program, &parsed);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+fn check_current_body_replay(replay: &crate::original_string_type_binding::PreparedOriginalTypeReplay,
+    program: &crate::java_ir::Program, parsed: &crate::parser::ParsedProgram) {
+    use crate::java_ir::{ConstructorInvocationKind, Program};
+    fn creations(program: &Program) -> Vec<Expr> {
+        let mut expressions = Vec::new();
+        crate::semantic_analysis::walk_program_exprs(program, &mut |expression| {
+            if matches!(expression, Expr::New { .. }) { expressions.push(expression.clone()); }
+        });
+        expressions
+    }
+    let before = replay.constructor_body_scope(program).unwrap().unwrap();
+    for expression in creations(program) {
+        let Expr::New { origin, .. } = &expression else { unreachable!() };
+        let (context, _) = parsed.original_syntax.executable_new_sites.iter()
+            .find(|(_, site)| Some(*site) == origin.source_span()).unwrap();
+        assert!(before.new_selection(context, &expression).unwrap().is_some());
+    }
+    let symbols = crate::resolve::source_symbols_from_prepared_original_types(program, Arc::clone(replay)).unwrap();
+    let facts = crate::stdlib::rust_stdlib_signature_facts();
+    let resolved = crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
+        program, crate::diagnostics::DiagnosticBag::new(), &symbols, &facts);
+    assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+    let again = crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
+        program, crate::diagnostics::DiagnosticBag::new(), &symbols, &facts);
+    assert!(!again.diagnostics.has_errors());
+    assert_eq!(again.program, resolved.program, "repeat real resolver publication is idempotent");
+    let scope = replay.constructor_body_scope(&resolved.program).unwrap().unwrap();
+    let actual = creations(&resolved.program);
+    for expression in &actual {
+        let Expr::New { origin, .. } = expression else { unreachable!() };
+        let (context, _) = parsed.original_syntax.executable_new_sites.iter()
+            .find(|(_, site)| Some(*site) == origin.source_span()).unwrap();
+        let checked = scope.new_selection(context, expression).unwrap().unwrap();
+        let owner = resolved.program.types.iter().find(|owner| owner.span.start() <= site_start(expression)
+            && site_start(expression) < owner.span.end()).unwrap();
+        assert!(scope.new_selection_for_type(owner, expression).unwrap().is_some());
+        let wrong_owner = resolved.program.types.iter().find(|other| other.source_names != owner.source_names).unwrap();
+        assert!(scope.new_selection_for_type(wrong_owner, expression).unwrap().is_none());
+        let wrong_unit = crate::parser::parse_java_source("class ForeignUnit { Object value = new Exception((Throwable)null); }");
+        assert!(scope.new_selection_for_type(&wrong_unit.program.types[0], expression).unwrap().is_none());
+        assert_eq!(checked.original_selection().original_site(), origin.source_span());
+        assert_eq!(checked.current_program(), &resolved.program);
+        let mut replaced = expression.clone();
+        if let Expr::New { args, .. } = &mut replaced { args.clear(); }
+        assert!(scope.new_selection(context, &replaced).unwrap().is_none(), "copied origin cannot bless replaced arguments");
+        let other_context = parsed.original_syntax.executable_new_sites.iter()
+            .find(|(other, _)| other != context).unwrap();
+        assert!(scope.new_selection(&other_context.0, expression).unwrap().is_none());
+    }
+    for member in &resolved.program.types[0].members {
+        let Member::Constructor(ctor) = member else { continue; };
+        let caller = ctor.original_type_context.as_ref().unwrap()
+            .named_declaration_at(ctor.span, "constructor_declaration").unwrap();
+        let kind = match ctor.body.as_ref().unwrap().statements.first() {
+            Some(Stmt::ConstructorInvocation { kind: ConstructorInvocationKind::This, .. }) => ConstructorEdgeKind::This,
+            Some(Stmt::ConstructorInvocation { kind: ConstructorInvocationKind::Super, .. }) => ConstructorEdgeKind::Super,
+            _ => ConstructorEdgeKind::ImplicitSuper,
+        };
+        assert!(scope.chain_selection(caller, ctor, kind).unwrap().is_some());
+        let other_kind = if kind == ConstructorEdgeKind::Super { ConstructorEdgeKind::This } else { ConstructorEdgeKind::Super };
+        assert!(scope.chain_selection(caller, ctor, other_kind).unwrap().is_none());
+        let mut changed_ctor = ctor.clone();
+        changed_ctor.body.as_mut().unwrap().statements.clear();
+        if kind != ConstructorEdgeKind::ImplicitSuper {
+            assert!(scope.chain_selection(caller, &changed_ctor, kind).unwrap().is_none());
+        }
+    }
+    // Whole-program matching rejects mutations even when copied source origins
+    // and declaration identities still pass the independent declaration census.
+    let mut duplicated = resolved.program.clone();
+    let target = duplicated.types[0].members.iter_mut().find_map(|member| match member {
+        Member::Method(method) => method.body.as_mut(), _ => None,
+    }).unwrap();
+    target.statements.push(Stmt::Expr(actual[0].clone()));
+    assert!(replay.matches_current_declaration_census(&duplicated));
+    assert!(replay.constructor_body_scope(&duplicated).unwrap().is_none());
+    let mut replaced_chain = resolved.program.clone();
+    let ctor = replaced_chain.types[0].members.iter_mut().find_map(|member| match member {
+        Member::Constructor(ctor) => Some(ctor), _ => None,
+    }).unwrap();
+    ctor.body.as_mut().unwrap().statements.clear();
+    assert!(replay.constructor_body_scope(&replaced_chain).unwrap().is_none());
+}
+
+fn site_start(expression: &Expr) -> usize {
+    let Expr::New { origin, .. } = expression else { unreachable!() };
+    origin.source_span().unwrap().start()
 }
 
 #[test]

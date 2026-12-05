@@ -42,3 +42,20 @@ Latest 2026-12-05 evidence: full Hex closure compilation and all 15,935 V5
 Java/native rows pass. Hex remains incomplete because of reproduced source-cause
 virtual text and unfinished admission. See the
 [current checkpoint](commons-codec-hex-native-value-checkpoint.md).
+
+Latest switch attempt, 2026-12-05: XXHash32 remains the selected next corpus.
+The goal service rejected creation because Hex is unfinished; it offers no
+objective replacement operation. Do not mark Hex complete to bypass this.
+The user must clear the existing service goal before the saved objective can
+be installed. No XXHash32 baseline or acceptance is claimed.
+
+Preserved Hex checkpoint: the current Throwable repair component passes 30
+compiler contracts and the Java/native probe; the unchanged pinned three-source
+cause-text reproducer passes. Fresh complete Hex generation/compilation and
+15,935 V5 parity rows pass with producer cce8a53683a793a1d745291a249ea8a74c60404e0caa0c314470558120c84078.
+Targeted Ranking/RNG boundary checks pass. The Codec String preservation check
+fails compilation and reproduces with the authenticated pre-batch producer; see
+the cause-text checkpoint for the retained failure and concrete repair path.
+The coherent repair is documented in `commons-codec-hex-throwable-text-checkpoint.md`.
+Whole-Hex body/runtime admission and
+remaining generated virtual accessor/super paths are explicitly unfinished.

@@ -315,6 +315,34 @@ pub(crate) struct PreparedOriginalConstructorSelections {
     rows: Vec<PreparedOriginalConstructorSelection>,
 }
 impl PreparedOriginalConstructorSelections {
+    pub(crate) fn new_context_for_owner_snapshot(&self, owner: &OriginalDeclarationId,
+        site: Span,
+    ) -> Result<Option<&OriginalExecutableContext>, String> {
+        if site.start() < owner.start || site.end() > owner.end { return Ok(None); }
+        let mut rows = self.rows.iter().filter(|row| row.kind == ConstructorEdgeKind::New
+            && row.site == Some(site) && row.context.original_source() == owner.unit.as_ref()
+            && match &row.context {
+                OriginalExecutableContext::NamedCallable(caller) => caller.is_direct_method_of(owner)
+                    || caller.is_direct_constructor_of(owner),
+                OriginalExecutableContext::FieldInitializer { field, .. } => field.is_direct_field_of(owner),
+                OriginalExecutableContext::InitializerBlock { owner: selected, .. } => selected == owner,
+            });
+        let selected = rows.next();
+        if rows.next().is_some() { return Err("ambiguous original constructor site for source owner".into()); }
+        Ok(selected.map(|row| &row.context))
+    }
+    pub(crate) fn validate_environment(&self) -> Result<(), String> { self.environment.validate_unchanged() }
+    // Used only after a checked replay scope has authenticated the current
+    // complete program. Unit path/role are retained, never supplied by a caller.
+    pub(crate) fn selection_in_context_snapshot(&self, context: &OriginalExecutableContext,
+        kind: ConstructorEdgeKind, site: Option<Span>,
+    ) -> Result<Option<&PreparedOriginalConstructorSelection>, String> {
+        let mut rows = self.rows.iter().filter(|row| &row.context == context && row.kind == kind
+            && (kind != ConstructorEdgeKind::New || row.site == site));
+        let selected = rows.next();
+        if rows.next().is_some() { return Err("ambiguous original constructor context across captured units".into()); }
+        Ok(selected)
+    }
     pub(crate) fn new_selection(&self, path: &Path, role: OriginalTypeUnitRole,
         context: &OriginalExecutableContext, site: Span,
     ) -> Result<Option<&PreparedOriginalConstructorSelection>, String> {

@@ -482,17 +482,24 @@ impl JavaException {
         self.cause().cloned()
     }
 
-    fn cause_already_initialized_error(&self, cause: Option<&JavaException>) -> JavaException {
-        // No state lock is held while a cause is rendered. The current native
-        // formatter preserves logical UTF-16 and the Throwable class metadata.
+    fn cause_already_initialized_error_result(
+        &self,
+        cause: Option<&JavaException>,
+    ) -> Result<JavaException, JavaException> {
+        // Objects.toString(nonnullCause, "a null") invokes its virtual text
+        // once. A null result is rendered by concatenation as "null"; the
+        // distinct "a null" text belongs only to a null cause reference.
+        // No state or payload lock is held across this checked callback.
         let mut message = JavaUtf16::from_scalar("Can't overwrite cause with ");
-        if let Some(cause) = cause {
-            message.push_text(&JavaTextView::java_text_view(&cause.to_string()));
-        } else {
-            message.push_text(&JavaUtf16::from_scalar("a null"));
+        match cause {
+            Some(cause) => match cause.to_string_result()? {
+                Some(text) => message.push_text(&JavaTextView::java_text_view(&text)),
+                None => message.push_text(&JavaUtf16::from_scalar("null")),
+            },
+            None => message.push_text(&JavaUtf16::from_scalar("a null")),
         }
-        Self::from_initialized_cause_constructor("IllegalStateException",
-            Some(java_exception_text_from_utf16(message)), Some(self.clone()))
+        Ok(Self::from_initialized_cause_constructor("IllegalStateException",
+            Some(java_exception_text_from_utf16(message)), Some(self.clone())))
     }
 
     /// Native Throwable.initCause. Successful initialization is shared by all
@@ -502,7 +509,7 @@ impl JavaException {
     pub fn init_cause_result(&self, cause: Option<JavaException>) -> Result<JavaException, JavaException> {
         // JDK validation order: overwrite is diagnosed before self-causation.
         if self.cause.get().is_some() {
-            return Err(self.cause_already_initialized_error(cause.as_ref()));
+            return Err(self.cause_already_initialized_error_result(cause.as_ref())?);
         }
         if cause.as_ref().is_some_and(|cause|
             self == cause || std::sync::Arc::ptr_eq(&self.suppressed, &cause.suppressed))
@@ -515,7 +522,7 @@ impl JavaException {
         // concurrent successful set. No formatting callback runs in OnceLock.
         match self.cause.set(cause.map(std::boxed::Box::new)) {
             Ok(()) => Ok(self.clone()),
-            Err(cause) => Err(self.cause_already_initialized_error(cause.as_deref())),
+            Err(cause) => Err(self.cause_already_initialized_error_result(cause.as_deref())?),
         }
     }
 

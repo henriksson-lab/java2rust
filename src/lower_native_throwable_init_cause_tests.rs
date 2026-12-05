@@ -1,5 +1,23 @@
 use super::*;
 
+#[test]
+fn init_cause_callback_effect_survives_validation_catches_but_not_throwable_catch() {
+    for (caught, expected) in [("IllegalStateException | IllegalArgumentException | NullPointerException", true), ("Throwable", false)] {
+        let source = format!("class P {{ static void run(Exception receiver, Throwable cause) {{ try {{ receiver.initCause(cause); }} catch ({caught} handled) {{ }} }} }}");
+        let ctx = source_throwable::contracts::prepared(&source);
+        let owner = ctx.program.types.iter().find(|ty| ty.name == "P").unwrap();
+        let method = ctx.current_method_decl.unwrap();
+        let effects = crate::exception_plan::plan_program_fallibility_with_constructor_context(
+            ctx.support_local_type_program, ctx.call_graph, ctx.facts, Some(ctx.signatures),
+            Some(ctx.representations), ctx.prepared_original_types,
+        );
+        let key = crate::usage::CallableKey::source_method_for_type(owner, method);
+        let callback = effects.callable(&key).is_some_and(|effect| effect.reasons().contains(
+            &crate::exception_plan::FallibilityReason::NativeThrowableVirtualTextThrow));
+        assert_eq!(callback, expected, "catch {caught}: {:?}", effects.callable(&key));
+    }
+}
+
 fn selected(source: &str) -> (LowerCtx<'static>, Expr, ShapeEnv) {
     let ctx = source_throwable::contracts::prepared(source);
     let owner = ctx.program.types.iter().find(|ty| ty.name == "P").unwrap();
@@ -259,22 +277,62 @@ fn init_cause_missing_source_virtual_text_projection_is_explicit_repair() {
             "class Cause extends Exception {{static int calls;public String {java_method}(){{{body}}}}} class P{{static Throwable run(Exception receiver,Throwable cause){{return receiver.initCause(cause);}}}}"
         );
         let (ctx, expr, env) = selected(&source);
-        // Verify a real original SOURCE Throwable domain rather than matching
-        // the Java or emitted Rust spelling. The native formal may hold Cause.
         assert!(source_throwable::authenticated(
             &crate::parser::parse_hierarchy_type("Cause"),
             ctx
         ));
+        // A current semantic contract admits the native call, independently
+        // of the later mandatory exact companion emission gate.
+        assert!(produced_shape(&expr, &env, ctx).is_some());
+        let (value, _) = lower(&expr, &env, ctx, &ExprRefinements::default()).unwrap();
+        assert!(emit::emit_expr(&value).contains(".init_cause_result("));
+
+        let mut changed = ctx.support_local_type_program.clone();
+        let cause = changed
+            .types
+            .iter_mut()
+            .find(|ty| ty.name == "Cause")
+            .unwrap();
+        let method = cause
+            .members
+            .iter_mut()
+            .find_map(|member| {
+                if let Member::Method(method) = member {
+                    (method.name == java_method).then_some(method)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        let donor = crate::parser::parse_java_source(
+            "class Donor { public String text(){ return \"changed body\"; } }",
+        );
+        let donor_body = donor.program.types[0]
+            .members
+            .iter()
+            .find_map(|member| {
+                if let Member::Method(method) = member {
+                    method.body.clone()
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        method.body = Some(donor_body);
+        let changed = Box::leak(Box::new(changed));
+        let ctx = LowerCtx {
+            program: changed,
+            support_local_type_program: changed,
+            ..ctx
+        };
         assert!(produced_shape(&expr, &env, ctx).is_none());
         let (value, _) = lower(&expr, &env, ctx, &ExprRefinements::default())
-            .expect("known native invocation produces an explicit repair diagnostic");
+            .expect("a stale current body produces an explicit repair diagnostic");
         let text = emit::emit_expr(&value);
         assert!(
-            text.contains("compile_error!") && text.contains("native virtual text projection"),
-            "{text}"
-        );
-        assert!(
-            text.contains("Cause") && text.contains(java_method),
+            text.contains("compile_error!")
+                && text.contains("current SOURCE virtual text contract")
+                && text.contains("Cause"),
             "{text}"
         );
         assert!(
@@ -291,16 +349,69 @@ fn source_child_cause_inherited_text_and_native_cast_keep_known_callback_domain(
             "class ParentCause extends Exception{{public String getMessage(){{return \"virtual\";}}}} final class ChildCause extends ParentCause{{}} class P{{static Throwable run(Exception receiver,ChildCause cause){{return receiver.initCause({argument});}}}}"
         );
         let (ctx, expr, env) = selected(&source);
-        assert!(produced_shape(&expr, &env, ctx).is_none());
+        assert!(produced_shape(&expr, &env, ctx).is_some());
         let (value, _) = lower(&expr, &env, ctx, &ExprRefinements::default()).unwrap();
         let text = emit::emit_expr(&value);
         assert!(
-            text.contains("ParentCause")
-                && text.contains("getMessage")
-                && text.contains("compile_error!"),
+            text.contains(".init_cause_result(") && !text.contains("compile_error!"),
             "{text}"
         );
     }
+}
+
+#[test]
+fn init_cause_current_text_contract_still_requires_later_exact_companion_emission() {
+    let (ctx, expr, env) = selected(
+        "class Cause extends Exception { public String toString(){return \"virtual\";} } class P { static Throwable run(Exception receiver,Throwable cause){return receiver.initCause(cause);} }",
+    );
+    let cause = ctx
+        .support_local_type_program
+        .types
+        .iter()
+        .find(|ty| ty.name == "Cause")
+        .unwrap();
+    assert!(
+        source_throwable_virtual_text::prepare_current_contract(cause, ctx)
+            .unwrap()
+            .is_some()
+    );
+    assert!(produced_shape(&expr, &env, ctx).is_some());
+    let empty = ctx
+        .source_emission
+        .callable_inventory_for_type(cause, shared_storage_handle_rust_type(cause, ctx))
+        .unwrap();
+    let error = source_throwable_virtual_text::emit(cause, ctx, &empty)
+        .err()
+        .expect("semantic preparation cannot donate an emitted endpoint");
+    assert!(error.contains("exact emitted owning companion"), "{error}");
+}
+
+#[test]
+fn init_cause_current_text_contract_rejects_replaced_native_getter_backend() {
+    let (ctx, expr, env) = selected(
+        "class Cause extends Exception { public String toString(){return \"virtual\";} } class P { static Throwable run(Exception receiver,Throwable cause){return receiver.initCause(cause);} }",
+    );
+    let mut facts = ctx.facts.clone();
+    facts
+        .external_rust_result_facts
+        .push(crate::facts::ExternalRustResultFact {
+            receiver_type: Some("java.lang.Throwable".into()),
+            method_name: "getMessage".into(),
+            arg_count: Some(0),
+            returns_result: true,
+            provenance: crate::facts::FactProvenance::UserOverride,
+        });
+    let ctx = LowerCtx {
+        facts: Box::leak(Box::new(facts)),
+        ..ctx
+    };
+    assert!(produced_shape(&expr, &env, ctx).is_none());
+    let (value, _) = lower(&expr, &env, ctx, &ExprRefinements::default()).unwrap();
+    let text = emit::emit_expr(&value);
+    assert!(
+        text.contains("compile_error!") && text.contains("text/getter backend is replaced"),
+        "{text}"
+    );
 }
 
 #[test]

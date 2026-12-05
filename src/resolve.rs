@@ -1006,7 +1006,7 @@ impl SourceSymbols {
     )->Option<(String,String,JavaType)>{
         let mut static_context=false;
         for scope in self.symbols.lexical_type_scope(owner){
-            if let Some(field)=self.symbols.fields_for_hierarchy(&scope).into_iter()
+            if let Some(field)=self.symbols.compute_fields_for_hierarchy_in_namespace(&scope, false).into_iter()
                 .find(|field|field.java_name==name&&(!static_context||field.is_static)) {
                 return Some((field.declaring_type,field.java_name,field.ty));
             }
@@ -1491,6 +1491,18 @@ impl ResolvedClassLiteralPublication<'_> {
     pub(crate) fn resolved(&self) -> &Program { self.resolved }
 }
 
+/// A completed resolver transformation of an exact prepared input. Only this
+/// module may mint the permit; an original site copied onto a replacement AST
+/// cannot authorize constructor execution through a sibling-module caller.
+pub(crate) struct ResolvedConstructorReplayPublication<'a> {
+    input: &'a Program,
+    resolved: &'a Program,
+}
+impl ResolvedConstructorReplayPublication<'_> {
+    pub(crate) fn input(&self) -> &Program { self.input }
+    pub(crate) fn resolved(&self) -> &Program { self.resolved }
+}
+
 pub(crate) fn resolve_prepared_program_with_source_symbols_and_facts(
     program: &Program,
     mut diagnostics: DiagnosticBag,
@@ -1515,6 +1527,13 @@ pub(crate) fn resolve_prepared_program_with_source_symbols_and_facts(
         )
     {
         resolved.diagnostics.error("original_class_literal_resolution_mismatch", reason);
+    }
+    if let Some(prepared) = source_symbols.prepared_original_types.as_ref()
+        && let Err(reason) = prepared.publish_resolved_constructor_replay(
+            ResolvedConstructorReplayPublication { input: program, resolved: &resolved.program },
+        )
+    {
+        resolved.diagnostics.error("original_constructor_resolution_mismatch", reason);
     }
     resolved
 }
@@ -5253,6 +5272,10 @@ impl ProgramSymbols {
     }
 
     fn compute_fields_for_hierarchy(&self, type_name: &str) -> Vec<FieldSymbol> {
+        self.compute_fields_for_hierarchy_in_namespace(type_name, true)
+    }
+
+    fn compute_fields_for_hierarchy_in_namespace(&self, type_name: &str, include_type_selectors: bool) -> Vec<FieldSymbol> {
         let mut out = Vec::new();
         let mut seen_fields = HashSet::new();
         let mut current = Some(self.source_type_name(type_name).to_string());
@@ -5264,6 +5287,9 @@ impl ProgramSymbols {
             }
             if let Some(fields) = self.fields_by_type.get(type_name) {
                 for field in fields {
+                    // A nested type must not hide a genuine inherited value
+                    // field in exact lexical capture/initialization queries.
+                    if field.is_type_selector && !include_type_selectors { continue; }
                     if seen_fields.insert(field.java_name.clone()) {
                         out.push(substitute_field_symbol(field, &substitutions));
                     }
@@ -17445,6 +17471,15 @@ mod value_field_staticness_contracts {
         let parsed=crate::parser::parse_java_source(source);
         assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
         source_symbols_from_program(&parsed.program).source_value_field_staticness(owner)
+    }
+    #[test] fn exact_lexical_value_fields_exclude_type_selectors_before_hiding() {
+        let parsed = crate::parser::parse_java_source("class Parent { static int cause; } class Owner extends Parent { static class Cause {} static class OnlyType {} }");
+        assert!(!parsed.diagnostics.has_errors());
+        let symbols = source_symbols_from_program(&parsed.program);
+        assert!(symbols.source_exact_lexical_field_identity("Owner", "only_type").is_none());
+        let (owner, name, ty) = symbols.source_exact_lexical_field_identity("Owner", "cause").unwrap();
+        assert_eq!((owner.as_str(), name.as_str()), ("Parent", "cause"));
+        assert_eq!(ty, JavaType::Primitive(PrimitiveType::Int));
     }
     #[test]fn value_field_staticness_excludes_type_selectors_before_field_hiding(){
         for members in ["static class Slot {} int slot; static class Global {} static int global;","int slot; static class Slot {} static int global; static class Global {}"] {

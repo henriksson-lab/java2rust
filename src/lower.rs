@@ -94,6 +94,10 @@ mod class_reference;
 mod source_object_clone;
 #[path = "lower_source_object_text.rs"]
 mod source_object_text;
+#[path = "lower_native_throwable_constructor.rs"]
+mod native_throwable_constructor;
+#[path = "lower_source_throwable_virtual_text.rs"]
+mod source_throwable_virtual_text;
 use source_reference_array_element::{source_reference_array_element_plan, lower_source_reference_array_element};
 
 use crate::access_lowering::{lower_bare_name, lower_field_access_with_facts};
@@ -822,12 +826,13 @@ fn plan_lowering_callable_context_with_owned_symbols(
     crate::java_source_stream_factory::install_eager_birth_effects_with_original_types(
         &context_program,facts,signatures,representations,&mut call_graph,prepared_original_types.as_ref(),
     );
-    let fallibility = crate::exception_plan::plan_program_fallibility_with_cast_context(
+    let fallibility = crate::exception_plan::plan_program_fallibility_with_constructor_context(
         &context_program,
         &call_graph,
         facts,
         Some(signatures),
         Some(representations),
+        prepared_original_types.as_ref(),
     );
     let exceptions =
         plan_program_exceptions_with_fallibility(&context_program, facts, &fallibility);
@@ -4556,7 +4561,20 @@ fn lower_type(
     }
     file.items
         .extend(source_supertype_conversion_impls_for_type(ty, ctx));
-    for item in source_external_supertype_conversion_impls_for_type(ty, ctx, runtime_fragments) {
+    let throwable_text = protocol_callables.as_ref().map(|inventory|
+        source_throwable_virtual_text::emit(ty, ctx, inventory)
+    ).transpose();
+    let throwable_text = match throwable_text {
+        Ok(value) => value.flatten(),
+        Err(reason) => {
+            file.items.push(RustItem::Raw(compile_error_item_text(&reason)));
+            None
+        }
+    };
+    if let Some(dispatcher) = &throwable_text {
+        file.items.push(RustItem::Raw(dispatcher.item.clone()));
+    }
+    for item in source_external_supertype_conversion_impls_for_type(ty, ctx, throwable_text.as_ref(), runtime_fragments) {
         file.items.push(RustItem::Raw(item));
     }
     file.items
@@ -8976,6 +8994,7 @@ fn source_supertype_conversion_target_key(
 fn source_external_supertype_conversion_impls_for_type(
     ty: &TypeDecl,
     ctx: LowerCtx,
+    throwable_text: Option<&source_throwable_virtual_text::DispatcherEmission>,
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Vec<String> {
     runtime_fragments.transaction_value(|runtime_fragments| {
 
@@ -9061,13 +9080,24 @@ fn source_external_supertype_conversion_impls_for_type(
                     "value.__java_super.clone()"
                 };
                 if source_owner_boundary {
+                    let export = if let Some(dispatcher) = throwable_text {
+                        if dispatcher.header != shared_storage_handle_rust_type(ty, ctx)
+                            || emit::emit_type(&dispatcher.header) != handle_name
+                        {
+                            return vec![compile_error_item_text("SOURCE Throwable text dispatcher differs from its actual exported header")];
+                        }
+                        format!("with_original_source_owner_and_virtual_text(value, {})", dispatcher.rust_path)
+                    } else { "with_original_source_owner(value)".into() };
+                    let borrowed_export = if let Some(dispatcher) = throwable_text {
+                        format!("with_original_source_owner_and_virtual_text(std::clone::Clone::clone(value), {})", dispatcher.rust_path)
+                    } else { "with_original_source_owner(std::clone::Clone::clone(value))".into() };
                     // End the payload guard before retaining the actual owner.
                     // The embedded native base never contains this back-edge.
                     impls.insert(format!(
-                        "impl From<{handle_name}> for {to_name} {{\n    fn from(value: {handle_name}) -> Self {{ let base = {{ {super_value} }}; base{retag}.with_original_source_owner(value) }}\n}}"
+                        "impl From<{handle_name}> for {to_name} {{\n    fn from(value: {handle_name}) -> Self {{ let base = {{ {super_value} }}; base{retag}.{export} }}\n}}"
                     ));
                     impls.insert(format!(
-                        "impl From<&{handle_name}> for {to_name} {{\n    fn from(value: &{handle_name}) -> Self {{ let base = {{ {super_value} }}; base{retag}.with_original_source_owner(std::clone::Clone::clone(value)) }}\n}}"
+                        "impl From<&{handle_name}> for {to_name} {{\n    fn from(value: &{handle_name}) -> Self {{ let base = {{ {super_value} }}; base{retag}.{borrowed_export} }}\n}}"
                     ));
                 } else {
                 impls.insert(format!(
@@ -15640,7 +15670,7 @@ fn source_super_constructor_fields_and_trailing<'a>(
         inherited_method_declaring_type: Some(super_ty),
         ..ctx
     };
-    let (super_body, super_bindings) =
+    let (super_execution_ctor, super_body, super_bindings) =
         if let Some(delegated) = delegated_source_constructor_body(super_ty, super_ctor, args) {
             delegated
         } else {
@@ -15654,7 +15684,7 @@ fn source_super_constructor_fields_and_trailing<'a>(
                 .map(|param| param.source_name.clone())
                 .zip(args.iter().cloned())
                 .collect();
-            (super_body, bindings)
+            (super_ctor, super_body, bindings)
         };
     let (super_bindings, argument_prefix, mut materialized_env) =
         materialize_reused_source_super_constructor_bindings(
@@ -15704,8 +15734,8 @@ fn source_super_constructor_fields_and_trailing<'a>(
         constructor_virtual_view: None,
         completion_boundary: None,
         current_type: Some(&super_ty.name),
-        current_constructor: Some(super_ctor.rust_name.as_deref().unwrap_or("new")),
-        current_constructor_decl: Some(super_ctor),
+        current_constructor: Some(super_execution_ctor.rust_name.as_deref().unwrap_or("new")),
+        current_constructor_decl: Some(super_execution_ctor),
         ..super_ctx
     };
     let nested_explicit_super = match super_body.statements.first() {
@@ -15830,13 +15860,15 @@ fn source_super_constructor_fields_and_trailing<'a>(
                     )
                 })
                 .collect::<Vec<_>>();
-            let value = lower_platform_exception_constructor(
+            let value = native_throwable_constructor::lower_super(
+                base, &base_args, &super_env, nested_ctx, &ExprRefinements::default(),
+            ).unwrap_or_else(|| lower_platform_exception_constructor(
                 base,
                 &base_args,
                 &super_env,
                 nested_ctx,
                 &ExprRefinements::default(),
-            );
+            ));
             let Some(identity_owner) = source_throwable_birth_identity::owner(ty, nested_ctx) else {
                 return crate::unsupported::compile_error_expr(
                     "SOURCE Throwable birth requires its authenticated most-derived constructor frame",
@@ -17042,7 +17074,7 @@ fn delegated_source_constructor_body<'a>(
     ty: &'a TypeDecl,
     ctor: &'a ConstructorDecl,
     args: &[Expr],
-) -> Option<(&'a Block, Vec<(String, Expr)>)> {
+) -> Option<(&'a ConstructorDecl, &'a Block, Vec<(String, Expr)>)> {
     let body = ctor.body.as_ref()?;
     let Stmt::ConstructorInvocation {
         kind: crate::java_ir::ConstructorInvocationKind::This,
@@ -17051,6 +17083,7 @@ fn delegated_source_constructor_body<'a>(
     } = body.statements.first()?
     else {
         return Some((
+            ctor,
             body,
             ctor.params
                 .iter()
@@ -17079,6 +17112,7 @@ fn delegated_source_constructor_body<'a>(
     })?;
     let target_body = target.body.as_ref()?;
     Some((
+        target,
         target_body,
         target
             .params
@@ -31022,6 +31056,9 @@ fn lowered_return_value_needs_result_propagation(
         if constructor_expr_targets_source_type(ty, resolved.as_ref(), ctx) {
             return false;
         }
+        if let Some(checked) = native_throwable_constructor::new_requires_checked_text(expr, ctx) {
+            return checked;
+        }
         // An explicit selected backend contract is authoritative for every
         // overload. The builtin capacity-only discriminator cannot narrow it.
         if let Some(fact) = concrete_java_type_name(ty).and_then(|owner| {
@@ -32297,13 +32334,14 @@ fn direct_platform_exception_super_initializer(
         _ => &[],
     };
     Some(receiver_method_call_projection_exact(
-        lower_platform_exception_constructor(
+        native_throwable_constructor::lower_super(superclass, args, env, ctx, &ExprRefinements::default())
+            .unwrap_or_else(|| lower_platform_exception_constructor(
             superclass,
             args,
             env,
             ctx,
             &ExprRefinements::default(),
-        ),
+        )),
         "with_runtime_class_info",
         vec![
             RustExpr::Literal(format!("{:?}", ty.name)),
@@ -32327,6 +32365,17 @@ fn lower_platform_exception_constructor(
     env: &ShapeEnv,
     ctx: LowerCtx,
     refinements: &ExprRefinements,
+) -> RustExpr {
+    lower_platform_exception_constructor_with_state(class_name, args, env, ctx, refinements, None)
+}
+
+fn lower_platform_exception_constructor_with_state(
+    class_name: &str,
+    args: &[Expr],
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+    selected_state: Option<crate::native_throwable_constructor_operation::ConstructorStateRole>,
 ) -> RustExpr {
     if class_name == "java.text.ParseException" {
         if args.len() != 2 {
@@ -32398,7 +32447,7 @@ fn lower_platform_exception_constructor(
             )
         }
     };
-    let cause_only = args.len() == 1 && {
+    let cause_only = selected_state.map_or_else(|| args.len() == 1 && {
         let shape = infer_expr_shape_with_context(&args[0], env, ctx.expr_shape_context());
         let java_ty = if is_this_receiver_expr(&args[0]) {
             current_self_java_type(ctx)
@@ -32409,10 +32458,12 @@ fn lower_platform_exception_constructor(
         concrete_java_type_name(&java_ty).is_some_and(|name| {
             name == "JavaException" || crate::stdlib::is_known_throwable_carrier_type(name)
         }) || source_exception_embedded_base(&java_ty, ctx).is_some()
-    };
+    }, |role| role == crate::native_throwable_constructor_operation::ConstructorStateRole::VirtualCauseTextInitializedCause);
     if cause_only {
         return function_call_projection(
-            RustExpr::path(["JavaException", "from_cause_constructor"]),
+            RustExpr::path(["JavaException", if selected_state.is_some() {
+                "from_cause_constructor_result"
+            } else { "from_cause_constructor" }]),
             vec![
                 RustExpr::Literal(format!("{class_name:?}")),
                 lower_cause(&args[0]),
@@ -43940,6 +43991,9 @@ fn lower_new_expr_variant_with_staged_qualifier(
             let external_exception_class =
                 platform_exception_constructor_class(ty, resolved.as_ref(), ctx);
             if let Some(class_name) = external_exception_class {
+                if let Some(value) = native_throwable_constructor::lower_new(
+                    expr, &class_name, args, env, ctx, refinements,
+                ) { return value; }
                 return lower_platform_exception_constructor(
                     &class_name,
                     args,
@@ -114044,8 +114098,8 @@ fn lower_external_constructor_expr_for_concrete_slot(
         // The runtime Throwable carrier owns construction as well as type
         // positions. A concrete destination must not bypass its message/cause
         // contract by invoking the compatibility facade's constructor.
-        let lowered =
-            lower_platform_exception_constructor(&class_name, args, env, ctx, refinements);
+        let lowered = native_throwable_constructor::lower_new(expr, &class_name, args, env, ctx, refinements)
+            .unwrap_or_else(|| lower_platform_exception_constructor(&class_name, args, env, ctx, refinements));
         let actual = infer_expr_shape_with_context(expr, env, ctx.expr_shape_context());
         return Some(apply_expr_to_slot_via_plan(
             lowered, actual, slot, ctx.facts,
@@ -131001,6 +131055,21 @@ fn source_receiver_declared_java_type(
             static_storage_field_shape(name, env, ctx).or_else(|| env.field_shape(name).cloned())
     {
         return Some(crate::types::optional_element_type(&shape.java_ty).unwrap_or(shape.java_ty));
+    }
+    if let Expr::FieldAccess(base, field, _) = receiver {
+        // A qualified field is owned by its receiver's declaration, not by
+        // the method's lexical class. Use the selected source field and its
+        // solved storage node; never borrow a same-named current-class field.
+        let base_ty = source_receiver_declared_java_type(base, env, ctx)
+            .unwrap_or_else(|| infer_expr_shape_with_context(base, env, ctx.expr_shape_context()).java_ty);
+        if let Some((declaring, java_name, declared)) =
+            ctx.source_symbols.source_field_identity_for_receiver(&base_ty, field)
+            && let Some(owner) = find_context_type_by_key(ctx.support_local_type_program, &declaring)
+            && owner.members.iter().any(|member| matches!(member, Member::Field(candidate) if candidate.name == java_name))
+            && ctx.signatures.field_shape(&owner.name, &java_name).is_some()
+        {
+            return Some(crate::types::without_nullable(&declared).clone());
+        }
     }
     current_instance_field_shape_with_env(receiver, env, ctx)
         .or_else(|| outer_instance_field_shape_with_env(receiver, env, ctx))

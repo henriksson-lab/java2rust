@@ -132,6 +132,32 @@ pub(in crate::lower) fn prepared(source: &str) -> LowerCtx<'static> {
     // no original TYPE lease; that immutable receipt travels separately.
     let runtime_symbols = crate::resolve::source_symbols_from_program(&resolved.program);
     assert!(runtime_symbols.prepared_original_type_replay().is_none());
+    assert!(
+        saved
+            .constructor_body_scope(&resolved.program)
+            .expect("original inputs remain live for current-body validation")
+            .is_some(),
+        "actual resolver output must retain its authenticated body scope"
+    );
+    // Analyze the actual current namespace with its owned resolver symbols.
+    // The raw runtime symbols below remain separate from this TYPE authority.
+    let callable_context = Box::leak(Box::new(
+        plan_lowering_callable_context_with_source_symbols(
+            &resolved.program,
+            &Program::default(),
+            true,
+            &semantic.facts,
+            &signatures,
+            &reps,
+            &symbols,
+        ),
+    ));
+    let usage = Box::leak(Box::new(semantic.usage));
+    let callable_analysis = Box::leak(Box::new(CallableAnalysis::new(
+        usage,
+        &callable_context.exceptions,
+        &callable_context.fallibility,
+    )));
     let program = Box::leak(Box::new(resolved.program));
     let owner = program.types.iter().find(|ty| ty.name == "P").unwrap();
     let method = owner
@@ -152,6 +178,8 @@ pub(in crate::lower) fn prepared(source: &str) -> LowerCtx<'static> {
         current_method_decl: Some(method),
         facts,
         external_index,
+        call_graph: &callable_context.call_graph,
+        callable_analysis,
         representations: Box::leak(Box::new(reps)),
         signatures: Box::leak(Box::new(signatures)),
         source_symbols: Box::leak(Box::new(runtime_symbols)),
@@ -162,8 +190,15 @@ pub(in crate::lower) fn prepared(source: &str) -> LowerCtx<'static> {
         ))),
         ..super::super::tests::lower_test_ctx_with_facts(FactSet::default())
     };
-    std::fs::remove_dir_all(root).unwrap();
-    ctx
+    // This helper deliberately returns a leaked static context. Its original
+    // input workspace must have the same lifetime: live authority validation
+    // rereads these files. The enclosing test TMPDIR can be cleaned only after
+    // the test process exits, not while the returned context remains usable.
+    let ancestry = Box::leak(Box::new(AncestryFrame::capture(ctx)));
+    LowerCtx {
+        source_throwable_ancestry: Some(ancestry),
+        ..ctx
+    }
 }
 fn named(name: &str) -> JavaType {
     JavaType::Named {

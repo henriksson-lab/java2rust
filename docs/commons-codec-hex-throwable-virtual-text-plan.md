@@ -1,5 +1,10 @@
 # Next Hex batch: native Throwable virtual text
 
+Current repair checkpoint: [cause-text integration](commons-codec-hex-throwable-text-checkpoint.md).
+The original cause-only mismatch is repaired and current full Hex V5 parity
+passes. Getter/super-family paths and runtime/body admission remain open; the
+plans and failure descriptions below are historical architectural evidence.
+
 Status as of 2026-12-05: native cause-only constructor mismatch is reproduced
 (Java0/native1) with untouched Codec exception sources and a thin source caller.
 See [the verified metadata checkpoint](commons-codec-hex-native-value-checkpoint.md)

@@ -2038,8 +2038,13 @@ pub(crate) struct PreparedOriginalTypeUnits {
     resolved_class_literal_types: std::sync::Mutex<Vec<(
         crate::original_java_authority::OriginalExecutableTypeSiteId, JavaType,
     )>>,
+    resolved_constructor_programs: std::sync::Mutex<Vec<(usize, std::sync::Arc<Program>)>>,
 }
 pub(crate) type PreparedOriginalTypeReplay = std::sync::Arc<PreparedOriginalTypeUnits>;
+
+#[path = "original_constructor_body_proof.rs"]
+mod constructor_body_proof;
+pub(crate) use constructor_body_proof::{PreparedConstructorBodyScope, PreparedCurrentConstructorSelection};
 
 /// A borrowed original-unit baseline, not permission to execute or emit the
 /// saved method. Current body, hierarchy and physical schema checks remain
@@ -2479,6 +2484,7 @@ impl OriginalTypeCensusReceipt {
         Ok(std::sync::Arc::new(PreparedOriginalTypeUnits {
             _census: self, namespace: namespace.clone(), inputs: inputs.iter().map(|p| (*p).clone()).collect(),
             resolved_class_literal_types: std::sync::Mutex::new(Vec::new()),
+            resolved_constructor_programs: std::sync::Mutex::new(Vec::new()),
         }))
     }
 }

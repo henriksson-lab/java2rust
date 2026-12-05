@@ -7,6 +7,25 @@ fn environment(ctx:LowerCtx<'static>) -> ShapeEnv {
 }
 
 #[test]
+fn qualified_source_field_receiver_uses_its_declared_native_base_without_field_donation() {
+    let ctx=source_throwable::contracts::prepared(
+        "class Fault extends Exception {Fault(){super(\"field\");}} class Holder {Fault value=new Fault();} class P {String value;static String run(Holder holder){return holder.value.getMessage();}}");
+    let env=environment(ctx);
+    let Stmt::Return(Some(Expr::Call{receiver:Some(receiver),resolved,..}))=
+        &ctx.current_method_decl.unwrap().body.as_ref().unwrap().statements[0]
+        else{panic!("qualified SOURCE field getter")};
+    assert!(matches!(source_receiver_declared_java_type(receiver,&env,ctx),
+        Some(JavaType::Named{name,..}) if name=="Fault"));
+    let target=CallTargetPlan::FallbackReceiver{receiver,rust_name:"get_message".into()};
+    assert_eq!(transitive_external_super_carrier_target_method(
+        &target,Some(receiver),resolved.as_ref(),0,&env,ctx),Some("get_message".into()));
+    let adapted=RustExpr::Var("actual_field_receiver".into());
+    let lowered=lower_transitive_external_super_carrier_receiver_call(
+        &target,Some(receiver),resolved.as_ref(),Some(&adapted),&[],&env,ctx).unwrap();
+    assert!(emit::emit_expr(&lowered).contains("actual_field_receiver.__java_super.get_message()"));
+}
+
+#[test]
 fn authenticated_source_cast_receiver_keeps_actual_carrier_for_native_access() {
     let ctx=source_throwable::contracts::prepared(
         "class Fault extends Exception {Fault(){super(\"fault\");}} final class Child extends Fault {} class P {static String run(Exception wrapper){return ((Fault)wrapper.getCause()).getMessage();}}");

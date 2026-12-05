@@ -123,6 +123,30 @@ fn finite_native_object_readiness_does_not_invent_source_initialization_work(){
 }
 
 #[test]
+fn ordinary_constructor_parameters_and_locals_shadow_static_initialization_fields(){
+    let(program,facts)=resolved("class Target {static int value=1;} class Child extends Target {Child(int value){if(value==0){}} int parameter(int value){return value;} int local(){int value=2;return value;} int actual(){return value;} int restored(){{int value=2;}return value;}} class Outer {static int initialized=1;static class Cause {} Object parameter(Object cause){return cause;} Object local(){Object cause=null;return cause;}}");
+    let graph=build_call_graph_with_facts(&program,&facts);
+    assert!(graph.class_initialization_unresolved().is_empty(),
+        "lexical cause bindings must not become the nested Cause type selector: {:?}",graph.class_initialization_unresolved());
+    let child=owner(&program,"Child");
+    let target=ensure_key(owner(&program,"Target"));
+    for name in ["parameter","local"] {
+        let caller=CallableKey::source_method_for_type(child,method(child,name));
+        assert!(!init_edges(&graph,&caller).iter().any(|edge|edge.callee()==&target),
+            "lexical binding {name} must not actively use inherited static value");
+    }
+    let ctor=child.members.iter().find_map(|member|match member{Member::Constructor(ctor)=>Some(ctor),_=>None}).unwrap();
+    let caller=CallableKey::source_constructor_for_type(child,ctor);
+    assert!(!init_edges(&graph,&caller).iter().any(|edge|edge.callee()==&target),
+        "constructor entry ensures Child; reading its parameter must not add a direct Target active-use edge");
+    for name in ["actual","restored"] {
+        let caller=CallableKey::source_method_for_type(child,method(child,name));
+        assert!(init_edges(&graph,&caller).iter().any(|edge|edge.callee()==&target),
+            "real static field read after lexical scope {name} must retain its initialization effect");
+    }
+}
+
+#[test]
 fn nested_same_leaf_static_fields_and_source_error_catches_do_not_share_authority(){
     let(program,facts)=resolved("class Error extends java.lang.Error {} class A {static class Target {static int value=1;} int read(){try{return Target.value;}catch(Error narrow){return 0;}}} class B {static class Target {static int value=2;} int read(){return Target.value;}}");
     let graph=build_call_graph_with_facts(&program,&facts);

@@ -101,7 +101,10 @@ pub(super) fn record_entry(owner:&str,caller:&CallableKey,graph:&mut CallGraph) 
 }
 fn field_owner(expr:&Expr,context:&CallGraphBuildContext<'_>)->Option<(String,String)> {
     match expr {
-        Expr::Var(name, _) if !context.type_env.is_callable_local(name)=>context.source_symbols.source_exact_lexical_field_identity(&context.current_type,name).map(|(o,n,_)|(o,n)),
+        // Every lexical value binding shadows a field, including ordinary
+        // parameters and non-functional locals. is_callable_local tracks a
+        // separate callback/storage property and is not Java lexical lookup.
+        Expr::Var(name, _) if context.type_env.local_type(name).is_none()=>context.source_symbols.source_exact_lexical_field_identity(&context.current_type,name).map(|(o,n,_)|(o,n)),
         Expr::FieldAccess(receiver,name, _)=>{
             // Selection returns the declaration key used by OwnerIndex and
             // ConstantValue joins. The expression can retain Java camelCase

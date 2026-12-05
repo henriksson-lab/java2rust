@@ -76,6 +76,7 @@ mod native_throwable_virtual_text_probe {
         Text(Vec<u16>),
         Null,
         Throw,
+        ReenterInitializedCause,
     }
     struct Owner {
         base: JavaException,
@@ -119,6 +120,21 @@ mod native_throwable_virtual_text_probe {
             Behavior::Text(units) => Ok(Some(JavaUtf16(units.clone()))),
             Behavior::Null => Ok(None),
             Behavior::Throw => Err(owner.thrown.clone()),
+            Behavior::ReenterInitializedCause => {
+                let original = export(&owner);
+                assert!(original.cause.get().is_some());
+                let nested = original.init_cause_result(None).unwrap_err();
+                assert_eq!(nested.class_name(), "IllegalStateException");
+                assert_eq!(
+                    nested.get_message(),
+                    expected("Can't overwrite cause with a null")
+                );
+                assert_eq!(
+                    nested.get_cause().unwrap().reference_identity(),
+                    original.reference_identity()
+                );
+                Ok(expected("reentrant virtual text"))
+            }
         }
     }
     fn owner(slots: [Behavior; 3]) -> Arc<Owner> {
@@ -329,5 +345,118 @@ mod native_throwable_virtual_text_probe {
             checked.to_string_result().unwrap(),
             expected("newly certified")
         );
+    }
+    #[test]
+    fn overwrite_cause_error_uses_checked_virtual_nullable_text_and_retains_receiver() {
+        use JavaThrowableTextOperation::ToString;
+        let target = JavaException::from_initialized_cause_constructor("Target", None, None);
+        let target_identity = target.reference_identity();
+        let raw = vec![0xd800, 0, 0xdc00];
+        for (behavior, suffix) in [
+            (Behavior::Text(raw.clone()), JavaUtf16(raw)),
+            (Behavior::Null, JavaUtf16::from_scalar("null")),
+        ] {
+            let source = owner([behavior, Behavior::Throw, Behavior::Throw]);
+            let error = target.init_cause_result(Some(export(&source))).unwrap_err();
+            let mut message = JavaUtf16::from_scalar("Can't overwrite cause with ");
+            message.push_text(&suffix);
+            assert_eq!(error.class_name(), "IllegalStateException");
+            assert_eq!(error.get_message(), Some(message));
+            assert_eq!(
+                error.get_cause().unwrap().reference_identity(),
+                target_identity
+            );
+            assert_eq!(*source.trace.lock().unwrap(), vec![ToString]);
+            assert_eq!(
+                target.get_cause(),
+                None,
+                "failure must not change initialized null"
+            );
+        }
+        let null = target.init_cause_result(None).unwrap_err();
+        assert_eq!(
+            null.get_message(),
+            expected("Can't overwrite cause with a null")
+        );
+        assert_eq!(
+            null.get_cause().unwrap().reference_identity(),
+            target_identity
+        );
+        let throwing = owner([Behavior::Throw, Behavior::Throw, Behavior::Throw]);
+        let error = target
+            .init_cause_result(Some(export(&throwing)))
+            .unwrap_err();
+        assert_eq!(
+            error.reference_identity(),
+            throwing.thrown.reference_identity()
+        );
+        assert_eq!(*throwing.trace.lock().unwrap(), vec![ToString]);
+        assert_eq!(target.get_cause(), None);
+
+        let fresh = JavaException::from_open_cause_constructor("Fresh", None);
+        let source = owner([Behavior::Throw, Behavior::Throw, Behavior::Throw]);
+        let cause = export(&source);
+        assert_eq!(
+            fresh
+                .init_cause_result(Some(cause.clone()))
+                .unwrap()
+                .reference_identity(),
+            fresh.reference_identity(),
+        );
+        assert_eq!(
+            fresh.get_cause().unwrap().reference_identity(),
+            cause.reference_identity()
+        );
+        assert!(
+            source.trace.lock().unwrap().is_empty(),
+            "successful initialization never renders its cause"
+        );
+    }
+
+    #[test]
+    fn overwrite_precedes_self_causation_and_callbacks_can_reenter_shared_cause_state() {
+        use JavaThrowableTextOperation::ToString;
+        let source = owner([
+            Behavior::ReenterInitializedCause,
+            Behavior::Throw,
+            Behavior::Throw,
+        ]);
+        let target = export(&source);
+        // An open self-cause is rejected without rendering any virtual text.
+        let self_error = target.init_cause_result(Some(target.clone())).unwrap_err();
+        assert_eq!(self_error.class_name(), "IllegalArgumentException");
+        assert_eq!(
+            self_error.get_cause().unwrap().reference_identity(),
+            target.reference_identity()
+        );
+        assert!(source.trace.lock().unwrap().is_empty());
+        assert_eq!(
+            target.init_cause_result(None).unwrap().reference_identity(),
+            target.reference_identity()
+        );
+        // Once initialized, overwrite validation renders the self argument and
+        // the callback can query/initCause the same shared state without a loan.
+        let overwrite = target.init_cause_result(Some(target.clone())).unwrap_err();
+        assert_eq!(overwrite.class_name(), "IllegalStateException");
+        assert_eq!(
+            overwrite.get_message(),
+            expected("Can't overwrite cause with reentrant virtual text")
+        );
+        assert_eq!(
+            overwrite.get_cause().unwrap().reference_identity(),
+            target.reference_identity()
+        );
+        assert_eq!(*source.trace.lock().unwrap(), vec![ToString]);
+        assert_eq!(target.get_cause(), None);
+
+        let source = owner([Behavior::Throw, Behavior::Throw, Behavior::Throw]);
+        let target = export(&source);
+        target.init_cause_result(None).unwrap();
+        let error = target.init_cause_result(Some(target.clone())).unwrap_err();
+        assert_eq!(
+            error.reference_identity(),
+            source.thrown.reference_identity()
+        );
+        assert_eq!(*source.trace.lock().unwrap(), vec![ToString]);
     }
 }

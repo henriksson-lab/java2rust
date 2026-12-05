@@ -416,10 +416,11 @@ fn positive_non_throwable_source_ancestry<'a>(
     }
 }
 
-/// A checked native envelope currently has no fallible virtual SOURCE text
-/// projection. A closed receiver formats its cause through toString, which
-/// can reach getLocalizedMessage and getMessage overrides. Keeping the owner
-/// alive is not executable callback dispatch authority.
+/// Early semantic admission for the closed cause domain. The later mandatory
+/// SOURCE emitter must additionally certify and publish every selected owning
+/// text endpoint; this check does not infer that proof from a method spelling,
+/// nominal signature or a runtime fn-pointer field. A failed endpoint gate makes
+/// the complete generated packet fail compilation rather than fake Java text.
 fn cause_virtual_text_gap(
     plan: &Plan,
     cause: &Expr,
@@ -514,35 +515,35 @@ fn cause_virtual_text_gap(
         if !relevant {
             continue;
         }
-        // Inspect ancestors too: a Child cause may inherit a callback from a
-        // SOURCE Parent that is outside Child's own subtype domain.
-        for ancestor in proof.owners() {
-            let Some(declaration) = find_context_type_decl_by_erased_name(ctx, ancestor) else {
+        let Some(declaration) = find_context_type_decl_by_erased_name(ctx, proof.owner()) else {
+            return Some(format!(
+                "native Throwable.initCause requires current SOURCE cause declaration {}; implementation repair required before selecting virtual text projection",
+                proof.owner()
+            ));
+        };
+        // An abstract Java class cannot itself be the runtime allocation. Its
+        // original getter declarations are still checked while preparing each
+        // relevant concrete descendant's complete ancestor chain.
+        if declaration.modifiers.contains(&Modifier::Abstract) {
+            continue;
+        }
+        match source_throwable_virtual_text::prepare_current_contract(declaration, ctx) {
+            Ok(Some(_contract)) => {
+                // Current-contract dependency: lower_type must finalize the
+                // actual companion inventory and emit this owner's dispatcher
+                // before publishing its checked original-owner From export.
+            }
+            Ok(None) => {
                 return Some(format!(
-                    "native Throwable.initCause requires current SOURCE declaration {ancestor}; implementation repair required before selecting virtual text projection"
+                    "native Throwable.initCause has no authenticated SOURCE virtual text contract for {}; implementation repair required",
+                    proof.owner()
                 ));
-            };
-            for member in &declaration.members {
-                let Member::Method(method) = member else {
-                    continue;
-                };
-                if method.params.is_empty()
-                    && !method.modifiers.contains(&Modifier::Static)
-                    && matches!(
-                        method.name.as_str(),
-                        "toString" | "getLocalizedMessage" | "getMessage"
-                    )
-                {
-                    let name = declaration
-                        .source_names
-                        .as_ref()
-                        .map(|names| names.binary.as_str())
-                        .unwrap_or(ancestor);
-                    return Some(format!(
-                        "native Throwable.initCause requires a native virtual text projection for known SOURCE {name}.{}(); implementation repair required to preserve callback effects and overwrite-error text",
-                        method.name
-                    ));
-                }
+            }
+            Err(reason) => {
+                return Some(format!(
+                    "native Throwable.initCause requires a current SOURCE virtual text contract for {}: {reason}; implementation repair required",
+                    proof.owner()
+                ));
             }
         }
     }

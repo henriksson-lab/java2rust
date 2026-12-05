@@ -1,0 +1,162 @@
+//! Current-body identity layered over original constructor declaration metadata.
+//! Full snapshots are intentional: retaining an origin alone does not preserve
+//! constructor operands, evaluation order, allocation type or chain semantics.
+use super::*;
+use crate::original_java_authority::{ConstructorEdgeKind, OriginalDeclarationId,
+    OriginalExecutableContext, PreparedOriginalConstructorSelection};
+
+#[derive(Debug)]
+pub(crate) struct PreparedConstructorBodyScope<'a> {
+    replay: &'a PreparedOriginalTypeUnits,
+    current: &'a Program,
+}
+/// No public constructor. This proves current body identity and original
+/// selection only; a native operation/effects contract is still required.
+#[derive(Debug)]
+pub(crate) struct PreparedCurrentConstructorSelection<'a> {
+    original: &'a PreparedOriginalConstructorSelection,
+    current: &'a Program,
+}
+impl PreparedCurrentConstructorSelection<'_> {
+    pub(crate) fn original_selection(&self) -> &PreparedOriginalConstructorSelection { self.original }
+    pub(crate) fn current_program(&self) -> &Program { self.current }
+}
+impl PreparedOriginalTypeUnits {
+    fn constructor_input_key(&self, input: &Program) -> Option<usize> {
+        if input == &self.namespace { return Some(usize::MAX); }
+        self.inputs.iter().position(|saved| saved == input)
+    }
+    pub(crate) fn publish_resolved_constructor_replay(&self,
+        permit: crate::resolve::ResolvedConstructorReplayPublication<'_>,
+    ) -> Result<(), String> {
+        if self.constructor_selections().is_none() { return Ok(()); }
+        let key = self.constructor_input_key(permit.input())
+            .ok_or("constructor resolver publication differs from its prepared input")?;
+        let mut published = self.resolved_constructor_programs.lock()
+            .map_err(|_| "constructor resolver publication is poisoned")?;
+        // Different real resolver contexts may decorate one input differently.
+        // Only the resolver can mint the publication; retaining each actual
+        // output grants structural identity, never backend/facts permission.
+        if !published.iter().any(|(input, previous)| *input == key && previous.as_ref() == permit.resolved()) {
+            published.push((key, std::sync::Arc::new(permit.resolved().clone())));
+        }
+        Ok(())
+    }
+    pub(crate) fn constructor_body_scope<'a>(&'a self, current: &'a Program)
+        -> Result<Option<PreparedConstructorBodyScope<'a>>, String> {
+        let Some(catalogue) = self.constructor_selections() else { return Ok(None); };
+        catalogue.validate_environment()?;
+        let exact_input = self.constructor_input_key(current).is_some();
+        let exact_resolved = self.resolved_constructor_programs.lock()
+            .map_err(|_| "constructor resolver publication is poisoned")?
+            .iter().any(|(_, published)| published.as_ref() == current);
+        if !exact_input && !exact_resolved { return Ok(None); }
+        Ok(Some(PreparedConstructorBodyScope { replay: self, current }))
+    }
+}
+impl<'a> PreparedConstructorBodyScope<'a> {
+    pub(crate) fn new_selection_for_type(&self, owner: &TypeDecl, current: &Expr)
+        -> Result<Option<PreparedCurrentConstructorSelection<'a>>, String> {
+        if !self.contains_current_type(owner) { return Ok(None); }
+        let Some(declaration) = owner.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) else { return Ok(None); };
+        if !declaration.matches_type_declaration(owner) { return Ok(None); }
+        let Expr::New { origin, .. } = current else { return Ok(None); };
+        let Some(site) = origin.source_span() else { return Ok(None); };
+        let Some(context) = self.replay.constructor_selections().expect("scope has catalogue")
+            .new_context_for_owner_snapshot(declaration, site)? else { return Ok(None); };
+        self.new_selection(context, current)
+    }
+    pub(crate) fn current_program(&self) -> &Program { self.current }
+    pub(crate) fn contains_current_type(&self, current: &TypeDecl) -> bool {
+        let Some(id) = current.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) else { return false; };
+        let (mut declarations, mut exact) = (0, 0);
+        visit_types(&self.current.types, &mut |owner| {
+            if owner.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) == Some(id) {
+                declarations += 1;
+                exact += usize::from(owner == current);
+            }
+        });
+        declarations == 1 && exact == 1
+    }
+    pub(crate) fn new_selection(&self, context: &OriginalExecutableContext, current: &Expr)
+        -> Result<Option<PreparedCurrentConstructorSelection<'a>>, String> {
+        let Expr::New { origin, .. } = current else { return Ok(None); };
+        let Some(site) = origin.source_span() else { return Ok(None); };
+        let mut occurrences = 0;
+        let roots = visit_context(self.current, context, &mut |expression| {
+            if expression == current { occurrences += 1; }
+        });
+        if roots != 1 || occurrences != 1 { return Ok(None); }
+        let original = self.replay.constructor_selections().expect("scope has catalogue")
+            .selection_in_context_snapshot(context, ConstructorEdgeKind::New, Some(site))?;
+        Ok(original.map(|original| PreparedCurrentConstructorSelection { original, current: self.current }))
+    }
+    pub(crate) fn chain_selection(&self, caller: &OriginalDeclarationId,
+        current: &crate::java_ir::ConstructorDecl, kind: ConstructorEdgeKind,
+    ) -> Result<Option<PreparedCurrentConstructorSelection<'a>>, String> {
+        if kind == ConstructorEdgeKind::New { return Ok(None); }
+        let context = OriginalExecutableContext::NamedCallable(caller.clone());
+        let member = Member::Constructor(current.clone());
+        if named_executable_context(&member).as_ref() != Some(&context) { return Ok(None); }
+        let mut matches = 0;
+        visit_types(&self.current.types, &mut |owner| {
+            matches += owner.members.iter().filter(|candidate| *candidate == &member).count();
+        });
+        if matches != 1 { return Ok(None); }
+        let Some(body) = &current.body else { return Ok(None); };
+        let actual_kind = match body.statements.first() {
+            Some(Stmt::ConstructorInvocation { kind: crate::java_ir::ConstructorInvocationKind::This, .. }) => ConstructorEdgeKind::This,
+            Some(Stmt::ConstructorInvocation { kind: crate::java_ir::ConstructorInvocationKind::Super, .. }) => ConstructorEdgeKind::Super,
+            _ => ConstructorEdgeKind::ImplicitSuper,
+        };
+        if actual_kind != kind { return Ok(None); }
+        let original = self.replay.constructor_selections().expect("scope has catalogue")
+            .selection_in_context_snapshot(&context, kind, None)?;
+        Ok(original.map(|original| PreparedCurrentConstructorSelection { original, current: self.current }))
+    }
+}
+
+fn visit_types(types: &[TypeDecl], visit: &mut impl FnMut(&TypeDecl)) {
+    for owner in types {
+        visit(owner);
+        for member in &owner.members {
+            if let Member::Type(child) = member { visit_types(std::slice::from_ref(child), visit); }
+        }
+    }
+}
+// Select actual containing executable roots before comparing expressions. A
+// coincident span or identical expression in another unit cannot donate a body.
+fn visit_context(program: &Program, context: &OriginalExecutableContext, visit: &mut impl FnMut(&Expr)) -> usize {
+    let mut roots = 0;
+    visit_types(&program.types, &mut |owner| {
+        for (index, member) in owner.members.iter().enumerate() {
+            if named_executable_context(member).as_ref() == Some(context) {
+                let body = match member { Member::Method(m) => m.body.as_ref(), Member::Constructor(c) => c.body.as_ref(), _ => None };
+                if let Some(body) = body { roots += 1; crate::semantic_analysis::walk_block_exprs(body, visit); }
+            }
+            match (context, member) {
+                (OriginalExecutableContext::FieldInitializer { field, .. }, Member::Field(current))
+                    if current.original_type_use.as_ref().map(|origin| origin.declaration()) == Some(field) => {
+                        if let Some(expression) = &current.initializer { roots += 1; crate::semantic_analysis::walk_expr(expression, visit); }
+                    }
+                (OriginalExecutableContext::InitializerBlock { owner: id, span, ordinal, is_static: false }, Member::InstanceInitializer(current))
+                    if owner.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) == Some(id)
+                        && current.span() == *span
+                        && owner.members[..index].iter().filter(|member| matches!(member, Member::InstanceInitializer(_))).count()
+                            + owner.static_init_blocks.iter().filter(|block| block.member_index <= index).count() == *ordinal => {
+                        roots += 1; crate::semantic_analysis::walk_block_exprs(current.body(), visit);
+                    }
+                _ => {},
+            }
+        }
+        if let OriginalExecutableContext::InitializerBlock { owner: id, ordinal, is_static: true, .. } = context
+            && owner.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) == Some(id) {
+            for (index, block) in owner.static_init_blocks.iter().enumerate() {
+                let instance_count = owner.members[..block.member_index.min(owner.members.len())].iter()
+                    .filter(|member| matches!(member, Member::InstanceInitializer(_))).count();
+                if index + instance_count == *ordinal { roots += 1; crate::semantic_analysis::walk_block_exprs(&block.block, visit); }
+            }
+        }
+    });
+    roots
+}

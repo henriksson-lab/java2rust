@@ -17,6 +17,9 @@ mod native_iterator_contracts;
 #[path = "exception_field_object_dispatch_contracts.rs"]
 mod field_object_dispatch_contracts;
 
+#[path = "exception_native_throwable_constructor.rs"]
+mod native_throwable_constructor;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ThrowExprPlan<'a> {
     NewException {
@@ -61,6 +64,9 @@ pub struct CallableFallibility {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FallibilityReason {
+    /// An exactly selected native cause constructor invokes virtual source
+    /// text, independently of the constructor's checked Java throws list.
+    NativeThrowableVirtualTextThrow,
     /// An active SOURCE class use can fail with initialization Error even when
     /// the invoked member's declared checked exceptions are locally handled.
     ClassInitializationThrow,
@@ -754,6 +760,19 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
     signatures: Option<&crate::signature::SignaturePlan>,
     representations: Option<&crate::representation::RepresentationPlan>,
 ) -> ProgramFallibilityPlan {
+    plan_program_fallibility_with_constructor_context(
+        program, call_graph, facts, signatures, representations, None,
+    )
+}
+
+pub(crate) fn plan_program_fallibility_with_constructor_context(
+    program: &Program,
+    call_graph: &CallGraph,
+    facts: &FactSet,
+    signatures: Option<&crate::signature::SignaturePlan>,
+    representations: Option<&crate::representation::RepresentationPlan>,
+    prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
+) -> ProgramFallibilityPlan {
     let mut callables = call_graph
         .nodes()
         .iter()
@@ -763,6 +782,11 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
             (key, fallibility)
         })
         .collect::<HashMap<_, _>>();
+    for key in native_throwable_constructor::callables(program, facts, signatures, representations, prepared) {
+        let entry = callables.entry(key).or_default();
+        entry.returns_result = true;
+        entry.reasons.push(FallibilityReason::NativeThrowableVirtualTextThrow);
+    }
     for key in call_graph.class_initialization_ensures() {
         let entry=callables.entry(key.clone()).or_default();
         entry.returns_result=true;

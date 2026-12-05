@@ -1,5 +1,18 @@
 # Current Goal Proceed Plan
 
+Latest verified checkpoint (2026-12-05): checked native SOURCE cause-text
+construction passes 30 compiler contracts, its Java/native probe, seven runtime
+contracts, the original pinned three-source reproducer, fresh complete Hex
+compilation and all **15,935 V5 parity rows**. Two Ranking and one RNG boundary
+contracts pass; the separate Codec String preservation contract fails compilation
+and reproduces with the authenticated pre-batch producer. No full preservation or
+whole-Hex admission claim. Follow
+[the current checkpoint](commons-codec-hex-throwable-text-checkpoint.md),
+[getter/super repair plan](commons-codec-hex-getter-super-next-batch.md) and
+[finite runtime audit](commons-codec-hex-runtime-closure-audit.md).
+Older checkpoint statuses below are historical. The requested XXHash32 selection
+is preserved; the service still has unfinished Hex active.
+
 Latest prerequisite checkpoint (2026-12-05): original constructor selections
 survive prepared replay, and the additive native checked Throwable text runtime
 has an exported-owner function-pointer capability. Four compiler contracts and

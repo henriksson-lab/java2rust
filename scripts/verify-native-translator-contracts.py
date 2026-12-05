@@ -1452,6 +1452,61 @@ UNIT_CONTRACTS['native-constructor-selection-preparation'] = [
     'original_java_authority::constructor_selection::prepared_tests::prepared_constructor_selections_refuse_stale_and_nonmatching_raw_census',
 ]
 
+COHORTS['native-source-throwable-cause-text'] = {
+    'native_source_throwable_virtual_text_contracts': None,
+}
+# Targeted unchanged Codec string, Ranking callback/array and RNG default-view
+# boundaries. Host-only reuse does not replace full corpus acceptance receipts.
+COHORTS['native-codec-throwable-boundary-preservation'] = {
+    'codec_string_producer_contracts': ['codec_string_producers_production_contract'],
+    'statistics_lowering_contracts': [
+        'native_functional_parent_views_preserve_identity_nulls_and_array_domains',
+        'functional_array_domains_preserve_source_inputs_results_and_retained_aliases',
+    ],
+    'source_interface_self_view_contracts': ['inherited_defaults_keep_their_contract_in_production_assembly'],
+}
+# Keep the failed Codec boundary visible while independently measuring the
+# remaining unchanged contracts. This tail cannot pass the full cohort.
+COHORTS['native-codec-throwable-boundary-preservation-tail'] = {
+    name: tests for name, tests in COHORTS['native-codec-throwable-boundary-preservation'].items()
+    if name != 'codec_string_producer_contracts'
+}
+UNIT_CONTRACTS['native-source-throwable-cause-text'] = [
+    *UNIT_CONTRACTS['native-constructor-selection-preparation'],
+    'resolve::value_field_staticness_contracts::exact_lexical_value_fields_exclude_type_selectors_before_hiding',
+    'usage::class_initialization_effects::tests::ordinary_constructor_parameters_and_locals_shadow_static_initialization_fields',
+    'lower::source_throwable_native_base_contracts::qualified_source_field_receiver_uses_its_declared_native_base_without_field_donation',
+    *('lower::native_throwable_init_cause::contracts::' + name for name in (
+        'native_init_cause_stages_argument_before_null_check_and_returns_exact_envelope',
+        'init_cause_original_receiver_diagnostic_survives_owning_capture',
+        'init_cause_shape_publication_requires_both_representable_captures',
+        'source_init_cause_exports_existing_owner_before_calling_native_state',
+        'source_init_cause_override_and_foreign_mapping_keep_their_selected_contract',
+        'super_init_cause_preserves_intervening_source_override_with_or_without_resolution',
+        'throwable_constructor_overload_not_runtime_null_decides_initialization_state',
+        'implicit_source_throwable_birth_and_inherited_text_keep_dynamic_class',
+        'init_cause_missing_source_virtual_text_projection_is_explicit_repair',
+        'source_child_cause_inherited_text_and_native_cast_keep_known_callback_domain',
+        'init_cause_current_text_contract_still_requires_later_exact_companion_emission',
+        'init_cause_current_text_contract_rejects_replaced_native_getter_backend',
+        'null_cause_does_not_require_virtual_text_projection_even_with_known_overrides',
+        'unrelated_text_methods_and_disjoint_throwable_domain_do_not_block_codec_shape',
+        'init_cause_unknown_source_ancestry_never_proves_callback_absence',
+        'init_cause_callback_effect_survives_validation_catches_but_not_throwable_catch',
+    )),
+    *('native_throwable_constructor_operation::tests::' + name for name in (
+        'exact_original_native_descriptors_select_four_distinct_state_roles',
+        'current_backend_replacements_and_jvm_world_cannot_borrow_native_state_roles',
+        'source_targets_and_assertion_object_detail_do_not_become_cause_state_operations',
+        'source_super_constructor_state_checks_override_sensitive_receiver_paths',
+    )),
+    *('lower::source_throwable_virtual_text::contracts::' + name for name in (
+        'exact_companion_text_normalization_preserves_nullable_and_result_channels',
+        'original_text_census_requires_direct_declarations_and_rejects_signature_donation',
+        'native_fallback_exports_original_owner_and_bypasses_only_selected_slot',
+    )),
+]
+
 UNIT_ONLY_COHORTS.add('diagnostic-output-selection')
 COHORTS['diagnostic-output-selection'] = {}
 UNIT_CONTRACTS['diagnostic-output-selection'] = [
@@ -1970,6 +2025,7 @@ def main():
             allowed={'tests/common/mod.rs','tests/external_original_reference_runtime_contracts.rs',
                 'tests/date_environment_runtime_contracts.rs','scripts/verify-native-url-runtime.py',
                 'scripts/verify-native-translator-contracts.py',
+                'scripts/verify-codec-hex-cause-text.py',  # reviewed standalone oracle recipe; compiled dep-info equality remains mandatory
                 'scripts/test_checkpoint_verifier.py',  # reviewed dependency-selector / diagnostic-scope regression contracts only
                 'scripts/run-apache-commons-corpus.py',  # reviewed diagnostic marker observe/refusal helpers; not compiled translator input
                 'scripts/test_diagnostic_output_guards.py',  # reviewed pure guard tests; not compiled translator input
@@ -1995,6 +2051,7 @@ def main():
                 'tests/fixtures/OrderedFrozenInitializerProbe.java',  # new oracle input, no producer source change
                 'tests/fixtures/DependentFrozenInitializerProbe.java',  # new oracle input, no producer source change
                 'docs/commons-cli-native-scope-correction.txt',  # policy documentation; no compiled input
+                'docs/commons-codec-xxhash32-delivery-goal.md',  # reviewed next-goal/status note only; no compiled input
                 'tests/fixtures/native_url/NativeUrlProductionProbe.java'}
             delta={rel for rel in set(old_manifest)|set(manifest) if old_manifest.get(rel)!=manifest.get(rel)}
             if not delta<=allowed:raise RuntimeError('producer reuse has unreviewed source changes: '+str(sorted(delta)))
