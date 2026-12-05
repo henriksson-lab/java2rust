@@ -11,14 +11,14 @@ representation change, not reasons to call the feature inherently untranslatable
 ## Authenticated original-Java preparation
 
 Reusable thin caller: `scripts/corpus-observers/CodecHexKnownCharsetOracle.java`,
-SHA256 `dabd2fedf1c36cfce88e5ac77a7ba22e5299ff8607255f34a881d90348947ff4`.
+SHA256 `d5293a9d0177ac61c9f15b697066706e244003a03f50e1a312f14417d4870a07`.
 It constructs a known compiled Charset subclass with `super("UTF-8", null)`;
 both factories increment counters and throw the same Error sentinel. No encoder,
 decoder or Hex production algorithm is substituted by this caller.
 
 Original JDK19 run:
-`/tmp/codec-hex-known-charset-preparation-20261205-r2/RESULT.json`, SHA256
-`af28b05d7754ef8b03e3c33d8faf59a59122378503261b756e48aea8e66de38b`.
+`/tmp/codec-hex-known-charset-preparation-20261205-r3/RESULT.json`, SHA256
+`1b15b866b35ac02fa607125d4b19c32fb510675d59f3c84991d058d51aabc8f6`.
 Original classes come from the authenticated R9 baseline; actual classpath bytes
 were checked before and after. Source and census hashes, commands and output
 hashes are retained. The renamed reusable caller exactly reproduces the initial
@@ -54,10 +54,9 @@ mkdir -p "$PROBE/classes"
 
 ## Next native entry gate and whole-path plan
 
-First pin this actual packet and establish current generation/admission behavior;
-no native refusal, wrong-output execution or feasibility result is claimed yet.
-Diagnose the first boundary before repairs and inspect generated failures once
-available. Keep every SOURCE declaration, including contains and both factories.
+The first authenticated native packet has now generated and failed compilation;
+see the entry evidence below. There is no native execution or parity result for
+this subclass. Keep every SOURCE declaration, including contains and factories.
 
 Concrete protected base constructor is `(String,String[])V`; abstract operations
 are contains(Charset), newEncoder() and newDecoder(). Newly introduced concrete
@@ -86,3 +85,106 @@ Finite builtin profile evidence cannot certify this directly constructed subclas
 
 The completed getter/super batch and finite V5 parity are preserved in
 `commons-codec-hex-getter-super-checkpoint.md`; whole-Hex completion remains open.
+
+
+## First native entry evidence
+
+`/big/temp/java2rust-codec-hex-known-charset-baseline-20261205-r1/RESULT.json`, SHA256
+`1f5f8a512a878e03ae5ef4c99c1f2e0c4cd66a30c1fd4586e5e61aa439bb0905`:
+FAIL_DIAGNOSTIC_NOT_ACCEPTANCE, final guards equal, all children reaped. The actual
+normal R9 CLI is SHA d4143d72bf9878b1633f8d819176135f7cb36022b8386466b8ba1f44702aa498.
+Compiled inputs are unchanged; exact reviewed documentation/observer/tool deltas
+are recorded separately. Original javac and census pass: 65 production declarations
+plus 11 probe declarations, all eleven inputs. Census SHA256
+`be3e295c7b8e33e9eb8728667f8e10c76e004e44f1a32445772fa28e25b38ae1`.
+
+Actual generated owner `CodecHexKnownCharsetOracle_Known` has only two counter
+fields, no Charset base state. Its constructor emits an unsupported-super error;
+its upcast into Hex(Charset) emits a class-hierarchy-lowering error. SOURCE class
+initialization also rejects ChangedHierarchy. These are native implementation
+boundaries, not evidence that executing Java was necessary.
+
+The ChangedHierarchy label does not prove source drift: initialization planning
+rebuilds legacy name scopes without the owned observations, and java.nio.charset.*
+is absent from the finite namespace catalog. Both raw/current header binding can
+fail there despite exact unchanged sources. Preserve authenticated superclass
+selection into initialization planning, independently certifying native base
+initialization; do not bypass the guard or infer class absence from the catalog.
+
+The 21 compile errors include fourteen unrelated probe-only AssertionError(Object)
+constructor repairs, plus duplicate Charset.to_string facade declarations and
+constructor/initialization Result mismatches. The first generated Charset facade
+has unimplemented name/text methods; it is not an executable SOURCE carrier.
+Named CharsetEncoder/CharsetDecoder result facades were emitted, which proves
+neither successful coder transport nor native factory execution.
+
+To isolate the Charset boundary, the authored thin caller now uses a distinct
+Error(String) for assertion failures. Its same(Error) identity check still rejects
+these failures; no wrong path becomes a passing sentinel result. Original Java's
+same seven rows are reverified in preparation R3 above. The original R1 caller
+with AssertionError is retained in that baseline's staged input and in commit
+e3d4b0c. No production Java changed, and the wildcard imports remain unchanged so
+the namespace-proof loss stays visible. The clean native remeasurement is recorded below.
+
+Actual generation succeeded without observation-profile widening. TYPE transport
+already accepts these declared return graphs. If widening becomes necessary,
+use the default OwnedBindingAnalysis --per-source-v2 J2S2 request over the complete
+packet and authenticated JDK/tool/source inputs; optional --jvm-result-use-v1
+preparation is separate evidence. Contains returns boolean Z; constructor aliases
+have formal String[] but the actual null remains NULL, not an invented String[]
+actual erasure. Throw-only factories have no return operands. No widening is
+justified by names alone or by the current failure.
+
+
+## Clean remeasurement and ownership gate
+
+`/big/temp/java2rust-codec-hex-known-charset-baseline-20261205-r2/RESULT.json`, SHA256
+`512ee3c412b95ccd39ba2c7b99a3026007059eb18403509005b6e5a254cf9365`:
+FAIL_DIAGNOSTIC_NOT_ACCEPTANCE, seven compile errors, final guards equal and all
+children reaped. Same normal R9 producer and unchanged compiler inputs. Current
+independent census SHA256
+`29832a3cb76b0df467af1f1fe321528ce569c9bccc6ef0b59d6eb3a8171cf35c`:
+76 explicit declarations (65 production plus 11 probe), eleven inputs and one
+derived analyzed member. All eleven units generated; native execution is unavailable.
+
+The fourteen AssertionError(Object) failures are gone. Remaining diagnostics are
+unsupported Charset super construction, Known-to-Charset upcast, the namespace
+ChangedHierarchy refusal, duplicate Charset.to_string definitions/ambiguous call,
+and constructor/initialization Result mismatches. They require general repairs;
+none proves a JVM is needed. The generated owner has no Charset base state and
+cannot retain or dispatch its factories through a native Charset reference.
+
+Ownership review rules out a naive global enum containing Rc callbacks. The actual
+Known source allocation is Rc<RefCell<Known>>, while Hex DEFAULT_CHARSET uses a
+process-wide Mutex<Option<Option<Charset>>>. Adding Rc to the common global type
+would make that Rust type non-Send/Sync, even when a particular default is builtin.
+Do not move Java static state into TLS, declare a blanket unsafe Send implementation,
+or copy an Rc payload into a newly manufactured Arc owner.
+
+Existing JavaErasedStorage::synchronized, JavaErasedValue::synchronized_reference
+and JavaSourceInterfaceProjections::synchronized explicitly refuse local owners.
+JavaLocalCallback is genuinely local. The TLS array registry retains weak metadata
+owners, not a strong-owner execution/lifetime capsule; it cannot solve dispatch.
+A token scheme would need missing owner-thread scheduling, clone/drop cleanup,
+thread-exit and cross-thread invocation semantics; a thread-check panic is not
+Java shared-reference behavior.
+
+The coherent framework direction is separate local/synchronized Charset carriers
+and storage/signature/slot-domain propagation, analogous to Number and functional
+carriers. Builtin global defaults stay synchronized; local Hex values retain the
+actual local owner; synchronized owners can expose local views without identity
+change. A local owner cannot be promoted merely because a destination demands it.
+Audit static publication and type-wide field constraints before selecting placement.
+
+Use the existing source_protocol_method_call_from_emission authority for actual
+owning companions and their Result ABI. A factory callback retains/clones the
+original header, releases owner/base/registry loans, then invokes that companion;
+calling through known.borrow_mut() would block reentrancy. Separate embedded base
+state must not keep an owner backpointer that creates owner/base ownership cycles.
+Protected construction retains the actual name String and aliases array; name/
+alias validation, lazy alias-set caching and reference-identity fast paths also
+need a whole-path design rather than rebuilding/interning values by content.
+
+No representation implementation or profile widening has been made by this audit.
+The verified e3d4b0c Hex builtin/profile delivery evidence remains intact; the newly
+reproduced compiled-subclass boundary is explicitly unfinished.
