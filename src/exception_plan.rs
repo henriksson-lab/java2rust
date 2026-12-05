@@ -2094,8 +2094,19 @@ fn expr_has_checked_cast(
                 && !matches!(expr.as_ref(), Expr::Literal(crate::java_ir::Literal::Null))
             {
                 let plan = crate::conversion_plan::plan_cast_conversion(expr, ty, env, ctx);
-                found = plan.coercion().unsupported_diagnostics().is_empty()
-                    && plan.coercion().may_throw_class_cast();
+                // This implemented native operation has its own checked
+                // physical-header contract. The generic coercion planner has
+                // no nominal Vec target and must retain that diagnostic; it
+                // cannot erase a ClassCast effect emitted by this selector.
+                let native_array = ctx.facts().zip(ctx.representations())
+                    .and_then(|(facts, representations)| {
+                        crate::native_primitive_array_cast_plan::NativePrimitiveArrayCastPlan::select(
+                            plan.actual(), ty, facts, representations,
+                        )
+                    });
+                found = native_array.is_some()
+                    || (plan.coercion().unsupported_diagnostics().is_empty()
+                        && plan.coercion().may_throw_class_cast());
             }
         }
         // Anonymous methods execute later, but their field initializers run

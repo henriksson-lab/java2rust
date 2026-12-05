@@ -25,7 +25,7 @@ mod array_reference_consumer {
     trait Exit { fn value(self) -> i32; }
     impl Exit for i32 { fn value(self) -> i32 { self } }
     impl<E: std::fmt::Debug> Exit for Result<i32, E> { fn value(self) -> i32 { self.unwrap() } }
-    #[test] fn original_header_contract() { assert_eq!(ArrayObjectReferenceProbe::run().value(), 0); }
+    #[test] fn original_header_contract() { JavaNativeClassOriginProfile::Jdk19OrdinaryClasspath.install().expect("explicit JDK19 classpath origin profile"); assert_eq!(ArrayObjectReferenceProbe::run().value(), 0); }
 }
 "#,
     );

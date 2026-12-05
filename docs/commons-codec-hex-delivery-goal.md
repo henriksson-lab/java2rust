@@ -83,3 +83,8 @@ The two null String invocation differences are repaired. Fresh independent
 review also identifies repeated ByteBuffer Object-erasure identity and direct
 read-only coverage work. Full parity, body/runtime/data admission and the
 original goal remain unfinished; see the latest boundary audit for receipts.
+
+Latest evidence, 2026-12-05: whole closure compilation and all 12,150 V3
+Java/native rows pass; whole-class acceptance is still unproven. See
+[the cast-origin checkpoint](commons-codec-hex-cast-origin-checkpoint.md) for
+remaining ByteBuffer/provider, coverage and admission requirements.

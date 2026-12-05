@@ -18,6 +18,7 @@ impl<E: std::fmt::Debug> Value for Result<i32, E> {
     fn value(self) -> i32 { self.unwrap() }
 }
 #[test] fn original_java_array_alias_cast_and_store_contracts() {
+    JavaNativeClassOriginProfile::Jdk19OrdinaryClasspath.install().expect("explicit JDK19 classpath origin profile");
     assert_eq!(SynchronizedArrayObjectProbe::run().value(), 0);
 }
 #[test] fn generic_array_view_erasure_keeps_original_operation_capabilities() {

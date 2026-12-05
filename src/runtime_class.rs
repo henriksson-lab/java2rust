@@ -28,6 +28,19 @@ pub(crate) fn support(programs: &[&Program], facts: &FactSet) -> String {
     )
 }
 
+/// Origin membership is narrower than the ancestry/name tables. Summary-only
+/// declarations and legacy callers retain their existing class metadata but
+/// receive no source deployment-origin authority.
+pub(crate) fn support_with_source_membership(
+    programs: &[&Program],
+    facts: &FactSet,
+    membership: &crate::source_origin_membership::SourceOriginMembership,
+) -> String {
+    let mut output = support(programs, facts);
+    output.push_str(&crate::runtime_class_origin::support(membership, facts));
+    output
+}
+
 fn support_with_hierarchy_queries(
     programs: &[&Program],
     reachable: impl Fn(&JavaType) -> Vec<crate::facts::HierarchyEdgeFact>,

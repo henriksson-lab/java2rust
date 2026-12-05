@@ -20,6 +20,7 @@ mod typed_array_clone_probe {
     }
     #[test]
     fn local_typed_fresh_clone_preserves_header_null_class_and_original_without_payload_clone(){
+        JavaNativeClassOriginProfile::Jdk19OrdinaryClasspath.install().expect("explicit JDK19 classpath origin profile");
         let item=Rc::new(Cell::new(7));
         let root=java_register_local_array_class(Rc::new(RefCell::new(vec![Some(Header(item.clone())),None])),"[Ljava.lang.Object;");
         let weak=Rc::downgrade(&root);

@@ -30,6 +30,7 @@ mod assignment_probe {
             std::env::set_var("PATH", "");
             std::env::set_var("JAVA_HOME", "/__native_array_assignment_no_jvm__");
         }
+        super::JavaNativeClassOriginProfile::Jdk19OrdinaryClasspath.install().expect("explicit JDK19 classpath origin profile");
         super::java_class_initialization_register_current_thread_name("main".into());
         assert_eq!(super::PrimitiveArrayCastAssignmentProbe::run().code(), 0);
     }

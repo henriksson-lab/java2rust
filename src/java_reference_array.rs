@@ -698,21 +698,29 @@ pub fn java_array_runtime_type_test_result(
     value: Option<&dyn std::any::Any>, target: &str,
 ) -> Result<bool, JavaException> {
     let Some(value) = value else { return Ok(false); };
-    let Some(actual) = java_erased_reference_identity(value)
-        .and_then(|identity| java_array_runtime_class(identity as usize))
-    else { return Ok(false); };
-    java_runtime_class_is_assignable(target, actual)
+    let actual = java_erased_any_class_known(value)
+        .unwrap_or_else(|| panic!("unsupported native array type test: original runtime Class is unknown"));
+    Ok(java_runtime_class_is_assignable(target, &actual.get_name())
+        .unwrap_or_else(|error| panic!("unsupported native array type test: incomplete runtime Class ancestry: {error:?}")))
 }
 
 pub fn java_erased_array_cast_clone_result<T: Clone + std::any::Any>(
     value: Option<&dyn std::any::Any>, target: &str,
 ) -> Result<Option<T>, JavaException> {
     let Some(value) = value else { return Ok(None); };
-    if !java_array_runtime_type_test_result(Some(value), target)? {
-        return Err(JavaException::new("ClassCastException", target.to_string()));
+    let actual = java_erased_any_class_known(value)
+        .unwrap_or_else(|| panic!("unsupported native array cast: original runtime Class is unknown"));
+    let actual = actual.get_name();
+    let assignable = java_runtime_class_is_assignable(target, &actual)
+        .unwrap_or_else(|error| panic!("unsupported native array cast: incomplete runtime Class ancestry: {error:?}"));
+    if !assignable {
+        let message = java_implicit_class_cast_message(&actual, target)
+            .unwrap_or_else(|error| panic!("unsupported native implicit cast diagnostic: {error:?}"));
+        return Err(JavaException::new("ClassCastException", message));
     }
-    java_reference_array_payload(value).downcast_ref::<T>().cloned().map(Some)
-        .ok_or_else(|| JavaException::new("ClassCastException", "invalid retained array carrier".to_string()))
+    let payload = java_reference_array_payload(value).downcast_ref::<T>().cloned()
+        .unwrap_or_else(|| panic!("native array cast invariant: positive Java subtype has no requested Rust carrier"));
+    Ok(Some(payload))
 }
 
 pub fn java_reference_array_type_test_result(

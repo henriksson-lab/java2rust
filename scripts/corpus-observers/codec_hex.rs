@@ -4,6 +4,8 @@ fn main() {
     assert_eq!(std::env::var("RUST_MIN_STACK").as_deref(), Ok("8388608"));
     translated::java_native_process_install_classpath_properties(vec![])
         .expect("native Codec Hex bootstrap");
+    translated::JavaNativeClassOriginProfile::Jdk19OrdinaryClasspath.install()
+        .expect("explicit JDK19 ordinary-classpath class-origin deployment");
     let _ = translated::java_class_initialization_register_current_thread_name("main".into());
     CodecHexOracle::run().expect("translated original Hex observer");
 }

@@ -9428,6 +9428,18 @@ pub(crate) fn java_class_support_item_with_classloader_shim(
     programs: &[&Program],
     facts: &FactSet,
 ) -> crate::rust_ir::RustItem {
+    java_class_support_item_with_source_membership(
+        include_classloader_shim, programs, facts,
+        &crate::source_origin_membership::SourceOriginMembership::default(),
+    )
+}
+
+pub(crate) fn java_class_support_item_with_source_membership(
+    include_classloader_shim: bool,
+    programs: &[&Program],
+    facts: &FactSet,
+    membership: &crate::source_origin_membership::SourceOriginMembership,
+) -> crate::rust_ir::RustItem {
     let classloader_shim = if include_classloader_shim {
         r#"
 
@@ -9757,7 +9769,7 @@ impl<T> std::fmt::Display for JavaClass<T> {
     }
 }"#
     .to_string();
-    support.push_str(&crate::runtime_class::support(programs, facts));
+    support.push_str(&crate::runtime_class::support_with_source_membership(programs, facts, membership));
     support = support.replace("__JAVA_CLASS_TEXT__", if facts.java_string_identity_representation { "JavaString" } else { "String" });
     support.push_str(classloader_shim);
     if facts.native_executable_class_profile.is_some() {
@@ -17981,6 +17993,8 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
     if let Some(view) = value.downcast_ref::<JavaLocalCharSequence>() { return java_erased_any_class_known(view.java_sequence_original_reference().as_ref()); }
     if let Some(view) = value.downcast_ref::<JavaSyncCharSequence>() { return java_erased_any_class_known(view.java_sequence_original_reference().as_ref()); }
 "# } else { "" };
+    let byte_buffer_class_downcast =
+        crate::native_byte_buffer_class_evidence::downcast_support(facts, native_text_runtime);
     let mut source_to_string_downcasts =
         source_erased_object_to_string_downcasts(source_downcast_programs, facts, representations);
     let mut source_to_string_result_downcasts = source_erased_object_to_string_downcasts_with_result(
@@ -19001,6 +19015,7 @@ pub enum JavaObjectEqualsDispatch {{
 
 pub fn java_erased_any_class_known(value: &dyn std::any::Any) -> Option<JavaClass<()>> {{
 {sequence_class_downcasts}
+{byte_buffer_class_downcast}
     if let Some(view) = value.downcast_ref::<JavaSyncReferenceArrayView>() {{
         return Some(JavaClass::<()>::literal(view.runtime_class()));
     }}

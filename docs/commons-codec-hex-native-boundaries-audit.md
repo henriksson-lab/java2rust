@@ -1,5 +1,15 @@
 # Hex native boundary batch
 
+## Latest checkpoint: native cast origins (2026-12-05)
+
+The full unchanged production closure compiles, and all 12,150 original/native
+V3 observer rows now match exactly. The former twelve cast-message differences
+are repaired. This remains diagnostic parity, not whole-class acceptance. See
+[the cast-origin checkpoint](commons-codec-hex-cast-origin-checkpoint.md) for
+exact producer/receipt hashes, focused and broader failed tests, deployment
+assumptions, the provenance-tooling repair and remaining ByteBuffer/admission work.
+The factory checkpoint below is historical.
+
 ## Latest verified checkpoint: native array factory diagnostics (2026-12-05)
 
 The canonical primitive-array factory hook could be entered directly from a

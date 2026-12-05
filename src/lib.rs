@@ -261,6 +261,10 @@ pub mod resolve;
 pub mod resolver_benchmark;
 pub mod rewrite;
 mod runtime_class;
+mod runtime_class_origin;
+mod native_byte_buffer_class_evidence;
+mod native_primitive_array_cast_plan;
+mod source_origin_membership;
 pub mod rust_ir;
 pub mod semantic_analysis;
 pub mod shape_projection;
@@ -1754,6 +1758,15 @@ fn build_batch_translation_context_with_world(
         "resolve_program_with_source_program_and_facts",
     );
     let resolve_start = Instant::now();
+    // Capture exact emitted names from the full CURRENT prepared namespace,
+    // before synthetic local-capture copies augment the analysis program.
+    // Final selected backend facts are checked again by the origin renderer.
+    let source_origin_membership = match prepared_types.as_deref().filter(|_| !world.is_jvm()) {
+        Some(prepared) => source_origin_membership::SourceOriginMembership::from_current_namespace(
+            &source_program, prepared, source_emission, external_facts,
+        ).map(Arc::new),
+        None => Ok(Arc::default()),
+    };
     let source_symbols = match &prepared_types {
         Some(prepared) => resolve::source_symbols_from_prepared_original_types(&source_program,Arc::clone(prepared))
             .expect("compiler-published TYPE namespace is unchanged before symbol construction"),
@@ -1909,6 +1922,8 @@ fn build_batch_translation_context_with_world(
     );
 
     callable_context.source_emission=std::sync::Arc::new(source_emission.clone());
+    callable_context.source_origin_membership = source_origin_membership.as_ref()
+        .map(Arc::clone).unwrap_or_default();
     emit_batch_phase_progress(
         event_sink, "batch_global_callable_context", "ok",
         callable_context_start.elapsed().as_millis(),
@@ -1930,6 +1945,9 @@ fn build_batch_translation_context_with_world(
             let mut diagnostics = shared_batch_scope_diagnostics(&resolved_context.diagnostics);
             if let Err(reason) = native_header_requirements {
                 diagnostics.error("native_executable_catalogue_preparation", reason);
+            }
+            if let Err(reason) = source_origin_membership {
+                diagnostics.error("native_source_origin_membership", reason);
             }
             diagnostics
         },
@@ -2328,6 +2346,17 @@ fn translate_parsed_source_with_context(
     });
     let external_facts = standalone_facts.as_ref().unwrap_or(external_facts);
     let source_program = source_program_context.as_ref().unwrap_or(&parsed.program);
+    let mut source_emission = source_emission_context.unwrap_or_default();
+    source_emission.add_program(&parsed.program);
+    let source_origin_membership = match source_origin_membership::SourceOriginMembership::from_current_namespace(
+        source_program, &prepared_types, &source_emission, external_facts,
+    ) {
+        Ok(membership) => Arc::new(membership),
+        Err(reason) => {
+            parsed.diagnostics.error("native_source_origin_membership", reason);
+            return Translation { rust: String::new(), diagnostics: parsed.diagnostics };
+        }
+    };
     let source_symbols = match resolve::source_symbols_from_prepared_original_types(source_program,prepared_types) {
         Ok(symbols) => symbols,
         Err(reason) => { parsed.diagnostics.error("original_string_type_preparation_mismatch",reason); return Translation{rust:String::new(),diagnostics:parsed.diagnostics}; }
@@ -2370,7 +2399,6 @@ fn translate_parsed_source_with_context(
     let support_program = resolved_support_program
         .as_ref()
         .unwrap_or(&semantic_program);
-    let mut source_emission=source_emission_context.unwrap_or_default();
     source_emission.add_program(&resolved.program);
     source_emission.prepare_native_executable_classes(support_program, external_facts);
     let native_header_requirements = source_emission.native_constructor_header_requirements(support_program);
@@ -2418,6 +2446,7 @@ fn translate_parsed_source_with_context(
     );
     let mut callable_context=lower::plan_lowering_callable_context_with_source_symbols(support_program,summary_program,context_sources_are_emitted,&semantic.facts,&signatures,&representations,&source_symbols);
     callable_context.source_emission=std::sync::Arc::new(source_emission);
+    callable_context.source_origin_membership = source_origin_membership;
     let mut lowered = lower::lower_program_with_semantic_plans_support_context_and_callable_context(
         &resolved.program,
         resolved.diagnostics,

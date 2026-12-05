@@ -185,7 +185,7 @@ def main():
     repo, base, out = args.repo.resolve(), args.baseline.resolve(), args.out.absolute()
     sys.path.insert(0, str(repo / 'scripts'))
     from checkpoint_process import run_child
-    from checkpoint_support import lifecycle_ok, source_paths, relative_rows, check_frozen_tree
+    from checkpoint_support import lifecycle_ok, source_paths, relative_rows, check_frozen_tree, producer_source_view, guard_producer_source_view
     baseline = json.loads((base / 'RESULT.json').read_text())
     require(baseline['status'] not in ('PREPARING', 'RUNNING') and baseline['final_guards_equal'] is True
             and baseline['all_started_children_reaped'] is True, 'Terminal guarded baseline required')
@@ -250,14 +250,18 @@ def main():
     component_roles = json.loads((component / 'ROLES.json').read_text())
     require(all(component_roles[key]['path'] == roles[key]['path'] and component_roles[key]['sha256'] == roles[key]['sha256']
                 for key in ('cli', 'regular-rlib')), 'Component/baseline roles differ')
-    frozen = json.loads((component / 'SOURCE-ROWS.json').read_text())
+    proof = json.loads((component / 'DEP-INFO-PROOF.json').read_text())
+    producer_view = producer_source_view(component, component_result, component_roles, proof)
+    require(str(source) == producer_view['source'], 'Baseline/component producer source differs')
+    if 'producer_source_view' in baseline:
+        require(baseline['producer_source_view'] == producer_view, 'Baseline/component provenance view differs')
     for path in [component / name for name in ('RESULT.json', 'ROLES.json', 'SOURCE-ROWS.json', 'DEP-INFO-PROOF.json')]:
         guarded[str(path)] = sha(path)
     live = relative_rows(repo, source_paths(repo))
     def guard():
         require(relative_rows(repo, source_paths(repo)) == live, 'Root source drift')
         require(relative_rows(repo, baseline['compiled_live_source_rows']) == baseline['compiled_live_source_rows'], 'Compiled producer source drift')
-        check_frozen_tree(source, frozen)
+        guard_producer_source_view(producer_view)
         require(all(sha(Path(p)) == value for p, value in guarded.items()), 'Input/tool/role drift')
         require(tree(generated) == expected_generated, 'Generated output drift')
     guard()

@@ -19,39 +19,16 @@ fn plan<'a>(expr: &'a Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<Plan<'a>> {
     else {
         return None;
     };
-    if ctx.representations.world_plan().is_jvm() {
-        return None;
-    }
-    let placement = ctx
-        .representations
-        .canonical_native_primitive_array_allocation(ty)?;
-    let descriptor = reifiable_runtime_type_descriptor(ty, ctx)?;
-    if !ctx
-        .representations
-        .canonical_native_primitive_array_descriptor(&descriptor)
-    {
-        return None;
-    }
     let source_shape = physical_call_value_shape(source, env, ctx);
-    if !crate::effective_facts::EffectiveFacts::new(ctx.facts)
-        .native_erased_object_carrier(&source_shape.java_ty)
-    {
-        return None;
-    }
-    let mut owner = projected_storage_shape_for_java_type(ctx.representations, ty.clone());
-    owner.native_allocation = placement;
-    owner.ownership = OwnershipShape::Owned;
-    owner.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
-    owner.view = ViewShape::Native;
-    owner.dispatch = DispatchShape::Concrete;
-    let mut produced = owner.clone();
-    produced.java_ty = crate::types::optional_java_type(ty.clone());
+    let selected = crate::native_primitive_array_cast_plan::NativePrimitiveArrayCastPlan::select(
+        &source_shape, ty, ctx.facts, ctx.representations,
+    )?;
     Some(Plan {
-        descriptor,
+        descriptor: selected.descriptor().to_owned(),
         source: source.as_ref(),
         source_shape,
-        owner,
-        produced,
+        owner: selected.owner().clone(),
+        produced: selected.produced().clone(),
     })
 }
 

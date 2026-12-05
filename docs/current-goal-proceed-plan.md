@@ -1,5 +1,14 @@
 # Current Goal Proceed Plan
 
+Latest verified Hex evidence (2026-12-05): the complete unchanged closure compiles
+and all 12,150 V3 original/native observation rows match. Cast-origin metadata
+and cast-only Result boundaries are repaired. This is NOT_BODY_ADMISSION; next
+Hex work is the complete ByteBuffer original-reference provider, direct-read-only
+coverage and declaration/runtime/data admission. Exact receipts, preserved broad
+test failures and the XXHash32/service-goal distinction are recorded in
+[the cast-origin checkpoint](commons-codec-hex-cast-origin-checkpoint.md).
+All earlier Hex checkpoint counts below are historical.
+
 Current service/selection state (2026-12-05): the user selected another piece,
 XXHash32; its bounded objective is saved in `docs/commons-codec-xxhash32-delivery-goal.md`.
 The goal service rejected creation because unfinished Hex remains active. A later

@@ -44,6 +44,9 @@ mod native_primitive_array_cast;
 #[path = "lower_native_array_assignment_contracts.rs"]
 mod native_array_assignment_contracts;
 #[cfg(test)]
+#[path = "lower_native_array_cast_effect_contracts.rs"]
+mod native_array_cast_effect_contracts;
+#[cfg(test)]
 #[path = "lower_constant_initialization_contracts.rs"]
 mod constant_initialization_contracts;
 #[cfg(test)]
@@ -353,7 +356,7 @@ use crate::stdlib::{
     ExternalFacadeInvariantInputs, SourceBoundaryTraitPlans,
     external_api_facade_support_items_with_semantic_plans,
     external_static_string_constant_support_items_with_context_programs_and_declared_owners,
-    java_arrays_set_all_support_item, java_class_support_item_with_classloader_shim,
+    java_arrays_set_all_support_item, java_class_support_item_with_source_membership,
     java_map_entry_trait_support_item, java_map_entry_value_support_item,
     java_monitor_support_item,
     java_semantic_hash_collection_support_item, java_stream_support_item,
@@ -738,6 +741,7 @@ pub fn lower_program_with_semantic_plans_and_support_context(
 pub(crate) struct LoweringCallableContext {
     prepared_original_types: Option<crate::original_string_type_binding::PreparedOriginalTypeReplay>,
     pub(crate) source_emission: std::sync::Arc<crate::source_emission::SourceEmissionPlan>,
+    pub(crate) source_origin_membership: std::sync::Arc<crate::source_origin_membership::SourceOriginMembership>,
     program: Program,
     source_symbols: crate::resolve::SourceSymbols,
     call_graph: crate::usage::CallGraph,
@@ -831,6 +835,7 @@ fn plan_lowering_callable_context_with_owned_symbols(
     LoweringCallableContext {
         prepared_original_types,
         source_emission: std::sync::Arc::default(),
+        source_origin_membership: std::sync::Arc::default(),
         program: context_program,
         source_symbols,
         call_graph,
@@ -1235,6 +1240,10 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     source_emission.add_program(program);
     for local in &local_types {source_emission.add_emitted_local_tree(local,program.package.as_deref(),&callable_context.source_symbols);}
     let source_emission = std::sync::Arc::new(source_emission);
+    // The owning entry validates the complete current prepared namespace before
+    // derived local-capture analysis types are added. Those synthetic trees
+    // carry no named source-origin permission of their own.
+    let source_origin_membership = &callable_context.source_origin_membership;
     let runtime_frame = crate::runtime_support::RuntimeSupportFrame::new();
     // Reuse namespace analysis from the global effect graph; associate the
     // current borrowed AST once per lowering frame, never per ctor query.
@@ -1663,10 +1672,11 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_demand_discovery");
     if emits_java_class_support {
         file.items
-            .push(java_class_support_item_with_classloader_shim(
+            .push(java_class_support_item_with_source_membership(
                 !uses_java_platform_facades,
                 &[program, support_local_type_program],
                 facts,
+                &source_origin_membership,
             ));
     }
     record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_class_support");

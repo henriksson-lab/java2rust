@@ -28,3 +28,8 @@ array-erasure work.
 The user renewed the request to select another piece and set its goal on
 2026-12-05. XXHash32 is the selected next work; the goal-service switch must
 be reported truthfully and must never be achieved by declaring Hex complete.
+
+Latest preserved Hex evidence (2026-12-05): cast-origin batch compiles the complete
+closure and matches all 12,150 V3 observation rows exactly. This is diagnostic
+parity, not whole-class completion. ByteBuffer identity/provider, coverage and
+admission remain open; see `commons-codec-hex-cast-origin-checkpoint.md`.

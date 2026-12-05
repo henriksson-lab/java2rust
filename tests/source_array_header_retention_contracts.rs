@@ -16,8 +16,8 @@ mod source_header_probe {
     impl<E: std::fmt::Debug> MainExit for Result<(), E> {
         fn finish(self) { self.unwrap(); }
     }
-    pub fn check() { assert_eq!(__SOURCE_OWNER__::run().value(), 0); }
-    pub fn run_main() { __SOURCE_OWNER__::main(&[]).finish(); }
+    pub fn check() { JavaNativeClassOriginProfile::Jdk19OrdinaryClasspath.install().expect("explicit JDK19 classpath origin profile"); assert_eq!(__SOURCE_OWNER__::run().value(), 0); }
+    pub fn run_main() { JavaNativeClassOriginProfile::Jdk19OrdinaryClasspath.install().expect("explicit JDK19 classpath origin profile"); __SOURCE_OWNER__::main(&[]).finish(); }
 }
 "#.replace("__SOURCE_OWNER__", owner)
 }

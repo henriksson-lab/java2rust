@@ -34,6 +34,7 @@ mod erased_array_argument_probe {
     pub fn check() {
         assert_eq!(std::env::var("RUST_MIN_STACK").as_deref(), Ok("8388608"));
         unsafe { std::env::set_var("PATH", ""); std::env::set_var("JAVA_HOME", "/__native_array_argument_no_jvm__"); }
+        JavaNativeClassOriginProfile::Jdk19OrdinaryClasspath.install().expect("explicit JDK19 classpath origin profile");
         java_class_initialization_register_current_thread_name("main".into());
         assert_eq!(ErasedArrayArgumentProbe::run().value(), 0);
     }

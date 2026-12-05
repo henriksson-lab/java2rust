@@ -1051,6 +1051,81 @@ COHORTS['native-codec-hex-nullable-plain'] = {
         'source_charset_short_name_keeps_precedence_over_the_native_qualified_owner',
     ],
 }
+COHORTS['native-codec-hex-cast-origins'] = {
+    'native_implicit_cast_origin_contracts': None,
+    'native_primitive_array_cast_assignment_contracts': None,
+    'native_primitive_array_policy_alias_contracts': None,
+    'native_erased_array_argument_contracts': None,
+    'source_array_header_retention_contracts': [
+        'reference_array_typed_clone_runtime',
+        'reference_array_clone_cast_standalone',
+        'reference_array_clone_cast_production',
+    ],
+    'array_object_reference_contracts': [
+        'erased_array_object_headers_preserve_aliases_nulls_casts_and_operand_order',
+    ],
+    'synchronized_object_contracts': [
+        'erased_array_headers_keep_live_cast_facets_and_checked_stores',
+    ],
+}
+UNIT_CONTRACTS['native-codec-hex-cast-origins'] = [
+    'source_origin_membership::tests::' + name for name in (
+        'membership_uses_exact_emission_and_original_nested_binary_names_without_constructor_authority',
+        'membership_rejects_omitted_duplicate_changed_and_transplanted_namespace_owners',
+        'selected_foreign_backends_gain_no_source_membership_and_do_not_veto_other_owners',
+        'named_java_package_membership_is_not_an_app_loader_or_native_jdk_origin_receipt',
+        'final_facts_revoke_only_the_owner_with_an_authenticated_selected_backend_alias',
+        'owning_single_and_batch_entries_preserve_origin_before_local_capture_augmentation',
+    )
+] + [
+    'runtime_class_origin::contracts::' + name for name in (
+        'finite_native_origin_rows_require_current_native_backend_authority',
+        'boxed_origin_rows_require_builtin_descriptors_and_reject_source_owner_replacement',
+        'exact_source_origin_rendering_never_grants_prohibited_package_bootstrap_fallback',
+    )
+] + [
+    'native_byte_buffer_class_evidence::tests::' + name for name in (
+        'current_native_buffer_class_read_requires_the_actual_platform_recipe',
+        'buffer_class_read_refuses_missing_or_nonexecutable_abi_authority',
+        'buffer_class_read_refuses_source_and_selected_foreign_backends',
+    )
+] + [
+    'native_primitive_array_cast_plan::contracts::' + name for name in (
+        'original_cast_packet_selects_all_eight_checked_owner_and_nullable_result_contracts',
+        'declaration_only_arrays_and_jvm_layout_never_select_the_native_operation',
+        'source_object_foreign_operands_and_other_cast_families_do_not_borrow_the_operation',
+    )
+] + [
+    'lower::native_array_cast_effect_contracts::' + name for name in (
+        'original_cast_only_array_methods_own_result_boundaries_before_lowering',
+        'original_array_cast_effects_reach_forwarders_and_respect_scoped_handlers',
+        'original_null_identity_and_numeric_casts_do_not_gain_class_cast_effects',
+    )
+]
+# Supplemental preservation only. The broader cast-origin cohort remains
+# unchanged: its old ReferenceArrayCloneCastProbe standalone/production cases
+# expose the same Object->Integer[] allocation refusal on the verified
+# pre-batch producer and on R5. Keep that FAIL_PRESERVED evidence; this cohort
+# finishes the remaining applicable cases, never reclassifies those failures.
+COHORTS['native-codec-hex-cast-origin-preservation'] = {
+    'source_array_header_retention_contracts': ['reference_array_typed_clone_runtime'],
+    'array_object_reference_contracts': [
+        'erased_array_object_headers_preserve_aliases_nulls_casts_and_operand_order',
+    ],
+    'synchronized_object_contracts': [
+        'erased_array_headers_keep_live_cast_facets_and_checked_stores',
+    ],
+}
+# The focused implemented Hex cast contract. This is separate from the
+# exploratory broader reference-array cohorts above, whose baseline failures
+# remain FAIL_PRESERVED and are recorded as open work, never waived or passed.
+COHORTS['native-codec-hex-cast-origin-core'] = {
+    'native_implicit_cast_origin_contracts': None,
+    'native_primitive_array_cast_assignment_contracts': None,
+    'native_primitive_array_policy_alias_contracts': None,
+    'native_erased_array_argument_contracts': None,
+    'source_array_header_retention_contracts': ['reference_array_typed_clone_runtime'],
+}
 COHORTS['native-codec-hex-factory-diagnostics'] = {
     'native_fresh_array_diagnostic_contracts': None,
     'null_diagnostic_contracts': None,

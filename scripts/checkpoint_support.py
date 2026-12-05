@@ -319,3 +319,75 @@ class CheckpointReuse:
                 'source_delta':self.delta,'prior_source_snapshot':str(self.old_source),
                 'attribution':'old prerequisite hosts/source; current actual CLI always executed fresh',
                 'guarded_prior_files':dict(self.file_rows)}
+
+def producer_source_view(checkpoint, result, roles, proof):
+    """Resolve one-level recipe-only reuse without substituting verification sources.
+
+    A passing consumer checkpoint is still required by the caller. The owning
+    checkpoint may have failed later contracts, but must have a successful normal
+    build and terminal guards. Its failures are never relabelled as passes.
+    """
+    checkpoint = Path(checkpoint).resolve()
+    snapshot = checkpoint / 'source'
+    snapshot_rows = json.loads((checkpoint / 'SOURCE-ROWS.json').read_text())
+    check_frozen_tree(snapshot, snapshot_rows)
+    source = snapshot
+    rows = snapshot_rows
+    receipts = {}
+    reuse = result.get('producer_reuse')
+    if reuse:
+        owner = Path(reuse['checkpoint']).resolve()
+        if owner == checkpoint:
+            raise RuntimeError('cyclic producer reuse')
+        required = {str(owner / name) for name in
+                    ('RESULT.json', 'SOURCE-ROWS.json', 'ROLES.json', 'DEP-INFO-PROOF.json', 'build.stdout')}
+        receipts = reuse['provenance']
+        if set(receipts) != required:
+            raise RuntimeError('incomplete producer reuse provenance')
+        check_rows(receipts, 'producer reuse provenance')
+        original = json.loads((owner / 'RESULT.json').read_text())
+        if original.get('tools') != result.get('tools'):
+            raise RuntimeError('producer owner/consumer toolchains differ')
+        if original.get('producer_reuse'):
+            raise RuntimeError('nested producer reuse is not supported')
+        if original.get('source') != str(owner / 'source') or not original.get('status', '').startswith(('PASS_', 'FAIL')):
+            raise RuntimeError('producer owner source/status is not terminal')
+        if not (original.get('final_guards_equal') is True
+                and original.get('all_started_children_reaped') is True
+                and any(c['label'] == 'build' and lifecycle_ok(c['outcome'])
+                        for c in original['commands'])):
+            raise RuntimeError('producer owner lacks terminal successful normal build')
+        if json.loads((owner / 'ROLES.json').read_text()) != roles or json.loads((owner / 'DEP-INFO-PROOF.json').read_text()) != proof:
+            raise RuntimeError('reused producer roles/proof differ from owner')
+        source = owner / 'source'
+        if str(source) != reuse['source']:
+            raise RuntimeError('reused producer source differs from owner')
+        rows = json.loads((owner / 'SOURCE-ROWS.json').read_text())
+        check_frozen_tree(source, rows)
+        changed = sorted(p for p in rows.keys() | snapshot_rows.keys()
+                         if rows.get(p) != snapshot_rows.get(p))
+        if changed != reuse['reviewed_delta'] or any(not p.startswith(('scripts/', 'docs/')) for p in changed):
+            raise RuntimeError('producer reuse exceeds reviewed recipe-only delta')
+    if Path(proof['source_root']).resolve() != source:
+        raise RuntimeError('normal proof source root differs from producer owner')
+    compiled = {}
+    for role in proof['roles'].values():
+        for raw, digest in role['dependencies'].items():
+            path = Path(raw)
+            if path.is_relative_to(source):
+                relative = str(path.relative_to(source))
+                if rows.get(relative) != digest or snapshot_rows.get(relative) != digest:
+                    raise RuntimeError('reused compiled input differs: ' + relative)
+                compiled[relative] = digest
+    if not compiled:
+        raise RuntimeError('normal proof has no compiled source inputs')
+    return dict(source=str(source), rows=rows, snapshot=str(snapshot),
+                snapshot_rows=snapshot_rows, receipts=receipts,
+                build_log=str(source.parent / 'build.stdout'))
+
+
+def guard_producer_source_view(view):
+    check_frozen_tree(Path(view['source']), view['rows'])
+    if view['source'] != view['snapshot']:
+        check_frozen_tree(Path(view['snapshot']), view['snapshot_rows'])
+    check_rows(view['receipts'], 'producer reuse provenance')

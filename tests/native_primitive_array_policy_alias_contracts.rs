@@ -38,6 +38,7 @@ mod primitive_array_alias_probe {
             std::env::set_var("PATH", "");
             std::env::set_var("JAVA_HOME", "/__native_canonical_array_alias_no_jvm__");
         }
+        JavaNativeClassOriginProfile::Jdk19OrdinaryClasspath.install().expect("explicit JDK19 classpath origin profile");
         java_class_initialization_register_current_thread_name("main".into());
         assert_eq!(CanonicalPrimitiveArrayAliasProbe::run().value(), 0);
     }

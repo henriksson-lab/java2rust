@@ -18,7 +18,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'scripts'))
 from checkpoint_process import run_child
 from checkpoint_support import (atomic_json, check_frozen_tree, lifecycle_ok,
-                                relative_rows, source_paths)
+                                relative_rows, source_paths, producer_source_view, guard_producer_source_view)
 from jvm_component_dep_info import recreate_proof
 from source_declaration_census import validate_census
 from runtime_fixture import RuntimeFixture, load_manifest, launch_commands, run_observed_launch
@@ -241,12 +241,15 @@ def main():
     require(not out.exists(), 'Evidence output must be fresh')
     checkpoint = args.producer_checkpoint.resolve()
     source = checkpoint / 'source'
-    build_log = (args.producer_build_log or checkpoint / 'build.stdout').resolve()
     roles = json.loads((checkpoint / 'ROLES.json').read_text())
     require(set(roles) == {'cli', 'regular-rlib'}, 'Need exact normal CLI + regular rlib roles')
     old_rows = json.loads((checkpoint / 'SOURCE-ROWS.json').read_text())
     proof = json.loads((checkpoint / 'DEP-INFO-PROOF.json').read_text())
     component_result = json.loads((checkpoint / 'RESULT.json').read_text())
+    producer_view = producer_source_view(checkpoint, component_result, roles, proof)
+    source = Path(producer_view['source'])
+    old_rows = producer_view['rows']
+    build_log = (args.producer_build_log or Path(producer_view['build_log'])).resolve()
     component_status = component_result.get('status', '')
     require(component_result.get('final_guards_equal') is True
             and component_result.get('all_started_children_reaped') is True,
@@ -311,6 +314,7 @@ def main():
         retain(args.approved_recipe_delta)
     result = dict(schema=2, status='PREPARING', corpus=row, whole_cli_accepted=False,
                   backend='Native', producer_roles=roles, producer_source=str(source),
+                  producer_source_view=producer_view,
                   producer_live_recipe_delta=delta, compiled_live_source_rows=compiled_live_rows,
                   component_checkpoint=dict(status=component_status, pass_required_for_execution=True,
                       diagnostic_failed_component_explicitly_allowed=args.diagnostic_allow_failed_component),
@@ -322,7 +326,7 @@ def main():
     pin_commands = []
     def guard():
         require(source_paths(REPO) == live_paths and relative_rows(REPO, live_paths) == live_rows, 'Live Root source drift')
-        check_frozen_tree(source, old_rows)
+        guard_producer_source_view(producer_view)
         require(relative_rows(REPO, compiled_live_rows) == compiled_live_rows, 'Live compiled producer input drift')
         require(recreate_proof(proof, roles, build_log, source, proof['waived_roots']), 'Normal producer dependency proof differs')
         for role in roles.values():
