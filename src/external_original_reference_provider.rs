@@ -30,6 +30,14 @@ pub(crate) enum Recipe<'a> {
     ),
     DefaultNativeUnixPath(crate::native_path_original_provider::NativePathRecipe),
     DefaultNativePrintWriter(crate::native_print_writer_original_provider::NativePrintWriterRecipe),
+    DefaultNativeByteBuffer(crate::native_byte_buffer_original_provider::NativeByteBufferRecipe),
+}
+/// A provider's logical operation owner need not be its concrete runtime class.
+/// This is finite class metadata, never a grant to load or execute new classes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RuntimeClassPolicy<'a> {
+    Singleton(&'a str),
+    Finite(&'a [&'a str]),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextKind {
@@ -58,6 +66,22 @@ pub(crate) struct Operations<'a> {
 impl<'a> Recipe<'a> {
     pub(crate) fn operations(self) -> Operations<'a> {
         match self {
+            Self::DefaultNativeByteBuffer(_) => Operations {
+                rust_target: "",
+                rust_type_name: "JavaNioByteBuffer",
+                original: "java_original_reference",
+                identity: "java_reference_identity",
+                equals: "java_object_equals",
+                hash: "java_object_hash_code",
+                equals_abi: ExternalOriginalOperationAbi::Value,
+                hash_abi: ExternalOriginalOperationAbi::Value,
+                text: "java_object_to_string_utf16",
+                class: "java_original_class_name",
+                parents: "java_original_class_parents",
+                sync_original: Some("java_sync_original_reference"),
+                number: None,
+                text_kind: TextKind::Utf16Value,
+            },
             Self::DefaultNativeUrl(_) => Operations {
                 rust_target: "",
                 rust_type_name: "JavaNetURL",
@@ -221,6 +245,16 @@ impl<'a> Recipe<'a> {
     pub(crate) fn is_default_native_print_writer(self) -> bool {
         matches!(self, Self::DefaultNativePrintWriter(_))
     }
+    pub(crate) fn is_default_native_byte_buffer(self) -> bool {
+        matches!(self, Self::DefaultNativeByteBuffer(_))
+    }
+    pub(crate) fn runtime_class_policy(self) -> RuntimeClassPolicy<'a> {
+        if self.is_default_native_byte_buffer() {
+            RuntimeClassPolicy::Finite(crate::native_byte_buffer_original_provider::RUNTIME_CLASSES)
+        } else {
+            RuntimeClassPolicy::Singleton(self.original_class_owner())
+        }
+    }
     /// Logical selection/cast target and original runtime Class are separate
     /// for interface operation views. Existing providers use one owner for both.
     pub(crate) fn original_class_owner(self) -> &'a str {
@@ -240,6 +274,7 @@ impl<'a> Recipe<'a> {
             Self::DefaultNativeFileInputStream(_) => "java.io.FileInputStream",
             Self::DefaultNativeUnixPath(_) => "java.nio.file.Path",
             Self::DefaultNativePrintWriter(_) => "java.io.PrintWriter",
+            Self::DefaultNativeByteBuffer(_) => "java.nio.ByteBuffer",
         }
     }
     pub(crate) fn physical_owner(self) -> String {
@@ -252,6 +287,7 @@ impl<'a> Recipe<'a> {
             Self::DefaultNativeFileInputStream(_) => "FileInputStream".into(),
             Self::DefaultNativeUnixPath(_) => "Path".into(),
             Self::DefaultNativePrintWriter(_) => "JavaIoPrintWriter".into(),
+            Self::DefaultNativeByteBuffer(_) => "JavaNioByteBuffer".into(),
         }
     }
     pub(crate) fn current(self, ty: &JavaType, env: &TypeEnv, facts: &FactSet) -> bool {
@@ -326,6 +362,9 @@ pub(crate) fn selected<'a>(ty: &JavaType, env: &TypeEnv, facts: &'a FactSet) -> 
     }
     if let Some(native) = crate::native_print_writer_original_provider::selected(owner, facts) {
         return Some(Recipe::DefaultNativePrintWriter(native));
+    }
+    if let Some(native) = crate::native_byte_buffer_original_provider::selected(owner, facts) {
+        return Some(Recipe::DefaultNativeByteBuffer(native));
     }
     let pack = facts.external_rust_crate_mapping_pack_for_type(owner)?;
     let mapping = facts.external_crate_type_mapping_for(owner)?;

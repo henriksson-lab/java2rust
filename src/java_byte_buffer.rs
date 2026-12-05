@@ -231,6 +231,12 @@ impl JavaNioByteBuffer {
         state.position = state.position.min(state.limit);
         Ok(self.clone())
     }
+    pub fn flip(&self) -> Self {
+        let mut state = self.state.lock().expect("Java byte buffer mutex poisoned");
+        state.limit = state.position;
+        state.position = 0;
+        self.clone()
+    }
     pub fn slice(&self) -> Self {
         let mut view = self
             .state
@@ -297,8 +303,13 @@ impl JavaNioByteBuffer {
     pub fn has_remaining(&self) -> bool {
         self.remaining() != 0
     }
-    pub fn runtime_class_name(&self) -> &'static str {
-        let state = self.state.lock().expect("Java byte buffer mutex poisoned");
+    fn original_state_snapshot(&self) -> JavaByteBufferState {
+        self.state
+            .lock()
+            .expect("Java byte buffer mutex poisoned")
+            .clone()
+    }
+    fn original_class_for_state(state: &JavaByteBufferState) -> &'static str {
         match (state.direct, state.read_only) {
             (false, false) => "java.nio.HeapByteBuffer",
             (false, true) => "java.nio.HeapByteBufferR",
@@ -306,11 +317,99 @@ impl JavaNioByteBuffer {
             (true, true) => "java.nio.DirectByteBufferR",
         }
     }
+    pub fn runtime_class_name(&self) -> &'static str {
+        Self::original_class_for_state(&self.original_state_snapshot())
+    }
+    pub fn java_original_reference(&self) -> Self {
+        self.clone()
+    }
+    pub fn java_sync_original_reference(&self) -> Self {
+        self.java_original_reference()
+    }
+    // Never retain a cursor loan while acquiring the backing-array lock. A
+    // duplicate/slice can share that array with either equality operand.
+    fn original_remaining_bytes(&self) -> Vec<i8> {
+        let state = self.original_state_snapshot();
+        let bytes = state.bytes.lock().expect("Java byte array mutex poisoned");
+        bytes[state.offset + state.position..state.offset + state.limit].to_vec()
+    }
+    pub fn java_object_equals(&self, other: Option<&Self>) -> bool {
+        let Some(other) = other else {
+            return false;
+        };
+        if std::sync::Arc::ptr_eq(&self.state, &other.state) {
+            return true;
+        }
+        // Finish each operand independently, including shared backing arrays.
+        let left = self.original_remaining_bytes();
+        let right = other.original_remaining_bytes();
+        left == right
+    }
+    pub fn java_object_hash_code(&self) -> i32 {
+        self.original_remaining_bytes()
+            .into_iter()
+            .rev()
+            .fold(1i32, |hash, byte| {
+                hash.wrapping_mul(31).wrapping_add(byte as i32)
+            })
+    }
+    pub fn java_original_class_name(&self) -> &'static str {
+        self.runtime_class_name()
+    }
+    pub fn java_original_class_parents(&self) -> &'static [&'static str] {
+        // Complete finite JDK19 ancestry, independently recorded in the
+        // BufferOriginEvidence preparation (not class loading authority).
+        match self.runtime_class_name() {
+            "java.nio.HeapByteBuffer" => &[
+                "java.lang.Comparable",
+                "java.lang.Object",
+                "java.nio.Buffer",
+                "java.nio.ByteBuffer",
+            ],
+            "java.nio.HeapByteBufferR" => &[
+                "java.lang.Comparable",
+                "java.lang.Object",
+                "java.nio.Buffer",
+                "java.nio.ByteBuffer",
+                "java.nio.HeapByteBuffer",
+            ],
+            "java.nio.DirectByteBuffer" => &[
+                "java.lang.Comparable",
+                "java.lang.Object",
+                "java.nio.Buffer",
+                "java.nio.ByteBuffer",
+                "java.nio.MappedByteBuffer",
+                "sun.nio.ch.DirectBuffer",
+            ],
+            "java.nio.DirectByteBufferR" => &[
+                "java.lang.Comparable",
+                "java.lang.Object",
+                "java.nio.Buffer",
+                "java.nio.ByteBuffer",
+                "java.nio.DirectByteBuffer",
+                "java.nio.MappedByteBuffer",
+                "sun.nio.ch.DirectBuffer",
+            ],
+            _ => unreachable!("native ByteBuffer has exactly four runtime kinds"),
+        }
+    }
+    pub fn java_object_to_string_utf16(&self) -> Vec<u16> {
+        let state = self.original_state_snapshot();
+        format!(
+            "{}[pos={} lim={} cap={}]",
+            Self::original_class_for_state(&state),
+            state.position,
+            state.limit,
+            state.capacity
+        )
+        .encode_utf16()
+        .collect()
+    }
 }
 impl std::fmt::Display for JavaNioByteBuffer {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let class = self.runtime_class_name();
-        let state = self.state.lock().expect("Java byte buffer mutex poisoned");
+        let state = self.original_state_snapshot();
+        let class = Self::original_class_for_state(&state);
         write!(
             out,
             "{}[pos={} lim={} cap={}]",

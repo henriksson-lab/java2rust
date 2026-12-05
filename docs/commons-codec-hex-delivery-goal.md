@@ -88,3 +88,7 @@ Latest evidence, 2026-12-05: whole closure compilation and all 12,150 V3
 Java/native rows pass; whole-class acceptance is still unproven. See
 [the cast-origin checkpoint](commons-codec-hex-cast-origin-checkpoint.md) for
 remaining ByteBuffer/provider, coverage and admission requirements.
+
+Latest evidence, 2026-12-05: the ByteBuffer provider batch compiles the whole Hex
+closure and matches all 12,249 V4 observation rows. Whole-class acceptance remains
+unproven; see [the current checkpoint](commons-codec-hex-buffer-original-checkpoint.md).

@@ -253,7 +253,7 @@ class RankingProbeGuards(unittest.TestCase):
         self.assertEqual(self.select(self.packet('codec-hex'), 'codec-hex'),
                          ('org.apache.commons.codec.binary.CodecHexOracle',
                           self.repo / 'scripts/corpus-observers/CodecHexOracle.java',
-                          self.repo / 'scripts/corpus-observers/codec_hex.rs', 'CODEC_HEX12150'))
+                          self.repo / 'scripts/corpus-observers/codec_hex.rs', 'CODEC_HEX12249'))
         self.assertEqual(VERIFIER.probe_launches('codec-hex'), (('default', ()),))
         self.assertEqual(len(VERIFIER.CODEC_HEX_SOURCES), 10)
         for change in ('wrong_directory', 'missing', 'extra', 'hash', 'staged', 'count',
@@ -297,12 +297,12 @@ class RankingProbeGuards(unittest.TestCase):
             self.select(packet, 'codec-hex')
 
     def test_hex_requires_complete_nonempty_rows_exact_parity_and_fixed_launch(self):
-        valid = b''.join(('row/%d=value\n' % i).encode() for i in range(12150))
-        self.assertEqual(VERIFIER.verify_probe_output(valid, valid, 'codec-hex'), 12150)
+        valid = b''.join(('row/%d=value\n' % i).encode() for i in range(12249))
+        self.assertEqual(VERIFIER.verify_probe_output(valid, valid, 'codec-hex'), 12249)
         good = dict(arguments=[], original=valid, native=valid, original_stderr=b'', native_stderr=b'')
         self.assertEqual(VERIFIER.verify_case_outputs({'default': good}, 'codec-hex'), (valid, valid))
         for output in (b'', b'0\n', valid[:-1], valid + b'extra=value\n',
-                       b'\n'.join(valid.splitlines()[:-1]) + b'\n', b'\n' * 12150,
+                       b'\n'.join(valid.splitlines()[:-1]) + b'\n', b'\n' * 12249,
                        valid.replace(b'row/0=value\n', b'=value\n', 1),
                        valid.replace(b'row/0=value\n', b'row/0=\n', 1),
                        valid.replace(b'row/0=value\n', b'row/0\n', 1)):

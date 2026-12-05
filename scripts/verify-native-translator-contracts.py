@@ -1051,6 +1051,20 @@ COHORTS['native-codec-hex-nullable-plain'] = {
         'source_charset_short_name_keeps_precedence_over_the_native_qualified_owner',
     ],
 }
+COHORTS['native-codec-hex-buffer-originals'] = {
+    'native_byte_buffer_original_contracts': None,
+    'native_byte_buffer_views_contracts': None,
+    'native_implicit_cast_origin_contracts': None,
+}
+UNIT_CONTRACTS['native-codec-hex-buffer-originals'] = [
+    'native_byte_buffer_original_provider::tests::' + name for name in (
+        'native_buffer_provider_has_complete_operations_and_finite_actual_classes',
+        'buffer_provider_refuses_missing_executable_and_selected_operation_authority',
+        'owning_buffer_provider_selection_respects_lexical_and_source_namespaces',
+    )
+] + [
+    'external_original_reference_runtime::byte_buffer_contracts::finite_buffer_provider_owns_class_checks_and_platform_registries',
+]
 COHORTS['native-codec-hex-cast-origins'] = {
     'native_implicit_cast_origin_contracts': None,
     'native_primitive_array_cast_assignment_contracts': None,
@@ -1398,6 +1412,8 @@ UNIT_CONTRACTS['native-cli-provider-display-contracts'] = [
 ]
 
 
+
+UNIT_CONTRACTS['native-codec-hex-buffer-originals'] += UNIT_CONTRACTS['native-cli-provider-display-contracts']
 
 UNIT_ONLY_COHORTS.add('diagnostic-output-selection')
 COHORTS['diagnostic-output-selection'] = {}

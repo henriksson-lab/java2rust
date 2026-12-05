@@ -151,13 +151,14 @@ public final class CodecHexOracle {
             return direct;
         }
         if (kind == 3) return ByteBuffer.wrap(raw).asReadOnlyBuffer();
+        if (kind == 5) return buffer(2, raw).asReadOnlyBuffer();
         return ByteBuffer.wrap(raw, 1, raw.length - 2).slice();
     }
     private static void state(final String label, final ByteBuffer value) {
         row(label, "" + value.position() + "," + value.limit() + "," + value.remaining());
     }
     private static void buffers(final Hex codec) throws Exception {
-        for (int kind = 0; kind < 5; kind++) {
+        for (int kind = 0; kind < 6; kind++) {
             final byte[] raw = new byte[]{0, 1, -128, -1, 16};
             final String label = "buffer/" + kind;
             ByteBuffer input = buffer(kind, raw);
@@ -178,6 +179,9 @@ public final class CodecHexOracle {
             bytes(label + "/typed-encode", codec.encode(input)); state(label + "/encode-state", input);
             input = buffer(kind, raw);
             erasedEncode(label + "/object-encode", codec, input); state(label + "/object-encode-state", input);
+            input = buffer(kind, raw);
+            object(label + "/concrete-object-encode", codec.encode((Object) input));
+            state(label + "/concrete-object-encode-state", input);
             bytes(label + "/backing-after", raw);
             final byte[] ascii = "0080ff".getBytes(StandardCharsets.UTF_8);
             input = buffer(kind, ascii);
@@ -186,10 +190,20 @@ public final class CodecHexOracle {
             state(label + "/decode-state", input);
             input = buffer(kind, ascii);
             erasedDecode(label + "/object-decode", codec, input); state(label + "/object-decode-state", input);
+            input = buffer(kind, ascii);
+            object(label + "/concrete-object-decode", codec.decode((Object) input));
+            state(label + "/concrete-object-decode-state", input);
             input = buffer(kind, "00xzff".getBytes(StandardCharsets.UTF_8));
             try { bytes(label + "/invalid-decode", codec.decode(input)); }
             catch (Exception error) { failure(label + "/invalid-decode", error); }
             state(label + "/invalid-state", input);
+            input = buffer(kind, "00xzff".getBytes(StandardCharsets.UTF_8));
+            try { object(label + "/invalid-concrete-object-decode", codec.decode((Object) input)); }
+            catch (Exception error) { failure(label + "/invalid-concrete-object-decode", error); }
+            state(label + "/invalid-concrete-object-state", input);
+            input = buffer(kind, "00xzff".getBytes(StandardCharsets.UTF_8));
+            erasedDecode(label + "/invalid-interface-decode", codec, input);
+            state(label + "/invalid-interface-state", input);
         }
         final ByteBuffer empty = ByteBuffer.wrap(new byte[0]);
         chars("buffer/empty", Hex.encodeHex(empty)); state("buffer/empty-state", empty);

@@ -1,5 +1,14 @@
 # Hex native boundary batch
 
+Latest checkpoint (2026-12-05): native ByteBuffer original references preserve
+identity, content equality/hash and live state. The whole unchanged Hex closure
+compiles and all **12,249 V4 Java/native rows match exactly**. This remains
+NOT_BODY_ADMISSION; invalid-native-input/exception virtual-domain checks and
+selected runtime/data admission remain open. See
+[the ByteBuffer checkpoint](commons-codec-hex-buffer-original-checkpoint.md) for
+current receipts, deployment assumptions and next steps. All older checkpoint
+counts below are historical.
+
 ## Latest checkpoint: native cast origins (2026-12-05)
 
 The full unchanged production closure compiles, and all 12,150 original/native

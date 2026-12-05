@@ -4285,6 +4285,14 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
                 false,
             ),
             (
+                "flip",
+                "flip",
+                vec![],
+                buffer.clone(),
+                false,
+                false,
+            ),
+            (
                 "hasRemaining",
                 "has_remaining",
                 vec![],
@@ -4306,7 +4314,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
                     };
                     effect.thrown.extend(thrown.iter().map(|name| JavaType::Named { name: (*name).into(), args: vec![] }));
                 }
-                if !is_static && !params.is_empty() {
+                if !is_static && (!params.is_empty() || java_name == "flip") {
                     effect.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
                     effect.role = ExternalApiRole::FluentMutator;
                 }
@@ -17993,8 +18001,14 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
     if let Some(view) = value.downcast_ref::<JavaLocalCharSequence>() { return java_erased_any_class_known(view.java_sequence_original_reference().as_ref()); }
     if let Some(view) = value.downcast_ref::<JavaSyncCharSequence>() { return java_erased_any_class_known(view.java_sequence_original_reference().as_ref()); }
 "# } else { "" };
-    let byte_buffer_class_downcast =
-        crate::native_byte_buffer_class_evidence::downcast_support(facts, native_text_runtime);
+    let byte_buffer_provider_emitted = crate::external_original_reference_runtime::inventory_for_emission(
+        facts, native_text_runtime,
+    ).iter().any(|recipe| recipe.is_default_native_byte_buffer());
+    // The complete provider also registers verified ancestry. A preceding
+    // metadata-only class arm would bypass that contract.
+    let byte_buffer_class_downcast = if byte_buffer_provider_emitted { String::new() } else {
+        crate::native_byte_buffer_class_evidence::downcast_support(facts, native_text_runtime)
+    };
     let mut source_to_string_downcasts =
         source_erased_object_to_string_downcasts(source_downcast_programs, facts, representations);
     let mut source_to_string_result_downcasts = source_erased_object_to_string_downcasts_with_result(

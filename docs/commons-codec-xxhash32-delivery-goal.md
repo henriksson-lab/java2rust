@@ -33,3 +33,7 @@ Latest preserved Hex evidence (2026-12-05): cast-origin batch compiles the compl
 closure and matches all 12,150 V3 observation rows exactly. This is diagnostic
 parity, not whole-class completion. ByteBuffer identity/provider, coverage and
 admission remain open; see `commons-codec-hex-cast-origin-checkpoint.md`.
+
+Latest evidence, 2026-12-05: the ByteBuffer provider batch compiles the whole Hex
+closure and matches all 12,249 V4 observation rows. Whole-class acceptance remains
+unproven; see [the current checkpoint](commons-codec-hex-buffer-original-checkpoint.md).

@@ -93,6 +93,12 @@ pub(crate) fn inventory(facts: &FactSet) -> Vec<Recipe<'_>> {
             owners.insert(recipe.owner().into(), recipe);
         }
     }
+    let byte_buffer = JavaType::Named { name: "java.nio.ByteBuffer".into(), args: vec![] };
+    if let Some(recipe) = external_original_reference_provider::selected(&byte_buffer, &env, facts) {
+        if recipe.is_default_native_byte_buffer() {
+            owners.insert(recipe.owner().into(), recipe);
+        }
+    }
     for recipe in owners.values() {
         physical
             .entry(recipe.physical_owner())
@@ -116,6 +122,7 @@ pub(crate) fn inventory_for_emission(facts: &FactSet, platform_facades: bool) ->
                     || recipe.is_default_native_file_input_stream()
                     || recipe.is_default_native_unix_path()
                     || recipe.is_default_native_print_writer()
+                    || recipe.is_default_native_byte_buffer()
                     || recipe.is_default_native_date()
                     || recipe.is_default_native_url())
         })
@@ -142,6 +149,7 @@ pub(crate) fn factory_path(
         .find(|current| {
             current.owner() == recipe.owner()
                 && current.original_class_owner() == recipe.original_class_owner()
+                && current.runtime_class_policy() == recipe.runtime_class_policy()
                 && current.operations() == recipe.operations()
                 && current.mapping() == recipe.mapping()
                 && current.pack() == recipe.pack()
@@ -310,6 +318,14 @@ fn support(recipe: Recipe<'_>, facts: &FactSet) -> String {
     let op = recipe.operations();
     let owner = format!("{:?}", recipe.owner());
     let original_class_owner = format!("{:?}", recipe.original_class_owner());
+    let class_check = match recipe.runtime_class_policy() {
+        external_original_reference_provider::RuntimeClassPolicy::Singleton(owner) =>
+            format!("assert_eq!(original.{}(),{:?},\"selected provider original Class ABI\");", op.class, owner),
+        external_original_reference_provider::RuntimeClassPolicy::Finite(owners) => {
+            let allowed = owners.iter().map(|name| format!("{name:?}")).collect::<Vec<_>>().join(",");
+            format!("assert!([{allowed}].contains(&original.{}()),\"selected provider original Class ABI\");", op.class)
+        }
+    };
     let base_cast = if recipe.is_default_native_file_input_stream() {
         "if let Some(original)=java_erased_object_downcast_ref::<InputStream,B>(value).and_then(InputStream::java_file_input_stream_original) { return Ok(original); }"
     } else {
@@ -346,7 +362,7 @@ fn support(recipe: Recipe<'_>, facts: &FactSet) -> String {
     // The native platform Writer::Print operation view already requires its
     // intrinsic identity impl even when no original-provider recipe is selected.
     // This recipe is emitted only alongside that actual platform runtime.
-    let identity_impl = if recipe.is_default_native_print_writer() {
+    let identity_impl = if recipe.is_default_native_print_writer() || recipe.is_default_native_byte_buffer() {
         String::new()
     } else {
         format!(
@@ -375,7 +391,7 @@ impl JavaObjectEquals for {ty} {{
     fn java_object_equals_result(&self,other:Option<&dyn std::any::Any>)->Result<bool,JavaException>{{{stem}_equals(self,other)}}
 }}
 fn {stem}_class(original:&{ty})->JavaClass<()> {{
-    assert_eq!(original.{class}(),{original_class_owner},"selected provider original Class ABI");
+    {class_check}
     java_provider_runtime_class(original.{class}(), original.{parents}())
         .unwrap_or_else(|error| std::panic::panic_any(error))
 }}
@@ -557,3 +573,28 @@ pub fn {stem}_{domain}(original:{ty})->{carrier} {{
 #[cfg(test)]
 #[path = "external_original_reference_runtime_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod byte_buffer_contracts {
+    use super::*;
+
+    #[test]
+    fn finite_buffer_provider_owns_class_checks_and_platform_registries() {
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let recipe = inventory(&facts).into_iter().find(|r| r.is_default_native_byte_buffer()).expect("selected native provider");
+        assert!(inventory_for_emission(&facts, false).iter().all(|r| !r.is_default_native_byte_buffer()));
+        assert!(factory_path(recipe, &facts, false).is_some());
+        assert!(factory_path(recipe, &facts, true).is_some());
+        let emitted = support(recipe, &facts);
+        for name in crate::native_byte_buffer_original_provider::RUNTIME_CLASSES {
+            assert!(emitted.contains(name));
+        }
+        assert!(emitted.contains("].contains(&original.java_original_class_name())"));
+        assert!(!emitted.contains("impl JavaReferenceIdentity for JavaNioByteBuffer"));
+        assert!(emitted.contains("java_runtime_class_is_assignable(\"java.nio.ByteBuffer\""));
+        let emitted_registries = registries(&facts, true);
+        assert!(emitted_registries.sync_header.contains("downcast_ref::<JavaNioByteBuffer>"));
+        assert!(emitted_registries.optional_identity.contains("downcast_ref::<JavaNioByteBuffer>"));
+        assert!(!registries(&facts, false).class.contains("JavaNioByteBuffer"));
+    }
+}

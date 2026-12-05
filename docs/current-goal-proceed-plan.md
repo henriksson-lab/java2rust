@@ -1,5 +1,14 @@
 # Current Goal Proceed Plan
 
+Latest checkpoint (2026-12-05): native ByteBuffer original references preserve
+identity, content equality/hash and live state. The whole unchanged Hex closure
+compiles and all **12,249 V4 Java/native rows match exactly**. This remains
+NOT_BODY_ADMISSION; invalid-native-input/exception virtual-domain checks and
+selected runtime/data admission remain open. See
+[the ByteBuffer checkpoint](commons-codec-hex-buffer-original-checkpoint.md) for
+current receipts, deployment assumptions and next steps. All older checkpoint
+counts below are historical.
+
 Latest verified Hex evidence (2026-12-05): the complete unchanged closure compiles
 and all 12,150 V3 original/native observation rows match. Cast-origin metadata
 and cast-only Result boundaries are repaired. This is NOT_BODY_ADMISSION; next
