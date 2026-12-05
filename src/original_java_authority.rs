@@ -47,7 +47,7 @@ pub(crate) use result_use::ResultUseTarget as ReferenceTypeTarget;
 pub use executable_sites::{ClassLiteralExprOrigin,CallExprOrigin,OriginalCallSiteId,OriginalExecutableContext,OriginalExecutableTypeSiteId};
 pub(crate) use executable_selection::{VerifiedExecutableSelection,InvocationMode,ReceiverRole};
 pub(crate) use constructor_argument_adaptation::VerifiedConstructorArgumentAdaptation;
-pub(crate) use constructor_selection::{ConstructorEdgeKind, ConstructorTargetOrigin, VerifiedConstructorSelection};
+pub(crate) use constructor_selection::{ConstructorEdgeKind, ConstructorTargetOrigin, VerifiedConstructorSelection, PreparedOriginalConstructorSelections, PreparedOriginalConstructorSelection};
 pub use functional_sites::{FunctionalExprOrigin,FunctionalSiteKind,OriginalFunctionalSiteId};
 use std::collections::BTreeMap;
 use std::io::Write;

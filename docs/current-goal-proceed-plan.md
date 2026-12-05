@@ -1,5 +1,14 @@
 # Current Goal Proceed Plan
 
+Latest prerequisite checkpoint (2026-12-05): original constructor selections
+survive prepared replay, and the additive native checked Throwable text runtime
+has an exported-owner function-pointer capability. Four compiler contracts and
+five isolated runtime tests pass with the required 8 MiB stack. The original
+SOURCE cause-text failure remains open: current-body selection, endpoint emission
+and effect/lowering integration are not activated. See
+[the preparation checkpoint](commons-codec-hex-constructor-selection-checkpoint.md).
+The whole-Hex delivery measurement remains the 15,935-row checkpoint below.
+
 Latest verified checkpoint (2026-12-05): native value metadata/Charset Object
 operations pass 21 compiler contracts, six native cases, whole Hex closure
 compilation and exact **15,935 V5 Java/native rows**. This remains

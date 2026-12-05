@@ -1901,6 +1901,7 @@ pub(crate) struct OriginalTypeCensusReceipt {
     // General javac-selected superclass roots; distinct from Spliterator binding.
     superclass_owners: Vec<OriginalSelectedSuperclassOwner>,
     class_literals: Option<Vec<PreparedClassLiteralIdentity>>,
+    constructor_selections: Option<crate::original_java_authority::PreparedOriginalConstructorSelections>,
 }
 
 /// A captured original TYPE identity and the exact compiler-published operand
@@ -2049,6 +2050,11 @@ pub(crate) struct PreparedOriginalMethod<'a> {
     pub(crate) method: &'a MethodDecl,
 }
 impl PreparedOriginalTypeUnits {
+    /// Original declaration/access metadata only. Consumers must separately
+    /// validate the current body, constructor effects and native implementation.
+    pub(crate) fn constructor_selections(&self) -> Option<&crate::original_java_authority::PreparedOriginalConstructorSelections> {
+        self._census.constructor_selections.as_ref()
+    }
     pub(crate) fn has_owned_source_constant_authority(&self) -> bool {
         self._census.source_constants.is_some()
     }
@@ -2267,6 +2273,16 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     units: &mut [(&mut Program, &str)],
     binding: Option<OriginalTypeContextBinding<'_>>,
 ) -> Result<OriginalTypeCensusReceipt, Vec<String>> {
+    let constructor_selections = (|| -> Result<Option<crate::original_java_authority::PreparedOriginalConstructorSelections>, String> {
+        let Some(binding) = binding else { return Ok(None); };
+        if binding.units.len() != units.len() {
+            return Err("constructor selection path/role census length mismatch".into());
+        }
+        let inputs = units.iter().zip(binding.units).map(|((program, source), (path, role))|
+            OriginalTypeSelectionInput { path: *path, role: *role, source, program: &**program }
+        ).collect::<Vec<_>>();
+        Ok(Some(binding.context.validate_raw_units(&inputs)?.constructor_selections()?))
+    })();
     let source_constants = binding.map(|binding| {
         if binding.units.len() != units.len() {
             return Err("constant declaration path/role census length mismatch".into());
@@ -2328,6 +2344,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     );
     if !pending.is_empty() { return Err(pending); }
     let class_literals = class_literals.map_err(|reason| vec![reason])?;
+    let constructor_selections = constructor_selections.map_err(|reason| vec![reason])?;
     let raw_value_origin_policies = raw_value_origin_policies
         .ok_or_else(|| vec!["raw parser policy requires an exact original-unit census".into()])?;
     fn anonymous_in_expr(expr: &Expr, ids: &mut Vec<crate::original_java_authority::OriginalAnonymousClassId>) {
@@ -2368,7 +2385,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     }).collect();
     let bound_units = units.iter().map(|(program, source)|
         ((**program).clone(), (*source).to_owned())).collect();
-    Ok(OriginalTypeCensusReceipt { frames, source_constants, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners, class_literals })
+    Ok(OriginalTypeCensusReceipt { frames, source_constants, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners, class_literals, constructor_selections })
 }
 /// Exact namespace assembly used by the owning translation entry point.
 #[derive(Debug, Clone, Copy)]

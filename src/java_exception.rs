@@ -3,10 +3,29 @@
 // An exported completion may retain a proven synchronized SOURCE header.
 // Keep this cap outside the embedded native base/shared suppression state:
 // owner -> base -> owner would otherwise form an immediate retention cycle.
+/// Java virtual text operations on the retained original Throwable owner.
+/// The result channel distinguishes a Java null String from a missing native
+/// dispatch endpoint and from a thrown Java exception.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JavaThrowableTextOperation {
+    ToString,
+    GetLocalizedMessage,
+    GetMessage,
+}
+
+/// A dispatcher is bound only when the producer has emitted the exact original
+/// header's three checked text endpoints. Java null and Java throws remain
+/// ordinary result values; an unexpected header is a native invariant failure.
+pub type JavaThrowableVirtualTextDispatcher = fn(
+    &dyn std::any::Any,
+    JavaThrowableTextOperation,
+) -> Result<Option<JavaExceptionText>, JavaException>;
+
 #[derive(Clone)]
 struct JavaExceptionOriginalSourceOwner {
     owner: std::sync::Arc<dyn std::any::Any + ::std::marker::Send + ::std::marker::Sync>,
     identity: usize,
+    virtual_text: Option<JavaThrowableVirtualTextDispatcher>,
 }
 
 #[derive(Clone)]
@@ -106,12 +125,39 @@ impl JavaException {
         let identity = std::sync::Arc::as_ptr(&original) as usize;
         if let Some(previous) = &self.original_source_owner {
             assert_eq!(previous.identity, identity, "compiler SOURCE Throwable original owner conflict");
+            // Owner, erased header and any certified dispatcher are one cap.
+            // Re-exporting the same allocation must not erase or reinterpret it.
+            return self;
         }
         self.original_source_owner = Some(JavaExceptionOriginalSourceOwner {
             owner: std::sync::Arc::new(original),
             identity,
+            virtual_text: None,
         });
         self
+    }
+
+    /// Compiler-owned export with an independently certified checked protocol.
+    /// Registering the dispatcher invokes no source operation. The embedded
+    /// native base remains uncapped, so this creates no owner-to-base backedge.
+    pub fn with_original_source_owner_and_virtual_text<
+        T: std::any::Any + ::std::marker::Send + ::std::marker::Sync,
+    >(
+        self,
+        original: std::sync::Arc<T>,
+        dispatcher: JavaThrowableVirtualTextDispatcher,
+    ) -> Self {
+        let mut exported = self.with_original_source_owner(original);
+        let cap = exported
+            .original_source_owner
+            .as_mut()
+            .expect("compiler original SOURCE owner export");
+        // The first certified dispatcher remains attached to its exact header.
+        // Function addresses are not Java provenance or stable identity proofs.
+        if cap.virtual_text.is_none() {
+            cap.virtual_text = Some(dispatcher);
+        }
+        exported
     }
 
     /// Exact positive original-header query. Absence grants no Java subtype
@@ -291,6 +337,22 @@ impl JavaException {
         }
     }
 
+    /// Throwable(cause) evaluates virtual cause.toString exactly here. Merely
+    /// exporting or transporting an original SOURCE owner performs no callback.
+    /// A Java null result is a null detail message, not the four letters "null".
+    pub fn from_cause_constructor_result(
+        class_name: &'static str,
+        cause: Option<JavaException>,
+    ) -> Result<JavaException, JavaException> {
+        let message = match cause.as_ref() {
+            Some(cause) => cause.to_string_result()?,
+            None => None,
+        };
+        Ok(JavaException::from_initialized_cause_constructor(
+            class_name, message, cause,
+        ))
+    }
+
     pub fn from_cause_constructor(
         class_name: &'static str,
         cause: Option<JavaException>,
@@ -320,6 +382,70 @@ impl JavaException {
         self.message
             .as_ref()
             .unwrap_or_else(|| EMPTY.get_or_init(Default::default))
+    }
+
+    /// Query the compiler-emitted operation on a retained original header.
+    /// No payload mutex/RefCell loan is acquired here. Generated endpoints must
+    /// clone the exact owning header before invoking an owning source companion.
+    fn original_source_virtual_text_result(
+        &self,
+        operation: JavaThrowableTextOperation,
+    ) -> Option<Result<Option<JavaExceptionText>, JavaException>> {
+        let original = self.original_source_owner.as_ref()?;
+        let dispatcher = original.virtual_text.unwrap_or_else(|| {
+            panic!(
+                "native SOURCE Throwable invariant: retained original owner has no checked {:?} dispatcher",
+                operation
+            )
+        });
+        Some(dispatcher(original.owner.as_ref(), operation))
+    }
+
+    pub fn to_string_result(&self) -> Result<Option<JavaExceptionText>, JavaException> {
+        match self.original_source_virtual_text_result(JavaThrowableTextOperation::ToString) {
+            Some(result) => result,
+            None => self.base_to_string_result().map(Some),
+        }
+    }
+
+    pub fn get_localized_message_result(&self) -> Result<Option<JavaExceptionText>, JavaException> {
+        match self
+            .original_source_virtual_text_result(JavaThrowableTextOperation::GetLocalizedMessage)
+        {
+            Some(result) => result,
+            None => self.base_get_localized_message_result(),
+        }
+    }
+
+    pub fn get_message_result(&self) -> Result<Option<JavaExceptionText>, JavaException> {
+        match self.original_source_virtual_text_result(JavaThrowableTextOperation::GetMessage) {
+            Some(result) => result,
+            None => self.base_get_message_result(),
+        }
+    }
+
+    /// The nonvirtual Throwable.toString body still invokes virtual
+    /// getLocalizedMessage on the most-derived original receiver. A source
+    /// super call must export that owner before choosing this base operation.
+    pub fn base_to_string_result(&self) -> Result<JavaExceptionText, JavaException> {
+        Ok(java_exception_text_value(
+            self.binary_name,
+            self.get_localized_message_result()?,
+        ))
+    }
+
+    /// The nonvirtual Throwable.getLocalizedMessage body invokes virtual
+    /// getMessage; it bypasses only its own slot, not the nested Java call.
+    pub fn base_get_localized_message_result(
+        &self,
+    ) -> Result<Option<JavaExceptionText>, JavaException> {
+        self.get_message_result()
+    }
+
+    /// The native Throwable.getMessage body reads stored state without Java
+    /// callbacks. It is also the endpoint for a matching native super call.
+    pub fn base_get_message_result(&self) -> Result<Option<JavaExceptionText>, JavaException> {
+        Ok(self.message.clone())
     }
 
     pub fn to_string(&self) -> JavaExceptionText {

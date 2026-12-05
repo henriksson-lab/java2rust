@@ -235,6 +235,26 @@ impl VerifiedOriginalEnvironment {
         }
         Ok(Some(VerifiedConstructorSelection { observation: row }))
     }
+    // Preparation owns the surrounding full environment freshness bookends.
+    // Keep the older explicit-chain snapshot API's contract unchanged.
+    fn constructor_chain_selection_for_preparation_snapshot(
+        &self, unit: &Path, caller: &OriginalDeclarationId, kind: ConstructorEdgeKind,
+    ) -> Result<Option<VerifiedConstructorSelection<'_>>, String> {
+        if caller.kind != "constructor_declaration" || kind == ConstructorEdgeKind::New
+            || self.sources.get(unit).is_none_or(|source| source.as_str() != caller.unit.as_ref()) {
+            return Ok(None);
+        }
+        let mut rows = self.constructor_edges.iter().filter(|row|
+            row.source == unit && row.caller.as_ref() == Some(caller) && row.kind == kind);
+        let Some(row) = rows.next() else { return Ok(None); };
+        if rows.next().is_some() { return Err("ambiguous original constructor chain".into()); }
+        if row.caller_owner.is_none()
+            || (kind == ConstructorEdgeKind::ImplicitSuper) != row.site.is_none()
+            || row.target_origin == ConstructorTargetOrigin::SourceDeclared && row.target_declaration.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(VerifiedConstructorSelection { observation: row }))
+    }
     pub(crate) fn constructor_chain_selection(&self, unit: &Path, caller: &OriginalDeclarationId,
         kind: ConstructorEdgeKind) -> Result<Option<VerifiedConstructorSelection<'_>>, String> {
         if caller.kind != "constructor_declaration" || kind == ConstructorEdgeKind::New { return Ok(None); }
@@ -256,3 +276,136 @@ impl VerifiedOriginalEnvironment {
 #[cfg(test)]
 #[path = "../original_constructor_selection_tests.rs"]
 mod tests;
+
+/// A retained declaration selection, never an allocation, effects or native
+/// executable grant. Its key is the original source executable and exact site;
+/// neither argument types nor the rendered owner can manufacture this receipt.
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedOriginalConstructorSelection {
+    path: PathBuf,
+    role: OriginalTypeUnitRole,
+    context: OriginalExecutableContext,
+    kind: ConstructorEdgeKind,
+    site: Option<Span>,
+    target_binary: String,
+    target_module: String,
+    target_origin: ConstructorTargetOrigin,
+    target_declaration: Option<OriginalDeclarationId>,
+    target_owner: Option<OriginalDeclarationId>,
+    descriptor: String,
+}
+impl PreparedOriginalConstructorSelection {
+    pub(crate) fn kind(&self) -> ConstructorEdgeKind { self.kind }
+    pub(crate) fn context(&self) -> &OriginalExecutableContext { &self.context }
+    pub(crate) fn original_site(&self) -> Option<Span> { self.site }
+    pub(crate) fn target_binary_owner(&self) -> &str { &self.target_binary }
+    pub(crate) fn target_module(&self) -> &str { &self.target_module }
+    pub(crate) fn target_origin(&self) -> ConstructorTargetOrigin { self.target_origin }
+    pub(crate) fn target_source_declaration(&self) -> Option<&OriginalDeclarationId> { self.target_declaration.as_ref() }
+    pub(crate) fn target_source_owner(&self) -> Option<&OriginalDeclarationId> { self.target_owner.as_ref() }
+    pub(crate) fn declared_erasure_descriptor(&self) -> &str { &self.descriptor }
+}
+
+/// Captured only after the complete raw path/role/source/program census has
+/// joined an owned analysis. Missing observations stay missing. In particular,
+/// implicit super edges are retained only when actually reported by javac.
+#[derive(Debug)]
+pub(crate) struct PreparedOriginalConstructorSelections {
+    environment: Arc<VerifiedOriginalEnvironment>,
+    rows: Vec<PreparedOriginalConstructorSelection>,
+}
+impl PreparedOriginalConstructorSelections {
+    pub(crate) fn new_selection(&self, path: &Path, role: OriginalTypeUnitRole,
+        context: &OriginalExecutableContext, site: Span,
+    ) -> Result<Option<&PreparedOriginalConstructorSelection>, String> {
+        self.selection(path, role, context, ConstructorEdgeKind::New, Some(site))
+    }
+    pub(crate) fn chain_selection(&self, path: &Path, role: OriginalTypeUnitRole,
+        caller: &OriginalDeclarationId, kind: ConstructorEdgeKind, site: Option<Span>,
+    ) -> Result<Option<&PreparedOriginalConstructorSelection>, String> {
+        if caller.kind != "constructor_declaration" || kind == ConstructorEdgeKind::New { return Ok(None); }
+        self.selection(path, role, &OriginalExecutableContext::NamedCallable(caller.clone()), kind, site)
+    }
+    /// ConstructorInvocation currently has no attached source-site token. One
+    /// exact original constructor can nevertheless have only one selected
+    /// chain of a given kind. Return its observed site; never invent one from
+    /// arity or infer an unreported implicit-super invocation.
+    pub(crate) fn chain_selection_for_caller(&self, path: &Path, role: OriginalTypeUnitRole,
+        caller: &OriginalDeclarationId, kind: ConstructorEdgeKind,
+    ) -> Result<Option<&PreparedOriginalConstructorSelection>, String> {
+        if caller.kind != "constructor_declaration" || kind == ConstructorEdgeKind::New { return Ok(None); }
+        self.environment.validate_unchanged()?;
+        let path = path.canonicalize().map_err(|error| error.to_string())?;
+        let context = OriginalExecutableContext::NamedCallable(caller.clone());
+        let mut rows = self.rows.iter().filter(|row| row.path == path && row.role == role
+            && row.context == context && row.kind == kind);
+        let selected = rows.next();
+        if rows.next().is_some() { return Err("ambiguous prepared original constructor chain".into()); }
+        Ok(selected)
+    }
+    fn selection(&self, path: &Path, role: OriginalTypeUnitRole,
+        context: &OriginalExecutableContext, kind: ConstructorEdgeKind, site: Option<Span>,
+    ) -> Result<Option<&PreparedOriginalConstructorSelection>, String> {
+        self.environment.validate_unchanged()?;
+        let path = path.canonicalize().map_err(|error| error.to_string())?;
+        let mut rows = self.rows.iter().filter(|row| row.path == path && row.role == role
+            && &row.context == context && row.kind == kind && row.site == site);
+        let selected = rows.next();
+        if rows.next().is_some() { return Err("ambiguous prepared original constructor selection".into()); }
+        Ok(selected)
+    }
+}
+impl OriginalTypeSelectionCensus<'_> {
+    pub(crate) fn constructor_selections(&self) -> Result<PreparedOriginalConstructorSelections, String> {
+        let environment = &self.context.environment;
+        environment.validate_unchanged()?;
+        let mut rows = Vec::new();
+        for index in &self.association {
+            let unit = &self.context.units[*index];
+            let parsed = crate::parser::parse_exact_original(&unit.source, &unit.program)
+                .ok_or("constructor selection requires the exact original parser image")?;
+            // EXE NEW observations also cover field and initializer contexts;
+            // constructor-edge rows alone intentionally do not cover those.
+            for (context, site) in &parsed.original_syntax.executable_new_sites {
+                let Some(selected) = environment.executable_selection_snapshot(&unit.path, context, *site, "NEW")? else { continue; };
+                let target_origin = match selected.target_origin() {
+                    "CLASS" => ConstructorTargetOrigin::Class,
+                    "SOURCE_DECLARED" => ConstructorTargetOrigin::SourceDeclared,
+                    "SOURCE_IMPLICIT_DEFAULT" => ConstructorTargetOrigin::SourceImplicitDefault,
+                    "SOURCE_UNPOSITIONED" => ConstructorTargetOrigin::SourceUnpositioned,
+                    _ => return Err("unknown verified constructor target origin".into()),
+                };
+                rows.push(PreparedOriginalConstructorSelection {
+                    path: unit.path.clone(), role: unit.role, context: context.clone(),
+                    kind: ConstructorEdgeKind::New, site: Some(*site),
+                    target_binary: selected.target_binary_owner().to_owned(), target_module: selected.target_module().to_owned(),
+                    target_origin, target_declaration: selected.target_source_declaration().cloned(),
+                    target_owner: selected.target_source_owner().cloned(), descriptor: selected.declared_erasure_descriptor().to_owned(),
+                });
+            }
+            for edge in environment.constructor_edges.iter().filter(|edge| edge.source == unit.path && edge.kind != ConstructorEdgeKind::New) {
+                let Some(caller) = &edge.caller else { continue; };
+                let Some(selected) = environment.constructor_chain_selection_for_preparation_snapshot(&unit.path, caller, edge.kind)? else { continue; };
+                rows.push(PreparedOriginalConstructorSelection {
+                    path: unit.path.clone(), role: unit.role,
+                    context: OriginalExecutableContext::NamedCallable(caller.clone()), kind: edge.kind, site: selected.original_site(),
+                    target_binary: selected.target_binary_owner().to_owned(), target_module: selected.target_module().to_owned(),
+                    target_origin: selected.target_origin(), target_declaration: selected.target_source_declaration().cloned(),
+                    target_owner: selected.target_source_owner().cloned(), descriptor: selected.declared_erasure_descriptor().to_owned(),
+                });
+            }
+        }
+        for (index, row) in rows.iter().enumerate() {
+            if rows[..index].iter().any(|other| other.path == row.path && other.role == row.role
+                && other.context == row.context && other.kind == row.kind && other.site == row.site) {
+                return Err("duplicate prepared original constructor site".into());
+            }
+        }
+        environment.validate_unchanged()?;
+        Ok(PreparedOriginalConstructorSelections { environment: environment.clone(), rows })
+    }
+}
+
+#[cfg(test)]
+#[path = "../original_prepared_constructor_selection_tests.rs"]
+mod prepared_tests;

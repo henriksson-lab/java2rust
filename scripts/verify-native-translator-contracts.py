@@ -1441,6 +1441,17 @@ UNIT_CONTRACTS['native-cli-provider-display-contracts'] = [
 UNIT_CONTRACTS['native-codec-hex-buffer-originals'] += UNIT_CONTRACTS['native-cli-provider-display-contracts']
 UNIT_CONTRACTS['native-codec-hex-native-value-origins'] += UNIT_CONTRACTS['native-codec-hex-buffer-originals']
 
+# Declaration-authority prerequisite only: these checks do not grant native
+# constructor effects, Source callbacks or whole-Hex acceptance.
+UNIT_ONLY_COHORTS.add('native-constructor-selection-preparation')
+COHORTS['native-constructor-selection-preparation'] = {}
+UNIT_CONTRACTS['native-constructor-selection-preparation'] = [
+    'original_java_authority::constructor_selection::tests::owned_javac_edges_keep_declared_erasure_private_nests_and_implicit_anchors',
+    'original_java_authority::constructor_selection::tests::malformed_constructor_records_reject_descriptors_spans_origins_and_implicit_sites',
+    'original_java_authority::constructor_selection::prepared_tests::prepared_constructor_selections_retain_exact_overloads_contexts_and_chain_sites',
+    'original_java_authority::constructor_selection::prepared_tests::prepared_constructor_selections_refuse_stale_and_nonmatching_raw_census',
+]
+
 UNIT_ONLY_COHORTS.add('diagnostic-output-selection')
 COHORTS['diagnostic-output-selection'] = {}
 UNIT_CONTRACTS['diagnostic-output-selection'] = [

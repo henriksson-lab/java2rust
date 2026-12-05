@@ -92,6 +92,13 @@ The nullable result shape is already modeled in stdlib.rs::native_throwable_acce
 
 # Native Throwable constructor signature authority
 
+Preparation update (2026-12-05): immutable original constructor metadata now
+survives raw binding/prepared replay; checked runtime text slots use a function
+pointer on the exported owner cap rather than a global dispatcher dependency.
+Four compiler contracts and five isolated runtime tests pass. Current-body replay,
+actual SOURCE endpoint certification and effect/lowering activation remain open.
+See [the exact checkpoint](commons-codec-hex-constructor-selection-checkpoint.md).
+
 Read-only lookahead during the R4 freeze. The authenticated cause-text failure belongs to historical producer `e1c7b75677f074a2f555253c9c3b8497390048ce9a4b2f482b238f3fddec5c37`; the new R4 producer hash is pending. No new emission, compilation or observation run was performed for this note.
 
 ## Verified existing evidence and gaps
