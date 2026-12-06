@@ -1635,6 +1635,29 @@ CLI_UNIT_CONTRACTS = {
 }
 
 
+# Directional reference-view preparation; no normal producer/native acceptance.
+UNIT_ONLY_COHORTS.add('native-number-local-default-domain')
+COHORTS['native-number-local-default-domain'] = {}
+UNIT_CONTRACTS['native-number-local-default-domain'] = [
+    'signature::tests::number_static_default_local_view_does_not_synchronize_unpublished_source_owner',
+    'signature::tests::number_forward_view_catalog_requires_current_native_root_slots',
+    'signature::tests::provider_storage_joint_fixpoint_promotes_fields_and_preserves_local_owners',
+    'signature::tests::direct_number_view_retains_the_mutable_nested_provider_owner',
+    'signature::tests::callback_result_retention_promotes_only_the_original_protocol_provider_domain',
+]
+COHORTS['native-number-reference-domains'] = {
+    'number_local_default_contracts': None,
+    'source_number_provider_contracts': None,
+    **COHORTS['native-codec-throwable-boundary-preservation'],
+}
+UNIT_CONTRACTS['native-number-reference-domains'] = [
+    *UNIT_CONTRACTS['native-number-local-default-domain'],
+    'conversion_plan::native_number_destination_domain_contracts::boxed_number_conversion_preserves_required_destination_domain',
+    'conversion_plan::native_number_destination_domain_contracts::boxed_number_conversion_preserves_nullable_destination_domain',
+    'conversion_plan::native_number_destination_domain_contracts::replaced_boxed_backend_cannot_publish_optional_number_domain_conversion',
+]
+
+
 def require_no_symlink_chain(path):
     for candidate in (path, *path.parents):
         if candidate.is_symlink():

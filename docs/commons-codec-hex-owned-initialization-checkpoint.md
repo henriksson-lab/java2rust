@@ -157,5 +157,10 @@ Independent review confirms the next carrier batch must preserve SOURCE owner
 identity, retained base name/alias state and local/synchronized reference views.
 Factory dispatch must subsequently use the SOURCE object even when its name is
 `UTF-8`; mapping that object to a builtin descriptor would change behavior.
-The proposed Number static-default/local-owner regression remains unexecuted;
-its predicted domain contamination is not yet a verified failure.
+At the time of this packet replay, the proposed Number static-default/local-owner
+regression was unexecuted and its predicted contamination was not a verified failure.
+
+Subsequent ownership prerequisite: the Number regression was reproduced and
+repaired, with eight compiler contracts and six native/preservation cases passing.
+See [the Number reference-domain checkpoint](commons-codec-hex-number-domain-checkpoint.md)
+for the current producer, retained failures and limits. Charset support remains open.

@@ -1893,6 +1893,8 @@ pub struct SignatureConstraintState {
     initializer_storage_edges: Vec<(SignatureDependencyNode, SignatureDependencyNode)>,
     generic_allocation_edges: Arc<Vec<crate::source_generic_allocations::GenericAllocationEdge>>,
     native_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
+    native_number_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
+    number_local_root_requirements: Arc<Vec<SignatureConstraint>>,
     source_producer_allocation_coordinates: Arc<source_producer_allocation::Coordinates>,
     sam_view_coordinates: Arc<sam_view_coordinates::Catalog>,
     native_properties_slots: Arc<HashSet<SignatureDependencyNode>>,
@@ -3711,6 +3713,18 @@ fn install_source_generic_allocation_edges_with_representations(
             .map(|slot| slot.node.clone())
             .collect(),
     );
+    // Exact root Number views only. Replace alongside every facts/support
+    // epoch; neither binder names nor SOURCE/foreign backends acquire this.
+    let effective = EffectiveFacts::new(facts);
+    constraints.native_number_reference_slots = Arc::new(slots.iter().filter(|slot|
+        !java_type_name(&slot.ty).is_some_and(|name|slot.scope.iter().any(|binder|binder == name))
+            && !source_declared_type_name_shadows_external_receiver(&slot.ty, &declared)
+            && effective.native_number_reference_carrier(&slot.ty)
+            && effective.native_shared_reference_carrier(&slot.ty)
+    ).map(|slot|slot.node.clone()).collect());
+    constraints.number_local_root_requirements = Arc::new([false,true].into_iter().map(|interior|
+        SignatureConstraint::RequiredNativeAllocation(crate::storage_strategy::StoragePlacement::new(true,interior,false))
+    ).collect());
     let mut edges = crate::source_generic_allocations::constraint_edges(program, &slots);
     constraints.sam_view_coordinates = Arc::new(representations
         .map(|reps| sam_view_coordinates::Catalog::collect(program, usage, facts, reps, &slots, constraints))
@@ -7171,7 +7185,9 @@ fn propagate_call_site_constraints(
                         if signature_shape_constraint_propagation_policy().allows(constraint) {
                             pending.push((
                                 caller_key.clone(),
-                                PendingSignatureConstraint::Return(constraint.clone()),
+                                PendingSignatureConstraint::Return(number_forward_value_constraint(constraints,
+                                    &SignatureDependencyNode::MethodReturn {method:callee_key.clone()},
+                                    &SignatureDependencyNode::MethodReturn {method:caller_key.clone()},constraint).clone()),
                             ));
                         }
                     }
@@ -7960,6 +7976,12 @@ fn source_call_argument_constraints_for_caller(
                     SignatureCallableKey::FieldInitializer(key)=>initializer_binding_dependency_node(constraints,key,binding),
                 }).as_ref(),&SignatureDependencyNode::MethodParam { method: callee.clone(), name: set.param_names[*index].clone(), index: *index }, &requirement)
                 { continue; }
+                let requirement = number_forward_value_constraint_from_optional(constraints,
+                    (match caller {
+                        SignatureCallableKey::Method(key)=>method_binding_fact_dependency_node(constraints,key,binding),
+                        SignatureCallableKey::Constructor(key)=>constructor_binding_fact_dependency_node(constraints,key,binding),
+                        SignatureCallableKey::FieldInitializer(key)=>initializer_binding_dependency_node(constraints,key,binding),
+                    }).as_ref(), &SignatureDependencyNode::MethodParam {method:callee.clone(),name:set.param_names[*index].clone(),index:*index}, &requirement).clone();
                 if public_api == Some(true)
                     && !(set.native_erased_facade_params.contains(index)
                         && set.param_java_types.get(*index).is_some_and(|target| {
@@ -8527,6 +8549,12 @@ fn propagate_constructor_delegation_argument_constraints_to_callees(
                             binding,
                         ),
                     ) {
+                        let constraint = constraints.constructors.get(&callee_key)
+                            .and_then(|callee|callee.param_names.get(*arg_index))
+                            .map(|name| number_forward_value_constraint_from_optional(constraints,
+                                constructor_binding_fact_dependency_node(constraints,&constructor_key,binding).as_ref(),
+                                &SignatureDependencyNode::ConstructorParam {constructor:callee_key.clone(),name:name.clone(),index:*arg_index}, &constraint).clone())
+                            .unwrap_or(constraint);
                         pending.push((callee_key.clone(), *arg_index, constraint));
                     }
                 }
@@ -9543,6 +9571,34 @@ fn native_reference_allocation_transfer_allowed(
             .is_none_or(|slot| RustSlotShape::native_child_type_at_path(&slot.ty, path).is_some())
 }
 
+/// Only explicit producer-to-consumer value transports call this helper.
+/// Reverse publication demand and storage/ABI equality never use this policy.
+/// A local Number view may retain a synchronized owner without making every
+/// destination synchronized; independent target requirements remain monotone.
+fn number_forward_value_constraint<'a>(
+    constraints: &'a SignatureConstraintState,
+    source: &SignatureDependencyNode,
+    target: &SignatureDependencyNode,
+    requirement: &'a SignatureConstraint,
+) -> &'a SignatureConstraint {
+    if constraints.native_number_reference_slots.contains(source)
+        && constraints.native_number_reference_slots.contains(target)
+        && let SignatureConstraint::RequiredNativeAllocation(placement) = requirement
+        && placement.shared() && placement.sync()
+    {
+        return constraints.number_local_root_requirements.get(usize::from(placement.interior_mutable()))
+            .unwrap_or(requirement);
+    }
+    requirement
+}
+
+fn number_forward_value_constraint_from_optional<'a>(
+    constraints: &'a SignatureConstraintState, source: Option<&SignatureDependencyNode>,
+    target: &SignatureDependencyNode, requirement: &'a SignatureConstraint,
+) -> &'a SignatureConstraint {
+    source.map_or(requirement, |source|number_forward_value_constraint(constraints,source,target,requirement))
+}
+
 fn propagate_assigned_call_native_allocation(
     constraints: &mut SignatureConstraintState,
     usage: &UsageFacts,
@@ -9555,7 +9611,7 @@ fn propagate_assigned_call_native_allocation(
                 .unwrap_or_default()
                 .contains(&SignatureConstraint::RequiredView(ViewShape::ListInterface))
         });
-        for (source, target) in [(&left, &right), (&right, &left)] {
+        for (direction, (source, target)) in [(&left, &right), (&right, &left)].into_iter().enumerate() {
             for requirement in
                 collection_storage_node_constraints(constraints, source).unwrap_or_default()
             {
@@ -9574,6 +9630,10 @@ fn propagate_assigned_call_native_allocation(
                         | SignatureConstraint::RequiredView(ViewShape::ListInterface)
                 ) || (list_view && bulk_collection_element_constraint(requirement).is_some())
                 {
+                    // These edges are (consumer, callee/initializer producer).
+                    let requirement = if direction == 1 {
+                        number_forward_value_constraint(constraints,source,target,requirement)
+                    } else { requirement };
                     pending.push((target.clone(), requirement.clone()));
                 }
             }
@@ -10418,6 +10478,11 @@ fn propagate_native_collection_child_allocations(
                     if source.1.is_empty() && target.1.is_empty()
                         && !method_generic_allocation_transfer_allowed(constraints, &source.0, &target.0, &requirement)
                     { continue; }
+                    let requirement = if direction == 0
+                        && matches!(root_only,CollectionStorageProjection::Value | CollectionStorageProjection::Alias)
+                        && source.1.is_empty() && target.1.is_empty() && suffix.is_empty()
+                    { number_forward_value_constraint(constraints,&source.0,&target.0,&requirement).clone() }
+                    else { requirement };
                     if let Some(requirement) =
                         native_array_row_nullability_requirement(&target.3, &path)
                     {
@@ -10425,7 +10490,7 @@ fn propagate_native_collection_child_allocations(
                     }
                     pending.push((
                         target.0.clone(),
-                        native_allocation_requirement(path, placement),
+                        requirement,
                     ));
                 }
             }
@@ -11824,7 +11889,9 @@ fn internal_call_return_constraints<'a>(
                         requirement,
                     )
                 })
-            })
+            }).map(move |requirement| target.map_or(requirement, |target|
+                number_forward_value_constraint(constraints,
+                    &SignatureDependencyNode::MethodReturn {method:key.clone()},target,requirement)))
         })
         .filter(|constraint| signature_shape_constraint_propagation_policy().allows(constraint))
         .collect()
@@ -11921,7 +11988,9 @@ fn internal_call_return_constraints_for_binding<'a>(
                             NullabilityState::DefinitelyNonNull
                         )
                     ))
-            })
+            }).map(move |requirement| target.map_or(requirement, |target|
+                number_forward_value_constraint(constraints,
+                    &SignatureDependencyNode::MethodReturn {method:key.clone()},target,requirement)))
         })
         .filter(|constraint| signature_shape_constraint_propagation_policy().allows(constraint))
         .filter(|constraint| {
@@ -12208,6 +12277,8 @@ fn propagate_method_local_alias_source_constraints(
                 {
                     if !source_value_allocation_transfer_from_optional(constraints,method_binding_fact_dependency_node(constraints,&method_key,binding).as_ref(),
                         &SignatureDependencyNode::MethodLocal{method:method_key.clone(),name:local_name.clone(),binding:local_binding.clone()},constraint) { continue; }
+                    let constraint = number_forward_value_constraint_from_optional(constraints,
+                        method_binding_fact_dependency_node(constraints,&method_key,binding).as_ref(), &SignatureDependencyNode::MethodLocal{method:method_key.clone(),name:local_name.clone(),binding:local_binding.clone()}, constraint);
                     let target_ty = local_binding
                         .as_ref()
                         .and_then(|id| method_usage.binding_facts_for_declaration_id(id))
@@ -12289,6 +12360,8 @@ fn propagate_constructor_local_alias_source_constraints(
                 {
                     if !source_value_allocation_transfer_from_optional(constraints,constructor_binding_fact_dependency_node(constraints,&key,binding).as_ref(),
                         &SignatureDependencyNode::ConstructorLocal{constructor:key.clone(),name:local_name.clone(),binding:local_binding.clone()},constraint) { continue; }
+                    let constraint = number_forward_value_constraint_from_optional(constraints,
+                        constructor_binding_fact_dependency_node(constraints,&key,binding).as_ref(), &SignatureDependencyNode::ConstructorLocal{constructor:key.clone(),name:local_name.clone(),binding:local_binding.clone()}, constraint);
                     let target_ty = local_binding
                         .as_ref()
                         .and_then(|id| constructor_usage.binding_facts_for_declaration_id(id))
@@ -12513,6 +12586,8 @@ fn propagate_method_field_local_alias_constraints(
                 if !source_value_allocation_transfer_from_optional(constraints,
                     field_key_for_resolved_source(constraints,method_key.type_name(),field_name).map(|field|SignatureDependencyNode::Field{field}).as_ref(),
                         &SignatureDependencyNode::MethodLocal{method:method_key.clone(),name:local_name.clone(),binding:local_binding.clone()},constraint) { continue; }
+                let constraint = number_forward_value_constraint_from_optional(constraints,
+                    field_key_for_resolved_source(constraints,method_key.type_name(),field_name).map(|field|SignatureDependencyNode::Field{field}).as_ref(), &SignatureDependencyNode::MethodLocal{method:method_key.clone(),name:local_name.clone(),binding:local_binding.clone()}, constraint);
                 local_pending.push((
                     method_key.clone(),
                     local_name.clone(),
@@ -12623,6 +12698,8 @@ fn propagate_constructor_field_local_alias_constraints(
                 if !source_value_allocation_transfer_from_optional(constraints,
                     field_key_for_resolved_source(constraints,constructor_key.type_name(),field_name).map(|field|SignatureDependencyNode::Field{field}).as_ref(),
                         &SignatureDependencyNode::ConstructorLocal{constructor:constructor_key.clone(),name:local_name.clone(),binding:local_binding.clone()},constraint) { continue; }
+                let constraint = number_forward_value_constraint_from_optional(constraints,
+                    field_key_for_resolved_source(constraints,constructor_key.type_name(),field_name).map(|field|SignatureDependencyNode::Field{field}).as_ref(), &SignatureDependencyNode::ConstructorLocal{constructor:constructor_key.clone(),name:local_name.clone(),binding:local_binding.clone()}, constraint);
                 local_pending.push((
                     constructor_key.clone(),
                     local_name.clone(),
@@ -12911,6 +12988,8 @@ fn propagate_method_binding_return_constraints(
                 }) {
                     continue;
                 }
+                let constraint = number_forward_value_constraint_from_optional(constraints,
+                    method_binding_fact_dependency_node(constraints,&method_key,binding).as_ref(), &SignatureDependencyNode::MethodReturn{method:method_key.clone()}, constraint);
                 pending.push((method_key.clone(), constraint.clone()));
             }
         }
@@ -13021,6 +13100,8 @@ fn propagate_method_field_return_constraints(
                 {
                     continue;
                 }
+                let constraint = number_forward_value_constraint_from_optional(constraints,
+                    field_key_for_resolved_source(constraints,method_key.type_name(),field_name).map(|field|SignatureDependencyNode::Field{field}).as_ref(), &SignatureDependencyNode::MethodReturn{method:method_key.clone()}, constraint);
                 pending.push((method_key.clone(), constraint.clone()));
             }
         }
@@ -27852,6 +27933,254 @@ mod tests {
             solve_signatures_and_provider_storage(&resolved.program, &mut representations, &semantic.usage, &mut facts, &resolved.program, None);
             assert_eq!(facts.storage_strategies, stable_facts);
             assert_eq!(representations, stable_layout);
+        }
+    }
+
+    #[test]
+    fn number_static_default_local_view_does_not_synchronize_unpublished_source_owner() {
+        use super::*;
+        // Run both controls before the local-default regression. Merely declaring
+        // a static Holder roots that SOURCE layout, so omit GLOBAL entirely from
+        // the local variants rather than only omitting its assignment.
+        for (label, reads_default, published, delegated) in [
+            ("unused-static", false, false, false),
+            ("published", true, true, false),
+            ("local-default", true, false, false),
+            ("delegated-default", true, false, true),
+            ("published-delegated", true, true, true),
+        ] {
+            let source = format!(r#"
+                class Audit {{
+                    static final Number DEFAULT = Integer.valueOf(7);
+                    static class Mutable extends Number {{
+                        int value;
+                        public int intValue() {{ return ++value; }}
+                        public long longValue() {{ return value; }}
+                        public float floatValue() {{ return value; }}
+                        public double doubleValue() {{ return value; }}
+                    }}
+                    static class Holder {{
+                        final Number value;
+                        Holder() {{ {default_body} }}
+                        Holder(Number value) {{ this.value = value; }}
+                        Number get() {{ return this.value; }}
+                    }}
+                    static Holder make() {{
+                        Mutable original = new Mutable();
+                        return new Holder(original);
+                    }}
+                    static Number read(Holder holder) {{ return holder.get(); }}
+                    static Number forward(Holder holder) {{ return read(holder); }}
+                    static Number aliases(Holder holder) {{
+                        Number local = holder.get();
+                        Number alias = local;
+                        return alias;
+                    }}
+                    {publication}
+                }}
+            "#, default_body = if delegated { "this(Audit.DEFAULT);" }
+                else if reads_default { "this.value = Audit.DEFAULT;" }
+                else { "this.value = Integer.valueOf(7);" },
+                publication = if published {
+                    "static Holder GLOBAL; static void publish() { GLOBAL = make(); }"
+                } else { "" });
+            let parsed = crate::parser::parse_java_source(&source);
+            assert!(!parsed.diagnostics.has_errors(), "{label}: {:?}", parsed.diagnostics);
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            assert!(!resolved.diagnostics.has_errors(), "{label}: {:?}", resolved.diagnostics);
+            let program = &resolved.program;
+            let audit = find_signature_type_decl(program, "Audit").unwrap();
+            let holder = find_signature_type_decl(program, "Audit.Holder").unwrap();
+            let mutable = find_signature_type_decl(program, "Audit.Mutable").unwrap();
+            let field = |owner: &TypeDecl, name: &str| owner.members.iter().find_map(|member| {
+                match member { Member::Field(field) if field.name == name => Some(field.clone()), _ => None }
+            }).unwrap();
+            let default = field(audit, "DEFAULT");
+            let value = field(holder, "value");
+            let number_constructor = holder.members.iter().find_map(|member| match member {
+                Member::Constructor(ctor) if ctor.params.len() == 1 => Some(ctor), _ => None,
+            }).unwrap();
+            let getter = holder.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.name == "get" => Some(method), _ => None,
+            }).unwrap();
+            let make = audit.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.name == "make" => Some(method), _ => None,
+            }).unwrap();
+            let read = audit.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.name == "read" => Some(method), _ => None,
+            }).unwrap();
+            let forward = audit.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.name == "forward" => Some(method), _ => None,
+            }).unwrap();
+            let aliases = audit.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.name == "aliases" => Some(method), _ => None,
+            }).unwrap();
+            let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+            facts.extend_from(resolved.facts.clone());
+            let semantic = crate::semantic_analysis::analyze_program(program, &facts, &FactSet::default());
+            let mut facts = semantic.facts;
+            let mut representations = crate::representation::plan_representations(program, &facts);
+            let state = collect_signature_constraints_with_representations(
+                program, &representations, &semantic.usage, &facts,
+            );
+            let edges = native_collection_storage_edges(&state, &semantic.usage);
+            let default_node = SignatureDependencyNode::Field { field: FieldKey::source_field(audit, &default) };
+            let value_node = SignatureDependencyNode::Field { field: FieldKey::source_field(holder, &value) };
+            let parameter_node = SignatureDependencyNode::ConstructorParam {
+                constructor: ConstructorKey::source_constructor(holder, number_constructor),
+                name: number_constructor.params[0].name.clone(), index: 0,
+            };
+            let return_node = SignatureDependencyNode::MethodReturn { method: MethodKey::source_method(holder, getter) };
+            let make_key = MethodKey::source_method(audit, make);
+            let read_key = MethodKey::source_method(audit, read);
+            let forward_key = MethodKey::source_method(audit, forward);
+            let aliases_key = MethodKey::source_method(audit, aliases);
+            let read_return = SignatureDependencyNode::MethodReturn { method: read_key.clone() };
+            let forward_return = SignatureDependencyNode::MethodReturn { method: forward_key.clone() };
+            let alias = |from: &SignatureDependencyNode, to: &SignatureDependencyNode| {
+                edges.iter().any(|(left, right, _, projection)| {
+                    left.0 == *from && right.0 == *to && left.1.is_empty() && right.1.is_empty()
+                        && matches!(projection, CollectionStorageProjection::Alias | CollectionStorageProjection::Value)
+                })
+            };
+            assert_eq!(alias(&default_node, &value_node), reads_default && !delegated,
+                "{label}: exact DEFAULT-to-instance-field edge: {edges:?}");
+            assert_eq!(alias(&default_node, &parameter_node), delegated,
+                "{label}: exact DEFAULT-to-delegated-constructor-parameter edge: {edges:?}");
+            assert!(alias(&parameter_node, &value_node), "{label}: constructor parameter-to-field edge: {edges:?}");
+            assert!(alias(&value_node, &return_node), "{label}: field-to-getter-return edge: {edges:?}");
+            assert!(alias(&return_node, &read_return), "{label}: actual getter-call-to-return edge: {edges:?}");
+            assert!(alias(&read_return, &forward_return), "{label}: returned-call forwarding edge: {edges:?}");
+            assert!(edges.iter().any(|(left, right, _, projection)| {
+                left.0 == return_node && left.1.is_empty() && right.1.is_empty()
+                    && matches!(&right.0, SignatureDependencyNode::MethodLocal { method, name, .. }
+                        if method == &aliases_key && name == "local")
+                    && matches!(projection, CollectionStorageProjection::Alias | CollectionStorageProjection::Value)
+            }), "{label}: actual getter-call-to-local edge: {edges:?}");
+            let aliases_usage = semantic.usage.method_entries().find_map(|(key, body)| {
+                (method_key_for_usage(&state, key).as_ref() == Some(&aliases_key)).then_some(body)
+            }).unwrap();
+            assert!(aliases_usage.all_binding_facts().into_iter().any(|binding| {
+                binding.name() == "local" && binding.uses().iter().any(|site| {
+                    matches!(site, BindingUse::AssignedToLocal { local_name, .. } if local_name == "alias")
+                })
+            }), "{label}: local alias must retain its actual binding flow");
+            assert!(edges.iter().any(|(left, right, _, projection)| {
+                matches!(&left.0, SignatureDependencyNode::MethodLocal { method, name, .. }
+                    if method == &make_key && name == "original")
+                    && right.0 == parameter_node && left.1.is_empty() && right.1.is_empty()
+                    && matches!(projection, CollectionStorageProjection::RetainedInput {
+                        input_native: false, result_native: true,
+                    })
+            }), "{label}: actual SOURCE binding-to-Number constructor retention: {edges:?}");
+            let static_roots = crate::storage_strategy::statically_reachable_source_type_names(program);
+            assert_eq!(static_roots.contains(&holder.name), published, "{label}: {static_roots:?}");
+            assert!(!static_roots.contains(&mutable.name), "{label}: Mutable needs the provider bridge, not an independent static root");
+
+            let solved = solve_signatures_and_provider_storage(program, &mut representations,
+                &semantic.usage, &mut facts, program, None).into_parts().0;
+            assert!(solved.required_declared_field_shape(audit, &default).native_allocation.sync(), "{label}: builtin static default");
+            let field_shape = solved.required_declared_field_shape(holder, &value);
+            let parameter_shape = solved.required_constructor_signature(holder, number_constructor).params()[0].shape();
+            let return_shape = solved.required_method_signature(holder, getter).return_shape().unwrap();
+            for (slot, shape) in [("field", &field_shape), ("parameter", parameter_shape)] {
+                assert_eq!(shape.native_allocation.sync(), published, "{label}: Holder {slot}: {shape:?}");
+            }
+            // Publishing Holder requires its stored field and input provider to
+            // be synchronized. Its getter and callers can still return a local
+            // Number view retaining that same original; none stores the result
+            // into a synchronized destination.
+            assert!(!return_shape.native_allocation.sync(), "{label}: getter local view: {return_shape:?}");
+            for method in [read, forward, aliases] {
+                let signature = solved.required_method_signature(audit, method);
+                let returned = signature.return_shape().unwrap();
+                assert!(!returned.native_allocation.sync(), "{label}: {} result: {returned:?}", method.name);
+                for local in signature.locals() {
+                    assert!(!local.shape().native_allocation.sync(), "{label}: {} local {}: {:?}", method.name, local.name(), local.shape());
+                }
+            }
+            let placement = representations.storage_placement_for(&mutable.name);
+            assert!(placement.shared() && placement.interior_mutable(), "{label}: {placement:?}");
+            assert_eq!(placement.sync(), published, "{label}: SOURCE provider: {placement:?}");
+            assert_eq!(facts.storage_placement_for(&mutable.name), placement);
+            assert!(!solved.native_contracts.retained_source_providers.is_empty(), "{label}: retain actual SOURCE owner");
+            let report = crate::plan_contracts::ResolvedNativeContracts::new(&solved, &facts).check();
+            assert!(report.diagnostics.is_empty(), "{label}: {report:?}");
+            let stable_facts = facts.storage_strategies.clone();
+            let stable_layout = representations.clone();
+            solve_signatures_and_provider_storage(program, &mut representations,
+                &semantic.usage, &mut facts, program, None);
+            assert_eq!(facts.storage_strategies, stable_facts, "{label}");
+            assert_eq!(representations, stable_layout, "{label}");
+        }
+    }
+
+    #[test]
+    fn number_forward_view_catalog_requires_current_native_root_slots() {
+        use super::*;
+        for (label, source, native) in [
+            ("builtin", "class Owner { static java.lang.Number relay(java.lang.Number value) { return value; } }", true),
+            ("qualified-builtin-with-source-leaf", "class Number {} class Owner { static java.lang.Number relay(java.lang.Number value) { return value; } }", true),
+            ("source-leaf", "class Number {} class Owner { static Number relay(Number value) { return value; } }", false),
+            ("class-binder", "class Owner<Number> { Number relay(Number value) { return value; } }", false),
+            ("method-binder", "class Owner { static <Number> Number relay(Number value) { return value; } }", false),
+            ("source-subclass", "abstract class SourceNumber extends java.lang.Number {} class Owner { static SourceNumber relay(SourceNumber value) { return value; } }", false),
+        ] {
+            let parsed = crate::parser::parse_java_source(source);
+            assert!(!parsed.diagnostics.has_errors(), "{label}: {:?}", parsed.diagnostics);
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            assert!(!resolved.diagnostics.has_errors(), "{label}: {:?}", resolved.diagnostics);
+            let program = &resolved.program;
+            let owner = find_signature_type_decl(program, "Owner").unwrap();
+            let method = owner.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.name == "relay" => Some(method), _ => None,
+            }).unwrap();
+            let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+            facts.extend_from(resolved.facts.clone());
+            let semantic = crate::semantic_analysis::analyze_program(program, &facts, &FactSet::default());
+            let mut facts = semantic.facts;
+            let representations = crate::representation::plan_representations(program, &facts);
+            let mut state = collect_signature_constraints_with_representations(
+                program, &representations, &semantic.usage, &facts,
+            );
+            let key = MethodKey::source_method(owner, method);
+            let input = SignatureDependencyNode::MethodParam {
+                method: key.clone(), name: method.params[0].name.clone(), index: 0,
+            };
+            let output = SignatureDependencyNode::MethodReturn { method: key };
+            assert_eq!(state.native_number_reference_slots.contains(&input), native, "{label}: input");
+            assert_eq!(state.native_number_reference_slots.contains(&output), native, "{label}: output");
+            let placement = crate::storage_strategy::StoragePlacement::new(true, true, true);
+            let requirement = SignatureConstraint::RequiredNativeAllocation(placement);
+            let expected = SignatureConstraint::RequiredNativeAllocation(
+                crate::storage_strategy::StoragePlacement::new(true, true, !native),
+            );
+            assert_eq!(number_forward_value_constraint(&state, &input, &output, &requirement), &expected, "{label}");
+            // A root view conversion cannot remove explicit child ABI demands
+            // or change nullability. Invalid nested Number requirements must
+            // survive to the normal contract checker rather than disappearing.
+            let nested = SignatureConstraint::RequiredNestedNativeAllocation { path: vec![0], placement };
+            assert_eq!(number_forward_value_constraint(&state, &input, &output, &nested), &nested, "{label}");
+            let nullable = SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull);
+            assert_eq!(number_forward_value_constraint(&state, &input, &output, &nullable), &nullable, "{label}");
+            if label == "builtin" {
+                let original_facts = facts.clone();
+                for rust_owner in ["ForeignNumber", "JavaLocalNumber"] {
+                    facts = original_facts.clone();
+                    facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                        type_name: "java.lang.Number".into(), rust_type_name: rust_owner.into(),
+                        reference_identity_method: Some("java_identity_eq".into()),
+                        provenance: FactProvenance::UserOverride,
+                    });
+                    install_source_generic_allocation_edges_with_representations(
+                        program, &semantic.usage, &facts, Some(&representations), &mut state,
+                    );
+                    assert!(!state.native_number_reference_slots.contains(&input), "replacement {rust_owner}");
+                    assert!(!state.native_number_reference_slots.contains(&output), "replacement {rust_owner}");
+                    assert_eq!(number_forward_value_constraint(&state, &input, &output, &requirement), &requirement,
+                        "a stale native catalog cannot relax the replacement backend {rust_owner}");
+                }
+            }
         }
     }
 

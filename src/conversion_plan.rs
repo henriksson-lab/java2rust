@@ -4669,6 +4669,11 @@ pub fn shape_coercion_plan_with_facts(
             .unwrap_or_else(|| shape.java_ty.clone());
         let native_sam = effective.native_functional_carrier(&base).is_some();
         let native_sequence = effective.native_sequence_reference_carrier(&base);
+        // Number owns its provider header internally, just like sequence and
+        // functional views. Its solved Sync bit selects that header's ABI;
+        // it must survive canonicalization before boxed-to-Number coercion.
+        let native_number = effective.native_number_reference_carrier(&base)
+            && effective.native_shared_reference_carrier(&base);
         let retained_view = matches!(shape.view, ViewShape::Slice | ViewShape::JavaSemanticHash)
             && effective
                 .retained_native_collection_kind(&shape.java_ty)
@@ -4687,7 +4692,7 @@ pub fn shape_coercion_plan_with_facts(
             if shape.native_allocation.sync() {
                 crate::storage_strategy::StoragePlacement::new(true, false, true)
             } else { Default::default() }
-        } else if native_sam || native_sequence || effective.native_erased_object_carrier(&base)
+        } else if native_sam || native_sequence || native_number || effective.native_erased_object_carrier(&base)
             || (effective.native_erased_object_carrier(&counterpart.java_ty)
                 && !crate::slot_render::native_allocation_has_outer_carrier(&shape.java_ty, &effective))
         {
@@ -4823,6 +4828,29 @@ pub fn shape_coercion_plan_with_facts(
             Some(NumericReferenceCoercion::Unbox { followup: Box::new(shape_coercion_plan_with_facts(&produced, target, facts)) })
         } else if source_wrapper.is_some() && target_number {
             let mut produced = target.clone(); produced.ownership = OwnershipShape::Owned;
+            if effective.native_shared_reference_carrier(&target.java_ty)
+                && target.ownership == OwnershipShape::Owned
+                && target.dispatch == DispatchShape::Concrete && target.view == ViewShape::Native
+                && !target.native_allocation.interior_mutable()
+                && target.nested_native_allocations.is_empty() && target.nested_collection_views.is_empty()
+                && target.erased_reference_storage.paths().next().is_none()
+                && native_boxed_numeric_default_owner(&actual.java_ty, facts) == source_wrapper
+                && native_boxed_numeric_default_owner(actual.nominal_java_type(), facts) == source_wrapper
+                && actual.ownership == OwnershipShape::Owned
+                && actual.dispatch == DispatchShape::Concrete && actual.view == ViewShape::Native
+                && !actual.native_allocation.interior_mutable()
+                && actual.nested_native_allocations.is_empty() && actual.nested_collection_views.is_empty()
+                && actual.erased_reference_storage.paths().next().is_none()
+                && source_wrapper.and_then(crate::java_number_plan::numeric_wrapper_rust_name)
+                    .is_some_and(|name| crate::slot_render::rust_type_for_slot_with_facts(actual, facts)
+                        == crate::rust_ir::RustType::Named(name.into()))
+            {
+                // This certified native operation creates the requested
+                // Number header internally. Publish that physical policy so
+                // enclosing Option transport delegates to this element plan;
+                // recursive followup diagnostics remain independently checked.
+                plan.native_allocation = NativeAllocationCoercionPolicy::Preserve;
+            }
             Some(NumericReferenceCoercion::NumberView { sync: target.native_allocation.sync(),
                 followup: Box::new(shape_coercion_plan_with_facts(&produced, target, facts)) })
         } else { None };
@@ -8767,6 +8795,97 @@ mod native_numeric_reference_birth_contracts {
 #[cfg(test)]
 #[path = "native_numeric_erasure_coercion_tests.rs"]
 mod native_numeric_erasure_coercion_contracts;
+
+#[cfg(test)]
+mod native_number_destination_domain_contracts {
+    use super::*;
+
+    fn assert_conversion(sync: bool, actual_nullable: bool, target_nullable: bool) {
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let mut actual = RustSlotShape::for_storage(
+            crate::java_number_plan::numeric_wrapper_java_type(PrimitiveType::Int).unwrap(),
+        );
+        let mut target = RustSlotShape::for_storage(crate::parser::parse_type("java.lang.Number"));
+        target.native_allocation = if sync {
+            crate::storage_strategy::StoragePlacement::new(true, false, true)
+        } else {
+            Default::default()
+        };
+        if actual_nullable {
+            actual.java_ty = crate::types::nullable_java_type(actual.java_ty);
+        }
+        if target_nullable {
+            target.java_ty = crate::types::nullable_java_type(target.java_ty);
+        }
+        let plan = shape_coercion_plan_with_facts(&actual, &target, &facts);
+        assert!(plan.unsupported_diagnostics().is_empty(), "{plan:?}");
+        assert_eq!(plan.target().native_allocation.sync(), sync);
+        assert!(matches!(plan.native_allocation(), NativeAllocationCoercionPolicy::Preserve), "{plan:?}");
+        let element = match plan.optional() {
+            OptionalShapeCoercionPolicy::Wrap { element_plan, .. }
+            | OptionalShapeCoercionPolicy::MapElement { element_plan, .. } => element_plan.as_ref(),
+            OptionalShapeCoercionPolicy::NoChange => &plan,
+            other => panic!("unexpected null transport: {other:?}"),
+        };
+        assert!(matches!(element.native_allocation(), NativeAllocationCoercionPolicy::Preserve), "{element:?}");
+        assert!(matches!(element.numeric_reference(),
+            Some(NumericReferenceCoercion::NumberView { sync: selected, .. }) if *selected == sync),
+            "{element:?}");
+        let value = crate::coercion::apply_shape_coercion_plan(
+            crate::rust_ir::RustExpr::Var("boxed_once".into()), &plan,
+        );
+        let emitted = crate::emit::emit_expr(&value);
+        let carrier = if sync { "JavaSyncNumber" } else { "JavaLocalNumber" };
+        assert!(emitted.contains(&format!("{carrier}::from(")), "{emitted}");
+        assert_eq!(emitted.matches("boxed_once").count(), 1, "{emitted}");
+        assert!(!emitted.contains("Arc::new") && !emitted.contains("Rc::new")
+            && !emitted.contains("Mutex::new"), "internal header: {emitted}");
+        assert_eq!(value.recorded_slot_shape(), Some(plan.target()));
+    }
+
+    #[test]
+    fn boxed_number_conversion_preserves_required_destination_domain() {
+        for sync in [false, true] {
+            assert_conversion(sync, false, false);
+        }
+    }
+
+    #[test]
+    fn boxed_number_conversion_preserves_nullable_destination_domain() {
+        for sync in [false, true] {
+            for actual_nullable in [false, true] {
+                assert_conversion(sync, actual_nullable, true);
+            }
+        }
+    }
+
+    #[test]
+    fn replaced_boxed_backend_cannot_publish_optional_number_domain_conversion() {
+        let actual = RustSlotShape::for_storage(
+            crate::java_number_plan::numeric_wrapper_java_type(PrimitiveType::Int).unwrap(),
+        );
+        let mut target = RustSlotShape::for_storage(crate::types::nullable_java_type(
+            crate::parser::parse_type("java.lang.Number"),
+        ));
+        target.native_allocation = crate::storage_strategy::StoragePlacement::new(true, false, true);
+        for mapped_name in ["ForeignInteger", "JavaBoxedInteger"] {
+            let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+            facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: "java.lang.Integer".into(), rust_type_name: mapped_name.into(),
+                reference_identity_method: None, provenance: crate::facts::FactProvenance::UserOverride,
+            });
+            let plan = shape_coercion_plan_with_facts(&actual, &target, &facts);
+            assert!(!plan.unsupported_diagnostics().is_empty(), "{mapped_name}: {plan:?}");
+            assert!(matches!(plan.native_allocation(),
+                NativeAllocationCoercionPolicy::UnsupportedPlacementChange { .. }), "{plan:?}");
+        }
+        let mut wrong_nominal = actual;
+        wrong_nominal.nominal_java_ty = Some(crate::parser::parse_type("foreign.Integer"));
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let plan = shape_coercion_plan_with_facts(&wrong_nominal, &target, &facts);
+        assert!(!plan.unsupported_diagnostics().is_empty(), "{plan:?}");
+    }
+}
 
 #[cfg(test)]
 #[path = "character_instanceof_tests.rs"]
