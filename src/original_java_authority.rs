@@ -3188,6 +3188,11 @@ pub(crate) struct VerifiedOriginalHierarchyOwners { environment:Arc<VerifiedOrig
 #[derive(Debug)]
 pub(crate) struct PreparedOriginalHierarchyOwners { raw:Arc<VerifiedOriginalHierarchyOwners>,inputs:Vec<crate::java_ir::Program> }
 impl VerifiedOriginalHierarchyOwners {
+    /// Revalidate the retained source/tool/JDK receipt without granting a
+    /// current hierarchy, initialization body, or executable native endpoint.
+    pub(crate) fn validate_unchanged(&self) -> Result<(), String> {
+        self.environment.validate_unchanged()
+    }
     pub(crate) fn prepare_captured_units(self:&Arc<Self>,units:&[crate::java_ir::Program])->Option<PreparedOriginalHierarchyOwners>{
         if units.len()!=self.units.len(){return None;}
         let inputs=units.iter().zip(&self.units).map(|(unit,saved)|(unit,saved.source.as_str(),saved.role)).collect::<Vec<_>>();

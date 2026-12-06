@@ -2192,6 +2192,14 @@ impl PreparedOriginalTypeUnits {
         record.selected.as_ref()
     }
 
+    pub(crate) fn has_owned_hierarchy_authority(&self) -> bool {
+        self._census.hierarchy_owners.is_some()
+    }
+    pub(crate) fn validate_owned_hierarchy_environment(&self) -> Result<(), String> {
+        self._census.hierarchy_owners.as_ref()
+            .ok_or_else(|| "owned original hierarchy authority unavailable".to_string())?
+            .validate_unchanged()
+    }
     pub(crate) fn hierarchy_owner_scope(&self)->Option<crate::original_java_authority::PreparedOriginalHierarchyOwners>{
         self._census.hierarchy_owners.as_ref()?.prepare_captured_units(&self.inputs)
     }

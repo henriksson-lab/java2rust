@@ -131,3 +131,12 @@ compiled subclass boundary remain open. Historical runtime audits and old S34
 sweep counts cannot certify changed implementations. No whole-Hex completion or
 complete Commons Codec claim is made. Preserve unrelated unverified array-erasure
 files/registration and `.tmp/`.
+
+
+Initialization-planning follow-up (2026-12-06): the owned superclass and recursive
+SOURCE header transport batch passes 97 compiler contracts, seven native/preservation
+cases and two updated constant-helper checks. It preserves native initialization
+readiness as a separate gate. See `commons-codec-hex-owned-initialization-checkpoint.md`
+for the exact producer/receipts and preserved qualification regressions. Custom
+Charset carrier, base construction and factory/coder implementation remain open;
+there is no new full Hex/parity or custom-provider execution claim from this batch.

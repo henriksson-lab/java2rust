@@ -1558,6 +1558,58 @@ UNIT_CONTRACTS['native-source-throwable-getter-super'] = [
     'signature::super_return_nullability_contracts::lexical_super_return_does_not_borrow_current_override_nullability',
 ]
 
+# Owned superclass selection is TYPE-only; native readiness and executable
+# initialization gates remain independent. Run new guards before longer tests.
+COHORTS['native-owned-initialization-hierarchy'] = dict(COHORTS['native-source-throwable-getter-super'])
+OWNED_INITIALIZATION_ENTRY_CONTRACTS = [
+    'class_initialization::plan::tests::owned_recursive_header_transport_preserves_default_interface_dependency',
+    'class_initialization::plan::tests::owned_recursive_header_transport_accepts_source_bound_without_initializing_it',
+    'class_initialization::plan::tests::owned_recursive_header_transport_qualifies_source_arguments_and_preserves_shape',
+    'class_initialization::plan::tests::owned_recursive_header_transport_keeps_interface_order_binders_and_native_names',
+    'class_initialization::plan::tests::owned_superclass_accepts_actual_published_nested_source_qualification',
+    'class_initialization::plan::tests::owned_superclass_qualification_keeps_original_parent_above_child_member_shadow',
+    'class_initialization::plan::tests::owned_superclass_qualification_preserves_generic_arguments_and_rejects_wire_collision',
+    'class_initialization::plan::tests::owned_superclass_qualification_requires_real_resolver_publication_and_source_target',
+    'class_initialization::plan::tests::owned_javac_wildcard_charset_superclass_is_only_external_dependency_metadata',
+    'class_initialization::plan::tests::owned_superclass_plan_rejects_foreign_copied_stale_or_changed_inputs',
+    'class_initialization::plan::tests::owned_superclass_preserves_source_order_and_rejects_nested_owner_relocation',
+    'class_initialization::plan::tests::supplied_unowned_superclass_replay_never_retries_raw_compatibility',
+    'usage::native_throwable_text_contracts::owned_initialization_keeps_selected_external_superclass_separate_from_native_readiness',
+]
+UNIT_CONTRACTS['native-owned-initialization-hierarchy'] = list(dict.fromkeys([
+    *OWNED_INITIALIZATION_ENTRY_CONTRACTS,
+    *UNIT_CONTRACTS['native-source-throwable-getter-super'],
+    'class_initialization::plan::tests::superclass_then_default_interface_dfs_left_to_right_deduplicates_diamonds',
+    'class_initialization::plan::tests::interface_own_initialization_excludes_supers_and_static_private_abstract_methods',
+    'class_initialization::plan::tests::unknown_external_interfaces_require_complete_descriptor_receipts',
+    'class_initialization::plan::tests::stale_hierarchy_and_interface_cycle_do_not_publish_a_plan',
+    'class_initialization::plan::tests::exact_original_owner_selection_preserves_nested_same_leaf_interfaces',
+    'class_initialization::plan::tests::field_only_materialization_keeps_original_expression_and_callback_identity',
+    'class_initialization::plan::tests::measured_native_number_and_char_sequence_prerequisites_are_exact',
+    'class_initialization::plan::tests::binding_and_resolution_reuse_each_canonical_field_lambda',
+    'class_initialization::plan::tests::field_copy_refresh_rejects_mutated_or_stale_execution_steps',
+    'class_initialization::plan::tests::field_copy_refresh_requires_one_unchanged_owner_and_initializer_header',
+    'class_initialization::plan::tests::cli_builder_supplier_has_no_default_initialization_dependency',
+    'class_initialization::plan::tests::native_consumer_empty_initialization_retains_its_default_interface_dependency',
+    'class_initialization::plan::tests::source_consumer_cannot_borrow_the_native_empty_initialization_proof',
+    'class_initialization::plan::tests::source_default_interface_after_native_consumer_keeps_order_and_own_initialization',
+    'class_initialization::plan::tests::static_copy_capture_requires_exact_source_and_synthetic_endpoints',
+    'class_initialization::plan::tests::static_copy_refresh_preserves_binding_identity_and_source_positions',
+    'class_initialization::plan::tests::static_copy_refresh_rejects_stale_original_reordering_and_duplicate_headers_atomically',
+    'class_initialization::plan::tests::native_unary_operator_traverses_function_declared_defaults_with_empty_initialization',
+    'class_initialization::plan::tests::native_function_empty_prerequisite_preserves_source_default_marker_order_and_body',
+    'class_initialization::plan::tests::function_initialization_refuses_source_foreign_stale_and_replaced_backends',
+    'class_initialization::plan::tests::spliterator_initialization_keeps_transitive_default_interfaces_and_source_effects',
+    'class_initialization::plan::tests::spliterator_initialization_refuses_foreign_stale_and_replaced_ancestors',
+    'class_initialization::plan::tests::selected_appendable_and_int_supplier_descriptors_preserve_char_sequence_defaults',
+    'class_initialization::plan::tests::selected_no_default_descriptors_do_not_erase_source_shadow_initializers',
+    'class_initialization::plan::tests::selected_text_and_supplier_descriptors_refuse_unproved_names_scopes_and_backends',
+    'class_initialization::plan::tests::owned_javac_wildcard_charset_superclass_is_only_external_dependency_metadata',
+    'class_initialization::plan::tests::owned_superclass_plan_rejects_foreign_copied_stale_or_changed_inputs',
+    'class_initialization::plan::tests::owned_superclass_preserves_source_order_and_rejects_nested_owner_relocation',
+    'class_initialization::plan::tests::supplied_unowned_superclass_replay_never_retries_raw_compatibility',
+]))
+
 # Retained targeted namespace/catch diagnostic recipe from R4. It does not
 # replace the complete getter/super cohort or its full unit census.
 COHORTS['native-source-throwable-getter-super-recipe-repair'] = dict(
@@ -2055,6 +2107,17 @@ def main():
         # Fail fast on the newly repaired shared namespace veto before the
         # longer owned-javac unit group. The complete unchanged census below
         # remains mandatory; priority execution never replaces any gate.
+        if args.cohort == 'native-owned-initialization-hierarchy':
+            priority = OWNED_INITIALIZATION_ENTRY_CONTRACTS
+            if len(priority) != len(set(priority)) or not set(priority) <= set(UNIT_CONTRACTS[args.cohort]):
+                raise RuntimeError('invalid owned initialization priority census')
+            entry = run('compiler-owned-initialization-entry-contracts', [str(tc/'cargo'), 'test', '--offline', '--locked',
+                '--config', 'profile.test.opt-level=0', '--config', 'profile.test.debug=0',
+                '--lib', '--', '--exact', *priority, '--nocapture', '--test-threads=1'], timeout=3600)
+            entry['verdict'] = verdict((work/'compiler-owned-initialization-entry-contracts.stdout').read_text(), priority)
+            save()
+            if not entry['verdict']['exact_nonzero_pass']:
+                raise RuntimeError('owned initialization entry contract census/verdict failed')
         if args.cohort == 'native-source-throwable-getter-super':
             wanted = UNIT_CONTRACTS[args.cohort]
             priority = [name for name in wanted if name.startswith('native_operation_backend::tests::')

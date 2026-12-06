@@ -506,3 +506,19 @@ fn selected_nullable_text_results_flow_into_source_argument_signatures() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn owned_initialization_keeps_selected_external_superclass_separate_from_native_readiness() {
+    let (root, program, facts, symbols) = prepared(
+        "import java.nio.charset.*; abstract class P extends Charset { P(){super(\"custom\",null);} static void run(){} }",
+    );
+    let graph = build_call_graph_with_source_callback_symbols(&program, &facts, None, &symbols);
+    let owner = program.types.iter().find(|ty| ty.name == "P").unwrap();
+    let reason = graph.class_initialization_unresolved().get(&owner.name)
+        .expect("selected native parent still requires actual initialization admission");
+    assert!(reason.contains("unproved native initialization prerequisite java.nio.charset.Charset"), "{reason}");
+    assert!(!reason.contains("ChangedHierarchy"), "unchanged owned superclass was selected: {reason}");
+    let key = crate::usage::class_initialization_effects::ensure_key(owner);
+    assert!(graph.class_initialization_ensures().any(|ensure| ensure == &key));
+    std::fs::remove_dir_all(root).unwrap();
+}

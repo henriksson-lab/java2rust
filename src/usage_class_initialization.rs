@@ -23,8 +23,13 @@ impl InitializationEffects {
     pub(super) fn owner_key(&self,owner:&str)->Option<&CallableKey>{self.owners.get(owner)}
     pub(super) fn build(program: &Program, facts: &FactSet,
         constants: &crate::source_constant_plan::SourceConstantViews<'_>,
+        prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
     ) -> Self {
-        use crate::class_initialization::plan::{plan_for_with_external_interfaces,InitializationDependency as Dependency};
+        use crate::class_initialization::plan::{plan_for_with_prepared_original_types_and_external_interfaces,InitializationDependency as Dependency};
+        // A replay without owned hierarchy observations belongs to the
+        // explicit compatibility lane. Present owned authority stays present
+        // on validation failure and cannot retry raw name inference.
+        let prepared = prepared.filter(|value| value.has_owned_hierarchy_authority());
         let mut result=Self::default();
         if let Err(reason)=constants.validate() {
             result.unresolved.insert("<constant-frame>".into(),format!("unproved SOURCE constant frame: {reason}"));
@@ -41,7 +46,7 @@ impl InitializationEffects {
                     result.unresolved.insert(owner.name.clone(),format!("unproved SOURCE constant classification: {reason}"));
                 }
             }
-            match plan_for_with_external_interfaces(owner,program,|name|
+            match plan_for_with_prepared_original_types_and_external_interfaces(owner,program,prepared,|name|
                 crate::class_initialization::native_external_interface_descriptor_with_facts(name,facts)) {
                 Ok(plan)=>for dependency in plan.dependencies {
                     match dependency {

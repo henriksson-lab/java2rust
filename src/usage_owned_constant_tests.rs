@@ -23,11 +23,13 @@ fn owned_constant_graph_runtime_alias_triggers_and_true_constant_does_not() {
             context:&context,units:&identities,
         }),
     ).unwrap();
-    let census=receipt.source_constants().unwrap();
+    let replay=receipt.seal_prepared(&program,&[&program],
+        crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput).unwrap();
+    let census=replay.source_constants().unwrap();
     let constants=crate::source_constant_plan::SourceConstantViews::from_census(Some(census),&[&program]);
     let facts=FactSet::default();
     let mut graph=CallGraph::default();
-    graph.initialization=InitializationEffects::build(&program,&facts,&constants);
+    graph.initialization=InitializationEffects::build(&program,&facts,&constants,Some(&replay));
     assert!(graph.initialization.unresolved.is_empty(),"{:?}",graph.initialization.unresolved);
     assert!(graph.class_initialization_required("A"));
     assert!(graph.class_initialization_required("B"));
@@ -54,7 +56,7 @@ fn owned_constant_graph_runtime_alias_triggers_and_true_constant_does_not() {
     let Member::Field(field)=&mut stale.types[2].members[0] else { panic!() };
     field.modifiers.clear();
     let stale_constants=crate::source_constant_plan::SourceConstantViews::from_census(Some(census),&[&stale]);
-    let rejected=InitializationEffects::build(&stale,&facts,&stale_constants);
+    let rejected=InitializationEffects::build(&stale,&facts,&stale_constants,Some(&replay));
     assert!(rejected.unresolved.contains_key("<constant-frame>"));
     assert!(rejected.unresolved.contains_key("ConstantsOnly"));
     assert!(rejected.required("ConstantsOnly"));
@@ -83,14 +85,16 @@ fn owned_camel_case_active_uses_keep_selected_declaration_key_and_reject_storage
             context: &selection, units: &identities,
         }),
     ).unwrap();
+    let replay = receipt.seal_prepared(&program, &[&program],
+        crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput).unwrap();
     let constants = crate::source_constant_plan::SourceConstantViews::from_census(
-        Some(receipt.source_constants().unwrap()), &[&program]);
+        Some(replay.source_constants().unwrap()), &[&program]);
     constants.validate().unwrap();
     let symbols = crate::resolve::source_symbols_from_program(&program);
     let owners = crate::constructor_targets::OwnerIndex::new(&program);
     let facts = FactSet::default();
     let mut graph = CallGraph::default();
-    graph.initialization = InitializationEffects::build(&program, &facts, &constants);
+    graph.initialization = InitializationEffects::build(&program, &facts, &constants, Some(&replay));
     assert!(graph.initialization.unresolved.is_empty(), "{:?}", graph.initialization.unresolved);
     let target = &program.types[0];
     let Member::Field(field) = &target.members[0] else { panic!("production field") };

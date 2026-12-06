@@ -698,3 +698,518 @@ fn selected_text_and_supplier_descriptors_refuse_unproved_names_scopes_and_backe
             crate::class_initialization::native_external_interface_descriptor_with_facts(name, &facts)).is_err());
     }
 }
+
+struct OwnedSuperclassFixture {
+    root: std::path::PathBuf,
+    path: std::path::PathBuf,
+    program: Program,
+    prepared: crate::original_string_type_binding::PreparedOriginalTypeReplay,
+}
+impl Drop for OwnedSuperclassFixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.root).unwrap();
+    }
+}
+fn owned_superclass_fixture(source: &str) -> OwnedSuperclassFixture {
+    use crate::original_java_authority::{
+        OriginalEncoding, OriginalTypeUnitRole, OwnedOriginalAnalysisRequest,
+        VerifiedOriginalEnvironment,
+    };
+    use crate::original_string_type_binding::{OriginalTypeContextBinding, PreparedNamespaceMerge};
+    let root = std::env::temp_dir().join(format!(
+        "class-init-owned-super-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("P.java");
+    std::fs::write(&path, source).unwrap();
+    let mut parsed = crate::parser::parse_java_source(source);
+    assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+    let original = std::sync::Arc::new(
+        VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: std::env::var_os("JAVA_HOME")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| "/usr/lib/jvm/java-19-openjdk-amd64".into()),
+            source_files: vec![path.clone()],
+            encoding: OriginalEncoding::Utf8,
+            workspace: root.join("analysis"),
+        })
+        .unwrap(),
+    );
+    let context = original
+        .type_selection_context(&[(path.clone(), OriginalTypeUnitRole::Primary, &parsed)])
+        .unwrap();
+    let receipt =
+        crate::original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(
+            &mut [(&mut parsed.program, source)],
+            Some(OriginalTypeContextBinding {
+                context: &context,
+                units: &[(Some(path.as_path()), OriginalTypeUnitRole::Primary)],
+            }),
+        )
+        .unwrap();
+    let prepared = receipt
+        .seal_prepared(
+            &parsed.program,
+            &[&parsed.program],
+            PreparedNamespaceMerge::PrimaryInput,
+        )
+        .unwrap();
+    OwnedSuperclassFixture {
+        root,
+        path,
+        program: parsed.program,
+        prepared,
+    }
+}
+fn owned_plan<'a>(
+    owner: &'a TypeDecl,
+    program: &'a Program,
+    prepared: &crate::original_string_type_binding::PreparedOriginalTypeReplay,
+) -> Result<ClassInitializationPlan<'a>, PlanError> {
+    plan_for_with_prepared_original_types_and_external_interfaces(
+        owner,
+        program,
+        Some(prepared),
+        |_| None,
+    )
+}
+#[test]
+fn owned_javac_wildcard_charset_superclass_is_only_external_dependency_metadata() {
+    let f = owned_superclass_fixture(
+        "import java.nio.charset.*; abstract class P extends Charset {P(){super(\"custom\",null);}}",
+    );
+    let owner = &f.program.types[0];
+    let plan = owned_plan(owner, &f.program, &f.prepared).unwrap();
+    assert_eq!(names(&plan), ["java.nio.charset.Charset"]);
+    assert!(
+        matches!(&plan.dependencies[0], InitializationDependency::ExternalSuperclass(name) if name=="java.nio.charset.Charset")
+    );
+    // Selecting a CLASS edge does not make its initializer executable/ready.
+    assert!(!crate::class_initialization::native_prerequisite_is_ready(
+        "java.nio.charset.Charset"
+    ));
+    assert!(
+        plan_for(owner, &f.program).is_err(),
+        "raw compatibility has no wildcard Charset authority"
+    );
+}
+#[test]
+fn owned_superclass_plan_rejects_foreign_copied_stale_or_changed_inputs() {
+    let source = "import java.nio.charset.*; abstract class P extends Charset {P(){super(\"custom\",null);}}";
+    let f = owned_superclass_fixture(source);
+    let foreign = owned_superclass_fixture("class Other {}");
+    assert!(owned_plan(&f.program.types[0], &f.program, &foreign.prepared).is_err());
+    let copied = f.program.types[0].clone();
+    assert!(
+        owned_plan(&copied, &f.program, &f.prepared).is_err(),
+        "owner must be the actual current declaration"
+    );
+    let mut changed = f.program.clone();
+    changed.types[0].extends = Some("java.lang.Object".into());
+    assert!(owned_plan(&changed.types[0], &changed, &f.prepared).is_err());
+    let mut duplicate = f.program.clone();
+    duplicate.types.push(duplicate.types[0].clone());
+    assert!(owned_plan(&duplicate.types[0], &duplicate, &f.prepared).is_err());
+    std::fs::write(&f.path, format!("{source}\n// stale original input")).unwrap();
+    assert!(
+        owned_plan(&f.program.types[0], &f.program, &f.prepared).is_err(),
+        "stale owned authority cannot retry raw lookup"
+    );
+}
+#[test]
+fn owned_superclass_preserves_source_order_and_rejects_nested_owner_relocation() {
+    let f = owned_superclass_fixture(
+        "interface D {default void d(){}} class Parent {} class P extends Parent implements D {}",
+    );
+    let owner = f.program.types.iter().find(|ty| ty.name == "P").unwrap();
+    let plan = owned_plan(owner, &f.program, &f.prepared).unwrap();
+    assert_eq!(names(&plan), ["Parent", "D"]);
+    assert!(
+        matches!(&plan.dependencies[0], InitializationDependency::SourceSuperclass(parent) if std::ptr::eq(*parent,&f.program.types[1]))
+    );
+    let nested = owned_superclass_fixture(
+        "class A {static class Known extends Exception {}} class B {} class P extends A.Known {}",
+    );
+    let mut changed = nested.program.clone();
+    let moved = changed.types[0].members.remove(0);
+    changed.types[1].members.push(moved);
+    assert!(
+        owned_plan(&changed.types[2], &changed, &nested.prepared).is_err(),
+        "unchanged original IDs/header multiset must not hide a changed lexical owner chain"
+    );
+}
+
+#[test]
+fn supplied_unowned_superclass_replay_never_retries_raw_compatibility() {
+    let source = "class Parent {} class P extends Parent {}";
+    let mut program = parsed(source);
+    let receipt = crate::original_string_type_binding::bind_raw_units_with_receipt(&mut [(
+        &mut program,
+        source,
+    )])
+    .unwrap();
+    let replay = receipt
+        .seal_prepared(
+            &program,
+            &[&program],
+            crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput,
+        )
+        .unwrap();
+    assert!(
+        plan_for(&program.types[1], &program).is_ok(),
+        "explicit raw compatibility remains supported"
+    );
+    assert!(
+        owned_plan(&program.types[1], &program, &replay).is_err(),
+        "supplying a replay without owned hierarchy authority is a refusal, not permission to retry raw lookup"
+    );
+}
+
+fn owned_resolved_superclass_fixture(source: &str) -> OwnedSuperclassFixture {
+    use crate::original_java_authority::{
+        OriginalEncoding, OriginalTypeUnitRole, OwnedOriginalAnalysisRequest,
+        VerifiedOriginalEnvironment,
+    };
+    use crate::original_string_type_binding::{OriginalTypeContextBinding, PreparedNamespaceMerge};
+    let root = std::env::temp_dir().join(format!(
+        "class-init-resolved-super-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("P.java");
+    std::fs::write(&path, source).unwrap();
+    let mut parsed = crate::parser::parse_java_source(source);
+    assert!(!parsed.diagnostics.has_errors());
+    let original = std::sync::Arc::new(
+        VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: std::env::var_os("JAVA_HOME")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| "/usr/lib/jvm/java-19-openjdk-amd64".into()),
+            source_files: vec![path.clone()],
+            encoding: OriginalEncoding::Utf8,
+            workspace: root.join("analysis"),
+        })
+        .unwrap(),
+    );
+    let context = original
+        .type_selection_context(&[(path.clone(), OriginalTypeUnitRole::Primary, &parsed)])
+        .unwrap();
+    let receipt =
+        crate::original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(
+            &mut [(&mut parsed.program, source)],
+            Some(OriginalTypeContextBinding {
+                context: &context,
+                units: &[(Some(path.as_path()), OriginalTypeUnitRole::Primary)],
+            }),
+        )
+        .unwrap();
+    assert!(crate::prepare_program_after_parse(&mut parsed.program, source).is_empty());
+    crate::qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
+    crate::resolve::normalize_native_optional_units(&mut [&mut parsed.program]);
+    let prepared = receipt
+        .seal_prepared(
+            &parsed.program,
+            &[&parsed.program],
+            PreparedNamespaceMerge::PrimaryInput,
+        )
+        .unwrap();
+    let symbols = crate::resolve::source_symbols_from_prepared_original_types(
+        prepared.namespace(),
+        prepared.clone(),
+    )
+    .unwrap();
+    let facts =
+        crate::effective_external_facts_with_stdlib(&crate::facts::FactSet::default(), None);
+    let resolved = crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
+        prepared.namespace(),
+        crate::diagnostics::DiagnosticBag::new(),
+        &symbols,
+        &facts,
+    );
+    assert!(
+        !resolved.diagnostics.has_errors(),
+        "{:?}",
+        resolved.diagnostics
+    );
+    assert!(
+        prepared
+            .constructor_body_scope(&resolved.program)
+            .unwrap()
+            .is_some(),
+        "actual resolver frame must be published"
+    );
+    OwnedSuperclassFixture {
+        root,
+        path,
+        program: resolved.program,
+        prepared,
+    }
+}
+fn nested_owner<'a>(program: &'a Program, canonical: &str) -> &'a TypeDecl {
+    declarations(program)
+        .into_iter()
+        .find(|ty| {
+            ty.source_names
+                .as_ref()
+                .is_some_and(|names| names.canonical == canonical)
+        })
+        .unwrap()
+}
+fn qualification_target_matches(f: &OwnedSuperclassFixture, owner: &TypeDecl) -> bool {
+    let source = std::fs::read_to_string(&f.path).unwrap();
+    let raw = parsed(&source);
+    let namespace = Namespace {
+        program: &f.program,
+        current: declarations(&f.program),
+        original: declarations(&raw),
+        scopes: OriginalTypeNameScopes::from_original_units(&[&raw]).unwrap(),
+        prepared: Some(&f.prepared),
+    };
+    let raw_owner = namespace
+        .original
+        .iter()
+        .copied()
+        .find(|raw| original_matches(raw, owner))
+        .unwrap();
+    namespace.source_qualification_target_matches(raw_owner, owner)
+}
+#[test]
+fn owned_superclass_accepts_actual_published_nested_source_qualification() {
+    let f = owned_resolved_superclass_fixture(
+        "class P {static class Fault extends Exception {} static class Child extends Fault {}}",
+    );
+    let child = nested_owner(&f.program, "P.Child");
+    let parent = nested_owner(&f.program, "P.Fault");
+    assert_eq!(child.extends.as_deref(), Some("P.Fault"));
+    let plan = owned_plan(child, &f.program, &f.prepared).unwrap();
+    assert!(
+        matches!(&plan.dependencies[0], InitializationDependency::SourceSuperclass(actual) if std::ptr::eq(*actual,parent))
+    );
+}
+#[test]
+fn owned_superclass_qualification_keeps_original_parent_above_child_member_shadow() {
+    let f = owned_resolved_superclass_fixture(
+        "class P {static class Parent {} static class Child extends Parent {static class Parent {}}}",
+    );
+    let child = nested_owner(&f.program, "P.Child");
+    let parent = nested_owner(&f.program, "P.Parent");
+    let plan = owned_plan(child, &f.program, &f.prepared).unwrap();
+    assert!(
+        matches!(&plan.dependencies[0], InitializationDependency::SourceSuperclass(actual) if std::ptr::eq(*actual,parent))
+    );
+    let mut wrong = child.clone();
+    wrong.extends = Some("P.Child.Parent".into());
+    // Test the target join independently of the publication guard: even a
+    // resolver that published this wrong spelling must not select its leaf.
+    assert!(!qualification_target_matches(&f, &wrong));
+    let mut leaf = child.clone();
+    leaf.extends = Some("Parent".into());
+    assert!(
+        !qualification_target_matches(&f, &leaf),
+        "qualified transport cannot be justified by equal simple leaves"
+    );
+}
+#[test]
+fn owned_superclass_qualification_preserves_generic_arguments_and_rejects_wire_collision() {
+    let f = owned_resolved_superclass_fixture(
+        "class P {static class Parent<T> {} static class Child<T> extends Parent<T> {} static class Other {}}",
+    );
+    let child = nested_owner(&f.program, "P.Child");
+    let mut wrong = child.clone();
+    wrong.extends = Some("P.Parent<String>".into());
+    assert!(
+        !qualification_target_matches(&f, &wrong),
+        "generic payload change cannot masquerade as qualification"
+    );
+    let plain = owned_resolved_superclass_fixture(
+        "class P {static class Parent {} static class Child extends Parent {} static class Other {}}",
+    );
+    let mut ambiguous = plain.program.clone();
+    let other = ambiguous.types[0]
+        .members
+        .iter_mut()
+        .find_map(|member| match member {
+            Member::Type(ty)
+                if ty
+                    .source_names
+                    .as_ref()
+                    .is_some_and(|names| names.canonical == "P.Other") =>
+            {
+                Some(ty)
+            }
+            _ => None,
+        })
+        .unwrap();
+    other.name = "P.Parent".into();
+    let conflict = OwnedSuperclassFixture {
+        root: plain.root.join("unused"),
+        path: plain.path.clone(),
+        program: ambiguous,
+        prepared: plain.prepared.clone(),
+    };
+    // Fixture owns no analysis directory here; avoid Drop cleanup collision.
+    std::fs::create_dir(&conflict.root).unwrap();
+    assert!(
+        !qualification_target_matches(&conflict, nested_owner(&conflict.program, "P.Child")),
+        "another original SOURCE cannot own the selected full wire alias"
+    );
+}
+#[test]
+fn owned_superclass_qualification_requires_real_resolver_publication_and_source_target() {
+    let f = owned_superclass_fixture(
+        "class P {static class Parent {} static class Child extends Parent {}}",
+    );
+    let mut changed = f.program.clone();
+    let child = changed.types[0]
+        .members
+        .iter_mut()
+        .find_map(|member| match member {
+            Member::Type(ty)
+                if ty
+                    .source_names
+                    .as_ref()
+                    .is_some_and(|names| names.canonical == "P.Child") =>
+            {
+                Some(ty)
+            }
+            _ => None,
+        })
+        .unwrap();
+    child.extends = Some("P.Parent".into());
+    assert!(
+        f.prepared
+            .constructor_body_scope(&changed)
+            .unwrap()
+            .is_none()
+    );
+    assert!(owned_plan(nested_owner(&changed, "P.Child"), &changed, &f.prepared).is_err());
+    let native = owned_resolved_superclass_fixture(
+        "import java.nio.charset.*; abstract class P extends Charset {P(){super(\"custom\",null);}}",
+    );
+    let mut qualified = native.program.types[0].clone();
+    qualified.extends = Some("java.nio.charset.Charset".into());
+    assert!(
+        !qualification_target_matches(&native, &qualified),
+        "CLASS spelling changes require separate authority; only SOURCE transport is admitted"
+    );
+}
+
+#[test]
+fn owned_recursive_header_transport_preserves_default_interface_dependency() {
+    let f = owned_resolved_superclass_fixture(
+        "class P {interface Marker {default void mark(){}} static class Child implements Marker {}}",
+    );
+    let child = nested_owner(&f.program, "P.Child");
+    assert_eq!(child.implements, ["P.Marker"]);
+    let marker = nested_owner(&f.program, "P.Marker");
+    let plan = owned_plan(child, &f.program, &f.prepared).unwrap();
+    assert_eq!(names(&plan), ["java.lang.Object", "P.Marker"]);
+    assert!(
+        matches!(&plan.dependencies[1], InitializationDependency::DefaultMethodInterface(actual) if std::ptr::eq(*actual,marker))
+    );
+}
+#[test]
+fn owned_recursive_header_transport_accepts_source_bound_without_initializing_it() {
+    let f = owned_resolved_superclass_fixture(
+        "class P {static class Marker {} static class Child<T extends Marker> {}}",
+    );
+    let child = nested_owner(&f.program, "P.Child");
+    assert!(
+        matches!(&child.type_param_bounds[0], Some(JavaType::Named {name,args}) if name == "P.Marker" && args.is_empty())
+    );
+    assert_eq!(
+        names(&owned_plan(child, &f.program, &f.prepared).unwrap()),
+        ["java.lang.Object"],
+        "a generic bound is checked TYPE structure, not an initialization prerequisite"
+    );
+}
+fn recursive_header_target_matches(f: &OwnedSuperclassFixture, owner: &TypeDecl) -> bool {
+    let source = std::fs::read_to_string(&f.path).unwrap();
+    let raw = parsed(&source);
+    let namespace = Namespace {
+        program: &f.program,
+        current: declarations(&f.program),
+        original: declarations(&raw),
+        scopes: OriginalTypeNameScopes::from_original_units(&[&raw]).unwrap(),
+        prepared: Some(&f.prepared),
+    };
+    let original = namespace
+        .original
+        .iter()
+        .copied()
+        .find(|raw| original_matches(raw, owner))
+        .unwrap();
+    namespace.header_transport_matches(original, owner)
+}
+#[test]
+fn owned_recursive_header_transport_qualifies_source_arguments_and_preserves_shape() {
+    let f = owned_resolved_superclass_fixture(
+        "class P {static class Marker {} static class Parent<T> {} static class Child extends Parent<java.util.List<? extends Marker[]>> {}}",
+    );
+    let child = nested_owner(&f.program, "P.Child");
+    let parent = nested_owner(&f.program, "P.Parent");
+    let plan = owned_plan(child, &f.program, &f.prepared).unwrap();
+    assert!(
+        matches!(&plan.dependencies[0], InitializationDependency::SourceSuperclass(actual) if std::ptr::eq(*actual,parent))
+    );
+    assert!(recursive_header_target_matches(&f, child));
+    for wrong in [
+        "P.Parent<String>",
+        "P.Parent<java.util.List<? super P.Marker[]>>",
+        "P.Parent<java.util.List<? extends P.Marker>>",
+        "P.Parent<java.util.List<? extends P.Marker[]>, P.Marker>",
+    ] {
+        let mut changed = child.clone();
+        changed.extends = Some(wrong.into());
+        assert!(
+            !recursive_header_target_matches(&f, &changed),
+            "changed structure/variance/arity is not SOURCE qualification: {wrong}"
+        );
+    }
+}
+#[test]
+fn owned_recursive_header_transport_keeps_interface_order_binders_and_native_names() {
+    let f = owned_resolved_superclass_fixture(
+        "class P {interface First {default void first(){}} interface Second {default void second(){}} static class Marker {} static class Child<T extends Marker> implements First,Second {}}",
+    );
+    let child = nested_owner(&f.program, "P.Child");
+    assert_eq!(
+        names(&owned_plan(child, &f.program, &f.prepared).unwrap()),
+        ["java.lang.Object", "P.First", "P.Second"]
+    );
+    let mut reordered = child.clone();
+    reordered.implements.reverse();
+    assert!(
+        !recursive_header_target_matches(&f, &reordered),
+        "published-frame provenance cannot authorize reordered interface slots"
+    );
+    let mut changed_bound = child.clone();
+    changed_bound.type_param_bounds[0] = Some(JavaType::String);
+    assert!(!recursive_header_target_matches(&f, &changed_bound));
+    let g = owned_resolved_superclass_fixture(
+        "class P {static class Marker {} static class Parent<T> {} static class Child<T> extends Parent<T> {}}",
+    );
+    let mut changed_argument = nested_owner(&g.program, "P.Child").clone();
+    changed_argument.extends = Some("P.Parent<String>".into());
+    assert!(
+        !recursive_header_target_matches(&g, &changed_argument),
+        "type binder T must not turn into String"
+    );
+    let native =
+        owned_resolved_superclass_fixture("class P {static class Child extends Exception {}}");
+    let mut changed_native = nested_owner(&native.program, "P.Child").clone();
+    changed_native.extends = Some("java.lang.Exception".into());
+    assert!(
+        !recursive_header_target_matches(&native, &changed_native),
+        "native CLASS QName changes are outside SOURCE transport"
+    );
+}

@@ -2608,7 +2608,9 @@ pub(crate) fn build_call_graph_with_source_callback_symbols(
     let constants=crate::source_constant_plan::SourceConstantViews::from_prepared(
         source_symbols.prepared_original_types(), &[program]);
     let mut graph = CallGraph::default();
-    graph.initialization = class_initialization_effects::InitializationEffects::build(program, facts, &constants);
+    graph.initialization = class_initialization_effects::InitializationEffects::build(
+        program, facts, &constants, source_symbols.prepared_original_types(),
+    );
     for key in graph.initialization.ensures.clone() { graph.nodes.insert(key); }
     class_initialization_effects::install_plan_edges(&mut graph);
     graph.source_lambda_frame = Some(SourceLambdaFrame {

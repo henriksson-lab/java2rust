@@ -188,3 +188,12 @@ need a whole-path design rather than rebuilding/interning values by content.
 No representation implementation or profile widening has been made by this audit.
 The verified e3d4b0c Hex builtin/profile delivery evidence remains intact; the newly
 reproduced compiled-subclass boundary is explicitly unfinished.
+
+
+Initialization-planning follow-up (2026-12-06): the owned superclass and recursive
+SOURCE header transport batch passes 97 compiler contracts, seven native/preservation
+cases and two updated constant-helper checks. It preserves native initialization
+readiness as a separate gate. See `commons-codec-hex-owned-initialization-checkpoint.md`
+for the exact producer/receipts and preserved qualification regressions. Custom
+Charset carrier, base construction and factory/coder implementation remain open;
+there is no new full Hex/parity or custom-provider execution claim from this batch.
