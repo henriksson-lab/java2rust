@@ -1338,7 +1338,7 @@ pub(crate) struct SourceSymbolNamingInputs {
     members: unit_imports::MemberScopes,
     abi: source_abi::InputMembers,
 }
-pub(crate) struct SourceSymbolNamingResult { naming: source_abi::Naming }
+pub(crate) struct SourceSymbolNamingResult { naming: source_abi::Naming, constructor_transports: unit_imports::ConstructorTransports }
 
 pub(crate) fn prepare_source_symbol_program_implementation(
     program: &mut Program, canonical: bool, prepared: bool,
@@ -1355,7 +1355,7 @@ pub(crate) fn prepare_source_symbol_names_implementation(
 ) -> SourceSymbolNamingResult {
     let mut naming_program = program.clone();
     prepare_symbol_declaration_surface(&mut naming_program);
-    inputs.members.qualify(program);
+    let constructor_transports=inputs.members.qualify(program);
     prepare_symbol_declaration_surface(program);
     let naming = source_abi::Naming::from_views(inputs.abi, &naming_program, program);
     let mut counts = ProgramMethodCounts::new();
@@ -1366,7 +1366,7 @@ pub(crate) fn prepare_source_symbol_names_implementation(
         assign_type_rust_names_with_source_symbols(ty, &mut diagnostics, &counts, &symbols, Some(&naming));
     }
     align_inherited_interface_contract_names(program);
-    SourceSymbolNamingResult { naming }
+    SourceSymbolNamingResult { naming, constructor_transports }
 }
 
 fn source_symbols_from_program_mode(
@@ -1389,10 +1389,12 @@ fn source_symbols_from_program_mode(
     let materialized = crate::source_constant_plan::census_from_prepared(prepared_original_types.as_ref())
         .and_then(|census| crate::original_java_authority::materialize_source_class_initializers(&mut symbol_program, census));
     if let Err(reason) = materialized { binder_body_scope_pending.push(reason); }
-    let abi_naming = crate::original_java_authority::prepare_source_symbol_names(
+    let naming_result = crate::original_java_authority::prepare_source_symbol_names(
         &mut symbol_program, SourceSymbolNamingInputs { members: member_scopes, abi: abi_authority },
-    ).naming;
+    );
+    let abi_naming=naming_result.naming;
     let mut symbols = ProgramSymbols::from_program(&symbol_program);
+    naming_result.constructor_transports.install(&symbol_program,&mut symbols);
     symbols.binder_body_scope_pending=binder_body_scope_pending;
     symbols.original_method_selection_replay = prepared_original_types.clone();
     native_parents.install(&symbol_program,&mut symbols);
@@ -3779,6 +3781,7 @@ struct MethodResolution {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ConstructorSymbol {
+    formal_receipt: Option<unit_imports::ConstructorFormalReceipt>,
     declared_throws: Vec<JavaType>,
     modifiers: Vec<Modifier>,
     implicit_default: bool,
@@ -3931,6 +3934,7 @@ fn collect_constructor_symbols(ty: &TypeDecl, outer: Option<&TypeDecl>) -> Vec<C
         .iter()
         .filter_map(|member| match member {
             Member::Constructor(ctor) => Some(ConstructorSymbol {
+                formal_receipt: None,
                 declared_throws: ctor.throws.clone(),
                 modifiers: ctor.modifiers.clone(),
                 implicit_default: false,
@@ -3946,6 +3950,7 @@ fn collect_constructor_symbols(ty: &TypeDecl, outer: Option<&TypeDecl>) -> Vec<C
         .collect::<Vec<_>>();
     if constructors.is_empty() && matches!(ty.kind, TypeKind::Class | TypeKind::Record) {
         constructors.push(ConstructorSymbol {
+            formal_receipt: None,
             declared_throws: vec![],
             modifiers: source_constructor_owner_modifiers(ty,outer),
             implicit_default: true,
@@ -4828,15 +4833,18 @@ impl ProgramSymbols {
             scoped
         };
         for constructor in &mut selected {
-            for param in &mut constructor.params {
-                param.ty = self.member_type_in_owner(
-                    &param.ty,
-                    &constructor.declaring_type,
-                    &constructor.type_params,
-                );
-            }
+            constructor.params = self.constructor_formal_params(constructor);
         }
         selected
+    }
+
+    fn constructor_formal_params(&self,constructor:&ConstructorSymbol)->Vec<Param>{
+        constructor.params.iter().enumerate().map(|(index,param)|{
+            let atoms=constructor.formal_receipt.as_ref().and_then(|receipt|receipt.atoms_for(constructor,index,self));
+            let mut param=param.clone();
+            param.ty=self.member_type_in_owner_with_classes(&param.ty,&constructor.declaring_type,&constructor.type_params,atoms);
+            param
+        }).collect()
     }
 
     fn lexical_constructor_type_name(&self, type_name: &str, current_type: &str) -> Option<String> {
@@ -5026,16 +5034,22 @@ impl ProgramSymbols {
         owner: &str,
         member_type_params: &[String],
     ) -> JavaType {
+        self.member_type_in_owner_with_classes(ty,owner,member_type_params,None)
+    }
+
+    fn member_type_in_owner_with_classes(&self,ty:&JavaType,owner:&str,member_type_params:&[String],atoms:Option<&unit_imports::ClassAtoms>)->JavaType {
+        use crate::original_string_type_binding::TypeTransportStep as Step;
         match ty {
             JavaType::Named { name, args } => {
                 let is_parameter = member_type_params.contains(name)
                     || self
                         .type_params_for(owner)
                         .is_some_and(|params| params.contains(name));
-                if !is_parameter && self.lexical_source_type_binding(name.split('.').next().unwrap_or(name),owner)==Some(None){
+                let preserved=!is_parameter&&atoms.is_some_and(|a|a.preserves(ty));
+                if !is_parameter && !preserved && self.lexical_source_type_binding(name.split('.').next().unwrap_or(name),owner)==Some(None){
                     return JavaType::Unknown(format!("unproved or ambiguous inherited TYPE in {owner}: {name}"));
                 }
-                let name = if is_parameter {
+                let name = if is_parameter || preserved {
                     name.clone()
                 } else {
                     self.lexical_source_type_name(name, owner)
@@ -5045,34 +5059,36 @@ impl ProgramSymbols {
                     name,
                     args: args
                         .iter()
-                        .map(|arg| self.member_type_in_owner(arg, owner, member_type_params))
+                        .enumerate().map(|(i,arg)| self.member_type_in_owner_with_classes(arg, owner, member_type_params,atoms.and_then(|a|a.child(Step::Argument(i)))))
                         .collect(),
                 }
             }
-            JavaType::Nullable(element) => crate::types::nullable_java_type(self.member_type_in_owner(
+            JavaType::Nullable(element) => crate::types::nullable_java_type(self.member_type_in_owner_with_classes(
                 element,
                 owner,
                 member_type_params,
+                atoms.and_then(|a|a.child(Step::Nullable)),
             )),
-            JavaType::Array(element) => JavaType::Array(Box::new(self.member_type_in_owner(
+            JavaType::Array(element) => JavaType::Array(Box::new(self.member_type_in_owner_with_classes(
                 element,
                 owner,
                 member_type_params,
+                atoms.and_then(|a|a.child(Step::Array)),
             ))),
             JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(bound))) => {
                 JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(Box::new(
-                    self.member_type_in_owner(bound, owner, member_type_params),
+                    self.member_type_in_owner_with_classes(bound, owner, member_type_params,atoms.and_then(|a|a.child(Step::WildcardExtends))),
                 ))))
             }
             JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(bound))) => {
                 JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(Box::new(
-                    self.member_type_in_owner(bound, owner, member_type_params),
+                    self.member_type_in_owner_with_classes(bound, owner, member_type_params,atoms.and_then(|a|a.child(Step::WildcardSuper))),
                 ))))
             }
             JavaType::Intersection(bounds) => JavaType::Intersection(
                 bounds
                     .iter()
-                    .map(|bound| self.member_type_in_owner(bound, owner, member_type_params))
+                    .enumerate().map(|(i,bound)| self.member_type_in_owner_with_classes(bound, owner, member_type_params,atoms.and_then(|a|a.child(Step::Intersection(i)))))
                     .collect(),
             ),
             _ => ty.clone(),
@@ -6415,6 +6431,9 @@ fn resolve_stmt_calls(
                             args: Vec::new(),
                         }),
                 };
+                // Chain declarations already carry owner-qualified SOURCE
+                // and CLASS formals. Preserve them here; requalification in
+                // an opaque inherited namespace would lose SOURCE members.
                 let constructor_candidates = if matches!(kind, ConstructorInvocationKind::This) {
                     constructors.to_vec()
                 } else {
@@ -6745,8 +6764,12 @@ fn constructor_params_for_type(
         .map(|decl| decl.type_params.as_slice())
         .unwrap_or(&[]);
     let declared_params = declaration
-        .map(|declaration| declaration.params.as_slice())
-        .unwrap_or(&constructor.params);
+        .map(|declaration| symbols.constructor_formal_params(declaration))
+        .unwrap_or_else(||constructor.params.iter().map(|param|{
+            let mut param=param.clone();
+            param.ty=symbols.member_type_in_owner(&param.ty,&constructor.declaring_type,member_type_params);
+            param
+        }).collect());
     let JavaType::Named { name, args } = constructed_type else {
         return constructor.params.clone();
     };
@@ -6765,11 +6788,7 @@ fn constructor_params_for_type(
             name: param.name.clone(),
             source_name: param.source_name.clone(),
             ty: substitute_method_type_variables(
-                &symbols.member_type_in_owner(
-                    &param.ty,
-                    &constructor.declaring_type,
-                    member_type_params,
-                ),
+                &param.ty,
                 &substitutions,
             ),
             is_varargs: param.is_varargs,

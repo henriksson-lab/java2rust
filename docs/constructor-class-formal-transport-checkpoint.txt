@@ -1,0 +1,42 @@
+Owned constructor CLASS formals, 2026-12-06
+
+Problem: a constructor declaration's original javac CLASS type can survive
+declaration qualification, then be discarded when candidate selection or late
+generic refresh resolves its canonical name again in an uncertain inherited
+namespace. A Charset subclass's java.lang.String parameter became Unknown.
+
+The repair retains only CLASS name atoms from the existing declared-slot
+observations. Exact constructor and lexical-owner snapshots guard their use.
+Enclosing frames follow actual SOURCE edges and original direct TYPE-child
+relations; package prefixes are not guessed to be classes. New/callable
+candidate selection and late parameter refresh consume the same atom-aware
+normalizer. Other nodes retain conservative resolution. Initial this/super
+candidates keep their existing owner-qualified parameters unchanged, avoiding
+a new regression for SOURCE member types. This proves nominal types only;
+it grants no native backend, constructor body or runtime permission.
+
+Independent verification: archived committed parent
+083f60aacdd54feb59fc01cdc6a5c92182f356a9, overlaid ONLY src/resolve.rs and
+src/resolve_unit_imports.rs. Offline locked cargo check --lib passed with
+profile.dev.opt-level=0 and profile.dev.debug=0. Three exact compiler tests
+passed with RUST_MIN_STACK=8388608 and profile.test opt-level/debug=0:
+
+resolve::unit_imports::tests::owned_constructor_class_atoms_reach_new_chain_and_generic_refresh
+resolve::unit_imports::tests::owned_constructor_class_atom_receipt_loss_is_conservative
+resolve::unit_imports::tests::owned_constructor_class_atoms_use_real_enclosing_types_not_package_prefixes
+
+They cover actual candidate types, generic refresh, this/super resolution,
+receipt loss reproducing Unknown, changed schemas/ordinals/owner frames/bodies,
+duplicate sites, SOURCE/binder negatives, and a real two-package input packet.
+Logs and checked overlay hashes:
+.tmp/codec-constructor-formals-isolated-20261206-r1/RESULT.json
+.tmp/codec-constructor-formals-isolated-20261206-r1/{check,units}.{stdout,stderr}
+This is isolated compiler development verification, not native CLI acceptance.
+
+The original test packet Child extends Probe<String> hit a separate original
+String header/bound preparation refusal before exercising constructor
+normalization. Its exact source and failure are retained in the broader
+.tmp/codec-charset-base-layout-20261206-r4 evidence. The successful fixture
+uses Child<T> extends Probe<T> while still exercising concrete String generic
+refresh at new Probe<String>. That independent preparation gap is not claimed
+fixed. Full Commons Codec Hex delivery remains incomplete.
