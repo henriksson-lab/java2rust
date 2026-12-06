@@ -130,3 +130,32 @@ lifecycle/verdict checks. This accepted run retains the established serial recip
 
 Preserve unrelated unverified array-erasure files/registration and .tmp. No whole
 Hex completion, custom-coder execution or complete Commons Codec claim is made.
+
+## Fresh known-Charset packet replay
+
+After commit `daaccc3`, the same authenticated R4 producer was applied to the
+unchanged ten-file Hex production packet plus `CodecHexKnownCharsetOracle.java`.
+Receipt `/big/temp/codec-hex-known-charset-baseline-20261206-r4/RESULT.json`, SHA256
+`99eb4ae7855c5c8249ec58b959a90d9b58c9883005edd2ea1d687cba2de7960f`, is
+`FAIL_DIAGNOSTIC_NOT_ACCEPTANCE`, with equal final guards and every started child
+reaped. Only the exact three documentation-file deltas were approved for producer
+reuse; compiled dependencies were independently checked unchanged by the runner.
+
+Original javac and the independent census pass: 65 production declarations and
+11 observer declarations, plus one derived analyzed member. Census SHA256 is
+`d9b60207f2fe0962c5966b09f4331dc7abe78af55bbfc07432280943a5d0be81`.
+All eleven inputs generate, with seven Rust compilation errors. The former
+`ChangedHierarchy` error is replaced by the intended explicit refusal:
+`unproved native initialization prerequisite java.nio.charset.Charset`.
+The other errors remain protected-super constructor lowering, Known-to-Charset
+upcasting, duplicate/ambiguous `to_string`, and two Result-contract mismatches.
+This verifies the initialization repair against the actual packet, while proving
+that the native SOURCE Charset implementation remains unfinished. No native
+execution, successful custom coder or whole-Hex acceptance is inferred.
+
+Independent review confirms the next carrier batch must preserve SOURCE owner
+identity, retained base name/alias state and local/synchronized reference views.
+Factory dispatch must subsequently use the SOURCE object even when its name is
+`UTF-8`; mapping that object to a builtin descriptor would change behavior.
+The proposed Number static-default/local-owner regression remains unexecuted;
+its predicted domain contamination is not yet a verified failure.
