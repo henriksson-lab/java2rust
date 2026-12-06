@@ -64,16 +64,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', required=True, type=Path)
     parser.add_argument('--jdk-home', required=True, type=Path)
-    parser.add_argument('--probe', choices=('state', 'constructor'), default='state')
+    parser.add_argument('--probe', choices=('state', 'constructor', 'accessor'), default='state')
     args = parser.parse_args()
     out = args.out.resolve()
     jdk = args.jdk_home.resolve()
     if out.exists():
         parser.error('output must be fresh')
     root = Path(__file__).resolve().parents[1]
-    main_class = ('CharsetStateOriginalProbe' if args.probe == 'state'
-                  else 'CharsetConstructorOriginalProbe')
-    expected = EXPECTED_STATE if args.probe == 'state' else constructor_expected()
+    main_class, expected, nested_class = {
+        'state': ('CharsetStateOriginalProbe', EXPECTED_STATE, 'C'),
+        'constructor': ('CharsetConstructorOriginalProbe', constructor_expected(), 'C'),
+        'accessor': ('CharsetAccessorProbe', '0\n', 'Probe'),
+    }[args.probe]
     source = root / 'scripts/corpus-observers' / (main_class + '.java')
     inputs = [source, Path(__file__), root / 'scripts/checkpoint_support.py',
               root / 'scripts/checkpoint_process.py', jdk / 'release', jdk / 'lib/modules',
@@ -88,7 +90,7 @@ def main():
     classes = out / 'classes'
     classes.mkdir()
     receipt = dict(status='RUNNING_ORIGINAL_JAVA_ONLY', native_translation_accepted=False,
-                   scope='Original JDK constructor/state preparation, not native execution or parity',
+                   scope='Original JDK Charset preparation, not native execution or parity',
                    probe=args.probe, main_class=main_class,
                    guarded_files=guards, commands=[], expected_stdout_sha256=sha_bytes(expected.encode()))
     class_guards = {}
@@ -123,10 +125,10 @@ def main():
                       '-d', str(classes), str(source)])
         class_guards = file_rows(classes.rglob('*.class'))
         if {Path(p).name for p in class_guards} != {
-                main_class + '.class', main_class + '$C.class'}:
+                main_class + '.class', main_class + '$' + nested_class + '.class'}:
             raise RuntimeError('unexpected compiled class census')
         receipt['original_classes'] = class_guards
-        run('javap', [str(jdk / 'bin/javap'), '-c', '-p', 'java.nio.charset.Charset'])
+        run('javap', [str(jdk / 'bin/javap'), '-c', '-p', '-s', 'java.nio.charset.Charset'])
         run('java', [str(jdk / 'bin/java'), '-cp', str(classes), main_class])
         observed = (out / 'java.stdout').read_bytes()
         receipt['observed_stdout_sha256'] = sha_bytes(observed)
