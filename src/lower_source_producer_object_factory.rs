@@ -40,6 +40,11 @@ fn checked_string_body(
         { return None; }
         return Some(format!("({}).into_java_erased_object_string_result()", emit::emit_expr(&selected.checked_call)));
     }
+    if let Some(text) = source_charset_text_protocol_body(ty, ctx) {
+        // Text projection does not replace the independently required native
+        // equals/hash and exact header/companion publication gates in augment.
+        return Some(format!("({{ {text} }}).map(Some)"));
+    }
     if !inherits_default_string_from_object(ty, ctx) { return None; }
     // Hash is the separately selected virtual operation. In particular a
     // source override may mutate/reenter/throw; it runs only on invocation.

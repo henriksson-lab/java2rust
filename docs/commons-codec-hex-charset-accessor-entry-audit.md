@@ -1,5 +1,9 @@
 # Known SOURCE Charset accessor entry audit, 2026-12-06
 
+The checked accessor/text batch is now verified; see
+`commons-codec-hex-charset-text-checkpoint.txt` for current results and remaining
+limits. The entry failures below are preserved historical diagnostic evidence.
+
 Hex remains incomplete. The verified construction/state foundation is committed
 as `5f918cc`; this audit establishes the next failing boundary, not a native
 translation or parity pass. No production Java or generated algorithm changed.

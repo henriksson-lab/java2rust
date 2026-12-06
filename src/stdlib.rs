@@ -21008,6 +21008,19 @@ fn source_object_protocol_storage_placement(
     }
 }
 
+/// Select a request for the SOURCE emitter's checked inherited-text trait.
+/// The layout does not grant executable projection by itself: that emitted
+/// trait body separately validates the owned current declaration, embedded
+/// field witness and physical local/sync schema. A hard trait call makes a
+/// missing companion a compilation failure rather than a scalar fallback.
+fn source_has_selected_native_charset_text(ty: &TypeDecl, facts: &FactSet) -> bool {
+    facts.native_charset_base_layouts.lookup(ty, facts).is_some()
+        && ["name", "toString"].into_iter().all(|member|
+            crate::native_operation_backend::default_member(
+                "java.nio.charset.Charset", member, 0, &[], facts,
+            ))
+}
+
 fn source_object_string_downcast_arms(
     java_ty: &JavaType,
     decl: &TypeDecl,
@@ -21035,7 +21048,12 @@ fn source_object_string_downcast_arms(
         });
     let placement = source_object_protocol_storage_placement(decl, facts, representations);
     let shared = placement.is_implemented() && placement.shared();
-    let call = if let Some(method) = method {
+    let call = if source_has_selected_native_charset_text(decl, facts) {
+        // Final Charset.toString returns its retained name String, including
+        // when this SOURCE class has an unrelated Java to_string method.
+        // Rust ToString would allocate scalar text and lose that header.
+        "JavaArraysDeepToStringElement::java_object_display_result(value)".to_string()
+    } else if let Some(method) = method {
         if decl.kind == TypeKind::Interface
             && let RustType::Generic { base, args } = &storage_type
             && matches!(base.as_str(), "Box" | "std::boxed::Box" | "std::rc::Rc" | "std::sync::Arc" | "Rc" | "Arc")
@@ -21960,7 +21978,9 @@ fn collect_source_erased_object_to_string_downcasts(
             matches!(member, Member::Method(method) if crate::java_signature::source_method_rust_name(method) == "to_string")
         }) && !source_type_has_effective_java_to_string(ty, program);
         let placement = source_object_protocol_storage_placement(ty, facts, representations);
-        if has_to_string_name_collision && !(placement.is_implemented() && placement.shared()) {
+        if has_to_string_name_collision && !(placement.is_implemented() && placement.shared())
+            && !source_has_selected_native_charset_text(ty, facts)
+        {
             // A Java method named to_string is not Object.toString. Without
             // an original owning header neither its payload Display nor an
             // invented identity suffix can implement the inherited protocol.
@@ -22119,6 +22139,14 @@ pub(crate) fn source_java_hash_protocol_is_supported(
     representations: &RepresentationPlan,
     signatures: &crate::signature::SignaturePlan,
 ) -> bool {
+    // The certified embedded Charset base inherits a final name-based hash.
+    // No SOURCE override does not mean Object identity. Keep this capability
+    // unpublished until its native inherited operation is implemented.
+    if signatures.field_shape(&ty.name, "__java_super")
+        .is_some_and(|shape| matches!(shape.view, crate::slot_shape::ViewShape::NativeCharsetBase(_)))
+    {
+        return false;
+    }
     if !matches!(ty.kind, TypeKind::Class | TypeKind::Record)
         || ty.modifiers.contains(&Modifier::Abstract)
         || !matches!(
@@ -27349,6 +27377,28 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             crate::native_operation_backend::default_member(&owner, inherited.method_name(), 1, &[], facts))
     }
 
+    /// Certified SOURCE Charset text is lowered through its retained base
+    /// state. Global call-spelling discovery must not invent an opaque facade
+    /// implementation on that SOURCE owner. This excludes placeholders only;
+    /// actual invocation still requires its original/current METHOD proof.
+    fn source_owns_selected_native_charset_text_surface(
+        &self, facts: &FactSet, representations: &RepresentationPlan,
+        ty: &TypeDecl, program: &Program, source_context_program: &Program,
+        inherited: &crate::inherited_members::ExternalInheritedInstanceMethod,
+    ) -> bool {
+        let Some((current_facts, current_representations)) = self.native_definition_universe else { return false; };
+        if !std::ptr::eq(current_facts, facts) || !std::ptr::eq(current_representations, representations)
+            || inherited.fact().provenance != FactProvenance::BuiltinExternalModel
+            || inherited.arg_count() != 0 || inherited.fact().arg_count != Some(0)
+            || !matches!(inherited.declaring_type(), "Charset" | "java.nio.charset.Charset")
+            || !matches!((inherited.method_name(), inherited.rust_name()),
+                ("name", "name") | ("toString" | "to_string", "to_string"))
+            || ![program, source_context_program].into_iter().any(|program|
+                representations.current_source_owner_in_program(&ty.name, facts, program) == Some(ty.name.as_str()))
+        { return false; }
+        source_has_selected_native_charset_text(ty, facts)
+    }
+
     /// A registered native callback definition is not an opaque Java object
     /// facade. This prevents global Object-method spelling discovery from
     /// installing a false-returning equals body. Actual equals invocations
@@ -27470,7 +27520,9 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 }
                 if self.source_owns_modeled_interface_object_surface(
                     facts, representations, ty, program, source_context_program, &inherited,
-                ) || self.source_owns_selected_native_composition_surface(facts, representations, ty, &inherited) { continue; }
+                ) || self.source_owns_selected_native_composition_surface(facts, representations, ty, &inherited)
+                    || self.source_owns_selected_native_charset_text_surface(facts, representations, ty, program, source_context_program, &inherited)
+                { continue; }
                 let (return_rust, unmodelled_return) =
                     self.external_inherited_method_return(facts, representations, &inherited);
                 let method_body = if unmodelled_return {
@@ -27557,7 +27609,9 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 }
                 if self.source_owns_modeled_interface_object_surface(
                     facts, representations, ty, program, source_context_program, &inherited,
-                ) || self.source_owns_selected_native_composition_surface(facts, representations, ty, &inherited) { continue; }
+                ) || self.source_owns_selected_native_composition_surface(facts, representations, ty, &inherited)
+                    || self.source_owns_selected_native_charset_text_surface(facts, representations, ty, program, source_context_program, &inherited)
+                { continue; }
                 let (return_rust, unmodelled_return) =
                     self.external_inherited_method_return(facts, representations, &inherited);
                 let method_body = if unmodelled_return {

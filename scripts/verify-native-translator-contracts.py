@@ -1755,6 +1755,30 @@ COHORTS['native-unmodifiable-membership'] = {
     'native_unmodifiable_collection_contracts': None,
     **COHORTS['native-source-throwable-getter-super'],
 }
+
+# Final SOURCE Charset accessors and inherited text. These do not admit owning
+# Charset widening, coder factories or the unfinished name-based equals/hash.
+COHORTS['native-charset-text-diagnostic'] = {
+    'native_charset_accessor_contracts': None,
+    **COHORTS['native-charset-base-construction-diagnostic'],
+}
+UNIT_ONLY_COHORTS.add('native-charset-text-admission')
+COHORTS['native-charset-text-admission'] = {}
+UNIT_CONTRACTS['native-charset-text-admission'] = [
+    *('lower::native_charset_text::contracts::' + name for name in (
+        'original_source_charset_final_accessors_project_retained_name_header',
+        'original_source_charset_accessor_completes_fallible_receiver_once_before_null_check',
+        'source_charset_accessor_rejects_changed_body_emitting_frame_and_backend',
+        'source_charset_text_does_not_publish_default_object_equals_or_hash',
+        'source_charset_erased_text_registries_use_checked_unshared_header_projection',
+        'source_charset_facade_discovery_does_not_invent_native_text_stubs',
+    )),
+    *('lower::source_throwable_display::contracts::' + name for name in (
+        'inherited_throwable_text_uses_original_owner_and_logical_native_base',
+        'inherited_throwable_text_uses_checked_owning_source_virtual_getters',
+    )),
+    'lower::source_producer_object_factory::tests::named_factory_retains_current_header_class_and_checked_deferred_object_operations',
+]
 # Unchanged compiled producer; test/recipe-only native replay after the unit gate.
 COHORTS['native-unmodifiable-membership-runtime'] = dict(COHORTS['native-unmodifiable-membership'])
 UNIT_CONTRACTS['native-unmodifiable-membership'] = [

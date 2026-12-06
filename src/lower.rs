@@ -98,6 +98,8 @@ mod source_object_text;
 mod native_throwable_constructor;
 #[path = "lower_native_charset_base.rs"]
 mod native_charset_base;
+#[path = "lower_native_charset_text.rs"]
+mod native_charset_text;
 #[path = "lower_source_throwable_upcast.rs"]
 mod source_throwable_upcast;
 #[path = "lower_native_throwable_text.rs"]
@@ -2773,7 +2775,8 @@ fn collect_source_object_to_string_fallback_items(
             && !source_throwable_display::requires_owning_text(ty, ctx)
         {
             let mut method = source_object_to_string_fallback_function();
-            if let Some(value) = source_throwable_display::inherent_expr(ty, ctx) {
+            if let Some(value) = native_charset_text::inherited_expr(ty, ctx)
+                .or_else(|| source_throwable_display::inherent_expr(ty, ctx)) {
                 method.return_type = Some(rust_type_for_java_type_with_facts(&JavaType::String, ctx.facts));
                 method.body = vec![RustStmt::Return(Some(value))];
             }
@@ -2848,7 +2851,8 @@ fn source_object_display_string_expr(ty: &TypeDecl, ctx: LowerCtx) -> RustExpr {
     else {
         // An ordinary Java to_string() is a separate callable. Select the
         // certified native Throwable projection without Rust method lookup.
-        let inherited = source_throwable_display::inherent_expr(ty, ctx);
+        let inherited = native_charset_text::inherited_expr(ty, ctx)
+            .or_else(|| source_throwable_display::inherent_expr(ty, ctx));
         if inherited.is_none() && type_declares_zero_arg_rust_method(ty, "to_string") {
             // Java calls use the owning reference protocol. A borrowed raw
             // Rust payload cannot recover that original Object identity and
@@ -4827,6 +4831,8 @@ fn source_native_sequence_provider_impl_item(ty: &TypeDecl, ctx: LowerCtx<'_>, s
         let (call, required) = source_protocol_method_call(ty, owner, method, &rust_method, vec![], ctx, false, runtime_fragments)?;
         for bound in required { if !bounds.contains(&bound) { bounds.push(bound); } }
         format!("({call}).into_java_erased_object_string_result().map(|text| text.map(Into::into))")
+    } else if let Some(text) = source_charset_text_protocol_body(ty, ctx) {
+        format!("({{ {text} }}).map(Some)")
     } else {
         bounds.push(format!("{target}: JavaHashCode"));
         format!("JavaHashCode::java_hash_code_result(self).map(|hash| Some(format!(\"{{}}@{{:x}}\", {:?}, hash).into()))", source_object_java_class_name(ty, ctx))
@@ -4890,6 +4896,8 @@ fn source_native_appendable_impl_item(ty: &TypeDecl, ctx: LowerCtx<'_>, runtime_
         let (call, bounds) = source_protocol_method_call(ty, owner, method, &rust_method, vec![], ctx, false, runtime_fragments)?;
         for bound in bounds { if !where_bounds.contains(&bound) { where_bounds.push(bound); } }
         format!("({call}).into_java_erased_object_string_result().map(|text| text.map(Into::into))")
+    } else if let Some(text) = source_charset_text_protocol_body(ty, ctx) {
+        format!("({{ {text} }}).map(Some)")
     } else {
         where_bounds.push(format!("{target}: JavaHashCode"));
         format!("JavaHashCode::java_hash_code_result(self).map(|hash| Some(format!(\"{{}}@{{:x}}\", {:?}, hash as u32).into()))", source_object_java_class_name(ty, ctx))
@@ -5523,6 +5531,25 @@ fn source_map_entry_adapter_item_for_type(ty: &TypeDecl, ctx: LowerCtx<'_>) -> O
     ))
 }
 
+/// Read a certified final Charset name through the actual SOURCE header.
+/// No Java callback is invoked while a payload guard exists. This capability
+/// is text only; it grants neither Charset widening nor equals/hash export.
+fn source_charset_text_protocol_body(ty: &TypeDecl, ctx: LowerCtx<'_>) -> Option<String> {
+    let placement = source_shared_storage_placement(&ty.name, ctx);
+    let receiver = if !placement.shared() { "self" }
+        else if placement.interior_mutable() && placement.sync() {
+            "self.as_ref().lock().expect(\"Java shared object mutex poisoned\")"
+        } else if placement.interior_mutable() { "self.as_ref().borrow()" }
+        else { "self.as_ref()" };
+    let text = native_charset_text::inherited_on_payload(ty, RustExpr::raw_leaf(receiver), ctx)?;
+    Some(format!("Ok::<JavaLogicalString, JavaException>(({}).into())", emit::emit_expr(&text)))
+}
+
+fn source_has_native_charset_base(ty: &TypeDecl, ctx: LowerCtx<'_>) -> bool {
+    ctx.signatures.field_shape(&ty.name, "__java_super")
+        .is_some_and(|shape| matches!(shape.view, ViewShape::NativeCharsetBase(_)))
+}
+
 /// Java classes that inherit `Object.equals` are legal hash keys and compare
 /// by reference identity. Their Rust payload structs may derive structural
 /// `PartialEq` for unrelated lowering needs, so implement the map-key contract
@@ -5558,6 +5585,8 @@ fn source_java_display_impl_item_for_type(ty: &TypeDecl, ctx: LowerCtx<'_>, runt
             format!("({call}).into_java_erased_display_result()"),
             bounds,
         )
+    } else if let Some(body) = source_charset_text_protocol_body(ty, ctx) {
+        (body, vec![])
     } else if let Some(body) = source_throwable_display::protocol_body(ty, ctx) {
         (body, vec![])
     } else if crate::stdlib::source_java_hash_protocol_is_supported(
@@ -5824,6 +5853,9 @@ fn source_object_equals_formal(owner:&TypeDecl,method:&MethodDecl,ctx:LowerCtx<'
     }
 }
 fn source_object_equals_operation<'a>(ty:&'a TypeDecl,ctx:LowerCtx<'a>)->Option<Option<(&'a TypeDecl,&'a MethodDecl)>>{
+    // Charset's final equals is name-based across native/SOURCE classes.
+    // Absence of a SOURCE declaration cannot grant Object identity semantics.
+    if source_has_native_charset_base(ty, ctx) { return None; }
     if ty.compiler_anonymous_origin.is_some()||ctx.facts.original_object_equals_context.is_some(){return source_java_canonical_equals_selected(ty,ctx);}
     match crate::representation_lowering::source_hierarchy_equals_method(ty,ctx.support_local_type_program,ctx.facts){
         Some(operation)=>Some(Some(operation)),
@@ -5959,6 +5991,7 @@ fn source_producer_bridge_canonical_factory(
     }
 }
 fn source_java_canonical_equals_selected<'a>(ty:&TypeDecl,ctx:LowerCtx<'a>)->Option<Option<(&'a TypeDecl,&'a MethodDecl)>>{
+    if source_has_native_charset_base(ty, ctx) { return None; }
     use crate::original_java_authority::{VerifiedObjectEqualsContext,VerifiedObjectEqualsDispatch};
     let selected=if let Some(origin)=&ty.compiler_anonymous_origin {
         if !anonymous_current_body_and_static_bindings_match(ty,ctx){return None;}
@@ -5981,6 +6014,7 @@ fn source_java_canonical_equals_selected<'a>(ty:&TypeDecl,ctx:LowerCtx<'a>)->Opt
 // Hash selection is an original virtual-operation receipt, not the legacy
 // hashCode/hash_code spelling inventory or availability of a JavaHashCode impl.
 fn source_java_canonical_hash_selected<'a>(ty: &'a TypeDecl, ctx: LowerCtx<'a>) -> Option<Option<(&'a TypeDecl, &'a MethodDecl)>> {
+    if source_has_native_charset_base(ty, ctx) { return None; }
     use crate::original_java_authority::{VerifiedObjectHashContext, VerifiedObjectHashDispatch};
     let selected = if let Some(origin) = &ty.compiler_anonymous_origin {
         if !anonymous_current_body_and_static_bindings_match(ty, ctx) { return None; }
@@ -41556,6 +41590,7 @@ fn lower_expr_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value, _)) = native_charset_text::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_throwable_text::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_throwable_init_cause::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_primitive_array_cast::lower(expr, env, ctx, refinements) { return value; }
@@ -71319,6 +71354,7 @@ fn preferred_planned_or_external_call_result_shape(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
+    if let Some(actual) = native_charset_text::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_throwable_text::shape(expr, ctx) {
         return Some(actual);
     }
@@ -71433,6 +71469,7 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = native_charset_text::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_throwable_text::shape(expr, ctx) { return actual; }
     if let Some(actual) = source_object_text::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = source_default_object_string_call_shape(expr, env, ctx) { return actual; }
@@ -97537,6 +97574,9 @@ fn lower_expr_for_slot_with_refinements_impl(
         .or_else(|| native_primitive_array_cast::lower_factory(expr, env, ctx, refinements))
         .or_else(|| native_primitive_array_cast::lower_copy(expr, env, ctx, refinements))
     { return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts); }
+    if let Some((value, actual)) = native_charset_text::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some((value, actual)) = native_throwable_text::lower(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
@@ -130295,7 +130335,8 @@ fn source_default_object_string_receiver_shape(
         {
             return None;
         }
-    } else if !source_throwable_display::selected(owner, ctx)
+    } else if !native_charset_text::selected(owner, ctx)
+        && !source_throwable_display::selected(owner, ctx)
         && !crate::stdlib::source_java_hash_protocol_is_supported(
             owner,
             ctx.support_local_type_program,

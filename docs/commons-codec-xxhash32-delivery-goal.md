@@ -1,5 +1,11 @@
 # Proposed next delivery: Commons Codec XXHash32
 
+Latest preserved Hex work: the checked SOURCE Charset accessor/text batch passes
+nine compiler contracts, twelve native/preservation cases, complete Hex closure
+compilation with 15,935 exact rows and BinaryCodec preservation with 6,633 rows.
+Hex remains incomplete; see `commons-codec-hex-charset-text-checkpoint.txt` for
+the owning-reference/factory redesign still required. XXHash32 remains next.
+
 Renewed selection, 2026-12-06: XXHash32 remains the next requested corpus.
 Another create_goal attempt was rejected because the unfinished Hex goal still
 exists. The service provides no objective replacement operation. Clear that

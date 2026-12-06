@@ -1,0 +1,150 @@
+COMMONS CODEC HEX: KNOWN SOURCE CHARSET TEXT CHECKPOINT, 2026-12-06
+
+Hex remains incomplete. This batch repairs final name/toString accessors and
+inherited text on known compiled SOURCE Charset subclasses. It does not supply
+ordinary owning Charset widening, coder factories or successful coder objects.
+It follows the generated-code entry audit in
+docs/commons-codec-hex-charset-accessor-entry-audit.md and the construction/state
+foundation committed as 5f918cc. Pinned Java and generated algorithms are untouched.
+
+IMPLEMENTATION
+- lower_native_charset_text joins exact original METHOD selection (CLASS,
+  java.base, Charset owner, public/final/nonstatic, exact String descriptors)
+  to the current emitting executable/body, actual SOURCE declaration, certified
+  embedded field and final local/sync physical schema. It validates complete
+  current declaration bodies independently for inherited text emission.
+- Receiver producers complete once, before null checking and payload access.
+  The base accessor clones the original JavaString header while a short payload
+  borrow/lock exists. No UTF16 reconstruction, interning or name-to-codec lookup.
+  Implicit/this/super and typed/field/borrowed/fallible constructor receivers use
+  the same operation. Physical result and slot-directed lowering agree.
+- Raw SOURCE fallback/Display, owning display, sequence/appendable providers and
+  producer text requests share the certified inherited projection. Unshared and
+  shared erased text registries request its actual hard trait companion rather
+  than Rust scalar formatting. Missing companions remain compilation failures.
+- External-super facade discovery excludes only certified builtin zero-arity
+  Charset name/toString surfaces in both inherited-method discovery loops. This
+  removes invented placeholders beside real operations; it grants no execution.
+- A distinct ordinary Java to_string() remains callable. It cannot replace
+  inherited final Java toString or trigger the old borrowed Object-text refusal
+  on a certified Charset projection.
+- Generic Object identity equals/hash/map implementations and canonical factory
+  selection are withheld for the NativeCharsetBase field schema. Charset's final
+  name-based equals/hash are implementation work, not Object defaults. Java ==
+  remains allocation identity. This is not a complete Object/Charset export grant.
+- Valid platform-facade subclasses have CorpusAnalysis representation provenance.
+  The code uses the checked current-owner/namespace/census/override query and
+  exact emitted syntax, not the unrelated ParsedSource representation label.
+
+CURRENT VERIFIED PRODUCER
+Normal CLI:
+/big/temp/codec-charset-text-native-build-20261206-r2/target/debug/new-java2rust
+SHA256 5a725d19911474d7543108763914f33bd81f23dbcf65ef419390f6e83cab30d4
+Regular library in the same target/debug directory: libnew_java2rust.rlib
+SHA256 68427387ec3e3e9c73e1154b0d14cb01e9e7709077a31ec4aa5a9ea0f568e8c9
+Actual standalone libtest environment: RUST_MIN_STACK=8388608. Heavy builds were
+serial on /big/temp. Native harnesses disable PATH/JAVA_HOME; Java is a separate
+oracle/preparation process. No JVM/JNI/Java production fallback was introduced.
+
+NINE COMPILER CONTRACTS PASS
+.tmp/codec-charset-text-admission-20261206-r5/RESULT.json
+SHA256 6a5385f00831bd79b4004ecbe030670723548dbea9e67f753cc86df1933552cc
+Status PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE; final guards equal; children
+reaped. Six new contracts cover original/current selection, required/nullable
+receiver completion, stale body/frame/backend refusals, text registries, facade
+discovery and absence of false identity capabilities. Three existing SOURCE
+Throwable/producer Object text contracts preserve neighboring behavior.
+
+TWELVE NATIVE / PRESERVATION CASES PASS
+.tmp/codec-charset-text-native-20261206-r2/RESULT.json
+SHA256 cf757d38f70710259ff0a482a6bd5e203abc790ced7521f2bdc6123021947fe4
+Status PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE; guards/reaping true.
+Two new original-Java/native probes exercise fresh-name header identity,
+implicit/this/super, nullable/effectful receivers, checked producer failure order,
+inline constructors, mutable/immutable owners, fields and escaped names, ordinary
+to_string collision, String.valueOf and synchronized retained globals. Actual
+generated Probe uses Rc<RefCell> + JavaLocalCharsetBaseState; Frozen/Collision use
+unshared local state; SynchronizedProbe uses Arc<Mutex> + JavaSyncCharsetBaseState.
+Independent review found no SOURCE Charset accessor placeholders or incorrect
+equals/hash/map/canonical-factory impls on those four owners.
+Ten preserved cases cover charset exceptions, base construction, Throwable
+getters/super/deferred cause text, Codec String, Ranking and RNG defaults.
+
+FRESH COMPLETE HEX CLOSURE AND STRICT V5 PARITY PASS
+/big/temp/codec-hex-full-baseline-20261206-charset-text-r2/RESULT.json
+SHA256 d5df36dd12cf7e5767cc1847edf8c317b3ce90318c7c9853bd00d3eb2e3a0dd6
+Status COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE.
+Exact ten production files plus unchanged CodecHexOracle.java, independent
+original javac/census: 65 production + 41 observer declarations, 11 inputs,
+zero resources and zero Rust errors. Complete output only; guards/reaping true.
+/big/temp/codec-hex-full-parity-20261206-charset-text-r2/RESULT.json
+SHA256 a5c73cfd055a45d0d998d18a052a3771a4d2fa6036348e2217295c957a8e0c4d
+Status PASS_CODEC_HEX15935_DIAGNOSTIC_NOT_BODY_ADMISSION: 15,935 exact rows,
+same authenticated producer pair, final guards equal and all children reaped.
+.tmp/codec-hex-charset-text-r2-declaration-ledger.json
+SHA256 43df7c6d4f4c61c490f72ed724e64e154484f30427be568b8919bba34ad1011d
+All original production declaration IDs retained, nine explicit adapters;
+production ID-set SHA256 unchanged:
+5d0ec8e02bf8cb2a6dff43edda63f5fe2f1de70b1881f175979052240e2e84bf.
+Cross-reference/parity are diagnostic evidence, not body/runtime admission.
+
+FRESH BINARYCODEC PRESERVATION PASS
+/big/temp/codec-binary-preservation-baseline-20261206-charset-text-r2/RESULT.json
+SHA256 c752714ddd78fd1d2060355ee27e25d3f8d22a5928d75922d80efa576b641ad8
+Complete nine-file production packet plus unchanged CodecBinaryOracle.java
+compiles with the same normal pair, guarded inputs and terminal children.
+/big/temp/codec-binary-preservation-parity-20261206-charset-text-r2/RESULT.json
+SHA256 60621a2ac964c8cf78d84b7761aafa566f86a92b3e4a382e2afc0b615ee98eeb
+Status PASS_CODEC_BINARY6633_DIAGNOSTIC_NOT_BODY_ADMISSION: 6,633 exact rows;
+final guards equal and all started children reaped.
+
+FAILURE HISTORY IS PRESERVED
+- Admission r1 could not create /big/temp under the ordinary sandbox; no build
+  result was claimed. Authorized escalated runs use the requested temp disk.
+- Admission r2 rejected valid CorpusAnalysis representations; r3 isolated two
+  test assumptions (required producer ABI and nested owner test-helper lookup).
+  Explicit null-return ingress and a top-level unit owner fixed the test setup;
+  nested SOURCE classes remain covered by both native probes. r4 passed seven
+  contracts before later stdlib fixes; it is not the final nine-test receipt.
+- Native r1 compiled the producer but both generated packets failed: invented
+  inherited facade placeholders duplicated real text; the domains packet also
+  hit two unshared collision-registry refusals. Original failing sources, output
+  and receipts remain under the r1 work/build roots. Final r2 repairs the actual
+  producers, not generated output. No failed receipt was relabeled as passing.
+
+REMAINING GOAL / NEXT ARCHITECTURAL BATCH
+Known SOURCE Charset references still require a cross-function carrier redesign.
+Use a Clone-only local/sync reference with Builtin(&'static JavaCharsetObject)
+and retained SOURCE-header arms. The six StandardCharsets constants can remain
+const builtin values without Copy. Sync->Local must retain the terminal owner;
+no Rc->Arc payload copy or name-based promotion. Keep the embedded base separate.
+Adapt source_number_access_plan's original/current/exact-companion publication,
+using the checked SOURCE identity query rather than its provenance restriction.
+Change producers, slot/domain rendering, fields, arguments, returns, arrays,
+captures, metadata/downcasts and original reference operations together. Native
+final equals/hash must compare genuine Charset names across builtin/SOURCE
+objects while == remains distinct. The finite 173-builtin runtime class policy
+cannot simply be reused for a carrier containing known SOURCE owners.
+
+Replace the profile-only JavaStringCharsetInput boundary with checked real
+encoder/decoder acquisition (or equivalent real builtin/SOURCE operations),
+covering String getBytes/byte constructors, writers and ByteArrayOutputStream.
+A SOURCE named UTF-8 may throw or return another coder: only a Builtin arm grants
+a native profile. Publish adapters only after their actual companions exist.
+Use CodecHexKnownCharsetOracle for factory counts, exact Error identity,
+empty-input ordering and consumed ByteBuffer positions. Throwing-factory parity
+would not prove successful coder transport/state/encodeLoop/decodeLoop support.
+Those are native implementation tasks; opaque facades are not executable coders.
+
+Other open items from the base-layout checkpoint remain: nonnull alias arrays,
+aliases Set ordering/concurrency, SOURCE parent constructors, prepared reference
+defaults, ICNE fourth getter/callback endpoints, registry exception input-header
+identity, selected shared runtime/data admission and whole-scope path coverage.
+No unqualified whole-Hex completion is claimed. Arbitrary future untranslated
+provider code is a separate missing-executable-input capability, never Java fallback.
+
+No live processes at this checkpoint. Preserve unrelated unverified array-erasure
+fixture/test and ONLY its separate verifier registration line. Exclude scratch
+receipts, builds and pinned inputs from commits. User-selected next corpus remains
+XXHash32; its saved objective needs the unfinished Hex service goal cleared before
+installation. Do not mark Hex complete to switch targets.
