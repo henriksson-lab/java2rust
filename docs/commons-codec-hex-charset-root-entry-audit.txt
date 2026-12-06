@@ -143,11 +143,10 @@ name/getClass/reference identity/cast back to the same Known header.
    retains its separate synchronized/infallible deployment contract until repaired.
    Escaping decoder input requires an owning mutable array view, not a read loan.
 
-NEXT IMPLEMENTATION ENTRY GATE
-Audit a minimal successful factory packet as well as the existing throw-only
-Known packet before a coder repair campaign. Include a known factory delegating
-to a builtin coder and a SOURCE coder loop with observable counters/aliasing;
-these are callers/test inputs, never substitutes for Hex's pinned algorithms.
+SUCCESSFUL FACTORY ENTRY GATE (NOW MEASURED BELOW)
+The successful factory packet now includes a known factory delegating to a
+builtin coder and SOURCE coder loops with observable counters/aliasing.
+These are callers/test inputs, never substitutes for Hex's pinned algorithms.
 Census every newly eligible return type AND actual return operand before widening
 observations; run authenticated protocol-only preparation first if widening is
 needed. Establish actual generated failures and whole-path coder storage rewrites.
@@ -165,3 +164,71 @@ No production source or generated algorithm changed during this audit. No native
 SOURCE provider, successful coder, whole-Hex completion or service goal switch is
 claimed. XXHash32 remains the requested next corpus; the active Hex service goal
 still needs clearing before its saved replacement can be installed.
+
+SUCCESSFUL CODER MEASUREMENT, 2026-12-06
+Reusable caller: scripts/corpus-observers/CodecHexSuccessfulCharsetOracle.java
+SHA256 7feb6a54334edd5e5693b31b47dcf07c8831d72aabc2020c241878ca0ce755b8
+Delegating returns actual UTF-16LE coders. The SOURCE one-byte loop additionally
+encodes non-ASCII text through Hex's Object/String path as e9, distinct from UTF-8
+c3a9. It retains the decoder input buffer and checks original backing-array
+identity/mutation after decoding. Null-factory cases check empty decode skipping,
+empty encode invoking a factory, and nonempty decode failure before loop entry.
+The encoder explicitly overrides isLegalReplacement to avoid the default JDK
+constructor's extra decoder invocation. This is diagnostic coverage, not complete
+coder configuration/lifecycle/error-action acceptance.
+
+Original r1 passed three rows but used weaker ASCII examples. Revised r2 passes
+the stronger three rows with guards/reaping true:
+.tmp/codec-hex-successful-charset-original-20261206-r2/RESULT.json
+SHA256 d85c1dfa1aa626aa244e01bfd2d8759f29c8023a4a22f9adaa64d1eed82fbb38
+Independent JavacTask metadata-only preparation:
+.tmp/codec-hex-successful-charset-return-census-20261206-r1/RESULT.json
+SHA256 4518dbbc6a937325301d40d374d44c68c3010108c6411a375b8eb4398d4934db
+Eleven inputs, 122 rows, eight factory operand/branch rows, zero lexical binders.
+Conditional expression types are the declared CLASS CharsetEncoder/Decoder;
+their allocation branches are SOURCE LoopEncoder/LoopDecoder and null stays
+NULL. No profile widening occurred. This temporary helper's evidence is scoped
+to the current unique factory methods. It is not a general callable-provenance
+tool: lambda returns, inherited generic scopes and overload identity require
+explicit handling/refusal and full executable descriptors before wider reuse.
+
+Fresh authenticated native baseline using the same actual roles above:
+/big/temp/codec-hex-successful-charset-baseline-20261206-r1/RESULT.json
+SHA256 b487c8ab1059c25f82d5ffbce716115fd6cd4a5f60f566e4e15a8e2343b4e00c
+FAIL_DIAGNOSTIC_NOT_ACCEPTANCE; all eleven inputs generated, guards/reaping true.
+Original javac/TYPE binding passed unchanged profile; Rust compilation has 40
+errors. Independent census: 65 production + 32 observer declarations
+(5 types, 11 methods, 12 fields, 4 constructors), zero resources.
+Census SHA256 d89deaf600ce99f63463ce634e1c897f2ffe88e3d178f428a58f0ec683e346dc
+Generated observer SHA256
+12b432f0666c9da7798eb73ce41e39cd871ab1bf289d8f8222b0f9df63ab4ff4
+Exact owner-local excerpts and classified failures:
+.tmp/codec-hex-successful-charset-entry-20261206-r1-audit.json
+SHA256 cf2ffaf6643001e01dcf447be6e261127795a2c4169a676c9e2f3d34b7b48f8d
+
+Verified families: builtin factory methods absent; successful factory returns
+erased to Box<dyn Any> without charset access; nullable SOURCE factories mix
+Result with Option and erased success storage; protected coder construction and
+native initialization absent; CoderResult constants/factories unimplemented;
+CharBuffer and ByteBuffer scalar cursor APIs absent; SOURCE-to-Hex root mismatch.
+These confirm the cross-function/runtime redesign above. No native execution
+or parity result is claimed.
+
+CRITICAL ADDITIONAL SEMANTIC FAILURE
+Both generated SOURCE loops discard output.put writes. This is not included in
+the 40 Rust errors, and the summary reports zero no-op facade calls. Independent
+source tracing finds call_plan.rs's BufferPut selector uses a buffer leaf name
+and arity; call_lowering.rs lowers it to discard_value_projection(argument),
+dropping the receiver AST. This loses backing writes, exceptions, fluent return
+identity and possibly receiver evaluation. It also swallows bulk overloads and
+foreign/SOURCE buffer lookalikes. Do not equate no-op facade counts with complete
+algorithm admission.
+
+The next coherent local repair batch is scalar native ByteBuffer get/get(index)/
+put(byte) and CharBuffer get(index)/position/put(char), with exact typed ABIs and
+the generic BufferPut discard path removed. Unimplemented native bulk overloads
+must be explicitly refused, not silently synthesized. Preserve source/foreign
+dispatch. Focused tests must prove writes, cursor/identity, overflow/read-only
+state, receiver/argument order/nulls and rejection of unmatched overloads. This
+batch supports genuine coder execution; it does not replace the required coder
+object, factory/root, callback and lifecycle work.
