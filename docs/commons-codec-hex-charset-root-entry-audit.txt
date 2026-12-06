@@ -1,0 +1,167 @@
+Hex SOURCE Charset root entry audit, 2026-12-06
+
+STATE AND ENTRY EVIDENCE
+Hex remains incomplete. The last compiling repair commit is ce265cf. Its ordinary
+Hex closure compiles and its V5 observer matches 15935 rows, as recorded in
+commons-codec-hex-charset-reference-checkpoint.txt. This audit is a fresh failing
+known-subclass measurement, not another native success or whole-Hex admission.
+
+Current baseline:
+/big/temp/codec-hex-known-charset-baseline-20261206-reference-r3/RESULT.json
+SHA256 8698fb4249a1ff720c5e62cb001210bff8e317b07fd51597f4556192a1337356
+Status FAIL_DIAGNOSTIC_NOT_ACCEPTANCE; final guards/reaping true.
+CLI /big/temp/codec-charset-reference-native-build-20261206-r3/target/debug/new-java2rust
+SHA256 71b684253f68bf1bd6dd88aa199dd53c8d92702c11138cf1a09b11f280ef6496
+Regular rlib, same target/debug/libnew_java2rust.rlib:
+SHA256 3d92cf95ee82f55542551e4b88627626d622800f29ea05d0544cb40c588183a6
+Both actual roles and all 651 unique compiled source dependencies were checked.
+
+The first launch stopped at the provenance gate before emission: the newly
+committed reference checkpoint was absent from the producer source snapshot.
+Only that document was approved as a recipe delta; no compiled input changed.
+.tmp/codec-hex-known-charset-reference-r3-approved-recipe-delta.json
+SHA256 a30e8c5ebdd9039105d68b886184d1b71ed436c64908312dfdc060b11b906d59
+The stopped launch created no output receipt/tree. The subsequent authenticated
+launch completed normally and retained the generated Rust compile failure.
+
+Independent javac and census passed on the exact ten production files plus
+scripts/corpus-observers/CodecHexKnownCharsetOracle.java; zero resources.
+Census SHA256 474419aa6a7e44d4c0bd0e7e2cdd4c48973a26cad3fb75c9e00faff3ecbc9f52
+65 production declarations, 11 observer declarations, one derived analyzed
+member, eleven inputs, source spans independently replayed. No observation
+profile widening was needed or performed.
+
+All eleven units generated (90136ms). Assembly took 137946ms and Cargo check
+7032ms. Exactly one Rust error remains: E0308 at the observer's call to
+Hex::new_charset. Expected JavaNioCharsetCharset, actual Rc<RefCell<Known>>.
+compile.log SHA256
+f1bb5c13da12be545e0ffab30840b9e4a31baf66da495be3a71764ed0a71701f
+
+Generated assembled owners:
+translation/generated-crate/src/generated/00001_CodecHexKnownCharsetOracle.rs
+SHA256 f9c64ac0e2fc406b8d7256ede9ff62c34d48cdffd5f0155379b1d88e19ba0707
+translation/generated-crate/src/generated/00009_Hex.rs
+SHA256 34cf261967d4dd3cf0dad60abfd0c4e903ec563503b96870116cb436c93ee6e2
+Paths above are relative to the baseline directory. Locate the source owner's
+implementation before inspecting a method; preassembly copies contain many
+runtime helpers and have different line numbers.
+
+Known's real payload includes JavaLocalCharsetBaseState. Construction validates
+the retained name and aliases. Actual new_encoder_with_outer and
+new_decoder_with_outer companions retain Rc<RefCell<Known>>, update its counter
+and throw its original SIGNAL. Hex's constructor, charset field and getter still
+use the builtin descriptor. No SOURCE JavaCharsetAccess adapter/export permission
+has been installed. The summary retains 163 unmodelled types, 28 call sites,
+21 no-op facade methods (zero observed calls), and 59 unmodelled upcasts. A single
+Rust error is not evidence that a single fix completes native delivery.
+
+Separate original-Java replay:
+.tmp/codec-hex-known-charset-reference-r3-original-replay.json
+SHA256 67375f7e3ef4921527f5eb067f94b6948a7213a8749299c7359ff8a085f1b9a5
+PASS, seven exact expected rows, exit0, direct child reaped. Java19.0.2 with
+-Xss8m and RUST_MIN_STACK=8388608. Java executable/modules/release, the observer,
+all eleven staged sources and all ten classfiles were guarded before/after.
+The original retains the exact custom object, skips decoder creation for empty
+decode, invokes the encoder for empty encode, propagates the same Error sentinel,
+and consumes ByteBuffer input before factory failure. There is NO native execution
+or Java/native parity result for this packet.
+
+COORDINATED REWRITE AND GATES
+This is a representation/framework change with cross-function ABI propagation,
+not an isolated leaf emission repair. Independent reviews traced:
+Known -> make():Charset -> Holder constructor/field -> get():Charset ->
+name/getClass/reference identity/cast back to the same Known header.
+
+1. Keep certified NativeCharsetBuiltin values separate from solved owning root
+   views. Do not globally change every logical Charset spelling into a wrapper:
+   current String, writer, Object and Class provider recipes still use the leaf.
+   Propagate a distinct root view along actual SOURCE ingress and connected
+   return/parameter/field/getter slots, including nullable/nested paths.
+   signature.rs's native_number_reference_slots and forward-value policy are
+   useful analogues, not authority to add Charset to unrelated alias families.
+   Static builtin defaults need a synchronized physical value; local holders
+   retain local owners. Sync-to-local conversion retains the same Arc; no local
+   owner can become synchronized by copying its payload or declaring unsafe Send.
+
+2. Share native_charset_text::checked_projection as a typed Result proof.
+   inherited_on_payload returning Some is insufficient: that expression can be
+   a compile_error. Check the current prepared SOURCE declaration/body, actual
+   emitted payload, unique certified __java_super field, current backend and
+   canonical header/domain. Valid CorpusAnalysis provenance is not SOURCE drift.
+   Emit JavaCharsetAccess for the actual Rc/Arc header, not its payload/base.
+   name clones the retained String under a short base read; class forwards the
+   actual compiled SOURCE class token; Any owns/borrows the original header;
+   identity uses its existing Rc/Arc pointer. Release loans before callbacks.
+
+3. Mint ReferenceReady only after appending the actual adapter. The declaration
+   inventory/layout catalogue is not executable export permission. Do not copy
+   Number's discarded _number_access receipt. Use a whole-packet adapter/export
+   prepass or collect explicit demands and validate them before accepting output;
+   per-owner receipts created after callers are lowered are insufficient.
+   Named checked exporters can make missing implementations fail compilation,
+   but their availability still needs the actual append/receipt integration.
+
+4. IMPORTANT REVIEW CORRECTION: an Access-only erased root loses the factory
+   capability needed later by String conversion. The current runtime wrappers
+   are preparation, not permission to export ordinary persisted SOURCE roots.
+   Before production root export, retain a complete required factory vtable,
+   for example JavaCharsetOps: JavaCharsetAccess with required encoder/decoder
+   methods and no fallback defaults. ReferenceReady is distinct from FactoryReady.
+   FactoryReady needs exact original emitted companions AND a representable
+   success-return transport. Never reconstruct capability from the charset name,
+   a metadata table or an unverified Any downcast.
+
+5. The existing factory companion ABI exposes an additional concrete prerequisite:
+   Result<CharsetEncoder,JavaException> / Result<CharsetDecoder,JavaException>.
+   These inhabited facade success types cannot be adapted to a real native coder
+   just because this particular Java body always throws. A question-mark or map
+   still requires a valid success conversion. Under the current representation,
+   implement genuine coder return transport before declaring FactoryReady.
+   A general authenticated abrupt-only physical ABI Result<Infallible,E> could
+   alternatively remove the success branch by exhaustive elimination, but would
+   require completion analysis, signature/companion inventory and caller changes.
+   No such ABI is established. Do not add an Ok=>panic branch, fabricated coder,
+   default error or unreachable placeholder to make the test pass.
+
+6. SOURCE-to-root conversion must complete a fallible producer once, retain its
+   canonical header, and require the emitted exporter receipt. Builtin-to-root
+   uses explicit from_builtin; root-to-root uses Clone or lossless sync-to-local
+   From. Root name/Class/identity/casts need shape-aware consumers; the current
+   external_original_reference_provider DefaultNativeCharset operations hardcode
+   JavaNioCharsetCharset and cannot authorize wrapper operations. Downcast must
+   recover and clone the actual canonical header. Object membership/final
+   equals/hash/text need their own executable proofs before admission.
+
+7. JavaStringCharsetInput resolution remains callback-free and retains the full
+   factory-capable owner. Conversion invokes its actual owning companion after
+   dropping payload/base/registry loans. Factory null returns are legal and must
+   cause NPE at the original later configuration use, not at an invented earlier
+   check. Preserve original Error identity, empty behavior and array read order.
+   Native kernels alone are not CharsetEncoder/Decoder objects: implement real
+   original charset/identity, configuration/replacements/actions, ratios, lifecycle,
+   loop/buffer semantics and successful SOURCE coder transport. OutputStreamWriter
+   retains its separate synchronized/infallible deployment contract until repaired.
+   Escaping decoder input requires an owning mutable array view, not a read loan.
+
+NEXT IMPLEMENTATION ENTRY GATE
+Audit a minimal successful factory packet as well as the existing throw-only
+Known packet before a coder repair campaign. Include a known factory delegating
+to a builtin coder and a SOURCE coder loop with observable counters/aliasing;
+these are callers/test inputs, never substitutes for Hex's pinned algorithms.
+Census every newly eligible return type AND actual return operand before widening
+observations; run authenticated protocol-only preparation first if widening is
+needed. Establish actual generated failures and whole-path coder storage rewrites.
+Do not claim a reference-only adapter closes owning migration or Hex conversion.
+
+Focused acceptance must cover local/synchronized holders, nullable values,
+fallible factories evaluated once, mutation after casts, equal names on distinct
+objects, same original header across sync-to-local conversion, and rejected stale
+body/schema/backend/export proofs. Then run one coherent normal producer/native
+component and broad Hex compile/parity cycle; keep heavy builds serial and retain
+the established 8MiB standalone stack recipe. Preserve accepted corpus checks and
+the unrelated unverified array-erasure experiment.
+
+No production source or generated algorithm changed during this audit. No native
+SOURCE provider, successful coder, whole-Hex completion or service goal switch is
+claimed. XXHash32 remains the requested next corpus; the active Hex service goal
+still needs clearing before its saved replacement can be installed.

@@ -1,5 +1,13 @@
 # Known compiled Charset boundary, 2026-12-05
 
+Current entry audit (2026-12-06): the authenticated producer whose compiled inputs
+match `ce265cf` generates
+the complete known-subclass packet, but native compilation still fails at one
+SOURCE-header-to-builtin-Charset argument. A separate original-Java replay passes
+all seven expected rows. Owning roots and factory/coder transport remain open;
+see [the coordinated rewrite audit](commons-codec-hex-charset-root-entry-audit.txt).
+The measurements below are historical.
+
 Latest verified measurement (2026-12-06): the
 [constructor effects checkpoint](commons-codec-hex-charset-effects-checkpoint.md)
 records complete ordinary Hex compilation and 15,935 exact Java/native rows.
