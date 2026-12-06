@@ -1896,7 +1896,10 @@ pub fn ownership_coercion_policy_with_effective_facts(
         OwnershipShape::Owned | OwnershipShape::CopyValue
     ) && target.ownership == OwnershipShape::SharedBorrow
         && (actual.view == target.view
-            || owned_native_matrix_matches_borrowed_matrix_view(actual, target))
+            || owned_native_matrix_matches_borrowed_matrix_view(actual, target)
+            // A producer leaf and a logical native slot can have different
+            // receipt views while independently rendering the same value ABI.
+            || native_shared_carrier_alias_value_abi_is_identical(actual, target, facts.base_facts()))
         && actual.dispatch == target.dispatch
     {
         return OwnershipCoercionPolicy::BorrowOwnedValue;
@@ -3651,7 +3654,8 @@ fn concrete_nominal_rust_abi_is_identical(
 }
 
 /// A selected builtin shared carrier is a value, even when an imported Java
-/// spelling differs from the qualified descriptor returned by its facade.
+/// spelling differs from the qualified descriptor returned by its facade, or
+/// a certified producer leaf crosses to the same logical Charset spelling.
 /// Prove that owning value's complete ABI before adapting null/borrow axes;
 /// never manufacture the unit facade marker used by synthetic external shims.
 fn native_shared_carrier_alias_value_abi_is_identical(
@@ -3662,13 +3666,35 @@ fn native_shared_carrier_alias_value_abi_is_identical(
         JavaType::Named { name: to, args: to_args }) = (&actual.java_ty, &target.java_ty)
     else { return false; };
     if !from_args.is_empty() || !to_args.is_empty() { return false; }
-    let (qualified, imported) = if from.contains('.') && !to.contains('.') {
+    let (qualified, imported) = if from == to
+        && matches!(from.as_str(), "Charset" | "java.nio.charset.Charset")
+    {
+        // Same Java spelling can still cross from a selected builtin physical
+        // view to a logical root. It needs all the same leaf/backend/ABI proof
+        // as the imported/qualified boundary below.
+        ("java.nio.charset.Charset", "Charset")
+    } else if from.contains('.') && !to.contains('.') {
         (from.as_str(), to.as_str())
     } else if to.contains('.') && !from.contains('.') {
         (to.as_str(), from.as_str())
     } else { return false; };
     if qualified.rsplit('.').next() != Some(imported) { return false; }
-    let key = crate::stdlib::canonical_external_receiver_type_key(qualified);
+    // A selected Charset producer carries a physical builtin leaf receipt.
+    // This is narrower than adding Charset to the general alias family: an
+    // ordinary logical root slot cannot certify this representation itself.
+    let certified_charset_leaf = |slot: &RustSlotShape| {
+        if !matches!(slot.view, ViewShape::NativeCharsetBuiltin(_)) { return false; }
+        let mut owned = slot.clone();
+        owned.ownership = OwnershipShape::Owned;
+        owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        owned.mutability = crate::slot_shape::MutabilityShape::Immutable;
+        crate::native_charset_builtin_producer::slot_rust_type(&owned, facts)
+            == Some(crate::rust_ir::RustType::Named("JavaNioCharsetCharset".into()))
+    };
+    let charset_leaf_alias = qualified == "java.nio.charset.Charset" && imported == "Charset"
+        && (certified_charset_leaf(actual) || certified_charset_leaf(target));
+    let key = if charset_leaf_alias { imported.to_owned() }
+        else { crate::stdlib::canonical_external_receiver_type_key(qualified) };
     if key != imported { return false; }
     let effective = EffectiveFacts::new(facts);
     for owner in [qualified, imported] {
@@ -3701,7 +3727,8 @@ fn native_shared_carrier_alias_value_abi_is_identical(
             && row.return_slot == FacadeSlot::Owned
             && row.borrow_source.is_none() && row.borrowed_return_recovery.is_none()
             && row.rust_path.rsplit_once("::").is_some_and(|(owner, method)|
-                !method.is_empty() && crate::stdlib::canonical_external_receiver_type_key(owner) == key)
+                !method.is_empty() && (crate::stdlib::canonical_external_receiver_type_key(owner) == key
+                    || (charset_leaf_alias && owner == "JavaNioCharsetCharset")))
             && crate::native_operation_backend::default_member(qualified, row.key.member_name(), 0, &[], facts)
             && facts.facade_abi_for_external_call(qualified, row.key.member_name(), 0, &[])
                 .is_some_and(|current| {
@@ -3716,10 +3743,14 @@ fn native_shared_carrier_alias_value_abi_is_identical(
     });
     if !witnessed { return false; }
     let normalize = |slot: &RustSlotShape| -> Option<RustSlotShape> {
-        if slot.dispatch != DispatchShape::Concrete || slot.view != ViewShape::Native {
-            return None;
-        }
+        if slot.dispatch != DispatchShape::Concrete
+            || (slot.view != ViewShape::Native
+                && !(charset_leaf_alias && certified_charset_leaf(slot)))
+        { return None; }
         let mut slot = slot.clone();
+        // Comparison only: the final independent rendering below keeps each
+        // original view, so a future owning root ABI cannot equal this leaf.
+        slot.view = ViewShape::Native;
         let normalize_type = |ty: &mut JavaType| {
             let JavaType::Named { name, args } = ty else { return false; };
             if !args.is_empty() || !controls(name) { return false; }
@@ -8904,6 +8935,88 @@ mod native_shared_carrier_alias_contracts {
         let mut slot = RustSlotShape::for_storage(if nullable { crate::types::nullable_java_type(ty) } else { ty });
         slot.ownership = ownership;
         slot
+    }
+
+    fn selected_charset_leaf() -> (RustSlotShape, &'static FactSet) {
+        let source = "import java.nio.charset.*; class P { static Charset value() { return StandardCharsets.UTF_8; } }";
+        let (program, facts, _, _, prepared, _) =
+            crate::lower::publication_test_planning_context_with_signatures(vec![("P.java", source)], "P", "value");
+        let owner = program.types.iter().find(|ty| ty.name == "P").unwrap();
+        let method = owner.members.iter().find_map(|member| match member {
+            crate::java_ir::Member::Method(method) if method.name == "value" => Some(method), _ => None,
+        }).unwrap();
+        let crate::java_ir::Stmt::Return(Some(expr)) = &method.body.as_ref().unwrap().statements[0]
+            else { panic!("real FIELD producer return") };
+        let site = expr.value_origin().unwrap().field_selection_site().unwrap();
+        let scope = prepared.constructor_body_scope(program).unwrap().unwrap();
+        let selected = scope.field_selection_in_context(owner, site.executable_context(), expr).unwrap().unwrap();
+        let leaf = crate::native_charset_builtin_producer::BuiltinProducerWitness::from_field(&selected, facts)
+            .expect("current original builtin FIELD").shape();
+        (leaf, facts)
+    }
+
+    #[test]
+    fn certified_charset_leaf_alias_preserves_nullable_borrowed_argument_value() {
+        let (actual, facts) = selected_charset_leaf();
+        assert_eq!(crate::native_charset_builtin_producer::slot_rust_type(&actual, facts),
+            Some(crate::rust_ir::RustType::Named("JavaNioCharsetCharset".into())));
+        for (owner, nullable) in [("Charset", false), ("Charset", true),
+            ("java.nio.charset.Charset", false), ("java.nio.charset.Charset", true)] {
+            let target = shape(owner, nullable, OwnershipShape::SharedBorrow);
+            assert!(concrete_nominal_rust_abi_is_identical(&actual, &target, facts));
+            assert!(native_borrowed_element_value_abi_matches(&actual, &target, facts),
+                "borrowed element adapter must retain the selected native value");
+            let plan = plan_slot_conversion(actual.clone(), Slot::Argument(target), facts);
+            let SlotConversionPlan::Shape(coercion) = plan.conversion() else { panic!("shape conversion") };
+            let element = match coercion.optional() {
+                OptionalShapeCoercionPolicy::Wrap { element_plan, .. } => element_plan.as_ref(),
+                OptionalShapeCoercionPolicy::NoChange => coercion,
+                _ => panic!("required leaf can only gain the requested null shell"),
+            };
+            assert_eq!(element.ownership(), &OwnershipCoercionPolicy::BorrowOwnedValue);
+            assert_eq!(element.dispatch(), &DispatchCoercionPolicy::NoDispatchChange);
+            let text = crate::emit::emit_expr(&crate::conversion_lowering::apply_slot_expr_conversion(
+                crate::rust_ir::RustExpr::Var("actual_charset_leaf".into()), &plan,
+            ));
+            assert_eq!(text.matches("actual_charset_leaf").count(), 1, "{text}");
+            assert!(text.contains("&actual_charset_leaf"), "{text}");
+            assert!(!text.contains("let _java_value") && !text.contains("&Charset"), "{text}");
+            assert_eq!(text.contains("Some"), nullable, "{text}");
+        }
+        // A logical root spelling alone still cannot expand the alias family.
+        assert!(!native_shared_carrier_alias_value_abi_is_identical(
+            &shape("java.nio.charset.Charset", false, OwnershipShape::Owned),
+            &shape("Charset", false, OwnershipShape::SharedBorrow), facts));
+    }
+
+    #[test]
+    fn certified_charset_leaf_alias_rechecks_backend_nominal_and_physical_storage() {
+        let (actual, facts) = selected_charset_leaf();
+        let target = shape("Charset", false, OwnershipShape::SharedBorrow);
+        assert!(native_shared_carrier_alias_value_abi_is_identical(&actual, &target, facts));
+        assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &target, &FactSet::default()));
+        for axis in 0..6 {
+            let mut changed = actual.clone();
+            match axis {
+                0 => changed.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, false),
+                1 => changed.nested_native_allocations.push((vec![0], crate::storage_strategy::StoragePlacement::new(true, true, false))),
+                2 => changed.erased_reference_storage.require_canonical_at(&[0]),
+                3 => changed.nominal_java_ty = Some(JavaType::Named { name: "foreign.Charset".into(), args: vec![] }),
+                4 => changed.nominal_java_ty = Some(JavaType::Named { name: "__java_type_parameter_0".into(), args: vec![] }),
+                _ => changed.dispatch = DispatchShape::ErasedObject,
+            }
+            assert!(!native_shared_carrier_alias_value_abi_is_identical(&changed, &target, facts), "axis{axis}");
+        }
+        let mut changed_target = target.clone();
+        changed_target.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, false);
+        assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &changed_target, facts));
+        let mut replacement = facts.clone();
+        replacement.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: "java.nio.charset.Charset".into(), rust_type_name: "JavaNioCharsetCharset".into(),
+            reference_identity_method: Some("java_identity_eq".into()), provenance: crate::facts::FactProvenance::UserOverride,
+        });
+        assert!(!native_shared_carrier_alias_value_abi_is_identical(&actual, &target, &replacement),
+            "same Rust spelling cannot renew a replaced producer's receipt");
     }
 
     #[test]

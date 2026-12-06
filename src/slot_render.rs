@@ -452,9 +452,10 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     effective_facts: EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
-    if representations.world_plan().is_jvm() && matches!(shape.view, ViewShape::NativeCharsetBase(_)) {
-        return RustType::Named("compile_error!(\"native Charset base layout cannot enter JVM storage\")".into());
+    if representations.world_plan().is_jvm() && matches!(shape.view, ViewShape::NativeCharsetBase(_) | ViewShape::NativeCharsetBuiltin(_)) {
+        return RustType::Named("compile_error!(\"native Charset physical schema cannot enter JVM storage\")".into());
     }
+    if let Some(leaf) = crate::native_charset_builtin_producer::slot_rust_type(shape, facts) { return leaf; }
     if let Some(base) = crate::native_charset_base_layout::slot_rust_type(shape, facts) {
         return base;
     }
@@ -868,6 +869,7 @@ pub fn rust_type_for_slot_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
+    if let Some(leaf) = crate::native_charset_builtin_producer::slot_rust_type(shape, facts.base_facts()) { return leaf; }
     if let Some(base) = crate::native_charset_base_layout::slot_rust_type(shape, facts.base_facts()) {
         return base;
     }
@@ -1070,6 +1072,12 @@ fn native_functional_rust_type(
     facts: &EffectiveFacts<'_>,
     render_argument: impl FnMut(&JavaType) -> RustType,
 ) -> Option<RustType> {
+    // The selected current native Charset model is the intrinsic builtin
+    // descriptor, not a unit facade alias. SOURCE owning roots require their
+    // separate future carrier/adapter proof.
+    if optional_element_type(java_ty).is_none() && facts.native_charset_reference_carrier(java_ty) {
+        return Some(RustType::Named("JavaNioCharsetCharset".into()));
+    }
     if optional_element_type(java_ty).is_none() && facts.native_date_reference_carrier(java_ty) {
         return Some(RustType::Named("JavaUtilDate".into()));
     }
@@ -1728,6 +1736,15 @@ pub fn slot_rust_type_policy_with_effective_facts(
     facts: &EffectiveFacts<'_>,
 ) -> SlotRustTypePolicy {
     if matches!(shape.dispatch,DispatchShape::JvmReference){return SlotRustTypePolicy::OwnedOrCopy {ty:crate::execution_world::jvm_reference_rust_type()};}
+    if optional_element_type(&shape.java_ty).is_none()
+        && facts.native_charset_reference_carrier(&shape.java_ty) {
+        let ty = RustType::Named("JavaNioCharsetCharset".into());
+        return match shape.ownership {
+            OwnershipShape::Owned | OwnershipShape::CopyValue => SlotRustTypePolicy::OwnedOrCopy { ty },
+            OwnershipShape::SharedBorrow => SlotRustTypePolicy::SharedBorrow { ty },
+            OwnershipShape::MutableBorrow => SlotRustTypePolicy::MutableBorrow { ty },
+        };
+    }
     if optional_element_type(&shape.java_ty).is_none()
         && facts.native_date_reference_carrier(&shape.java_ty) {
         let ty = RustType::Named("JavaUtilDate".into());

@@ -23,6 +23,17 @@ pub(crate) struct PreparedCurrentConstructorSelection<'a> {
 pub(crate) struct PreparedCurrentMethodSelection<'a> {
     original: &'a crate::original_java_authority::PreparedOriginalMethodSelection,
 }
+/// A current expression joined to immutable FIELD selection metadata.
+/// The result grants no field read, initialization or backend implementation.
+#[derive(Debug)]
+pub(crate) struct PreparedCurrentFieldSelection<'a> {
+    original: &'a crate::original_java_authority::PreparedOriginalFieldSelection,
+}
+impl PreparedCurrentFieldSelection<'_> {
+    pub(crate) fn original_selection(&self) -> &crate::original_java_authority::PreparedOriginalFieldSelection {
+        self.original
+    }
+}
 impl PreparedCurrentMethodSelection<'_> {
     pub(crate) fn original_selection(&self) -> &crate::original_java_authority::PreparedOriginalMethodSelection {
         self.original
@@ -34,8 +45,8 @@ impl PreparedCurrentConstructorSelection<'_> {
 }
 impl PreparedOriginalTypeUnits {
     fn constructor_input_key(&self, input: &Program) -> Option<usize> {
-        if input == &self.namespace { return Some(usize::MAX); }
-        self.inputs.iter().position(|saved| saved == input)
+        if exact_program_image(input,&self.namespace) { return Some(usize::MAX); }
+        self.inputs.iter().position(|saved| exact_program_image(saved,input))
     }
     pub(crate) fn publish_resolved_constructor_replay(&self,
         permit: crate::resolve::ResolvedConstructorReplayPublication<'_>,
@@ -48,7 +59,7 @@ impl PreparedOriginalTypeUnits {
         // Different real resolver contexts may decorate one input differently.
         // Only the resolver can mint the publication; retaining each actual
         // output grants structural identity, never backend/facts permission.
-        if !published.iter().any(|(input, previous)| *input == key && previous.as_ref() == permit.resolved()) {
+        if !published.iter().any(|(input, previous)| *input == key && exact_program_image(previous.as_ref(),permit.resolved())) {
             published.push((key, std::sync::Arc::new(permit.resolved().clone())));
         }
         Ok(())
@@ -60,12 +71,52 @@ impl PreparedOriginalTypeUnits {
         let exact_input = self.constructor_input_key(current).is_some();
         let exact_resolved = self.resolved_constructor_programs.lock()
             .map_err(|_| "constructor resolver publication is poisoned")?
-            .iter().any(|(_, published)| published.as_ref() == current);
+            .iter().any(|(_, published)| exact_program_image(published.as_ref(),current));
         if !exact_input && !exact_resolved { return Ok(None); }
         Ok(Some(PreparedConstructorBodyScope { replay: self, current }))
     }
 }
 impl<'a> PreparedConstructorBodyScope<'a> {
+    /// Explicit emitting context prevents a genuine saved field node in a
+    /// different callable of this same SOURCE owner from donating authority.
+    pub(crate) fn field_selection_in_context(
+        &self, owner: &TypeDecl, emitting: &OriginalExecutableContext, current: &Expr,
+    ) -> Result<Option<PreparedCurrentFieldSelection<'a>>, String> {
+        let origin = match current {
+            Expr::Var(_, origin) | Expr::FieldAccess(_, _, origin) => origin,
+            _ => return Ok(None),
+        };
+        if origin.field_selection_site().is_none_or(|site| site.executable_context() != emitting) { return Ok(None); }
+        self.field_selection(owner, current)
+    }
+    pub(crate) fn field_selection(
+        &self, owner: &TypeDecl, current: &Expr,
+    ) -> Result<Option<PreparedCurrentFieldSelection<'a>>, String> {
+        if !self.contains_current_type(owner) { return Ok(None); }
+        let origin = match current {
+            Expr::Var(_, origin) | Expr::FieldAccess(_, _, origin) => origin,
+            _ => return Ok(None),
+        };
+        let Some(site) = origin.field_selection_site() else { return Ok(None); };
+        let context = site.executable_context();
+        let belongs = owner.members.iter().any(|member| {
+            named_executable_context(member).as_ref() == Some(context)
+                || matches!((context, member),
+                    (OriginalExecutableContext::FieldInitializer { field, .. }, Member::Field(current))
+                    if current.original_type_use.as_ref().map(|origin| origin.declaration()) == Some(field))
+        }) || matches!(context, OriginalExecutableContext::InitializerBlock { owner: id, .. }
+            if owner.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) == Some(id));
+        if !belongs { return Ok(None); }
+        let mut occurrences = 0;
+        let roots = visit_context(self.current, context, &mut |expression| {
+            if expression.value_origin().and_then(|origin| origin.field_selection_site()) == Some(site)
+                && exact_expr_image(expression,current) { occurrences += 1; }
+        });
+        if roots != 1 || occurrences != 1 { return Ok(None); }
+        let Some(catalogue) = self.replay.field_selections() else { return Ok(None); };
+        let original = catalogue.selection_for_field_snapshot(site)?;
+        Ok(original.map(|original| PreparedCurrentFieldSelection { original }))
+    }
     pub(crate) fn method_selection(&self, owner: &TypeDecl, current: &Expr)
         -> Result<Option<PreparedCurrentMethodSelection<'a>>, String> {
         if !self.contains_current_type(owner) { return Ok(None); }
@@ -82,7 +133,7 @@ impl<'a> PreparedConstructorBodyScope<'a> {
         if !belongs { return Ok(None); }
         let mut occurrences = 0;
         let roots = visit_context(self.current, context, &mut |expression| {
-            if expression == current { occurrences += 1; }
+            if exact_expr_image(expression,current) { occurrences += 1; }
         });
         if roots != 1 || occurrences != 1 { return Ok(None); }
         let Some(catalogue) = self.replay.method_selections() else { return Ok(None); };
@@ -107,7 +158,7 @@ impl<'a> PreparedConstructorBodyScope<'a> {
         visit_types(&self.current.types, &mut |owner| {
             if owner.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) == Some(id) {
                 declarations += 1;
-                exact += usize::from(owner == current);
+                exact += usize::from(exact_type_image(owner,current));
             }
         });
         declarations == 1 && exact == 1
@@ -118,7 +169,7 @@ impl<'a> PreparedConstructorBodyScope<'a> {
         let Some(site) = origin.source_span() else { return Ok(None); };
         let mut occurrences = 0;
         let roots = visit_context(self.current, context, &mut |expression| {
-            if expression == current { occurrences += 1; }
+            if exact_expr_image(expression,current) { occurrences += 1; }
         });
         if roots != 1 || occurrences != 1 { return Ok(None); }
         let original = self.replay.constructor_selections().expect("scope has catalogue")
@@ -134,7 +185,12 @@ impl<'a> PreparedConstructorBodyScope<'a> {
         if named_executable_context(&member).as_ref() != Some(&context) { return Ok(None); }
         let mut matches = 0;
         visit_types(&self.current.types, &mut |owner| {
-            matches += owner.members.iter().filter(|candidate| *candidate == &member).count();
+            matches += owner.members.iter().filter(|candidate| *candidate == &member && match candidate {
+                Member::Constructor(found) => match (&found.body, &current.body) {
+                    (Some(a), Some(b)) => crate::original_java_authority::exact_block_image(a,b),
+                    (None,None) => true, _ => false,
+                }, _ => false,
+            }).count();
         });
         if matches != 1 { return Ok(None); }
         let Some(body) = &current.body else { return Ok(None); };

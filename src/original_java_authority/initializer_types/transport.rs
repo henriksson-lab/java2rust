@@ -36,6 +36,11 @@ fn stamps(program:&Program)->Vec<InitializerTypeContext>{
         let mut context=(**context).clone();context.program=None;bindings.push(context);
     });bindings
 }
+fn same_bindings(left:&[InitializerTypeContext],right:&[InitializerTypeContext])->bool{
+    left==right&&left.iter().zip(right).all(|(left,right)|
+        crate::original_java_authority::exact_block_image(&left.bound_body,&right.bound_body)
+            &&crate::original_java_authority::exact_block_image(left.selection.original.body(),right.selection.original.body()))
+}
 fn ids(program:&Program)->Option<Vec<OriginalInitializerId>> {
     let mut values=Vec::new();let mut duplicate=false;
     tree::visit(program,&mut|init|if let Some(id)=init.original_initializer.as_deref(){
@@ -46,7 +51,8 @@ struct Continuation {ids:Vec<OriginalInitializerId>,valid:bool,universe:Option<A
 fn begin(program:&Program)->Continuation {
     let identities=ids(program);let bindings=stamps(program);let mut valid=identities.is_some();
     let (universe,frames)=if let Some(origin)=&program.initializer_type_context {
-        valid&=origin.program==clean(program)&&origin.bindings==bindings;
+        valid&=crate::original_java_authority::exact_program_image(&origin.program,&clean(program))
+            &&same_bindings(&origin.bindings,&bindings);
         let mut seen=std::collections::BTreeSet::new();
         valid&=origin.frames.iter().all(|frame|*frame<origin.universe.frames.len()&&seen.insert(*frame));
         tree::visit(program,&mut|init|if let Some(context)=&init.original_initializer_context{
@@ -64,7 +70,7 @@ fn invalidate(program:&mut Program){
     });
 }
 fn finish(pass:Continuation,program:&mut Program) {
-    if !pass.valid||ids(program).as_ref()!=Some(&pass.ids)||stamps(program)!=pass.bindings {invalidate(program);return;}
+    if !pass.valid||ids(program).as_ref()!=Some(&pass.ids)||!same_bindings(&stamps(program),&pass.bindings) {invalidate(program);return;}
     let Some(universe)=pass.universe else {invalidate(program);return;};
     let snapshot=Arc::new(InitializerProgramContext{universe,program:clean(program),frames:pass.frames,bindings:pass.bindings});
     tree::mutate(program,&mut|init|if let Some(context)=&init.original_initializer_context{
@@ -88,7 +94,8 @@ pub(crate) fn bind_raw_units(units:&mut[(&mut Program,&str)],binding:Option<crat
         for (((program,_),identity),frame)in units.iter_mut().zip(identities).zip(frames){
             let mut valid=identity.is_some()&&ids(program)==identity;
             tree::visit(program,&mut|init|if let Some(context)=&init.original_initializer_context{
-                valid&=context.program.is_none()&&init.analysis_frame().body.as_ref()==Some(&context.bound_body)
+                valid&=context.program.is_none()&&init.analysis_frame().body.as_ref().is_some_and(|body|
+                    crate::original_java_authority::exact_block_image(body,&context.bound_body))
                     &&context.execution==universe.environment.execution;
             });
             let bindings=stamps(program);
@@ -329,7 +336,29 @@ impl<'a> CurrentInitializerTypeScope<'a>{
             ||span.start()!=original.original_byte_range().start
             ||span.end()!=original.original_byte_range().end{return None;}
         let mut count=0;
-        crate::semantic_analysis::walk_block_exprs(self.init.body(),&mut|actual|if actual==expression{count+=1;});
+        crate::semantic_analysis::walk_block_exprs(self.init.body(),&mut|actual|
+            if crate::original_java_authority::exact_expr_image(actual,expression){count+=1;});
+        (count==1).then(||site.executable_context().clone())
+    }
+    /// Bind an original FIELD site to this exact current instance initializer.
+    /// This grants the lexical context only, not the selected field, its value
+    /// representation, initialization effects or an executable native body.
+    pub(crate) fn field_selection_context(&self, expression:&Expr)->Option<crate::original_java_authority::OriginalExecutableContext>{
+        use crate::original_java_authority::OriginalExecutableContext;
+        let origin=match expression {
+            Expr::Var(_,origin)|Expr::FieldAccess(_,_,origin)=>origin,
+            _=>return None,
+        };
+        let site=origin.field_selection_site()?;
+        let OriginalExecutableContext::InitializerBlock{owner,span,is_static:false,..}=site.executable_context() else{return None;};
+        let original=&self.context.selection.id;
+        if original.named_owner()!=Some(owner)
+            ||site.original_source()!=original.original_source_arc().as_ref()
+            ||span.start()!=original.original_byte_range().start
+            ||span.end()!=original.original_byte_range().end{return None;}
+        let mut count=0;
+        crate::semantic_analysis::walk_block_exprs(self.init.body(),&mut|actual|
+            if crate::original_java_authority::exact_expr_image(actual,expression){count+=1;});
         (count==1).then(||site.executable_context().clone())
     }
     /// Join an actual current literal to this validated original block. The
@@ -421,4 +450,132 @@ pub(super) fn assert_raw_anonymous_query_sites(program:&Program){
             assert!(permit.scope(&owner,other_init).is_none());
         });assert!(other_checked);
     });assert!(checked>=2);
+}
+
+#[cfg(test)]
+mod field_selection_context_contracts {
+    use super::*;
+
+    fn first_init(program:&Program)->&InstanceInitializerDecl {
+        program.types[0].members.iter().find_map(|member|
+            if let Member::InstanceInitializer(init)=member{Some(init)}else{None}).unwrap()
+    }
+
+    #[test]
+    fn original_field_sites_require_their_exact_current_instance_initializer() {
+        const SOURCE:&str=r#"import java.nio.charset.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+class Host {
+    Charset first;
+    { first = UTF_8; first = StandardCharsets.UTF_8; first = UTF_8; }
+    { first = StandardCharsets.UTF_8; }
+    static { Charset ignored = StandardCharsets.UTF_8; }
+    Charset method() { return StandardCharsets.UTF_8; }
+}
+class Other { { Charset foreign = StandardCharsets.UTF_8; } }
+"#;
+        let root=std::env::temp_dir().join(format!("initializer-field-context-{}-{}",std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let path=root.join("Host.java");std::fs::write(&path,SOURCE).unwrap();
+        let path=path.canonicalize().unwrap();
+        let mut parsed=crate::parser::parse_java_source(SOURCE);
+        assert!(!parsed.diagnostics.has_errors());
+        let environment=Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:vec![path.clone()],
+            encoding:OriginalEncoding::Utf8,workspace:root.join("analysis"),
+        }).unwrap());
+        let raw=first_init(&parsed.program);
+        let range=raw.original_initializer.as_ref().unwrap().original_byte_range();
+        let syntax=crate::parser::original_initializer_syntax(&parsed.original_syntax,(range.start,range.end)).unwrap();
+        assert!(crate::original_java_authority::exact_block_image(&syntax.body,raw.body()),
+            "genuine initializer extraction preserves attached native FIELD metadata");
+        assert!(environment.join_initializer(&path,&parsed.original_syntax,raw).is_some());
+        let mut raw_forged=raw.clone();
+        raw_forged.body_mut().statements.swap(0,2);
+        assert_eq!(&raw_forged,raw,"only native FIELD origins changed before binding");
+        assert!(!crate::original_java_authority::exact_block_image(&syntax.body,raw_forged.body()));
+        assert!(environment.join_initializer(&path,&parsed.original_syntax,&raw_forged).is_none(),
+            "a forged FIELD image cannot seed the raw initializer selection");
+        let context=environment.type_selection_context(&[(path.clone(),OriginalTypeUnitRole::Primary,&parsed)]).unwrap();
+        let units=[(Some(path.as_path()),OriginalTypeUnitRole::Primary)];
+        crate::original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(
+            &mut[(&mut parsed.program,SOURCE)],Some(crate::original_string_type_binding::OriginalTypeContextBinding {
+                context:&context,units:&units,
+            }),
+        ).unwrap();
+        let owner=&parsed.program.types[0];
+        let initializers=owner.members.iter().filter_map(|member|match member {
+            Member::InstanceInitializer(init)=>Some(init),_=>None,
+        }).collect::<Vec<_>>();
+        assert_eq!(initializers.len(),2);
+        let scope=current_scope(&parsed.program,owner,initializers[0]).unwrap();
+        let mut own=Vec::new();
+        crate::semantic_analysis::walk_block_exprs(initializers[0].body(),&mut|expr| {
+            if matches!(expr,Expr::Var(name,_)|Expr::FieldAccess(_,name,_) if name=="UTF_8") {
+                own.push(expr.clone());
+            }
+        });
+        assert_eq!(own.len(),3,"repeated static-import Var and qualified FieldAccess sites must be exercised");
+        assert!(own.iter().any(|expr|matches!(expr,Expr::Var(..))));
+        assert!(own.iter().any(|expr|matches!(expr,Expr::FieldAccess(..))));
+        assert_eq!(own[0],own[2],"native semantic equality ignores FIELD authority metadata");
+        assert!(!crate::original_java_authority::exact_expr_image(&own[0],&own[2]),
+            "equal values at different original sites remain distinct authority images");
+        for expression in &own {
+            let origin=expression.value_origin().unwrap();
+            assert!(origin.field_selection_site().is_some());
+            assert!(origin.original_site().is_none()&&origin.source_span().is_none(),
+                "native FIELD selection must not enable JVM VALUE authority");
+            assert!(scope.field_selection_context(expression).is_some());
+            assert!(current_scope(&parsed.program,owner,initializers[1]).unwrap()
+                .field_selection_context(expression).is_none(),"another block of the same owner cannot borrow a FIELD site");
+        }
+        let mut changed=own.iter().find(|expr|matches!(expr,Expr::FieldAccess(..))).unwrap().clone();
+        let Expr::FieldAccess(_,name,_)=&mut changed else{unreachable!()};*name="US_ASCII".into();
+        assert!(scope.field_selection_context(&changed).is_none(),"immutable origin is insufficient after expression mutation");
+        let mut foreign=Vec::new();
+        crate::semantic_analysis::walk_program_exprs(&parsed.program,&mut|expr| {
+            if matches!(expr,Expr::Var(name,_)|Expr::FieldAccess(_,name,_) if name=="UTF_8")
+                && !own.iter().any(|own|crate::original_java_authority::exact_expr_image(own,expr))
+            {foreign.push(expr.clone());}
+        });
+        assert!(foreign.len()>=4,"second initializer, static block, method and other owner remain in the census");
+        assert!(foreign.iter().all(|expr|scope.field_selection_context(expr).is_none()));
+        assert!(scope.field_selection_context(&Expr::Literal(Literal::Null)).is_none());
+        let mut swapped=parsed.program.clone();
+        let Member::InstanceInitializer(init)=swapped.types[0].members.iter_mut()
+            .find(|member|matches!(member,Member::InstanceInitializer(_))).unwrap() else{unreachable!()};
+        init.body_mut().statements.swap(0,2);
+        assert_eq!(swapped,parsed.program,"only independent native FIELD provenance changed");
+        assert!(!crate::original_java_authority::exact_program_image(&swapped,&parsed.program));
+        assert!(!valid_current(&swapped,first_init(&swapped)),
+            "a semantically equal initializer cannot swap original FIELD origins");
+        assert!(current_scope(&swapped,&swapped.types[0],first_init(&swapped)).is_none());
+        let mut changed_binding=parsed.program.clone();
+        let Member::InstanceInitializer(init)=changed_binding.types[0].members.iter_mut()
+            .find(|member|matches!(member,Member::InstanceInitializer(_))).unwrap() else{unreachable!()};
+        let mut context=(**init.original_initializer_context.as_ref().unwrap()).clone();
+        context.bound_body.statements.swap(0,2);
+        init.original_initializer_context=Some(Arc::new(context));
+        assert_eq!(changed_binding,parsed.program,"the saved binding changed only native FIELD origins");
+        assert!(!valid_current(&changed_binding,first_init(&changed_binding)),
+            "binding stamps require strict FIELD images as well as current program bodies");
+        let mut rebound=initializers[0].clone();
+        let mut raw_context=(**rebound.original_initializer_context.as_ref().unwrap()).clone();
+        raw_context.program=None;
+        rebound.original_initializer_context=Some(Arc::new(raw_context));
+        assert!(binding::has_exact_raw_binding(&rebound),"genuine bound raw body retains strict metadata");
+        rebound.body_mut().statements.swap(0,2);
+        assert!(!binding::has_exact_raw_binding(&rebound),
+            "raw binding cannot replace independent FIELD sites under native semantic equality");
+        let mut duplicated=parsed.program.clone();
+        let Member::InstanceInitializer(init)=duplicated.types[0].members.iter_mut()
+            .find(|member|matches!(member,Member::InstanceInitializer(_))).unwrap() else{unreachable!()};
+        let repeated=init.body().statements[0].clone();
+        init.body_mut().statements.push(repeated);
+        assert!(!valid_current(&duplicated,first_init(&duplicated)),
+            "duplicate original sites invalidate the current initializer lease instead of choosing one");
+        environment.validate_unchanged().unwrap();std::fs::remove_dir_all(root).unwrap();
+    }
 }

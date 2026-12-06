@@ -7,6 +7,7 @@ use crate::instantiated_native_ancestry::{
 };
 use crate::java_ir::*;
 use crate::original_java_authority::{
+    exact_program_image, exact_type_image, exact_expr_image,
     OriginalJavaTypeSelection, OriginalSelectedTypeOrigin, OriginalTypeSelectionInput,
     OriginalTypeSelectionUnit, OriginalTypeUnitRole, VerifiedDeclaredTypeSelection,
     VerifiedOriginalTypeSelectionContext, OriginalAnonymousClassId, OriginalAnonymousTypeSelectionUnit,
@@ -1638,9 +1639,9 @@ pub(crate) fn exact_raw_unit_images(program:&Program,merge:PreparedNamespaceMerg
     // Ignore that one field while recovering raw images; the exact complete
     // merge replay below still authenticates whether/how it was renamed.
     fn raw_root_matches(declared:&TypeDecl,current:&TypeDecl)->bool {
-        if declared.name==current.name{return declared==current;}
+        if declared.name==current.name{return exact_type_image(declared,current);}
         let mut candidate=declared.clone();candidate.name=current.name.clone();
-        candidate==*current
+        exact_type_image(&candidate,current)
     }
     let mut units=Vec::<(std::sync::Arc<str>,Program)>::new();
     for current in &program.types {
@@ -1674,7 +1675,7 @@ pub(crate) fn exact_raw_unit_images(program:&Program,merge:PreparedNamespaceMerg
     let mut expected=match merge { PreparedNamespaceMerge::Empty=>Program::default(), PreparedNamespaceMerge::PrimaryInput=>units.first()?.1.clone() };
     let skip=usize::from(matches!(merge,PreparedNamespaceMerge::PrimaryInput));
     for (_,unit) in units.iter().skip(skip) {crate::merge_program_context(&mut expected,unit.clone());}
-    if expected!=*program{return None;}
+    if !exact_program_image(&expected,program){return None;}
     Some(units)
 }
 
@@ -1919,6 +1920,7 @@ pub(crate) struct OriginalTypeCensusReceipt {
     class_literals: Option<Vec<PreparedClassLiteralIdentity>>,
     constructor_selections: Option<crate::original_java_authority::PreparedOriginalConstructorSelections>,
     method_selections: Option<crate::original_java_authority::PreparedOriginalMethodSelections>,
+    field_selections: Option<crate::original_java_authority::PreparedOriginalFieldSelections>,
     member_type_transports: Option<member_type_transport::MemberTypeTransports>,
 }
 
@@ -2062,7 +2064,7 @@ pub(crate) type PreparedOriginalTypeReplay = std::sync::Arc<PreparedOriginalType
 
 #[path = "original_constructor_body_proof.rs"]
 mod constructor_body_proof;
-pub(crate) use constructor_body_proof::{PreparedConstructorBodyScope, PreparedCurrentConstructorSelection};
+pub(crate) use constructor_body_proof::{PreparedConstructorBodyScope, PreparedCurrentConstructorSelection, PreparedCurrentFieldSelection, PreparedCurrentMethodSelection};
 
 /// A borrowed original-unit baseline, not permission to execute or emit the
 /// saved method. Current body, hierarchy and physical schema checks remain
@@ -2077,6 +2079,11 @@ impl PreparedOriginalTypeUnits {
     /// effects, native provider or executable ABI permission is implied.
     pub(crate) fn method_selections(&self) -> Option<&crate::original_java_authority::PreparedOriginalMethodSelections> {
         self._census.method_selections.as_ref()
+    }
+    /// Original FIELD declaration/qualifier metadata only; current executable
+    /// context and native implementation permission are independent joins.
+    pub(crate) fn field_selections(&self) -> Option<&crate::original_java_authority::PreparedOriginalFieldSelections> {
+        self._census.field_selections.as_ref()
     }
     /// Original declaration/access metadata only. Consumers must separately
     /// validate the current body, constructor effects and native implementation.
@@ -2295,7 +2302,7 @@ impl PreparedOriginalTypeUnits {
         if found.len() == 1 { found.pop() } else { None }
     }
     pub(crate) fn contains_exact_input(&self, input: &Program) -> bool {
-        input == &self.namespace || self.inputs.iter().any(|saved| saved == input)
+        exact_program_image(input,&self.namespace) || self.inputs.iter().any(|saved| exact_program_image(saved,input))
     }
 }
 
@@ -2310,6 +2317,14 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     binding: Option<OriginalTypeContextBinding<'_>>,
 ) -> Result<OriginalTypeCensusReceipt, Vec<String>> {
     let member_type_transports = member_type_transport::capture(units, binding);
+    let field_selections = (|| -> Result<Option<crate::original_java_authority::PreparedOriginalFieldSelections>, String> {
+        let Some(binding) = binding else { return Ok(None); };
+        if binding.units.len() != units.len() { return Err("FIELD selection path/role census length mismatch".into()); }
+        let inputs = units.iter().zip(binding.units).map(|((program, source), (path, role))|
+            OriginalTypeSelectionInput { path: *path, role: *role, source, program: &**program }
+        ).collect::<Vec<_>>();
+        Ok(Some(binding.context.validate_raw_units(&inputs)?.field_selections()?))
+    })();
     let method_selections = (|| -> Result<Option<crate::original_java_authority::PreparedOriginalMethodSelections>, String> {
         let Some(binding) = binding else { return Ok(None); };
         if binding.units.len() != units.len() { return Err("METHOD selection path/role census length mismatch".into()); }
@@ -2391,6 +2406,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     let class_literals = class_literals.map_err(|reason| vec![reason])?;
     let constructor_selections = constructor_selections.map_err(|reason| vec![reason])?;
     let method_selections = method_selections.map_err(|reason| vec![reason])?;
+    let field_selections = field_selections.map_err(|reason| vec![reason])?;
     let member_type_transports = member_type_transports.map_err(|reason| vec![reason])?;
     let raw_value_origin_policies = raw_value_origin_policies
         .ok_or_else(|| vec!["raw parser policy requires an exact original-unit census".into()])?;
@@ -2432,7 +2448,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     }).collect();
     let bound_units = units.iter().map(|(program, source)|
         ((**program).clone(), (*source).to_owned())).collect();
-    Ok(OriginalTypeCensusReceipt { frames, source_constants, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners, class_literals, constructor_selections, method_selections, member_type_transports })
+    Ok(OriginalTypeCensusReceipt { frames, source_constants, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners, class_literals, constructor_selections, method_selections, field_selections, member_type_transports })
 }
 /// Exact namespace assembly used by the owning translation entry point.
 #[derive(Debug, Clone, Copy)]
@@ -2451,7 +2467,7 @@ impl OriginalTypeCensusReceipt {
         self.bound_units.as_ref().is_some_and(|saved|
             saved.len() == units.len() && saved.iter().zip(units).all(
                 |((program, source), (current, text))|
-                    program == *current && source.as_str() == *text,
+                    exact_program_image(program,current) && source.as_str() == *text,
             ))
     }
     /// Called only at the source-owned preparation publication cut. Later
@@ -2496,7 +2512,7 @@ impl OriginalTypeCensusReceipt {
             }
         };
         for input in remaining { crate::merge_program_context(&mut merged, (*input).clone()); }
-        if &merged != namespace {
+        if !exact_program_image(&merged,namespace) {
             return Err("prepared TYPE namespace is not the complete prepared-unit merge".into());
         }
         if let Some(rows) = &mut self.class_literals {

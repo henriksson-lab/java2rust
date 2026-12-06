@@ -17306,6 +17306,7 @@ pub mod logger {
             items: vec![java_date_runtime_support_item()],
         }));
     }
+    if lossless { text.push_str(include_str!("java_charset_reference.rs")); }
     if charset_alias {
         text.push_str("\npub type Charset = JavaNioCharsetCharset;\n");
     }

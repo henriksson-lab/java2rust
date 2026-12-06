@@ -1800,6 +1800,51 @@ UNIT_CONTRACTS['native-charset-text-admission'] = [
     )),
     'lower::source_producer_object_factory::tests::named_factory_retains_current_header_class_and_checked_deferred_object_operations',
 ]
+# Retained FIELD metadata, physical builtin producer evidence and owning runtime
+# preparation. This does not claim SOURCE root/factory/coder admission.
+UNIT_ONLY_COHORTS.add('native-charset-reference-preparation')
+COHORTS['native-charset-reference-preparation'] = {}
+UNIT_CONTRACTS['native-charset-reference-preparation'] = [
+    *('parser::value_origin_policy_contracts::' + name for name in (
+        'native_self_remove_all_keeps_original_same_expression_equality',
+        'native_field_syntax_is_retained_without_value_origin_or_value_equality_changes',
+        'jvm_mentions_retain_distinct_sites_and_foreign_rebind_revokes_origin',
+        'nested_parser_modes_restore_after_return_and_unwind',
+        'raw_body_type_census_uses_originating_index_policy',
+        'exact_raw_policy_selection_does_not_launder_changed_body',
+    )),
+    'original_java_authority::field_selection::prepared_tests::prepared_field_catalogue_retains_native_source_and_initializer_selections',
+    'original_java_authority::field_selection::prepared_tests::prepared_field_catalogue_refuses_duplicate_missing_and_raw_authority',
+    'original_java_authority::field_selection::prepared_tests::native_statement_switch_field_labels_require_exact_metadata_images',
+    'original_java_authority::initializer_types::transport::field_selection_context_contracts::original_field_sites_require_their_exact_current_instance_initializer',
+    *('lower::native_charset_builtin::tests::' + name for name in (
+        'exact_native_charset_producers_publish_leaf_shapes_independent_of_root_slots',
+        'native_charset_leaf_proof_rejects_foreign_emitting_frames_body_edits_and_replacements',
+        'native_charset_field_initializer_proof_joins_the_actual_emitting_field',
+        'native_charset_leaf_schema_rejects_retagged_dispatch_storage_and_execution_world',
+    )),
+    *UNIT_CONTRACTS['native-charset-text-admission'],
+]
+UNIT_ONLY_COHORTS.add('native-charset-builtin-borrow')
+COHORTS['native-charset-builtin-borrow'] = {}
+UNIT_CONTRACTS['native-charset-builtin-borrow'] = [
+    'lower::native_charset_builtin::tests::native_charset_builtin_direct_encoding_argument_borrows_the_actual_leaf_once',
+    *('conversion_plan::native_shared_carrier_alias_contracts::' + name for name in (
+        'certified_charset_leaf_alias_preserves_nullable_borrowed_argument_value',
+        'certified_charset_leaf_alias_rechecks_backend_nominal_and_physical_storage',
+        'selected_native_carrier_alias_preserves_owned_temporary_and_nullable_borrows',
+        'native_alias_redundant_nominal_matrix_preserves_required_and_nullable_borrows',
+        'actual_solved_facade_formal_and_factory_keep_same_native_owner_with_nominal_receipt',
+        'native_carrier_alias_requires_current_typed_native_authority_and_exact_storage',
+        'native_alias_witness_requires_executable_instance_receiver_not_static_key',
+        'admitted_native_alias_family_requires_real_source_binder_alpha_hygiene',
+        'synthetic_unit_facade_conversion_remains_a_distinct_contract',
+    )),
+]
+COHORTS['native-charset-reference-runtime'] = {
+    'native_charset_reference_runtime_contracts': None,
+    **COHORTS['native-charset-deferred-conversion'],
+}
 # Unchanged compiled producer; test/recipe-only native replay after the unit gate.
 COHORTS['native-unmodifiable-membership-runtime'] = dict(COHORTS['native-unmodifiable-membership'])
 UNIT_CONTRACTS['native-unmodifiable-membership'] = [

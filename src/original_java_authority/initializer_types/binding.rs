@@ -34,7 +34,9 @@ impl std::fmt::Debug for InitializerTypeContext {
 pub(crate) struct OriginalInitializerTypeSelection<'a> {pub(super) selection:&'a InitializerSelection,pub(super) environment:&'a Arc<VerifiedOriginalEnvironment>,pub(super) names:BTreeMap<String,Option<String>>}
 impl<'a> OriginalInitializerTypeSelection<'a> {
     pub(crate) fn bind(self,current:&mut InstanceInitializerDecl)->Result<(),String>{
-        if current!=&self.selection.original{return Err("initializer is not its exact original selected body".into());}
+        if current!=&self.selection.original
+            ||!crate::original_java_authority::exact_block_image(current.body(),self.selection.original.body())
+        {return Err("initializer is not its exact original selected body".into());}
         let names=self.names;
         let mut changes=BTreeMap::new();
         for role in &self.selection.types {
@@ -128,12 +130,14 @@ pub(crate) fn has_exact_raw_binding(init:&InstanceInitializerDecl)->bool {
     if context.program.is_some()||init.original_initializer.as_deref()!=Some(&context.selection.id){return false;}
     let mut expected=context.selection.original.clone();*expected.body_mut()=context.bound_body.clone();
     init.frame==expected.frame&&init.original_initializer==expected.original_initializer
+        &&crate::original_java_authority::exact_block_image(init.body(),expected.body())
 }
 pub(super) fn raw_ancestor_expression(value:&Expr,environment:&Arc<VerifiedOriginalEnvironment>,selections:&[InitializerSelection])->Option<Expr>{
     let mut result=value.clone();let mut valid=true;
     super::tree::mutate_expression(&mut result,&mut|init|if let Some(context)=&init.original_initializer_context{
         if !has_exact_raw_binding(init)||context.execution!=environment.execution
-            ||selections.iter().filter(|selected|*selected==context.selection.as_ref()).count()!=1 {valid=false;return;}
+            ||selections.iter().filter(|selected|*selected==context.selection.as_ref()
+                &&crate::original_java_authority::exact_block_image(selected.original.body(),context.selection.original.body())).count()!=1 {valid=false;return;}
         *init=context.selection.original.clone();
     });valid.then_some(result)
 }
@@ -141,7 +145,8 @@ pub(super) fn raw_ancestor_member(value:&Member,environment:&Arc<VerifiedOrigina
     let mut result=value.clone();let mut valid=true;
     super::tree::mutate_member(&mut result,&mut|init|if let Some(context)=&init.original_initializer_context{
         if !has_exact_raw_binding(init)||context.execution!=environment.execution
-            ||selections.iter().filter(|selected|*selected==context.selection.as_ref()).count()!=1 {valid=false;return;}
+            ||selections.iter().filter(|selected|*selected==context.selection.as_ref()
+                &&crate::original_java_authority::exact_block_image(selected.original.body(),context.selection.original.body())).count()!=1 {valid=false;return;}
         *init=context.selection.original.clone();
     });valid.then_some(result)
 }

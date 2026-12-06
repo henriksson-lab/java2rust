@@ -7302,7 +7302,7 @@ pub(crate) fn walk_program_exprs(program: &Program, visit: &mut impl FnMut(&Expr
     }
 }
 
-fn walk_type_exprs(ty: &TypeDecl, visit: &mut impl FnMut(&Expr)) {
+pub(crate) fn walk_type_exprs(ty: &TypeDecl, visit: &mut impl FnMut(&Expr)) {
     for member in &ty.members {
         walk_member_exprs(member, visit);
     }
@@ -7391,6 +7391,11 @@ fn walk_stmt_exprs(stmt: &Stmt, visit: &mut impl FnMut(&Expr)) {
         Stmt::Switch { selector, cases } => {
             walk_expr(selector, visit);
             for case in cases {
+                for label in &case.labels {
+                    if let SwitchLabel::Expr(expr) = label {
+                        walk_expr(expr, visit);
+                    }
+                }
                 for stmt in &case.statements {
                     walk_stmt_exprs(stmt, visit);
                 }

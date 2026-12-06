@@ -20781,6 +20781,7 @@ pub fn signature_constraint_provenance(
             | ViewShape::NativeConsumerWrite(_)
             | ViewShape::SourceSpliteratorWrite(_)
             | ViewShape::NativeCharsetBase(_)
+            | ViewShape::NativeCharsetBuiltin(_)
             | ViewShape::JavaSemanticHash
             | ViewShape::ListInterface
             | ViewShape::ReferenceArray | ViewShape::ArrayRootQuery(_),

@@ -61,7 +61,7 @@ impl VerifiedOriginalEnvironment {
         let scope=matching.next()?;if matching.next().is_some(){return None;}
         if init.span().start()!=id.start||init.span().end()!=id.end||init.analysis_frame().original_type_context.is_some(){return None;}
         let syntax=crate::parser::original_initializer_syntax(index,(id.start,id.end))?;
-        if &syntax.body!=init.body(){return None;}
+        if !crate::original_java_authority::exact_block_image(&syntax.body,init.body()){return None;}
         // These are distinct callable/class scopes, not initializer TYPE
         // positions. Until their own complete body leases can be composed,
         // fail atomically rather than borrowing the surrounding block proof.

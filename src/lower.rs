@@ -100,6 +100,8 @@ mod native_throwable_constructor;
 mod native_charset_base;
 #[path = "lower_native_charset_text.rs"]
 mod native_charset_text;
+#[path = "lower_native_charset_builtin.rs"]
+mod native_charset_builtin;
 #[path = "lower_source_throwable_upcast.rs"]
 mod source_throwable_upcast;
 #[path = "lower_native_throwable_text.rs"]
@@ -71354,6 +71356,7 @@ fn preferred_planned_or_external_call_result_shape(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
+    if let Some(actual) = native_charset_builtin::shape(expr, ctx) { return Some(actual); }
     if let Some(actual) = native_charset_text::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_throwable_text::shape(expr, ctx) {
         return Some(actual);
@@ -71469,6 +71472,7 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = native_charset_builtin::shape(expr, ctx) { return actual; }
     if let Some(actual) = native_charset_text::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_throwable_text::shape(expr, ctx) { return actual; }
     if let Some(actual) = source_object_text::shape(expr, env, ctx) { return actual; }

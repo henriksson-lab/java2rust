@@ -55,6 +55,8 @@ pub enum ViewShape {
     SourceSpliteratorWrite(Box<crate::java_consumer_write::SourceSpliteratorWriteWitness>),
     /// Certified physical platform-base value, separate from Charset references.
     NativeCharsetBase(Box<crate::native_charset_base_layout::LayoutWitness>),
+    /// Original-selected native builtin leaf, not an owning Charset root slot.
+    NativeCharsetBuiltin(Box<crate::native_charset_builtin_producer::BuiltinProducerWitness>),
     /// Identity-preserving List interface operations, independent of payload storage.
     ListInterface,
     /// Canonical Object[] operations retaining the original covariant owner.

@@ -44,16 +44,18 @@ impl OriginalFieldSiteId {
         &self.name
     }
 }
-#[derive(Clone, Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug)]
 pub struct ValueExprOrigin {
     source_span: Option<Span>,
     kind: Option<FieldSiteKind>,
     site: Option<OriginalFieldSiteId>,
     attached: bool,
+    jvm_value_origin: bool,
 }
 impl ValueExprOrigin {
     pub(crate) fn parsed_name(span: Span) -> Self {
         Self {
+            jvm_value_origin: true,
             source_span: Some(span),
             kind: Some(FieldSiteKind::Name),
             ..Self::default()
@@ -61,15 +63,26 @@ impl ValueExprOrigin {
     }
     pub(crate) fn parsed_field(span: Span) -> Self {
         Self {
+            jvm_value_origin: true,
             source_span: Some(span),
             kind: Some(FieldSiteKind::Field),
             ..Self::default()
         }
     }
+    pub(crate) fn parsed_native_name(span: Span) -> Self {
+        Self { jvm_value_origin: false, ..Self::parsed_name(span) }
+    }
+    pub(crate) fn parsed_native_field(span: Span) -> Self {
+        Self { jvm_value_origin: false, ..Self::parsed_field(span) }
+    }
     pub fn source_span(&self) -> Option<Span> {
-        self.source_span
+        self.jvm_value_origin.then_some(self.source_span).flatten()
     }
     pub fn original_site(&self) -> Option<&OriginalFieldSiteId> {
+        self.jvm_value_origin.then(|| self.field_selection_site()).flatten()
+    }
+    /// Original FIELD syntax authority, independent of JVM VALUE transport.
+    pub fn field_selection_site(&self) -> Option<&OriginalFieldSiteId> {
         self.site
             .as_ref()
             .filter(|site| Some(site.span) == self.source_span && Some(site.kind) == self.kind)
@@ -88,6 +101,49 @@ impl ValueExprOrigin {
         self.attached = true;
         self.site = selected;
     }
+}
+// Native value equality deliberately preserves the pre-provenance contract.
+// Authority joins must use the exact image helpers below instead.
+impl PartialEq for ValueExprOrigin {
+    fn eq(&self, other: &Self) -> bool {
+        (!self.jvm_value_origin && !other.jvm_value_origin) || self.same_metadata_image(other)
+    }
+}
+impl Eq for ValueExprOrigin {}
+impl ValueExprOrigin {
+    fn same_metadata_image(&self, other: &Self) -> bool {
+        self.jvm_value_origin == other.jvm_value_origin
+            && self.source_span == other.source_span && self.kind == other.kind
+            && self.site == other.site && self.attached == other.attached
+    }
+}
+fn metadata_image(walk: impl FnOnce(&mut dyn FnMut(&crate::java_ir::Expr))) -> Vec<ValueExprOrigin> {
+    let mut image = Vec::new();
+    walk(&mut |expr| { if let Some(origin) = expr.value_origin() { image.push(origin.clone()); } });
+    image
+}
+fn same_images(left: Vec<ValueExprOrigin>, right: Vec<ValueExprOrigin>) -> bool {
+    left.len() == right.len() && left.iter().zip(&right).all(|(a,b)| a.same_metadata_image(b))
+}
+pub(crate) fn exact_program_image(a: &crate::java_ir::Program, b: &crate::java_ir::Program) -> bool {
+    a == b && same_images(
+        metadata_image(|visit| crate::semantic_analysis::walk_program_exprs(a, &mut |expr| visit(expr))),
+        metadata_image(|visit| crate::semantic_analysis::walk_program_exprs(b, &mut |expr| visit(expr))))
+}
+pub(crate) fn exact_type_image(a: &crate::java_ir::TypeDecl, b: &crate::java_ir::TypeDecl) -> bool {
+    a == b && same_images(
+        metadata_image(|visit| crate::semantic_analysis::walk_type_exprs(a, &mut |expr| visit(expr))),
+        metadata_image(|visit| crate::semantic_analysis::walk_type_exprs(b, &mut |expr| visit(expr))))
+}
+pub(crate) fn exact_expr_image(a: &crate::java_ir::Expr, b: &crate::java_ir::Expr) -> bool {
+    a == b && same_images(
+        metadata_image(|visit| crate::semantic_analysis::walk_expr(a, &mut |expr| visit(expr))),
+        metadata_image(|visit| crate::semantic_analysis::walk_expr(b, &mut |expr| visit(expr))))
+}
+pub(crate) fn exact_block_image(a: &crate::java_ir::Block, b: &crate::java_ir::Block) -> bool {
+    a == b && same_images(
+        metadata_image(|visit| crate::semantic_analysis::walk_block_exprs(a, &mut |expr| visit(expr))),
+        metadata_image(|visit| crate::semantic_analysis::walk_block_exprs(b, &mut |expr| visit(expr))))
 }
 pub(super) fn logical_name(name: &str) -> String {
     crate::java_literal::normalize_unicode_escape_spelling(name)
@@ -791,3 +847,144 @@ impl VerifiedOriginalEnvironment {
 #[cfg(test)]
 #[path = "../original_field_selection_tests.rs"]
 mod tests;
+
+// Retained FIELD observations select original declarations and qualifiers.
+// They do not grant current-body identity, initialization or executable ABI.
+#[derive(Clone, Debug)]
+pub(crate) struct PreparedOriginalFieldSelection {
+    row: OwnedFieldSelection,
+    role: OriginalTypeUnitRole,
+}
+impl PreparedOriginalFieldSelection {
+    pub(crate) fn context(&self) -> &OriginalExecutableContext {
+        self.row.context.as_ref().unwrap()
+    }
+    pub(crate) fn original_site(&self) -> &OriginalFieldSiteId {
+        self.row.site.as_ref().unwrap()
+    }
+    pub(crate) fn name(&self) -> &str {
+        &self.row.name
+    }
+    pub(crate) fn target_binary_owner(&self) -> &str {
+        &self.row.binary_owner
+    }
+    pub(crate) fn target_canonical_owner(&self) -> &str {
+        &self.row.canonical_owner
+    }
+    pub(crate) fn target_module(&self) -> &str {
+        &self.row.module
+    }
+    pub(crate) fn target_origin(&self) -> &str {
+        &self.row.origin
+    }
+    pub(crate) fn target_source_owner(&self) -> Option<&OriginalDeclarationId> {
+        self.row.owner.as_ref()
+    }
+    pub(crate) fn target_source_declaration(&self) -> Option<&OriginalDeclarationId> {
+        self.row.declaration.as_ref()
+    }
+    pub(crate) fn declared_erasure_descriptor(&self) -> &str {
+        &self.row.descriptor
+    }
+    pub(crate) fn use_erasure_descriptor(&self) -> &str {
+        &self.row.use_descriptor
+    }
+    /// Genuine javac assignability plus exact erasure identity establishes only
+    /// a conservative declared STORAGE view. It is not expression-TYPE equality
+    /// and grants no consumer assignment, call, checkcast or method capability.
+    pub(crate) fn can_view_as_declared_storage(&self) -> bool {
+        self.row.can_view_as_declared_storage
+    }
+    pub(crate) fn declared_type(&self) -> &OriginalJavaTypeSelection {
+        &self.row.declared_type
+    }
+    pub(crate) fn use_type(&self) -> &OriginalJavaTypeSelection {
+        &self.row.use_type
+    }
+    pub(crate) fn receiver_role(&self) -> FieldReceiverRole {
+        self.row.receiver_role
+    }
+    pub(crate) fn receiver_span(&self) -> Option<Span> {
+        self.row.receiver_span
+    }
+    pub(crate) fn receiver_type(&self) -> Option<&OriginalJavaTypeSelection> {
+        self.row.receiver_type.as_ref()
+    }
+    pub(crate) fn constant_value(&self) -> Option<&FieldConstantValue> {
+        self.row.constant.as_ref()
+    }
+    pub(crate) fn is_static(&self) -> bool {
+        self.row.modifiers.iter().any(|flag| flag == "STATIC")
+    }
+    pub(crate) fn is_final(&self) -> bool {
+        self.row.modifiers.iter().any(|flag| flag == "FINAL")
+    }
+    pub(crate) fn is_volatile(&self) -> bool {
+        self.row.modifiers.iter().any(|flag| flag == "VOLATILE")
+    }
+    pub(crate) fn is_enum_constant(&self) -> bool {
+        self.row.enum_constant
+    }
+    pub(crate) fn caller_binary_owner(&self) -> &str {
+        &self.row.caller_binary
+    }
+
+    pub(crate) fn path(&self) -> &Path { &self.row.source }
+    pub(crate) fn role(&self) -> OriginalTypeUnitRole { self.role }
+    pub(crate) fn modifiers(&self) -> &[String] { &self.row.modifiers }
+}
+
+#[derive(Debug)]
+pub(crate) struct PreparedOriginalFieldSelections {
+    environment: Arc<VerifiedOriginalEnvironment>,
+    rows: Vec<PreparedOriginalFieldSelection>,
+}
+impl PreparedOriginalFieldSelections {
+    pub(crate) fn validate_environment(&self) -> Result<(), String> {
+        self.environment.validate_unchanged()
+    }
+    pub(crate) fn selection_for_field(
+        &self, path: &Path, role: OriginalTypeUnitRole, site: &OriginalFieldSiteId,
+    ) -> Result<Option<&PreparedOriginalFieldSelection>, String> {
+        self.validate_environment()?;
+        let path = path.canonicalize().map_err(|error| error.to_string())?;
+        Ok(self.selection_for_field_snapshot(site)?
+            .filter(|row| row.path() == path && row.role() == role))
+    }
+    /// A compiler-owned current-body scope supplies freshness bookends.
+    pub(crate) fn selection_for_field_snapshot(
+        &self, site: &OriginalFieldSiteId,
+    ) -> Result<Option<&PreparedOriginalFieldSelection>, String> {
+        let mut rows = self.rows.iter().filter(|row| row.original_site() == site);
+        let selected = rows.next();
+        if rows.next().is_some() { return Err("ambiguous original FIELD site across captured units".into()); }
+        Ok(selected)
+    }
+}
+impl OriginalTypeSelectionCensus<'_> {
+    pub(crate) fn field_selections(&self) -> Result<PreparedOriginalFieldSelections, String> {
+        let environment = &self.context.environment;
+        environment.validate_unchanged()?;
+        let mut rows = Vec::new();
+        for index in &self.association {
+            let unit = &self.context.units[*index];
+            let parsed = crate::parser::parse_exact_original(&unit.source, &unit.program)
+                .ok_or("FIELD selection requires the exact original parser image")?;
+            for site in parsed.original_syntax.field_sites() {
+                let Some(selected) = environment.field_selection_snapshot(
+                    &unit.path, site.executable_context(), site, &parsed,
+                )? else { continue; };
+                if rows.iter().any(|row: &PreparedOriginalFieldSelection| row.original_site() == site) {
+                    return Err("duplicate original FIELD site in captured unit census".into());
+                }
+                rows.push(PreparedOriginalFieldSelection { row: selected.row.clone(), role: unit.role });
+            }
+        }
+        environment.validate_unchanged()?;
+        Ok(PreparedOriginalFieldSelections { environment: environment.clone(), rows })
+    }
+}
+
+#[cfg(test)]
+#[path = "../original_prepared_field_selection_tests.rs"]
+mod prepared_tests;

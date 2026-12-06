@@ -1,6 +1,11 @@
 // Complete native original-reference operations on retained Charset descriptors.
 // Metadata below describes finite compiled profiles; no class loading follows.
 impl JavaNioCharsetCharset {
+    /// The actual compiled provider class of this retained builtin object.
+    /// This is metadata access, not class loading or constructor permission.
+    pub fn get_class(&self) -> JavaClass<()> {
+        JavaClass::literal(self.java_original_class_name())
+    }
     pub fn java_original_reference(&self) -> Self {
         *self
     }

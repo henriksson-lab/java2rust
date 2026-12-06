@@ -37,7 +37,9 @@ pub(crate) use result_use::{ResultUseKind,ResultUseTarget,VerifiedResultUse};
 pub use conditional_selection::{ConditionalExprOrigin,OriginalConditionalSiteId};
 pub(crate) use conditional_selection::{VerifiedConditionalSelection,ConditionalType,ConditionalConditionAdaptation};
 pub use field_selection::{ValueExprOrigin,OriginalFieldSiteId,FieldSiteKind};
+pub(crate) use field_selection::{exact_program_image, exact_type_image, exact_expr_image, exact_block_image};
 pub(crate) use field_selection::{VerifiedFieldSelection,FieldReceiverRole,FieldConstantValue};
+pub(crate) use field_selection::{PreparedOriginalFieldSelection, PreparedOriginalFieldSelections};
 pub(crate) use executable_adaptation::{VerifiedInvocationAdaptation,InvocationArity,ArgumentConversionKind,ArgumentConversion,ConversionBridge};
 pub(crate) use executable_types::VerifiedExecutableTypeSelection;
 pub(crate) use executable_types::graph_descriptor as jvm_graph_descriptor;
@@ -3232,14 +3234,14 @@ impl VerifiedOriginalHierarchyOwners {
 impl PreparedOriginalHierarchyOwners {
     pub(crate) fn selected_owner(&self,unit:&crate::java_ir::Program,ty:&crate::java_ir::TypeDecl,
         relation:OriginalHierarchyRelation,ordinal:usize,written:&crate::java_ir::JavaType)->Option<&OriginalHierarchySelectedOwner>{
-        let mut units=self.inputs.iter().enumerate().filter(|(_,p)|*p==unit);
+        let mut units=self.inputs.iter().enumerate().filter(|(_,p)|exact_program_image(p,unit));
         let(index,_)=units.next()?;if units.next().is_some(){return None;}
         let names=ty.source_names.as_ref()?;
         fn current_matches(unit:&crate::java_ir::Program,ty:&crate::java_ir::TypeDecl)->bool{
             fn visit<'a>(types:&'a[crate::java_ir::TypeDecl],ty:&crate::java_ir::TypeDecl,found:&mut Vec<&'a crate::java_ir::TypeDecl>){for candidate in types{
                 if candidate.source_names==ty.source_names{found.push(candidate);}
                 for member in &candidate.members{if let crate::java_ir::Member::Type(child)=member{visit(std::slice::from_ref(child),ty,found);}}
-            }}let mut found=Vec::new();visit(&unit.types,ty,&mut found);matches!(found.as_slice(),[current]if *current==ty)
+            }}let mut found=Vec::new();visit(&unit.types,ty,&mut found);matches!(found.as_slice(),[current]if exact_type_image(current,ty))
         }
         if !current_matches(unit,ty){return None;}
         let mut declarations=self.raw.units[index].headers.iter().filter(|h|&h.names==names);
@@ -3425,7 +3427,7 @@ impl VerifiedOriginalTypeSelectionContext {
         let mut association=Vec::new();let mut used=std::collections::BTreeSet::new();
         for input in inputs {
             let path=input.path.map(|p|p.canonicalize().map_err(|e|e.to_string())).transpose()?;
-            let mut matches=self.units.iter().enumerate().filter(|(_,unit)|unit.role==input.role&&unit.source==input.source&&&unit.program==input.program
+            let mut matches=self.units.iter().enumerate().filter(|(_,unit)|unit.role==input.role&&unit.source==input.source&&exact_program_image(&unit.program,input.program)
                 &&path.as_ref().is_none_or(|path|path==&unit.path));
             let (index,_)=matches.next().ok_or("original TYPE source/role/raw product mismatch")?;
             if matches.next().is_some(){return Err("ambiguous pathless original TYPE source association".into());}
@@ -3639,7 +3641,7 @@ impl VerifiedOriginalEnvironment {
             let reparsed=if unit.original_syntax.captures_value_origins() {
                 crate::parser::parse_java_source_for_jvm(source)
             } else { crate::parser::parse_java_source(source) };
-            if !unit.original_syntax.valid_syntax||unit.diagnostics.has_errors()||reparsed.diagnostics.has_errors()||unit.program!=reparsed.program||unit.original_syntax!=reparsed.original_syntax{
+            if !unit.original_syntax.valid_syntax||unit.diagnostics.has_errors()||reparsed.diagnostics.has_errors()||!exact_program_image(&unit.program,&reparsed.program)||unit.original_syntax!=reparsed.original_syntax{
                 return Err("original TYPE context requires exact raw parser products".into());
             }
             let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),captures_value_origins:unit.original_syntax.captures_value_origins(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new(),anonymous:Vec::new(),hierarchy:Vec::new(),hierarchy_anonymous:unit.original_syntax.anonymous_classes.clone(),initializers:Vec::new(),callables:Vec::new()};

@@ -103,7 +103,11 @@ fn parsed_value_origin(span: Span, field: bool) -> crate::original_java_authorit
     if CAPTURE_JVM_VALUE_ORIGINS.with(std::cell::Cell::get) {
         if field { crate::original_java_authority::ValueExprOrigin::parsed_field(span) }
         else { crate::original_java_authority::ValueExprOrigin::parsed_name(span) }
-    } else { Default::default() }
+    } else if field {
+        crate::original_java_authority::ValueExprOrigin::parsed_native_field(span)
+    } else {
+        crate::original_java_authority::ValueExprOrigin::parsed_native_name(span)
+    }
 }
 fn parsed_conditional_origin(span: Span) -> crate::original_java_authority::ConditionalExprOrigin {
     // Native producer replay also needs the original conditional syntax and
@@ -138,9 +142,9 @@ pub(crate) fn parse_java_source_for_jvm(source: &str) -> ParsedProgram {
 /// If the two images are indistinguishable, prefer the legacy Native policy.
 pub(crate) fn parse_exact_original(source: &str, current: &Program) -> Option<ParsedProgram> {
     let native = parse_java_source(source);
-    if !native.diagnostics.has_errors() && native.program == *current { return Some(native); }
+    if !native.diagnostics.has_errors() && crate::original_java_authority::exact_program_image(&native.program,current) { return Some(native); }
     let jvm = parse_java_source_for_jvm(source);
-    (!jvm.diagnostics.has_errors() && jvm.program == *current).then_some(jvm)
+    (!jvm.diagnostics.has_errors() && crate::original_java_authority::exact_program_image(&jvm.program,current)).then_some(jvm)
 }
 fn parse_java_source_in_mode(source: &str, value_origins: bool) -> ParsedProgram {
     let _mode = ValueOriginMode::enter(value_origins);
@@ -4797,6 +4801,31 @@ mod value_origin_policy_contracts {
         assert_eq!(receiver.value_origin().unwrap(), &Default::default());
         assert!(!parsed.original_syntax.captures_value_origins());
         assert!(!parsed.original_syntax.field_sites().is_empty());
+    }
+
+    #[test]
+    fn native_field_syntax_is_retained_without_value_origin_or_value_equality_changes() {
+        let parsed = parse_java_source(SELF_REMOVE);
+        let (receiver, argument) = self_remove(&parsed);
+        let left = receiver.value_origin().unwrap();
+        let right = argument.value_origin().unwrap();
+        assert_eq!(receiver, argument);
+        assert!(left.original_site().is_none() && left.source_span().is_none());
+        assert!(right.original_site().is_none() && right.source_span().is_none());
+        assert_ne!(left.field_selection_site(), right.field_selection_site());
+        assert!(left.field_selection_site().is_some() && right.field_selection_site().is_some());
+        assert!(!crate::original_java_authority::exact_expr_image(receiver, argument));
+        let foreign = parse_java_source(&SELF_REMOVE.replace("class P", "class Q"));
+        let mut transplanted = left.clone();
+        transplanted.attach(&foreign.original_syntax);
+        assert!(transplanted.field_selection_site().is_none());
+        let mut changed = parsed.program.clone();
+        let Member::Method(method) = &mut changed.types[0].members[0] else { panic!() };
+        let Stmt::Expr(Expr::Call { args, .. }) = &mut method.body.as_mut().unwrap().statements[0] else { panic!() };
+        args[0] = receiver.clone();
+        assert_eq!(changed, parsed.program, "Native semantic equality remains unchanged");
+        assert!(!crate::original_java_authority::exact_program_image(&changed,&parsed.program));
+        assert!(parse_exact_original(SELF_REMOVE,&changed).is_none());
     }
 
     #[test]

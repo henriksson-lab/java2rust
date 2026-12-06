@@ -1,0 +1,118 @@
+Hex retained Charset reference foundation checkpoint, 2026-12-06
+
+STATUS
+Hex remains incomplete. This batch establishes exact native FIELD provenance,
+certified builtin Charset producer shapes and owning runtime views. It does not
+admit translated SOURCE Charset roots, factories or coders. The requested next
+corpus is XXHash32; its objective remains in
+docs/commons-codec-xxhash32-delivery-goal.md. The service rejected replacing the
+unfinished Hex goal. Never mark Hex complete to bypass that restriction.
+
+IMPLEMENTATION
+Native parser field/name syntax now retains its exact original site independently
+of JVM value origins. Native expression equality retains its value semantics.
+Authority joins separately compare exact metadata images, including current
+resolved bodies, initializer transports and statement-switch labels. Current
+FIELD selection requires the actual emitting context; donated sites do not
+authorize another body. Existing original FIELD observations are reused without
+widening the javac profile. Static-import selection is covered using the actual
+resolver and a truthful StandardCharsets static-final fact.
+
+Builtin Charset leaf shapes require exact original FIELD/METHOD selection and
+the current native backend recipe. Six StandardCharsets fields and Charset
+forName/defaultCharset are eligible. SOURCE shadows, replacement recipes,
+foreign bodies and incompatible storage/dispatch are denied. A producer leaf is
+distinct from both the embedded Charset base and future owning root slots.
+
+JavaLocalCharset and JavaSyncCharset are Clone-only owning operation views.
+They retain the original provider identity, Class and Any projection. Moving a
+sync view to a local view retains the same Arc. SOURCE names never select a
+builtin profile. This is runtime groundwork, not an emitted SOURCE adapter or
+factory permission. Builtin getClass now uses the existing compiled native
+provider metadata without claiming class loading or initialization authority.
+
+The broad compile exposed discarded direct getBytes Charset arguments. The
+repair grants value-preserving alias/borrow conversion only to certified native
+leaves with compatible current nominal/storage/backend evidence and identical
+independently rendered owning ABI. Owned-to-shared borrowing retains one loan
+and one evaluation; mutable borrowing is not added. The default selected Charset
+slot explicitly renders its real leaf ABI rather than an opaque facade alias.
+Future SOURCE root carriers require explicit conversions and cannot inherit this
+leaf exception. Pinned Java and generated algorithms were not edited.
+
+AUTHENTICATED CURRENT EVIDENCE
+CLI:
+/big/temp/codec-charset-reference-native-build-20261206-r3/target/debug/new-java2rust
+SHA256 71b684253f68bf1bd6dd88aa199dd53c8d92702c11138cf1a09b11f280ef6496
+Regular rlib: same target/debug/libnew_java2rust.rlib
+SHA256 3d92cf95ee82f55542551e4b88627626d622800f29ea05d0544cb40c588183a6
+
+.tmp/codec-charset-reference-native-20261206-r3/RESULT.json
+SHA256 1e9431855da0e01e5dd19421b5eb32f597216b47e3a531d7b4d3dd50ac6c6daa
+19 exact native/preservation cases pass: reference foundation, deferred protocol,
+byte/String charset conversion, native providers, writer, Codec String,
+Ranking and RNG. Native callers disable Java lookup. Standalone hosts record
+RUST_MIN_STACK=8388608. These are bounded contract results, not CLI acceptance.
+
+/big/temp/codec-hex-full-baseline-20261206-reference-r3/RESULT.json
+SHA256 b60b492afba3b251e75f11a1860ad8ac596620d04ec56ffdf985d4f6fa2587e4
+Complete unchanged ten-file production closure plus observer compiles with zero
+Rust errors. Status is diagnostic compilation, not execution/body admission.
+
+/big/temp/codec-hex-full-parity-20261206-reference-r3/RESULT.json
+SHA256 9b6297e2086983851a9b3142eca0a1f75a9616d490aa5946277586e0242704f7
+Strict original-Java/native parity passes all 15935 exact observation rows.
+Both full receipts and the component have final guards/reaping true. All builds
+were serial. Original Java is a separate oracle, not production execution.
+
+.tmp/codec-hex-reference-r3-declaration-ledger.json
+SHA256 3ad5ea5758ce96af607ad5434b830726154365d34aa34805dc1a864512332e87
+65 production declarations (8 types, 32 methods, 13 fields, 12 constructors),
+41 observer declarations and 9 explicit adapters. Actual producer roles are
+verified before/after. Production ID set SHA256:
+5d0ec8e02bf8cb2a6dff43edda63f5fe2f1de70b1881f175979052240e2e84bf
+The ledger is finite association evidence, not complete executable admission.
+
+Focused compiler preparation:
+.tmp/codec-charset-reference-preparation-20261206-r4/RESULT.json
+SHA256 242b8c7b45e3331b06528b1c7ba3220691dff6b937856353d5b052a5c5fe8219
+23 tests pass; this precedes the final getClass/borrow repairs.
+.tmp/codec-charset-builtin-borrow-20261206-r3/RESULT.json
+SHA256 cdb009fad1618ee2b2f6962c8e491b3fe0b0b030cbbf142b326dc75d2bbf7b59
+10 focused tests pass, including the final loan repair and alias controls.
+Both record 8MiB stack and passing guards/reaping. The 57 checkpoint-verifier
+tests also pass. No fresh BinaryCodec parity run is claimed; the prior 6633-row
+result remains historical. Current affected shared behavior is exercised by
+String/Codec String/provider/writer checks and Ranking/RNG preservation cases.
+
+PRESERVED FAILURES
+Preparation r1 was deliberately terminated to integrate review findings. r2
+exposed absent native FIELD origins. r3 retained two test-setup failures; r4
+passed after fixing lookup and truthful static-import setup.
+Native reference r1 exposed missing builtin getClass. Native r2 passed 19 cases
+before the final borrowing fix. Full baseline reference-r2 failed four E0423
+errors caused by discarded getBytes leaf arguments:
+SHA256 90d0b8e9e6748e95307581d2ba3f1c3fac2d07169b822875e3650700538ccb84
+Borrow r1 exposed the ordinary slot ABI mismatch; r2 exposed a genuinely missing
+BorrowOwnedValue. Neither failure was converted into a weaker assertion. Final
+borrow r3 and the current full chain pass. Earlier producer receipts remain
+historical and must not be relabelled as current.
+
+REMAINING WHOLE-PATH WORK
+Known SOURCE Charset still requires logical local/sync root storage through
+signatures, fields, returns and consumers; checked adapters must retain the
+original header and certified embedded base. No source-name substitution,
+payload copying, unsafe Send or Rc-to-Arc promotion is acceptable. Actual emitted
+adapter/export inventory must gate permission; declaration inventory alone does
+not prove executable companions. SOURCE factory overrides must execute through
+checked original companions after releasing payload loans, preserving identity
+and errors. Real returned coders need configuration, replacement actions,
+lifecycle and buffer semantics; builtin snapshot kernels are not coder objects.
+Escaping input ByteBuffers need an owning mutable array view, not a read loan.
+
+The prior Known reproducer at owning-r2 used the older ac7b867 producer and
+failed Rc-to-descriptor conversion. It is historical evidence, not a fresh
+current run. This batch intentionally grants no SOURCE root/factory support.
+Whole-Hex runtime/data/body admission remains open despite successful observed
+parity. Preserve every rejected declaration and the unrelated unverified
+array-erasure files and their single verifier registration outside this commit.
