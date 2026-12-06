@@ -11257,20 +11257,26 @@ where B: JavaNativeCollectionBacking<T>,
     source.java_write(|list| list.sort_commit(values, expected))
 }
 
-pub fn java_native_collection_contains_projected_result<T: Clone + 'static, Q>(
-    source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
+pub fn java_native_collection_contains_projected_result<T, Q, B, H>(
+    source: &H,
     query: &Q,
     mut equal: impl std::ops::FnMut(&Q, &T) -> bool,
-) -> Result<bool, JavaException> {
+) -> Result<bool, JavaException>
+where T: Clone + 'static, B: JavaNativeCollectionBacking<T> + 'static,
+      H: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, B>> + 'static,
+{
     java_native_collection_contains_projected_checked_result(source, query,
         |query, stored| Ok(equal(query, stored)))
 }
 
-pub fn java_native_collection_contains_projected_checked_result<T: Clone + 'static, Q>(
-    source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
+pub fn java_native_collection_contains_projected_checked_result<T, Q, B, H>(
+    source: &H,
     query: &Q,
     mut equal: impl std::ops::FnMut(&Q, &T) -> Result<bool, JavaException>,
-) -> Result<bool, JavaException> {
+) -> Result<bool, JavaException>
+where T: Clone + 'static, B: JavaNativeCollectionBacking<T> + 'static,
+      H: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, B>> + 'static,
+{
     let mut cursor = java_native_collection_iterator_result(source)?;
     while cursor.has_next_result()? {
         let stored = cursor.next_result()?;
@@ -11279,55 +11285,89 @@ pub fn java_native_collection_contains_projected_checked_result<T: Clone + 'stat
     Ok(false)
 }
 
-pub fn java_native_collection_remove_all_projected_result<T: Clone + 'static, U: Clone + 'static>(
-    receiver: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
-    source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<U>>>,
+pub fn java_native_collection_remove_all_projected_result<T, U, RB, SB, RH, SH>(
+    receiver: &RH,
+    source: &SH,
     mut equal: impl std::ops::FnMut(&T, &U) -> bool,
-) -> Result<bool, JavaException> {
+) -> Result<bool, JavaException>
+where T: Clone + 'static, U: Clone + 'static,
+      RB: JavaNativeCollectionBacking<T> + 'static,
+      SB: JavaNativeCollectionBacking<U> + 'static,
+      RH: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, RB>> + 'static,
+      SH: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<U, SB>> + 'static,
+{
     java_native_collection_remove_all_projected_checked_result(receiver, source,
         |query, stored| Ok(equal(query, stored)))
 }
 
-pub fn java_native_collection_retain_all_projected_result<T: Clone + 'static, U: Clone + 'static>(
-    receiver: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
-    source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<U>>>,
+pub fn java_native_collection_retain_all_projected_result<T, U, RB, SB, RH, SH>(
+    receiver: &RH,
+    source: &SH,
     mut equal: impl std::ops::FnMut(&T, &U) -> bool,
-) -> Result<bool, JavaException> {
+) -> Result<bool, JavaException>
+where T: Clone + 'static, U: Clone + 'static,
+      RB: JavaNativeCollectionBacking<T> + 'static,
+      SB: JavaNativeCollectionBacking<U> + 'static,
+      RH: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, RB>> + 'static,
+      SH: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<U, SB>> + 'static,
+{
     java_native_collection_retain_all_projected_checked_result(receiver, source,
         |query, stored| Ok(equal(query, stored)))
 }
 
-pub fn java_native_collection_remove_all_projected_checked_result<T: Clone + 'static, U: Clone + 'static>(
-    receiver: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
-    source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<U>>>,
+pub fn java_native_collection_remove_all_projected_checked_result<T, U, RB, SB, RH, SH>(
+    receiver: &RH,
+    source: &SH,
     equal: impl std::ops::FnMut(&T, &U) -> Result<bool, JavaException>,
-) -> Result<bool, JavaException> {
+) -> Result<bool, JavaException>
+where T: Clone + 'static, U: Clone + 'static,
+      RB: JavaNativeCollectionBacking<T> + 'static,
+      SB: JavaNativeCollectionBacking<U> + 'static,
+      RH: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, RB>> + 'static,
+      SH: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<U, SB>> + 'static,
+{
     java_native_collection_filter_all_projected_checked_result(receiver, source, false, equal)
 }
 
-pub fn java_native_collection_retain_all_projected_checked_result<T: Clone + 'static, U: Clone + 'static>(
-    receiver: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
-    source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<U>>>,
+pub fn java_native_collection_retain_all_projected_checked_result<T, U, RB, SB, RH, SH>(
+    receiver: &RH,
+    source: &SH,
     equal: impl std::ops::FnMut(&T, &U) -> Result<bool, JavaException>,
-) -> Result<bool, JavaException> {
+) -> Result<bool, JavaException>
+where T: Clone + 'static, U: Clone + 'static,
+      RB: JavaNativeCollectionBacking<T> + 'static,
+      SB: JavaNativeCollectionBacking<U> + 'static,
+      RH: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, RB>> + 'static,
+      SH: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<U, SB>> + 'static,
+{
     java_native_collection_filter_all_projected_checked_result(receiver, source, true, equal)
 }
 
-fn java_native_collection_filter_all_projected_checked_result<T: Clone + 'static, U: Clone + 'static>(
-    receiver: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
-    source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<U>>>,
+fn java_native_collection_filter_all_projected_checked_result<T, U, RB, SB, RH, SH>(
+    receiver: &RH,
+    source: &SH,
     keep_matches: bool,
     mut equal: impl std::ops::FnMut(&T, &U) -> Result<bool, JavaException>,
-) -> Result<bool, JavaException> {
+) -> Result<bool, JavaException>
+where T: Clone + 'static, U: Clone + 'static,
+      RB: JavaNativeCollectionBacking<T> + 'static,
+      SB: JavaNativeCollectionBacking<U> + 'static,
+      RH: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, RB>> + 'static,
+      SH: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<U, SB>> + 'static,
+{
     java_native_collection_filter_membership_result(receiver, keep_matches,
         |query| java_native_collection_contains_projected_checked_result(source, query, &mut equal))
 }
 
-pub fn java_native_collection_filter_membership_result<T: Clone + 'static>(
-    receiver: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
+pub fn java_native_collection_filter_membership_result<T, B, H>(
+    receiver: &H,
     keep_matches: bool,
     mut contains: impl std::ops::FnMut(&T) -> Result<bool, JavaException>,
-) -> Result<bool, JavaException> {
+) -> Result<bool, JavaException>
+where T: Clone + 'static, B: JavaNativeCollectionBacking<T> + 'static,
+      H: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, B>> + 'static,
+{
+    receiver.java_read(|receiver| receiver.preflight_membership_mutation_result())?;
     let mut cursor = java_native_collection_iterator_result(receiver)?;
     let mut changed = false;
     while cursor.has_next_result()? {
@@ -11342,10 +11382,13 @@ pub fn java_native_collection_filter_membership_result<T: Clone + 'static>(
 
 /// Consume the live source cursor without retaining an allocation guard while
 /// membership invokes Java equality. Short circuit just as Collection does.
-pub fn java_native_collection_all_result<T: Clone + 'static>(
-    source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
+pub fn java_native_collection_all_result<T, B, H>(
+    source: &H,
     mut contains: impl std::ops::FnMut(&T) -> Result<bool, JavaException>,
-) -> Result<bool, JavaException> {
+) -> Result<bool, JavaException>
+where T: Clone + 'static, B: JavaNativeCollectionBacking<T> + 'static,
+      H: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, B>> + 'static,
+{
     let mut cursor = java_native_collection_iterator_result(source)?;
     while cursor.has_next_result()? {
         let query = cursor.next_result()?;
@@ -38621,7 +38664,7 @@ impl<T, B: JavaNativeCollectionBacking<T>> JavaNativeCollectionStorage<T, B> {{
 
     fn require_not_unmodifiable(&self) -> Result<(), JavaException> {{
         if self.mutation == JavaNativeCollectionMutation::Unmodifiable {{
-            Err(JavaException::new("UnsupportedOperationException", "Java unmodifiable collection".to_string()))
+            Err(JavaException::from_open_cause_constructor("UnsupportedOperationException", None))
         }} else {{ Ok(()) }}
     }}
     pub fn list(items: Vec<T>, allow_remove: bool) -> Self {{
@@ -38768,7 +38811,8 @@ impl<T, B: JavaNativeCollectionBacking<T>> JavaNativeCollectionStorage<T, B> {{
     }}
 
     fn require_structural_mutation(&self) -> Result<(), JavaException> {{
-        if matches!(self.mutation, JavaNativeCollectionMutation::Mutable | JavaNativeCollectionMutation::RemoveOnly) {{ Ok(()) }} else {{ Err(JavaException::new("UnsupportedOperationException", "Java collection does not support structural mutation".to_string())) }}
+        self.require_not_unmodifiable()?;
+        if matches!(self.mutation, JavaNativeCollectionMutation::Mutable | JavaNativeCollectionMutation::RemoveOnly) {{ Ok(()) }} else {{ Err(JavaException::from_open_cause_constructor("UnsupportedOperationException", None)) }}
     }}
 
     pub fn list_get_result(&self, index: i32) -> Result<T, JavaException> where T: Clone {{
@@ -38822,6 +38866,12 @@ impl<T, B: JavaNativeCollectionBacking<T>> JavaNativeCollectionStorage<T, B> {{
     /// inspecting its source, including null/empty sources. Other policies
     /// retain their source-dependent behavior in add_all_result.
     pub fn preflight_add_all_result(&self) -> Result<(), JavaException> {{
+        self.require_not_unmodifiable()
+    }}
+
+    /// Receiver policy precedes source null checks and membership callbacks.
+    /// A fixed-size/empty collection still keeps its conditional mutation rule.
+    pub fn preflight_membership_mutation_result(&self) -> Result<(), JavaException> {{
         self.require_not_unmodifiable()
     }}
 

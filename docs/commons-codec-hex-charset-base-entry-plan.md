@@ -1,5 +1,10 @@
 # Charset base entry after the Number reference repair
 
+The [unmodifiable membership checkpoint](commons-codec-hex-unmodifiable-membership-checkpoint.md)
+now verifies the retained alias-wrapper mutation prerequisite and native String
+child-copy contracts. Base construction and owning factory dispatch below remain
+unimplemented; synchronized runtime preparation is not production admission.
+
 Latest evidence (2026-12-06): see the
 [constructor effects checkpoint](commons-codec-hex-charset-effects-checkpoint.md).
 The effects-only portion of step 1 now propagates Result consistently. It grants

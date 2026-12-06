@@ -1,5 +1,9 @@
 # Charset construction preparation and member-proof uniqueness, 2026-12-06
 
+Follow-up: the [unmodifiable membership checkpoint](commons-codec-hex-unmodifiable-membership-checkpoint.md)
+records verified runtime rejection-state/order repairs identified by these original
+observations. Its open operation-policy limits remain explicit.
+
 This batch hardens retained CLASS signature transport against identical method or
 constructor copies introduced after capture. Qualification now counts current
 method/constructor sites across the same declaration tree that consumes the masks.

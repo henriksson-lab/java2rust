@@ -1679,6 +1679,37 @@ UNIT_CONTRACTS['native-charset-constructor-effects'] = [
 ]
 
 
+
+# Native policy state and bulk membership across local/synchronized headers.
+COHORTS['native-unmodifiable-membership'] = {
+    'native_unmodifiable_collection_contracts': None,
+    **COHORTS['native-source-throwable-getter-super'],
+}
+# Unchanged compiled producer; test/recipe-only native replay after the unit gate.
+COHORTS['native-unmodifiable-membership-runtime'] = dict(COHORTS['native-unmodifiable-membership'])
+UNIT_CONTRACTS['native-unmodifiable-membership'] = [
+    'lower::tests::' + name for name in (
+        'native_bulk_string_child_copy_selects_intrinsic_and_qualified_original_owner',
+        'native_bulk_string_child_copy_rejects_unproved_nominal_backend_and_shadowed_types',
+        'native_bulk_add_all_preflight_requires_actual_native_shared_owner',
+        'native_bulk_add_all_alias_emits_receiver_policy_before_source_access',
+        'native_add_all_runtime_route_actual_fixed_policy_and_unshared_boundary',
+        'native_bulk_null_source_keeps_complete_local_and_sync_child_schema',
+        'native_bulk_null_source_declines_actual_values_and_non_bulk_operations',
+        'native_bulk_null_source_requires_native_owner_and_full_binder_scope',
+        'native_bulk_null_source_preserves_staging_and_existing_npe_path',
+        'direct_unmodifiable_list_mutation_throws_unsupported_operation_exception',
+        'direct_unmodifiable_clear_throws_unsupported_operation_exception',
+        'immutable_collections_factories_throw_on_structural_mutation',
+        'direct_arrays_as_list_add_throws_unsupported_operation_exception',
+        'direct_arrays_as_list_clear_throws_unsupported_operation_exception',
+        'aliased_unmodifiable_list_mutation_throws_unsupported_operation_exception',
+        'aliased_arrays_as_list_add_throws_unsupported_operation_exception',
+        'collection_view_var_decl_facts_feed_later_mutation_lowering',
+    )
+]
+
+
 # Directional reference-view preparation; no normal producer/native acceptance.
 UNIT_ONLY_COHORTS.add('native-number-local-default-domain')
 COHORTS['native-number-local-default-domain'] = {}
@@ -2265,6 +2296,7 @@ def main():
                 'tests/native_source_throwable_getter_super_contracts.rs',  # new diagnostic host, not a compiled producer input
                 'tests/fixtures/NativeThrowableGetterProbe.java',  # new unchanged original-Java probe
                 'tests/fixtures/NativeThrowableSuperTextProbe.java',  # new unchanged original-Java probe
+                'tests/fixtures/NativeUnmodifiableCollectionProbe.java',  # reviewed typed-local factory caller and read-only query control; mutation assertions/order unchanged, never a compiled producer input
                 'tests/fixtures/native_callback_capture_array/NativeCallbackCaptureArrayProbe.java',  # reviewed CLI same-owner builder static fixture correction only
                 'tests/fixtures/OrderedFrozenInitializerProbe.java',  # new oracle input, no producer source change
                 'tests/fixtures/DependentFrozenInitializerProbe.java',  # new oracle input, no producer source change

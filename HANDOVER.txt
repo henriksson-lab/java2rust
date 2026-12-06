@@ -1,3 +1,33 @@
+2026-12-06 LATEST VERIFIED — NATIVE UNMODIFIABLE MEMBERSHIP BATCH
+
+Read docs/commons-codec-hex-unmodifiable-membership-checkpoint.md first.
+R8 passes 17 compiler contracts and eight native/preservation cases, actual
+RUST_MIN_STACK=8388608, equal final source/producer guards, all children reaped.
+Receipt /tmp/codec-hex-unmodifiable-membership-component-20261206-r8/RESULT.json
+SHA256 a9a4f9f82565efd4cdbce07ac359db188139321fa7e83c2b99da1ea40e1dda1e.
+No live build/test is handed over; root guards released after terminal PASS.
+
+Current normal CLI:
+/big/temp/codec-hex-unmodifiable-membership-build-20261206-r8/target/debug/new-java2rust
+SHA256 7312f5f562dc48e7acbdc6e40a5a72ca3e6a46dff665e7abd7a908f01d89f055.
+Library SHA256 3434235b0f8fb00f7db2ad4e1b729ae786dfd5bb492e827f808407a423ceb80c.
+Repairs: noarg UOE state; unmodifiable preflight before source checks/callbacks;
+owned nullable header transport to generic kernels; selected intrinsic/FQN JDK
+String copy/lift equivalence; retained fixed-list remove(Object) conditional policy.
+New probe really executes native with PATH empty and fake JAVA_HOME. Getter/super,
+cause-text, Codec String, Ranking two boundaries and RNG defaults also pass.
+
+Hex remains incomplete. Latest full Hex/V5 measurement belongs to c31d8ea producer,
+not this batch. Charset base construction/readiness/accessor/owning-factory work
+remains open. Sync production membership was not widened: Set/Deque algorithm
+policy gaps need repair; generic Sync kernel checks are preparation only. removeIf,
+indexed addAll and inline generic-factory argument inference remain open. No pinned
+production Java or generated algorithm body edited; no observation profile widened.
+
+The user requested XXHash32 next; its saved objective still needs the old Hex
+service goal cleared. Do not mark Hex complete to replace it. Preserve all prior
+Hex evidence and the unrelated unverified array-erasure files/registration.
+
 2026-12-06 LATEST — MEMBER PROOF HARDENING AND ORIGINAL CHARSET CONTRACT
 
 See docs/commons-codec-hex-construction-preparation-checkpoint.md. Current

@@ -125707,6 +125707,19 @@ fn unsupported_operation_exception_result_expr(ctx: LowerCtx, message: &str) -> 
     }
 }
 
+/// A proved JDK collection policy throws the no-argument Java exception.
+/// Diagnostic descriptions are not its observable detailMessage.
+fn collection_policy_rejection_expr(ctx: LowerCtx) -> RustExpr {
+    let exception = function_call_projection(
+        RustExpr::path(["JavaException", "from_open_cause_constructor"]),
+        vec![rust_string_literal_projection("UnsupportedOperationException"), RustExpr::path(["None"])],
+    );
+    let result = function_call_projection(RustExpr::path(["Err"]), vec![exception]);
+    if ctx.result_propagation_mode == ResultPropagationMode::Propagate {
+        propagate_result_projection(result)
+    } else { unwrap_result_or_panic_uncaught_java_exception(result) }
+}
+
 fn lower_map_values_contains_from_backing_map(
     map_receiver: &Expr,
     arg: &Expr,
@@ -127179,15 +127192,27 @@ fn lower_native_collection_membership_bulk_call(
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
     let receiver_shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
-    let source_shape = infer_expr_shape_with_context(source, env, ctx.expr_shape_context());
+    let inferred_source_shape = infer_expr_shape_with_context(source, env, ctx.expr_shape_context());
+    let null_source = native_bulk_null_source_plan(
+        method, source, &receiver_shape, &inferred_source_shape, env, ctx,
+    );
+    let source_shape = null_source.as_ref().map(|plan| plan.source_carrier.clone())
+        .unwrap_or(inferred_source_shape);
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
     effective.retained_native_collection_kind(&receiver_shape.java_ty)?;
     effective.retained_native_collection_kind(&source_shape.java_ty)?;
+    // Keep successful synchronized mutation admission at its previous boundary
+    // until the runtime carries the selected collection algorithm policy.
     if (!source_shape.native_allocation.shared() && !receiver_shape.native_allocation.shared())
-        || source_shape.native_allocation.sync()
-        || receiver_shape.native_allocation.sync()
-    {
-        return None;
+        || source_shape.native_allocation.sync() || receiver_shape.native_allocation.sync()
+    { return None; }
+    // Retained operands need their actual native storage schemas. A nominal
+    // Collection spelling cannot authorize a header ABI.
+    for shape in [&receiver_shape, &source_shape] {
+        if shape.native_allocation.shared() {
+            if !shape.native_allocation.interior_mutable() { return None; }
+            native_bulk_current_collection_header(shape, env, ctx)?;
+        }
     }
     let optional_element = |shape: &RustSlotShape| {
         let ty = shape
@@ -127243,7 +127268,12 @@ fn lower_native_collection_membership_bulk_call(
             force_shared_borrow_projection(receiver_value)
         }
     };
-    let source_value = lower_expr(source, env, ctx);
+    let source_value = if let Some(plan) = &null_source {
+        lower_expr_for_slot_with_refinements(
+            source, env, Slot::Assignment(plan.source_carrier.clone()), ctx,
+            &ExprRefinements::default(),
+        )
+    } else { lower_expr(source, env, ctx) };
     let source_value = if source_shape.native_allocation.shared() {
         clone_native_allocation_reference_for_evaluation(source_value, &source_shape)
     } else {
@@ -127263,21 +127293,54 @@ fn lower_native_collection_membership_bulk_call(
                         ),
                         ctx,
                     );
+                    let mut required = receiver_shape.clone();
+                    required.java_ty = receiver_shape.optional_element_type().unwrap();
+                    required.ownership = OwnershipShape::SharedBorrow;
+                    receiver_value = clone_native_allocation_reference_for_evaluation(receiver_value, &required);
                 }
             } else {
                 receiver_value =
                     adapt_native_collection_receiver(receiver, receiver_value, method, env, ctx);
+            }
+            let mut prelude = Vec::new();
+            if native_membership_mutation_has_policy_receiver(method, &receiver_shape, env, ctx) {
+                let receiver_name = env.fresh_local_name("__java_membership_checked_receiver");
+                prelude.push(RustStmt::Let {
+                    mutable: false, name: receiver_name.clone(), ty: None,
+                    value: Some(receiver_value),
+                });
+                receiver_value = RustExpr::Var(receiver_name);
+                // The owned Result leaves its short allocation loan before
+                // source projection or any Java membership callback.
+                let policy_name = env.fresh_local_name("__java_membership_policy");
+                prelude.push(RustStmt::Let {
+                    mutable: false, name: policy_name.clone(), ty: None,
+                    value: Some(RustExpr::Block {
+                        stmts: Vec::new(),
+                        tail: Some(Box::new(receiver_method_call_projection_exact(
+                            shared_storage_receiver_projection(receiver_value.clone(), receiver_shape.native_allocation, false),
+                            "preflight_membership_mutation_result", Vec::new(),
+                        ))),
+                    }),
+                });
+                prelude.push(RustStmt::Expr(apply_result_value_policy_from_ctx(RustExpr::Var(policy_name), ctx)));
             }
             if source_shape.optional_element_type().is_some() {
                 source_value = make_java_null_expect_catchable_in_propagating_ctx(
                     project_optional_receiver(source_value, OptionalReceiverProjection::Shared),
                     ctx,
                 );
+                if source_shape.native_allocation.shared() {
+                    let mut required = source_shape.clone();
+                    required.java_ty = source_shape.optional_element_type().unwrap();
+                    required.ownership = OwnershipShape::SharedBorrow;
+                    source_value = clone_native_allocation_reference_for_evaluation(source_value, &required);
+                }
             }
             // Materialize null-checked carriers before building callbacks:
             // neither receiver projection nor a `?` belongs in retain's
             // non-fallible predicate, even when the collection is empty.
-            crate::coercion::staged_instance_call_projection(
+            let call = crate::coercion::staged_instance_call_projection(
                 receiver_value,
                 vec![source_value],
                 |receiver_value, mut args| {
@@ -127406,7 +127469,10 @@ fn lower_native_collection_membership_bulk_call(
                     };
                     apply_result_value_policy_from_ctx(result, ctx)
                 },
-            )
+            );
+            if prelude.is_empty() { call } else {
+                RustExpr::Block { stmts: prelude, tail: Some(Box::new(call)) }
+            }
         },
     ))
 }
@@ -127432,7 +127498,8 @@ fn native_bulk_null_source_plan(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<NativeBulkNullSourcePlan> {
-    if method != NativeCollectionMethod::AddAll {
+    if !matches!(method, NativeCollectionMethod::AddAll | NativeCollectionMethod::RemoveAll
+        | NativeCollectionMethod::RetainAll | NativeCollectionMethod::ContainsAll) {
         return None;
     }
     reference_cast_null_literal(source)?;
@@ -127548,6 +127615,14 @@ fn native_bulk_current_collection_header(
     (rust_type_for_slot_with_facts_and_representations(shape, ctx.facts, ctx.representations) == expected).then_some(())
 }
 
+fn native_membership_mutation_has_policy_receiver(
+    method: NativeCollectionMethod, shape: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> bool {
+    matches!(method, NativeCollectionMethod::RemoveAll | NativeCollectionMethod::RetainAll)
+        && shape.native_allocation.shared() && shape.native_allocation.interior_mutable()
+        && native_bulk_current_collection_header(shape, env, ctx).is_some()
+}
+
 fn native_add_all_has_policy_receiver(
     method: NativeCollectionMethod, shape: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
 ) -> bool {
@@ -127587,15 +127662,61 @@ fn native_bulk_nullable_header_copy(
 }
 
 fn native_bulk_same_copied_child(
-    source: &RustSlotShape, target: &RustSlotShape, ctx: LowerCtx,
+    source: &RustSlotShape, target: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
 ) -> bool {
-    if crate::types::without_nullable(source.nominal_java_type())
-        != crate::types::without_nullable(target.nominal_java_type()) { return false; }
-    let mut source_physical = source.clone(); source_physical.nominal_java_ty = None;
-    let mut target_physical = target.clone(); target_physical.nominal_java_ty = None;
+    // Intrinsic and qualified CLASS descriptions can denote the same selected
+    // native String header. Compare only temporary semantic projections: the
+    // source storage and the eventual snapshot keep their original schemas.
+    let (mut source_physical, mut target_physical) = match (
+        native_bulk_string_child_schema(source, env, ctx),
+        native_bulk_string_child_schema(target, env, ctx),
+    ) {
+        (Some(source), Some(target)) => (source, target),
+        _ => {
+            if crate::types::without_nullable(source.nominal_java_type())
+                != crate::types::without_nullable(target.nominal_java_type()) { return false; }
+            (source.clone(), target.clone())
+        }
+    };
+    source_physical.nominal_java_ty = None;
+    target_physical.nominal_java_ty = None;
     source_physical == target_physical
         && rust_type_for_slot_with_facts_and_representations(source, ctx.facts, ctx.representations)
             == rust_type_for_slot_with_facts_and_representations(target, ctx.facts, ctx.representations)
+}
+
+/// A comparison/copy receipt for an existing owning native String header.
+/// Native owner selection checks BOTH physical and retained nominal TYPEs;
+/// a JavaString renderer alone never turns a SOURCE/binder/backend into String.
+fn native_bulk_string_child_schema(
+    child: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<RustSlotShape> {
+    let facts = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    if child.ownership != OwnershipShape::Owned || child.view != ViewShape::Native
+        || !ctx.facts.java_string_identity_representation
+        || !native_bulk_string_header_scope_is_unambiguous(env, ctx)
+        || !facts.allows_platform_hierarchy_fallback("String")
+        || !facts.allows_platform_hierarchy_fallback("java.lang.String")
+        || crate::call_plan::java_type_owner_is_parsed_source("String", env.type_env(), ctx.facts)
+        || facts.type_capability_overrides_for(&child.java_ty)
+            .any(|fact| fact.provenance == crate::facts::FactProvenance::UserOverride)
+        || facts.parsed_source_controls_native_carrier(&child.java_ty)
+        || !crate::native_jdk_string::header_slot_schema(child, &facts)
+    { return None; }
+    crate::native_jdk_string::slot_owner(child, &facts)?;
+    let nullable = match &child.java_ty {
+        JavaType::Nullable(inner) if !matches!(inner.as_ref(), JavaType::Nullable(_)) => true,
+        JavaType::Nullable(_) => return None,
+        _ => false,
+    };
+    let header = RustType::Named("JavaString".into());
+    let expected = if nullable { RustType::Option(Box::new(header)) } else { header };
+    if rust_type_for_slot_with_facts_and_representations(child, ctx.facts, ctx.representations) != expected {
+        return None;
+    }
+    let mut semantic = child.clone();
+    semantic.java_ty = if nullable { JavaType::Nullable(Box::new(JavaType::String)) } else { JavaType::String };
+    Some(semantic)
 }
 
 fn native_add_all_runtime_route(
@@ -127661,7 +127782,7 @@ fn native_add_all_runtime_route(
         NativeBulkRuntimeSourceCapture::BorrowedOwnedSequence
     };
     let source_child = native_collection_child_result_shape(&source_shape, 0, ctx)?;
-    let copied_child = if native_bulk_same_copied_child(&source_child, &element_shape, ctx) {
+    let copied_child = if native_bulk_same_copied_child(&source_child, &element_shape, env, ctx) {
         native_bulk_nullable_header_copy(&source_child, env, ctx)?; None
     } else {
         Some(native_bulk_copied_child_plan(method, &source_shape, &receiver.shape,
@@ -127819,16 +127940,7 @@ fn native_bulk_pure_header_copy(
         && actual == RustType::Named("JavaBoxedCharacter".into())
     { return Some(NativeBulkPureHeaderCopy); }
     // JavaString is an immutable owning reference header; Rust String is not.
-    if child.java_ty == JavaType::String && ctx.facts.java_string_identity_representation
-        && native_bulk_string_header_scope_is_unambiguous(env, ctx)
-        && facts.allows_platform_hierarchy_fallback("String")
-        && facts.allows_platform_hierarchy_fallback("java.lang.String")
-        && !crate::call_plan::java_type_owner_is_parsed_source("String", env.type_env(), ctx.facts)
-        && !facts.type_capability_overrides_for(&child.java_ty)
-            .any(|fact| fact.provenance == crate::facts::FactProvenance::UserOverride)
-        && !facts.parsed_source_controls_native_carrier(&child.java_ty)
-        && child.dispatch == DispatchShape::Concrete && child.view == ViewShape::Native
-        && actual == RustType::Named("JavaString".into())
+    if native_bulk_string_child_schema(child, env, ctx).is_some()
     { return Some(NativeBulkPureHeaderCopy); }
     // Canonical erased values clone their complete COW capability/header map.
     // A legacy Box<dyn Any>, even with a shared demand, cannot satisfy this.
@@ -127908,12 +128020,8 @@ fn native_bulk_copied_child_plan(
     let mut target_element = target_child.clone(); target_element.java_ty = inner.as_ref().clone();
     if native_bulk_copy_type_is_parameter(&source_child.java_ty, ctx)
         || native_bulk_copy_type_is_parameter(&target_element.java_ty, ctx)
-        || crate::types::without_nullable(source_child.nominal_java_type())
-            != crate::types::without_nullable(target_child.nominal_java_type())
+        || !native_bulk_same_copied_child(&source_child, &target_element, env, ctx)
     { return None; }
-    let mut source_physical = source_child.clone(); source_physical.nominal_java_ty = None;
-    target_element.nominal_java_ty = None;
-    if source_physical != target_element { return None; }
     let source_rust = rust_type_for_slot_with_facts_and_representations(&source_child, ctx.facts, ctx.representations);
     let target_rust = rust_type_for_slot_with_facts_and_representations(&target_child, ctx.facts, ctx.representations);
     if target_rust != RustType::Option(Box::new(source_rust)) { return None; }
@@ -127968,6 +128076,14 @@ fn lower_native_collection_bulk_call_target(
     {
         return Some(value);
     }
+    // A complete retained membership route captures original headers itself,
+    // including static getters and direct unmodifiable wrappers. Establish it
+    // before applying the older unshared/syntactic mutation exclusions.
+    if method.is_membership_bulk_operation()
+        && let Some(result) = lower_native_collection_membership_bulk_call(receiver, source, *method, env, ctx)
+    {
+        return Some(result);
+    }
     let runtime_route = native_add_all_runtime_route(receiver, *method, args, env, ctx);
     if !method.is_bulk_collection_operation()
         || receiver_is_direct_unmodifiable_collection_view(receiver, env, ctx) && runtime_route.is_none()
@@ -127977,13 +128093,7 @@ fn lower_native_collection_bulk_call_target(
         return None;
     }
     let mutable = method.mutates_receiver();
-    if method.is_membership_bulk_operation() {
-        let result =
-            lower_native_collection_membership_bulk_call(receiver, source, *method, env, ctx);
-        if result.is_some() || *method == NativeCollectionMethod::RemoveAll {
-            return result;
-        }
-    }
+    if *method == NativeCollectionMethod::RemoveAll { return None; }
     let unwrap_array_elements = *method == NativeCollectionMethod::AddAll
         && native_collection_extend_arg_needs_nullable_array_element_unwrap(
             &crate::types::infer_expr_type(receiver, env.type_env()),
@@ -128588,10 +128698,7 @@ fn lower_native_collection_call_expr_for_slot(
         && native_add_all_runtime_route(receiver, method, args, env, ctx).is_none()
     {
         return Some(crate::coercion::LoweredExpr::new(
-            unsupported_operation_exception_result_expr(
-                ctx,
-                "Java unmodifiable collection view does not support mutation",
-            ),
+            unsupported_collection_mutation_result_expr(&[receiver], args, env, ctx, refinements),
             actual,
         ));
     }
@@ -128673,6 +128780,18 @@ fn lower_direct_unmodifiable_collection_mutation_call(
     let receiver = receiver?;
     if native_add_all_runtime_route_for_call(receiver, name, args, resolved, env, ctx).is_some() {
         return None;
+    }
+    // A fixed-size list rejects remove(Object) only after finding a match.
+    // The retained runtime owns that conditional policy (and unmodifiable
+    // wrappers still reject immediately). Do not replace it by an early UOE.
+    if let CallExprPlan::Target(CallTargetPlan::NativeCollectionMethod {
+        method: NativeCollectionMethod::ListRemoveObject, ..
+    }) = plan_call_expr_with_lower_context(Some(receiver), name, args, resolved, ctx, env)
+    {
+        let shape = physical_call_value_shape(receiver, env, ctx);
+        if shape.native_allocation.shared() && shape.native_allocation.interior_mutable()
+            && native_bulk_current_collection_header(&shape, env, ctx).is_some()
+        { return None; }
     }
     if let Some(wrapped_receiver) = direct_unmodifiable_collection_view_source(receiver, env, ctx) {
         let plan = plan_call_expr_with_lower_context(
@@ -128928,10 +129047,7 @@ fn unsupported_collection_mutation_result_expr(
     }
     RustExpr::Block {
         stmts,
-        tail: Some(Box::new(unsupported_operation_exception_result_expr(
-            ctx,
-            "Java fixed-size or unmodifiable collection view does not support structural mutation",
-        ))),
+        tail: Some(Box::new(collection_policy_rejection_expr(ctx))),
     }
 }
 
@@ -142349,6 +142465,87 @@ class CallbackHolder {
     }
 
     #[test]
+    fn native_bulk_string_child_copy_selects_intrinsic_and_qualified_original_owner() {
+        let ctx = bulk_copied_child_ctx(); let env = ShapeEnv::new();
+        let qualified = JavaType::Named { name: "java.lang.String".into(), args: vec![] };
+        for sync in [false, true] {
+            for owned in [false, true] {
+                for source_type in [JavaType::String, qualified.clone()] {
+                    for target_type in [JavaType::String, qualified.clone()] {
+                        let (mut source, mut target) = bulk_copied_child_roots(source_type.clone(), None, owned);
+                        source.native_allocation = crate::storage_strategy::StoragePlacement::new(owned, owned, owned && sync);
+                        target.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, sync);
+                        target.java_ty = JavaType::Named { name: "java.util.List".into(),
+                            args: vec![JavaType::Nullable(Box::new(target_type.clone()))] };
+                        target.nominal_java_ty = Some(JavaType::Named { name: "java.util.List".into(), args: vec![target_type.clone()] });
+                        let source_child = native_collection_child_result_shape(&source, 0, ctx).unwrap();
+                        let target_child = native_collection_child_result_shape(&target, 0, ctx).unwrap();
+                        let mut required_target = target_child.clone(); required_target.java_ty = target_type.clone();
+                        assert!(native_bulk_same_copied_child(&source_child, &required_target, &env, ctx),
+                            "same selected String header: {source_child:?} -> {required_target:?}");
+                        assert!(!native_bulk_same_copied_child(&source_child, &target_child, &env, ctx),
+                            "the added null shell still requires a copy conversion");
+                        assert!(native_bulk_pure_header_copy(&source_child, &env, ctx).is_some());
+                        let transport = if owned { NativeBulkSnapshotTransport::OwnedNativeSnapshot } else { NativeBulkSnapshotTransport::BorrowedSequence };
+                        let plan = native_bulk_copied_child_plan(NativeCollectionMethod::AddAll, &source, &target, transport, &env, ctx)
+                            .expect("qualified CLASS String and intrinsic String share the selected native header");
+                        assert_eq!(plan.source_child, source_child, "stored source schema is unchanged");
+                        assert_eq!(plan.target_child, target_child, "destination retains its original nominal TYPE");
+                        let text = emit_expr(&native_bulk_copied_child_snapshot(RustExpr::Var("snapshot".into()), &plan, &env, ctx));
+                        assert!(text.contains("Some(") && text.contains("Vec<Option<JavaString>>"), "{text}");
+                        assert_eq!(text.contains("Clone::clone"), !owned, "{text}");
+                        let mut wrong = required_target.clone(); wrong.mutability = MutabilityShape::Immutable;
+                        assert!(!native_bulk_same_copied_child(&source_child, &wrong, &env, ctx), "non-type qualifiers remain exact");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn native_bulk_string_child_copy_rejects_unproved_nominal_backend_and_shadowed_types() {
+        let ctx = bulk_copied_child_ctx(); let env = ShapeEnv::new();
+        let qualified = JavaType::Named { name: "java.lang.String".into(), args: vec![] };
+        let source = RustSlotShape::for_storage(qualified.clone());
+        assert!(native_bulk_string_child_schema(&source, &env, ctx).is_some());
+        for nominal in [JavaType::Named { name: "foreign.String".into(), args: vec![] },
+            JavaType::Named { name: "String".into(), args: vec![] },
+            JavaType::Named { name: "T".into(), args: vec![] }]
+        {
+            let mut wrong = source.clone(); wrong.nominal_java_ty = Some(nominal);
+            assert!(native_bulk_string_child_schema(&wrong, &env, ctx).is_none());
+            assert!(native_bulk_pure_header_copy(&wrong, &env, ctx).is_none());
+        }
+        let mut wrong = source.clone();
+        wrong.java_ty = JavaType::Nullable(Box::new(JavaType::Nullable(Box::new(qualified.clone()))));
+        assert!(native_bulk_string_child_schema(&wrong, &env, ctx).is_none());
+        for java_type in [JavaType::String, qualified.clone()] {
+            let mut facts = crate::stdlib::rust_stdlib_signature_facts(); facts.java_string_identity_representation = true;
+            facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: "java.lang.String".into(), rust_type_name: "JavaString".into(),
+                reference_identity_method: None, provenance: crate::facts::FactProvenance::UserOverride,
+            });
+            let replaced = lower_test_ctx_with_facts(facts);
+            assert!(native_bulk_pure_header_copy(&RustSlotShape::for_storage(java_type), &env, replaced).is_none(),
+                "the same Rust name cannot authorize a replacement backend");
+        }
+        let scalar = lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
+        assert!(native_bulk_string_child_schema(&source, &env, scalar).is_none(), "scalar Rust String is not a Java header");
+        for text in ["class Frame<String> {}", "class Frame { <String> void f(){} }",
+            "class Frame { <String> Frame(){} }", "class Frame { static class String {} }"]
+        {
+            let parsed = crate::parser::parse_java_source(text); let owner = &parsed.program.types[0];
+            let method = owner.members.iter().find_map(|m| match m { Member::Method(m) => Some(m), _ => None });
+            let constructor = owner.members.iter().find_map(|m| match m { Member::Constructor(c) => Some(c), _ => None });
+            let shadow = LowerCtx { program: &parsed.program, current_type: Some(&owner.name),
+                current_method_decl: method, current_constructor_decl: constructor, ..ctx };
+            assert!(native_bulk_string_child_schema(&source, &env, shadow).is_none(), "unproved shadow scope: {text}");
+        }
+        let mut aliased = ShapeEnv::new(); aliased.insert_static_type_alias("String", "foreign.String");
+        assert!(native_bulk_string_child_schema(&source, &aliased, ctx).is_none());
+    }
+
+    #[test]
     fn native_bulk_copied_child_preserves_mutable_native_header_domains() {
         let ctx = bulk_copied_child_ctx(); let env = ShapeEnv::new();
         for sync in [false, true] {
@@ -142619,26 +142816,37 @@ class CallbackHolder {
         for sync in [false, true] {
             shape.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, sync);
             assert!(native_add_all_has_policy_receiver(NativeCollectionMethod::AddAll, &shape, &env, ctx));
+            for method in [NativeCollectionMethod::RemoveAll,NativeCollectionMethod::RetainAll] {
+                assert!(native_membership_mutation_has_policy_receiver(method,&shape,&env,ctx));
+            }
+            for method in [NativeCollectionMethod::AddAll,NativeCollectionMethod::ContainsAll,NativeCollectionMethod::Contains] {
+                assert!(!native_membership_mutation_has_policy_receiver(method,&shape,&env,ctx));
+            }
             for method in [NativeCollectionMethod::ContainsAll, NativeCollectionMethod::RemoveAll, NativeCollectionMethod::RetainAll] {
                 assert!(!native_add_all_has_policy_receiver(method, &shape, &env, ctx));
             }
             for owner in ["List", "Collection", "foreign.List", "java.fake.List"] {
                 let mut wrong = shape.clone(); wrong.java_ty = JavaType::Named { name: owner.into(), args: vec![] };
                 assert!(!native_add_all_has_policy_receiver(NativeCollectionMethod::AddAll, &wrong, &env, ctx), "{owner}");
+                assert!(!native_membership_mutation_has_policy_receiver(NativeCollectionMethod::RemoveAll,&wrong,&env,ctx),"{owner}");
                 wrong.java_ty = shape.java_ty.clone(); wrong.nominal_java_ty = Some(JavaType::Named { name: owner.into(), args: vec![] });
                 assert!(!native_add_all_has_policy_receiver(NativeCollectionMethod::AddAll, &wrong, &env, ctx), "nominal {owner}");
+                assert!(!native_membership_mutation_has_policy_receiver(NativeCollectionMethod::RetainAll,&wrong,&env,ctx),"nominal {owner}");
             }
         }
         let mut unshared = shape.clone(); unshared.native_allocation = Default::default();
         assert!(!native_add_all_has_policy_receiver(NativeCollectionMethod::AddAll, &unshared, &env, ctx));
+        assert!(!native_membership_mutation_has_policy_receiver(NativeCollectionMethod::RemoveAll,&unshared,&env,ctx));
         let mut foreign = ShapeEnv::new(); foreign.insert_static_type_alias("ImportedList", "foreign.List");
         shape.java_ty = JavaType::Named { name: "ImportedList".into(), args: vec![] };
         assert!(!native_add_all_has_policy_receiver(NativeCollectionMethod::AddAll, &shape, &foreign, ctx));
+        assert!(!native_membership_mutation_has_policy_receiver(NativeCollectionMethod::RemoveAll,&shape,&foreign,ctx));
         let parsed = crate::parser::parse_java_source("class List<T> {}");
         let facts = crate::resolve::declaration_facts_from_program(&parsed.program);
         let source_ctx = lower_test_ctx_with_facts(facts);
         shape.java_ty = crate::parser::parse_hierarchy_type("List<String>");
         assert!(!native_add_all_has_policy_receiver(NativeCollectionMethod::AddAll, &shape, &env, source_ctx));
+        assert!(!native_membership_mutation_has_policy_receiver(NativeCollectionMethod::RetainAll,&shape,&env,source_ctx));
     }
 
     #[test]
@@ -142688,7 +142896,7 @@ class CallbackHolder {
     }
 
     #[test]
-    fn native_bulk_null_source_declines_actual_values_and_query_operations() {
+    fn native_bulk_null_source_declines_actual_values_and_non_bulk_operations() {
         let ctx = lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
         let env = ShapeEnv::new();
         let (source, receiver, nominal_source) = bulk_null_source_case(false);
@@ -142698,6 +142906,12 @@ class CallbackHolder {
             ).is_none(), "a no-value recipe cannot be replayed for {actual:?}");
         }
         for method in [NativeCollectionMethod::ContainsAll, NativeCollectionMethod::RemoveAll, NativeCollectionMethod::RetainAll] {
+            let plan=native_bulk_null_source_plan(method, &source, &receiver, &nominal_source, &env, ctx)
+                .expect("membership also needs a typed absent source, never an allocation");
+            assert!(plan.source_carrier.optional_element_type().is_some());
+            assert!(!plan.source_carrier.native_allocation.shared());
+        }
+        for method in [NativeCollectionMethod::ListAdd,NativeCollectionMethod::Contains,NativeCollectionMethod::Extend] {
             assert!(native_bulk_null_source_plan(method, &source, &receiver, &nominal_source, &env, ctx).is_none());
         }
     }
@@ -150948,7 +151162,7 @@ class ResourceInitializerLiveness {
             let rendered = emit_expr(lowered.expr());
 
             assert!(
-                rendered.contains("Err(JavaException::new(\"UnsupportedOperationException\""),
+                rendered.contains("Err(JavaException::from_open_cause_constructor(\"UnsupportedOperationException\", None)"),
                 "{rendered}"
             );
             assert!(rendered.ends_with("? }"), "{rendered}");
@@ -151001,7 +151215,7 @@ class ResourceInitializerLiveness {
             let rendered = emit_expr(lowered.expr());
 
             assert!(
-                rendered.contains("Err(JavaException::new(\"UnsupportedOperationException\""),
+                rendered.contains("Err(JavaException::from_open_cause_constructor(\"UnsupportedOperationException\", None)"),
                 "{source}: {rendered}"
             );
             assert!(rendered.ends_with("? }"), "{source}: {rendered}");
@@ -151065,7 +151279,7 @@ class ResourceInitializerLiveness {
             let rendered = emit_expr(lowered.expr());
 
             assert!(
-                rendered.contains("Err(JavaException::new(\"UnsupportedOperationException\""),
+                rendered.contains("Err(JavaException::from_open_cause_constructor(\"UnsupportedOperationException\", None)"),
                 "{source}: {rendered}"
             );
             assert!(rendered.ends_with("? }"), "{source}: {rendered}");
@@ -151091,7 +151305,8 @@ class ResourceInitializerLiveness {
         let rendered = emit_expr(lowered.expr());
 
         assert!(
-            rendered.contains("let _java_unsupported_collection_view_arg0 = value;"),
+            rendered.contains("let _java_unsupported_collection_view_arg0 = vec![")
+                && rendered.matches("&value").count() == 1,
             "{rendered}"
         );
         assert!(
@@ -151099,7 +151314,7 @@ class ResourceInitializerLiveness {
             "{rendered}"
         );
         assert!(
-            rendered.contains("Err(JavaException::new(\"UnsupportedOperationException\""),
+            rendered.contains("Err(JavaException::from_open_cause_constructor(\"UnsupportedOperationException\", None)"),
             "{rendered}"
         );
         assert!(rendered.ends_with("? }"), "{rendered}");
@@ -151125,11 +151340,12 @@ class ResourceInitializerLiveness {
         let rendered = emit_expr(lowered.expr());
 
         assert!(
-            rendered.contains("let _java_unsupported_collection_view_arg0 = value;"),
+            rendered.contains("let _java_unsupported_collection_view_arg0 = vec![")
+                && rendered.matches("&value").count() == 1,
             "{rendered}"
         );
         assert!(
-            rendered.contains("Err(JavaException::new(\"UnsupportedOperationException\""),
+            rendered.contains("Err(JavaException::from_open_cause_constructor(\"UnsupportedOperationException\", None)"),
             "{rendered}"
         );
         assert!(rendered.ends_with("? }"), "{rendered}");
@@ -151173,7 +151389,7 @@ class ResourceInitializerLiveness {
             "{rendered}"
         );
         assert!(
-            rendered.contains("Err(JavaException::new(\"UnsupportedOperationException\""),
+            rendered.contains("Err(JavaException::from_open_cause_constructor(\"UnsupportedOperationException\", None)"),
             "{rendered}"
         );
         assert!(rendered.ends_with("? }"), "{rendered}");
@@ -151216,7 +151432,7 @@ class ResourceInitializerLiveness {
             "{rendered}"
         );
         assert!(
-            rendered.contains("Err(JavaException::new(\"UnsupportedOperationException\""),
+            rendered.contains("Err(JavaException::from_open_cause_constructor(\"UnsupportedOperationException\", None)"),
             "{rendered}"
         );
         assert!(rendered.ends_with("? }"), "{rendered}");
@@ -151281,7 +151497,7 @@ class ResourceInitializerLiveness {
 
         assert_eq!(
             rendered
-                .matches("Err(JavaException::new(\"UnsupportedOperationException\"")
+                .matches("Err(JavaException::from_open_cause_constructor(\"UnsupportedOperationException\", None)")
                 .count(),
             3,
             "{rendered}"
