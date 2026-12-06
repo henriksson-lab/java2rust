@@ -2,6 +2,13 @@
 //! selection, not emitted execution or the full CLI packet's exact scope.
 use super::*;
 
+#[path = "lower_native_charset_initialization_contracts.rs"]
+mod charset_initialization_contracts;
+#[path = "lower_native_text_identity_refinement_contracts.rs"]
+mod native_text_identity_refinement_contracts;
+#[path = "lower_source_throwable_upcast_contracts.rs"]
+mod source_throwable_upcast_contracts;
+
 pub(super) fn prepared_return(source: &str) -> (LowerCtx<'static>, ShapeEnv, &'static Expr) {
     let base = source_throwable::contracts::prepared(source);
     let usage = Box::leak(Box::new(crate::usage::analyze_usage_with_facts(
@@ -686,11 +693,18 @@ public class P { public static Path run(){return Paths.get(System.getProperty("j
 }
 
 #[test]
-fn refused_native_super_constructor_retains_solved_result_abi_in_owned_batch() {
+fn owned_native_charset_constructor_keeps_result_and_initializer_phase_order() {
     let source = r#"import java.nio.charset.*;
 class P {
     static final class Known extends Charset {
-        Known() { super("UTF-8", null); }
+        int first = stageOne();
+        { stageTwo(); }
+        int last = stageThree();
+        Known() { super("custom", null); stageFour(); }
+        static int stageOne() { return 1; }
+        static void stageTwo() {}
+        static int stageThree() { return 3; }
+        static void stageFour() {}
         public boolean contains(Charset other) { return false; }
         public CharsetEncoder newEncoder() { throw new UnsupportedOperationException(); }
         public CharsetDecoder newDecoder() { throw new UnsupportedOperationException(); }
@@ -725,13 +739,20 @@ class P {
     let declaration = known_impl.lines().find(|line| line.contains("pub fn new("))
         .expect("actual Known constructor declaration");
     assert!(declaration.contains(&format!("-> Result<{known_owner}, JavaException>")),
-        "refused construction must preserve its solved ABI: {declaration}");
+        "checked construction must preserve its solved ABI: {declaration}");
     let constructor_body = known_impl.split("pub fn new(").nth(1).unwrap()
         .split("\n    }\n").next().unwrap();
-    assert!(constructor_body.contains("compile_error!(\"unsupported Java constructor: super(...) requires inheritance lowering\")"));
-    assert!(constructor_body.contains("return panic!(\"unsupported Java constructor: super(...) requires inheritance lowering\")"));
-    assert!(!constructor_body.contains("return Ok("),
-        "refusal remains a diverging body, never a successful substitute");
+    assert!(!constructor_body.contains("compile_error!"), "{constructor_body}");
+    let mut previous = constructor_body.find("CharsetBaseState::new_result(")
+        .expect("checked native base construction precedes instance initialization");
+    for stage in ["stage_one(", "stage_two(", "stage_three(", "stage_four("] {
+        assert_eq!(constructor_body.matches(stage).count(), 1,
+            "initializer must execute exactly once: {constructor_body}");
+        let next = constructor_body.find(stage).unwrap();
+        assert!(next > previous, "base, field, block, field, body order: {constructor_body}");
+        previous = next;
+    }
+    assert!(constructor_body.contains("return Ok("), "{constructor_body}");
     let source_impl = rust.split(&format!("impl {} {{", rust_use_name_for_source_type(owner)))
         .skip(1).find(|implementation| implementation.contains("fn run("))
         .expect("emitted actual P implementation");

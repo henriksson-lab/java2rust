@@ -452,6 +452,12 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     effective_facts: EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    if representations.world_plan().is_jvm() && matches!(shape.view, ViewShape::NativeCharsetBase(_)) {
+        return RustType::Named("compile_error!(\"native Charset base layout cannot enter JVM storage\")".into());
+    }
+    if let Some(base) = crate::native_charset_base_layout::slot_rust_type(shape, facts) {
+        return base;
+    }
     if matches!(shape.dispatch,DispatchShape::JvmReference) || (representations.world_plan().is_jvm() && crate::execution_world::is_java_reference(&shape.java_ty)) { return crate::execution_world::jvm_reference_rust_type(); }
 
     if crate::source_class_views::array_contains_view(&shape.java_ty,representations)
@@ -862,6 +868,9 @@ pub fn rust_type_for_slot_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
+    if let Some(base) = crate::native_charset_base_layout::slot_rust_type(shape, facts.base_facts()) {
+        return base;
+    }
     if matches!(shape.dispatch,DispatchShape::JvmReference) { return crate::execution_world::jvm_reference_rust_type(); }
 
     if let Some(rendered) = crate::native_properties_storage::slot_rust_type(shape, facts.base_facts(), &RepresentationPlan::default()) { return rendered; }

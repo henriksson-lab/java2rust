@@ -1,11 +1,20 @@
 //! Implicit SOURCE active-use effects, in the existing callable graph domain.
 use super::*;
+
+/// A selected native initialization operation, not an already-ready marker or
+/// proof that the original external class has an empty initializer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NativeInitializationDependency {
+    CharsetBaseBootstrap,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct InitializationEffects {
     owners: HashMap<String, CallableKey>,
     pub(super) ensures: HashSet<CallableKey>,
     pub(super) unresolved: HashMap<String,String>,
     dependencies: HashMap<String,Vec<String>>,
+    native_dependencies: HashMap<String,Vec<NativeInitializationDependency>>,
     bodies: HashMap<String,CallableKey>,
 }
 pub(crate) fn ensure_key(owner: &TypeDecl) -> CallableKey {
@@ -18,6 +27,9 @@ fn types(program: &Program) -> Vec<&TypeDecl> {
 impl InitializationEffects {
     pub(super) fn dependencies_for(&self, owner: &str) -> &[String] {
         self.dependencies.get(owner).map(Vec::as_slice).unwrap_or(&[])
+    }
+    pub(super) fn native_dependencies_for(&self, owner: &str) -> &[NativeInitializationDependency] {
+        self.native_dependencies.get(owner).map(Vec::as_slice).unwrap_or(&[])
     }
     pub(super) fn required(&self, owner: &str) -> bool { self.owners.contains_key(owner) }
     pub(super) fn owner_key(&self,owner:&str)->Option<&CallableKey>{self.owners.get(owner)}
@@ -49,6 +61,18 @@ impl InitializationEffects {
             match plan_for_with_prepared_original_types_and_external_interfaces(owner,program,prepared,|name|
                 crate::class_initialization::native_external_interface_descriptor_with_facts(name,facts)) {
                 Ok(plan)=>for dependency in plan.dependencies {
+                    // This is a finite executable bootstrap selected through
+                    // the current owned SOURCE base layout and its native
+                    // backends. Charset spelling alone grants no readiness.
+                    if matches!(&dependency, Dependency::ExternalSuperclass(name)
+                        if name == "java.nio.charset.Charset")
+                        && facts.native_charset_base_layouts.lookup(owner, facts).is_some()
+                    {
+                        required.insert(owner.name.clone());
+                        result.native_dependencies.entry(owner.name.clone()).or_default()
+                            .push(NativeInitializationDependency::CharsetBaseBootstrap);
+                        continue;
+                    }
                     match dependency {
                         Dependency::SourceSuperclass(parent)|Dependency::DefaultMethodInterface(parent)=>dependencies.entry(owner.name.clone()).or_default().push(parent.name.clone()),
                         Dependency::ExternalSuperclass(name)|Dependency::ExternalDefaultMethodInterface(name)=>{

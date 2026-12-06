@@ -53,6 +53,8 @@ pub enum ViewShape {
     NativeConsumerWrite(Box<crate::java_consumer_write::NativeConsumerWriteWitness>),
     /// Opaque internal recursive source split ABI; not a public destination receipt.
     SourceSpliteratorWrite(Box<crate::java_consumer_write::SourceSpliteratorWriteWitness>),
+    /// Certified physical platform-base value, separate from Charset references.
+    NativeCharsetBase(Box<crate::native_charset_base_layout::LayoutWitness>),
     /// Identity-preserving List interface operations, independent of payload storage.
     ListInterface,
     /// Canonical Object[] operations retaining the original covariant owner.

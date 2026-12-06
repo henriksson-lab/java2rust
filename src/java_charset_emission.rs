@@ -2,7 +2,7 @@
 //! Java method spellings alone cannot distinguish String.getBytes from source
 //! methods or SQL/native facades with their own byte-array ABI.
 use crate::rust_ir::visit_mut::{VisitMut, walk_expr, walk_stmt};
-use crate::rust_ir::{RustExpr, RustFile, RustItem, RustStmt};
+use crate::rust_ir::{RustExpr, RustFile, RustItem, RustStmt, RustType};
 
 pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, native_charset: bool) {
     #[derive(Default)]
@@ -12,9 +12,11 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
         registry: bool,
         output_text: bool,
         writer_profiles: bool,
+        base_state: bool,
     }
     impl Uses {
         fn path(&mut self, name: &str) {
+            self.base_state |= name == "java_charset_base_ensure_initialized";
             self.encoding |= name == "java_string_get_bytes_result";
             self.output_text |= name == "java_to_string_name_result";
             self.decoding |= matches!(
@@ -33,6 +35,9 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
             // This marker belongs to the committed native facade recipe,
             // not a Java spelling or main-reachability test. Until typed
             // profile-factory selection is installed, keep its full closure.
+            self.base_state |= text.contains("java_charset_base_ensure_initialized(")
+                || text.contains("JavaLocalCharsetBaseState::new_result(")
+                || text.contains("JavaSyncCharsetBaseState::new_result(");
             self.writer_profiles |= text
                 .lines()
                 .any(|line| line == "// java2rust-writer-encoder-factory-needed");
@@ -62,6 +67,9 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
         fn visit_expr(&mut self, expr: &mut RustExpr) {
             match expr {
                 RustExpr::Path(path) if path.len() == 1 => self.path(&path[0]),
+                RustExpr::Path(path) if path.len() == 2
+                    && matches!(path[0].as_str(), "JavaLocalCharsetBaseState" | "JavaSyncCharsetBaseState")
+                    && path[1] == "new_result" => self.base_state = true,
                 RustExpr::Path(path) if path.len() == 2 && path[0] == "ByteArrayOutputStream" => {
                     self.path(&path[1])
                 }
@@ -92,6 +100,12 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
     let mut uses = Uses::default();
     for item in &mut file.items {
         match item {
+            RustItem::Struct(item) => {
+                uses.base_state |= item.fields.iter().any(|field| matches!(
+                    &field.ty, RustType::Named(name)
+                        if matches!(name.as_str(), "JavaLocalCharsetBaseState" | "JavaSyncCharsetBaseState")
+                ));
+            }
             RustItem::Raw(text) => uses.raw(text),
             RustItem::Function(function) => {
                 for stmt in &mut function.body {
@@ -116,6 +130,7 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
         && !uses.registry
         && !uses.output_text
         && !uses.writer_profiles
+        && !uses.base_state
     {
         return;
     }
@@ -126,6 +141,11 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
     };
     let mut support =
         include_str!("java_string_charset.rs").replace("__JAVA_CHARSET_NAME_MESSAGE__", message);
+    if uses.base_state {
+        if !lossless {
+            support.push_str("compile_error!(\"native Charset base requires the lossless String header ABI\");\n");
+        } else { support.push_str(include_str!("java_charset_base_state.rs")); }
+    }
     if uses.decoding {
         support.push_str(include_str!("java_string_byte_constructors.rs"));
     }

@@ -301,6 +301,13 @@ pub(super) fn prepare_current_contract(
         "java.lang.Exception" => &["java.lang.Exception", "java.lang.Throwable"],
         "java.lang.RuntimeException" => &["java.lang.RuntimeException", "java.lang.Exception", "java.lang.Throwable"],
         "java.lang.IllegalStateException" => &["java.lang.IllegalStateException", "java.lang.RuntimeException", "java.lang.Exception", "java.lang.Throwable"],
+        // JDK19 ICNE and IllegalArgumentException add no override of these
+        // three Throwable slots. Their constructor state is a separate,
+        // nontransparent nullable-name operation and grants no text endpoint.
+        "java.nio.charset.IllegalCharsetNameException" => &[
+            "java.nio.charset.IllegalCharsetNameException", "java.lang.IllegalArgumentException",
+            "java.lang.RuntimeException", "java.lang.Exception", "java.lang.Throwable",
+        ],
         "java.lang.Error" => &["java.lang.Error", "java.lang.Throwable"],
         _ => return Err("SOURCE Throwable selected native superclass has no certified ordinary text/getter contract".into()),
     };
@@ -344,6 +351,22 @@ pub(super) fn prepare_current_contract(
             );
         }
         let original = original_owner(current, prepared)?;
+        if proof.native_binary_name() == "java.nio.charset.IllegalCharsetNameException" {
+            let overrides_name = |owner: &TypeDecl| owner.members.iter().any(|member| {
+                matches!(member, Member::Method(method)
+                    if method.name == "getCharsetName" && method.params.is_empty()
+                        && !method.modifiers.contains(&Modifier::Static))
+            });
+            if overrides_name(original) || overrides_name(current) {
+                // This fourth, nonfinal native getter is not one of the three
+                // Throwable text endpoints below. Exporting only those three
+                // would lose a known SOURCE override through an ICNE envelope.
+                return Err(format!(
+                    "SOURCE IllegalCharsetNameException.getCharsetName override requires implementation repair: checked native getter endpoint missing for {}; declaring SOURCE owner {}",
+                    ty.name, current.name,
+                ));
+            }
+        }
         let expected = slot_census(original)?;
         let actual = slot_census(current)?;
         if expected.len() != actual.len() || expected.iter().any(|entry| !actual.contains(entry)) {
@@ -458,3 +481,96 @@ pub(super) fn emit(
 #[cfg(test)]
 #[path = "lower_source_throwable_virtual_text_tests.rs"]
 mod contracts;
+
+#[cfg(test)]
+mod icne_contracts {
+    use super::*;
+
+    #[test]
+    fn native_icne_source_get_charset_name_override_and_inherited_override_require_dispatch_repair() {
+        use crate::lower::native_path_original_contracts::{prepared_original_batch, prepared_batch_method};
+        let batch = prepared_original_batch(vec![("P.java", r#"
+            class P {
+                static class Derived extends java.nio.charset.IllegalCharsetNameException {
+                    Derived(String name) { super(name); }
+                    @Override public String getCharsetName() { return "override"; }
+                }
+                static class Child extends Derived { Child() { super(null); } }
+                static Child run() { return new Child(); }
+            }
+        "#)]);
+        let (ctx, _, _) = prepared_batch_method(batch, "P", "run");
+        let declaring_name = ctx.source_symbols.source_type_name("P.Derived");
+        let declaring = find_context_type_decl_by_erased_name(ctx, declaring_name).unwrap();
+        for requested in ["P.Derived", "P.Child"] {
+            let owner = find_context_type_decl_by_erased_name(
+                ctx, ctx.source_symbols.source_type_name(requested),
+            ).expect("actual owned SOURCE ICNE descendant");
+            let result = prepare_current_contract(owner, ctx);
+            let Err(reason) = result else {
+                panic!("a known SOURCE getter cannot disappear through a native envelope: {requested}");
+            };
+            assert!(reason.contains("getCharsetName override requires implementation repair"), "{reason}");
+            assert!(reason.contains("checked native getter endpoint missing"), "{reason}");
+            assert!(reason.contains(&format!("declaring SOURCE owner {}", declaring.name)), "{reason}");
+            assert!(declaring.members.iter().any(|member| matches!(member,
+                Member::Method(method) if method.name == "getCharsetName" && method.body.is_some())),
+                "the unsupported declaration stays in the SOURCE audit");
+        }
+    }
+
+    #[test]
+    fn native_icne_source_text_contract_preserves_ordinary_slots_and_vetoes_stale_or_replaced_inputs() {
+        use crate::facts::{ExternalApiEffectFact, ExternalApiRole, FactProvenance,
+            NullabilityState, ReceiverMutabilityFact};
+        use crate::lower::native_path_original_contracts::{prepared_original_batch, prepared_batch_method};
+        let batch = prepared_original_batch(vec![("P.java", r#"
+            class P {
+                static class Derived extends java.nio.charset.IllegalCharsetNameException {
+                    Derived(String name) { super(name); }
+                }
+                static Derived run() { return new Derived(null); }
+            }
+        "#)]);
+        let (ctx, _, _) = prepared_batch_method(batch, "P", "run");
+        let owner = find_context_type_decl_by_erased_name(
+            ctx, ctx.source_symbols.source_type_name("P.Derived"),
+        ).expect("actual owned SOURCE ICNE subclass");
+        let contract = prepare_current_contract(owner, ctx).expect("ordinary ICNE inherited slots")
+            .expect("retained original SOURCE header");
+        assert!(contract.selected.iter().all(Option::is_none),
+            "all three slots inherit the actual native Throwable bodies");
+        assert!(!crate::stdlib::native_exception_message_constructor_is_transparent(
+            "java.nio.charset.IllegalCharsetNameException"));
+        for native in ["java.nio.charset.IllegalCharsetNameException", "java.lang.IllegalArgumentException",
+            "java.lang.RuntimeException", "java.lang.Exception", "java.lang.Throwable"]
+        {
+            let mut changed = ctx.facts.clone();
+            changed.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: native.into(), rust_type_name: "JavaException".into(),
+                reference_identity_method: None, provenance: FactProvenance::UserOverride,
+            });
+            assert!(!matches!(prepare_current_contract(owner, LowerCtx { facts: &changed, ..ctx }), Ok(Some(_))),
+                "same Rust spelling does not preserve the {native} backend");
+            for slot in Slot::ALL {
+                let mut changed = ctx.facts.clone();
+                changed.external_api_effect_facts.push(ExternalApiEffectFact {
+                    method_name: slot.java_name().into(), receiver_type: Some(native.into()),
+                    arg_count: Some(0), parameter_patterns: None, role: ExternalApiRole::Getter,
+                    receiver_mutability: ReceiverMutabilityFact::ReadOnly,
+                    return_type: Some(JavaType::String), return_nullability: NullabilityState::MaybeNull,
+                    thrown: Vec::new(), provenance: FactProvenance::UserOverride,
+                });
+                assert!(!matches!(prepare_current_contract(owner, LowerCtx { facts: &changed, ..ctx }), Ok(Some(_))),
+                    "replaced {native}.{} is not ordinary native text", slot.java_name());
+            }
+        }
+        let mut changed = owner.clone();
+        let ctor = changed.members.iter_mut().find_map(|member| match member {
+            Member::Constructor(ctor) => Some(ctor), _ => None,
+        }).unwrap();
+        ctor.body.as_mut().unwrap().statements.push(Stmt::Return(None));
+        assert!(!matches!(prepare_current_contract(&changed, ctx), Ok(Some(_))),
+            "changed SOURCE declaration cannot borrow an ordinary native endpoint contract");
+    }
+}

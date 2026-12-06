@@ -1,5 +1,16 @@
 # Proposed next delivery: Commons Codec XXHash32
 
+Renewed selection, 2026-12-06: XXHash32 remains the next requested corpus.
+Another create_goal attempt was rejected because the unfinished Hex goal still
+exists. The service provides no objective replacement operation. Clear that
+service goal before installing the objective below; Hex remains incomplete.
+Do not continue Hex solely because the goal service could not switch targets.
+The preserved Hex foundation batch now passes 27 compiler contracts, ten native
+and preservation cases, full Hex closure compilation with 15,935 matching rows,
+and separate BinaryCodec preservation with 6,633 matching rows. These are bounded
+verification results, not whole-Hex acceptance. See
+`commons-codec-hex-charset-base-layout-checkpoint.txt` for exact receipts and gaps.
+
 Selected at the user's request on 2026-12-04. Hex remains incomplete; preserve
 its changes, diagnostic evidence and open repairs. This document does not claim
 that the goal service has switched targets.

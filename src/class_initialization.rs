@@ -162,6 +162,14 @@ pub(crate) fn native_prerequisite_has_empty_initializer_with_facts(
     (owner == "java.lang.IllegalStateException"
         && [owner, "java.lang.RuntimeException", "java.lang.Exception", "java.lang.Throwable"]
             .iter().all(|owner| crate::native_operation_backend::default_owner(owner, facts)))
+        // Independently inspected JDK19 ICNE/IllegalArgumentException declare
+        // only ConstantValue serialVersionUID static fields and no <clinit>.
+        // The instance charsetName payload and String.valueOf constructor are
+        // not initialization operations or transparent message constructors.
+        || owner == "java.nio.charset.IllegalCharsetNameException"
+            && [owner, "java.lang.IllegalArgumentException", "java.lang.RuntimeException",
+                "java.lang.Exception", "java.lang.Throwable"]
+                .iter().all(|owner| crate::native_operation_backend::default_owner(owner, facts))
         || owner == "java.util.function.Function" && native_function_initialization_backend(owner, facts)
         || native_spliterator_initialization_backend(owner, facts)
         || native_prerequisite_has_empty_initializer(owner)
@@ -743,6 +751,33 @@ fn append_initializer(ty: &mut TypeDecl, statements: Vec<Stmt>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_icne_empty_initializer_is_facts_aware_and_not_startup_readiness() {
+        use crate::facts::FactProvenance;
+        let owner = "java.nio.charset.IllegalCharsetNameException";
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        assert!(native_prerequisite_has_empty_initializer_with_facts(owner, &facts));
+        assert!(!native_prerequisite_is_ready(owner));
+        assert!(!native_prerequisite_has_empty_initializer(owner));
+        for unproved in ["IllegalCharsetNameException", "foreign.IllegalCharsetNameException",
+            "java.nio.charset.UnsupportedCharsetException", "java.nio.charset.Charset"]
+        {
+            assert!(!native_prerequisite_has_empty_initializer_with_facts(unproved, &facts),
+                "no spelling/superclass rule for {unproved}");
+        }
+        for dependency in [owner, "java.lang.IllegalArgumentException", "java.lang.RuntimeException",
+            "java.lang.Exception", "java.lang.Throwable"]
+        {
+            let mut changed = facts.clone();
+            changed.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: dependency.into(), rust_type_name: "JavaException".into(),
+                reference_identity_method: None, provenance: FactProvenance::UserOverride,
+            });
+            assert!(!native_prerequisite_has_empty_initializer_with_facts(owner, &changed),
+                "replaced chain dependency {dependency}");
+        }
+    }
 
     #[test]
     fn settled_copy_layout_survives_runtime_initializer_becoming_rust_const_syntax() {

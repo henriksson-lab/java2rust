@@ -9,8 +9,10 @@ fn java_charset_lookup_result<N: JavaCharsetNameInput>(
         .ok_or_else(|| JavaException::new("IllegalArgumentException", "Null charset name"))?;
     let result = java_charset_runtime::lookup_units(name.units());
     if result == Err(java_charset_runtime::LookupError::IllegalName) {
-        return Err(JavaException::new(
-            "java.nio.charset.IllegalCharsetNameException",
+        // This name adapter currently owns a UTF16 value rather than the
+        // caller's String header. Keep its explicit constructor provenance;
+        // reconstructing text here does not prove original-input identity.
+        return Err(JavaException::from_illegal_charset_name(
             __JAVA_CHARSET_NAME_MESSAGE__,
         ));
     }

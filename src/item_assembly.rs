@@ -27,7 +27,7 @@ use crate::slot_render::{
     default_expr_for_slot_with_facts, rust_type_for_java_type_with_facts,
     rust_type_for_slot_with_facts, rust_type_for_slot_with_facts_and_representations,
 };
-use crate::slot_shape::{OwnershipShape, RustSlotShape};
+use crate::slot_shape::{OwnershipShape, RustSlotShape, ViewShape};
 
 #[cfg(test)]
 #[path = "item_assembly_source_constant_contracts.rs"]
@@ -11603,7 +11603,15 @@ fn struct_fields_for_type(
                 name: inherited.rust_name().to_string(),
                 ty: {
                     let shape = signatures.required_field_shape(&ty.name, inherited.rust_name());
-                    if inherited.rust_name() == "__java_super" {
+                    if let Some(layout) = inherited.charset_base_layout() {
+                        if layout.current(ty, facts)
+                            && matches!(&shape.view, ViewShape::NativeCharsetBase(selected) if selected.current(ty, facts))
+                        {
+                            rust_type_for_slot_maybe_with_representations(&shape, facts, representations)
+                        } else {
+                            RustType::Named("compile_error!(\"unproved SOURCE Charset base field schema\")".into())
+                        }
+                    } else if inherited.rust_name() == "__java_super" {
                         // The carrier is an exact base-class subobject.  Do
                         // not re-project it through the open-hierarchy
                         // representation chosen for ordinary Java references.

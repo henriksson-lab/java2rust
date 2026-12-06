@@ -1,0 +1,162 @@
+Native Charset base and exception checkpoint, 2026-12-06
+
+CURRENT STATUS
+This checkpoint accompanies the verified native base/exception foundation batch
+following constructor-formal commit 669b615 (parent 083f60a). Hex remains INCOMPLETE.
+The user requested switching to XXHash32; its saved objective is in
+commons-codec-xxhash32-delivery-goal.md. The service still holds unfinished Hex
+and cannot replace it. Never mark Hex complete to switch.
+
+DELIVERED IN THIS BATCH
+* Owned javac superclass/census/backend certificates select a distinct embedded
+  NativeCharsetBase field; a name or raw compatibility receipt grants no layout.
+  Global batch and standalone/context entries publish their own current catalog
+  before synthetic captures. All declarations, including rejected rows, remain
+  in the catalog. No generic payload-only SOURCE-to-Charset conversion is enabled.
+* Local/sync base state retains canonical String identity, nullable alias-array
+  view and separate lazy unmodifiable Set cache. Validation follows UTF16 name
+  grammar, interned standard-name fastpaths, operand ordering, exact null/illegal
+  errors and open cause state. Construction runs checked superclass, actual Java
+  defaults, declaration-ordered field/block initializers, then constructor body.
+  Required-reference defaults without prepared null storage explicitly require
+  implementation repair. SOURCE ancestors/construction and retained nonnull
+  alias-array domains remain separate open work, not inherent untranslatability.
+* Finite native bootstrap initializes the actual charset registry and registered
+  empty String[] root. It precedes SOURCE default interfaces; it cannot excuse
+  missing raw SOURCE initialization. Base fields select collection runtime
+  dependencies, emitted recipes are checked for namespace conflicts, and raw
+  programs without owned hierarchy decline this feature without unrelated errors.
+* IllegalCharsetNameException has a distinct nullable-input constructor state:
+  null raw name remains null, while message is interned "null". Nonnull inputs
+  retain name/message header identity. Source constructor hooks are audited;
+  known unimplemented fillInStackTrace overrides are refused explicitly. Exact
+  ICNE/IAE/RuntimeException/Exception/Throwable backend chains govern ordinary
+  text and facts-aware empty initialization, not unconditional readiness.
+* SOURCE-to-native Throwable slot/argument exports retain the original Arc and
+  shared cause/suppression/name state through certified existing From endpoints.
+  Qualified ancestry proves subtype relation, not shared JavaException spelling.
+  New/nullable/refined producers complete once, then owned envelopes are borrowed
+  for the call. Explicit widening casts are handled before nominal loan shortcuts
+  in all three entry paths: slot lowering, explicit arguments and shaped calls.
+* Native String/sequence equality uses refined local read schemas, completed
+  producer schemas and owning header snapshots in left-to-right order. Fields
+  stay optional; no second Option map, fresh payload or scalar UTF16 conversion.
+* Nonfinal getCharsetName SOURCE overrides (including inherited ones) are NOT
+  silently replaced by the base getter: current original/body census reports
+  the missing checked endpoint and prevents ICNE export admission. Implementing
+  that fourth dynamic getter remains repair work; the three Throwable text
+  operations alone do not prove it.
+
+All translated test programs run native Rust; original Java is a separate oracle.
+No pinned Commons Java or generated algorithm body was edited. No JVM/JNI/Java
+production fallback or handwritten Hex implementation was introduced.
+
+CURRENT VERIFIED EVIDENCE
+Compiler: .tmp/codec-charset-exception-admission-20261206-r5/RESULT.json
+SHA 66150a6e3d9be9f8ac551bc854481e9286cd7043388cdd9cf9069e6694f50335
+PASS_COMPILER_UNITS_ONLY_NOT_CLI_ACCEPTANCE; 27 exact tests; 409.99s test time.
+Includes current/stale/changed/duplicate/header/backend guards, constructor CLASS
+formals, scoped initialization order, missing-raw refusal, nullable identities,
+borrowed/cast exports, callback/getter refusal and raw compatibility. Standalone
+hosts actually used RUST_MIN_STACK=8388608. Guards equal; children reaped.
+
+Normal producer/component:
+.tmp/codec-charset-exception-native-20261206-r5/RESULT.json
+SHA 82ff6c74f1b2faafde580d39ef006c339cf839a63581bacddd39e15e076db6af
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE; TEN exact native cases:
+2 charset exception cases, 1 whole generated SOURCE Charset construction,
+2 getter/super, 1 deferred source-cause text, 1 Codec String, 2 Ranking array/
+callback domains, 1 RNG inherited-default view. Guards equal; children reaped.
+CLI: /big/temp/codec-charset-exception-native-build-20261206-r5/target/debug/new-java2rust
+SHA 1f717bbc0256eea91c084cde4e5ac9bb9ca1b34c970027268c1b46973625c89f
+Regular rlib in same target/debug:
+SHA c7ea6c5135812a07d4033b14d0f31e0405e55169304839be3861032c0e5e936e
+Source construction probe uses null aliases and uncalled throwing test-only coder
+methods. It proves constructor validation/order/recovery, NOT accessor/factory/
+coder delivery or nonnull alias-array retention. The exception probe tests null,
+fresh/empty/unpaired-surrogate inputs, message/name identity, cause initialization,
+SOURCE subclass identity, explicit null/non-null casts and mutation read-through.
+
+Full unchanged Hex baseline:
+/big/temp/codec-hex-full-baseline-20261206-charset-state-r5/RESULT.json
+SHA 1762b328001405a07cf9d8fef83675756acbec3852d8e3b0535ae124e6971b6c
+COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE.
+Ten production files plus unchanged CodecHexOracle, zero Rust errors, independent
+original javac/member census, all65 production +41 observer declarations kept.
+Strict V5: /big/temp/codec-hex-full-parity-20261206-charset-state-r5/RESULT.json
+SHA 99f3e866b5cde1490183adb24725c93ef9da504ff87f28034158a13ded9b0e51
+PASS_CODEC_HEX15935_DIAGNOSTIC_NOT_BODY_ADMISSION; all15,935 rows exact.
+Ledger: .tmp/codec-hex-charset-state-r5-declaration-ledger.json
+SHA a29cc636bf84550c1da211225453d7350fb56d9d3f290393a4e6b892895db8cf
+Production ID SHA unchanged:
+5d0ec8e02bf8cb2a6dff43edda63f5fe2f1de70b1881f175979052240e2e84bf
+Both receipts have equal final guards and all started children reaped.
+
+Separate accepted BinaryCodec preservation (same producer):
+/big/temp/codec-binary-preservation-baseline-20261206-exception-r5/RESULT.json
+SHA 9943b6044743eac3a64d56059740cf1c1652ecec0bb449194efdb88098d5d3d3
+Complete nine-production-file closure plus unchanged CodecBinaryOracle compiles.
+/big/temp/codec-binary-preservation-parity-20261206-exception-r5/RESULT.json
+SHA a669ee647bc8ca13a71af825c37bdeb6483b69623953ce5003f912dbbc59e581
+PASS_CODEC_BINARY6633_DIAGNOSTIC_NOT_BODY_ADMISSION; all6,633 rows exact;
+final guards equal and children reaped. CodecStringProducerProbe is synthetic
+String coverage and does not itself call BinaryCodec.
+
+PRESERVED FAILURE/REPAIR HISTORY
+The earlier base-layout r1/r2 tests exposed declaration-only backend facts and
+an overstrict shadowed-backend assertion. Base-layout r4/r5 exposed independent
+inherited String header preparation and an intrinsic-String control assertion;
+all exact frozen sources/failures remain under .tmp/codec-charset-base-layout-*
+(r6 passed14). Original Child extends Probe<String> preparation refusal is not
+claimed repaired; constructor refresh tests retain their generic coverage via
+Child<T> extends Probe<T>. See committed constructor checkpoint for isolation.
+
+Native construction r1 (f385bc83...) failed unsupported super/init; constructor
+candidate CLASS transport was repaired in669b615. R2 (f8db5835...) passed native
+construction in an authenticated diagnostic tail but new ICNE probe had seven
+compile errors. R3 (2f21ca77...) reduced those to one explicit borrowed-cast arg
+error. Exception admission units r1 had25/26 passes plus test lookup typo; r2
+passed26, r3 failed the shaped cast argument case, r4 passed26. Native R4 passed
+new exception/base/getter/text/String probes but raw Ranking compatibility failed
+because layout collection demanded absent owned hierarchy. Current unit/native
+R5 fix that regression and preserve all gates; earlier failed receipts remain
+FAIL_PRESERVED, never relabelled by tails. No generated code was patched.
+
+PERFORMANCE FINDING (diagnostic, not acceptance relaxation)
+One libtest process read ~524GB logically (page cache) while perf showed file
+reads and18.58%memcmp. JDK19 lib/modules is137,592,497 bytes; repeated full-byte
+validation and ancestry replay explain much of this (3800module-sized reads is
+an estimate, not a counted trace). Direct tests omitted production's immutable
+AncestryFrame. Upcast emission tests now use a stack-scoped frame per operation
+and validate original environment again afterward; no leaked/global success
+cache or stat/mtime shortcut. Broader constructor-body/validation lease reuse
+needs its own entry/exit guard and mutation-negative tests before adoption.
+
+OPEN GOAL REQUIREMENTS / NEXT COHERENT WORK
+No unqualified whole-Hex completion: known compiled SOURCE Charset references
+still need owning local/sync carriers, typed name/final-toString accessors,
+SOURCE virtual encoder/decoder factories and coder state/consumer integration.
+Current ordinary Charset is Copy pooled descriptor (java_native_charset.rs),
+which cannot retain SOURCE owner/state. Use Number's owning protocol pattern
+(java_number_reference.rs + source_number_access_plan.rs), publish only with
+actual executable companions and preserve original header/downcasts/metadata.
+Split JavaStringCharsetInput's profile query into real encoder/decoder acquisition
+for SOURCE, and repair getBytes/byte constructors/writers together. A descriptor
+named UTF-8 cannot substitute for a SOURCE factory returning a different coder.
+This is a cross-function representation batch, not a name/factory shim decision.
+Known compiled code is implementation work; arbitrary future untranslated
+providers are a separate unavailable-executable-input capability.
+
+Other open audits: nonnull alias-array retention/physical domains, SOURCE parent
+constructors, prepared null defaults for required reference fields, aliases Set
+ordering/concurrency (current native insertion order is not proven JDK HashSet
+bucket order), fourth getCharsetName override endpoint, actual SOURCE constructor
+callbacks, shared runtime/data admission and whole-scope path coverage. Mandatory
+standard charset/native conversion tests remain preserved but are not proof of
+all those SOURCE capabilities. Keep every rejected declaration in the audit.
+
+Pinned Commons commit remains965109705c5236b05011e1c45f47d991abfa521e. No live
+processes at this checkpoint. Temporary outputs/pins are excluded from commits.
+Preserve the unrelated unverified array-erasure files and its verifier line.
+Use serial heavy builds on/big/temp (/tmp has ~1.3GB free), and8MiB standalone
+libtest stacks. Goal remains active unless explicitly cleared/paused by user.

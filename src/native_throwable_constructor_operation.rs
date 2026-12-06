@@ -20,6 +20,9 @@ use crate::{
 pub(crate) enum ConstructorStateRole {
     DefaultOpenCause,
     MessageOpenCause,
+    /// String.valueOf(Object) supplies detailMessage, while the nullable raw
+    /// input is separately retained by IllegalCharsetNameException.
+    IllegalCharsetNameOpenCause,
     VirtualCauseTextInitializedCause,
     ExplicitMessageInitializedCause,
 }
@@ -61,6 +64,9 @@ impl NativeThrowableConstructorStateOperation<'_> {
         match self.role {
             ConstructorStateRole::DefaultOpenCause | ConstructorStateRole::MessageOpenCause => {
                 "JavaException::from_open_cause_constructor"
+            }
+            ConstructorStateRole::IllegalCharsetNameOpenCause => {
+                "JavaException::from_nullable_illegal_charset_name"
             }
             ConstructorStateRole::VirtualCauseTextInitializedCause => {
                 "JavaException::from_cause_constructor_result"
@@ -113,6 +119,7 @@ pub(crate) fn native_owner(owner: &str) -> Option<&'static str> {
         "java.lang.Error" => Some("java.lang.Error"),
         "java.lang.IllegalStateException" => Some("java.lang.IllegalStateException"),
         "java.lang.AssertionError" => Some("java.lang.AssertionError"),
+        "java.nio.charset.IllegalCharsetNameException" => Some("java.nio.charset.IllegalCharsetNameException"),
         _ => None,
     }
 }
@@ -462,6 +469,9 @@ pub(crate) fn select<'a>(
         "java.lang.RuntimeException" => &["java.lang.Exception"],
         "java.lang.IllegalStateException" => &["java.lang.RuntimeException", "java.lang.Exception"],
         "java.lang.AssertionError" => &["java.lang.Error"],
+        "java.nio.charset.IllegalCharsetNameException" => &[
+            "java.lang.IllegalArgumentException", "java.lang.RuntimeException", "java.lang.Exception",
+        ],
         _ => &[],
     };
     if [owner, "java.lang.Throwable", "java.lang.String"]
@@ -473,6 +483,23 @@ pub(crate) fn select<'a>(
     }
     if let Some(repair) = source_receiver_repair(current, owner) {
         return NeedsRepair(repair);
+    }
+    if owner == "java.nio.charset.IllegalCharsetNameException" {
+        // This is deliberately not the transparent Throwable(String) role:
+        // null becomes the message literal "null" but remains a null payload.
+        // The shared current receiver audit above still refuses a skipped
+        // known SOURCE fillInStackTrace callback before publishing this state.
+        if selected.declared_erasure_descriptor() != "(Ljava/lang/String;)V" {
+            return NeedsRepair(NativeThrowableConstructorStateRepair::UnimplementedStateOverload {
+                native_owner: owner, descriptor: selected.declared_erasure_descriptor().into(),
+            });
+        }
+        return Operation(NativeThrowableConstructorStateOperation {
+            native_owner: owner,
+            descriptor: "(Ljava/lang/String;)V",
+            role: ConstructorStateRole::IllegalCharsetNameOpenCause,
+            _current: current, _facts: facts, _world: world,
+        });
     }
     if owner == "java.lang.AssertionError" {
         // The current runtime has no correct Object-detail helper. A Throwable
@@ -671,6 +698,9 @@ mod tests {
                 ConstructorStateRole::MessageOpenCause => 1,
                 ConstructorStateRole::VirtualCauseTextInitializedCause => 2,
                 ConstructorStateRole::ExplicitMessageInitializedCause => 3,
+                ConstructorStateRole::IllegalCharsetNameOpenCause => {
+                    panic!("the four transparent-role fixture contains no ICNE constructor")
+                }
             };
             roles[index] += 1;
             assert_eq!(
@@ -805,6 +835,84 @@ mod tests {
                 }
                 owner => panic!("unexpected original selected owner {owner}"),
             }
+        }
+    }
+
+    #[test]
+    fn native_icne_constructor_keeps_nullable_name_role_and_current_backend_dependencies() {
+        let case = owned("class Probe { static Object make() { return new java.nio.charset.IllegalCharsetNameException((String)null); } }");
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let world = WorldPlan::default();
+        let scope = case.replay.constructor_body_scope(&case.program).unwrap().unwrap();
+        let (owner, expr) = creations(&case).pop().unwrap();
+        let checked = scope.new_selection_for_type(owner, &expr).unwrap().unwrap();
+        let NativeThrowableConstructorStateSelection::Operation(operation) = select(&checked, &facts, &world) else {
+            panic!("actual original ICNE(String) selection");
+        };
+        assert_eq!(operation.role(), ConstructorStateRole::IllegalCharsetNameOpenCause);
+        assert_eq!(operation.declared_descriptor(), "(Ljava/lang/String;)V");
+        assert_eq!(operation.runtime_helper(), "JavaException::from_nullable_illegal_charset_name");
+        assert!(!operation.requires_virtual_cause_text());
+        assert!(!crate::stdlib::native_exception_message_constructor_is_transparent(operation.native_owner()));
+        for owner in ["java.nio.charset.IllegalCharsetNameException", "java.lang.IllegalArgumentException",
+            "java.lang.RuntimeException", "java.lang.Exception", "java.lang.Throwable", "java.lang.String"]
+        {
+            let mut changed = facts.clone();
+            changed.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: owner.into(), rust_type_name: "JavaException".into(),
+                reference_identity_method: None, provenance: FactProvenance::UserOverride,
+            });
+            assert!(matches!(select(&checked, &changed, &world),
+                NativeThrowableConstructorStateSelection::NotSelected), "replaced dependency {owner}");
+        }
+    }
+
+    #[test]
+    fn native_icne_source_super_refuses_known_fill_in_stack_trace_overrides_and_stale_bodies() {
+        let case = owned(r#"
+            class Plain extends java.nio.charset.IllegalCharsetNameException {
+                Plain(String name) { super(name); }
+            }
+            class HookBase extends java.nio.charset.IllegalCharsetNameException {
+                HookBase(String name) { super(name); }
+            }
+            class HookChild extends HookBase {
+                HookChild(String name) { super(name); }
+                @Override public Throwable fillInStackTrace() { return this; }
+            }
+        "#);
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let world = WorldPlan::default();
+        let scope = case.replay.constructor_body_scope(&case.program).unwrap().unwrap();
+        for owner in case.program.types.iter().take(2) {
+            let ctor = owner.members.iter().find_map(|member| match member {
+                Member::Constructor(ctor) => Some(ctor), _ => None,
+            }).unwrap();
+            let caller = ctor.original_type_context.as_ref().unwrap()
+                .named_declaration_at(ctor.span, "constructor_declaration").unwrap();
+            let checked = scope.chain_selection(caller, ctor, ConstructorEdgeKind::Super).unwrap().unwrap();
+            match (owner.name.as_str(), select(&checked, &facts, &world)) {
+                ("Plain", NativeThrowableConstructorStateSelection::Operation(operation)) => {
+                    assert_eq!(operation.role(), ConstructorStateRole::IllegalCharsetNameOpenCause);
+                }
+                ("HookBase", NativeThrowableConstructorStateSelection::NeedsRepair(
+                    NativeThrowableConstructorStateRepair::SourceFillInStackTraceOverride {
+                        source_owner, original_override: true, current_override: true, ..
+                    })) => assert_eq!(source_owner, "HookChild"),
+                (name, selected) => panic!("wrong actual super-constructor admission for {name}: {selected:?}"),
+            }
+        }
+        let mut changed = case.program.clone();
+        {
+            let Member::Constructor(ctor) = &mut changed.types[0].members[0] else { panic!("Plain constructor"); };
+            ctor.body.as_mut().unwrap().statements.push(crate::java_ir::Stmt::Return(None));
+        }
+        let Member::Constructor(ctor) = &changed.types[0].members[0] else { panic!("Plain constructor"); };
+        let caller = ctor.original_type_context.as_ref().unwrap()
+            .named_declaration_at(ctor.span, "constructor_declaration").unwrap();
+        if let Ok(Some(scope)) = case.replay.constructor_body_scope(&changed) {
+            assert!(!matches!(scope.chain_selection(caller, ctor, ConstructorEdgeKind::Super), Ok(Some(_))),
+                "changed body cannot borrow the original ICNE constructor operation");
         }
     }
 

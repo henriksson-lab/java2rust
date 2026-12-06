@@ -96,6 +96,10 @@ mod source_object_clone;
 mod source_object_text;
 #[path = "lower_native_throwable_constructor.rs"]
 mod native_throwable_constructor;
+#[path = "lower_native_charset_base.rs"]
+mod native_charset_base;
+#[path = "lower_source_throwable_upcast.rs"]
+mod source_throwable_upcast;
 #[path = "lower_native_throwable_text.rs"]
 mod native_throwable_text;
 #[path = "lower_source_throwable_virtual_text.rs"]
@@ -1994,11 +1998,22 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         }
     }
     file.items.extend(user_file.items);
+    let before_charset_support = file.items.len();
     crate::java_charset_emission::install_snapshot_support(
         &mut file,
         facts.java_string_identity_representation,
         uses_java_platform_facades,
     );
+    // Snapshot recipes are inserted after the ordinary runtime namespace gate.
+    // Validate their actual declarations against the already assembled packet.
+    let inserted_charset_items = file.items.len() - before_charset_support;
+    let charset_support = RustFile { items: file.items.drain(..inserted_charset_items).collect() };
+    let conflicts = crate::runtime_support::namespace_conflicts(&charset_support, &file);
+    if !conflicts.is_empty() {
+        diagnostics.error("runtime_support_namespace_conflict", format!("selected charset support conflicts with emitted declarations: {conflicts:?}"));
+        return LoweredProgram::new(RustFile { items: vec![RustItem::Raw(format!("compile_error!({:?});", format!("selected charset runtime namespace conflict: {conflicts:?}")))] }, diagnostics);
+    }
+    file.items.splice(0..0, charset_support.items);
     for name in crate::anonymous_lifting::emitted_namespace_conflicts(&file,program){
         diagnostics.error("anonymous_emitted_namespace_conflict",format!("anonymous carrier {name} has a missing or conflicting actual emitted definition"));
     }
@@ -7671,6 +7686,17 @@ fn class_init_function_for_type(ty: &TypeDecl, ctx: LowerCtx) -> Option<RustFunc
             "missing solved SOURCE initialization callable",
         )));
     } else {
+        // This finite native dependency is the direct platform superclass.
+        // Java initializes it before default-method SOURCE interfaces.
+        for dependency in ctx.call_graph.class_initialization_native_dependencies(&ty.name) {
+            match dependency {
+                crate::usage::NativeInitializationDependency::CharsetBaseBootstrap => {
+                    initializer_body.push(RustStmt::Expr(RustExpr::Try(Box::new(function_call_projection(
+                        RustExpr::path(["java_charset_base_ensure_initialized"]), Vec::new(),
+                    )))));
+                }
+            }
+        }
         for dependency in ctx.call_graph.class_initialization_dependencies(&ty.name) {
             if !ctx.call_graph.class_initialization_required(dependency) { continue; }
             if let Some(parent) = emitted_source_type_for_fallibility_lookup(dependency, ctx) {
@@ -14313,6 +14339,19 @@ fn constructor_field_plans_with_trailing_body_ordered(
     ctx: LowerCtx,
     returns_result: bool,
 ) -> Vec<RustStmt> {
+    constructor_field_plans_with_native_base(ty, plans, source_body, trailing, env, ctx, returns_result, None)
+}
+
+fn constructor_field_plans_with_native_base(
+    ty: &TypeDecl,
+    plans: &[ConstructorFieldValuePlan<'_>],
+    source_body: Option<&Block>,
+    trailing: &[DelegatedConstructorTrailingStmt<'_>],
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    returns_result: bool,
+    native_base: Option<RustExpr>,
+) -> Vec<RustStmt> {
     // Execute the platform superclass constructor before evaluating this
     // class's field initializers. Reuse the embedded-base field, but never
     // seed it with a dummy/default state and discard the actual super args.
@@ -14321,7 +14360,8 @@ fn constructor_field_plans_with_trailing_body_ordered(
     });
     let initializes_cause = cause_initialized_base.is_some();
     let exception_base = cause_initialized_base
-        .or_else(|| direct_platform_exception_super_initializer(ty, source_body, env, ctx));
+        .or_else(|| direct_platform_exception_super_initializer(ty, source_body, env, ctx))
+        .or(native_base);
     let mut prefix = Vec::new();
     if let Some(base) = exception_base.as_ref() {
         prefix.push(ordered_assignment_let_stmt(
@@ -15293,6 +15333,46 @@ fn lower_delegating_constructor(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustFunction> {
+    if let Some(base) = native_charset_base::lower_super(ty, body, env, ctx) {
+        let body_trailing = crate::constructor_plan::delegated_constructor_trailing_stmts_for_lowering(
+            &body.statements[1..],
+        )?;
+        // Preparation precedes execution: field initializers and initializer
+        // blocks form one declaration-ordered phase after the checked base.
+        // Replaying both FieldInitializer plans and that phase would run the
+        // field expressions twice; use defaults only in the allocation.
+        let fields = plan_constructor_field_values_with_inherited_context(
+            ty, None, ctx.signatures, ctx.support_local_type_program, ctx.facts,
+        ).into_iter().map(|plan| {
+            let (field_name, shape) = constructor_field_name_and_shape(&plan);
+            ConstructorFieldValuePlan::Default { field_name: field_name.clone(), shape: shape.clone() }
+        }).collect::<Vec<_>>();
+        if fields.iter().any(|plan| {
+            let (field_name, shape) = constructor_field_name_and_shape(plan);
+            field_name != "__java_super" && !constructor_compound_slot_has_java_default(shape, ctx)
+        }) {
+            let mut function = constructor_function_shell_with_facts_and_support_contexts(
+                ty, ctor, ctx.signatures,
+                vec![expr_stmt(crate::unsupported::compile_error_expr(
+                    "native Charset construction requires actual Java defaults before instance initialization; required reference fields need prepared null storage",
+                ))],
+                ctx.facts, &source_bound_support_programs(ctx), Some(ctx.clone_requirement_cache),
+            );
+            function.return_type = Some(exception_result_type(RustType::Named(rust_use_name_for_source_type(ty))));
+            return Some(function);
+        }
+        let mut trailing = crate::constructor_plan::instance_field_initializer_statements(ty);
+        trailing.extend(body_trailing);
+        let body = constructor_field_plans_with_native_base(
+            ty, &fields, None, &trailing, env, ctx, true, Some(base),
+        );
+        let mut function = constructor_function_shell_with_facts_and_support_contexts(
+            ty, ctor, ctx.signatures, body, ctx.facts,
+            &source_bound_support_programs(ctx), Some(ctx.clone_requirement_cache),
+        );
+        function.return_type = Some(exception_result_type(RustType::Named(rust_use_name_for_source_type(ty))));
+        return Some(function);
+    }
     let plan = plan_constructor_delegation_for_type(Some(ty), body)?;
 
     if matches!(
@@ -32389,6 +32469,22 @@ fn lower_platform_exception_constructor_with_state(
     refinements: &ExprRefinements,
     selected_state: Option<crate::native_throwable_constructor_operation::ConstructorStateRole>,
 ) -> RustExpr {
+    if matches!(class_name, "IllegalCharsetNameException" | "java.nio.charset.IllegalCharsetNameException") {
+        if args.len() != 1 {
+            return crate::unsupported::compile_error_expr(
+                "java.nio.charset.IllegalCharsetNameException requires its String constructor",
+            );
+        }
+        let name = lower_expr_for_slot_with_refinements(
+            &args[0], env,
+            argument_slot(value_shape(crate::types::optional_java_type(JavaType::String))),
+            ctx, refinements,
+        );
+        return function_call_projection(
+            RustExpr::path(["JavaException", "from_nullable_illegal_charset_name"]),
+            vec![name],
+        );
+    }
     if class_name == "java.text.ParseException" {
         if args.len() != 2 {
             return crate::unsupported::compile_error_expr(
@@ -58897,6 +58993,12 @@ fn lower_args_with_plan_and_source_callbacks(
                         .or_else(|| native_primitive_array_cast::lower_factory(arg, env, ctx, &ExprRefinements::default()))
                         .or_else(|| native_primitive_array_cast::lower_copy(arg, env, ctx, &ExprRefinements::default()))
                     { return apply_expr_to_slot_via_plan(value, produced, &argument_slot(shape.clone()), ctx.facts); }
+                    // This shaped-call path has its own nominal/loan
+                    // shortcuts and does not necessarily enter the general
+                    // slot lowerer. Export proved SOURCE owners first.
+                    if let Some(value) = source_throwable_upcast::lower(
+                        arg, env, &argument_slot(shape.clone()), ctx, &ExprRefinements::default(),
+                    ) { return value; }
                     if let Some(value) = lower_native_throwable_optional_argument_loan(arg, shape, env, ctx) {
                         return value;
                     }
@@ -62521,6 +62623,12 @@ fn lower_argument_for_explicit_slot(
     if let Slot::BorrowedCarrier(declared) = &slot {
         return lower_whole_carrier_argument(arg, env, declared, ctx);
     }
+    // Explicit casts can make the nominal argument look native while its
+    // producer still owns a SOURCE header. Complete that certified export
+    // before native/matching-loan shortcuts lend the unconverted value.
+    if let Some(value) = source_throwable_upcast::lower(
+        arg, env, &slot, ctx, &ExprRefinements::default(),
+    ) { return value; }
     if let Some(target) = slot_target_shape(&slot)
         && let Some(value) = lower_native_throwable_optional_argument_loan(arg, target, env, ctx)
     {
@@ -85840,8 +85948,15 @@ fn lower_native_text_reference_identity(
     env:&ShapeEnv,ctx:LowerCtx,refinements:&ExprRefinements,
 )->Option<RustExpr>{
     if !matches!(op,BinaryOp::Eq|BinaryOp::Ne){return None;}
+    // Admission belongs to the actual original header. Flow may then project
+    // a nullable local into a required loan; use that same read schema when
+    // completing its owner, rather than mapping an already unwrapped value.
     let left_header=native_text_identity_header_name(left_shape,ctx)?;
     let right_header=native_text_identity_header_name(right_shape,ctx)?;
+    let left_shape=refine_equality_operand_shape(left,left_shape.clone(),env,ctx,refinements);
+    let right_shape=refine_equality_operand_shape(right,right_shape.clone(),env,ctx,refinements);
+    if native_text_identity_header_name(&left_shape,ctx)!=Some(left_header)
+        || native_text_identity_header_name(&right_shape,ctx)!=Some(right_header){return None;}
     let snapshot=|expr:&Expr,shape:&RustSlotShape,header:&str|->Option<RustExpr>{
         // Complete the owning producer before making a loan. Borrowing an
         // Option-valued checked call first hides its Result boundary behind
@@ -85851,22 +85966,23 @@ fn lower_native_text_reference_identity(
         let header_type=RustType::Named(header.into());
         let expected=if shape.optional_element_type().is_some(){RustType::Option(Box::new(header_type))}else{header_type};
         if rust_type_for_slot_with_facts_and_representations(&owned,ctx.facts,ctx.representations)!=expected{return None;}
-        let value=if header=="JavaString" {
-            lower_owned_native_string_reference_value(expr,shape,env,ctx,refinements).0
+        let (value,produced)=if header=="JavaString" {
+            lower_owned_native_string_reference_value(expr,shape,env,ctx,refinements)
         }else{
-            lower_expr_for_slot_with_refinements(expr,env,Slot::Assignment(owned),ctx,refinements)
+            (lower_expr_for_slot_with_refinements(expr,env,Slot::Assignment(owned.clone()),ctx,refinements),owned)
         };
+        // The producer's completed shape, including its nullable shell, is
+        // authoritative. Both branches must actually own the admitted header.
+        if produced.ownership!=OwnershipShape::Owned
+            || native_text_identity_header_name(&produced,ctx)!=Some(header){return None;}
         let value=apply_result_propagation_policy_from_ctx(value,expr,env,ctx);
-        let copied=if shape.optional_element_type().is_some(){
-            receiver_method_call_projection_exact(receiver_method_call_projection_exact(value,"as_ref",vec![]),"map",vec![single_untyped_closure_expr("__java_identity_text",function_call_projection(
-                RustExpr::path([header,"clone"]),vec![RustExpr::Var("__java_identity_text".into())]))])
-        }else{option_some_projection(function_call_projection(RustExpr::path([header,"clone"]),vec![force_shared_borrow_projection(value)]))};
+        let copied=if produced.optional_element_type().is_some(){value}else{option_some_projection(value)};
         // The initializer completes before the header leaves this block:
         // no field/array RefCell or Mutex loan can extend into the RHS.
         Some(RustExpr::Block{stmts:vec![RustStmt::Let{mutable:false,name:"__java_identity_text_header".into(),ty:None,value:Some(copied)}],tail:Some(Box::new(RustExpr::Var("__java_identity_text_header".into())))})
     };
-    let left=snapshot(left,left_shape,left_header)?;
-    let right=snapshot(right,right_shape,right_header)?;
+    let left=snapshot(left,&left_shape,left_header)?;
+    let right=snapshot(right,&right_shape,right_header)?;
     let value=crate::coercion::staged_instance_call_projection(left,vec![right],|left,right|{
         let equals=function_call_projection(RustExpr::path(["java_reference_equals"]),vec![
             receiver_method_call_projection_exact(left,"as_ref",vec![]),
@@ -97595,6 +97711,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     {
         return value;
     }
+    if let Some(value) = source_throwable_upcast::lower(expr, env, &slot, ctx, refinements) { return value; }
     if let Some(value) = lower_source_number_for_slot(expr, env, &slot, ctx, refinements) { return value; }
     if let Expr::Call { receiver, name, args, .. } = expr
         && let Some(value) = lower_native_number_call(receiver.as_deref(), name, args, env, ctx)

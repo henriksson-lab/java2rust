@@ -64,8 +64,8 @@ fn default_dependency(owner: &str, facts: &FactSet) -> bool {
 /// Consumers must mint `current` through a fresh constructor_body_scope query.
 /// Its borrowed immutable program/body proof is not an independent filesystem
 /// refresh after a caller subsequently changes the original source or JDK.
-/// The selected javac site is valid, but this catalogue does not archive target
-/// modifiers: this deliberately conservative effect summary grants no access.
+/// This is deliberately an effects-only summary. Retained constructor flags
+/// and layout metadata do not turn it into an execution or access grant.
 pub(crate) fn select<'a>(
     current: &'a PreparedCurrentConstructorSelection<'a>,
     facts: &'a FactSet,
@@ -224,6 +224,8 @@ mod tests {
             .unwrap();
         let facts = crate::stdlib::rust_stdlib_signature_facts();
         let world = WorldPlan::default();
+        assert!(checked.original_selection().modifiers().iter().any(|flag| flag == "PROTECTED"));
+        assert_eq!(checked.original_selection().caller_owner(), case.program.types[0].source_names.as_ref().and_then(|names| names.original_declaration.as_ref()));
         assert_eq!(select(&checked, &facts, &world).unwrap().thrown(), THROWN);
         let delegated = constructor(&case, 0);
         let this = scope

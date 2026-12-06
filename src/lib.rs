@@ -81,6 +81,7 @@ mod native_jdk_string;
 mod native_operation_backend;
 mod native_throwable_constructor_operation;
 mod native_charset_constructor_effect;
+mod native_charset_base_layout;
 mod native_throwable_text_operation;
 mod java_charset_assets;
 mod java_text_case_assets;
@@ -1804,6 +1805,26 @@ fn build_batch_translation_context_with_world(
         "semantic_analysis::analyze_program",
     );
     let semantic_start = Instant::now();
+    let mut resolved_context = resolved_context;
+    // Resolution publishes declaration facts, not the selected native backend
+    // models. The layout lease must check both at the effective-facts boundary.
+    let mut charset_layout_facts = external_facts.clone();
+    charset_layout_facts.extend_from(resolved_context.facts.clone());
+    resolved_context.facts.native_charset_base_layouts = match native_charset_base_layout::collect(
+        &resolved_context.program, source_symbols.prepared_original_type_replay(),
+        &charset_layout_facts, &world,
+    ) {
+        Ok(catalog) => catalog,
+        Err(reason) => {
+            resolved_context.diagnostics.error("native_charset_base_layout", reason);
+            Default::default()
+        }
+    };
+    // Charset constructor validation has a String identity fast path even
+    // when the application contains no explicit String == expression.
+    if resolved_context.facts.native_charset_base_layouts.has_layouts() {
+        resolved_context.facts.java_string_identity_representation = true;
+    }
     let support_program = program_with_synthetic_local_capture_types(
         resolved_context.program.clone(),
         &resolved_context.facts,
@@ -2376,7 +2397,7 @@ fn translate_parsed_source_with_context(
         &source_symbols,
         external_facts,
     );
-    let (semantic_program, semantic_resolved_facts) =
+    let (semantic_program, mut semantic_resolved_facts) =
         if let Some(semantic_program_context) = semantic_program_context {
             let resolved_semantic = resolve::resolve_prepared_program_with_source_symbols_and_facts(
                 &semantic_program_context,
@@ -2388,6 +2409,24 @@ fn translate_parsed_source_with_context(
         } else {
             (resolved.program.clone(), resolved.facts.clone())
         };
+    // The standalone/context entry owns its own complete prepared namespace.
+    // Publish a fresh layout here as well as in the global batch planner;
+    // primary emission must not depend on a batch-only side product.
+    let mut charset_layout_facts = external_facts.clone();
+    charset_layout_facts.extend_from(semantic_resolved_facts.clone());
+    semantic_resolved_facts.native_charset_base_layouts = match native_charset_base_layout::collect(
+        &semantic_program, source_symbols.prepared_original_type_replay(),
+        &charset_layout_facts, &execution_world::WorldPlan::default(),
+    ) {
+        Ok(catalog) => catalog,
+        Err(reason) => {
+            resolved.diagnostics.error("native_charset_base_layout", reason);
+            Default::default()
+        }
+    };
+    if semantic_resolved_facts.native_charset_base_layouts.has_layouts() {
+        semantic_resolved_facts.java_string_identity_representation = true;
+    }
     let semantic_program =
         program_with_synthetic_local_capture_types(semantic_program, &semantic_resolved_facts);
     let resolved_support_program =

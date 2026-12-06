@@ -1638,7 +1638,7 @@ CLI_UNIT_CONTRACTS = {
 # Constructor effects only; selected metadata grants no Charset base execution.
 COHORTS['native-charset-constructor-effects'] = dict(COHORTS['native-source-throwable-getter-super'])
 UNIT_CONTRACTS['native-charset-constructor-effects'] = [
-    'lower::native_path_original_contracts::refused_native_super_constructor_retains_solved_result_abi_in_owned_batch',
+    'lower::native_path_original_contracts::owned_native_charset_constructor_keeps_result_and_initializer_phase_order',
     *('call_plan::native_string_factory_contracts::' + name for name in (
         'native_string_charset_constructor_plans_select_exact_short_and_qualified_provider',
         'native_string_charset_constructor_plans_reject_foreign_source_binder_and_replacement_backends',
@@ -1680,7 +1680,77 @@ UNIT_CONTRACTS['native-charset-constructor-effects'] = [
 
 
 
+# Preparation only: owned Charset base layouts and constructor proof transport.
+# This gate does not establish emitted-runtime or whole-Hex acceptance.
+UNIT_ONLY_COHORTS.add('native-charset-base-layout')
+COHORTS['native-charset-base-layout'] = {}
+UNIT_CONTRACTS['native-charset-base-layout'] = [
+    'lower::native_path_original_contracts::owned_native_charset_constructor_keeps_result_and_initializer_phase_order',
+    *('resolve::unit_imports::tests::' + name for name in (
+        'owned_constructor_class_atoms_reach_new_chain_and_generic_refresh',
+        'owned_constructor_class_atom_receipt_loss_is_conservative',
+        'owned_constructor_class_atoms_use_real_enclosing_types_not_package_prefixes',
+        'owned_class_formals_survive_unproved_native_parent_without_lexical_bypass',
+        'owned_class_formal_masks_refuse_changed_copied_and_cross_member_schemas',
+    )),
+    *('lower::native_path_original_contracts::charset_initialization_contracts::' + name for name in (
+        'owned_charset_bootstrap_precedes_source_default_interface_and_own_initializer',
+        'owned_charset_bootstrap_does_not_discharge_a_missing_raw_source_initializer',
+    )),
+    *('native_charset_base_layout::tests::' + name for name in (
+        'owned_charset_layout_reaches_signatures_and_fields_without_reference_exports',
+        'owned_charset_layout_rejects_changed_shadowed_collision_and_backend_frames',
+        'charset_layout_merge_keeps_plain_rows_and_rejects_conflicting_packets',
+        'raw_preparation_declines_native_layout_without_rejecting_unrelated_translation',
+    )),
+    *('native_charset_constructor_effect::tests::' + name for name in (
+        'owned_charset_super_selection_publishes_only_possible_validation_effects',
+        'charset_effect_requires_fresh_unchanged_owned_constructor_body_and_header',
+        'source_charset_shadow_and_new_expression_cannot_borrow_native_super_effects',
+    )),
+]
+
 # Native policy state and bulk membership across local/synchronized headers.
+COHORTS['native-charset-base-construction-diagnostic'] = {
+    'native_charset_exception_contracts': None,
+    'native_charset_base_construction_contracts': None,
+    **COHORTS['native-source-throwable-getter-super'],
+}
+# Diagnose the remaining fixture after an exception-host failure. This does
+# not turn the failed full cohort into a pass; compiled producer equality is
+# still mandatory when replaying the normal pair.
+COHORTS['native-charset-base-construction-runtime-tail'] = {
+    'native_charset_base_construction_contracts': None,
+}
+
+UNIT_ONLY_COHORTS.add('native-charset-exception-admission')
+COHORTS['native-charset-exception-admission'] = {}
+UNIT_CONTRACTS['native-charset-exception-admission'] = [
+    *UNIT_CONTRACTS['native-charset-base-layout'],
+    *('lower::native_path_original_contracts::native_text_identity_refinement_contracts::' + name for name in (
+        'owned_native_text_identity_refines_local_reads_but_keeps_field_shells',
+        'owned_native_text_identity_completes_checked_operands_once_left_to_right',
+    )),
+    *('lower::native_path_original_contracts::source_throwable_upcast_contracts::' + name for name in (
+        'owned_source_throwable_upcast_retains_owner_at_return_and_borrow_boundaries',
+        'owned_source_throwable_upcast_requires_native_target_and_positive_ancestry',
+    )),
+    *('native_throwable_constructor_operation::tests::' + name for name in (
+        'native_icne_constructor_keeps_nullable_name_role_and_current_backend_dependencies',
+        'native_icne_source_super_refuses_known_fill_in_stack_trace_overrides_and_stale_bodies',
+    )),
+    *('lower::source_throwable_virtual_text::icne_contracts::' + name for name in (
+        'native_icne_source_text_contract_preserves_ordinary_slots_and_vetoes_stale_or_replaced_inputs',
+        'native_icne_source_get_charset_name_override_and_inherited_override_require_dispatch_repair',
+    )),
+    'class_initialization::tests::native_icne_empty_initializer_is_facts_aware_and_not_startup_readiness',
+    *('lower::native_throwable_init_cause::contracts::' + name for name in (
+        'source_capture_materializes_fallible_birth_before_exporting_its_original_owner',
+        'source_capture_keeps_existing_header_alias_without_a_second_allocation',
+        'source_capture_does_not_wrap_a_constructor_that_already_owns_its_header',
+    )),
+]
+
 COHORTS['native-unmodifiable-membership'] = {
     'native_unmodifiable_collection_contracts': None,
     **COHORTS['native-source-throwable-getter-super'],

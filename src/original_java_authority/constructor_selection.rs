@@ -293,8 +293,16 @@ pub(crate) struct PreparedOriginalConstructorSelection {
     target_declaration: Option<OriginalDeclarationId>,
     target_owner: Option<OriginalDeclarationId>,
     descriptor: String,
+    // Already observed by the owned protocol; retain instead of discarding
+    // access and lexical owner information during internal publication.
+    modifiers: Vec<String>,
+    owner_modifiers: Vec<String>,
+    caller_owner: Option<OriginalDeclarationId>,
 }
 impl PreparedOriginalConstructorSelection {
+    pub(crate) fn modifiers(&self) -> &[String] { &self.modifiers }
+    pub(crate) fn owner_modifiers(&self) -> &[String] { &self.owner_modifiers }
+    pub(crate) fn caller_owner(&self) -> Option<&OriginalDeclarationId> { self.caller_owner.as_ref() }
     pub(crate) fn kind(&self) -> ConstructorEdgeKind { self.kind }
     pub(crate) fn context(&self) -> &OriginalExecutableContext { &self.context }
     pub(crate) fn original_site(&self) -> Option<Span> { self.site }
@@ -409,6 +417,8 @@ impl OriginalTypeSelectionCensus<'_> {
                     target_binary: selected.target_binary_owner().to_owned(), target_module: selected.target_module().to_owned(),
                     target_origin, target_declaration: selected.target_source_declaration().cloned(),
                     target_owner: selected.target_source_owner().cloned(), descriptor: selected.declared_erasure_descriptor().to_owned(),
+                    modifiers: selected.modifiers().to_vec(), owner_modifiers: selected.owner_modifiers().to_vec(),
+                    caller_owner: None,
                 });
             }
             for edge in environment.constructor_edges.iter().filter(|edge| edge.source == unit.path && edge.kind != ConstructorEdgeKind::New) {
@@ -420,6 +430,8 @@ impl OriginalTypeSelectionCensus<'_> {
                     target_binary: selected.target_binary_owner().to_owned(), target_module: selected.target_module().to_owned(),
                     target_origin: selected.target_origin(), target_declaration: selected.target_source_declaration().cloned(),
                     target_owner: selected.target_source_owner().cloned(), descriptor: selected.declared_erasure_descriptor().to_owned(),
+                    modifiers: selected.modifiers().to_vec(), owner_modifiers: selected.owner_modifiers().to_vec(),
+                    caller_owner: Some(selected.caller_owner().clone()),
                 });
             }
         }

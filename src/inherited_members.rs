@@ -19,6 +19,7 @@ pub(crate) struct ExternalInheritedInstanceField {
     rust_name: String,
     field_type: JavaType,
     field_nullability: Option<NullabilityState>,
+    charset_base_layout: Option<crate::native_charset_base_layout::LayoutWitness>,
 }
 
 impl ExternalInheritedInstanceField {
@@ -39,6 +40,7 @@ impl ExternalInheritedInstanceField {
             rust_name,
             field_type,
             field_nullability,
+            charset_base_layout: None,
         }
     }
 
@@ -52,6 +54,10 @@ impl ExternalInheritedInstanceField {
 
     pub(crate) fn field_nullability(&self) -> Option<NullabilityState> {
         self.field_nullability
+    }
+
+    pub(crate) fn charset_base_layout(&self) -> Option<&crate::native_charset_base_layout::LayoutWitness> {
+        self.charset_base_layout.as_ref()
     }
 }
 
@@ -370,6 +376,17 @@ pub(crate) fn external_inherited_instance_fields_for_type(
             },
             Some(NullabilityState::DefinitelyNonNull),
         ));
+    }
+    if let Some(layout) = facts.native_charset_base_layouts.lookup(ty, facts)
+        && seen_fields.insert("__java_super".to_string())
+    {
+        let mut field = ExternalInheritedInstanceField::new(
+            "java.nio.charset.Charset".into(), "__java_super".into(), "__java_super".into(),
+            JavaType::Named { name: "java.nio.charset.Charset".into(), args: Vec::new() },
+            Some(NullabilityState::DefinitelyNonNull),
+        );
+        field.charset_base_layout = Some(layout);
+        fields.push(field);
     }
     fields
 }

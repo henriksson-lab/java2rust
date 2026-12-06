@@ -56,6 +56,10 @@ pub struct JavaException {
     original_source_owner: Option<JavaExceptionOriginalSourceOwner>,
     invalid_path: Option<JavaInvalidPathExceptionPayload>,
     text_parse: Option<JavaTextParseExceptionPayload>,
+    // Native IllegalCharsetNameException(String) retains its original input.
+    // Outer None is missing constructor provenance. Some(None) is the valid
+    // IllegalCharsetNameException(null) input, not a missing payload.
+    illegal_charset_name: Option<Option<JavaExceptionText>>,
 }
 
 impl JavaAppendValue for JavaException {
@@ -200,6 +204,7 @@ impl JavaException {
             original_source_owner: None,
             invalid_path: None,
             text_parse: None,
+            illegal_charset_name: None,
         }
     }
 
@@ -213,6 +218,30 @@ impl JavaException {
         assert!(result.cause.set(cause.map(std::boxed::Box::new)).is_ok(),
             "new Java Throwable cause slot is empty");
         result
+    }
+
+    /// Exact native IllegalCharsetNameException(String): the same header is
+    /// both detailMessage and charsetName for a nonnull input.
+    pub fn from_illegal_charset_name(name: JavaExceptionText) -> JavaException {
+        Self::from_nullable_illegal_charset_name(Some(name))
+    }
+
+    /// The original constructor applies String.valueOf(Object) only to its
+    /// Throwable message, while retaining the nullable raw argument separately.
+    /// Its no-cause overload leaves initCause open.
+    pub fn from_nullable_illegal_charset_name(name: Option<JavaExceptionText>) -> JavaException {
+        let message = name.clone().unwrap_or_else(|| java_exception_text_literal("null"));
+        let mut error = Self::from_open_cause_constructor(
+            "java.nio.charset.IllegalCharsetNameException", Some(message),
+        );
+        error.illegal_charset_name = Some(name);
+        error
+    }
+
+    pub fn get_charset_name(&self) -> Option<JavaExceptionText> {
+        self.illegal_charset_name.as_ref().expect(
+            "unsupported native IllegalCharsetNameException.getCharsetName without constructor input",
+        ).clone()
     }
 
     pub fn from_invalid_path(input: JavaExceptionText, reason: JavaExceptionText, index: i32) -> JavaException {

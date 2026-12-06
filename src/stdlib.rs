@@ -3310,6 +3310,19 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
         "JavaException::get_error_offset", vec![], FacadeSlot::Owned,
     ));
 
+    for owner in ["IllegalCharsetNameException", "java.nio.charset.IllegalCharsetNameException"] {
+        let mut effect = jdk_instance_api_fact(owner, "getCharsetName", 0, JavaType::String);
+        effect.return_nullability = NullabilityState::MaybeNull;
+        facts.external_api_effect_facts.push(effect);
+        facts.facade_abi_facts.push(rust_stdlib_method_abi(owner, "getCharsetName", 0,
+            "JavaException::get_charset_name", vec![], FacadeSlot::Optional(Box::new(FacadeSlot::Owned))));
+        facts.external_rust_return_type_facts.push(crate::facts::ExternalRustReturnTypeFact {
+            receiver_type: Some(owner.into()), method_name: "getCharsetName".into(), arg_count: Some(0),
+            rust_type_name: "JavaExceptionText".into(), return_slot: FacadeSlot::Optional(Box::new(FacadeSlot::Owned)),
+            borrowed_return_recovery: None, provenance: FactProvenance::BuiltinExternalModel,
+        });
+    }
+
     for owner in ["InvalidPathException", "java.nio.file.InvalidPathException"] {
         for (method, rust, ty) in [
             ("getInput", "get_input", JavaType::String),

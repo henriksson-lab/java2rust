@@ -16168,7 +16168,10 @@ impl SignaturePlan {
     pub(crate) fn uses_retained_native_collection_storage(&self, facts: &FactSet) -> bool {
         let effective = crate::effective_facts::EffectiveFacts::new(facts);
         let uses = |shape: &RustSlotShape| {
-            (shape.native_allocation.shared()
+            // Charset's physical base owns a lazily cached unmodifiable Set,
+            // including packets whose Java signatures never mention Set.
+            matches!(shape.view, ViewShape::NativeCharsetBase(_))
+                || (shape.native_allocation.shared()
                 && effective
                     .retained_native_collection_kind(&shape.java_ty)
                     .is_some()
@@ -17880,7 +17883,22 @@ fn collect_type_signatures(
             facts,
             &[],
         );
-        if inherited.rust_name() == "__java_super" {
+        if let Some(layout) = inherited.charset_base_layout() {
+            // This is the physical platform subobject, not the Copy builtin
+            // descriptor used by ordinary Charset references.
+            let placement = crate::storage_strategy::effective_storage_placement(
+                facts.storage_placement_for(&ty.name), representations.storage_placement_for(&ty.name),
+            );
+            field_shape.java_ty = inherited.field_type().clone();
+            field_shape.nominal_java_ty = None;
+            field_shape.native_allocation = Default::default();
+            field_shape.nested_native_allocations.clear();
+            field_shape.nested_collection_views.clear();
+            field_shape.erased_reference_storage = Default::default();
+            apply_required_dispatch(&mut field_shape, DispatchShape::Concrete);
+            apply_required_ownership(&mut field_shape, OwnershipShape::Owned);
+            apply_required_view(&mut field_shape, ViewShape::NativeCharsetBase(Box::new(layout.with_sync(placement.sync()))));
+        } else if inherited.rust_name() == "__java_super" {
             // This synthetic slot is the embedded base-class subobject, not a
             // Java reference whose runtime implementation is unknown.  The
             // normal external-boundary policy may conservatively erase an
@@ -20762,6 +20780,7 @@ pub fn signature_constraint_provenance(
             ViewShape::Native
             | ViewShape::NativeConsumerWrite(_)
             | ViewShape::SourceSpliteratorWrite(_)
+            | ViewShape::NativeCharsetBase(_)
             | ViewShape::JavaSemanticHash
             | ViewShape::ListInterface
             | ViewShape::ReferenceArray | ViewShape::ArrayRootQuery(_),
