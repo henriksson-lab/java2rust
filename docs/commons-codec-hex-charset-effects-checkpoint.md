@@ -1,5 +1,10 @@
 # Charset constructor effects and declared CLASS transport, 2026-12-06
 
+Follow-up: the [construction preparation checkpoint](commons-codec-hex-construction-preparation-checkpoint.md)
+records a verified current-member uniqueness gate repairing the post-capture
+duplication limit described below, plus 52 original-JDK constructor observations.
+The normal producer and corpus evidence in this document predate that hardening.
+
 This batch passes 26 compiler contracts, seven native/preservation cases, complete
 unchanged Hex closure compilation and all 15,935 strict Java/native observations.
 The known SOURCE Charset diagnostic improves from seven to five compile errors:

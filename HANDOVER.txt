@@ -1,3 +1,25 @@
+2026-12-06 LATEST — MEMBER PROOF HARDENING AND ORIGINAL CHARSET CONTRACT
+
+See docs/commons-codec-hex-construction-preparation-checkpoint.md. Current
+compiler library passes 26 focused contracts, including post-capture duplicate
+method/constructor refusal. Frozen receipt:
+/tmp/codec-hex-member-uniqueness-units-20261206-r1/RESULT.json
+SHA256 d6a9999713f41f1f75de78852a469e802b8476259dabe4fcd4ad01cfa3771913.
+Actual RUST_MIN_STACK=8388608; final guards equal/all children reaped. No live
+build handed over. No new normal producer or Hex native parity for this change;
+preceding c31d8ea producer/full Hex/V5 receipts below remain historical evidence.
+
+New reusable --probe constructor option on prepare-charset-state-original.py
+passes 52 exact original-JDK19-only rows; default state still passes eight.
+Constructor messages/name identity/order and nine aliases mutation UOEs are now
+pinned, not native support. Native base construction/readiness/accessor/owning
+reference/factory work remains open. Generic embedded-carrier admission would
+also publish payload-only upcasts and must not be used to fake Charset support.
+
+Hex remains incomplete. User requested XXHash32 next; saved objective still
+requires clearing the unfinished Hex service goal. Preserve unrelated unverified
+array-erasure files/registration. No production Java or generated algorithm edited.
+
 2026-12-06 CURRENT CHECKPOINT — HEX INCOMPLETE; XXHASH32 REQUESTED NEXT
 
 Read docs/commons-codec-hex-charset-effects-checkpoint.md first. Its R5 batch

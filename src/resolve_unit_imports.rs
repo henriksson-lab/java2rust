@@ -87,7 +87,16 @@ impl MemberScopes {
         }
         out
     }
-    fn owned_types_for(&self,unit:usize,owner:&TypeDecl,member:&Member,headers:&[TypeDecl],unique_owners:&[TypeDecl])->Option<&[Option<OwnedClassTypeMask>]> {
+    fn member_site(&self,member:&Member)->Option<(usize,usize,usize,bool)> {
+        let (context,span,constructor)=match member {
+            Member::Method(m)=>(m.original_type_context.as_ref(),m.span,false),
+            Member::Constructor(c)=>(c.original_type_context.as_ref(),c.span,true),
+            _=>return None,
+        };
+        Some((self.unit_for(context,span,constructor)?,span.start(),span.end(),constructor))
+    }
+    fn owned_types_for(&self,unit:usize,owner:&TypeDecl,member:&Member,headers:&[TypeDecl],unique_owners:&[TypeDecl],unique_members:&HashSet<(usize,usize,usize,bool)>)->Option<&[Option<OwnedClassTypeMask>]> {
+        if !unique_members.contains(&self.member_site(member)?) {return None;}
         let mut matches=self.owned_types.iter().filter(|saved|saved.unit==unit && saved.headers==headers && saved.owner.name==owner.name && saved.owner.span==owner.span && saved.owner.source_names==owner.source_names && &saved.member==member && unique_owners.iter().any(|o|o.name==owner.name && o.span==owner.span && o.source_names==owner.source_names));
         let saved=matches.next()?;
         // Duplicate or moved members cannot borrow another declaration's proof.
@@ -122,8 +131,16 @@ impl MemberScopes {
     pub(super) fn qualify(&self,program:&mut Program){
         if self.units.is_empty(){return}
         // A copied owner origin cannot borrow a retained member's CLASS mask.
-        fn owners(decl:&TypeDecl,out:&mut Vec<TypeDecl>){out.push(type_header(decl));for m in &decl.members{if let Member::Type(t)=m{owners(t,out)}}}
-        let mut current_owners=Vec::new();for decl in &program.types{owners(decl,&mut current_owners)}
+        fn owners(scopes:&MemberScopes,decl:&TypeDecl,out:&mut Vec<TypeDecl>,sites:&mut HashMap<(usize,usize,usize,bool),usize>){
+            out.push(type_header(decl));
+            for member in &decl.members {
+                if let Some(site)=scopes.member_site(member){*sites.entry(site).or_default()+=1;}
+                if let Member::Type(child)=member{owners(scopes,child,out,sites)}
+            }
+        }
+        let mut current_owners=Vec::new();let mut member_counts=HashMap::new();
+        for decl in &program.types{owners(self,decl,&mut current_owners,&mut member_counts)}
+        let unique_members=member_counts.into_iter().filter_map(|(site,count)|(count==1).then_some(site)).collect::<HashSet<_>>();
         let unique_owners=current_owners.iter().filter(|owner|{
             let Some(id)=owner.source_names.as_ref().and_then(|names|names.original_declaration.as_ref()) else{return false};
             current_owners.iter().filter(|other|other.source_names.as_ref().and_then(|names|names.original_declaration.as_ref())==Some(id)).count()==1
@@ -204,14 +221,14 @@ impl MemberScopes {
                 JavaType::Intersection(ts)=>for (i,t) in ts.iter_mut().enumerate(){ty(t,mask.and_then(|m|m.child(TypeTransportStep::Intersection(i))),owner,binders,aliases,symbols,canonical,identities)},_=>{},
             }
         }
-        fn walk(decl:&mut TypeDecl,scopes:&MemberScopes,ancestors:&[TypeDecl],unique_owners:&[TypeDecl],symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,identities:&SourceTypeIdentityAliases){
+        fn walk(decl:&mut TypeDecl,scopes:&MemberScopes,ancestors:&[TypeDecl],unique_owners:&[TypeDecl],unique_members:&HashSet<(usize,usize,usize,bool)>,symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,identities:&SourceTypeIdentityAliases){
             let owner=decl.source_names.as_ref().map(|n|symbols.source_type_name(&n.canonical).to_string()).unwrap_or_else(||decl.name.clone());
             let original_owner=decl.clone();
             let mut headers=ancestors.to_vec();headers.push(type_header(&original_owner));
             for member in &mut decl.members{
                 let saved=match &*member {
-                    Member::Method(m)=>scopes.unit_for(m.original_type_context.as_ref(),m.span,false).and_then(|u|scopes.owned_types_for(u,&original_owner,member,&headers,unique_owners)),
-                    Member::Constructor(c)=>scopes.unit_for(c.original_type_context.as_ref(),c.span,true).and_then(|u|scopes.owned_types_for(u,&original_owner,member,&headers,unique_owners)),
+                    Member::Method(m)=>scopes.unit_for(m.original_type_context.as_ref(),m.span,false).and_then(|u|scopes.owned_types_for(u,&original_owner,member,&headers,unique_owners,unique_members)),
+                    Member::Constructor(c)=>scopes.unit_for(c.original_type_context.as_ref(),c.span,true).and_then(|u|scopes.owned_types_for(u,&original_owner,member,&headers,unique_owners,unique_members)),
                     _=>None,
                 };
                 match member{
@@ -226,10 +243,10 @@ impl MemberScopes {
                     for (i,p) in c.params.iter_mut().enumerate(){ty(&mut p.ty,saved.and_then(|s|s.get(i)).and_then(Option::as_ref),&owner,&c.type_params,&aliases,symbols,canonical,identities)}
                     for b in c.type_param_bounds.iter_mut().flatten(){ty(b,None,&owner,&c.type_params,&aliases,symbols,canonical,identities)}
                 },
-                Member::Type(t)=>walk(t,scopes,&headers,unique_owners,symbols,canonical,identities),_=>{},
+                Member::Type(t)=>walk(t,scopes,&headers,unique_owners,unique_members,symbols,canonical,identities),_=>{},
             }}
         }
-        for declaration in &mut program.types{walk(declaration,self,&[],&unique_owners,&symbols,&canonical,&identities)}
+        for declaration in &mut program.types{walk(declaration,self,&[],&unique_owners,&unique_members,&symbols,&canonical,&identities)}
     }
 }
 
@@ -459,6 +476,22 @@ mod tests {
                 let method=owner.members.iter().find_map(|m|match m{Member::Method(m)if m.name=="same"=>Some(m),_=>None}).unwrap();
                 assert!(!matches!(&method.return_type,JavaType::Named{name,..}if name=="java.nio.charset.Charset"),
                     "duplicate owner origin cannot publish the short CLASS alias: {:?}",method.return_type);
+            }
+            // Qualification must census current member sites, not just saved
+            // matches: both identical copies otherwise reuse the one mask.
+            for constructor in [false,true] {
+                let mut duplicated=saved.namespace().clone();
+                let index=if constructor{0}else{1};
+                let duplicate=duplicated.types[0].members[index].clone();
+                duplicated.types[0].members.push(duplicate);
+                scopes.qualify(&mut duplicated);
+                for member in [&duplicated.types[0].members[index],duplicated.types[0].members.last().unwrap()] {
+                    match member {
+                        Member::Constructor(ctor)=>assert!(matches!(&ctor.params[0].ty,JavaType::Unknown(_)),"duplicated constructor site cannot reuse CLASS masks"),
+                        Member::Method(method)=>assert!(matches!(&method.return_type,JavaType::Unknown(_)),"duplicated method site cannot reuse CLASS masks"),
+                        _=>unreachable!(),
+                    }
+                }
             }
             let mut crossed=saved.namespace().clone();
             let Member::Method(method)=&mut crossed.types[0].members[1]else{panic!("method")};method.name="encoder".into();

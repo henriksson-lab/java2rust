@@ -12,6 +12,14 @@ base-construction, storage and dispatch batch. Adding Charset to a superclass
 whitelist would lose an argument and would not implement the required behavior.
 Hex remains incomplete. No native Charset subclass success is claimed here.
 
+Constructor behavior now has a separate 52-row guarded original-only probe,
+including exact exception identity/messages and initialization timing. See the
+[construction preparation checkpoint](commons-codec-hex-construction-preparation-checkpoint.md).
+The probe also identifies native unmodifiable-collection message/filtering repairs
+needed before using the existing wrappers for aliases. Keep construction admission
+separate from `external_superclass_uses_embedded_carrier`: its current consumers
+also advertise and emit payload-only source upcasts, which would discard factories.
+
 ## Audited entry boundaries
 
 Current verified ordinary producer is
