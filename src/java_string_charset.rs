@@ -24,11 +24,56 @@ pub fn java_charset_null_argument() -> JavaException {
     JavaException::from_constructor("NullPointerException", None, None)
 }
 
+// Argument validation/lookup is separate from conversion. A consumer can
+// validate nulls and ranges, or finish an empty decode, before any future
+// SOURCE factory callback is invoked. Resolving a SOURCE reference must not
+// obtain an executable builtin profile from that object's name.
 pub trait JavaStringCharsetInput {
-    fn java_string_charset_profile(&self) -> Result<java_charset_runtime::Charset, JavaException>;
+    type Resolved: JavaResolvedStringCharset;
+    fn java_string_charset_resolve(&self) -> Result<Self::Resolved, JavaException>;
+}
+
+pub trait JavaResolvedStringCharset {
+    fn java_string_encode(&self, input: &[u16]) -> Result<Vec<u8>, JavaException>;
+    // Keep the original array/range available until the implementation chooses
+    // its actual input-read point. A SOURCE factory or decoder configuration
+    // may mutate that array before decoding; an eager consumer snapshot would
+    // hide those writes. Consumers validate the range before this operation.
+    fn java_string_decode<A: JavaArrayReadInput<i8> + ?Sized>(
+        &self,
+        array: &A,
+        range: std::ops::Range<usize>,
+    ) -> Result<Vec<u16>, JavaException>;
+}
+
+impl JavaResolvedStringCharset for java_charset_runtime::Charset {
+    fn java_string_encode(&self, input: &[u16]) -> Result<Vec<u8>, JavaException> {
+        match self.encode(input) {
+            Ok(bytes) => Ok(bytes),
+            Err(java_charset_runtime::CodecError::NoEncoder(_)) => Err(
+                JavaException::from_constructor("UnsupportedOperationException", None, None),
+            ),
+            Err(java_charset_runtime::CodecError::ProfileUnavailable(name)) => {
+                panic!("registered charset snapshot profile is unavailable: {name}")
+            }
+        }
+    }
+
+    fn java_string_decode<A: JavaArrayReadInput<i8> + ?Sized>(
+        &self,
+        array: &A,
+        range: std::ops::Range<usize>,
+    ) -> Result<Vec<u16>, JavaException> {
+        let bytes = range
+            .map(|index| array.java_arrays_element(index) as u8)
+            .collect::<Vec<_>>();
+        Ok(self.decode(&bytes).expect("registered charset decoder snapshot"))
+    }
 }
 impl<T: JavaCharsetNameInput> JavaStringCharsetInput for T {
-    fn java_string_charset_profile(&self) -> Result<java_charset_runtime::Charset, JavaException> {
+    type Resolved = java_charset_runtime::Charset;
+
+    fn java_string_charset_resolve(&self) -> Result<Self::Resolved, JavaException> {
         let name = self
             .java_charset_name_text()
             .ok_or_else(java_charset_null_argument)?;
@@ -45,16 +90,9 @@ pub fn java_string_get_bytes_result<V: JavaTextView, C: JavaStringCharsetInput>(
     value: V,
     charset: C,
 ) -> Result<std::sync::Arc<std::sync::Mutex<Vec<i8>>>, JavaException> {
-    let profile = charset.java_string_charset_profile()?;
-    match profile.encode(value.java_text_view().units()) {
-        Ok(bytes) => Ok(std::sync::Arc::new(std::sync::Mutex::new(
-            bytes.into_iter().map(|byte| byte as i8).collect(),
-        ))),
-        Err(java_charset_runtime::CodecError::NoEncoder(_)) => Err(
-            JavaException::from_constructor("UnsupportedOperationException", None, None),
-        ),
-        Err(java_charset_runtime::CodecError::ProfileUnavailable(name)) => {
-            panic!("registered charset snapshot profile is unavailable: {name}")
-        }
-    }
+    let resolved = charset.java_string_charset_resolve()?;
+    let bytes = resolved.java_string_encode(value.java_text_view().units())?;
+    Ok(std::sync::Arc::new(std::sync::Mutex::new(
+        bytes.into_iter().map(|byte| byte as i8).collect(),
+    )))
 }

@@ -157,10 +157,10 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
         };
         support.push_str(&format!(r#"
 impl ByteArrayOutputStream {{
-    pub fn java_to_string_name_result<C: JavaStringCharsetInput>(&self, charset: C) -> Result<JavaString, JavaException> {{
-        let profile = charset.java_string_charset_profile()?;
-        let bytes = self.to_byte_array().into_iter().map(|byte| byte as u8).collect::<Vec<_>>();
-        let units = profile.decode(&bytes).expect("registered charset decoder snapshot");
+    pub fn java_to_string_name_result<C: JavaStringCharsetInput<Resolved = java_charset_runtime::Charset>>(&self, charset: C) -> Result<JavaString, JavaException> {{
+        let resolved = charset.java_string_charset_resolve()?;
+        let bytes = self.to_byte_array();
+        let units = if bytes.is_empty() {{ Vec::new() }} else {{ resolved.java_string_decode(&bytes, 0..bytes.len())? }};
         Ok({result})
     }}
 }}

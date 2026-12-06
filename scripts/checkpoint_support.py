@@ -366,7 +366,17 @@ def producer_source_view(checkpoint, result, roles, proof):
         check_frozen_tree(source, rows)
         changed = sorted(p for p in rows.keys() | snapshot_rows.keys()
                          if rows.get(p) != snapshot_rows.get(p))
-        if changed != reuse['reviewed_delta'] or any(not p.startswith(('scripts/', 'docs/')) for p in changed):
+        # Exact reviewed harness-only corrections: public dependency access and
+        # the historical runtime-asset census, respectively. Neither permits
+        # changing compiled producer inputs; dependency replay below still
+        # checks both snapshots independently.
+        reviewed_test_recipes = {
+            'tests/native_charset_deferred_conversion_contracts.rs',
+            'tests/string_charset_contracts.rs',
+        }
+        if changed != reuse['reviewed_delta'] or any(
+                not p.startswith(('scripts/', 'docs/')) and p not in reviewed_test_recipes
+                for p in changed):
             raise RuntimeError('producer reuse exceeds reviewed recipe-only delta')
     if Path(proof['source_root']).resolve() != source:
         raise RuntimeError('normal proof source root differs from producer owner')

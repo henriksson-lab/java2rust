@@ -1,5 +1,10 @@
 # Proposed next delivery: Commons Codec XXHash32
 
+Latest preserved Hex checkpoint: `commons-codec-hex-charset-deferred-checkpoint.txt`.
+The deferred consumer protocol passes 18 native/preservation cases, complete Hex
+closure compilation and all 15,935 observation rows. SOURCE Charset carriers and
+coders remain incomplete; XXHash32 is still the requested next target.
+
 Latest preserved Hex work: the checked SOURCE Charset accessor/text batch passes
 nine compiler contracts, twelve native/preservation cases, complete Hex closure
 compilation with 15,935 exact rows and BinaryCodec preservation with 6,633 rows.

@@ -31,9 +31,12 @@ impl JavaWriterEncoder for JavaProfileWriterEncoder {
         self.max
     }
 }
-impl<C: JavaStringCharsetInput> JavaWriterCharsetInput for C {
+// Only an actual resolved native profile may use this infallible streaming
+// kernel. A future SOURCE resolved reference needs its own checked coder/domain
+// contract; implementing String conversion alone cannot grant this writer ABI.
+impl<C: JavaStringCharsetInput<Resolved = java_charset_runtime::Charset>> JavaWriterCharsetInput for C {
     fn java_writer_encoder(self) -> Result<Box<dyn JavaWriterEncoder>, JavaException> {
-        let profile = self.java_string_charset_profile()?;
+        let profile = self.java_string_charset_resolve()?;
         let encoder =
             java_charset_runtime::ReplacementEncoder::new(profile).map_err(
                 |error| match error {

@@ -1,5 +1,9 @@
 # Known SOURCE Charset accessor entry audit, 2026-12-06
 
+Latest consumer-protocol foundation and current verification are recorded in
+`commons-codec-hex-charset-deferred-checkpoint.txt`. SOURCE ownership and coder
+execution remain unfinished.
+
 The checked accessor/text batch is now verified; see
 `commons-codec-hex-charset-text-checkpoint.txt` for current results and remaining
 limits. The entry failures below are preserved historical diagnostic evidence.

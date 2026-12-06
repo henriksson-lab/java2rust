@@ -1762,6 +1762,27 @@ COHORTS['native-charset-text-diagnostic'] = {
     'native_charset_accessor_contracts': None,
     **COHORTS['native-charset-base-construction-diagnostic'],
 }
+COHORTS['native-charset-deferred-conversion'] = {
+    'native_charset_deferred_conversion_contracts': None,
+    'string_byte_constructor_contracts': None,
+    'string_charset_contracts': [
+        'charset_encoding_preserves_raw_units_replacements_aliases_errors_and_escaping_results',
+        'charset_dependency_and_runtime_survive_production_package_assembly',
+        'named_string_encoder_bridge_matches_every_pinned_jdk_provider_case',
+    ],
+    'native_charset_contracts': None,
+    'native_writer_contracts': [
+        'output_stream_writer_uses_selected_charset_and_replaces_unmappable_input',
+        'output_stream_writer_buffers_bytes_retains_surrogate_and_flushes_through_writer_view',
+        'output_stream_writer_grows_its_encoder_buffer_and_commits_prior_bytes_before_more_input',
+    ],
+    'codec_string_producer_contracts': None,
+    'statistics_lowering_contracts': [
+        'native_functional_parent_views_preserve_identity_nulls_and_array_domains',
+        'functional_array_domains_preserve_source_inputs_results_and_retained_aliases',
+    ],
+    'source_interface_self_view_contracts': ['inherited_defaults_keep_their_contract_in_production_assembly'],
+}
 UNIT_ONLY_COHORTS.add('native-charset-text-admission')
 COHORTS['native-charset-text-admission'] = {}
 UNIT_CONTRACTS['native-charset-text-admission'] = [
@@ -2388,6 +2409,8 @@ def main():
                 'tests/fixtures/native_erased_array_argument/ErasedArrayArgumentOracle.java',  # oracle reports the existing successful run result; no production/translated fixture changes
                 'tests/constructor_staging_contracts.rs',  # reviewed exact fixture/oracle recipe correction only
                 'tests/native_source_throwable_getter_super_contracts.rs',  # new diagnostic host, not a compiled producer input
+                'tests/native_charset_deferred_conversion_contracts.rs',  # reviewed harness uses public StandardCharsets resolver instead of an indirect Cargo dependency; assertions/Java oracle unchanged
+                'tests/string_charset_contracts.rs',  # reviewed exact existing lossless runtime closure (Charset/TextCase/Date), reproduced on old/current producer; all 173 providers and 2076 behavioral cases unchanged
                 'tests/fixtures/NativeThrowableGetterProbe.java',  # new unchanged original-Java probe
                 'tests/fixtures/NativeThrowableSuperTextProbe.java',  # new unchanged original-Java probe
                 'tests/fixtures/NativeUnmodifiableCollectionProbe.java',  # reviewed typed-local factory caller and read-only query control; mutation assertions/order unchanged, never a compiled producer input

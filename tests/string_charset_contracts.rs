@@ -100,9 +100,17 @@ fn named_string_encoder_bridge_matches_every_pinned_jdk_provider_case() {
         "corpus/commons-sweep/StringCharsetEncodeProbe.java"
     ));
     assert!(!translation.diagnostics.has_errors());
+    // The current lossless platform-facade closure embeds Date support, which
+    // directly imports both native Date and text-case data. Keep its exact
+    // dependency census; the 173-provider/2076-case behavioral gate below is
+    // independent of this preexisting shared-runtime footprint.
     assert_eq!(
         translation.runtime_bundles().collect::<Vec<_>>(),
-        [new_java2rust::runtime_assets::RuntimeBundle::JavaCharset]
+        [
+            new_java2rust::runtime_assets::RuntimeBundle::JavaCharset,
+            new_java2rust::runtime_assets::RuntimeBundle::JavaTextCase,
+            new_java2rust::runtime_assets::RuntimeBundle::JavaDate,
+        ]
     );
     let tests = format!(
         r#"

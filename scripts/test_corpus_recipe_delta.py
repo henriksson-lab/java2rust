@@ -11,6 +11,13 @@ spec.loader.exec_module(runner)
 
 
 class RecipeDeltaContracts(unittest.TestCase):
+    def test_charset_harness_recipes_cannot_waive_compiled_dependencies(self):
+        for path in ('tests/native_charset_deferred_conversion_contracts.rs',
+                     'tests/string_charset_contracts.rs'):
+            self.assertTrue(runner.recipe_only_path(path, {}))
+            self.assertFalse(runner.recipe_only_path(path, {path: 'compiled digest'}))
+        self.assertFalse(runner.recipe_only_path('tests/native_charset_contracts.rs', {}))
+
     def test_only_exact_reviewed_standalone_recipe_is_allowed(self):
         self.assertTrue(runner.recipe_only_path(
             'tests/owning_source_producer_ingress_contracts.rs', {}))

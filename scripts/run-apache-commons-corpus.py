@@ -25,6 +25,10 @@ from runtime_fixture import RuntimeFixture, load_manifest, launch_commands, run_
 
 
 REVIEWED_STANDALONE_TEST_RECIPES = frozenset({
+    # Public resolver harness correction and exact historical runtime closure;
+    # neither changes the normal producer. Compiled dependencies stay excluded.
+    'tests/native_charset_deferred_conversion_contracts.rs',
+    'tests/string_charset_contracts.rs',
     # Production assembly now requests the same original-Java analysis as the
     # standalone lane. Java inputs, native assertions and compiler code stay fixed.
     'tests/owning_source_producer_ingress_contracts.rs',

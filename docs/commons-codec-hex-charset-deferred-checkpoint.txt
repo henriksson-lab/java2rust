@@ -1,0 +1,194 @@
+Hex deferred Charset consumer checkpoint, 2026-12-06
+
+STATUS AND SWITCH REQUEST
+Hex remains incomplete. This batch implements the native String consumer seam
+needed before retaining SOURCE Charset objects and executing their factories.
+It does not implement SOURCE Charset carriers, successful coders, or whole-Hex
+body/runtime admission. No pinned Java or generated algorithm was edited.
+
+The user selected another corpus: XXHash32, whose bounded objective is saved in
+docs/commons-codec-xxhash32-delivery-goal.md. create_goal again rejected replacing
+the unfinished Hex service goal. Do not mark Hex complete to bypass that rule.
+The service needs its old goal cleared before the new objective can be installed.
+Preserve this work; do not mistake an automatic Hex continuation for a successful
+service switch.
+
+IMPLEMENTED CONTRACT
+JavaStringCharsetInput now resolves an associated JavaResolvedStringCharset.
+Resolution validates an argument without invoking an encoder/decoder factory.
+Conversion is a separate fallible operation. The existing named/builtin inputs
+resolve the real native profile and keep the existing native kernels.
+
+String.getBytes enters conversion even for empty text. Byte-array String
+constructors validate charset and ranges in original order and skip conversion
+for a valid empty range. Whole-array overloads read array length first; range
+charset overloads resolve charset first. JavaException identity propagates.
+Decoding passes the original array plus validated range into conversion rather
+than snapshotting bytes before callbacks. It holds no array loan across that
+operation, permitting factory/configuration callbacks to mutate captured arrays
+before the decoder reads them. Builtin profiles snapshot inside their own
+conversion operation. Every successful byte result still has fresh storage.
+
+OutputStreamWriter and the BAOS named conversion helper remain restricted to
+Resolved = native Charset profile. Implementing generic String conversion alone
+cannot admit a SOURCE object to the existing infallible Send writer ABI.
+Production shared-support assembly exports the new trait alongside its input
+trait. Array support is already emitted unconditionally by lower.rs.
+
+The new native contract selects real production fragments with an original-
+analyzed builtin Java inventory, then supplies a scripted Rust protocol provider.
+A separate original Java oracle uses an actual Charset subclass. This tests the
+consumer seam and original ordering; it is NOT translated SOURCE factory parity.
+The Rust probe verifies an alias mutation B -> Z before reading, original array
+identity, no held loan, validation priority, empty behavior, exact error identity,
+UTF-8 conversion/replacement and fresh empty byte arrays. Native PATH/JAVA_HOME
+are disabled. RUST_MIN_STACK=8388608 is asserted and recorded.
+
+AUTHENTICATED PRODUCER AND RESULTS
+Normal successful producer build owner:
+.tmp/codec-charset-deferred-native-20261206-r1/build.stdout
+CLI: /big/temp/codec-charset-deferred-native-build-20261206-r1/target/debug/new-java2rust
+SHA256 c5fc97b5d87a142ed9568a11241b06ac24c93812594e5a729716b777c3a56927
+Regular rlib: same target/debug/libnew_java2rust.rlib
+SHA256 7e7c7ea91a6ef891102a2474b846219d3f5803d0b2331ef99e23b3b788482d6c
+Normal opt1/debug0, debug assertions and overflow checks enabled.
+
+Final native/preservation component:
+.tmp/codec-charset-deferred-native-20261206-r3/RESULT.json
+SHA256 6a65593fcf297f9342ba7b1d4a246532565256c651a4df3924beccb71f95e9ca
+PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE; 18 exact cases:
+1 deferred protocol, 2 byte constructors, 3 String charset, 4 native Charset,
+3 writer, 2 Codec String production/standalone, 2 Ranking, 1 RNG production.
+The String gate retains all 173 providers/2076 behavioral cases; native Charset
+retains 173 profiles/790 aliases. Final guards/reaping true, stack 8388608.
+Reproduce with verify-native-translator-contracts.py --cohort
+native-charset-deferred-conversion; the r3 receipt reuses the successful r1
+producer and independently proves unchanged actual compiled inputs.
+
+Fresh complete Hex compile:
+/big/temp/codec-hex-full-baseline-20261206-deferred-r1/RESULT.json
+SHA256 3610c8969361a4809f239640176a7f766171401ceab0ea250f0a30b778dc5078
+COMPLETE_NATIVE_FULL_CLOSURE_COMPILE_DIAGNOSTIC_NOT_EXECUTION_ACCEPTANCE.
+65 production + 41 observer declarations; ten production units + one observer,
+zero resources; whole generated closure compiles with zero Rust errors.
+No invalid patterns, unsupported members/statements/expressions or stub constants.
+The retained summary also reports unmodelled types/call sites/upcasts and 37
+no-op facade methods (zero observed calls). These are not erased by a green
+compile/parity result and still require scope/runtime admission analysis.
+Generation 674091ms, assembly 147927ms, Cargo check 8610ms.
+
+Fresh strict Hex parity:
+/big/temp/codec-hex-full-parity-20261206-deferred-r1/RESULT.json
+SHA256 932c635ba1202fc0d89edf408d766ee2e3615e9a72afea4cd9786db4e6fd3536
+PASS_CODEC_HEX15935_DIAGNOSTIC_NOT_BODY_ADMISSION; 15935 exact rows,
+empty stderr/diff. Original Java is a separate oracle; native linkage/execution
+is checked. Both full receipts have final guards/reaping true, stack 8388608.
+Run run-apache-commons-corpus.py commons-codec-hex-1.17.1 with the r3
+component, explicit r1 build log, JDK19, CodecHexOracle.java, and reviewed recipe
+delta .tmp/codec-charset-deferred-corpus-recipe-delta-20261206-r1.json.
+Then verify-commons-statistics-ranking.py --probe codec-hex using the same
+component/baseline and exact CLI/regular hashes above.
+
+Declaration ledger:
+.tmp/codec-hex-deferred-r1-declaration-ledger.json
+SHA256 6b0e6aa3cf781fa6d73f3072bbce7c087c666768bde6d71161a15c9e77077308
+65 production declarations, 41 observer declarations, 9 explicit adapters.
+Production ID set SHA256
+5d0ec8e02bf8cb2a6dff43edda63f5fe2f1de70b1881f175979052240e2e84bf.
+This verifies finite associations and actual producer/output artifacts, NOT
+complete executable body admission.
+
+Verification tooling: 9 producer-source-view + 5 corpus-recipe tests and
+57 broader checkpoint-verifier tests pass. Reuse explicitly permits only the
+two reviewed charset test-recipe paths, alongside existing scripts/docs.
+Both snapshots still replay every compiled dependency exactly; a compiled
+include under an otherwise eligible recipe path is rejected. Unknown test
+paths remain rejected. The complete Hex baseline/parity exercised real r3->r1
+reuse with its exact receipt and source manifests.
+
+BinaryCodec was not rerun in this batch: its production source converts String
+through char[] and does not select the changed byte/Charset conversion seams;
+its shared Codec interfaces/exceptions compile in the full Hex closure. The
+previous separate 6633-row BinaryCodec verification remains historical evidence
+under codec-binary-preservation-{baseline,parity}-20261206-charset-text-r2.
+Current affected runtime behavior is covered by the String/profile/writer/Codec
+String checks above, plus unchanged Ranking/RNG boundary checks. No fresh
+BinaryCodec parity claim is made.
+
+PRESERVED FAILURES AND ASSET-CENSUS CORRECTION
+Native r1 built the normal producer successfully but the new Rust caller could
+not access the producer's indirect java_charset_runtime Cargo dependency. The
+harness now uses the public StandardCharsets resolver; production code unchanged.
+Native r2 passed that harness and byte constructors, then failed the existing
+exact runtime-asset assertion before its provider behavior loop. Its one-bundle
+expectation was stale, not a conversion mismatch. Final r3 reran all 18 cases.
+The corrected assertion requires exactly Charset/TextCase/Date, not a superset;
+all 173-provider/2076-case assertions remain intact.
+
+Independent historical reproduction:
+.tmp/codec-charset-bundle-historical-20261206-r1/RESULT.json
+SHA256 f8cffbeb22c57ee25e2c0835c860feada3e951af4e5b1690a74d9430463ce667
+Same untouched StringCharsetEncodeProbe.java on old rlib 68427387... and current
+7e7c7ea9... both require exactly those three bundles. The lossless platform
+facade embeds Date support, which directly imports Date and text-case data.
+Both artifact/source hashes verified before/after. This is diagnostic evidence,
+not translation acceptance. Failed r1/r2 receipts were never relabeled passing.
+
+FRESH KNOWN-SOURCE ENTRY AND REMAINING ARCHITECTURE
+/big/temp/codec-hex-known-charset-baseline-20261206-owning-r1/RESULT.json
+SHA256 53d4157f59eff22207744a55f0995eb65f4735c5dc261a76610e103b8e204f9b
+Pre-batch producer CLI 5a725d... / regular rlib 68427387...; historical once this
+batch is committed. FAIL_DIAGNOSTIC_NOT_ACCEPTANCE, final guards/reaping true.
+65 production + 11 observer declarations; census SHA256
+b570438df29ff156d924acf96b2685343b9ce84450054c2207ca5f607e85fa29.
+Whole compile has one E0308 at Known observer line160: Hex::new_charset expects
+JavaNioCharsetCharset but receives Rc<RefCell<Known>>. SOURCE base construction,
+state/text and real throwing factory companions are present. This batch does
+not change that owning-reference failure and does not claim it repaired.
+
+Independent architectural reviews recommend keeping the Copy builtin descriptor
+as a finite certified producer leaf and adding Clone-only JavaLocalCharset and
+JavaSyncCharset root wrappers for Builtin or original SOURCE Rc/Arc headers.
+Sync->Local must retain Arc; never copy Rc payload into Arc or use unsafe Send.
+NativeCharsetBase remains embedded state, never an owning root substitution.
+
+Required whole-path sites: effective_facts::native_charset_reference_carrier;
+slot_render root/native carriers; signature native_reference_slots/root domain
+requirements, hierarchy constraints and synchronized retained fields; usage
+record_retained_input_domains; builtin produced-shape evidence; SOURCE factory
+exports and nullable/borrowed reads. StandardCharsets/forName physically produce
+the leaf, requiring explicit conversion into root slots. No false root shape.
+Final equals/hash compare exact retained names across SOURCE/builtin; reference
+identity and metadata/downcasts must forward the original SOURCE allocation.
+Use actual current-owner/census queries for valid CorpusAnalysis classes.
+Number's exact-companion validation is useful, but its discarded _number_access
+receipt is NOT a valid export gate. Charset needs a checked whole-path plan and
+actual emitted adapter/companion evidence before export/registry publication.
+Minimal carrier test: original Known -> Charset argument -> Charset return ->
+Holder field -> getter -> identity with original, plus builtin branches/nulls
+and a separately planned synchronized domain.
+
+Successful coders are another genuine native implementation task. Existing
+profile snapshots and default-replacement writer are not complete Java
+CharsetEncoder/Decoder objects. Need originating Charset, identity, configuration,
+replacement/actions, lifecycle, ratios and checked buffer loops; dispatch the
+actual returned coder, never choose a kernel by the SOURCE Charset's name.
+
+JDK19 review: general String(byte[],off,count,Charset) calls newDecoder before
+reading input; decodeWithDecoder uses ByteBuffer.wrap(original,off,count), then
+custom decodeLoop may retain that buffer after String construction. Its capacity
+is the original array length, position=off, limit=off+count and arrayOffset=0.
+Returned ArrayDecoder instances take an earlier fast path; nonbootstrap Charset
+with nonnull SecurityManager copies the range. Under ordinary classpath/no SM
+and an ordinary custom decoder, original-array retention is observable.
+JavaArrayReadInput exposes reads/identity, not owning escaping-buffer authority.
+Future SOURCE adapters need an owning local/sync byte-array operation view
+through retained arguments, conversion, ByteBuffer construction and callback
+storage. The retained-buffer example is a bytecode-grounded design requirement,
+not an executed native failure or support claim. Current callback-time alias test
+does not prove this escaping-buffer contract.
+
+No observation profile was widened. No JVM/JNI/Java fallback introduced. All
+heavy builds were serial, using /big/temp; root/large-volume disk was monitored.
+Unrelated unverified array-erasure files and their single cohort registration
+remain unstaged and unadopted. Scratch receipts/builds/pinned inputs stay untracked.

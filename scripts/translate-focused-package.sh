@@ -1198,7 +1198,7 @@ if grep -R -q '^// java2rust-runtime-component: class-initialization$' "$generat
 fi
 
 if [[ -f "$out_dir/producer-runtime-java-charset-path.txt" ]]; then
-  printf '%s\n' JavaCharsetNameInput JavaStringCharsetInput java_charset_null_argument \
+  printf '%s\n' JavaCharsetNameInput JavaStringCharsetInput JavaResolvedStringCharset java_charset_null_argument \
     >> "$shared_support_types_path"
   if grep -R -q '^pub fn java_charset_for_name_result' "$generated_dir"; then
     printf '%s\n' java_charset_lookup_result java_charset_for_name_result \

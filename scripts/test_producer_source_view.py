@@ -60,6 +60,32 @@ class ProducerViewContracts(unittest.TestCase):
             with self.assertRaises(RuntimeError): self.view()
             self.result = saved
 
+    def test_exact_charset_harness_reuse_still_checks_compiled_inputs(self):
+        relative = 'tests/native_charset_deferred_conversion_contracts.rs'
+        for checkpoint, text in [(self.owner, 'old harness'), (self.consumer, 'public resolver')]:
+            path = checkpoint / 'source' / relative
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+            s.atomic_json(checkpoint / 'SOURCE-ROWS.json', s.frozen_tree_rows(checkpoint / 'source'))
+        self.result['producer_reuse']['reviewed_delta'].append(relative)
+        self.result['producer_reuse']['provenance'] = self.receipts()
+        self.view()
+        path = self.owner / 'source' / relative
+        self.proof['roles']['cli']['dependencies'][str(path)] = s.sha(path)
+        s.atomic_json(self.owner / 'DEP-INFO-PROOF.json', self.proof)
+        self.result['producer_reuse']['provenance'] = self.receipts()
+        with self.assertRaisesRegex(RuntimeError, 'compiled input'):
+            self.view()
+
+    def test_unreviewed_test_recipe_remains_rejected(self):
+        path = self.consumer / 'source/tests/another_contract.rs'
+        path.parent.mkdir()
+        path.write_text('unreviewed')
+        s.atomic_json(self.consumer / 'SOURCE-ROWS.json', s.frozen_tree_rows(self.consumer / 'source'))
+        self.result['producer_reuse']['reviewed_delta'].append('tests/another_contract.rs')
+        with self.assertRaisesRegex(RuntimeError, 'recipe-only delta'):
+            self.view()
+
     def test_refuses_compiled_input_even_when_declared_recipe(self):
         (self.consumer / 'source/src/lib.rs').write_text('different compiler')
         s.atomic_json(self.consumer / 'SOURCE-ROWS.json', s.frozen_tree_rows(self.consumer / 'source'))
