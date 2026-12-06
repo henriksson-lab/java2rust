@@ -1,0 +1,656 @@
+//! Finite declared-slot TYPE transport. CLASS observations protect only their
+//! exact selected name atoms (including an authenticated raw alias); they grant
+//! no SOURCE owner, body, backend or ABI.
+use super::*;
+use crate::original_java_authority::OriginalDeclarationId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MemberTypePosition {
+    MethodReturn,
+    MethodParameter(usize),
+    ConstructorParameter(usize),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TypeTransportStep {
+    Argument(usize),
+    Array,
+    Nullable,
+    WildcardExtends,
+    WildcardSuper,
+    Intersection(usize),
+}
+#[derive(Debug, Clone)]
+pub(crate) struct OwnedClassTypeMask {
+    schema: JavaType,
+    class_name: Option<String>,
+    children: Vec<(TypeTransportStep, OwnedClassTypeMask)>,
+}
+impl OwnedClassTypeMask {
+    pub(crate) fn canonical_class_name(&self, current: &JavaType) -> Option<&str> {
+        (current == &self.schema && matches!(current, JavaType::Named { .. }))
+            .then_some(self.class_name.as_deref())
+            .flatten()
+    }
+    pub(crate) fn preserves_name(&self, current: &JavaType) -> bool {
+        self.canonical_class_name(current).is_some()
+    }
+    pub(crate) fn child(&self, step: TypeTransportStep) -> Option<&Self> {
+        self.children
+            .iter()
+            .find(|(key, _)| *key == step)
+            .map(|(_, mask)| mask)
+    }
+}
+#[derive(Debug)]
+struct Row {
+    owner: OriginalDeclarationId,
+    member: OriginalDeclarationId,
+    position: MemberTypePosition,
+    declared: JavaType,
+    graph: OriginalJavaTypeSelection,
+    sealed: Option<OwnedClassTypeMask>,
+}
+#[derive(Debug, Default)]
+pub(super) struct MemberTypeTransports {
+    rows: Vec<Row>,
+}
+
+fn member_id(member: &Member) -> Option<&OriginalDeclarationId> {
+    let (context, span, kind) = match member {
+        Member::Method(m) => (
+            m.original_type_context.as_ref()?,
+            m.span,
+            "method_declaration",
+        ),
+        Member::Constructor(c) => (
+            c.original_type_context.as_ref()?,
+            c.span,
+            "constructor_declaration",
+        ),
+        _ => return None,
+    };
+    context.named_declaration_at(span, kind)
+}
+fn slot(member: &Member, position: MemberTypePosition) -> Option<&JavaType> {
+    match (member, position) {
+        (Member::Method(m), MemberTypePosition::MethodReturn) => Some(&m.return_type),
+        (Member::Method(m), MemberTypePosition::MethodParameter(i)) => Some(&m.params.get(i)?.ty),
+        (Member::Constructor(c), MemberTypePosition::ConstructorParameter(i)) => {
+            Some(&c.params.get(i)?.ty)
+        }
+        _ => None,
+    }
+}
+fn owners(program: &Program) -> Vec<&TypeDecl> {
+    fn visit<'a>(ty: &'a TypeDecl, out: &mut Vec<&'a TypeDecl>) {
+        out.push(ty);
+        for member in &ty.members {
+            if let Member::Type(child) = member {
+                visit(child, out);
+            }
+        }
+    }
+    let mut result = Vec::new();
+    for ty in &program.types {
+        visit(ty, &mut result);
+    }
+    result
+}
+pub(super) fn capture(
+    units: &[(&mut Program, &str)],
+    binding: Option<OriginalTypeContextBinding<'_>>,
+) -> Result<Option<MemberTypeTransports>, String> {
+    let Some(binding) = binding else {
+        return Ok(None);
+    };
+    if binding.units.len() != units.len() {
+        return Err("member TYPE transport path/role census mismatch".into());
+    }
+    let inputs = units
+        .iter()
+        .zip(binding.units)
+        .map(
+            |((program, source), (path, role))| OriginalTypeSelectionInput {
+                path: *path,
+                role: *role,
+                source,
+                program: &**program,
+            },
+        )
+        .collect::<Vec<_>>();
+    let census = binding.context.validate_raw_units(&inputs)?;
+    let mut result = MemberTypeTransports::default();
+    for (index, (program, _)) in units.iter().enumerate() {
+        let unit = census
+            .unit(index)
+            .ok_or("member TYPE transport lacks exact unit")?;
+        for owner in owners(program) {
+            let Some(owner_id) = owner
+                .source_names
+                .as_ref()
+                .and_then(|n| n.original_declaration.as_ref())
+            else {
+                continue;
+            };
+            for member in &owner.members {
+                let Some(id) = member_id(member) else {
+                    continue;
+                };
+                let mut add = |position, selected: Option<&VerifiedDeclaredTypeSelection>| {
+                    let Some(selected) = selected else {
+                        return;
+                    };
+                    let Some(declared) = slot(member, position) else {
+                        return;
+                    };
+                    if selected.declared_type() != declared {
+                        return;
+                    }
+                    result.rows.push(Row {
+                        owner: owner_id.clone(),
+                        member: id.clone(),
+                        position,
+                        declared: declared.clone(),
+                        graph: selected.selected().clone(),
+                        sealed: None,
+                    });
+                };
+                match member {
+                    Member::Method(m) => {
+                        add(MemberTypePosition::MethodReturn, unit.method_return(m));
+                        for i in 0..m.params.len() {
+                            add(
+                                MemberTypePosition::MethodParameter(i),
+                                unit.method_parameter(m, i),
+                            );
+                        }
+                    }
+                    Member::Constructor(c) => {
+                        for i in 0..c.params.len() {
+                            add(
+                                MemberTypePosition::ConstructorParameter(i),
+                                unit.constructor_parameter(c, i),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(Some(result))
+}
+
+// Match the complete root structure before exposing any CLASS child. Changed
+// Native Optional/TYPEVAR shapes decline; an erasure is never a bound graph.
+fn mask(
+    raw: &JavaType,
+    current: &JavaType,
+    graph: &OriginalJavaTypeSelection,
+) -> Option<OwnedClassTypeMask> {
+    use OriginalJavaTypeSelection as G;
+    let mut result = OwnedClassTypeMask {
+        schema: current.clone(),
+        class_name: None,
+        children: Vec::new(),
+    };
+    match (raw, current, graph) {
+        (
+            JavaType::Named {
+                name: raw_name,
+                args: raw_args,
+            },
+            JavaType::Named { name, args },
+            G::Declared {
+                binary_name,
+                origin,
+                enclosing: None,
+                arguments,
+                ..
+            },
+        ) if raw_args.len() == args.len() && args.len() == arguments.len() => {
+            match origin {
+                OriginalSelectedTypeOrigin::Class => {
+                    // This graph archives a binary, not a separately verified
+                    // canonical spelling. Static nested CLASSes can have no
+                    // enclosing instance while still using '$'; do not invent
+                    // a Java canonical name or rewrite a literal '$' identifier.
+                    if binary_name.contains('$') {
+                        return None;
+                    }
+                    if name != raw_name && name != binary_name {
+                        return None;
+                    }
+                    result.class_name = Some(binary_name.clone());
+                }
+                OriginalSelectedTypeOrigin::Source => {
+                    if name != raw_name {
+                        return None;
+                    }
+                }
+            }
+            for (i, ((raw, current), graph)) in raw_args.iter().zip(args).zip(arguments).enumerate()
+            {
+                result
+                    .children
+                    .push((TypeTransportStep::Argument(i), mask(raw, current, graph)?));
+            }
+        }
+        (JavaType::String, JavaType::String, graph) if graph.is_jdk_string() => {}
+        (JavaType::Named { args, .. }, JavaType::String, graph)
+            if graph.is_jdk_string() && args.is_empty() => {}
+        (JavaType::String, JavaType::Named { name, args }, graph)
+            if graph.is_jdk_string() && name == "java.lang.String" && args.is_empty() =>
+        {
+            result.class_name = Some(name.clone());
+        }
+        (JavaType::Array(raw), JavaType::Array(current), G::Array(graph)) => result
+            .children
+            .push((TypeTransportStep::Array, mask(raw, current, graph)?)),
+        (JavaType::Nullable(raw), JavaType::Nullable(current), graph) => result
+            .children
+            .push((TypeTransportStep::Nullable, mask(raw, current, graph)?)),
+        (
+            JavaType::Wildcard(Some(WildcardBound::Extends(raw))),
+            JavaType::Wildcard(Some(WildcardBound::Extends(current))),
+            G::Wildcard {
+                upper: Some(graph),
+                lower: None,
+            },
+        ) => result.children.push((
+            TypeTransportStep::WildcardExtends,
+            mask(raw, current, graph)?,
+        )),
+        (
+            JavaType::Wildcard(Some(WildcardBound::Super(raw))),
+            JavaType::Wildcard(Some(WildcardBound::Super(current))),
+            G::Wildcard {
+                upper: None,
+                lower: Some(graph),
+            },
+        ) => result
+            .children
+            .push((TypeTransportStep::WildcardSuper, mask(raw, current, graph)?)),
+        (JavaType::Wildcard(None), JavaType::Wildcard(None), G::Wildcard { lower: None, .. }) => {}
+        (JavaType::Named { args, .. }, _, G::TypeVariable { .. })
+            if raw == current && args.is_empty() => {}
+        (JavaType::Primitive(_), JavaType::Primitive(_), G::Primitive(_)) if raw == current => {}
+        (JavaType::Void, JavaType::Void, G::Void) => {}
+        _ => return None,
+    }
+    Some(result)
+}
+impl MemberTypeTransports {
+    pub(super) fn seal(&mut self, namespace: &Program) {
+        let owners = owners(namespace);
+        for row in &mut self.rows {
+            let matching_owners = owners
+                .iter()
+                .copied()
+                .filter(|ty| {
+                    ty.source_names
+                        .as_ref()
+                        .and_then(|n| n.original_declaration.as_ref())
+                        == Some(&row.owner)
+                })
+                .collect::<Vec<_>>();
+            let [owner] = matching_owners.as_slice() else {
+                continue;
+            };
+            let members = owners
+                .iter()
+                .flat_map(|owner| &owner.members)
+                .filter(|member| member_id(member) == Some(&row.member))
+                .collect::<Vec<_>>();
+            let [member] = members.as_slice() else {
+                continue;
+            };
+            if !owner.members.iter().any(|candidate| candidate == *member) {
+                continue;
+            }
+            if let Some(current) = slot(member, row.position) {
+                row.sealed = mask(&row.declared, current, &row.graph);
+            }
+        }
+    }
+}
+impl PreparedOriginalTypeUnits {
+    pub(crate) fn member_type_transport_scope<'a>(
+        &'a self,
+        input: &'a Program,
+    ) -> Option<PreparedMemberTypeTransportScope<'a>> {
+        if input != &self.namespace
+            || self.validate_owned_hierarchy_environment().is_err()
+            || self._census.member_type_transports.is_none()
+        {
+            return None;
+        }
+        Some(PreparedMemberTypeTransportScope {
+            prepared: self,
+            input,
+        })
+    }
+}
+/// Freshness and exact namespace are checked once at entry; this immutable
+/// lease grants no independent refresh after outside filesystem mutations.
+pub(crate) struct PreparedMemberTypeTransportScope<'a> {
+    prepared: &'a PreparedOriginalTypeUnits,
+    input: &'a Program,
+}
+impl PreparedMemberTypeTransportScope<'_> {
+    pub(crate) fn member_type_transport(
+        &self,
+        owner: &TypeDecl,
+        member: &Member,
+        position: MemberTypePosition,
+        current: &JavaType,
+    ) -> Option<OwnedClassTypeMask> {
+        let input = self.input;
+        let owner_id = owner.source_names.as_ref()?.original_declaration.as_ref()?;
+        let id = member_id(member)?;
+        let owners = owners(input);
+        let matching = owners
+            .iter()
+            .copied()
+            .filter(|candidate| {
+                candidate
+                    .source_names
+                    .as_ref()
+                    .and_then(|n| n.original_declaration.as_ref())
+                    == Some(owner_id)
+            })
+            .collect::<Vec<_>>();
+        let [actual] = matching.as_slice() else {
+            return None;
+        };
+        if *actual != owner
+            || !actual.members.iter().any(|candidate| candidate == member)
+            || owners
+                .iter()
+                .flat_map(|owner| &owner.members)
+                .filter(|m| member_id(m) == Some(id))
+                .count()
+                != 1
+            || slot(member, position) != Some(current)
+        {
+            return None;
+        }
+        let mut rows = self
+            .prepared
+            ._census
+            .member_type_transports
+            .as_ref()?
+            .rows
+            .iter()
+            .filter(|row| &row.owner == owner_id && &row.member == id && row.position == position);
+        let row = rows.next()?;
+        if rows.next().is_some() {
+            return None;
+        }
+        let mask = row.sealed.as_ref()?;
+        (&mask.schema == current).then(|| mask.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::original_java_authority::{
+        OriginalEncoding, OwnedOriginalAnalysisRequest, VerifiedOriginalEnvironment,
+    };
+    use std::{path::PathBuf, sync::Arc};
+    struct Case {
+        root: PathBuf,
+        program: Program,
+        replay: PreparedOriginalTypeReplay,
+    }
+    impl Drop for Case {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+    fn owned(source: &str) -> Case {
+        let root = std::env::temp_dir().join(format!(
+            "member-type-transport-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("Probe.java");
+        std::fs::write(&path, source).unwrap();
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let environment = Arc::new(
+            VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+                jdk_home: std::env::var_os("JAVA_HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64")),
+                source_files: vec![path.clone()],
+                encoding: OriginalEncoding::Utf8,
+                workspace: root.join("analysis"),
+            })
+            .unwrap(),
+        );
+        let context = environment
+            .type_selection_context(&[(path.clone(), OriginalTypeUnitRole::Primary, &parsed)])
+            .unwrap();
+        let mut program = parsed.program.clone();
+        let receipt = bind_raw_units_with_receipt_and_original_type_context(
+            &mut [(&mut program, source)],
+            Some(OriginalTypeContextBinding {
+                context: &context,
+                units: &[(Some(path.as_path()), OriginalTypeUnitRole::Primary)],
+            }),
+        )
+        .unwrap();
+        let replay = receipt
+            .seal_prepared(&program, &[&program], PreparedNamespaceMerge::PrimaryInput)
+            .unwrap();
+        Case {
+            root,
+            program,
+            replay,
+        }
+    }
+    #[test]
+    fn owned_class_member_transport_retains_exact_declared_graph_and_fresh_entry() {
+        let source = "import java.nio.charset.*; abstract class Probe extends Charset {\n\
+            Probe(java.lang.String n, java.lang.String[] a){super(n,a);}\n\
+            CharsetEncoder coder(CharsetDecoder in){return null;}\n\
+            java.util.List<java.nio.charset.Charset> nested(java.util.List<java.nio.charset.Charset> in){return in;}\n\
+            java.util.Map.Entry<java.lang.String,java.lang.String> entry(){return null;}\n\
+        }";
+        let case = owned(source);
+        assert!(
+            case.replay
+                ._census
+                .member_type_transports
+                .as_ref()
+                .unwrap()
+                .rows
+                .iter()
+                .any(
+                    |row| matches!(&row.graph, OriginalJavaTypeSelection::Declared {
+                origin: OriginalSelectedTypeOrigin::Class, binary_name, ..
+            } if binary_name == "java.util.Map$Entry")
+                ),
+            "actual nested CLASS graph must be retained"
+        );
+        let owner = &case.program.types[0];
+        let scope = case
+            .replay
+            .member_type_transport_scope(&case.program)
+            .unwrap();
+        for member in &owner.members {
+            match member {
+                Member::Constructor(c) => {
+                    for (i, p) in c.params.iter().enumerate() {
+                        let mask = scope
+                            .member_type_transport(
+                                owner,
+                                member,
+                                MemberTypePosition::ConstructorParameter(i),
+                                &p.ty,
+                            )
+                            .unwrap();
+                        let atom = if i == 1 {
+                            let JavaType::Array(element) = &p.ty else {
+                                panic!("{:?}", p.ty)
+                            };
+                            let child = mask.child(TypeTransportStep::Array).unwrap();
+                            assert_eq!(
+                                child.preserves_name(element),
+                                matches!(element.as_ref(), JavaType::Named { name, .. } if name == "java.lang.String")
+                            );
+                            continue;
+                        } else {
+                            &p.ty
+                        };
+                        assert_eq!(
+                            mask.preserves_name(atom),
+                            matches!(atom, JavaType::Named { name, .. } if name == "java.lang.String")
+                        );
+                    }
+                }
+                Member::Method(m) if m.name == "coder" => {
+                    let result = scope
+                        .member_type_transport(
+                            owner,
+                            member,
+                            MemberTypePosition::MethodReturn,
+                            &m.return_type,
+                        )
+                        .unwrap();
+                    assert!(result.preserves_name(&m.return_type));
+                    assert_eq!(
+                        result.canonical_class_name(&m.return_type),
+                        Some("java.nio.charset.CharsetEncoder")
+                    );
+                    let formal = scope
+                        .member_type_transport(
+                            owner,
+                            member,
+                            MemberTypePosition::MethodParameter(0),
+                            &m.params[0].ty,
+                        )
+                        .unwrap();
+                    assert!(formal.preserves_name(&m.params[0].ty));
+                    assert_eq!(
+                        formal.canonical_class_name(&m.params[0].ty),
+                        Some("java.nio.charset.CharsetDecoder")
+                    );
+                    assert!(
+                        scope
+                            .member_type_transport(
+                                owner,
+                                member,
+                                MemberTypePosition::MethodParameter(0),
+                                &m.return_type
+                            )
+                            .is_none()
+                    );
+                }
+                Member::Method(m) if m.name == "nested" => {
+                    let result = scope
+                        .member_type_transport(
+                            owner,
+                            member,
+                            MemberTypePosition::MethodReturn,
+                            &m.return_type,
+                        )
+                        .unwrap();
+                    assert!(result.preserves_name(&m.return_type));
+                    let JavaType::Named { args, .. } = &m.return_type else {
+                        unreachable!()
+                    };
+                    assert!(
+                        result
+                            .child(TypeTransportStep::Argument(0))
+                            .unwrap()
+                            .preserves_name(&args[0])
+                    );
+                    assert!(result.child(TypeTransportStep::Array).is_none());
+                }
+                Member::Method(m) if m.name == "entry" => {
+                    assert!(matches!(&m.return_type, JavaType::Named { name, .. }
+                        if name == "java.util.Map.Entry"));
+                    assert!(
+                        scope
+                            .member_type_transport(
+                                owner,
+                                member,
+                                MemberTypePosition::MethodReturn,
+                                &m.return_type
+                            )
+                            .is_none(),
+                        "binary Map$Entry is not a canonical TYPE spelling"
+                    );
+                }
+                _ => {}
+            }
+        }
+        drop(scope);
+        let mut changed = case.program.clone();
+        changed.types[0].members.pop();
+        assert!(case.replay.member_type_transport_scope(&changed).is_none());
+        std::fs::write(
+            case.root.join("Probe.java"),
+            format!("{source}\n// stale\n"),
+        )
+        .unwrap();
+        assert!(
+            case.replay
+                .member_type_transport_scope(&case.program)
+                .is_none()
+        );
+    }
+    #[test]
+    fn source_canonical_looking_string_never_receives_class_name_transport() {
+        let case = owned(
+            "class java { static class lang { static class String {} } }\n\
+            class Probe { java.lang.String echo(java.lang.String value){return value;} }",
+        );
+        assert!(
+            case.replay
+                ._census
+                .member_type_transports
+                .as_ref()
+                .unwrap()
+                .rows
+                .iter()
+                .any(
+                    |row| matches!(&row.graph, OriginalJavaTypeSelection::Declared {
+                origin: OriginalSelectedTypeOrigin::Source, binary_name, ..
+            } if binary_name == "java$lang$String")
+                ),
+            "actual SOURCE graph must be retained"
+        );
+        let owner = &case.program.types[1];
+        let member = owner
+            .members
+            .iter()
+            .find(|m| matches!(m, Member::Method(_)))
+            .unwrap();
+        let Member::Method(method) = member else {
+            unreachable!()
+        };
+        let scope = case
+            .replay
+            .member_type_transport_scope(&case.program)
+            .unwrap();
+        for (position, ty) in [
+            (MemberTypePosition::MethodReturn, &method.return_type),
+            (MemberTypePosition::MethodParameter(0), &method.params[0].ty),
+        ] {
+            assert!(
+                !scope
+                    .member_type_transport(owner, member, position, ty)
+                    .is_some_and(|mask| mask.preserves_name(ty)),
+                "SOURCE graph is not CLASS: {ty:?}"
+            );
+        }
+    }
+}

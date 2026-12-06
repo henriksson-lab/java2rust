@@ -15536,7 +15536,9 @@ fn lower_delegating_constructor(
             } else {
                 unsupported_constructor_body(kind)
             };
-            (body, false)
+            // Refusing native/base execution does not discard the solved
+            // declaration ABI. The explicit compile_error/panic body remains.
+            (body, source_constructor_returns_result(ty, ctor, ctx))
         }
     };
 

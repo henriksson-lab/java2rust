@@ -2,11 +2,24 @@
 //! merged support program or the call site's imports. Capture before rewrites.
 use super::*;
 use std::sync::Arc;
+use crate::original_string_type_binding::{MemberTypePosition, OwnedClassTypeMask, TypeTransportStep};
 
+fn type_header(decl:&TypeDecl)->TypeDecl {
+    let mut header=decl.clone();header.members.clear();header.static_init_blocks.clear();header
+}
+struct OwnedMemberTypes {
+    headers: Vec<TypeDecl>,
+    unit: usize,
+    owner: TypeDecl,
+    member: Member,
+    // Return is slot zero; parameters follow. Constructors have no return slot.
+    types: Vec<Option<OwnedClassTypeMask>>,
+}
 #[derive(Default)]
 pub(super) struct MemberScopes {
     units: Vec<(Arc<str>,Vec<crate::java_ir::ImportDecl>,String)>,
     members: HashSet<(usize,usize,usize,bool)>,
+    owned_types: Vec<OwnedMemberTypes>,
 }
 impl MemberScopes {
     pub(super) fn capture(input:&Program,prepared:Option<&crate::original_string_type_binding::PreparedOriginalTypeUnits>)->Self {
@@ -30,7 +43,7 @@ impl MemberScopes {
             for source in &sources {let Some((_,program))=units.iter().find(|(text,_)|text==source) else{return Self::default()};programs.push(program.clone());}
             programs
         };
-        let mut out=Self{units:sources.into_iter().zip(programs.iter()).map(|(source,p)|(source,p.imports.clone(),p.package.clone().unwrap_or_default())).collect(),members:HashSet::new()};
+        let mut out=Self{units:sources.into_iter().zip(programs.iter()).map(|(source,p)|(source,p.imports.clone(),p.package.clone().unwrap_or_default())).collect(),members:HashSet::new(),owned_types:Vec::new()};
         fn record(ty:&TypeDecl,unit:usize,out:&mut MemberScopes){
             for member in &ty.members{match member{
                 Member::Method(m)=>{out.members.insert((unit,m.span.start(),m.span.end(),false));if let Some(body)=&m.body{locals(body,unit,out)}},
@@ -47,7 +60,38 @@ impl MemberScopes {
                 for m in members{match m{Member::Method(m)=>{out.members.insert((unit,m.span.start(),m.span.end(),false));},Member::Type(t)=>record(t,unit,&mut out),_=>{}}}
             });
         }
+        // The prepared receipt proves original CLASS selections at each exact
+        // slot. Retain these before any namespace pass; a spelling alone never
+        // bypasses the lexical SOURCE ambiguity checks below.
+        if let Some(transport)=prepared.and_then(|prepared|prepared.member_type_transport_scope(input)) {
+            fn retain(owner:&TypeDecl,transport:&crate::original_string_type_binding::PreparedMemberTypeTransportScope<'_>,ancestors:&[TypeDecl],out:&mut MemberScopes){
+                let mut headers=ancestors.to_vec();headers.push(type_header(owner));
+                for member in &owner.members {
+                    let (context,span,constructor,positions)=match member {
+                        Member::Method(m)=>(m.original_type_context.as_ref(),m.span,false,
+                            std::iter::once((MemberTypePosition::MethodReturn,&m.return_type))
+                                .chain(m.params.iter().enumerate().map(|(i,p)|(MemberTypePosition::MethodParameter(i),&p.ty))).collect::<Vec<_>>()),
+                        Member::Constructor(c)=>(c.original_type_context.as_ref(),c.span,true,
+                            c.params.iter().enumerate().map(|(i,p)|(MemberTypePosition::ConstructorParameter(i),&p.ty)).collect()),
+                        Member::Type(t)=>{retain(t,transport,&headers,out);continue},
+                        _=>continue,
+                    };
+                    if let Some(unit)=out.unit_for(context,span,constructor) {
+                        let types=positions.into_iter().map(|(position,current)|
+                            transport.member_type_transport(owner,member,position,current)).collect();
+                        out.owned_types.push(OwnedMemberTypes{unit,headers:headers.clone(),owner:type_header(owner),member:member.clone(),types});
+                    }
+                }
+            }
+            for owner in &input.types {retain(owner,&transport,&[],&mut out)}
+        }
         out
+    }
+    fn owned_types_for(&self,unit:usize,owner:&TypeDecl,member:&Member,headers:&[TypeDecl],unique_owners:&[TypeDecl])->Option<&[Option<OwnedClassTypeMask>]> {
+        let mut matches=self.owned_types.iter().filter(|saved|saved.unit==unit && saved.headers==headers && saved.owner.name==owner.name && saved.owner.span==owner.span && saved.owner.source_names==owner.source_names && &saved.member==member && unique_owners.iter().any(|o|o.name==owner.name && o.span==owner.span && o.source_names==owner.source_names));
+        let saved=matches.next()?;
+        // Duplicate or moved members cannot borrow another declaration's proof.
+        matches.next().is_none().then_some(saved.types.as_slice())
     }
     fn unit_for(&self,context:Option<&Arc<crate::original_java_authority::OriginalSyntaxIndex>>,span:crate::diagnostics::Span,constructor:bool)->Option<usize>{
         let context=context?;if !context.valid_original_syntax(){return None}
@@ -77,6 +121,13 @@ impl MemberScopes {
     }
     pub(super) fn qualify(&self,program:&mut Program){
         if self.units.is_empty(){return}
+        // A copied owner origin cannot borrow a retained member's CLASS mask.
+        fn owners(decl:&TypeDecl,out:&mut Vec<TypeDecl>){out.push(type_header(decl));for m in &decl.members{if let Member::Type(t)=m{owners(t,out)}}}
+        let mut current_owners=Vec::new();for decl in &program.types{owners(decl,&mut current_owners)}
+        let unique_owners=current_owners.iter().filter(|owner|{
+            let Some(id)=owner.source_names.as_ref().and_then(|names|names.original_declaration.as_ref()) else{return false};
+            current_owners.iter().filter(|other|other.source_names.as_ref().and_then(|names|names.original_declaration.as_ref())==Some(id)).count()==1
+        }).cloned().collect::<Vec<_>>();
         // Build only the declaration namespace on a copy. The real signature
         // slots are qualified BEFORE the broad nested-name pass, retaining a
         // canonical owner so peers a.Outer/b.Outer cannot capture Outer.Item.
@@ -119,16 +170,19 @@ impl MemberScopes {
             }
             None
         }
-        fn ty(value:&mut JavaType,owner:&str,binders:&[String],aliases:&HashMap<String,String>,symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,identities:&SourceTypeIdentityAliases){
+        fn ty(value:&mut JavaType,mask:Option<&OwnedClassTypeMask>,owner:&str,binders:&[String],aliases:&HashMap<String,String>,symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,identities:&SourceTypeIdentityAliases){
+            let canonical_name=mask.and_then(|mask|mask.canonical_class_name(value)).map(str::to_owned);
+            let preserved=canonical_name.is_some();
             match value {
                 JavaType::Named{name,args}=>{
+                    if let Some(canonical)=canonical_name {*name=canonical;}
                     let first=name.split('.').next().unwrap_or(name).to_string();
                     let mut current=Some(owner);let mut binder=binders.iter().any(|b|b==&first);
                     while let Some(scope)=current {
                         binder|=symbols.type_params_for(scope).is_some_and(|ps|ps.contains(&first));
                         current=symbols.outer_by_type.get(scope).map(String::as_str);
                     }
-                    if !binder{
+                    if !binder && !preserved{
                         match lexical(name,owner,symbols,identities){
                             Some(Some(selected))=>{
                                 if let Some(Some(selected))=canonical.get(&selected){*name=selected.clone();}
@@ -141,31 +195,41 @@ impl MemberScopes {
                             },
                         }
                     }
-                    for arg in args{ty(arg,owner,binders,aliases,symbols,canonical,identities)}
+                    for (i,arg) in args.iter_mut().enumerate(){ty(arg,mask.and_then(|m|m.child(TypeTransportStep::Argument(i))),owner,binders,aliases,symbols,canonical,identities)}
                 }
-                JavaType::Array(t)|JavaType::Nullable(t)=>ty(t,owner,binders,aliases,symbols,canonical,identities),
-                JavaType::Wildcard(Some(WildcardBound::Extends(t)|WildcardBound::Super(t)))=>ty(t,owner,binders,aliases,symbols,canonical,identities),
-                JavaType::Intersection(ts)=>for t in ts{ty(t,owner,binders,aliases,symbols,canonical,identities)},_=>{},
+                JavaType::Array(t)=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::Array)),owner,binders,aliases,symbols,canonical,identities),
+                JavaType::Nullable(t)=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::Nullable)),owner,binders,aliases,symbols,canonical,identities),
+                JavaType::Wildcard(Some(WildcardBound::Extends(t)))=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::WildcardExtends)),owner,binders,aliases,symbols,canonical,identities),
+                JavaType::Wildcard(Some(WildcardBound::Super(t)))=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::WildcardSuper)),owner,binders,aliases,symbols,canonical,identities),
+                JavaType::Intersection(ts)=>for (i,t) in ts.iter_mut().enumerate(){ty(t,mask.and_then(|m|m.child(TypeTransportStep::Intersection(i))),owner,binders,aliases,symbols,canonical,identities)},_=>{},
             }
         }
-        fn walk(decl:&mut TypeDecl,scopes:&MemberScopes,symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,identities:&SourceTypeIdentityAliases){
+        fn walk(decl:&mut TypeDecl,scopes:&MemberScopes,ancestors:&[TypeDecl],unique_owners:&[TypeDecl],symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,identities:&SourceTypeIdentityAliases){
             let owner=decl.source_names.as_ref().map(|n|symbols.source_type_name(&n.canonical).to_string()).unwrap_or_else(||decl.name.clone());
-            for member in &mut decl.members{match member{
+            let original_owner=decl.clone();
+            let mut headers=ancestors.to_vec();headers.push(type_header(&original_owner));
+            for member in &mut decl.members{
+                let saved=match &*member {
+                    Member::Method(m)=>scopes.unit_for(m.original_type_context.as_ref(),m.span,false).and_then(|u|scopes.owned_types_for(u,&original_owner,member,&headers,unique_owners)),
+                    Member::Constructor(c)=>scopes.unit_for(c.original_type_context.as_ref(),c.span,true).and_then(|u|scopes.owned_types_for(u,&original_owner,member,&headers,unique_owners)),
+                    _=>None,
+                };
+                match member{
                 Member::Method(m)=>if let Some(unit)=scopes.unit_for(m.original_type_context.as_ref(),m.span,false){
                     let aliases=scopes.aliases(unit,symbols,canonical);
-                    ty(&mut m.return_type,&owner,&m.type_params,&aliases,symbols,canonical,identities);
-                    for p in &mut m.params{ty(&mut p.ty,&owner,&m.type_params,&aliases,symbols,canonical,identities)}
-                    for b in m.type_param_bounds.iter_mut().flatten(){ty(b,&owner,&m.type_params,&aliases,symbols,canonical,identities)}
+                    ty(&mut m.return_type,saved.and_then(|s|s.first()).and_then(Option::as_ref),&owner,&m.type_params,&aliases,symbols,canonical,identities);
+                    for (i,p) in m.params.iter_mut().enumerate(){ty(&mut p.ty,saved.and_then(|s|s.get(i+1)).and_then(Option::as_ref),&owner,&m.type_params,&aliases,symbols,canonical,identities)}
+                    for b in m.type_param_bounds.iter_mut().flatten(){ty(b,None,&owner,&m.type_params,&aliases,symbols,canonical,identities)}
                 },
                 Member::Constructor(c)=>if let Some(unit)=scopes.unit_for(c.original_type_context.as_ref(),c.span,true){
                     let aliases=scopes.aliases(unit,symbols,canonical);
-                    for p in &mut c.params{ty(&mut p.ty,&owner,&c.type_params,&aliases,symbols,canonical,identities)}
-                    for b in c.type_param_bounds.iter_mut().flatten(){ty(b,&owner,&c.type_params,&aliases,symbols,canonical,identities)}
+                    for (i,p) in c.params.iter_mut().enumerate(){ty(&mut p.ty,saved.and_then(|s|s.get(i)).and_then(Option::as_ref),&owner,&c.type_params,&aliases,symbols,canonical,identities)}
+                    for b in c.type_param_bounds.iter_mut().flatten(){ty(b,None,&owner,&c.type_params,&aliases,symbols,canonical,identities)}
                 },
-                Member::Type(t)=>walk(t,scopes,symbols,canonical,identities),_=>{},
+                Member::Type(t)=>walk(t,scopes,&headers,unique_owners,symbols,canonical,identities),_=>{},
             }}
         }
-        for declaration in &mut program.types{walk(declaration,self,&symbols,&canonical,&identities)}
+        for declaration in &mut program.types{walk(declaration,self,&[],&unique_owners,&symbols,&canonical,&identities)}
     }
 }
 
@@ -324,6 +388,87 @@ mod tests {
         let JavaType::Named{args,..}=&symbols.symbols.extends_type_by_type[inner]else{panic!("generic parent")};
         assert_eq!(&args[0],&JavaType::Named{name:binder.clone(),args:vec![]},"class header still sees enclosing binder");
         let own=source_method(&symbols,"p.Outer.Inner","own");let JavaType::Named{name,..}=&own.params[0].ty else{panic!("method binder")};assert!(own.method_type_params.contains(name));
+    }
+
+    fn with_owned_native_formals(check:impl FnOnce(&Arc<crate::original_string_type_binding::PreparedOriginalTypeUnits>)) {
+        use crate::original_java_authority::{OriginalEncoding,OriginalTypeUnitRole,OwnedOriginalAnalysisRequest,VerifiedOriginalEnvironment};
+        use crate::original_string_type_binding::OriginalTypeContextBinding;
+        let source=r#"import java.nio.charset.*;
+        abstract class Base extends Charset {
+            Base(String name,String[] aliases){super(name,aliases);}
+            Charset same(Charset value){return value;}
+            CharsetEncoder encoder(CharsetEncoder value){return value;}
+            java.util.List<? extends Charset[]> nested(java.util.List<? extends Charset[]> value){return value;}
+            <String> String binder(String value){return value;}
+            CharsetDecoder decoder(CharsetDecoder value){return value;}
+        }"#;
+        let root=std::env::temp_dir().join(format!("owned-member-class-atoms-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){std::fs::remove_dir_all(&self.0).unwrap();}}
+        let _cleanup=Cleanup(root.clone());let path=root.join("Base.java");std::fs::write(&path,source).unwrap();
+        let mut parsed=crate::parser::parse_java_source(source);assert!(!parsed.diagnostics.has_errors());
+        let environment=Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{
+            jdk_home:std::env::var_os("JAVA_HOME").map(Into::into).unwrap_or_else(||"/usr/lib/jvm/java-19-openjdk-amd64".into()),
+            source_files:vec![path.clone()],encoding:OriginalEncoding::Utf8,workspace:root.join("analysis"),
+        }).unwrap());
+        let context=environment.type_selection_context(&[(path.clone(),OriginalTypeUnitRole::Primary,&parsed)]).unwrap();
+        let receipt=crate::original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(
+            &mut[(&mut parsed.program,source)],Some(OriginalTypeContextBinding{context:&context,units:&[(Some(path.as_path()),OriginalTypeUnitRole::Primary)]})).unwrap();
+        assert!(crate::prepare_program_after_parse(&mut parsed.program,source).is_empty());
+        crate::qualify_duplicate_program_type_names(&mut[&mut parsed.program]);
+        normalize_native_optional_units(&mut[&mut parsed.program]);
+        let saved=receipt.seal_prepared(&parsed.program,&[&parsed.program],PreparedNamespaceMerge::PrimaryInput).unwrap();
+        check(&saved);
+    }
+    #[test]
+    fn owned_class_formals_survive_unproved_native_parent_without_lexical_bypass(){
+        with_owned_native_formals(|saved|{
+            let mut legacy=MemberScopes::capture(saved.namespace(),Some(saved));legacy.owned_types.clear();
+            let mut tainted=saved.namespace().clone();legacy.qualify(&mut tainted);
+            let Member::Constructor(ctor)=&tainted.types[0].members[0]else{panic!("constructor")};
+            assert!(matches!(&ctor.params[0].ty,JavaType::Unknown(reason)if reason.contains("ambiguous lexical SOURCE")),"demonstrate actual pre-repair formal loss");
+            let scopes=MemberScopes::capture(saved.namespace(),Some(saved));let mut current=saved.namespace().clone();scopes.qualify(&mut current);
+            let Member::Constructor(ctor)=&current.types[0].members[0]else{panic!("constructor")};
+            assert_eq!(ctor.params[0].ty,JavaType::Named{name:"java.lang.String".into(),args:vec![]});
+            assert_eq!(ctor.params[1].ty,JavaType::Array(Box::new(ctor.params[0].ty.clone())));
+            for (name,expected) in [("same",JavaType::Named{name:"java.nio.charset.Charset".into(),args:vec![]}),
+                ("encoder",JavaType::Named{name:"java.nio.charset.CharsetEncoder".into(),args:vec![]}),
+                ("decoder",JavaType::Named{name:"java.nio.charset.CharsetDecoder".into(),args:vec![]}),
+                ("nested",JavaType::Named{name:"java.util.List".into(),args:vec![JavaType::Wildcard(Some(WildcardBound::Extends(Box::new(JavaType::Array(Box::new(JavaType::Named{name:"java.nio.charset.Charset".into(),args:vec![]}))))))]})]{
+                let method=current.types[0].members.iter().find_map(|m|match m{Member::Method(m)if m.name==name=>Some(m),_=>None}).unwrap();
+                assert_eq!(method.return_type,expected,"owned RETURN publishes selected CLASS owner: {name}");
+                assert_eq!(method.params[0].ty,expected,"owned PARAM publishes selected CLASS owner: {name}");
+            }
+            let symbols=source_symbols_from_prepared_original_types(saved.namespace(),Arc::clone(saved)).unwrap();
+            let method=source_method(&symbols,"Base","binder");let JavaType::Named{name,..}=&method.params[0].ty else{panic!("binder")};
+            assert!(method.method_type_params.contains(name),"TYPEVAR is not a CLASS-name grant");
+            assert_eq!(source_method(&symbols,"Base","same").return_type,JavaType::Named{name:"java.nio.charset.Charset".into(),args:vec![]});
+        });
+    }
+    #[test]
+    fn owned_class_formal_masks_refuse_changed_copied_and_cross_member_schemas(){
+        with_owned_native_formals(|saved|{
+            let scopes=MemberScopes::capture(saved.namespace(),Some(saved));
+            let mut changed=saved.namespace().clone();
+            let Member::Constructor(ctor)=&mut changed.types[0].members[0]else{panic!("constructor")};
+            ctor.params.swap(0,1);scopes.qualify(&mut changed);
+            let Member::Constructor(ctor)=&changed.types[0].members[0]else{panic!("constructor")};
+            assert!(matches!(&ctor.params[1].ty,JavaType::Unknown(_)),"moved formal cannot reuse another ordinal's CLASS atom");
+            let mut copied=saved.namespace().clone();copied.types.push(copied.types[0].clone());scopes.qualify(&mut copied);
+            for owner in &copied.types{
+                let method=owner.members.iter().find_map(|m|match m{Member::Method(m)if m.name=="same"=>Some(m),_=>None}).unwrap();
+                assert!(!matches!(&method.return_type,JavaType::Named{name,..}if name=="java.nio.charset.Charset"),
+                    "duplicate owner origin cannot publish the short CLASS alias: {:?}",method.return_type);
+            }
+            let mut crossed=saved.namespace().clone();
+            let Member::Method(method)=&mut crossed.types[0].members[1]else{panic!("method")};method.name="encoder".into();
+            scopes.qualify(&mut crossed);
+            let Member::Method(method)=&crossed.types[0].members[1]else{panic!("method")};assert!(matches!(&method.return_type,JavaType::Unknown(_)),"copied origin with changed member schema declines");
+            assert!(MemberScopes::capture(&crossed,Some(saved)).units.is_empty(),"changed prepared input has no receipt");
+            let mut header_changed=saved.namespace().clone();header_changed.types[0].type_params.push("Charset".into());scopes.qualify(&mut header_changed);
+            let Member::Constructor(ctor)=&header_changed.types[0].members[0]else{panic!("constructor")};
+            assert!(matches!(&ctor.params[0].ty,JavaType::Unknown(_)),"changed owner binder header cannot reuse retained CLASS selection");
+        });
     }
 
 }

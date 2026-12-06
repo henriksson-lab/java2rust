@@ -21,6 +21,10 @@ mod paths;
 #[path = "original_java_authority/callable_types/mut_paths.rs"]
 mod mut_paths;
 
+#[path = "original_member_type_transport.rs"]
+mod member_type_transport;
+pub(crate) use member_type_transport::{MemberTypePosition, OwnedClassTypeMask, TypeTransportStep, PreparedMemberTypeTransportScope};
+
 /// An explicit owned compiler universe plus the actual raw entry's path/role
 /// correspondence. Validation is performed here over freshly reparsed units,
 /// before any mutation; a caller cannot supply a reusable per-member lease.
@@ -1630,6 +1634,14 @@ pub(crate) fn bind_owned_raw_program(program: &mut Program) -> Vec<String> {
 /// Exact complete raw unit images only. Reconstruct the requested namespace
 /// using one genuine parser policy per source, never stripped/hybrid metadata.
 pub(crate) fn exact_raw_unit_images(program:&Program,merge:PreparedNamespaceMerge)->Option<Vec<(std::sync::Arc<str>,Program)>> {
+    // The genuine merge can qualify only a colliding top-level wire name.
+    // Ignore that one field while recovering raw images; the exact complete
+    // merge replay below still authenticates whether/how it was renamed.
+    fn raw_root_matches(declared:&TypeDecl,current:&TypeDecl)->bool {
+        if declared.name==current.name{return declared==current;}
+        let mut candidate=declared.clone();candidate.name=current.name.clone();
+        candidate==*current
+    }
     let mut units=Vec::<(std::sync::Arc<str>,Program)>::new();
     for current in &program.types {
         let origin=current.source_names.as_ref()?.original_declaration.as_ref()?;
@@ -1645,7 +1657,7 @@ pub(crate) fn exact_raw_unit_images(program:&Program,merge:PreparedNamespaceMerg
                 }).all(|current| {
                     let id=current.source_names.as_ref().and_then(|names|names.original_declaration.as_ref());
                     let mut roots=parsed.program.types.iter().filter(|declared|declared.source_names.as_ref().and_then(|names|names.original_declaration.as_ref())==id);
-                    roots.next()==Some(current) && roots.next().is_none()
+                    roots.next().is_some_and(|declared|raw_root_matches(declared,current)) && roots.next().is_none()
                 })
             };
             let native=crate::parser::parse_java_source(&source);
@@ -1657,7 +1669,7 @@ pub(crate) fn exact_raw_unit_images(program:&Program,merge:PreparedNamespaceMerg
             units.push((source,parsed.program));units.len()-1
         };
         let candidates=units[index].1.types.iter().filter(|declared|declared.source_names.as_ref().and_then(|n|n.original_declaration.as_ref())==Some(origin)).collect::<Vec<_>>();
-        if candidates.len()!=1 || candidates[0]!=current{return None;}
+        if candidates.len()!=1 || !raw_root_matches(candidates[0],current){return None;}
     }
     let mut expected=match merge { PreparedNamespaceMerge::Empty=>Program::default(), PreparedNamespaceMerge::PrimaryInput=>units.first()?.1.clone() };
     let skip=usize::from(matches!(merge,PreparedNamespaceMerge::PrimaryInput));
@@ -1665,6 +1677,10 @@ pub(crate) fn exact_raw_unit_images(program:&Program,merge:PreparedNamespaceMerg
     if expected!=*program{return None;}
     Some(units)
 }
+
+#[cfg(test)]
+#[path = "original_raw_merge_tests.rs"]
+mod raw_merge_image_contracts;
 
 fn bind_exact_raw_merged_program(program:&mut Program)->Option<Vec<String>> {
     let mut units=exact_raw_unit_images(program,PreparedNamespaceMerge::Empty)?;
@@ -1903,6 +1919,7 @@ pub(crate) struct OriginalTypeCensusReceipt {
     class_literals: Option<Vec<PreparedClassLiteralIdentity>>,
     constructor_selections: Option<crate::original_java_authority::PreparedOriginalConstructorSelections>,
     method_selections: Option<crate::original_java_authority::PreparedOriginalMethodSelections>,
+    member_type_transports: Option<member_type_transport::MemberTypeTransports>,
 }
 
 /// A captured original TYPE identity and the exact compiler-published operand
@@ -2292,6 +2309,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     units: &mut [(&mut Program, &str)],
     binding: Option<OriginalTypeContextBinding<'_>>,
 ) -> Result<OriginalTypeCensusReceipt, Vec<String>> {
+    let member_type_transports = member_type_transport::capture(units, binding);
     let method_selections = (|| -> Result<Option<crate::original_java_authority::PreparedOriginalMethodSelections>, String> {
         let Some(binding) = binding else { return Ok(None); };
         if binding.units.len() != units.len() { return Err("METHOD selection path/role census length mismatch".into()); }
@@ -2373,6 +2391,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     let class_literals = class_literals.map_err(|reason| vec![reason])?;
     let constructor_selections = constructor_selections.map_err(|reason| vec![reason])?;
     let method_selections = method_selections.map_err(|reason| vec![reason])?;
+    let member_type_transports = member_type_transports.map_err(|reason| vec![reason])?;
     let raw_value_origin_policies = raw_value_origin_policies
         .ok_or_else(|| vec!["raw parser policy requires an exact original-unit census".into()])?;
     fn anonymous_in_expr(expr: &Expr, ids: &mut Vec<crate::original_java_authority::OriginalAnonymousClassId>) {
@@ -2413,7 +2432,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     }).collect();
     let bound_units = units.iter().map(|(program, source)|
         ((**program).clone(), (*source).to_owned())).collect();
-    Ok(OriginalTypeCensusReceipt { frames, source_constants, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners, class_literals, constructor_selections, method_selections })
+    Ok(OriginalTypeCensusReceipt { frames, source_constants, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners, class_literals, constructor_selections, method_selections, member_type_transports })
 }
 /// Exact namespace assembly used by the owning translation entry point.
 #[derive(Debug, Clone, Copy)]
@@ -2503,6 +2522,7 @@ impl OriginalTypeCensusReceipt {
         // The pre-preparation census has been consumed. Keep only the frame
         // identities plus the separate prepared snapshots in the published
         // baseline, rather than retaining a second complete raw AST/source set.
+        if let Some(transports) = &mut self.member_type_transports { transports.seal(namespace); }
         self.bound_units = None;
         Ok(std::sync::Arc::new(PreparedOriginalTypeUnits {
             _census: self, namespace: namespace.clone(), inputs: inputs.iter().map(|p| (*p).clone()).collect(),

@@ -20,6 +20,9 @@ mod field_object_dispatch_contracts;
 #[path = "exception_native_throwable_constructor.rs"]
 mod native_throwable_constructor;
 
+#[path = "exception_native_charset_constructor.rs"]
+mod native_charset_constructor;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ThrowExprPlan<'a> {
     NewException {
@@ -64,6 +67,9 @@ pub struct CallableFallibility {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FallibilityReason {
+    /// Possible validation failures of an authenticated Charset superclass
+    /// constructor. This is completion analysis, not native execution proof.
+    NativeCharsetConstructorValidationThrow,
     /// An exactly selected native cause constructor invokes virtual source
     /// text, independently of the constructor's checked Java throws list.
     NativeThrowableVirtualTextThrow,
@@ -786,6 +792,11 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
         let entry = callables.entry(key).or_default();
         entry.returns_result = true;
         entry.reasons.push(FallibilityReason::NativeThrowableVirtualTextThrow);
+    }
+    for key in native_charset_constructor::callables(program, facts, representations, prepared) {
+        let entry = callables.entry(key).or_default();
+        entry.returns_result = true;
+        entry.reasons.push(FallibilityReason::NativeCharsetConstructorValidationThrow);
     }
     for key in call_graph.class_initialization_ensures() {
         let entry=callables.entry(key.clone()).or_default();

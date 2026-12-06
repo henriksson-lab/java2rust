@@ -80,6 +80,7 @@ mod original_string_type_binding;
 mod native_jdk_string;
 mod native_operation_backend;
 mod native_throwable_constructor_operation;
+mod native_charset_constructor_effect;
 mod native_throwable_text_operation;
 mod java_charset_assets;
 mod java_text_case_assets;

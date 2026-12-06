@@ -1,5 +1,12 @@
 # Charset base entry after the Number reference repair
 
+Latest evidence (2026-12-06): see the
+[constructor effects checkpoint](commons-codec-hex-charset-effects-checkpoint.md).
+The effects-only portion of step 1 now propagates Result consistently. It grants
+no constructor execution or access permission; the base-state/readiness and owning
+dispatch work below remains necessary. The current known-Charset measurement has
+five compile errors, while ordinary Hex compiles and passes 15,935 parity rows.
+
 The framework can express retained Charset state, but it requires a coordinated
 base-construction, storage and dispatch batch. Adding Charset to a superclass
 whitelist would lose an argument and would not implement the required behavior.

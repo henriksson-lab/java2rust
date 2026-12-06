@@ -684,3 +684,61 @@ public class P { public static Path run(){return Paths.get(System.getProperty("j
         "PATHS_BATCH_DIAGNOSTIC NONREPRODUCTION this separately resolved primary in a two-unit original-import/wildcard packet selects; default provider facts are not the full29 receipt"
     );
 }
+
+#[test]
+fn refused_native_super_constructor_retains_solved_result_abi_in_owned_batch() {
+    let source = r#"import java.nio.charset.*;
+class P {
+    static final class Known extends Charset {
+        Known() { super("UTF-8", null); }
+        public boolean contains(Charset other) { return false; }
+        public CharsetEncoder newEncoder() { throw new UnsupportedOperationException(); }
+        public CharsetDecoder newDecoder() { throw new UnsupportedOperationException(); }
+    }
+    static Known run() { return new Known(); }
+}"#;
+    let batch = prepared_original_batch(vec![("P.java", source)]);
+    let (ctx, _, _) = prepared_batch_method(batch, "P", "run");
+    let owner = find_context_type_decl_by_erased_name(ctx, "P").unwrap();
+    let known_name = batch.context.source_symbols.source_type_name("P.Known");
+    let known = find_context_type_decl_by_erased_name(ctx, known_name).unwrap();
+    let constructor = known.members.iter().find_map(|member| match member {
+        Member::Constructor(constructor) => Some(constructor), _ => None,
+    }).unwrap();
+    let key = crate::usage::CallableKey::source_constructor_for_type(known, constructor);
+    let effect = batch.context.callable_context.fallibility.callable(&key).unwrap();
+    assert!(effect.reasons().contains(
+        &crate::exception_plan::FallibilityReason::NativeCharsetConstructorValidationThrow),
+        "authenticate the actual constructor effect, not only an unrelated class-init Result");
+    assert!(source_constructor_returns_result(known, constructor, ctx));
+    let mut file = RustFile::default();
+    let mut diagnostics = DiagnosticBag::default();
+    lower_type(ctx.program, owner, &mut file, &mut diagnostics, ctx,
+        &HashSet::new(), &mut Vec::new());
+    let rust = emit::emit_file(&file);
+    // Select the real SOURCE implementation before its constructor: shared
+    // runtime helpers also define methods named new.
+    let known_owner = rust_use_name_for_source_type(known);
+    let known_impl = rust.split(&format!("impl {known_owner} {{"))
+        .skip(1).find(|implementation| implementation.contains("pub fn new("))
+        .expect("emitted actual Known constructor implementation");
+    let declaration = known_impl.lines().find(|line| line.contains("pub fn new("))
+        .expect("actual Known constructor declaration");
+    assert!(declaration.contains(&format!("-> Result<{known_owner}, JavaException>")),
+        "refused construction must preserve its solved ABI: {declaration}");
+    let constructor_body = known_impl.split("pub fn new(").nth(1).unwrap()
+        .split("\n    }\n").next().unwrap();
+    assert!(constructor_body.contains("compile_error!(\"unsupported Java constructor: super(...) requires inheritance lowering\")"));
+    assert!(constructor_body.contains("return panic!(\"unsupported Java constructor: super(...) requires inheritance lowering\")"));
+    assert!(!constructor_body.contains("return Ok("),
+        "refusal remains a diverging body, never a successful substitute");
+    let source_impl = rust.split(&format!("impl {} {{", rust_use_name_for_source_type(owner)))
+        .skip(1).find(|implementation| implementation.contains("fn run("))
+        .expect("emitted actual P implementation");
+    let run = source_impl.split("fn run(").nth(1).unwrap()
+        .split("\n    }\n").next().unwrap();
+    assert!(run.contains(&format!("{known_owner}::new()?")),
+        "the original caller consumes exactly the declaration's Result ABI: {run}");
+    assert!(!run.contains(&format!("{known_owner}::new()??")),
+        "constructor completion is propagated once: {run}");
+}

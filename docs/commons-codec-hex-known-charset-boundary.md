@@ -1,5 +1,11 @@
 # Known compiled Charset boundary, 2026-12-05
 
+Latest verified measurement (2026-12-06): the
+[constructor effects checkpoint](commons-codec-hex-charset-effects-checkpoint.md)
+records complete ordinary Hex compilation and 15,935 exact Java/native rows.
+The known SOURCE Charset diagnostic still fails with five errors; constructor
+Result disagreement is repaired, but base execution and owning dispatch remain open.
+
 Native support for directly constructed SOURCE Charset subclasses is not yet
 proved. This is a reachable Hex input boundary, not arbitrary future provider
 loading: Hex(Charset) retains the object and its encode/decode methods consume it.

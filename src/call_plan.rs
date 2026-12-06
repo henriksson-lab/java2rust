@@ -8329,8 +8329,11 @@ pub(crate) fn plan_native_string_constructor(
             && args.last().is_some_and(|arg| {
                 let ty = infer_expr_type(arg, types);
                 let ty = crate::types::optional_element_type(&ty).unwrap_or(ty);
-                matches!(ty, JavaType::Named { ref name, .. } | JavaType::Unknown(ref name)
-                    if crate::stdlib::canonical_external_receiver_type_key(name) == "Charset")
+                // The declared CLASS result can retain its original qualified
+                // owner. Select the actual native provider in this lexical
+                // universe instead of reconstructing identity from an alias.
+                crate::external_original_reference_provider::selected(&ty, types, facts)
+                    .is_some_and(|provider| provider.is_default_native_charset())
             })
         {
             return Some(if arg_count == 2 {

@@ -1635,6 +1635,50 @@ CLI_UNIT_CONTRACTS = {
 }
 
 
+# Constructor effects only; selected metadata grants no Charset base execution.
+COHORTS['native-charset-constructor-effects'] = dict(COHORTS['native-source-throwable-getter-super'])
+UNIT_CONTRACTS['native-charset-constructor-effects'] = [
+    'lower::native_path_original_contracts::refused_native_super_constructor_retains_solved_result_abi_in_owned_batch',
+    *('call_plan::native_string_factory_contracts::' + name for name in (
+        'native_string_charset_constructor_plans_select_exact_short_and_qualified_provider',
+        'native_string_charset_constructor_plans_reject_foreign_source_binder_and_replacement_backends',
+        'owned_resolved_charset_getter_keeps_native_string_array_constructor_and_retained_array',
+    )),
+    *('original_string_type_binding::raw_merge_image_contracts::' + name for name in (
+        'raw_images_replay_actual_colliding_root_merge_in_both_namespace_modes',
+        'raw_images_reject_arbitrary_names_bodies_headers_and_incomplete_retained_units',
+    )),
+    *('original_string_type_binding::member_type_transport::tests::' + name for name in (
+        'owned_class_member_transport_retains_exact_declared_graph_and_fresh_entry',
+        'source_canonical_looking_string_never_receives_class_name_transport',
+    )),
+    *('resolve::unit_imports::tests::' + name for name in (
+        'owned_class_formals_survive_unproved_native_parent_without_lexical_bypass',
+        'owned_class_formal_masks_refuse_changed_copied_and_cross_member_schemas',
+        'signature_imports_original_a170_raw_and_prepared_owner_identity',
+        'signature_imports_prepared_mismatch_and_stale_legacy_have_no_authority',
+        'scoped_formals_nearest_ambiguous_member_blocks_import_fallback',
+        'scoped_formals_class_method_and_enclosing_binders_keep_identity',
+        'scoped_formals_recurse_arrays_generic_arguments_and_constructor_params',
+        'scoped_formals_inherited_member_shadows_outer_binder_only_in_body',
+    )),
+    *('native_charset_constructor_effect::tests::' + name for name in (
+        'owned_charset_super_selection_publishes_only_possible_validation_effects',
+        'charset_effect_requires_fresh_unchanged_owned_constructor_body_and_header',
+        'source_charset_shadow_and_new_expression_cannot_borrow_native_super_effects',
+    )),
+    *('exception_plan::native_charset_constructor::tests::' + name for name in (
+        'owned_charset_super_validation_is_seeded_outside_constructor_body_catches',
+        'charset_validation_result_propagates_through_source_super_this_new_and_callers',
+        'charset_validation_seeds_refuse_unowned_changed_source_and_replaced_backends',
+    )),
+    'native_throwable_constructor_operation::tests::exact_original_native_descriptors_select_four_distinct_state_roles',
+    'native_throwable_constructor_operation::tests::current_backend_replacements_and_jvm_world_cannot_borrow_native_state_roles',
+    'native_throwable_constructor_operation::tests::source_targets_and_assertion_object_detail_do_not_become_cause_state_operations',
+    'usage::native_throwable_text_contracts::owned_initialization_keeps_selected_external_superclass_separate_from_native_readiness',
+]
+
+
 # Directional reference-view preparation; no normal producer/native acceptance.
 UNIT_ONLY_COHORTS.add('native-number-local-default-domain')
 COHORTS['native-number-local-default-domain'] = {}

@@ -1,3 +1,30 @@
+2026-12-06 CURRENT CHECKPOINT — HEX INCOMPLETE; XXHASH32 REQUESTED NEXT
+
+Read docs/commons-codec-hex-charset-effects-checkpoint.md first. Its R5 batch
+passes 26 compiler contracts, seven native/preservation cases, complete unchanged
+Hex closure compilation and all 15,935 strict Java/native observations. All source
+and producer guards match; all started children are reaped. Standalone tests use
+RUST_MIN_STACK=8388608. No active build is handed over by this checkpoint.
+
+Current CLI:
+/big/temp/codec-hex-charset-effects-build-20261206-r5/target/debug/new-java2rust
+SHA256 c31d8ea662e406f71b4359cc51ae07af22a37e5fcc1af2e69b65657934d0981b.
+Known SOURCE Charset still has five compile errors: base construction/readiness,
+owning source upcast, duplicate and ambiguous inherited text. Constructor Result
+disagreement is repaired. No custom Charset native support or whole-Hex completion
+is claimed. Base-entry plan and known-boundary documents link the latest evidence.
+
+USER REQUEST: switch to Commons Codec XXHash32, a bounded streaming-hash class.
+Objective saved in docs/commons-codec-xxhash32-delivery-goal.md. Goal service still
+has unfinished Hex and rejects create_goal; it exposes no objective replacement.
+User must clear it before installing XXHash32. Never mark Hex complete to switch.
+Preserve Hex work; do not silently expand the next packet beyond its verified
+XXHash32 closure. Establish the new packet baseline and rewrite audit first.
+
+Unrelated unverified array-erasure candidate and its verifier registration remain
+outside this batch, as does .tmp/. Heavy builds serial; large targets /big/temp.
+The following older epochs are historical, not current process/goal state.
+
 A1078 VERIFIED NATIVE TRANSLATOR CHECKPOINT — FULL RNG ACCEPTANCE NEXT
 /big/temp/java2rust-a1077-stream-contracts-native-r4 terminal
 PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE:47compiler +13nativePASS,
