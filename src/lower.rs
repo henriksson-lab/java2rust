@@ -102,6 +102,10 @@ mod native_charset_base;
 mod native_charset_text;
 #[path = "lower_native_charset_builtin.rs"]
 mod native_charset_builtin;
+#[path = "lower_native_byte_buffer_static.rs"]
+mod native_byte_buffer_static;
+#[path = "lower_source_constructor_storage.rs"]
+mod source_constructor_storage;
 #[path = "lower_source_throwable_upcast.rs"]
 mod source_throwable_upcast;
 #[path = "lower_native_throwable_text.rs"]
@@ -1457,7 +1461,27 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
 
     let suppressed_nested_type_simple_aliases =
         suppressed_nested_type_simple_aliases(program, &local_types);
-    for local_ty in &local_types {
+    for candidate in &local_types {
+        // Owned field/layout queries must borrow the actual capture-derived
+        // owner in its published current program, not this detached temporary
+        // used for inventory and fallback bookkeeping.
+        let mut published=None;
+        let mut pending=None;
+        for current in [ctx.support_local_type_program,ctx.program] {
+            match crate::original_java_authority::captured_local_emission_type(current,candidate) {
+                Ok(Some(owner))=>{published=Some(owner);break;},
+                Ok(None)=>{},
+                Err(reason)=>{pending=Some(reason);break;},
+            }
+        }
+        let owned=ctx.prepared_original_types.is_some_and(|prepared|prepared.has_owned_source_constant_authority());
+        if pending.is_some() || (owned && published.is_none()) {
+            let reason=pending.unwrap_or_else(||"owned local capture emission lacks its exact published compiler derivation".into());
+            diagnostics.error("source_constant_local_capture_emission_pending",reason.clone());
+            user_file.items.push(RustItem::Raw(compile_error_item_text(&reason)));
+            continue;
+        }
+        let local_ty=published.unwrap_or(candidate);
         lower_type(
             program,
             local_ty,
@@ -1540,15 +1564,20 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         }
     }
     let typed_text_support = runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeTextFacades);
+    // A method-local SOURCE class may own this root Rust spelling even
+    // though context type lookup cannot find it. The canonical native buffer
+    // remains available; only its optional compatibility alias yields.
+    let byte_buffer_runtime_alias = !support_item_declared_type_names(&user_file.items).contains("ByteBuffer");
     let declares_java_platform_facade_shadow = programs_declare_java_platform_facade_support_type(&[
         program, support_local_type_program, source_summary_type_program,
     ]);
     // This is declaration-namespace validation, not demand discovery. The
     // dependency came exclusively from committed typed producers above.
-    let typed_text_recipe = typed_text_support.then(|| crate::stdlib::java_platform_facade_support_item_with_profile(
+    let typed_text_recipe = typed_text_support.then(|| crate::stdlib::java_platform_facade_support_item_with_aliases(
         facts.java_string_identity_representation,
         find_context_type_decl_by_erased_name(ctx, "Charset").is_none(),
         facts.native_process_launch_profile.is_some(),
+        byte_buffer_runtime_alias,
     ));
     let typed_recipe_name_conflict = typed_text_recipe.as_ref().is_some_and(|recipe| {
         let runtime_names = support_item_declared_type_names(std::slice::from_ref(recipe));
@@ -1781,10 +1810,11 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     }
     record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_scalar_support");
     if uses_java_platform_facades {
-        file.items.push(typed_text_recipe.unwrap_or_else(|| crate::stdlib::java_platform_facade_support_item_with_profile(
+        file.items.push(typed_text_recipe.unwrap_or_else(|| crate::stdlib::java_platform_facade_support_item_with_aliases(
             facts.java_string_identity_representation,
             find_context_type_decl_by_erased_name(ctx, "Charset").is_none(),
             facts.native_process_launch_profile.is_some(),
+            byte_buffer_runtime_alias,
         )));
         if facts.java_string_identity_representation {
             file.items.push(java_string_path_arg_support_item());
@@ -13341,7 +13371,10 @@ fn wrap_bare_shared_constructor_for_assignment_slot(
     let Some(placement) = shared_assignment_slot_storage_placement(shape, ctx) else {
         return lowered;
     };
-    let value=wrap_bare_constructor_for_storage_placement(lowered, placement);
+    let value = match concrete_java_type_name(&shape.optional_element_type().unwrap_or_else(|| shape.java_ty.clone())) {
+        Some(owner) => source_constructor_storage::wrap(lowered, placement, owner, ctx),
+        None => wrap_bare_constructor_for_storage_placement(lowered, placement),
+    };
     // Publish only an actual owning SOURCE header produced at this boundary.
     // A Java `new` spelling or a slot that merely renders through Rc/Arc does
     // not prove that an arbitrary payload/temporary already owns that header.
@@ -13392,6 +13425,14 @@ fn wrap_bare_constructor_for_storage_placement(
     lowered: RustExpr,
     placement: crate::storage_strategy::StoragePlacement,
 ) -> RustExpr {
+    wrap_constructor_for_storage_placement(lowered, placement, &rust_expr_is_bare_constructor_call)
+}
+
+fn wrap_constructor_for_storage_placement(
+    lowered: RustExpr,
+    placement: crate::storage_strategy::StoragePlacement,
+    is_payload_constructor: &impl Fn(&RustExpr) -> bool,
+) -> RustExpr {
     // Nullability encloses the reference handle, never the source payload.
     // Preserve expression annotations while constructing that inner handle.
     if rust_expr_is_constructed_some(&lowered) {
@@ -13403,15 +13444,15 @@ fn wrap_bare_constructor_for_storage_placement(
             } => RustExpr::Shaped {
                 shape,
                 actual,
-                expr: Box::new(wrap_bare_constructor_for_storage_placement(
-                    *expr, placement,
+                expr: Box::new(wrap_constructor_for_storage_placement(
+                    *expr, placement, is_payload_constructor,
                 )),
             },
             RustExpr::Call { function, args } => RustExpr::Call {
                 function,
                 args: args
                     .into_iter()
-                    .map(|value| wrap_bare_constructor_for_storage_placement(value, placement))
+                    .map(|value| wrap_constructor_for_storage_placement(value, placement, is_payload_constructor))
                     .collect(),
             },
             other => other,
@@ -13441,7 +13482,7 @@ fn wrap_bare_constructor_for_storage_placement(
         {
             constructor = unwrapped;
         }
-        if rust_expr_is_bare_constructor_call(&constructor) {
+        if is_payload_constructor(&constructor) {
             return RustExpr::shaped(
                 RustExprShape::ResultPropagated,
                 crate::slot_render::storage_placement_construction_expr(
@@ -13451,7 +13492,7 @@ fn wrap_bare_constructor_for_storage_placement(
             );
         }
     }
-    if !rust_expr_is_bare_constructor_call(&lowered) {
+    if !is_payload_constructor(&lowered) {
         return lowered;
     }
     let propagated = crate::coercion::expr_is_result_propagated(&lowered);
@@ -19322,7 +19363,7 @@ fn lower_method(
     method: &MethodDecl,
     ctx: LowerCtx,
 ) -> RustFunction {
-    let effective_method = crate::inherited_members::method_with_synthesized_source_wildcard_params(
+    let effective_method = crate::inherited_members::method_with_synthesized_source_wildcard_params_cow(
         method,
         ty,
         &[
@@ -19331,7 +19372,7 @@ fn lower_method(
             ctx.source_summary_type_program,
         ],
     );
-    lower_method_with_exception_owner(program, ty, &effective_method, ty, method, ctx, None)
+    lower_method_with_exception_owner(program, ty, effective_method.as_ref(), ty, method, ctx, None)
 }
 
 fn source_method_can_drop_unused_private_receiver(
@@ -30744,10 +30785,14 @@ fn rust_expr_is_bare_constructor_call(expr: &RustExpr) -> bool {
 /// shared value, even though its syntax is still `Owner::new(...)`.
 fn source_constructor_result_needs_storage(expr: &RustExpr, owner: &str, ctx: LowerCtx) -> bool {
     !ctx.facts.constructor_self_escapes_for(owner)
-        && match expr.unshaped() {
+        && !emitted_source_type_for_fallibility_lookup(owner, ctx)
+            .is_some_and(|ty|source_constructor_owns_canonical_header(ty,ctx))
+        && (source_constructor_storage::is_payload_call(expr, owner, ctx)
+        ||
+        match expr.unshaped() {
             RustExpr::Try(inner) => rust_expr_is_bare_constructor_call(inner),
             _ => rust_expr_is_bare_constructor_call(expr),
-        }
+        })
 }
 
 fn return_expr_is_bare_current_self(expr: &Expr, target: &RustSlotShape, ctx: LowerCtx) -> bool {
@@ -35403,6 +35448,9 @@ fn plan_call_expr_with_lower_context<'a>(
     ctx: LowerCtx<'_>,
     env: &ShapeEnv,
 ) -> CallExprPlan<'a> {
+    if let Some(target) = native_byte_buffer_static::plan(receiver, name, args, resolved, env, ctx) {
+        return CallExprPlan::Target(target);
+    }
     if let Some(method)=initializer_selected_native_static_method(receiver,name,args,resolved,env,ctx){
         return CallExprPlan::Target(CallTargetPlan::NativeJavaStatic{method});
     }
@@ -41482,6 +41530,12 @@ fn lower_associated_facade_value_receiver_call(
     };
     // A qualified type expression must use the same selected associated ABI
     // as an imported owner. It is not a value receiver to evaluate or discard.
+    // Keep an authenticated native factory on its original call components.
+    // Rebinding its qualified TYPE token to a global leaf alias both loses
+    // current-site authority and can select a same-leaf SOURCE declaration.
+    if native_byte_buffer_static::plan(Some(receiver), name, args, resolved.as_ref(), env, ctx).is_some() {
+        return None;
+    }
     if matches!(receiver.as_ref(), Expr::FieldAccess(..))
         && let Some(qualified) = crate::stdlib::qualified_static_owner_java_name(receiver)
     {
@@ -56466,6 +56520,17 @@ fn numeric_operand_java_type(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Java
         )
     {
         return shape.java_ty;
+    }
+    if let Expr::Call { receiver,name,args,resolved,.. }=expr
+        && let Some(JavaType::Primitive(primitive))=crate::call_plan::external_call_java_return_type_with_args(
+            receiver.as_deref(),name,args,ctx.facts,ctx.external_index,env.type_env(),ctx.current_type,resolved.as_ref(),
+        )
+        && crate::types::is_numeric_primitive_type(primitive)
+    {
+        // A selected overload's logical primitive result owns promotion.
+        // Keep completion/coercion in the ordinary numeric lowering path;
+        // never infer this from an unrelated same-arity bulk overload.
+        return JavaType::Primitive(primitive);
     }
     if let Expr::Call {
         receiver,
@@ -96133,9 +96198,15 @@ fn lower_expr_for_slot_with_refinements(
         }
         _ => None,
     };
+    let construction_owner = slot_target_shape(&slot).and_then(|shape|
+        concrete_java_type_name(&shape.optional_element_type().unwrap_or_else(||shape.java_ty.clone()))
+            .map(str::to_owned));
     let lowered = lower_expr_for_slot_with_refinements_impl(expr, env, slot, ctx, refinements);
     match placement {
-        Some(placement) => wrap_bare_constructor_for_storage_placement(lowered, placement),
+        Some(placement) => match construction_owner {
+            Some(owner) => source_constructor_storage::wrap(lowered, placement, &owner, ctx),
+            None => wrap_bare_constructor_for_storage_placement(lowered, placement),
+        },
         None => lowered,
     }
 }
@@ -102700,7 +102771,7 @@ fn lower_selected_source_constructor_for_concrete_slot(
             // uppercase-name heuristic cannot certify (or recognize) it.
             crate::slot_render::storage_placement_construction_expr(placement,lowered)
         } else {
-            wrap_bare_constructor_for_storage_placement(lowered, placement)
+            source_constructor_storage::wrap(lowered, placement, type_name, ctx)
         };
         actual.native_allocation = target_shape.native_allocation;
     }

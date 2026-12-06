@@ -44,6 +44,66 @@ impl PreparedCurrentConstructorSelection<'_> {
     pub(crate) fn current_program(&self) -> &Program { self.current }
 }
 impl PreparedOriginalTypeUnits {
+    /// METHOD observation only across the compiler's sealed capture append.
+    /// The actual logical named owner must still have its complete registered
+    /// resolver image. No scope or captured constructor replay is returned.
+    pub(crate) fn capture_preserved_named_method_selection<'a>(
+        &'a self, current: &'a Program, owner: &TypeDecl, expr: &Expr,
+    ) -> Result<Option<PreparedCurrentMethodSelection<'a>>, String> {
+        let projection=crate::original_java_authority::current_capture_declaration_projection(current)?;
+        if owner.source_names.is_none()
+            || !projection.logical_owner(owner).is_some_and(|logical|std::ptr::eq(logical,owner))
+            || !self.matches_current_declaration_census(current)
+        {return Ok(None);}
+        let Expr::Call {origin,..}=expr else{return Ok(None);};
+        let Some(site)=origin.original_site() else{return Ok(None);};
+        let mut occurrences=0;
+        crate::semantic_analysis::walk_type_exprs(owner,&mut |candidate|
+            if std::ptr::eq(candidate,expr){occurrences+=1;});
+        if occurrences!=1{return Ok(None);}
+        let try_saved=|saved:&Program|->Result<bool,String>{
+            if !projection.shares_capture_universe(saved){return Ok(false);}
+            let Some(scope)=self.constructor_body_scope(saved)? else{return Ok(false);};
+            let matching=crate::original_java_authority::source_declaration_sites(saved)
+                .into_iter().map(|site|site.owner())
+                .filter(|candidate|candidate.source_names==owner.source_names).collect::<Vec<_>>();
+            if matching.len()!=1 || !crate::original_java_authority::exact_type_image(matching[0],owner){return Ok(false);}
+            let mut calls=0;
+            let mut selected=false;
+            let mut error=None;
+            crate::semantic_analysis::walk_type_exprs(matching[0],&mut |candidate|
+                if matches!(candidate,Expr::Call{origin,..} if origin.original_site()==Some(site))
+                    && crate::original_java_authority::exact_expr_image(candidate,expr){
+                    calls+=1;
+                    match scope.method_selection(matching[0],candidate) {
+                        Ok(Some(_))=>selected=true,
+                        Ok(None)=>{},
+                        Err(reason)=>error=Some(reason),
+                    }
+                });
+            if let Some(error)=error{return Err(error);}
+            Ok(calls==1&&selected)
+        };
+        let mut proved=false;
+        for saved in std::iter::once(&self.namespace).chain(self.inputs.iter()) {
+            if try_saved(saved)? {proved=true;break;}
+        }
+        if !proved {
+            let published=self.resolved_constructor_programs.lock()
+                .map_err(|_|"constructor resolver publication is poisoned")?
+                .iter().map(|(_,saved)|std::sync::Arc::clone(saved)).collect::<Vec<_>>();
+            for saved in &published {
+                if try_saved(saved)? {proved=true;break;}
+            }
+        }
+        if !proved{return Ok(None);}
+        // The saved ordinary scope selected this exact immutable catalogue
+        // site. Requery it independently of the borrowed snapshot lock; only
+        // original METHOD metadata escapes, never its body replay scope.
+        let Some(catalogue)=self.method_selections() else{return Ok(None);};
+        Ok(catalogue.selection_for_call_snapshot(site)?.map(|original|PreparedCurrentMethodSelection {original}))
+    }
+
     fn constructor_input_key(&self, input: &Program) -> Option<usize> {
         if exact_program_image(input,&self.namespace) { return Some(usize::MAX); }
         self.inputs.iter().position(|saved| exact_program_image(saved,input))

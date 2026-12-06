@@ -2846,8 +2846,24 @@ fn qualify_nested_block_types(
     direct_nested: &HashMap<String, String>,
     captured_type_params: &HashMap<String, CapturedInnerTypeParams>,
 ) {
+    // Local classes are lexical declarations, not compilation-unit aliases.
+    // Give each genuine declaration its own internal wire owner and publish
+    // that binding only from its declaration through the rest of this block.
+    // In particular a method-local ByteBuffer must not replace an imported
+    // java.nio.ByteBuffer in another method.
+    let mut visible = direct_nested.clone();
     for stmt in &mut block.statements {
-        qualify_nested_stmt_types(stmt, direct_nested, captured_type_params);
+        if let Stmt::LocalType(local) = stmt
+            && let Some(id) = local.original_declaration.as_ref()
+            && id.matches_type_declaration(local)
+        {
+            let raw = id.original_name().to_owned();
+            let wire = id.local_wire_name();
+            visible.insert(raw, wire.clone());
+            visible.insert(local.name.clone(), wire.clone());
+            local.name = wire;
+        }
+        qualify_nested_stmt_types(stmt, &visible, captured_type_params);
     }
 }
 
@@ -2954,7 +2970,7 @@ fn qualify_nested_stmt_types(
             }
         }
         Stmt::LocalType(local) => {
-            rewrite_type_decl_references(local, direct_nested, captured_type_params)
+            qualify_nested_type_names_for_type(local, direct_nested, captured_type_params)
         }
         Stmt::Block(body) | Stmt::LabeledBlock { body, .. } => {
             qualify_nested_block_types(body, direct_nested, captured_type_params)
@@ -13355,6 +13371,35 @@ fn collect_type_capability_facts_for_type(
             collect_type_capability_facts_for_type(nested, facts, &inferred_closed_nested_variants);
         }
     }
+    // Local declarations do not have a canonical SOURCE alias. Publish their
+    // actual, lexically qualified wire owner, including fieldless classes.
+    // The block walker intentionally does not descend into local bodies;
+    // recursively collecting that declaration handles its own nested scopes.
+    let mut local = |stmt: &Stmt| {
+        if let Stmt::LocalType(local) = stmt
+            && local.original_declaration.as_ref().is_some_and(|id|
+                id.matches_type_declaration(local) && local.name == id.local_wire_name())
+            && !facts.type_capability_overrides.iter().any(|row|
+                row.type_name == local.name && row.provenance == FactProvenance::ParsedSource)
+        { collect_type_capability_facts_for_type(local, facts, &[]); }
+    };
+    for member in &ty.members {
+        match member {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
+                if let Some(body) = &method.body { crate::semantic_analysis::walk_block_stmts(body, &mut local); }
+            }
+            Member::Constructor(ctor) => {
+                if let Some(body) = &ctor.body { crate::semantic_analysis::walk_block_stmts(body, &mut local); }
+            }
+            _ => {}
+        }
+    }
+    for block in &ty.static_init_blocks { crate::semantic_analysis::walk_block_stmts(&block.block, &mut local); }
+    crate::semantic_analysis::walk_type_exprs(ty, &mut |expr| {
+        if let Expr::Lambda { body: LambdaBody::Block(block), .. } = expr {
+            crate::semantic_analysis::walk_block_stmts(block, &mut local);
+        }
+    });
 }
 
 fn inferred_closed_nested_variants_for_type(ty: &TypeDecl) -> Vec<String> {
@@ -18928,3 +18973,7 @@ mod structured_capture_contracts;
 #[cfg(test)]
 #[path = "resolve_qualified_exception_catch_tests.rs"]
 mod qualified_exception_catch_contracts;
+
+#[cfg(test)]
+#[path = "resolve_local_wire_contracts.rs"]
+mod local_wire_contracts;

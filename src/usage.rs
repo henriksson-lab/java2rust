@@ -7357,9 +7357,14 @@ fn record_native_call_input_domains(
         let mut inspected = vec![receiver.as_ref()];
         inspected.extend(args.iter());
         let storage_types = native_storage_type_env(&inspected, facts, owner, types, context);
-        if let Some(abi) = crate::call_plan::facade_abi_for_receiver_call(
+        let selected_factory = context.program.zip(context.source_symbols.as_ref()
+            .and_then(|symbols| symbols.prepared_original_types()))
+            .and_then(|(program, prepared)| crate::native_byte_buffer_factory::in_program(
+                expr, owner, program, prepared, context.facts,
+            ));
+        if let Some(abi) = selected_factory.as_ref().map(|factory| factory.abi()).or_else(|| crate::call_plan::facade_abi_for_receiver_call(
             receiver, name, args, context.facts, &context.external_lookup, &storage_types,
-        )
+        ))
             && let Some(contract) = context.facts.native_argument_allocation_for_abi(abi)
         {
             for (index, path, placement) in &contract.arguments {

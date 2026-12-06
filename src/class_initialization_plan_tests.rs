@@ -973,6 +973,8 @@ fn qualification_target_matches(f: &OwnedSuperclassFixture, owner: &TypeDecl) ->
         original: declarations(&raw),
         scopes: OriginalTypeNameScopes::from_original_units(&[&raw]).unwrap(),
         prepared: Some(&f.prepared),
+        hierarchy: f.prepared.hierarchy_owner_scope(),
+        current_snapshot: false,
     };
     let raw_owner = namespace
         .original
@@ -1141,6 +1143,8 @@ fn recursive_header_target_matches(f: &OwnedSuperclassFixture, owner: &TypeDecl)
         original: declarations(&raw),
         scopes: OriginalTypeNameScopes::from_original_units(&[&raw]).unwrap(),
         prepared: Some(&f.prepared),
+        hierarchy: f.prepared.hierarchy_owner_scope(),
+        current_snapshot: false,
     };
     let original = namespace
         .original

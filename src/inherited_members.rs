@@ -1099,15 +1099,30 @@ pub(crate) fn method_with_synthesized_source_wildcard_params(
     emitted_owner: &TypeDecl,
     support_programs: &[&Program],
 ) -> MethodDecl {
+    method_with_synthesized_source_wildcard_params_cow(method, emitted_owner, support_programs)
+        .into_owned()
+}
+
+/// Preserve the actual declaration/body pointers when wildcard reification
+/// leaves the method untouched. A synthesized callable remains a separate
+/// owned declaration; this grants it no original-body replay authority.
+pub(crate) fn method_with_synthesized_source_wildcard_params_cow<'a>(
+    method: &'a MethodDecl,
+    emitted_owner: &TypeDecl,
+    support_programs: &[&Program],
+) -> std::borrow::Cow<'a, MethodDecl> {
     let (params, synthesized) =
         source_wildcard_input_reification(method, emitted_owner, support_programs);
+    if synthesized.is_empty() && params == method.params {
+        return std::borrow::Cow::Borrowed(method);
+    }
     let mut effective = method.clone();
     effective.params = params;
     for (name, bound) in synthesized {
         effective.type_params.push(name);
         effective.type_param_bounds.push(bound);
     }
-    effective
+    std::borrow::Cow::Owned(effective)
 }
 
 /// Capabilities demanded by the exact same captures as callable emission.
@@ -1598,6 +1613,32 @@ mod tests {
     use super::*;
     use crate::diagnostics::Span;
     use crate::java_ir::{Block, MethodDecl, PrimitiveType, TypeKind};
+
+    #[test]
+    fn wildcard_method_borrowing_keeps_unchanged_identity_and_real_synthesis_owned() {
+        let parsed = crate::parser::parse_java_source(
+            "class Model<T> {} class Owner { void plain(int value) {} void accept(Model<?> value) {} }",
+        );
+        assert!(!parsed.diagnostics.has_errors());
+        let program = &parsed.program;
+        let owner = &program.types[1];
+        let get = |name| owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == name => Some(method), _ => None,
+        }).unwrap();
+        let plain = get("plain");
+        let borrowed = method_with_synthesized_source_wildcard_params_cow(plain, owner, &[program]);
+        assert!(matches!(borrowed, std::borrow::Cow::Borrowed(_)));
+        assert!(std::ptr::eq(borrowed.as_ref(), plain));
+        let original = get("accept");
+        let synthesized = method_with_synthesized_source_wildcard_params_cow(original, owner, &[program]);
+        assert!(matches!(synthesized, std::borrow::Cow::Owned(_)));
+        assert_ne!(synthesized.params, original.params);
+        assert!(!synthesized.type_params.is_empty());
+        assert_eq!(synthesized.as_ref(), &method_with_synthesized_source_wildcard_params(original, owner, &[program]));
+        assert!(crate::original_java_authority::exact_block_image(
+            synthesized.body.as_ref().unwrap(), original.body.as_ref().unwrap(),
+        ));
+    }
 
     fn method(name: &str, params: Vec<JavaType>, rust_name: &str) -> Member {
         Member::Method(MethodDecl {

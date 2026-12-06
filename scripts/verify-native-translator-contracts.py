@@ -1845,6 +1845,66 @@ COHORTS['native-charset-reference-runtime'] = {
     'native_charset_reference_runtime_contracts': None,
     **COHORTS['native-charset-deferred-conversion'],
 }
+UNIT_ONLY_COHORTS.add('native-buffer-scalar-compiler')
+COHORTS['native-buffer-scalar-compiler'] = {}
+UNIT_CONTRACTS['native-buffer-scalar-compiler'] = [
+    'inherited_members::tests::wildcard_method_borrowing_keeps_unchanged_identity_and_real_synthesis_owned',
+    'lower::source_constructor_storage::tests::actual_local_and_lowercase_source_emission_allocates_one_canonical_handle',
+    'lower::source_constructor_storage::tests::source_payload_storage_is_owner_checked_idempotent_and_preserves_completion',
+    'call_plan::native_buffer_scalar_dispatch_contracts::exact_scalar_and_bulk_buffer_descriptors_select_distinct_real_runtime_calls',
+    'call_plan::native_buffer_scalar_dispatch_contracts::unimplemented_buffer_overloads_fail_closed_without_claiming_source_or_foreign_receivers',
+    'call_plan::native_buffer_scalar_dispatch_contracts::scalar_buffer_recipe_rejects_foreign_or_stale_resolved_metadata',
+    *('slot_render::native_byte_buffer_alias_render_contracts::' + name for name in (
+        'default_byte_buffer_qualified_owner_renders_same_carrier_and_null_borrow_slots',
+        'byte_buffer_alias_render_respects_source_foreign_and_selected_backends',
+        'intrinsic_byte_buffer_rendering_covers_generic_nullable_and_parameter_paths',
+        'source_byte_buffer_shadow_coexists_with_exact_native_qualified_carrier',
+    )),
+    'stdlib::native_byte_buffer_runtime_alias_contracts::optional_buffer_alias_preserves_legacy_runtime_and_canonical_carrier',
+    *('conversion_plan::native_shared_carrier_alias_contracts::' + name for name in (
+        'selected_native_carrier_alias_preserves_owned_temporary_and_nullable_borrows',
+        'native_alias_redundant_nominal_matrix_preserves_required_and_nullable_borrows',
+        'actual_solved_facade_formal_and_factory_keep_same_native_owner_with_nominal_receipt',
+        'native_carrier_alias_requires_current_typed_native_authority_and_exact_storage',
+        'native_alias_witness_requires_executable_instance_receiver_not_static_key',
+        'admitted_native_alias_family_requires_real_source_binder_alpha_hygiene',
+        'synthetic_unit_facade_conversion_remains_a_distinct_contract',
+    )),
+    *('original_java_authority::source_constants::tests::' + name for name in (
+        'source_constant_census_keeps_unreferenced_imported_runtime_and_raw_values_separate',
+        'source_constant_epoch_rejects_missing_duplicate_wrong_counts_and_type_payloads',
+        'source_constant_census_retains_unjoined_record_and_anonymous_scope_rows',
+        'source_constant_census_joins_ranking_enum_shapes_as_exact_nonconstants',
+        'source_constant_census_distinguishes_member_enum_constants_from_alias_and_scalar_fields',
+        'source_constant_census_joins_exact_local_class_fields_across_executable_scopes',
+    )),
+    *('original_java_authority::initializer_types::transport::constant_fields::tests::' + name for name in (
+        'constant_current_view_joins_explicit_values_through_preparation_merge_and_zero_field_units',
+        'constant_current_view_rejects_same_id_mutations_and_foreign_owned_execution',
+        'local_constant_fields_keep_exact_current_pointers_through_capture_publication',
+    )),
+    'original_java_authority::prepared_method_selection::tests::prepared_method_catalogue_retains_actual_super_source_overload_and_initializer_selections',
+    'original_java_authority::constructor_selection::prepared_tests::prepared_constructor_selections_retain_exact_overloads_contexts_and_chain_sites',
+    'original_java_authority::field_selection::prepared_tests::prepared_field_catalogue_retains_native_source_and_initializer_selections',
+    'original_java_authority::local_hierarchy::tests::owned_local_headers_keep_fieldless_identity_parents_and_written_selections',
+    'lower::native_throwable_constructor::emitting_program_contracts::native_throwable_new_uses_exact_emitting_program_when_capture_support_is_unpublished',
+    'resolve::local_wire_contracts::local_source_wire_binding_is_lexical_and_preserves_imported_native_owner',
+    *('lower::native_byte_buffer_static::tests::' + name for name in (
+        'actual_buffer_scalar_batch_preserves_native_factories_and_source_local_signature',
+        'imported_native_factory_outside_local_shadow_keeps_exact_owner_and_frame',
+        'native_factory_joins_actual_instance_initializer_frame_and_rejects_edits',
+    )),
+    *('class_initialization::plan::capture_projection_tests::' + name for name in (
+        'scalar_fixture_capture_projection_preserves_named_and_local_initialization_headers',
+        'fieldless_capture_headers_require_actual_sealed_roots_and_exact_current_image',
+    )),
+]
+COHORTS['native-buffer-scalar-runtime'] = {
+    'native_buffer_scalar_contracts': None,
+    'native_byte_buffer_original_contracts': None,
+    'native_byte_buffer_views_contracts': None,
+    **COHORTS['native-charset-reference-runtime'],
+}
 # Unchanged compiled producer; test/recipe-only native replay after the unit gate.
 COHORTS['native-unmodifiable-membership-runtime'] = dict(COHORTS['native-unmodifiable-membership'])
 UNIT_CONTRACTS['native-unmodifiable-membership'] = [
@@ -2229,6 +2289,8 @@ def main():
     parser.add_argument('--reuse-producer', type=Path, help='Authenticated normal pair; only reviewed test/recipe changes permitted')
     parser.add_argument('--check-only', action='store_true', help='Frozen cargo check only; produces no authenticated translator or runtime acceptance')
     parser.add_argument('--units-only', action='store_true', help='Frozen compiler unit host only; no normal producer or native acceptance')
+    parser.add_argument('--compiler-test-threads', type=int, choices=(1, 2), default=1,
+                        help='Compiler unit workers; two workers require the audited scalar-buffer cohort')
     parser.add_argument('--source-template', type=Path, help='Guarded terminal checkpoint; link identical frozen sources independently of producer selection')
     args = parser.parse_args()
     if args.cohort in UNIT_ONLY_COHORTS and not args.units_only:
@@ -2237,6 +2299,15 @@ def main():
         parser.error('--check-only cannot reuse an executable producer')
     if args.units_only and (args.check_only or args.reuse_producer or args.cohort not in UNIT_CONTRACTS):
         parser.error('--units-only requires a unit cohort and cannot combine with --check-only or --reuse-producer')
+    if args.compiler_test_threads != 1:
+        # Same frozen artifact passed all 38 cases serially and with two workers.
+        # Keep every other cohort/native host serial. Re-audit additions and any
+        # shared-state/temp-path changes before extending this recipe.
+        audited_names_sha256 = 'd3956e9a7f8ffb6b0c5511f8dc574b68ed97ae3ea5c5b825734e4311187743e6'
+        names = sorted(UNIT_CONTRACTS.get(args.cohort, ()))
+        if (not args.units_only or args.cohort != 'native-buffer-scalar-compiler'
+                or hashlib.sha256('\n'.join(names).encode()).hexdigest() != audited_names_sha256):
+            parser.error('two compiler workers require the exact audited scalar-buffer unit cohort')
     work = args.out.resolve(); build = args.build_root.resolve()
     if work.exists() or build.exists() or work == build or work.is_relative_to(build) or build.is_relative_to(work):
         parser.error('evidence and build directories must be distinct and fresh')
@@ -2276,6 +2347,8 @@ def main():
     result = dict(status='RUNNING', whole_cli_accepted=False, cohort=args.cohort,
         source=str(source), build_root=str(build), tools=tools, environment=env,
         roles={}, hosts={}, commands=[])
+    if args.units_only:
+        result['compiler_test_threads'] = args.compiler_test_threads
     if template:
         result['source_template'] = template_receipt
     proof = None
@@ -2341,7 +2414,8 @@ def main():
                 wanted = UNIT_CONTRACTS[args.cohort]
                 if not wanted or not set(wanted) <= set(catalogue((work/'compiler-unit-list.stdout').read_text())):
                     raise RuntimeError('compiler unit test census changed')
-                entry = run('compiler-units', [str(host), '--exact', *wanted, '--nocapture', '--test-threads=1'])
+                entry = run('compiler-units', [str(host), '--exact', *wanted, '--nocapture',
+                                             f'--test-threads={args.compiler_test_threads}'])
                 entry['verdict'] = verdict((work/'compiler-units.stdout').read_text(), wanted)
                 if not entry['verdict']['exact_nonzero_pass']:
                     raise RuntimeError('compiler unit exact verdict failed')

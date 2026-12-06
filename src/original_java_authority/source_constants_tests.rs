@@ -228,7 +228,7 @@ fn source_constant_epoch_rejects_missing_duplicate_wrong_counts_and_type_payload
 }
 
 #[test]
-fn source_constant_census_retains_unjoined_record_local_and_anonymous_scope_rows() {
+fn source_constant_census_retains_unjoined_record_and_anonymous_scope_rows() {
     let sources = [(
         "Scopes.java",
         "record RecordScope(int component) {static final int STATIC=11;} class Scopes { int field=1; Object make(){class Local {final int local=2;}return new Object(){final int anonymous=3;};}}",
@@ -324,5 +324,113 @@ fn source_constant_census_distinguishes_member_enum_constants_from_alias_and_sca
         scalar.value(),
         &SourceConstantValue::Constant(FieldConstantValue::Int(3))
     );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn source_constant_census_joins_exact_local_class_fields_across_executable_scopes() {
+    use crate::java_ir::{Expr,Member,Stmt};
+    let source = r#"class LocalFields {
+        int top = 1;
+        { class InInit { int seen; final int CONST = 2; } }
+        static { class InStatic { int seen; static final int CONST = 3; } }
+        LocalFields() { class InCtor { int seen; final int CONST = 5; } }
+        void first() { class Same { int seen; final int CONST = 7; int borrowed = top;
+            void nested() { class Deep { int seen; final int CONST = 11; } } } }
+        void second() { class Same { int seen; static final int CONST = 13; int borrowed = top; } }
+        Runnable field = () -> { class InField { int seen; final int CONST = 17; } };
+        void lambda() { Runnable value = () -> { class InLambda { int seen; final int CONST = 19; } }; }
+        void branches(int value) {
+            if (value > 0) { class InBranch { int seen; } }
+            for (int i=0;i<1;i++) { class InLoop { int seen; } }
+            switch (value) { case 0: { class InCase { int seen; } } break; default: break; }
+            try { class InTry { int seen; } } catch (RuntimeException error) { class InCatch { int seen; } }
+            finally { class InFinally { int seen; } }
+        }
+    }"#;
+    let sources = [("LocalFields.java",source)];
+    let (root,environment,paths,parsed) = owned(&sources);
+    assert!(!parsed[0].diagnostics.has_errors());
+    // These are actual parser/index records, not assumed local-scope lengths.
+    // They pinpoint the previously rejected field/method lambda owners.
+    let original_fields = raw_fields(&parsed[0].program);
+    for name in ["InField","InLambda"] {
+        let (owner,_,place) = original_fields.iter().find(|(owner,field,_)|owner.name == name && field.name == "seen").unwrap();
+        let place = place.as_ref().unwrap();
+        assert_eq!(place.lambdas.len(),1,"{name}");
+        let id = owner.original_declaration.as_ref().unwrap();
+        let parent = place.parent.original_declaration.as_ref().unwrap();
+        match place.region {
+            LocalRegion::Field(_) => assert!(!id.is_direct_type_child_of(parent),"the actual field lambda adds an authenticated ancestry frame"),
+            LocalRegion::Method(method) => assert!(!id.is_callable_type_child_of(parent,(method.span.start(),method.span.end())),"the actual method lambda adds an authenticated ancestry frame"),
+            _ => panic!("actual lambda region"),
+        }
+        let row = environment.source_constants.as_ref().unwrap().rows.iter().find(|row|row.owner_span == owner.span && row.java_name == "seen").unwrap();
+        assert_eq!(local_owner(&parsed[0],row,&original_fields).unwrap(),*id);
+    }
+    let census = product(environment.clone(),&paths,&parsed,&sources).unwrap();
+    let fields = census.units()[0].fields();
+    assert_eq!(fields.len(),26,"all original local and ordinary fields remain in the census");
+    let local = fields.iter().filter(|field|field.owner().original_name() != "LocalFields").collect::<Vec<_>>();
+    assert_eq!(local.len(),24);
+    for field in &local {
+        assert!(field.declaration().is_direct_field_of(field.owner()));
+        assert!(!field.owner_binary().is_empty());
+        if matches!(field.original().name.as_str(),"seen" | "borrowed") {
+            assert_eq!(field.value(),&SourceConstantValue::NotConstant);
+        }
+    }
+    for value in [2,3,5,7,11,13,17,19] {
+        assert!(local.iter().any(|field|field.original().name == "CONST"
+            && field.value() == &SourceConstantValue::Constant(FieldConstantValue::Int(value))));
+    }
+    let same = local.iter().filter(|field|field.owner().original_name() == "Same" && field.original().name == "seen").collect::<Vec<_>>();
+    assert_eq!(same.len(),2);
+    assert_ne!(same[0].owner(),same[1].owner());
+    assert_ne!(same[0].owner_binary(),same[1].owner_binary(),"retain compiler identities without deriving local ordinals");
+    for name in ["InInit","InStatic","InCtor","Deep","InField","InLambda","InBranch","InLoop","InCase","InTry","InCatch","InFinally"] {
+        assert!(local.iter().any(|field|field.owner().original_name() == name),"{name}");
+    }
+    let mut missing = environment.as_ref().clone();
+    let epoch = missing.source_constants.as_mut().unwrap();
+    let removed = epoch.rows.iter().position(|row|row.nesting == "LOCAL").unwrap();
+    epoch.rows.remove(removed);
+    assert!(product(Arc::new(missing),&paths,&parsed,&sources).is_err());
+    let mut duplicate = environment.as_ref().clone();
+    let epoch = duplicate.source_constants.as_mut().unwrap();
+    epoch.rows.push(epoch.rows.iter().find(|row|row.nesting == "LOCAL").unwrap().clone());
+    assert!(product(Arc::new(duplicate),&paths,&parsed,&sources).is_err());
+    let mut transplanted = environment.as_ref().clone();
+    let epoch = transplanted.source_constants.as_mut().unwrap();
+    let same = epoch.rows.iter().enumerate().filter(|(_,row)|row.nesting == "LOCAL" && row.java_name == "borrowed").map(|(i,_)|i).collect::<Vec<_>>();
+    let wrong = epoch.rows[same[1]].owner_span;
+    epoch.rows[same[0]].owner_span = wrong;
+    assert!(product(Arc::new(transplanted),&paths,&parsed,&sources).is_err(),"a genuine field cannot borrow another local owner's syntax");
+
+    fn local_in_method<'a>(program: &'a mut Program,name:&str) -> &'a mut TypeDecl {
+        let method = program.types[0].members.iter_mut().find_map(|member|match member {
+            Member::Method(method) if method.name == name => Some(method),_=>None,
+        }).unwrap();
+        let Stmt::LocalType(owner) = &mut method.body.as_mut().unwrap().statements[0] else {panic!("local class")};
+        owner
+    }
+    let mut forged = parsed.clone();
+    let donor = local_in_method(&mut forged[0].program,"second").members.iter().find_map(|member|match member {
+        Member::Field(field) if field.name == "borrowed" => field.initializer.clone(),_=>None,
+    }).unwrap();
+    assert!(matches!(donor,Expr::Var(..)));
+    let target = local_in_method(&mut forged[0].program,"first").members.iter_mut().find_map(|member|match member {
+        Member::Field(field) if field.name == "borrowed" => Some(field),_=>None,
+    }).unwrap();
+    target.initializer = Some(donor);
+    assert_eq!(forged[0].program,parsed[0].program,"Native value equality still ignores distinct FIELD metadata");
+    assert!(!exact_program_image(&forged[0].program,&parsed[0].program));
+    assert!(product(environment.clone(),&paths,&forged,&sources).is_err());
+    // Defense in depth: even an internally substituted census snapshot must
+    // replay the exact metadata image, rather than ordinary Native ProgramEq.
+    let mut context = environment.type_selection_context(&[(paths[0].clone(),OriginalTypeUnitRole::Primary,&parsed[0])]).unwrap();
+    context.units[0].program = forged[0].program.clone();
+    let inputs = [OriginalTypeSelectionInput {path:Some(&paths[0]),role:OriginalTypeUnitRole::Primary,source,program:&forged[0].program}];
+    assert!(context.validate_raw_units(&inputs).unwrap().source_constants().is_err());
     std::fs::remove_dir_all(root).unwrap();
 }

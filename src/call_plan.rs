@@ -1050,7 +1050,7 @@ pub enum NativeJavaInstanceMethod {
     FileExists,
     ReaderReady,
     ReaderReadLine,
-    BufferPut,
+    UnsupportedBufferOperation,
     StringReplace,
     StringReplaceFirst,
     StringReplaceAll,
@@ -1894,6 +1894,69 @@ pub(crate) fn external_constructor_is_modeled(
         .is_some()
         || (!facts.disable_builtin_external_packs
             && crate::external_packs::external_constructor_for(type_name, &arg_types).is_some())
+}
+
+/// Logical return typing when the actual operands are available. An arity
+/// overlay cannot distinguish get(int) from get(byte[]), or any other pair
+/// of overloads with different primitive/reference results. This selects the
+/// existing effective typed effect; it grants no invocation/backend ABI.
+pub(crate) fn external_call_java_return_type_with_args(
+    receiver: Option<&Expr>, name: &str, args: &[Expr], facts: &FactSet,
+    external_index: &ExternalFactLookupIndex<'_>, types: &TypeEnv,
+    current_type: Option<&str>, resolved: Option<&ResolvedCall>,
+) -> Option<JavaType> {
+    let receiver_ty=receiver.map(|receiver|infer_expr_type(receiver,types));
+    let owner=external_call_receiver_type_key_with_index(
+        receiver,name,args.len(),facts,external_index,types,current_type,
+    )?;
+    let actual_arguments=inferred_argument_java_types(args,types);
+    let arguments=if let Some(call)=resolved {
+        if !call.invocation_is_consistent() || call.arg_target_types.len()!=args.len()
+            || !matches!(call.kind,CallKind::Instance|CallKind::Static)
+            || owner.as_deref().is_none_or(|owner|
+                crate::stdlib::canonical_external_receiver_type_key(owner)
+                    !=crate::stdlib::canonical_external_receiver_type_key(&call.declaring_type))
+        {return None;}
+        if call.arg_target_types!=actual_arguments {
+            // Use selected formals only when the current physical recipe
+            // independently proves the strict primitive Java adaptation.
+            let abi=facts.facade_abi_for_external_call(owner.as_deref()?,name,args.len(),&actual_arguments)?;
+            let declared=abi.key.params().iter().map(|pattern|match pattern {
+                TypePattern::Exact(key)=>Some(crate::parser::parse_hierarchy_type(key.as_str())),_=>None,
+            }).collect::<Option<Vec<_>>>()?;
+            if declared!=call.arg_target_types || !actual_arguments.iter().zip(&declared).all(|(a,b)|match(a,b){
+                (JavaType::Primitive(a),JavaType::Primitive(b))=>a==b||crate::types::primitive_widens_to(*a,*b),_=>false,
+            }){return None;}
+        }
+        call.arg_target_types.clone()
+    }else{actual_arguments};
+    let effect=external_index.external_api_effect_for_call(owner.as_deref(),name,&arguments)?;
+    if effect.provenance==FactProvenance::BuiltinExternalModel {
+        // A builtin result type belongs to its selected owner, just like its
+        // executable facade. Broad external leaf aliases are not proof for a
+        // foreign/SOURCE class or a lexical type parameter.
+        let declared=effect.receiver_type.as_deref()?;
+        let selected=owner.as_deref()?;
+        if crate::stdlib::canonical_external_receiver_type_key(declared)
+            != crate::stdlib::canonical_external_receiver_type_key(selected)
+            || java_type_owner_is_parsed_source(selected,types,facts)
+            || receiver_ty.as_ref().and_then(|ty|java_type_name(crate::types::without_nullable(ty))).is_some_and(|name|
+                types.is_type_parameter_name(name)
+                    || types.is_type_parameter_name(name.split('.').next().unwrap_or(name))
+                    || types.local_type_prefix_blocks(name.split('.').next().unwrap_or(name))
+                    || java_type_owner_is_parsed_source(name,types,facts))
+        {return None;}
+        if let Some(call)=resolved {
+            let abi=facts.facade_abi_for_external_call(selected,name,args.len(),&arguments)?;
+            if abi.provenance!=effect.provenance
+                || java_type_owner_is_parsed_source(&call.declaring_type,types,facts)
+                || !(call.rust_name==crate::parser::to_snake_case(name)
+                    || abi.rust_path.rsplit("::").next()==Some(call.rust_name.as_str()))
+                || (call.kind==CallKind::Static)!=(abi.receiver==ReceiverAbi::AssociatedFunction)
+            {return None;}
+        }
+    }
+    Some(crate::types::receiver_generic_return_type(receiver_ty.as_ref(),effect.return_type.clone()?))
 }
 
 pub(crate) fn external_call_lowered_type_with_external_index(
@@ -3408,6 +3471,9 @@ fn retarget_call_target_with_facade_abi_args<'a>(
     external_index: &ExternalFactLookupIndex<'_>,
     types: &TypeEnv,
 ) -> CallTargetPlan<'a> {
+    if matches!(target,CallTargetPlan::NativeJavaInstance {
+        method: NativeJavaInstanceMethod::UnsupportedBufferOperation, ..
+    }) { return target; }
     if !matches!(
         target,
         CallTargetPlan::FallbackReceiver { .. } | CallTargetPlan::ExternalFacadeReceiver { .. }
@@ -4502,6 +4568,10 @@ fn plan_call_target_with_external_index_impl<'a>(
     external_index: &ExternalFactLookupIndex<'_>,
     types: &TypeEnv,
 ) -> CallTargetPlan<'a> {
+    if let Some(receiver) = receiver
+        && let Some(refusal) = native_buffer_operation_plan(receiver,name,arg_count,args,resolved,facts,types)
+    { return refusal; }
+
     if matches!(receiver, Some(Expr::Super))
         && let Some(call) = resolved
         && matches!(call.kind, CallKind::Instance)
@@ -6377,6 +6447,83 @@ pub(crate) fn java_type_owner_is_parsed_source(
     })
 }
 
+/// Native buffer overloads are selected by actual parameter descriptors. The
+/// legacy arity-only facade fallback cannot distinguish get(int)/get(byte[])
+/// or scalar put from its array/buffer overloads.
+fn native_buffer_operation_plan<'a>(
+    receiver: &'a Expr, name: &str, arg_count: usize, args: Option<&[Expr]>,
+    resolved: Option<&ResolvedCall>, facts: &FactSet, types: &TypeEnv,
+) -> Option<CallTargetPlan<'a>> {
+    if !matches!(name,"put" | "get") { return None; }
+    let inferred = infer_expr_type(receiver,types);
+    let ty = crate::types::optional_element_type(&inferred).unwrap_or(inferred);
+    let JavaType::Named { name: owner, args: parameters } = &ty else { return None; };
+    if !parameters.is_empty() || types.is_type_parameter_name(owner)
+        || types.is_type_parameter_name(owner.split('.').next().unwrap_or(owner))
+        || types.local_type_prefix_blocks(owner.split('.').next().unwrap_or(owner))
+        || java_type_owner_is_parsed_source(owner,types,facts)
+    { return None; }
+    let byte = match owner.as_str() {
+        "ByteBuffer" | "java.nio.ByteBuffer" | "JavaNioByteBuffer" => true,
+        "CharBuffer" | "java.nio.CharBuffer" | "JavaNioCharBuffer" => false,
+        _ => return None,
+    };
+    if !crate::native_operation_backend::default_owner(owner,facts)
+        || resolved.is_some_and(|call| java_type_owner_is_parsed_source(&call.declaring_type,types,facts))
+    { return None; }
+    let declaring_family = |declared: &str| if byte {
+        matches!(declared,"ByteBuffer" | "java.nio.ByteBuffer" | "JavaNioByteBuffer")
+    } else { matches!(declared,"CharBuffer" | "java.nio.CharBuffer" | "JavaNioCharBuffer") };
+    // A simple TYPE token still obeys its exact import/namespace binding. A
+    // foreign import cannot borrow the builtin's same-leaf scalar ABI.
+    if types.static_type_alias(owner).is_some_and(|alias| !declaring_family(alias)) { return None; }
+    let selected_types = match resolved {
+        Some(call) if call.invocation_is_consistent() && call.kind == CallKind::Instance
+            && declaring_family(&call.declaring_type)
+            && call.arg_target_types.len() == arg_count => Some(call.arg_target_types.clone()),
+        Some(_) => None,
+        None if arg_count == 0 => Some(Vec::new()),
+        None => args.map(|args|args.iter().map(|arg|infer_expr_type(arg,types)).collect::<Vec<_>>()),
+    };
+    let actual_types = selected_types.as_deref().unwrap_or(&[]);
+    // Explicit provider replacements keep their own dispatch and ABI. This
+    // guard owns only the current default native operation.
+    if !crate::native_operation_backend::default_member(owner,name,arg_count,actual_types,facts) { return None; }
+    let element = if byte { PrimitiveType::Byte } else { PrimitiveType::Char };
+    let recipe = match (name,actual_types) {
+        ("get",[]) if arg_count == 0 => Some((if byte {"JavaNioByteBuffer::get"} else {"CharBuffer::get"},
+            Vec::new(),Vec::new(),true)),
+        ("get",[JavaType::Primitive(PrimitiveType::Int)]) => Some((if byte {"JavaNioByteBuffer::get_at"} else {"CharBuffer::get_index"},
+            vec![TypePattern::exact("int")],vec![FacadeSlot::Owned],false)),
+        ("put",[JavaType::Primitive(actual)]) if *actual == element => Some((if byte {"JavaNioByteBuffer::put"} else {"CharBuffer::put_char"},
+            vec![TypePattern::exact(if byte {"byte"} else {"char"})],vec![FacadeSlot::Owned],true)),
+        ("get",[actual]) if byte && matches!(crate::types::without_nullable(actual),JavaType::Array(element)
+            if **element == JavaType::Primitive(PrimitiveType::Byte)) => Some(("JavaNioByteBuffer::get_array",
+                vec![TypePattern::exact("byte[]")],vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))],true)),
+        _ => None,
+    };
+    if selected_types.is_some()
+        && let Some((path,patterns,slots,mutates_receiver)) = recipe
+        && resolved.is_none_or(|call| call.rust_name == name || path.rsplit("::").next() == Some(call.rust_name.as_str()))
+        && let Some(abi) = facts.facade_abi_for_external_call(owner,name,arg_count,actual_types)
+        && abi.provenance == FactProvenance::BuiltinExternalModel
+        && abi.key.kind() == crate::facts::CallableKind::Method
+        && declaring_family(abi.key.owner_type()) && abi.key.member_name() == name
+        && matches!(abi.key.staticness(),Staticness::Instance | Staticness::Unknown)
+        && abi.key.params() == patterns && abi.rust_path == path
+        && abi.receiver == ReceiverAbi::BorrowedSelf && abi.args == slots
+        && abi.return_slot == FacadeSlot::Owned && abi.result == ResultAbi::ResultWrapped
+        && abi.borrow_source.is_none() && abi.borrowed_return_recovery.is_none()
+    {
+        return Some(CallTargetPlan::ExternalFacadeReceiver {
+            receiver, rust_path:abi.rust_path.clone(), receiver_abi:abi.receiver, result_abi:abi.result,
+            mutates_receiver, noop_facade_method_call:false, receiver_type:owner.clone(),
+            method_name:name.into(),arg_count,
+        });
+    }
+    Some(CallTargetPlan::NativeJavaInstance { receiver, method: NativeJavaInstanceMethod::UnsupportedBufferOperation })
+}
+
 fn plan_native_java_receiver_call<'a>(
     receiver: &'a Expr,
     name: &str,
@@ -6505,9 +6652,6 @@ fn plan_native_java_receiver_call<'a>(
             if arg_count == 0 && is_reader_receiver(name) =>
         {
             NativeJavaInstanceMethod::ReaderReadLine
-        }
-        (JavaType::Named { name, .. }, "put") if arg_count == 1 && is_buffer_receiver(name) => {
-            NativeJavaInstanceMethod::BufferPut
         }
         (JavaType::Primitive(source), "byteValue" | "byte_value") if arg_count == 0 => {
             NativeJavaInstanceMethod::PrimitiveNumberValue {
@@ -6819,15 +6963,7 @@ fn is_reader_receiver(name: &str) -> bool {
     )
 }
 
-fn is_buffer_receiver(name: &str) -> bool {
-    matches!(
-        crate::stdlib::canonical_external_receiver_type_key(name)
-            .rsplit('.')
-            .next()
-            .unwrap_or(name),
-        "ByteBuffer" | "CharBuffer"
-    )
-}
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NativeQueueReceiverKind {
@@ -14241,3 +14377,179 @@ mod stream_iterator_contracts;
 #[cfg(test)]
 #[path = "call_plan_source_abi_tests.rs"]
 mod source_abi_contracts;
+
+#[cfg(test)]
+mod native_buffer_scalar_dispatch_contracts {
+    use super::*;
+
+    fn target<'a>(receiver: &'a Expr, name: &'a str, args: &'a [Expr], facts: &FactSet, types: &TypeEnv) -> CallTargetPlan<'a> {
+        plan_call_target_with_external_index_and_args(Some(receiver),name,args,None,facts,&facts.external_lookup_index(),types)
+    }
+    fn variable(name: &str) -> Expr { Expr::Var(name.into(),Default::default()) }
+    fn path(target: &CallTargetPlan<'_>) -> String {
+        match target { CallTargetPlan::ExternalFacadeReceiver { rust_path, .. } => rust_path.clone(),
+            _ => panic!("expected exact native facade, got {target:?}") }
+    }
+
+    #[test]
+    fn exact_scalar_and_bulk_buffer_descriptors_select_distinct_real_runtime_calls() {
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let mut types = TypeEnv::new();
+        types.insert_local("buffer",crate::parser::parse_type("java.nio.ByteBuffer"));
+        types.insert_local("chars",crate::parser::parse_type("java.nio.CharBuffer"));
+        types.insert_local("index",JavaType::Primitive(PrimitiveType::Int));
+        types.insert_local("byte",JavaType::Primitive(PrimitiveType::Byte));
+        types.insert_local("char",JavaType::Primitive(PrimitiveType::Char));
+        types.insert_local("array",JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte))));
+        let (receiver,chars) = (variable("buffer"),variable("chars"));
+        let (index,byte,char,array) = ([variable("index")],[variable("byte")],[variable("char")],[variable("array")]);
+        assert_eq!(path(&target(&receiver,"get",&[],&facts,&types)),"JavaNioByteBuffer::get");
+        assert_eq!(path(&target(&receiver,"get",&index,&facts,&types)),"JavaNioByteBuffer::get_at");
+        assert_eq!(path(&target(&receiver,"get",&array,&facts,&types)),"JavaNioByteBuffer::get_array");
+        assert_eq!(path(&target(&receiver,"put",&byte,&facts,&types)),"JavaNioByteBuffer::put");
+        assert_eq!(path(&target(&chars,"get",&[],&facts,&types)),"CharBuffer::get");
+        assert_eq!(path(&target(&chars,"get",&index,&facts,&types)),"CharBuffer::get_index");
+        assert_eq!(path(&target(&chars,"put",&char,&facts,&types)),"CharBuffer::put_char");
+        let lookup=facts.external_lookup_index();
+        assert_eq!(external_call_java_return_type_with_args(Some(&receiver),"get",&index,&facts,&lookup,&types,None,None),
+            Some(JavaType::Primitive(PrimitiveType::Byte)));
+        assert_eq!(external_call_java_return_type_with_args(Some(&receiver),"get",&array,&facts,&lookup,&types,None,None),
+            Some(crate::parser::parse_type("java.nio.ByteBuffer")));
+        let narrow_index=[Expr::Cast {origin:Default::default(),ty:JavaType::Primitive(PrimitiveType::Byte),expr:Box::new(Expr::Literal(crate::java_ir::Literal::Int(2)))}];
+        let formal=ResolvedCall {invocation:None,declaring_type:"java.nio.ByteBuffer".into(),rust_name:"get".into(),
+            kind:CallKind::Instance,type_args:vec![],return_type:JavaType::Primitive(PrimitiveType::Byte),
+            arg_target_types:vec![JavaType::Primitive(PrimitiveType::Int)],arg_coercions:vec![]};
+        assert_eq!(path(&native_buffer_operation_plan(&receiver,"get",1,Some(&narrow_index),Some(&formal),&facts,&types).unwrap()),"JavaNioByteBuffer::get_at");
+        assert_eq!(external_call_java_return_type_with_args(Some(&receiver),"get",&narrow_index,&facts,&lookup,&types,None,Some(&formal)),Some(JavaType::Primitive(PrimitiveType::Byte)));
+        for axis in 0..4 {
+            let mut stale=formal.clone();match axis {
+                0=>stale.declaring_type="foreign.ByteBuffer".into(),
+                1=>stale.kind=CallKind::Static,
+                2=>stale.rust_name="put".into(),
+                _=>stale.arg_target_types=vec![crate::parser::parse_type("byte[]")],
+            }
+            assert!(external_call_java_return_type_with_args(Some(&receiver),"get",&narrow_index,&facts,&lookup,&types,None,Some(&stale)).is_none(),"stale selected formal axis {axis}");
+        }
+        let mut foreign=types.clone();
+        foreign.insert_local("buffer",crate::parser::parse_type("foreign.ByteBuffer"));
+        assert!(external_call_java_return_type_with_args(Some(&receiver),"get",&index,&facts,&lookup,&foreign,None,None).is_none());
+        let mut binder=types.clone();
+        binder.insert_local("buffer",crate::parser::parse_type("T"));
+        binder.insert_type_param_bound("T",crate::parser::parse_type("java.nio.ByteBuffer"));
+        assert!(external_call_java_return_type_with_args(Some(&receiver),"get",&index,&facts,&lookup,&binder,None,None).is_none());
+        let parsed_source=crate::parser::parse_java_source(r#"class ByteBuffer {String get(int index){return "";}}"#);
+        assert!(!parsed_source.diagnostics.has_errors());
+        let mut source=facts.clone();source.extend_from(crate::resolve::declaration_facts_from_program(&parsed_source.program));
+        let source_lookup=source.external_lookup_index();
+        let mut source_types=types.clone();source_types.insert_local("buffer",crate::parser::parse_type("ByteBuffer"));
+        assert!(external_call_java_return_type_with_args(Some(&receiver),"get",&index,&source,&source_lookup,&source_types,None,None).is_none());
+        let mut provider=facts.clone();
+        for (parameters,result) in [(&index[..],PrimitiveType::Byte),(&array[..],PrimitiveType::Long)] {
+            let args=parameters.iter().map(|arg|infer_expr_type(arg,&types)).collect::<Vec<_>>();
+            let mut effect=facts.external_api_effect_for_call(Some("java.nio.ByteBuffer"),"get",&args).unwrap().clone();
+            effect.receiver_type=Some("foreign.Reader".into());effect.method_name="read".into();
+            effect.return_type=Some(JavaType::Primitive(result));effect.provenance=FactProvenance::UserOverride;
+            provider.external_api_effect_facts.push(effect);
+        }
+        let reader=variable("reader");
+        let mut provider_types=types.clone();provider_types.insert_local("reader",crate::parser::parse_type("foreign.Reader"));
+        let provider_lookup=provider.external_lookup_index();
+        assert_eq!(external_call_java_return_type_with_args(Some(&reader),"read",&index,&provider,&provider_lookup,&provider_types,None,None),Some(JavaType::Primitive(PrimitiveType::Byte)));
+        assert_eq!(external_call_java_return_type_with_args(Some(&reader),"read",&array,&provider,&provider_lookup,&provider_types,None,None),Some(JavaType::Primitive(PrimitiveType::Long)));
+        let lowered = crate::call_lowering::apply_call_target_with_facts(&target(&receiver,"put",&byte,&facts,&types),
+            Some(crate::rust_ir::RustExpr::Var("actual_receiver".into())),
+            vec![crate::rust_ir::RustExpr::Var("actual_byte".into())],&facts);
+        let emitted = crate::emit::emit_expr(&lowered);
+        assert_eq!(emitted.matches("actual_receiver").count(),1,"{emitted}");
+        assert_eq!(emitted.matches("actual_byte").count(),1,"{emitted}");
+        assert_eq!(emitted,"actual_receiver.put(actual_byte)");
+        assert!(!emitted.contains("let _ ="),"{emitted}");
+    }
+
+    #[test]
+    fn unimplemented_buffer_overloads_fail_closed_without_claiming_source_or_foreign_receivers() {
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let mut types = TypeEnv::new();
+        types.insert_local("buffer",crate::parser::parse_type("ByteBuffer"));
+        types.insert_local("array",JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte))));
+        let receiver = variable("buffer"); let args = [variable("array")];
+        let rejected = target(&receiver,"put",&args,&facts,&types);
+        assert!(matches!(rejected,CallTargetPlan::NativeJavaInstance {method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..}));
+        let emitted = crate::emit::emit_expr(&crate::call_lowering::apply_call_target_with_facts(&rejected,
+            Some(crate::rust_ir::RustExpr::Var("receiver".into())),vec![crate::rust_ir::RustExpr::Var("array".into())],&facts));
+        assert!(emitted.contains("compile_error!") && !emitted.contains("let _ ="),"{emitted}");
+        let mut missing = facts.clone();
+        missing.facade_abi_facts.retain(|row| row.rust_path != "JavaNioByteBuffer::put");
+        types.insert_local("byte",JavaType::Primitive(PrimitiveType::Byte));
+        assert!(matches!(target(&receiver,"put",&[variable("byte")],&missing,&types),CallTargetPlan::NativeJavaInstance {method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..}));
+        for foreign in ["foreign.ByteBuffer","foreign.CharBuffer"] {
+            types.insert_local("buffer",crate::parser::parse_type(foreign));
+            assert!(native_buffer_operation_plan(&receiver,"put",1,Some(&args),None,&facts,&types).is_none());
+            assert!(plan_native_java_receiver_call(&receiver,"put",1,None,&types,&facts).is_none());
+        }
+        types.insert_local("buffer",crate::parser::parse_type("foreign.CharBuffer"));
+        assert!(!matches!(target(&receiver,"position",&[],&facts,&types),
+            CallTargetPlan::ExternalFacadeReceiver { ref rust_path, .. }
+                if rust_path == "CharBuffer::position"));
+        types.insert_local("buffer",crate::parser::parse_type("java.nio.CharBuffer"));
+        assert_eq!(path(&target(&receiver,"position",&[],&facts,&types)),"CharBuffer::position");
+        types.insert_local("buffer",crate::parser::parse_type("ByteBuffer"));
+        types.insert_type_param_bound("ByteBuffer",crate::parser::parse_type("Object"));
+        assert!(native_buffer_operation_plan(&receiver,"put",1,Some(&args),None,&facts,&types).is_none());
+        let mut prefix = TypeEnv::new();
+        prefix.insert_local("buffer",crate::parser::parse_type("java.nio.ByteBuffer"));
+        prefix.insert_type_param_bound("java",crate::parser::parse_type("Object"));
+        assert!(native_buffer_operation_plan(&receiver,"put",1,Some(&args),None,&facts,&prefix).is_none());
+        let mut imported = TypeEnv::new();
+        imported.insert_local("buffer",crate::parser::parse_type("ByteBuffer"));
+        imported.insert_local("byte",JavaType::Primitive(PrimitiveType::Byte));
+        imported.insert_static_type_alias("ByteBuffer","foreign.ByteBuffer");
+        let scalar = [variable("byte")];
+        assert!(native_buffer_operation_plan(&receiver,"put",1,Some(&scalar),None,&facts,&imported).is_none());
+        assert!(!matches!(target(&receiver,"put",&scalar,&facts,&imported),
+            CallTargetPlan::ExternalFacadeReceiver {ref rust_path,..} if rust_path == "JavaNioByteBuffer::put"));
+        imported.insert_static_type_alias("ByteBuffer","java.nio.ByteBuffer");
+        assert_eq!(path(&target(&receiver,"put",&scalar,&facts,&imported)),"JavaNioByteBuffer::put");
+        imported.insert_local("buffer",crate::parser::parse_type("JavaNioByteBuffer"));
+        imported.insert_static_type_alias("ByteBuffer","foreign.ByteBuffer");
+        assert_eq!(path(&target(&receiver,"put",&scalar,&facts,&imported)),"JavaNioByteBuffer::put",
+            "an unrelated simple import cannot shadow the actual runtime ABI owner");
+        let mut source = facts.clone();
+        let mut source_row = source.type_capability_overrides.iter().find(|row|row.type_name == "ByteBuffer").unwrap().clone();
+        source_row.provenance = FactProvenance::ParsedSource;
+        source.type_capability_overrides.push(source_row);
+        let mut source_types = TypeEnv::new(); source_types.insert_local("buffer",crate::parser::parse_type("ByteBuffer"));
+        assert!(native_buffer_operation_plan(&receiver,"put",1,Some(&args),None,&source,&source_types).is_none());
+    }
+    #[test]
+    fn scalar_buffer_recipe_rejects_foreign_or_stale_resolved_metadata() {
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let mut types = TypeEnv::new();
+        types.insert_local("buffer",crate::parser::parse_type("java.nio.ByteBuffer"));
+        types.insert_local("index",JavaType::Primitive(PrimitiveType::Int));
+        let receiver = variable("buffer"); let args = [variable("index")];
+        let genuine = ResolvedCall {
+            invocation:None,declaring_type:"java.nio.ByteBuffer".into(),rust_name:"get".into(),
+            kind:CallKind::Instance,type_args:vec![],return_type:JavaType::Primitive(PrimitiveType::Byte),
+            arg_target_types:vec![JavaType::Primitive(PrimitiveType::Int)],arg_coercions:vec![],
+        };
+        let selected = native_buffer_operation_plan(&receiver,"get",1,Some(&args),Some(&genuine),&facts,&types).unwrap();
+        assert_eq!(path(&selected),"JavaNioByteBuffer::get_at");
+        for axis in 0..4 {
+            let mut changed = genuine.clone();
+            match axis {
+                0 => changed.declaring_type = "foreign.Other".into(),
+                1 => changed.declaring_type = "java.nio.CharBuffer".into(),
+                2 => changed.rust_name = "put".into(),
+                _ => changed.kind = CallKind::Static,
+            }
+            assert!(matches!(native_buffer_operation_plan(&receiver,"get",1,Some(&args),Some(&changed),&facts,&types),
+                Some(CallTargetPlan::NativeJavaInstance {method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..})),"axis{axis}");
+        }
+        let mut zero = genuine;
+        zero.arg_target_types.clear(); zero.declaring_type = "foreign.Other".into();
+        assert!(matches!(native_buffer_operation_plan(&receiver,"get",0,Some(&[]),Some(&zero),&facts,&types),
+            Some(CallTargetPlan::NativeJavaInstance {method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..})));
+    }
+
+}

@@ -267,6 +267,7 @@ pub mod rewrite;
 mod runtime_class;
 mod runtime_class_origin;
 mod native_byte_buffer_class_evidence;
+mod native_byte_buffer_factory;
 mod native_charset_class_metadata;
 mod native_charset_original_provider;
 mod native_charset_builtin_producer;
@@ -2526,21 +2527,21 @@ fn translate_parsed_source_with_context(
 }
 
 fn program_with_synthetic_local_capture_types(program: Program, facts: &FactSet) -> Program {original_java_authority::capture_initializer_program(program,facts)}
-pub(crate) fn program_with_synthetic_local_capture_types_implementation(mut program: Program, facts: &FactSet) -> Program {
+pub(crate) fn program_with_synthetic_local_capture_types_implementation(mut program: Program, facts: &FactSet) -> (Program, Vec<(TypeDecl, TypeDecl)>) {
     let mut emitted = BTreeSet::new();
     let mut local_types = Vec::new();
     for ty in &program.types {
         collect_synthetic_local_capture_types_from_type(ty, facts, &mut emitted, &mut local_types);
     }
-    program.types.extend(local_types);
-    program
+    program.types.extend(local_types.iter().map(|(_, derived)| derived.clone()));
+    (program, local_types)
 }
 
 fn collect_synthetic_local_capture_types_from_type(
     ty: &TypeDecl,
     facts: &FactSet,
     emitted: &mut BTreeSet<String>,
-    out: &mut Vec<TypeDecl>,
+    out: &mut Vec<(TypeDecl, TypeDecl)>,
 ) {
     for member in &ty.members {
         match member {
@@ -2566,7 +2567,7 @@ fn collect_synthetic_local_capture_types_from_block(
     block: &Block,
     facts: &FactSet,
     emitted: &mut BTreeSet<String>,
-    out: &mut Vec<TypeDecl>,
+    out: &mut Vec<(TypeDecl, TypeDecl)>,
 ) {
     for stmt in &block.statements {
         collect_synthetic_local_capture_types_from_stmt(stmt, facts, emitted, out);
@@ -2577,7 +2578,7 @@ fn collect_synthetic_local_capture_types_from_stmt(
     stmt: &Stmt,
     facts: &FactSet,
     emitted: &mut BTreeSet<String>,
-    out: &mut Vec<TypeDecl>,
+    out: &mut Vec<(TypeDecl, TypeDecl)>,
 ) {
     match stmt {
         Stmt::LocalType(local) => {
@@ -2587,9 +2588,9 @@ fn collect_synthetic_local_capture_types_from_stmt(
                     owner.kind == facts::CaptureOwnerKind::LocalClass
                         && owner.name.as_deref() == Some(local.name.as_str())
                 })
-                && let Some(local) = local_type_with_synthetic_capture_constructor(local, owner)
+                && let Some(derived) = local_type_with_synthetic_capture_constructor(local, owner)
             {
-                out.push(local);
+                out.push((local.clone(), derived));
             }
         }
         Stmt::If {

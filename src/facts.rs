@@ -4474,10 +4474,24 @@ impl ExternalTypeNameSetIndex {
     }
 }
 
-/// New runtime-owned StringReader operations have a closed Java owner pair.
-/// Legacy package-leaf facade aliases are not operation authority for another
-/// qualified StringReader. Provider rows keep their existing selection rules.
+/// Runtime-owned operations cannot borrow authority from another package's
+/// same-named class. Explicit provider rows keep their own selection rules.
 fn builtin_facade_operation_owner_is_eligible(fact: &FacadeAbiFact, query_owner: &str) -> bool {
+    if fact.provenance == FactProvenance::BuiltinExternalModel
+        && fact.key.kind() == CallableKind::Method
+    {
+        match fact.key.owner_type() {
+            "ByteBuffer" | "java.nio.ByteBuffer" | "JavaNioByteBuffer"
+                if matches!(fact.key.member_name(), "get" | "put") => {
+                return matches!(query_owner, "ByteBuffer" | "java.nio.ByteBuffer" | "JavaNioByteBuffer");
+            }
+            "CharBuffer" | "java.nio.CharBuffer" | "JavaNioCharBuffer"
+                if matches!(fact.key.member_name(), "get" | "put" | "position") => {
+                return matches!(query_owner, "CharBuffer" | "java.nio.CharBuffer" | "JavaNioCharBuffer");
+            }
+            _ => {}
+        }
+    }
     if fact.provenance == FactProvenance::BuiltinExternalModel
         && fact.key.kind() == CallableKind::Method
         && matches!(fact.key.owner_type(), "StringReader" | "java.io.StringReader")

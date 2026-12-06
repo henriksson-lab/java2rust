@@ -63,6 +63,8 @@ use crate::source_input::{LoadedSourcePlan, SourceEncoding};
 mod initializer_types;
 pub use initializer_types::{OriginalInitializerId,InitializerProgramContext};
 pub(crate) use initializer_types::{CurrentSourceConstants, current_source_constants};
+pub(crate) use initializer_types::captured_local_emission_type;
+pub(crate) use initializer_types::{CurrentCaptureDeclarationProjection, SourceDeclarationSite, current_capture_declaration_projection, source_declaration_sites};
 pub(crate) use initializer_types::{prepare_source_symbol_program,prepare_source_symbol_names,materialize_source_class_initializers,prepare_resolver_declaration_surface,assign_source_local_bindings,prepare_resolver_declaration_names};
 pub(crate) use initializer_types::{initializer_summary_declarations,normalize_initializer_optional,assign_initializer_context_names,capture_initializer_program,lift_initializer_anonymous,resolve_initializer_program,CurrentInitializerTypeScope,ResolverInitializerPermit,ResolverInitializerExpressionSite,ResolverInitializerOwner,ResolverInitializerScope,current_initializer_scope,has_exact_raw_binding as initializer_has_exact_raw_type_binding,InitializerTypeContext,OriginalInitializerTypeSelection,bind_original_raw_units,prepare_initializer_unit,prepare_initializer_unit_with_scopes,normalize_initializer_binders,normalize_initializer_duplicate_names,merge_initializer_units};
 
@@ -81,6 +83,24 @@ impl OriginalDeclarationId {
     pub(crate) fn original_source_arc(&self)->Arc<str> { self.unit.clone() }
     /// Original declaration spelling; this syntax identity grants no authority.
     pub(crate) fn original_name(&self)->&str { &self.raw_name }
+    /// Deterministic internal spelling only. This is neither a Java binary
+    /// name nor permission to publish, allocate or execute the declaration.
+    pub(crate) fn local_wire_name(&self)->String {
+        use sha2::Digest;
+        let mut digest=sha2::Sha256::new();
+        digest.update(b"java2rust/local-type-wire/v1\0");
+        for value in [self.unit.as_ref(),self.kind.as_str(),self.raw_name.as_str()] {
+            digest.update((value.len() as u64).to_le_bytes());
+            digest.update(value.as_bytes());
+        }
+        digest.update((self.start as u64).to_le_bytes());
+        digest.update((self.end as u64).to_le_bytes());
+        for owner in &self.lexical_owners {
+            digest.update((owner.len() as u64).to_le_bytes());
+            digest.update(owner.as_bytes());
+        }
+        format!("__java_local_type_{:x}",digest.finalize())
+    }
     pub(crate) fn matches_declaration_span(&self,span:crate::diagnostics::Span)->bool{self.start==span.start()&&self.end==span.end()}
     /// Exact parser site/kind only. Wire names can change; syntax identity does
     /// not publish a local canonical name or endorse a transformed body.
@@ -3152,6 +3172,7 @@ struct OriginalTypeSelectionUnitSnapshot {
     constructors: Vec<OriginalConstructorTypeSelections>,
     anonymous: Vec<OriginalAnonymousTypeSelections>,
     hierarchy:Vec<OriginalHierarchyHeader>,
+    local_hierarchy:Vec<local_hierarchy::LocalHeader>,
     hierarchy_anonymous:Vec<OriginalAnonymousClassId>,
     initializers:Vec<initializer_types::InitializerSelection>,
     callables:Vec<callable_types::CallableBodySelection>,
@@ -3180,7 +3201,7 @@ impl OriginalHierarchyHeader {
 #[derive(Debug,Clone,PartialEq)]
 struct OriginalHierarchyUnit {
     path:PathBuf,role:OriginalTypeUnitRole,source:String,package:Option<String>,imports:Vec<crate::java_ir::ImportDecl>,
-    headers:Vec<OriginalHierarchyHeader>,anonymous:Vec<OriginalAnonymousClassId>,
+    headers:Vec<OriginalHierarchyHeader>,locals:Vec<local_hierarchy::LocalHeader>,anonymous:Vec<OriginalAnonymousClassId>,
 }
 #[derive(Debug,Clone,PartialEq)]
 pub(crate) struct VerifiedOriginalHierarchyOwners { environment:Arc<VerifiedOriginalEnvironment>,units:Vec<OriginalHierarchyUnit> }
@@ -3231,6 +3252,9 @@ impl VerifiedOriginalHierarchyOwners {
         Ok(PreparedOriginalHierarchyOwners{raw:self.clone(),inputs:inputs.iter().map(|(p,_,_)|(*p).clone()).collect()})
     }
 }
+#[path="original_java_authority/local_hierarchy.rs"]
+mod local_hierarchy;
+pub(crate) use local_hierarchy::OriginalLocalHierarchyHeader;
 impl PreparedOriginalHierarchyOwners {
     pub(crate) fn selected_owner(&self,unit:&crate::java_ir::Program,ty:&crate::java_ir::TypeDecl,
         relation:OriginalHierarchyRelation,ordinal:usize,written:&crate::java_ir::JavaType)->Option<&OriginalHierarchySelectedOwner>{
@@ -3315,7 +3339,7 @@ impl<'a> OriginalTypeSelectionCensus<'a> {
     pub(crate) fn hierarchy_owners(&self)->Arc<VerifiedOriginalHierarchyOwners>{
         Arc::new(VerifiedOriginalHierarchyOwners{environment:self.context.environment.clone(),units:self.association.iter().map(|index|{
             let unit=&self.context.units[*index];OriginalHierarchyUnit{path:unit.path.clone(),role:unit.role,source:unit.source.clone(),
-                package:unit.program.package.clone(),imports:unit.program.imports.clone(),headers:unit.hierarchy.clone(),anonymous:unit.hierarchy_anonymous.clone()}
+                package:unit.program.package.clone(),imports:unit.program.imports.clone(),headers:unit.hierarchy.clone(),locals:unit.local_hierarchy.clone(),anonymous:unit.hierarchy_anonymous.clone()}
         }).collect()})
     }
     pub fn unit(&self, index: usize) -> Option<OriginalTypeSelectionUnit<'a>> {
@@ -3644,7 +3668,7 @@ impl VerifiedOriginalEnvironment {
             if !unit.original_syntax.valid_syntax||unit.diagnostics.has_errors()||reparsed.diagnostics.has_errors()||!exact_program_image(&unit.program,&reparsed.program)||unit.original_syntax!=reparsed.original_syntax{
                 return Err("original TYPE context requires exact raw parser products".into());
             }
-            let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),captures_value_origins:unit.original_syntax.captures_value_origins(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new(),anonymous:Vec::new(),hierarchy:Vec::new(),hierarchy_anonymous:unit.original_syntax.anonymous_classes.clone(),initializers:Vec::new(),callables:Vec::new()};
+            let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),captures_value_origins:unit.original_syntax.captures_value_origins(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new(),anonymous:Vec::new(),hierarchy:Vec::new(),local_hierarchy:Vec::new(),hierarchy_anonymous:unit.original_syntax.anonymous_classes.clone(),initializers:Vec::new(),callables:Vec::new()};
             for original in initializer_types::raw_initializer_values(&unit.program) {
                 if let Some(selection)=self.join_initializer(&path,&unit.original_syntax,&original) {
                     snapshot.initializers.push(selection);
@@ -3716,6 +3740,7 @@ impl VerifiedOriginalEnvironment {
                 snapshot.anonymous.push(scope);
             }
             self.collect_hierarchy_headers(&path,&unit.original_syntax,&unit.program.types,&mut Vec::new(),units,&mut snapshot.hierarchy);
+            snapshot.local_hierarchy=local_hierarchy::collect(self,&path,&unit.original_syntax,&unit.program,units);
             snapshots.push(snapshot);
         }
         if used.iter().ne(self.sources.keys()){return Err("original TYPE source census mismatch".into());}
@@ -4281,7 +4306,7 @@ mod named_method_receipt_contracts {
             source: SOURCE.into(), captures_value_origins: parsed.original_syntax.captures_value_origins(), program: parsed.program, fields: vec![],
             methods: originals.into_iter().map(|original| OriginalMethodTypeSelections {
                 original, result: None, parameters: vec![], locals: BTreeMap::new(),
-            }).collect(), constructors: vec![], anonymous: vec![], hierarchy: vec![], hierarchy_anonymous: vec![],
+            }).collect(), constructors: vec![], anonymous: vec![], hierarchy: vec![], local_hierarchy:vec![], hierarchy_anonymous: vec![],
             initializers: Vec::new(),callables:Vec::new(),
         };
         for query in &queries {

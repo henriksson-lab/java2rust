@@ -9022,6 +9022,13 @@ mod native_shared_carrier_alias_contracts {
     #[test]
     fn selected_native_carrier_alias_preserves_owned_temporary_and_nullable_borrows() {
         let facts = crate::stdlib::rust_stdlib_signature_facts();
+        // ABI equality remains independently checked after canonical runtime
+        // rendering; dropping the legacy short alias cannot justify a facade.
+        for owner in ["ByteBuffer","java.nio.ByteBuffer"] {
+            assert_eq!(crate::slot_render::rust_type_for_slot_with_facts(
+                &shape(owner,false,OwnershipShape::Owned),&facts),
+                crate::rust_ir::RustType::Named("JavaNioByteBuffer".into()));
+        }
         for (from, to) in [("java.nio.ByteBuffer", "ByteBuffer"), ("ByteBuffer", "java.nio.ByteBuffer")] {
             for (source_null, target_null, ownership) in [
                 (false, false, OwnershipShape::Owned), (false, true, OwnershipShape::Owned),

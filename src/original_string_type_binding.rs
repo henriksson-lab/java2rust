@@ -2247,34 +2247,49 @@ impl PreparedOriginalTypeUnits {
     /// rename an original declaration in the replay universe. Emission roles
     /// remain separate; this comparison grants no body/physical ABI authority.
     pub(crate) fn matches_current_declaration_census(&self, current: &Program) -> bool {
-        type Named = (crate::original_java_authority::OriginalDeclarationId, String, String);
-        type Anonymous = (crate::original_java_authority::OriginalAnonymousClassId, String);
-        fn visit(saved: &PreparedOriginalTypeUnits, owner: &TypeDecl,
-            named: &mut Vec<Named>, anonymous: &mut Vec<Anonymous>) -> bool {
-            if let Some(names) = &owner.source_names {
-                let Some(id) = &names.original_declaration else { return false; };
-                named.push((id.clone(), names.canonical.clone(), names.binary.clone()));
-            } else if saved.contains_current_anonymous_type(owner) {
-                let origin = owner.compiler_anonymous_origin.as_ref().expect("validated origin");
-                anonymous.push((origin.original().clone(), owner.name.clone()));
-            } else { return false; }
-            owner.members.iter().all(|member| match member {
-                Member::Type(child) => visit(saved, child, named, anonymous), _ => true,
-            })
-        }
-        fn same_unique<T: PartialEq>(expected: &[T], current: &[T]) -> bool {
-            expected.len() == current.len() && expected.iter().all(|value|
-                expected.iter().filter(|other| *other == value).count() == 1
-                    && current.iter().filter(|other| *other == value).count() == 1)
-        }
-        let (mut expected, mut expected_anonymous) = (Vec::new(), Vec::new());
-        for unit in &self.inputs {
-            if !unit.types.iter().all(|owner| visit(self, owner, &mut expected, &mut expected_anonymous)) { return false; }
-        }
-        let (mut actual, mut actual_anonymous) = (Vec::new(), Vec::new());
-        current.types.iter().all(|owner| visit(self, owner, &mut actual, &mut actual_anonymous))
-            && same_unique(&expected, &actual)
-            && same_unique(&expected_anonymous, &actual_anonymous)
+        use crate::original_java_authority::{source_declaration_sites,current_capture_declaration_projection,SourceDeclarationSite};
+        // Ordinary declaration identity remains independent of body replay.
+        // Only extra unnamed roots need an exact capture continuation to
+        // quotient their compiler-derived occurrences.
+        let needs_projection=current.types.iter().any(|owner|owner.source_names.is_none()&&owner.compiler_anonymous_origin.is_none());
+        let projection=if needs_projection {
+            match current_capture_declaration_projection(current){Ok(view)=>Some(view),Err(_)=>return false}
+        }else{None};
+        let unprojected=source_declaration_sites(current);
+        let expected=self.inputs.iter().flat_map(source_declaration_sites).collect::<Vec<_>>();
+        let actual=projection.as_ref().map(|view|view.declarations()).unwrap_or(unprojected.as_slice());
+        let same_identity=|left:&SourceDeclarationSite<'_>,right:&SourceDeclarationSite<'_>| {
+            let (left,right)=(left.owner(),right.owner());
+            match (&left.compiler_anonymous_origin,&right.compiler_anonymous_origin) {
+                (Some(left),Some(right))=>left.original()==right.original(),
+                (None,None)=>left.original_declaration.as_ref().or_else(||left.source_names.as_ref().and_then(|names|names.original_declaration.as_ref()))
+                    .is_some_and(|id|Some(id)==right.original_declaration.as_ref().or_else(||right.source_names.as_ref().and_then(|names|names.original_declaration.as_ref()))),
+                _=>false,
+            }
+        };
+        let same=|left:&SourceDeclarationSite<'_>,right:&SourceDeclarationSite<'_>| {
+            if !left.same_position(right){return false;}
+            let (left,right)=(left.owner(),right.owner());
+            if left.kind!=right.kind || left.span!=right.span{return false;}
+            match (&left.source_names,&right.source_names) {
+                (Some(left),Some(right))=>left.original_declaration.is_some()
+                    &&left.original_declaration==right.original_declaration
+                    &&left.canonical==right.canonical&&left.binary==right.binary,
+                (None,None)=>match (&left.compiler_anonymous_origin,&right.compiler_anonymous_origin) {
+                    (Some(a),Some(b))=>a.original()==b.original() &&left.name==right.name
+                        &&self.contains_current_anonymous_type(right),
+                    (None,None)=>left.original_declaration.as_ref().is_some_and(|id|
+                        id.matches_type_declaration(left)&&Some(id)==right.original_declaration.as_ref()
+                            &&id.matches_type_declaration(right)),
+                    _=>false,
+                },
+                _=>false,
+            }
+        };
+        expected.len()==actual.len() && expected.iter().all(|saved|
+            expected.iter().filter(|other|same_identity(saved,other)).count()==1
+                &&actual.iter().filter(|other|same_identity(saved,other)).count()==1
+                &&actual.iter().any(|other|same(saved,other)))
     }
     pub(crate) fn selected_original_method(
         &self,

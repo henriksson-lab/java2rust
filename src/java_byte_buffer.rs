@@ -120,6 +120,31 @@ impl JavaNioByteBuffer {
         state.position = end;
         Ok(self.clone())
     }
+    /// Relative scalar reads and writes advance the original buffer cursor only
+    /// after a successful backing access. Clones remain aliases of that cursor.
+    pub fn get(&self) -> Result<i8, JavaException> {
+        let mut state = self.state.lock().expect("Java byte buffer mutex poisoned");
+        if state.position == state.limit {
+            return Err(JavaException::from_constructor("java.nio.BufferUnderflowException", None, None));
+        }
+        let value = state.bytes.lock().expect("Java byte array mutex poisoned")
+            [state.offset + state.position];
+        state.position += 1;
+        Ok(value)
+    }
+    pub fn get_at(&self, index: i32) -> Result<i8, JavaException> {
+        let state = self.state.lock().expect("Java byte buffer mutex poisoned");
+        if index < 0 || index as usize >= state.limit {
+            return Err(JavaException::new("IndexOutOfBoundsException",
+                format!("Index {} out of bounds for length {}",index,state.limit)));
+        }
+        let value = state.bytes.lock().expect("Java byte array mutex poisoned")
+            [state.offset + index as usize];
+        Ok(value)
+    }
+    pub fn put(&self, value: i8) -> Result<Self, JavaException> {
+        self.put_octets(&[value as u8])
+    }
     pub fn put_int(&self, value: i32) -> Result<Self, JavaException> {
         self.put_octets(&value.to_be_bytes())
     }
@@ -417,9 +442,58 @@ impl std::fmt::Display for JavaNioByteBuffer {
         )
     }
 }
-pub type ByteBuffer = JavaNioByteBuffer;
 impl JavaReferenceIdentity for JavaNioByteBuffer {
     fn java_reference_identity(&self) -> *const () {
         std::sync::Arc::as_ptr(&self.state) as *const ()
+    }
+}
+
+#[cfg(test)]
+mod java_byte_buffer_scalar_contracts {
+    use super::*;
+
+    #[test]
+    fn scalar_access_preserves_backing_cursor_views_and_fluent_identity() {
+        let array = std::sync::Arc::new(std::sync::Mutex::new(vec![10i8,20,30,40]));
+        let owner = JavaNioByteBuffer::wrap_range(Some(&array),1,2).unwrap();
+        let alias = owner.clone();
+        let returned = owner.put(-7).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&owner.state,&returned.state));
+        assert_eq!(alias.position(),2);
+        assert_eq!(*array.lock().unwrap(),vec![10,-7,30,40]);
+        assert_eq!(owner.get_at(0).unwrap(),10, "absolute index is not relative to position");
+        assert_eq!(owner.position(),2);
+        let slice = owner.slice();
+        assert_eq!(slice.get_at(0).unwrap(),30, "slices retain their backing offset");
+        assert_eq!(slice.get().unwrap(),30);
+        assert_eq!(slice.position(),1);
+        assert_eq!(owner.position(),2, "view cursors are distinct");
+        assert_eq!(owner.get().unwrap(),30);
+        assert_eq!(alias.position(),3);
+    }
+
+    #[test]
+    fn scalar_failures_preserve_bytes_and_cursor_and_readonly_precedes_overflow() {
+        let owner = JavaNioByteBuffer::allocate(1).unwrap();
+        owner.put(7).unwrap();
+        assert!(owner.put(8).unwrap_err().is_instance(&["java.nio.BufferOverflowException"]));
+        assert!(owner.get().unwrap_err().is_instance(&["java.nio.BufferUnderflowException"]));
+        for index in [-1,1] {
+            let error = owner.get_at(index).unwrap_err();
+            assert!(error.is_instance(&["IndexOutOfBoundsException"]));
+            let expected = format!("Index {} out of bounds for length 1", index)
+                .encode_utf16().collect::<Vec<_>>();
+            assert_eq!(error.message().java_text_view().units(), expected.as_slice());
+        }
+        assert_eq!(owner.position(),1);
+        assert_eq!(owner.get_at(0).unwrap(),7);
+        let readonly = owner.as_read_only_buffer();
+        assert!(readonly.put(9).unwrap_err().is_instance(&["java.nio.ReadOnlyBufferException"]));
+        assert_eq!(readonly.position(),1);
+        assert_eq!(owner.get_at(0).unwrap(),7);
+        let direct = JavaNioByteBuffer::allocate_direct(1).unwrap();
+        direct.put(-128).unwrap();
+        direct.set_position(0).unwrap();
+        assert_eq!(direct.get().unwrap(),-128);
     }
 }

@@ -1,5 +1,7 @@
 #[path="native_url_runtime.rs"]
 mod native_url_runtime;
+#[path = "native_buffer_scalar_facts.rs"]
+mod native_buffer_scalar_facts;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -4201,6 +4203,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             FacadeSlot::Owned,
         ));
     }
+    native_buffer_scalar_facts::add(facts);
     for owner in ["ByteBuffer", "java.nio.ByteBuffer", "JavaNioByteBuffer"] {
         facts
             .type_capability_overrides
@@ -11694,6 +11697,14 @@ pub(crate) fn java_native_reflection_support_item() -> crate::rust_ir::RustItem 
 
 pub(crate) fn java_native_url_runtime_support_item() -> crate::rust_ir::RustItem {native_url_runtime::support_item()}
 pub(crate) fn java_platform_facade_support_item_with_profile(lossless: bool, charset_alias: bool, native_url: bool) -> crate::rust_ir::RustItem {
+    java_platform_facade_support_item_with_aliases(lossless, charset_alias, native_url, true)
+}
+
+/// The physical native carriers are independent of optional convenience names
+/// in the emitted module. Callers reserve aliases against actual SOURCE items.
+pub(crate) fn java_platform_facade_support_item_with_aliases(
+    lossless: bool, charset_alias: bool, native_url: bool, byte_buffer_alias: bool,
+) -> crate::rust_ir::RustItem {
     let mut text = [
         r#"#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct CharSequence {
@@ -11871,115 +11882,7 @@ impl JavaAppendValue for &CharSequence {
 fn into_java_append_string(self) -> JavaUtf16 { ({ self.to_string() }).into() }
 }
 
-#[derive(Clone, Debug)]
-pub struct CharBuffer {
-    state: std::sync::Arc<std::sync::Mutex<JavaCharBufferState>>,
-}
-
-#[derive(Debug)]
-struct JavaCharBufferState {
-    value: std::sync::Arc<std::sync::Mutex<Vec<JavaCodeUnit>>>,
-    position: usize,
-    limit: usize,
-}
-
-impl PartialEq for CharBuffer {
-    fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.state, &other.state)
-            || self.readable_string() == other.readable_string()
-    }
-}
-impl Eq for CharBuffer {}
-impl std::hash::Hash for CharBuffer {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::hash::Hash::hash(&self.readable_string(), state);
-    }
-}
-
-impl Default for CharBuffer {
-    fn default() -> Self { Self::allocate(0).expect("zero CharBuffer capacity") }
-}
-
-impl CharBuffer {
-    pub fn allocate(capacity: i32) -> Result<Self, JavaException> {
-        if capacity < 0 {
-            return Err(JavaException::new("IllegalArgumentException", "capacity < 0".to_string()));
-        }
-        let capacity = capacity as usize;
-        Ok(Self { state: std::sync::Arc::new(std::sync::Mutex::new(JavaCharBufferState {
-            value: std::sync::Arc::new(std::sync::Mutex::new(vec![JavaCodeUnit(0); capacity])), position: 0, limit: capacity,
-        })) })
-    }
-
-    pub fn flip(&self) -> Self {
-        {
-            let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            state.limit = state.position;
-            state.position = 0;
-        }
-        self.clone()
-    }
-
-    pub fn remaining(&self) -> i32 {
-        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.limit.saturating_sub(state.position) as i32
-    }
-
-    pub fn has_remaining(&self) -> bool { self.remaining() > 0 }
-
-    pub fn length(&self) -> i32 { self.remaining() }
-    pub fn to_string(&self) -> JavaString { JavaString::from_payload(self.readable_string()) }
-    pub fn char_at(&self, index: i32) -> JavaCodeUnit {
-        self.char_at_result(index).unwrap_or_else(|error| panic!("uncaught Java exception: {:?}", error))
-    }
-    pub fn char_at_result(&self, index: i32) -> Result<JavaCodeUnit, JavaException> {
-        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if index < 0 || index as usize >= state.limit - state.position {
-            return Err(JavaException::new("IndexOutOfBoundsException", "CharBuffer index out of bounds".to_string()));
-        }
-        let data = state.value.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        Ok(data[state.position + index as usize])
-    }
-    pub fn sub_sequence(&self, start: i32, end: i32) -> Self {
-        self.sub_sequence_result(start, end).unwrap_or_else(|error| panic!("uncaught Java exception: {:?}", error))
-    }
-    pub fn sub_sequence_result(&self, start: i32, end: i32) -> Result<Self, JavaException> {
-        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if start < 0 || end < start || end as usize > state.limit - state.position {
-            return Err(JavaException::new("IndexOutOfBoundsException", "CharBuffer sequence range out of bounds".to_string()));
-        }
-        // A subsequence is a new buffer object/cursor over the original data.
-        Ok(Self { state: std::sync::Arc::new(std::sync::Mutex::new(JavaCharBufferState {
-            value: state.value.clone(), position: state.position + start as usize, limit: state.position + end as usize,
-        })) })
-    }
-
-    fn readable_string(&self) -> JavaUtf16 {
-        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let data = state.value.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        JavaUtf16::from_units(data[state.position..state.limit].iter().map(|unit| unit.0).collect())
-    }
-}
-
-impl JavaReferenceIdentity for CharBuffer {
-    fn java_reference_identity(&self) -> *const () { std::sync::Arc::as_ptr(&self.state) as *const () }
-}
-impl JavaTextView for CharBuffer {
-    fn java_text_view(&self) -> std::borrow::Cow<'_, JavaUtf16> { std::borrow::Cow::Owned(self.readable_string()) }
-    fn java_text_length(&self) -> i32 { self.remaining() }
-}
-
-impl JavaAppendValue for CharBuffer {
-fn into_java_append_string(self) -> JavaUtf16 { self.readable_string() }
-}
-
-impl JavaAppendValue for &CharBuffer {
-fn into_java_append_string(self) -> JavaUtf16 { self.readable_string() }
-}
-
-impl JavaAppendValue for &mut CharBuffer {
-fn into_java_append_string(self) -> JavaUtf16 { self.readable_string() }
-}
+__JAVA_CHAR_BUFFER_RUNTIME__
 
 /// Invocation capability of Java's Appendable interface. The interface result
 /// is a nullable reference, independently of the concrete receiver type.
@@ -17276,6 +17179,7 @@ pub mod logger {
         include_str!("java_charset_original.rs"),
         include_str!("java_float_parse.rs"),
     ].concat()
+        .replace("__JAVA_CHAR_BUFFER_RUNTIME__", include_str!("java_char_buffer.rs"))
         .replace("__JAVA_CHARSET_ORIGINAL_TEXT_VALUE__", if lossless {
             "self.to_string()"
         } else { "String::from_utf16_lossy(&self.java_object_to_string_utf16())" })
@@ -17310,11 +17214,45 @@ pub mod logger {
     if charset_alias {
         text.push_str("\npub type Charset = JavaNioCharsetCharset;\n");
     }
+    if byte_buffer_alias {
+        text.push_str("\npub type ByteBuffer = JavaNioByteBuffer;\n");
+    }
     if let crate::rust_ir::RustItem::Raw(monitor) = java_monitor_support_item() {
         text.insert_str(0, &(monitor + "\n"));
     }
     if native_url {text=native_url_runtime::rewrite(text);}
     crate::rust_ir::RustItem::Raw(text)
+}
+
+#[cfg(test)]
+mod native_byte_buffer_runtime_alias_contracts {
+    use super::*;
+
+    #[test]
+    fn optional_buffer_alias_preserves_legacy_runtime_and_canonical_carrier() {
+        let text = |item| match item {
+            crate::rust_ir::RustItem::Raw(text) => text,
+            _ => panic!("platform runtime item"),
+        };
+        let legacy = text(java_platform_facade_support_item_with_profile(false, true, false));
+        let reserved = text(java_platform_facade_support_item_with_aliases(false, true, false, false));
+        assert_eq!(legacy.matches("pub type ByteBuffer = JavaNioByteBuffer;").count(), 1);
+        assert!(!reserved.contains("pub type ByteBuffer ="));
+        for runtime in [&legacy, &reserved] {
+            assert_eq!(runtime.matches("pub struct JavaNioByteBuffer {").count(), 1);
+            assert!(runtime.contains("impl JavaReferenceIdentity for JavaNioByteBuffer"));
+            assert!(runtime.contains("pub fn get_at(&self, index: i32)"));
+            assert!(runtime.contains("pub type Charset = JavaNioCharsetCharset;"));
+        }
+        // Both namespace checks still see genuine canonical-carrier collisions.
+        let source = crate::rust_ir::RustFile { items: vec![crate::rust_ir::RustItem::Raw(
+            "struct ByteBuffer;".into())] };
+        let runtime = crate::rust_ir::RustFile { items: vec![crate::rust_ir::RustItem::Raw(reserved)] };
+        assert!(crate::runtime_support::namespace_conflicts(&runtime, &source).is_empty());
+        let source = crate::rust_ir::RustFile { items: vec![crate::rust_ir::RustItem::Raw(
+            "struct JavaNioByteBuffer;".into())] };
+        assert!(crate::runtime_support::namespace_conflicts(&runtime, &source).contains(&"type:JavaNioByteBuffer".into()));
+    }
 }
 
 pub(crate) fn java_arrays_set_all_support_item() -> crate::rust_ir::RustItem {

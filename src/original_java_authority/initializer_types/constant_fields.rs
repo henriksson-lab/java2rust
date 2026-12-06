@@ -5,6 +5,7 @@ use super::*;
 
 pub(crate) struct CurrentSourceConstants<'a> {
     rows: Vec<(&'a TypeDecl, &'a FieldDecl, &'a VerifiedSourceFieldConstant)>,
+    declarations: usize,
 }
 
 impl CurrentSourceConstants<'_> {
@@ -27,7 +28,23 @@ impl CurrentSourceConstants<'_> {
     // Original declarations only. Compiler-derived fields remain explicit
     // query frontiers and are never classified from absence in this count.
     pub(crate) fn len(&self) -> usize {
-        self.rows.len()
+        self.declarations
+    }
+}
+
+pub(super) fn owner_identity(owner:&TypeDecl)->Option<&OriginalDeclarationId>{
+    let id=owner.source_names.as_ref().and_then(|names|names.original_declaration.as_ref())
+        .or(owner.original_declaration.as_ref())?;
+    if owner.original_declaration.as_ref().is_some_and(|direct|direct!=id)
+        || !id.matches_type_declaration(owner){return None;}
+    Some(id)
+}
+
+pub(super) fn same_field_image(left:&FieldDecl,right:&FieldDecl)->bool{
+    left==right && match (&left.initializer,&right.initializer) {
+        (Some(left),Some(right))=>crate::original_java_authority::exact_expr_image(left,right),
+        (None,None)=>true,
+        _=>false,
     }
 }
 
@@ -70,27 +87,39 @@ pub(crate) fn current_source_constants<'a>(
         .iter()
         .flat_map(|frame| census.units()[matched_units[*frame]].fields().iter())
         .collect::<Vec<_>>();
-    let mut fields = Vec::new();
-    fn collect<'a>(types: &'a [TypeDecl], fields: &mut Vec<(&'a TypeDecl, &'a FieldDecl)>) {
-        for owner in types {
-            for member in &owner.members {
-                match member {
-                    Member::Field(field) => fields.push((owner, field)),
-                    Member::Type(child) => collect(std::slice::from_ref(child), fields),
-                    _ => {}
-                }
+    let fields = super::super::super::source_constants::declared_fields(program);
+    // Only the actual capture transform can add a second occurrence of an
+    // original field. Resolve its recorded appended roots to current pointers;
+    // ordinary duplicate IDs, detached clones and generated fields gain none.
+    let mut captured:Vec<(&TypeDecl,&FieldDecl)> = Vec::new();
+    for derivation in &origin.local_captures {
+        let mut roots=program.types.iter().filter(|owner|owner_identity(owner)==Some(&derivation.root));
+        let root=roots.next().ok_or("current constant capture root omitted")?;
+        if roots.next().is_some(){return Err("current constant capture root duplicated".into());}
+        let copied=super::super::super::source_constants::declared_type_fields(root);
+        let mut used=vec![false;derivation.fields.len()];
+        for (owner,field,_) in copied {
+            if field.original_type_use.is_none() && !field.is_enum_constant(){continue;}
+            let id=owner_identity(owner).ok_or("captured constant owner lost original identity")?;
+            let mut matching=derivation.fields.iter().enumerate().filter(|(_,key)|&key.0==id && key.1==field.span);
+            let (index,_)=matching.next().ok_or("captured field lacks its compiler derivation")?;
+            if matching.next().is_some() || used[index]
+                || captured.iter().any(|(old_owner,old_field)|std::ptr::eq(*old_owner,owner)&&std::ptr::eq(*old_field,field)) {
+                return Err("captured constant field derivation duplicated".into());
             }
+            used[index]=true;captured.push((owner,field));
         }
+        if used.iter().any(|seen|!seen){return Err("captured constant field derivation incomplete".into());}
     }
-    collect(&program.types, &mut fields);
-    let mut used = vec![false; expected.len()];
+    let mut originals = vec![0usize; expected.len()];
+    let mut seen = vec![false; expected.len()];
+    let mut images:Vec<Option<&FieldDecl>>=vec![None;expected.len()];
     let mut rows = Vec::new();
-    for (owner, field) in fields {
-        let Some(owner_id) = owner
-            .source_names
-            .as_ref()
-            .and_then(|names| names.original_declaration.as_ref())
-        else {
+    for (owner, field, _) in fields {
+        let Some(owner_id) = owner_identity(owner) else {
+            if field.original_type_use.is_some() || field.is_enum_constant(){
+                return Err("current original constant field lacks its owner identity".into());
+            }
             continue;
         };
         let mut candidates = expected.iter().enumerate().filter(|(_, row)| {
@@ -99,31 +128,34 @@ pub(crate) fn current_source_constants<'a>(
                 && if row.is_enum_constant() {
                     field.is_enum_constant()
                 } else {
-                    field
-                        .original_type_use
-                        .as_ref()
+                    field.original_type_use.as_ref()
                         .is_some_and(|id| id.declaration() == row.declaration())
                 }
         });
         let Some((index, row)) = candidates.next() else {
-            // Compiler-derived fields have no original row. A query for one
-            // fails explicitly; absence never creates Runtime classification.
             if field.original_type_use.is_some() || field.is_enum_constant() {
                 return Err("current field has no declaration in its owned constant frames".into());
             }
             continue;
         };
-        if candidates.next().is_some() || used[index] {
-            return Err("current constant field declaration is ambiguous or duplicated".into());
+        if candidates.next().is_some(){return Err("current constant field declaration is ambiguous".into());}
+        let capture=captured.iter().any(|(copied_owner,copied_field)|
+            std::ptr::eq(*copied_owner,owner)&&std::ptr::eq(*copied_field,field));
+        if !capture {
+            originals[index]+=1;
+            if originals[index]!=1{return Err("current constant field declaration duplicated without capture derivation".into());}
         }
-        used[index] = true;
-        rows.push((owner, field, *row));
+        if images[index].is_some_and(|image|!same_field_image(image,field)){
+            return Err("captured original field differs from its current lexical field image".into());
+        }
+        images[index]=Some(field);seen[index]=true;
+        rows.push((owner,field,*row));
     }
-    if used.iter().any(|seen| !seen) {
+    if seen.iter().any(|seen| !seen) || originals.iter().any(|count|*count!=1) {
         return Err("current constant view omitted an original declaration".into());
     }
     census.validate_unchanged()?;
-    Ok(CurrentSourceConstants { rows })
+    Ok(CurrentSourceConstants { rows, declarations:expected.len() })
 }
 
 #[cfg(test)]

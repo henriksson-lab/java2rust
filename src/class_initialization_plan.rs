@@ -42,21 +42,17 @@ fn collect<'a>(ty: &'a TypeDecl, out: &mut Vec<&'a TypeDecl>) {
     }
 }
 fn declarations(program: &Program) -> Vec<&TypeDecl> {
-    let mut out = vec![];
-    for ty in &program.types {
-        collect(ty, &mut out);
-    }
-    out
+    crate::original_java_authority::source_declaration_sites(program).into_iter().map(|site|site.owner()).collect()
+}
+fn original_id(owner:&TypeDecl)->Option<&OriginalDeclarationId>{
+    owner.source_names.as_ref().and_then(|names|names.original_declaration.as_ref()).or(owner.original_declaration.as_ref())
+        .filter(|id|id.matches_type_declaration(owner))
 }
 fn original_matches(a: &TypeDecl, b: &TypeDecl) -> bool {
-    a.kind == b.kind
-        && a.span == b.span
-        && a.source_names == b.source_names
-        && a.source_names
-            .as_ref()
-            .and_then(|n| n.original_declaration.as_ref())
-            .is_some()
+    a.kind == b.kind && a.span == b.span && original_id(a).is_some()
+        && original_id(a)==original_id(b) && a.source_names==b.source_names
 }
+
 fn header_name(header: &str) -> &str {
     header.split('<').next().unwrap_or(header).trim()
 }
@@ -75,6 +71,8 @@ struct Namespace<'a, 'o> {
     original: Vec<&'o TypeDecl>,
     scopes: OriginalTypeNameScopes<'o>,
     prepared: Option<&'o PreparedOriginalTypeReplay>,
+    hierarchy: Option<crate::original_java_authority::PreparedOriginalHierarchyOwners>,
+    current_snapshot: bool,
 }
 impl<'a> Namespace<'a, '_> {
     fn original(&self, owner: &TypeDecl) -> Result<&TypeDecl, PlanError> {
@@ -90,6 +88,12 @@ impl<'a> Namespace<'a, '_> {
             return Err(PlanError::MissingOriginalOwner(owner.name.clone()));
         }
         if self.prepared.is_some() {
+            if raw.source_names.is_none() {
+                let header=self.local_header(owner).ok_or_else(||PlanError::MissingOriginalOwner(owner.name.clone()))?;
+                if !original_matches(raw,header.original()) {
+                    return Err(PlanError::MissingOriginalOwner(owner.name.clone()));
+                }
+            }
             if raw.modifiers != owner.modifiers
                 || raw.type_params != owner.type_params
                 || raw.permits != owner.permits
@@ -109,7 +113,14 @@ impl<'a> Namespace<'a, '_> {
     }
     /// Stage provenance alone is insufficient: each changed SOURCE atom is
     /// independently joined to its original declaration below.
+    fn local_header(&self,owner:&TypeDecl)->Option<crate::original_java_authority::OriginalLocalHierarchyHeader<'_>> {
+        if owner.source_names.is_some(){return None;}
+        self.hierarchy.as_ref()?.local_original_header(original_id(owner)?)
+    }
     fn published_owner(&self, owner: &TypeDecl) -> bool {
+        // Header projection is independent of constructor/body replay. This
+        // only borrows a logical declaration from an exact compiler snapshot.
+        if self.current_snapshot && self.current.iter().any(|current|std::ptr::eq(*current,owner)){return true;}
         let Some(prepared) = self.prepared else {
             return false;
         };
@@ -123,6 +134,16 @@ impl<'a> Namespace<'a, '_> {
         canonical: &str,
         declaration: Option<&OriginalDeclarationId>,
     ) -> Option<&'a TypeDecl> {
+        if let Some(id)=declaration {
+            let mut raw=self.original.iter().copied().filter(|ty|original_id(ty)==Some(id));
+            let original=raw.next()?;
+            if raw.next().is_some(){return None;}
+            if original.source_names.is_none() {
+                let mut current=self.current.iter().copied().filter(|ty|original_id(ty)==Some(id));
+                let target=current.next()?;
+                return current.next().is_none().then_some(target);
+            }
+        }
         let mut originals = self.original.iter().copied().filter(|ty| {
             ty.source_names.as_ref().is_some_and(|names| {
                 (names.canonical == canonical || names.binary == canonical)
@@ -150,7 +171,8 @@ impl<'a> Namespace<'a, '_> {
     }
     fn source_alias_matches(&self, target: &TypeDecl, name: &str) -> bool {
         let Some(target_names) = &target.source_names else {
-            return false;
+            return name==target.name && !self.current.iter().any(|other|
+                other.name==name && original_id(other)!=original_id(target));
         };
         if name != target.name && name != target_names.canonical && name != target_names.binary {
             return false;
@@ -266,14 +288,14 @@ impl<'a> Namespace<'a, '_> {
                     let Some(prepared) = self.prepared else {
                         return false;
                     };
-                    let Some(names) = &raw.source_names else {
-                        return false;
+                    let selected=if let Some(names)=&raw.source_names {
+                        prepared.original_selected_superclass_owner(names,1+raw.implements.len())
+                    }else{
+                        self.local_header(owner).and_then(|header|header.selected_owner(
+                            crate::original_java_authority::OriginalHierarchyRelation::Extends,0,
+                            &crate::parser::parse_hierarchy_type(a)))
                     };
-                    let Some(selected) = prepared
-                        .original_selected_superclass_owner(names, 1 + raw.implements.len())
-                    else {
-                        return false;
-                    };
+                    let Some(selected)=selected else{return false;};
                     Some(selected)
                 } else {
                     None
@@ -289,12 +311,17 @@ impl<'a> Namespace<'a, '_> {
         };
         bounds
             && superclass
-            && raw.implements.iter().zip(&owner.implements).all(|(a, b)| {
+            && raw.implements.iter().zip(&owner.implements).enumerate().all(|(index, (a, b))| {
+                let local_root = if raw.source_names.is_none() {
+                    self.local_header(owner).and_then(|header| header.selected_owner(
+                        crate::original_java_authority::OriginalHierarchyRelation::Implements,
+                        index, &crate::parser::parse_hierarchy_type(a)))
+                } else { None };
                 self.type_transport_matches(
                     raw,
                     &crate::parser::parse_hierarchy_type(a),
                     &crate::parser::parse_hierarchy_type(b),
-                    None,
+                    local_root,
                 )
             })
     }
@@ -401,6 +428,26 @@ impl<'a> Namespace<'a, '_> {
         }
     }
 
+    fn local_select(&self,owner:&TypeDecl,relation:crate::original_java_authority::OriginalHierarchyRelation,
+        ordinal:usize,raw_header:&str,current_header:&str)->Result<Selected<'a>,PlanError> {
+        let header=self.local_header(owner).ok_or_else(||PlanError::MissingOriginalOwner(owner.name.clone()))?;
+        let written=crate::parser::parse_hierarchy_type(raw_header);
+        let selected=header.selected_owner(relation,ordinal,&written)
+            .ok_or_else(||PlanError::UnresolvedDependency(format!("owned local parent selection missing for {}",owner.name)))?;
+        if raw_header!=current_header && (!self.published_owner(owner)
+            || !self.type_transport_matches(header.original(),&written,&crate::parser::parse_hierarchy_type(current_header),Some(selected))) {
+            return Err(PlanError::ChangedHierarchy(owner.name.clone()));
+        }
+        match selected {
+            OriginalHierarchySelectedOwner::Source {canonical,declaration,..}=>{
+                let target=self.selected_source_target(canonical,Some(declaration))
+                    .ok_or_else(||PlanError::UnresolvedDependency(canonical.clone()))?;
+                self.original(target)?;Ok(Selected::Source(target))
+            },
+            OriginalHierarchySelectedOwner::Class {canonical,..}=>Ok(Selected::External(canonical.clone())),
+        }
+    }
+
     fn superclass(
         &self,
         owner: &TypeDecl,
@@ -411,6 +458,8 @@ impl<'a> Namespace<'a, '_> {
             return self.select(owner, raw_header, current_header);
         };
         let raw = self.original(owner)?;
+        if raw.source_names.is_none(){return self.local_select(owner,
+            crate::original_java_authority::OriginalHierarchyRelation::Extends,0,raw_header,current_header);}
         let names = raw
             .source_names
             .as_ref()
@@ -463,11 +512,12 @@ impl<'a> Namespace<'a, '_> {
         if original.len() != current.len() {
             return Err(PlanError::ChangedHierarchy(owner.name.clone()));
         }
-        original
-            .iter()
-            .zip(&current)
-            .map(|(a, b)| self.select(owner, a, b))
-            .collect()
+        original.iter().zip(&current).enumerate().map(|(index,(a,b))| {
+            if raw.source_names.is_none(){self.local_select(owner,
+                if raw.kind==TypeKind::Interface {crate::original_java_authority::OriginalHierarchyRelation::Extends}
+                else {crate::original_java_authority::OriginalHierarchyRelation::Implements},index,a,b)}
+            else {self.select(owner,a,b)}
+        }).collect()
     }
 }
 
@@ -493,15 +543,18 @@ pub(crate) fn plan_for_with_prepared_original_types_and_external_interfaces<'a>(
     prepared: Option<&PreparedOriginalTypeReplay>,
     external: impl Fn(&str) -> Option<ExternalInterfaceDescriptor>,
 ) -> Result<ClassInitializationPlan<'a>, PlanError> {
-    let current = declarations(program);
+    let emitted_owner=owner;
+    let needs_projection=program.types.iter().any(|owner|owner.source_names.is_none()&&owner.compiler_anonymous_origin.is_none());
+    let projection=if prepared.is_some() && needs_projection {Some(crate::original_java_authority::current_capture_declaration_projection(program)
+        .map_err(|_|PlanError::MissingOriginalOwner(owner.name.clone()))?)}else{None};
+    let owner=if let Some(projection)=&projection {projection.logical_owner(owner)
+        .ok_or_else(||PlanError::MissingOriginalOwner(owner.name.clone()))?}else{owner};
+    let current=projection.as_ref().map(|view|view.declarations().iter().map(|site|site.owner()).collect::<Vec<_>>())
+        .unwrap_or_else(||declarations(program));
     let mut sources = HashSet::new();
     let mut originals = Vec::new();
     for ty in &current {
-        if let Some(id) = ty
-            .source_names
-            .as_ref()
-            .and_then(|n| n.original_declaration.as_ref())
-        {
+        if let Some(id) = original_id(ty) {
             let source = id.original_source_arc();
             if sources.insert(source.clone()) {
                 let parsed = crate::parser::parse_java_source(&source);
@@ -524,52 +577,18 @@ pub(crate) fn plan_for_with_prepared_original_types_and_external_interfaces<'a>(
         {
             return Err(PlanError::MissingOriginalOwner(owner.name.clone()));
         }
-        // A census is a multiset; preserve actual enclosing named-owner
-        // topology as well, so moving an unchanged nested declaration cannot
-        // transplant its original lexical superclass selection.
-        fn topology(program: &Program) -> Vec<(OriginalDeclarationId, Vec<OriginalDeclarationId>)> {
-            fn visit(
-                ty: &TypeDecl,
-                parents: &mut Vec<OriginalDeclarationId>,
-                out: &mut Vec<(OriginalDeclarationId, Vec<OriginalDeclarationId>)>,
-            ) {
-                let id = ty
-                    .source_names
-                    .as_ref()
-                    .and_then(|names| names.original_declaration.clone());
-                if let Some(id) = &id {
-                    out.push((id.clone(), parents.clone()));
-                    parents.push(id.clone());
-                }
-                for member in &ty.members {
-                    if let Member::Type(child) = member {
-                        visit(child, parents, out);
-                    }
-                }
-                if id.is_some() {
-                    parents.pop();
-                }
-            }
-            let mut out = vec![];
-            for ty in &program.types {
-                visit(ty, &mut vec![], &mut out);
-            }
-            out
-        }
-        let expected = originals.iter().flat_map(topology).collect::<Vec<_>>();
-        let actual = topology(program);
-        if expected.len() != actual.len()
-            || expected.iter().any(|entry| {
-                actual
-                    .iter()
-                    .filter(|candidate| *candidate == entry)
-                    .count()
-                    != 1
-            })
-        {
+        // Position comparison includes actual enclosing type/callable/lambda
+        // frames. Only sealed capture copies have been quotiented above.
+        let expected=originals.iter().flat_map(crate::original_java_authority::source_declaration_sites)
+            .filter(|site|site.owner().source_names.is_some()).collect::<Vec<_>>();
+        let unprojected=crate::original_java_authority::source_declaration_sites(program);
+        let actual=projection.as_ref().map(|view|view.declarations()).unwrap_or(unprojected.as_slice());
+        if expected.iter().any(|saved|actual.iter().filter(|current|
+            original_id(saved.owner())==original_id(current.owner()) && saved.same_position(current)).count()!=1) {
             return Err(PlanError::ChangedHierarchy(owner.name.clone()));
         }
     }
+
     let units = originals.iter().collect::<Vec<_>>();
     let scopes = OriginalTypeNameScopes::from_original_units(&units)
         .map_err(|_| PlanError::UnresolvedDependency(owner.name.clone()))?;
@@ -580,6 +599,8 @@ pub(crate) fn plan_for_with_prepared_original_types_and_external_interfaces<'a>(
         original,
         scopes,
         prepared,
+        hierarchy:prepared.and_then(|prepared|prepared.hierarchy_owner_scope()),
+        current_snapshot:projection.is_some(),
     };
     if prepared.is_some() {
         for current in &namespace.current {
@@ -595,7 +616,7 @@ pub(crate) fn plan_for_with_prepared_original_types_and_external_interfaces<'a>(
     }
     let raw = namespace.original(owner)?;
     let mut result = ClassInitializationPlan {
-        owner,
+        owner:emitted_owner,
         dependencies: vec![],
     };
     // Initializing an interface itself does not initialize its superinterfaces.
@@ -633,12 +654,8 @@ pub(crate) fn plan_for_with_prepared_original_types_and_external_interfaces<'a>(
         out: &mut Vec<InitializationDependency<'a>>,
     ) -> Result<(), PlanError> {
         let name = match &selected {
-            Selected::Source(ty) => ty
-                .source_names
-                .as_ref()
-                .expect("selected source")
-                .binary
-                .clone(),
+            Selected::Source(ty) => ty.source_names.as_ref()
+                .map(|names| names.binary.clone()).unwrap_or_else(|| ty.name.clone()),
             Selected::External(name) => name.clone(),
         };
         if done.contains(&name) {
@@ -700,3 +717,7 @@ pub(crate) fn plan_for_with_prepared_original_types_and_external_interfaces<'a>(
 #[cfg(test)]
 #[path = "class_initialization_plan_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "class_initialization_capture_projection_tests.rs"]
+mod capture_projection_tests;

@@ -1,0 +1,139 @@
+Hex native scalar-buffer checkpoint, 2026-12-06
+
+STATE
+The scalar-buffer repair batch is verified. Hex remains INCOMPLETE: successful
+SOURCE Charset/coder transport and the ByteBuffer mark contract still need work.
+Whole-closure compilation and observer parity below are not whole-class body
+admission. Full Codec is unfinished; do not expand to BaseN or return to CLI.
+
+The exact ten production files remain untouched at Codec commit
+965109705c5236b05011e1c45f47d991abfa521e. The fresh packet includes those files and
+the unchanged CodecHexOracle caller. There are zero resources. The ledger retains
+65 production declarations in ten units: eight types, 32 methods, 13 fields and
+12 constructors, plus the observer and nine explicit derived adapters.
+Production declaration ID-set SHA256:
+5d0ec8e02bf8cb2a6dff43edda63f5fe2f1de70b1881f175979052240e2e84bf
+
+CHANGES
+Native scalar ByteBuffer/CharBuffer get/put now perform real backing writes and
+cursor updates. Indexed reads, raw UTF-16 units, signed bytes, returned identity,
+read-only/overflow precedence and failure state are checked. The old BufferPut
+discard was removed; unimplemented native get/put overloads fail closed.
+
+Exact native ByteBuffer factory selection is shared by allocation analysis and
+lowering. Qualified TYPE calls retain their original METHOD selection instead of
+being rebound to an unrelated SOURCE leaf. Retained arrays acquire synchronized
+shared storage at their original allocation; no Rc-to-Arc snapshot substitutes
+for Java aliasing. Canonical native storage remains distinct from SOURCE types
+and selected replacement providers.
+
+Lexical local-class wire identities no longer poison native imports. Raw LOCAL
+field/header census and sealed capture publication preserve original identity,
+including fieldless classes, without inventing SourceTypeNames. Named METHOD
+observations can survive an authenticated capture append only with the same
+owned universe, complete census, actual owner/call pointers and an unchanged
+registered owner image. General captured constructor/body replay stays closed.
+
+Unchanged wildcard processing borrows the actual method instead of cloning its
+body. Real synthesis remains owned and receives no new replay permission.
+SOURCE constructor storage uses actual emission/capture authority rather than
+an uppercase-name heuristic, preserving completion and existing owning headers.
+
+Logical numeric return lookup now selects overloads by arguments before Java
+promotion. get(int) returning byte cannot inherit get(byte[])'s buffer return.
+Validated primitive formal widening, provider precedence and SOURCE/foreign/
+binder refusal are covered. Checked byte returns complete once before widening
+to Java int, including comparison with a negative integer constant.
+
+VERIFICATION AND PRODUCER
+Compiler r17: PASS38, two libtest workers, 348.16s. Receipt:
+.tmp/codec-buffer-scalar-compiler-20261206-r17/RESULT.json
+SHA256 6b1345147f7d0a69351fa88d43a98b910b483e1737385f81bf3d69ae8deac7f8
+
+After that pass, only an embedded cfg(test) assertion was corrected to compare
+UTF-16 units rather than requiring Display on lossless JavaUtf16String. Compiler
+logic did not change. A diagnostic copy passed seven libtests; it was not counted
+as acceptance. Fresh r7 rebuilt the actual producer and passed the real tests.
+Diagnostic receipt .tmp/codec-buffer-scalar-r6-message-diagnostic/RESULT.json
+SHA256 4e9d2a9290c4fadde3574039006352b93b5e3499fc492595e8172a0e00029a3b
+
+Native r7: PASS24, including scalar, original/view buffers, Charset references,
+deferred conversion, strings, writers, statistics and SOURCE interface coverage.
+.tmp/codec-buffer-scalar-native-20261206-r7/RESULT.json
+SHA256 da91808c3794fb0c0f047b2e467d7e2d13ad5eb71f8811dcd2712fd1756c67cc
+CLI /big/temp/codec-buffer-scalar-native-build-20261206-r7/target/debug/new-java2rust
+SHA256 2276751f5c864f2e9c5bffc4540901b5a7387ca81c2534260ba97c23c5aa5156
+Regular rlib, same target/debug/libnew_java2rust.rlib:
+SHA256 789f8783458efc38ddf6c06038c38e0e5356ce00891e7c56cf16eb6b192f6253
+
+Fresh full Hex closure compiled:
+/big/temp/codec-hex-full-baseline-20261206-scalar-r7/RESULT.json
+SHA256 ce3e3975fee85ef69c2deadd2a4a8fc01b2eca124f44497d8ab3fd44e8fd118d
+All eleven files generated in 935.5s; assembly 182.7s; Cargo check 21.8s.
+Strict original-Java/native-Rust parity matched all 15935 rows exactly:
+/big/temp/codec-hex-full-parity-20261206-scalar-r7/RESULT.json
+SHA256 1d04eabb105bd96e46c2c989a187fa24395d42706d2f14706a675f1a3aea8d79
+Declaration ledger .tmp/codec-hex-scalar-r7-declaration-ledger.json
+SHA256 7a8802261b2bf88c9a3c91e8424e05d9e7fd90f8c24a33346bd8c83cb5397483
+
+All run receipts have unchanged source/artifact guards and reaped children.
+Actual CLI/regular roles were rehashed after the chain. Standalone hosts used
+RUST_MIN_STACK=8388608. Heavy Rust builds and native test hosts stayed serial;
+large builds used /big/temp. Original Java was a separate oracle. The scalar
+native harness ran with PATH empty and JAVA_HOME invalid.
+
+The unchanged scalar fixture SHA256 is
+6b09a1c8bd7ce36b7d59f305b752ac2c8c8a21784132a283ecb4a00c0004be38.
+Independent inspection of actual r6 generated source verified real selected
+writes, backing aliases, factory paths, completion/promotion, receiver/argument/
+null/exception order and original SOURCE headers. Selected paths contained no
+discarded writes, stubs or JVM execution. Unused generic facade panics elsewhere
+in the broad prelude are not admitted by this bounded audit.
+
+ITERATION RECIPE
+The same r16 unit artifact passed all 38 tests serially and with two workers.
+The diagnostic took 355.49s versus 614.09s (1.73x); timing overlapped a native build.
+.tmp/codec-buffer-scalar-r16-parallel2-diagnostic-20261206-r2/RESULT.json
+SHA256 12b3621cc5850dc38028bc23d96d9d127ed447c374d056e7a4723e8ce45f2880
+All 4736 source rows, 1284 compiled inputs, host/tools and exact verdicts were
+guarded. An earlier sandbox/TMPDIR failure remains separately recorded; the
+same-environment retry used authorized /big/temp write access.
+
+verify-native-translator-contracts.py now accepts --compiler-test-threads 2 only
+with --units-only and the exact audited native-buffer-scalar-compiler name set.
+Default remains one; native and all other hosts remain one. Re-audit new tests
+or shared-state/temp-path changes before extending it. Historical serial receipts
+and their validators were not rewritten.
+
+REMAINING WORK / NEXT ENTRY GATES
+1. ByteBuffer mark/reset is missing implementation, not inherently untranslatable.
+   Runtime state has no mark and there are no native methods/facts. Static audit
+   expects a missing-Rust-method boundary; no new native baseline was emitted.
+   Actual Hex.toByteArray advances position via position(remaining) or bulk get,
+   which must preserve an existing Java mark. Measure a thin mark/Hex/reset caller
+   first. Then implement shared mark state, reset/InvalidMarkException, setter
+   invalidation, flip/clear/rewind and duplicate/read-only/slice rules generally.
+   Current scalar/V5 observations never set/reset a mark and do not prove it.
+
+2. Read commons-codec-hex-charset-root-entry-audit.txt before SOURCE root export.
+   Access-only Charset roots lose factory capability. FactoryReady requires real
+   owning encoder/decoder success-return transport and actual emitted adapters.
+   Implement connected root slots, native coder bases/results/actions/lifecycle,
+   and callback dispatch outside payload/base/buffer loans as a coherent batch.
+   JDK19 coder super constructors invoke virtual replacement hooks before SOURCE
+   field assignments: canonical default-initialized headers must already exist.
+   Decoder input can escape, so a read-only JavaArrayReadInput or copied array
+   cannot replace an owning mutable view. Preserve callback Error identity;
+   RuntimeException wrapping and overflow buffer growth have separate contracts.
+   These are native implementation/framework repairs, with no Java fallback.
+
+3. Bounded local-class frontiers remain: switch-group wire naming, lambda-local
+   capture emission, nested members of copied local roots, and implicit lowercase
+   member constructors with an enclosing-instance argument. Do not claim general
+   local-class completion from this fixture.
+
+Pinned Java, generated algorithms and build outputs are not committed. The
+unrelated unverified array-erasure fixture/test and its single unused verifier
+registration remain unstaged. This documentation was added after the guarded
+producer runs; future producer reuse must acknowledge that recipe-only delta or
+use a fresh producer. Save evidence before cleaning temporary targets.

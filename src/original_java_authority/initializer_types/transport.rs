@@ -7,6 +7,9 @@ use binding::InitializerTypeContext;
 #[path = "constant_fields.rs"]
 mod constant_fields;
 pub(crate) use constant_fields::{CurrentSourceConstants, current_source_constants};
+#[path = "declaration_projection.rs"]
+mod declaration_projection;
+pub(crate) use declaration_projection::{CurrentCaptureDeclarationProjection, SourceDeclarationSite, current_capture_declaration_projection, source_declaration_sites};
 #[derive(Clone,PartialEq)]
 struct InitializerInputFrame {path:PathBuf,role:OriginalTypeUnitRole}
 #[derive(Clone,PartialEq)]
@@ -14,12 +17,19 @@ struct InitializerUniverse {environment:Arc<VerifiedOriginalEnvironment>,frames:
 /// Opaque scope-only metadata for every owned unit, including units without
 /// initializer blocks. The snapshot strips this marker and all per-initializer
 /// transport links; the immutable graph has no recursive Arc/equality cycle.
+#[derive(Clone, PartialEq)]
+struct LocalCaptureDerivation {
+    root: OriginalDeclarationId,
+    fields: Vec<(OriginalDeclarationId, crate::diagnostics::Span)>,
+    prefix: usize,
+}
 #[derive(Clone,PartialEq)]
 pub struct InitializerProgramContext {
     universe:Arc<InitializerUniverse>,
     program:Program,
     frames:Vec<usize>,
     bindings:Vec<InitializerTypeContext>,
+    local_captures: Vec<LocalCaptureDerivation>,
 }
 impl std::fmt::Debug for InitializerProgramContext {
     fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{
@@ -47,7 +57,7 @@ fn ids(program:&Program)->Option<Vec<OriginalInitializerId>> {
         if values.contains(id){duplicate=true;}values.push(id.clone());
     });(!duplicate).then_some(values)
 }
-struct Continuation {ids:Vec<OriginalInitializerId>,valid:bool,universe:Option<Arc<InitializerUniverse>>,frames:Vec<usize>,bindings:Vec<InitializerTypeContext>}
+struct Continuation {ids:Vec<OriginalInitializerId>,valid:bool,universe:Option<Arc<InitializerUniverse>>,frames:Vec<usize>,bindings:Vec<InitializerTypeContext>,local_captures:Vec<LocalCaptureDerivation>}
 fn begin(program:&Program)->Continuation {
     let identities=ids(program);let bindings=stamps(program);let mut valid=identities.is_some();
     let (universe,frames)=if let Some(origin)=&program.initializer_type_context {
@@ -61,7 +71,8 @@ fn begin(program:&Program)->Continuation {
         });
         (Some(origin.universe.clone()),origin.frames.clone())
     } else {valid&=bindings.is_empty();(None,Vec::new())};
-    Continuation{ids:identities.unwrap_or_default(),valid,universe,frames,bindings}
+    let local_captures = program.initializer_type_context.as_ref().map(|origin| origin.local_captures.clone()).unwrap_or_default();
+    Continuation{ids:identities.unwrap_or_default(),valid,universe,frames,bindings,local_captures}
 }
 fn invalidate(program:&mut Program){
     program.initializer_type_context=None;
@@ -72,7 +83,7 @@ fn invalidate(program:&mut Program){
 fn finish(pass:Continuation,program:&mut Program) {
     if !pass.valid||ids(program).as_ref()!=Some(&pass.ids)||!same_bindings(&stamps(program),&pass.bindings) {invalidate(program);return;}
     let Some(universe)=pass.universe else {invalidate(program);return;};
-    let snapshot=Arc::new(InitializerProgramContext{universe,program:clean(program),frames:pass.frames,bindings:pass.bindings});
+    let snapshot=Arc::new(InitializerProgramContext{universe,program:clean(program),frames:pass.frames,bindings:pass.bindings,local_captures:pass.local_captures});
     tree::mutate(program,&mut|init|if let Some(context)=&init.original_initializer_context{
         let mut context=(**context).clone();context.program=Some(snapshot.clone());
         init.original_initializer_context=Some(Arc::new(context));
@@ -99,7 +110,7 @@ pub(crate) fn bind_raw_units(units:&mut[(&mut Program,&str)],binding:Option<crat
                     &&context.execution==universe.environment.execution;
             });
             let bindings=stamps(program);
-            finish(Continuation{ids:identity.unwrap_or_default(),valid,universe:Some(universe.clone()),frames:vec![frame],bindings},program);
+            finish(Continuation{ids:identity.unwrap_or_default(),valid,universe:Some(universe.clone()),frames:vec![frame],bindings,local_captures:Vec::new()},program);
         }
     }}result
 }
@@ -160,6 +171,11 @@ pub(crate) fn duplicate_names(programs:&mut[&mut Program]) {
 pub(crate) fn merge(target:&mut Program,source:Program) {
     let a=begin(target);let b=begin(&source);let mut identities=a.ids;
     let mut valid=a.valid&&b.valid;let mut frames=a.frames;let mut bindings=a.bindings;
+    let mut local_captures=a.local_captures;
+    for derivation in b.local_captures {
+        if local_captures.iter().any(|old|old.root==derivation.root){valid=false;}
+        local_captures.push(derivation);
+    }
     let universe=match(a.universe,b.universe){
         (Some(a),Some(b))=>{valid&=a==b;Some(a)},
         (Some(a),None)=>{valid&=source==Program::default();Some(a)},
@@ -170,7 +186,7 @@ pub(crate) fn merge(target:&mut Program,source:Program) {
     bindings.extend(b.bindings);
     for id in b.ids{if identities.contains(&id){valid=false;}identities.push(id);}
     crate::merge_program_context_implementation(target,source);
-    finish(Continuation{ids:identities,valid,universe,frames,bindings},target);
+    finish(Continuation{ids:identities,valid,universe,frames,bindings,local_captures},target);
 }
 pub(crate) fn valid_current(program:&Program,init:&InstanceInitializerDecl)->bool {
     let pass=begin(program);if !pass.valid||pass.universe.is_none()||init.analysis_frame().body.is_none(){return false;}
@@ -185,8 +201,66 @@ pub(crate) fn optional(programs:&mut[&mut Program]) {
 pub(crate) fn context_names(program:&mut Program) {
     let pass=begin(program);crate::resolve::assign_rust_names_to_context_program_implementation(program);finish(pass,program);
 }
+fn capture_core_matches(source:&TypeDecl,derived:&TypeDecl,prefix:usize)->bool {
+    if prefix>derived.members.len(){return false;}
+    let mut core=derived.clone();core.members.drain(..prefix);
+    crate::original_java_authority::exact_type_image(source,&core)
+}
+
 pub(crate) fn capture(program:Program,facts:&crate::facts::FactSet)->Program {
-    let pass=begin(&program);let mut result=crate::program_with_synthetic_local_capture_types_implementation(program,facts);finish(pass,&mut result);result
+    let mut pass=begin(&program);
+    let (mut result, derivations)=crate::program_with_synthetic_local_capture_types_implementation(program,facts);
+    for (original, derived) in derivations {
+        // The executing transform visits genuine Stmt::LocalType nodes.
+        // Named local type IDs encode callable ancestry in lexical_owners;
+        // their separate enclosing_callable field is deliberately absent.
+        let Some(root)=constant_fields::owner_identity(&original).filter(|_|
+            original.source_names.is_none()).cloned() else {
+            pass.valid=false;continue;
+        };
+        if constant_fields::owner_identity(&derived)!=Some(&root)
+            || pass.local_captures.iter().any(|old|old.root==root) {
+            pass.valid=false;continue;
+        }
+        let prefix=derived.members.len().checked_sub(original.members.len()).unwrap_or(usize::MAX);
+        if !capture_core_matches(&original,&derived,prefix){pass.valid=false;continue;}
+        let original_program=Program {types:vec![original],..Program::default()};
+        let derived_program=Program {types:vec![derived],..Program::default()};
+        let originals=super::super::source_constants::declared_fields(&original_program);
+        let derived=super::super::source_constants::declared_fields(&derived_program);
+        let mut fields=Vec::new();
+        for (owner, field, _) in originals {
+            if field.original_type_use.is_none() && !field.is_enum_constant(){continue;}
+            let Some(owner)=constant_fields::owner_identity(owner) else {pass.valid=false;continue;};
+            let matches=derived.iter().filter(|(candidate, copied, _)|
+                constant_fields::owner_identity(candidate)==Some(owner) && copied.span==field.span
+                    && constant_fields::same_field_image(field,copied)).collect::<Vec<_>>();
+            let key=(owner.clone(),field.span);
+            if matches.len()!=1 || fields.contains(&key){pass.valid=false;}else{fields.push(key);}
+        }
+        pass.local_captures.push(LocalCaptureDerivation {root,fields,prefix});
+    }
+    finish(pass,&mut result);result
+}
+
+/// Lookup never authorizes a detached clone. It returns the actual appended
+/// owner from the exact published program, after the compiler's capture pass
+/// recorded its derivation and the candidate still has that complete image.
+pub(crate) fn captured_local_emission_type<'a>(
+    program:&'a Program,candidate:&TypeDecl,
+)->Result<Option<&'a TypeDecl>,String>{
+    if program.initializer_type_context.is_none(){return Ok(None);}
+    let pass=begin(program);
+    if !pass.valid{return Err("captured local emission has no exact current program continuation".into());}
+    let Some(id)=constant_fields::owner_identity(candidate) else{return Ok(None);};
+    let Some(origin)=program.initializer_type_context.as_ref() else{return Ok(None);};
+    if !origin.local_captures.iter().any(|derivation|&derivation.root==id){return Ok(None);}
+    let mut roots=program.types.iter().filter(|owner|constant_fields::owner_identity(owner)==Some(id));
+    let root=roots.next().ok_or("captured local emission root was omitted")?;
+    if roots.next().is_some() || !crate::original_java_authority::exact_type_image(root,candidate){
+        return Err("captured local emission differs from its exact published compiler derivation".into());
+    }
+    Ok(Some(root))
 }
 pub(crate) fn lift_anonymous(units:&mut[(&mut Program,&str,OriginalTypeUnitRole)],receipt:&crate::original_string_type_binding::OriginalTypeCensusReceipt,context:Option<&VerifiedAnonymousClassContext>)->Result<crate::anonymous_lifting::AnonymousLiftReport,String> {
     let passes=units.iter().map(|(program,_,_)|begin(program)).collect::<Vec<_>>();

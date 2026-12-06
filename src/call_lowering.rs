@@ -19,7 +19,7 @@ use crate::coercion::{
     collections_empty_set_projection, collections_empty_sorted_set_projection,
     collections_n_copies_projection, collections_singleton_list_projection,
     collections_singleton_map_projection, collections_singleton_projection,
-    collections_unmodifiable_projection, discard_value_projection, erased_object_box_projection,
+    collections_unmodifiable_projection, erased_object_box_projection,
     erased_object_constructor_projection, expr_is_result_propagated,
     external_crate_associated_path_projection, external_crate_path_projection,
     external_facade_rust_path_projection, facade_method_name, field_projection,
@@ -455,12 +455,9 @@ fn apply_native_java_instance_method(
         NativeJavaInstanceMethod::ReaderReadLine => {
             receiver_method_call_projection(receiver, "read_line", args)
         }
-        NativeJavaInstanceMethod::BufferPut => {
-            let Some(arg) = args.into_iter().next() else {
-                return unit_expr();
-            };
-            discard_value_projection(arg)
-        }
+        NativeJavaInstanceMethod::UnsupportedBufferOperation => compile_error_call(
+            "unsupported native buffer get/put overload: requires an exact current native ABI; unimplemented buffer operations cannot discard values or synthesize successful facades",
+        ),
         NativeJavaInstanceMethod::StringReplace => apply_string_replace(receiver, args),
         NativeJavaInstanceMethod::StringReplaceFirst => apply_string_replace_first(receiver, args),
         NativeJavaInstanceMethod::StringReplaceAll => apply_string_replace_all(receiver, args),

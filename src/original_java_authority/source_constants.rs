@@ -309,17 +309,154 @@ impl VerifiedSourceConstantCensus {
     }
 }
 
-fn named_fields<'a>(types: &'a [TypeDecl], out: &mut Vec<(&'a TypeDecl, &'a FieldDecl)>) {
-    for owner in types {
-        for member in &owner.members {
+#[derive(Clone, Copy)]
+enum LocalRegion<'a> {
+    Method(&'a crate::java_ir::MethodDecl),
+    Constructor(&'a crate::java_ir::ConstructorDecl),
+    Instance(&'a crate::java_ir::InstanceInitializerDecl),
+    Static(usize, &'a crate::java_ir::StaticInitBlock),
+    Field(&'a FieldDecl),
+}
+#[derive(Clone)]
+struct LocalPlacement<'a> { parent: &'a TypeDecl, region: LocalRegion<'a>, lambdas: Vec<Option<&'a OriginalFunctionalSiteId>> }
+type RawField<'a> = (&'a TypeDecl, &'a FieldDecl, Option<LocalPlacement<'a>>);
+
+/// Declaration occurrences, including lexical local classes. The bool marks
+/// the actual Stmt::LocalType occurrence, not an emitted/capture-derived copy.
+pub(in crate::original_java_authority) fn declared_fields(program: &Program) -> Vec<(&TypeDecl, &FieldDecl, bool)> {
+    raw_fields(program).into_iter().map(|(owner,field,local)|(owner,field,local.is_some())).collect()
+}
+pub(in crate::original_java_authority) fn declared_type_fields(ty: &TypeDecl) -> Vec<(&TypeDecl, &FieldDecl, bool)> {
+    raw_type_fields(std::slice::from_ref(ty)).into_iter().map(|(owner,field,local)|(owner,field,local.is_some())).collect()
+}
+fn raw_fields(program: &Program) -> Vec<RawField<'_>> { raw_type_fields(&program.types) }
+fn raw_type_fields(types: &[TypeDecl]) -> Vec<RawField<'_>> {
+    fn owner<'a>(ty: &'a TypeDecl, local: Option<LocalPlacement<'a>>, out: &mut Vec<RawField<'a>>) {
+        use crate::java_ir::*;
+        for member in &ty.members {
             match member {
-                Member::Field(field) => out.push((owner, field)),
-                Member::Type(child) => named_fields(std::slice::from_ref(child), out),
-                _ => {}
+                Member::Field(field) => {
+                    out.push((ty,field,local.clone()));
+                    if let Some(value) = &field.initializer { expr(value,&LocalPlacement {parent:ty,region:LocalRegion::Field(field),lambdas:Vec::new()},out); }
+                }
+                Member::Type(child) => owner(child,None,out),
+                Member::Method(method) => if let Some(body) = &method.body { block(body,&LocalPlacement {parent:ty,region:LocalRegion::Method(method),lambdas:Vec::new()},out); },
+                Member::Constructor(ctor) => if let Some(body) = &ctor.body { block(body,&LocalPlacement {parent:ty,region:LocalRegion::Constructor(ctor),lambdas:Vec::new()},out); },
+                Member::InstanceInitializer(init) => block(init.body(),&LocalPlacement {parent:ty,region:LocalRegion::Instance(init),lambdas:Vec::new()},out),
+                Member::Unsupported {..} => {},
             }
         }
+        for (index,init) in ty.static_init_blocks.iter().enumerate() {
+            block(&init.block,&LocalPlacement {parent:ty,region:LocalRegion::Static(index,init),lambdas:Vec::new()},out);
+        }
     }
+    fn block<'a>(body: &'a crate::java_ir::Block, place: &LocalPlacement<'a>, out: &mut Vec<RawField<'a>>) {
+        for value in &body.statements { stmt(value,place,out); }
+    }
+    fn stmt<'a>(value: &'a crate::java_ir::Stmt, place: &LocalPlacement<'a>, out: &mut Vec<RawField<'a>>) {
+        use crate::java_ir::*;
+        match value {
+            Stmt::LocalType(ty) => owner(ty,Some(place.clone()),out),
+            Stmt::VarDecl {initializer,..} | Stmt::Return(initializer) => if let Some(value)=initializer {expr(value,place,out);},
+            Stmt::Assign {target,value} => {expr(target,place,out);expr(value,place,out);},
+            Stmt::Expr(value) | Stmt::Throw(value) => expr(value,place,out),
+            Stmt::If {condition,then_block,else_block} => {expr(condition,place,out);block(then_block,place,out);if let Some(value)=else_block {block(value,place,out);}},
+            Stmt::While {condition,body,..} | Stmt::DoWhile {condition,body,..} => {expr(condition,place,out);block(body,place,out);},
+            Stmt::For {init,condition,update,body,..} => {for value in init {stmt(value,place,out);}if let Some(value)=condition {expr(value,place,out);}for value in update {expr(value,place,out);}block(body,place,out);},
+            Stmt::EnhancedFor {iterable,body,..} => {expr(iterable,place,out);block(body,place,out);},
+            Stmt::Switch {selector,cases} => {expr(selector,place,out);for case in cases {for label in &case.labels {if let SwitchLabel::Expr(value)=label {expr(value,place,out);}}for value in &case.statements {stmt(value,place,out);}}},
+            Stmt::Try {resources,body,catches,finally_block} => {for value in resources {stmt(value,place,out);}block(body,place,out);for catch in catches {block(&catch.body,place,out);}if let Some(value)=finally_block {block(value,place,out);}},
+            Stmt::ConstructorInvocation {args,..} => for value in args {expr(value,place,out);},
+            Stmt::Block(value) | Stmt::LabeledBlock {body:value,..} => block(value,place,out),
+            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Unsupported(_) => {},
+        }
+    }
+    fn expr<'a>(value: &'a crate::java_ir::Expr, place: &LocalPlacement<'a>, out: &mut Vec<RawField<'a>>) {
+        use crate::java_ir::*;
+        match value {
+            Expr::FieldAccess(value,_,_) | Expr::Unary {expr:value,..} | Expr::Cast {expr:value,..} | Expr::InstanceOf {expr:value,..} => expr(value,place,out),
+            Expr::ArrayAccess(a,b) | Expr::Binary {left:a,right:b,..} => {expr(a,place,out);expr(b,place,out);},
+            Expr::ArrayCreation {dimensions,initializer,..} => {for value in dimensions {expr(value,place,out);}if let Some(values)=initializer {for value in values {expr(value,place,out);}}},
+            Expr::ArrayInitializer(values) => for value in values {expr(value,place,out);},
+            Expr::Ternary {condition,then_expr,else_expr,..} => {expr(condition,place,out);expr(then_expr,place,out);expr(else_expr,place,out);},
+            Expr::Switch {selector,cases} => {expr(selector,place,out);for case in cases {for label in &case.labels {if let SwitchLabel::Expr(value)=label {expr(value,place,out);}}expr(&case.value,place,out);}},
+            Expr::Call {receiver,args,..} => {if let Some(value)=receiver {expr(value,place,out);}for value in args {expr(value,place,out);}},
+            Expr::New {qualifier,args,..} => {if let Some(value)=qualifier {expr(value,place,out);}for value in args {expr(value,place,out);}},
+            Expr::Lambda {origin,body,..} => {
+                let mut nested=place.clone();nested.lambdas.push(origin.original_site());
+                match body {LambdaBody::Expr(value)=>expr(value,&nested,out),LambdaBody::Block(value)=>block(value,&nested,out)}
+            },
+            Expr::MethodReference {receiver,..} => if let Some(value)=receiver {expr(value,place,out);},
+            Expr::Literal(_) | Expr::Var(_,_) | Expr::This | Expr::Super | Expr::ClassLiteral(_,_) | Expr::Raw(_) | Expr::Unsupported {..} => {},
+        }
+    }
+    let mut result=Vec::new();for ty in types {owner(ty,None,&mut result);}result
 }
+
+fn local_owner(parsed: &crate::parser::ParsedProgram, row: &OwnedDeclaredFieldConstant,
+    originals: &[RawField<'_>]) -> Result<OriginalDeclarationId,String> {
+    let mut owners = originals.iter().filter_map(|(owner,_,place)|
+        (owner.span == row.owner_span).then_some((*owner,place.as_ref())));
+    let (owner,place) = owners.next().ok_or("local constant owner is outside the actual raw declaration traversal")?;
+    if owners.any(|(other,_)| !std::ptr::eq(other,owner)) {
+        return Err("local constant owner syntax is duplicated".into());
+    }
+    let place = place.ok_or("LOCAL constant row does not name an actual lexical local type")?;
+    let id = owner.original_declaration.as_ref().ok_or("local constant owner lacks its original declaration")?;
+    let parent = place.parent.original_declaration.as_ref().ok_or("local constant owner lacks its original enclosing type")?;
+    if row.owner_kind != "CLASS" || row.source_kind != "EXPLICIT_FIELD"
+        || !(row.owner_canonical.is_empty() || row.owner_canonical == field_selection::logical_name(id.original_name()))
+        || owner.kind != crate::java_ir::TypeKind::Class || !id.matches_type_declaration(owner)
+        || parsed.original_syntax.named_type_declaration_at(row.owner_span) != Some(id)
+    { return Err("local constant owner is not its exact original explicit class syntax".into()); }
+    // Named type declaration ancestry includes a frame for every enclosing
+    // lambda. Consume only sites reached through the actual raw Expr::Lambda
+    // bodies, rejoined to the same immutable syntax index. Other intervening
+    // scopes still fail the original direct-child checks below.
+    let prefix=parent.lexical_owners.len()+usize::from(matches!(place.region,LocalRegion::Method(_) | LocalRegion::Constructor(_)));
+    let mut without_lambdas=id.clone();
+    for (offset,site) in place.lambdas.iter().enumerate() {
+        let site=site.ok_or("local constant lambda placement lacks its original syntax site")?;
+        let at=site.source_span();
+        if site.kind()!=FunctionalSiteKind::Lambda
+            || parsed.original_syntax.functional_site_at(at,FunctionalSiteKind::Lambda)!=Some(site)
+            || site.original_source()!=id.unit.as_ref() || at.start()>id.start || id.end>at.end()
+            || id.lexical_owners.get(prefix+offset)!=Some(&format!("lambda_expression@{}",at.start()))
+        {return Err(format!("local constant owner {} has a stale or foreign enclosing lambda frame",row.owner_binary));}
+    }
+    if !place.lambdas.is_empty() {without_lambdas.lexical_owners.drain(prefix..prefix+place.lambdas.len());}
+    let mut contexts = parsed.original_syntax.executable_contexts().iter().filter(|context| {
+        let at=context.source_span();
+        if at.start()>id.start || id.end>at.end() {return false;}
+        match (place.region,*context) {
+            (LocalRegion::Method(method),OriginalExecutableContext::NamedCallable(call)) =>
+                call.matches_declaration_span(method.span) && call.is_direct_method_of(parent)
+                    && without_lambdas.is_callable_type_child_of(parent,(call.start,call.end)),
+            (LocalRegion::Constructor(ctor),OriginalExecutableContext::NamedCallable(call)) =>
+                call.matches_declaration_span(ctor.span) && call.is_direct_constructor_of(parent)
+                    && without_lambdas.is_callable_type_child_of(parent,(call.start,call.end)),
+            (LocalRegion::Field(field),OriginalExecutableContext::FieldInitializer {field:declared,..}) =>
+                field.original_type_use.as_ref().map(|use_|use_.declaration()) == Some(declared)
+                    && declared.is_direct_field_of(parent) && without_lambdas.is_direct_type_child_of(parent),
+            (LocalRegion::Instance(init),OriginalExecutableContext::InitializerBlock {owner,span,is_static:false,..}) =>
+                owner == parent && *span == init.span() && without_lambdas.is_direct_type_child_of(parent),
+            (LocalRegion::Static(index,init),OriginalExecutableContext::InitializerBlock {owner,ordinal,is_static:true,..}) => {
+                let before=place.parent.members[..init.member_index.min(place.parent.members.len())].iter()
+                    .filter(|member|matches!(member,Member::InstanceInitializer(_))).count();
+                owner == parent && *ordinal == index+before && without_lambdas.is_direct_type_child_of(parent)
+            },
+            _ => false,
+        }
+    });
+    if contexts.next().is_none() || contexts.next().is_some() {
+        return Err(format!("local constant owner {} ({}, {:?}) has no unique actual enclosing executable syntax; parent={}, lambda_frames={}, declaration_ancestry={:?}",
+            row.owner_binary,id.original_name(),row.owner_span,parent.original_name(),place.lambdas.len(),id.lexical_owners));
+    }
+    // The binary identity is retained from the owned javac row. No local
+    // ordinal/canonical name is synthesized from a source or Rust leaf name.
+    Ok(id.clone())
+}
+
 impl OriginalTypeSelectionCensus<'_> {
     pub(crate) fn source_constants(&self) -> Result<Arc<VerifiedSourceConstantCensus>, String> {
         let environment = &self.context.environment;
@@ -346,15 +483,14 @@ impl OriginalTypeSelectionCensus<'_> {
                 } else {
                     crate::parser::parse_java_source(&snapshot.source)
                 };
-                if parsed.diagnostics.has_errors() || parsed.program != snapshot.program {
+                if parsed.diagnostics.has_errors() || !exact_program_image(&parsed.program,&snapshot.program) {
                     return Err("source constants require exact unchanged raw programs".into());
                 }
-                let mut originals = Vec::new();
-                named_fields(&parsed.program.types, &mut originals);
+                let originals = raw_fields(&parsed.program);
                 let mut fields = Vec::new();
                 let mut declarations = Vec::new();
                 for row in epoch.rows.iter().filter(|row| row.source == snapshot.path) {
-                    if !matches!(row.nesting.as_str(), "TOP_LEVEL" | "MEMBER")
+                    if !matches!(row.nesting.as_str(), "TOP_LEVEL" | "MEMBER" | "LOCAL")
                         || !matches!(row.source_kind.as_str(), "EXPLICIT_FIELD" | "ENUM_CONSTANT")
                     {
                         return Err(format!(
@@ -362,12 +498,12 @@ impl OriginalTypeSelectionCensus<'_> {
                             row.nesting, row.source_kind, row.owner_binary, row.java_name
                         ));
                     }
-                    let owner = field_selection::original_owner(
-                        &parsed,
-                        row.owner_span,
-                        &row.owner_binary,
-                    )?
-                    .ok_or("source constant owner has no exact original declaration")?;
+                    let owner = if row.nesting == "LOCAL" {
+                        local_owner(&parsed,row,&originals)?
+                    } else {
+                        field_selection::original_owner(&parsed,row.owner_span,&row.owner_binary)?
+                            .ok_or("source constant owner has no exact original declaration")?
+                    };
                     let declaration = field_selection::original_field(
                         &parsed,
                         &owner,
@@ -378,11 +514,8 @@ impl OriginalTypeSelectionCensus<'_> {
                     .ok_or("source constant field has no exact original declaration")?;
                     let matches = originals
                         .iter()
-                        .filter(|(candidate, field)| {
-                            candidate
-                                .source_names
-                                .as_ref()
-                                .and_then(|names| names.original_declaration.as_ref())
+                        .filter(|(candidate, field, _)| {
+                            candidate.original_declaration.as_ref()
                                 == Some(&owner)
                                 && declaration.matches_declaration_span(field.span)
                                 && if row.source_kind == "ENUM_CONSTANT" {
@@ -413,7 +546,8 @@ impl OriginalTypeSelectionCensus<'_> {
                     if matches.len() != 1 || declarations.contains(&declaration) {
                         return Err("source constant original field join missing/duplicate".into());
                     }
-                    let (original_owner, original) = *matches[0];
+                    let (original_owner, original, _) = matches[0];
+                    let (original_owner,original) = (*original_owner,*original);
                     let enum_constant = row.source_kind == "ENUM_CONSTANT";
                     if enum_constant {
                         let enum_type = crate::java_ir::JavaType::Named {

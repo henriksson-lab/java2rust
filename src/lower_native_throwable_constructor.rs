@@ -3,32 +3,89 @@
 use super::*;
 use crate::native_throwable_constructor_operation::{self as operation,
     NativeThrowableConstructorStateOperation, NativeThrowableConstructorStateSelection};
-use crate::original_java_authority::ConstructorEdgeKind;
+use crate::original_java_authority::{ConstructorEdgeKind, OriginalExecutableContext};
+
+fn matches_emitting_frame(context:&OriginalExecutableContext,expr:&Expr,owner:&TypeDecl,ctx:LowerCtx<'_>)->bool {
+    if let Some((emitting_owner,field))=ctx.current_field_initializer {
+        let same_field=owner.members.iter().any(|member|matches!(member,Member::Field(actual)
+            if actual==field && match (&actual.initializer,&field.initializer) {
+                (Some(a),Some(b))=>crate::original_java_authority::exact_expr_image(a,b),
+                (None,None)=>true,_=>false,
+            }));
+        return same_field && current_field_initializer_origin_is_valid(emitting_owner,field,ctx)
+            && matches!(context,OriginalExecutableContext::FieldInitializer {field:selected,..}
+                if field.original_type_use.as_ref().map(|origin|origin.declaration())==Some(selected));
+    }
+    if let Some(initializer)=ctx.current_initializer_type_scope {
+        if initializer.proof.is_none(){return false;}
+        let OriginalExecutableContext::InitializerBlock {owner,span,is_static:false,..}=context else{return false;};
+        let actual=initializer.owner.members.iter().any(|member|matches!(member,
+            Member::InstanceInitializer(current)
+            if std::ptr::eq(current.analysis_frame(),initializer.frame)
+                && current.original_initializer.as_ref().is_some_and(|id|
+                    id.named_owner()==Some(owner) && id.original_byte_range().start==span.start()
+                        && id.original_byte_range().end==span.end())));
+        if !actual{return false;}
+        let mut occurrences=0;
+        if let Some(body)=&initializer.frame.body {
+            crate::semantic_analysis::walk_block_exprs(body,&mut|candidate|
+                if crate::original_java_authority::exact_expr_image(candidate,expr){occurrences+=1;});
+        }
+        return occurrences==1;
+    }
+    let method=ctx.current_method_decl.and_then(|method|method.original_type_context.as_ref()
+        .and_then(|index|index.named_declaration_at(method.span,"method_declaration")));
+    let constructor=ctx.current_constructor_decl.and_then(|constructor|constructor.original_type_context.as_ref()
+        .and_then(|index|index.named_declaration_at(constructor.span,"constructor_declaration")));
+    let body_matches=|left:&Option<Block>,right:&Option<Block>|match(left,right){
+        (Some(left),Some(right))=>crate::original_java_authority::exact_block_image(left,right),
+        (None,None)=>true,_=>false,
+    };
+    let actual_member=ctx.current_method_decl.is_some_and(|emitting|owner.members.iter().any(|member|
+        matches!(member,Member::Method(actual) if actual==emitting && body_matches(&actual.body,&emitting.body))))
+        ||ctx.current_constructor_decl.is_some_and(|emitting|owner.members.iter().any(|member|
+            matches!(member,Member::Constructor(actual) if actual==emitting && body_matches(&actual.body,&emitting.body))));
+    actual_member && matches!(context,OriginalExecutableContext::NamedCallable(actual)
+        if method.or(constructor)==Some(actual))
+}
 
 fn with_new_operation<R>(expr: &Expr, ctx: LowerCtx<'_>,
     emit: impl FnOnce(&NativeThrowableConstructorStateOperation<'_>) -> R,
 ) -> Result<Option<R>, String> {
     let Some(prepared) = ctx.prepared_original_types else { return Ok(None); };
     if prepared.constructor_selections().is_none() { return Ok(None); }
-    let scope = prepared.constructor_body_scope(ctx.support_local_type_program)?
-        .ok_or("native Throwable constructor requires the current owned program body")?;
     let lexical = ctx.inherited_method_declaring_type.map(|owner| owner.name.as_str()).or(ctx.current_type);
-    let Some(owner) = lexical.and_then(|name| find_context_type_by_key(scope.current_program(), name))
-        else { return Err("native Throwable constructor has no current lexical source owner".into()); };
-    let Some(selected) = scope.new_selection_for_type(owner, expr)? else {
-        return Err("native Throwable constructor operands do not match their current owned body; replay requires a controlled substitution receipt".into());
-    };
-    match operation::select(&selected, ctx.facts, ctx.representations.world_plan()) {
-        NativeThrowableConstructorStateSelection::Operation(plan) => Ok(Some(emit(&plan))),
-        NativeThrowableConstructorStateSelection::NeedsRepair(reason) => Err(format!(
-            "native Throwable constructor requires implementation repair: {reason:?}")),
-        NativeThrowableConstructorStateSelection::NotSelected => {
-            if operation::native_owner(selected.original_selection().target_binary_owner()).is_some()
-                || selected.original_selection().declared_erasure_descriptor() == "(Ljava/lang/Throwable;)V" {
-                Err("selected Throwable constructor has no current native backend state contract".into())
-            } else { Ok(None) }
+    let mut scoped=false;
+    let mut owned=false;
+    // The primary emitting program may have a genuine resolver publication
+    // even when a support program adds compiler-derived local capture roots.
+    // Each alternative independently proves the complete body and exact site;
+    // catalogue/environment errors and selected backend refusals never retry.
+    for program in [ctx.program,ctx.support_local_type_program] {
+        let Some(scope)=prepared.constructor_body_scope(program)? else{continue;};
+        scoped=true;
+        let Some(owner)=lexical.and_then(|name|find_context_type_by_key(scope.current_program(),name)) else{continue;};
+        owned=true;
+        let Some(selected)=scope.new_selection_for_type(owner,expr)? else{continue;};
+        if !matches_emitting_frame(selected.original_selection().context(),expr,owner,ctx){
+            return Err("native Throwable constructor site belongs to a different emitting executable".into());
         }
+        return match operation::select(&selected, ctx.facts, ctx.representations.world_plan()) {
+            NativeThrowableConstructorStateSelection::Operation(plan) => Ok(Some(emit(&plan))),
+            NativeThrowableConstructorStateSelection::NeedsRepair(reason) => Err(format!(
+                "native Throwable constructor requires implementation repair: {reason:?}")),
+            NativeThrowableConstructorStateSelection::NotSelected => {
+                if operation::native_owner(selected.original_selection().target_binary_owner()).is_some()
+                    || selected.original_selection().declared_erasure_descriptor() == "(Ljava/lang/Throwable;)V" {
+                    Err("selected Throwable constructor has no current native backend state contract".into())
+                } else { Ok(None) }
+            }
+        };
     }
+    let reason=if !scoped {"native Throwable constructor requires the current owned program body"}
+        else if !owned {"native Throwable constructor has no current lexical source owner"}
+        else {"native Throwable constructor operands do not match their current owned body; replay requires a controlled substitution receipt"};
+    Err(reason.into())
 }
 
 fn complete(value: RustExpr, plan: &NativeThrowableConstructorStateOperation<'_>) -> RustExpr {
@@ -89,3 +146,7 @@ pub(super) fn lower_super(_class_name: &str, args: &[Expr], env: &ShapeEnv,
         Err(reason) => Some(crate::unsupported::compile_error_expr(&reason)),
     }
 }
+
+#[cfg(test)]
+#[path = "lower_native_throwable_emitting_program_contracts.rs"]
+mod emitting_program_contracts;
