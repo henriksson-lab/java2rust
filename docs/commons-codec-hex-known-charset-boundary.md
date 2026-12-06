@@ -3,6 +3,14 @@
 Native support for directly constructed SOURCE Charset subclasses is not yet
 proved. This is a reachable Hex input boundary, not arbitrary future provider
 loading: Hex(Charset) retains the object and its encode/decode methods consume it.
+
+Current implementation entry plan and repeatable original constructor/state probe:
+[Charset base entry after the Number reference repair](commons-codec-hex-charset-base-entry-plan.md).
+Its eight-row original-JDK preparation passes with guarded inputs and complete
+child reaping. It is not native translation or parity. The preceding Number batch
+passes eight compiler and six native/preservation cases, as recorded in its
+[checkpoint](commons-codec-hex-number-domain-checkpoint.md).
+
 The current native value is a Copy pooled builtin descriptor; String conversion
 selects a native profile by name. No retained SOURCE owner/factory callbacks or
 Charset external-super carrier exists. These are implementation gaps requiring a
