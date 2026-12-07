@@ -1909,7 +1909,7 @@ pub(crate) fn external_call_java_return_type_with_args(
     let owner=external_call_receiver_type_key_with_index(
         receiver,name,args.len(),facts,external_index,types,current_type,
     )?;
-    let actual_arguments=inferred_argument_java_types(args,types);
+    let actual_arguments=inferred_argument_java_types_with_facts(args,facts,external_index,types,current_type)?;
     let arguments=if let Some(call)=resolved {
         if !call.invocation_is_consistent() || call.arg_target_types.len()!=args.len()
             || !matches!(call.kind,CallKind::Instance|CallKind::Static)
@@ -4569,7 +4569,7 @@ fn plan_call_target_with_external_index_impl<'a>(
     types: &TypeEnv,
 ) -> CallTargetPlan<'a> {
     if let Some(receiver) = receiver
-        && let Some(refusal) = native_buffer_operation_plan(receiver,name,arg_count,args,resolved,facts,types)
+        && let Some(refusal) = native_buffer_operation_plan_with_index(receiver,name,arg_count,args,resolved,facts,external_index,types)
     { return refusal; }
 
     if matches!(receiver, Some(Expr::Super))
@@ -6450,9 +6450,9 @@ pub(crate) fn java_type_owner_is_parsed_source(
 /// Native buffer overloads are selected by actual parameter descriptors. The
 /// legacy arity-only facade fallback cannot distinguish get(int)/get(byte[])
 /// or scalar put from its array/buffer overloads.
-fn native_buffer_operation_plan<'a>(
+fn native_buffer_operation_plan_with_index<'a>(
     receiver: &'a Expr, name: &str, arg_count: usize, args: Option<&[Expr]>,
-    resolved: Option<&ResolvedCall>, facts: &FactSet, types: &TypeEnv,
+    resolved: Option<&ResolvedCall>, facts: &FactSet, external_index: &ExternalFactLookupIndex<'_>, types: &TypeEnv,
 ) -> Option<CallTargetPlan<'a>> {
     if !matches!(name,"put" | "get") { return None; }
     let inferred = infer_expr_type(receiver,types);
@@ -6483,7 +6483,7 @@ fn native_buffer_operation_plan<'a>(
             && call.arg_target_types.len() == arg_count => Some(call.arg_target_types.clone()),
         Some(_) => None,
         None if arg_count == 0 => Some(Vec::new()),
-        None => args.map(|args|args.iter().map(|arg|infer_expr_type(arg,types)).collect::<Vec<_>>()),
+        None => args.and_then(|args|inferred_argument_java_types_with_facts(args,facts,external_index,types,None)),
     };
     let actual_types = selected_types.as_deref().unwrap_or(&[]);
     // Explicit provider replacements keep their own dispatch and ABI. This
@@ -6522,6 +6522,15 @@ fn native_buffer_operation_plan<'a>(
         });
     }
     Some(CallTargetPlan::NativeJavaInstance { receiver, method: NativeJavaInstanceMethod::UnsupportedBufferOperation })
+}
+
+// Unit-only compatibility entry; production reuses the surrounding immutable
+// lookup index instead of rebuilding it for every scalar buffer operation.
+#[cfg(test)]
+fn native_buffer_operation_plan<'a>(receiver: &'a Expr, name: &str, arg_count: usize,
+    args: Option<&[Expr]>, resolved: Option<&ResolvedCall>, facts: &FactSet, types: &TypeEnv,
+) -> Option<CallTargetPlan<'a>> {
+    native_buffer_operation_plan_with_index(receiver,name,arg_count,args,resolved,facts,&facts.external_lookup_index(),types)
 }
 
 fn plan_native_java_receiver_call<'a>(
@@ -10927,6 +10936,198 @@ fn inferred_argument_java_types(args: &[Expr], types: &TypeEnv) -> Vec<JavaType>
     args.iter().map(|arg| infer_expr_type(arg, types)).collect()
 }
 
+/// Logical argument typing follows the original AST only. In particular a
+/// nested native call may have no ResolvedCall while its selected typed effect
+/// has an exact Java result. Do not borrow a stale external resolved.return_type
+/// or retry rejected metadata as though it had been absent. No call is lowered,
+/// evaluated or deep-cloned by this query. The finite intrinsic operation table
+/// is consulted only for its child call, never by replanning the enclosing call.
+fn inferred_argument_java_types_with_facts(args: &[Expr], facts: &FactSet,
+    index: &ExternalFactLookupIndex<'_>, types: &TypeEnv, current_type: Option<&str>,
+) -> Option<Vec<JavaType>> {
+    args.iter().map(|arg|inferred_argument_java_type_with_facts(arg,facts,index,types,current_type)).collect()
+}
+fn inferred_argument_java_type_with_facts(expr: &Expr, facts: &FactSet,
+    index: &ExternalFactLookupIndex<'_>, types: &TypeEnv, current_type: Option<&str>,
+) -> Option<JavaType> {
+    match expr {
+        Expr::Call {receiver,name,args,resolved,..} => {
+            // Validate receiver producers too; a receiver's claimed return may
+            // not manufacture an external owner after its own selection failed.
+            if let Some(receiver)=receiver.as_deref()
+                && matches!(receiver,Expr::Call {..})
+            { inferred_argument_java_type_with_facts(receiver,facts,index,types,current_type)?; }
+            if let Some(call)=resolved
+                && java_type_owner_is_parsed_source(&call.declaring_type,types,facts)
+            {
+                if !call.invocation_is_consistent()
+                    || types.is_type_parameter_name(&call.declaring_type)
+                    || types.is_type_parameter_name(call.declaring_type.split('.').next()?)
+                {return None;}
+                // SOURCE invocation typing remains its existing independent
+                // lane; builtin external leaf effects grant it no authority.
+                inferred_argument_java_types_with_facts(args,facts,index,types,current_type)?;
+                return Some(infer_expr_type(expr,types));
+            }
+            external_call_java_return_type_with_args(receiver.as_deref(),name,args,facts,index,types,current_type,resolved.as_ref())
+                .or_else(||native_intrinsic_argument_java_type(expr,facts,index,types,current_type))
+        }
+        Expr::Cast {ty,expr,..} => {
+            inferred_argument_java_type_with_facts(expr,facts,index,types,current_type)?;
+            Some(ty.clone())
+        }
+        Expr::Unary {op,expr} => {
+            let operand=inferred_argument_java_type_with_facts(expr,facts,index,types,current_type)?;
+            crate::types::unary_result_type(*op,&operand,None)
+        }
+        Expr::Binary {op,left,right} => {
+            let left=inferred_argument_java_type_with_facts(left,facts,index,types,current_type)?;
+            let right=inferred_argument_java_type_with_facts(right,facts,index,types,current_type)?;
+            // Reuse Java promotion on a shallow type-only expression, never
+            // clone/re-resolve a Java subtree. Unknown operands cannot borrow
+            // numeric inference's conservative int fallback.
+            if matches!(left,JavaType::Unknown(_)) || matches!(right,JavaType::Unknown(_)) {return None;}
+            let numeric=|ty:&JavaType|matches!(ty,JavaType::Primitive(p)if crate::types::is_numeric_primitive_type(*p));
+            let booleans=left==JavaType::Primitive(PrimitiveType::Boolean)&&right==left;
+            if !matches!(op,crate::java_ir::BinaryOp::Eq|crate::java_ir::BinaryOp::Ne
+                |crate::java_ir::BinaryOp::Lt|crate::java_ir::BinaryOp::Le|crate::java_ir::BinaryOp::Gt|crate::java_ir::BinaryOp::Ge)
+                && !(numeric(&left)&&numeric(&right))
+                && !(booleans&&matches!(op,crate::java_ir::BinaryOp::BitAnd|crate::java_ir::BinaryOp::BitOr
+                    |crate::java_ir::BinaryOp::BitXor|crate::java_ir::BinaryOp::And|crate::java_ir::BinaryOp::Or|crate::java_ir::BinaryOp::Assign))
+                && !(*op==crate::java_ir::BinaryOp::Add&&(left==JavaType::String||right==JavaType::String))
+            {return None;}
+            let mut operands=TypeEnv::new();operands.insert_local("__left",left);operands.insert_local("__right",right);
+            Some(infer_expr_type(&Expr::Binary {op:*op,
+                left:Box::new(Expr::Var("__left".into(),Default::default())),
+                right:Box::new(Expr::Var("__right".into(),Default::default()))},&operands))
+        }
+        Expr::Ternary {condition,then_expr,else_expr,..} => {
+            inferred_argument_java_type_with_facts(condition,facts,index,types,current_type)?;
+            let yes=inferred_argument_java_type_with_facts(then_expr,facts,index,types,current_type)?;
+            let no=inferred_argument_java_type_with_facts(else_expr,facts,index,types,current_type)?;
+            if let Some(result)=crate::primitive_conditional_type::result_type(then_expr,&yes,else_expr,&no){return Some(result);}
+            if yes==no{return Some(yes);}
+            if matches!(&yes,JavaType::Unknown(name)if name=="null") && !matches!(no,JavaType::Primitive(_)|JavaType::Void){return Some(no);}
+            if matches!(&no,JavaType::Unknown(name)if name=="null") && !matches!(yes,JavaType::Primitive(_)|JavaType::Void){return Some(yes);}
+            if matches!(&yes,JavaType::Nullable(inner)if inner.as_ref()==&no){return Some(yes);}
+            if matches!(&no,JavaType::Nullable(inner)if inner.as_ref()==&yes){return Some(no);}
+            None
+        }
+        _ => Some(infer_expr_type(expr,types)),
+    }
+}
+
+/// Some existing native intrinsics have an argument-sensitive Java schema but
+/// no external-effect row. Retain those operations only under their current
+/// namespace/backend/operation selection; a primitive claimed by a resolved
+/// call or legacy leaf-name metadata alone is never this evidence.
+fn native_intrinsic_argument_java_type(expr:&Expr,facts:&FactSet,index:&ExternalFactLookupIndex<'_>,
+    types:&TypeEnv,current_type:Option<&str>,
+)->Option<JavaType>{
+    if let Some(result)=native_static_intrinsic_argument_java_type(expr,facts,index,types,current_type){return Some(result);}
+    let Expr::Call{receiver:Some(receiver),name,args,resolved,..}=expr else{return None;};
+    let receiver_type=inferred_argument_java_type_with_facts(receiver,facts,index,types,current_type)?;
+    let required=crate::types::without_nullable(&receiver_type);
+    let actual=inferred_argument_java_types_with_facts(args,facts,index,types,current_type)?;
+    if name=="clone" && args.is_empty() && matches!(required,JavaType::Array(_)) {
+        // Java arrays have their own final, covariant shallow-clone operation;
+        // ordinary SOURCE Object.clone is not this intrinsic.
+        fn array_key(ty:&JavaType)->Option<String>{Some(match ty{
+            JavaType::Array(child)=>format!("{}[]",array_key(child)?),
+            JavaType::Primitive(p)=>format!("{p:?}").to_ascii_lowercase(),
+            JavaType::String=>"java.lang.String".into(),
+            JavaType::Named{name,..}=>name.clone(),_=>return None,
+        })}
+        let owner=array_key(required)?;
+        if !crate::native_operation_backend::default_owner(&owner,facts)
+            || !crate::native_operation_backend::default_member(&owner,name,0,&[],facts)
+            || !crate::native_operation_backend::default_member("java.lang.Object",name,0,&[],facts)
+            || resolved.as_ref().is_some_and(|call|!call.invocation_is_consistent()||call.kind!=CallKind::Instance
+                ||call.rust_name!="clone"||!call.arg_target_types.is_empty()
+                ||crate::parser::parse_hierarchy_type(&call.declaring_type)!=*required)
+        {return None;}
+        return Some(required.clone());
+    }
+    let owner=match required{JavaType::String=>"java.lang.String",JavaType::Named{name,..}=>name.as_str(),_=>return None};
+    if java_type_owner_is_parsed_source(owner,types,facts)
+        || types.is_type_parameter_name(owner)||types.is_type_parameter_name(owner.split('.').next()?)
+        || types.local_type_prefix_blocks(owner.split('.').next()?)
+        || types.static_type_alias(owner).is_some_and(|alias|alias!=owner
+            &&crate::stdlib::canonical_external_receiver_type_key(alias)!=crate::stdlib::canonical_external_receiver_type_key(owner))
+        || !crate::native_operation_backend::default_owner(owner,facts)
+        || !crate::native_operation_backend::default_member(owner,name,args.len(),&actual,facts)
+    {return None;}
+    if let Some(call)=resolved {
+        if !call.invocation_is_consistent()||call.kind!=CallKind::Instance
+            ||crate::stdlib::canonical_external_receiver_type_key(&call.declaring_type)!=crate::stdlib::canonical_external_receiver_type_key(owner)
+            ||call.rust_name!=crate::parser::to_snake_case(name)||call.arg_target_types.len()!=actual.len()
+            ||!actual.iter().zip(&call.arg_target_types).all(|(a,b)|a==b||matches!((a,b),
+                (JavaType::Primitive(a),JavaType::Primitive(b))if crate::types::primitive_widens_to(*a,*b)))
+        {return None;}
+    }
+    let mut operands=types.clone();operands.insert_local("__native_receiver_type",receiver_type.clone());
+    let typed_receiver=Expr::Var("__native_receiver_type".into(),Default::default());
+    let arguments=actual.iter().enumerate().map(|(i,ty)|{
+        let token=format!("__native_argument_type_{i}");operands.insert_local(&token,ty.clone());Expr::Var(token,Default::default())
+    }).collect::<Vec<_>>();
+    // Query only this strict child operation on type-only operands. The outer
+    // call is never replanned, and no Java expression is evaluated or cloned.
+    let selected=plan_call_target_with_external_index_and_args(Some(&typed_receiver),name,&arguments,resolved.as_ref(),facts,index,&operands);
+    match selected {
+        CallTargetPlan::NativeJavaInstance{method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..}=>return None,
+        CallTargetPlan::NativeJavaInstance{..}|CallTargetPlan::NativeCollectionMethod{..}=>{},
+        CallTargetPlan::ExternalFacadeReceiver{rust_path,noop_facade_method_call:false,..}=>{
+            let abi=facts.facade_abi_for_external_call(owner,name,args.len(),&actual)?;
+            if abi.provenance!=FactProvenance::BuiltinExternalModel||abi.rust_path!=rust_path{return None;}
+        },
+        _=>return None,
+    }
+    crate::stdlib::known_external_method_return_type_for_call(Some(required),name,&actual)
+}
+
+fn native_static_intrinsic_argument_java_type(expr:&Expr,facts:&FactSet,index:&ExternalFactLookupIndex<'_>,
+    types:&TypeEnv,current_type:Option<&str>,
+)->Option<JavaType>{
+    let Expr::Call{receiver:Some(receiver),name,args,resolved,..}=expr else{return None;};
+    let written=match receiver.as_ref(){Expr::Var(owner,_)=>owner.clone(),other=>crate::stdlib::qualified_static_owner_java_name(other)?};
+    let canonical=crate::stdlib::canonical_external_receiver_type_key(&written);
+    let family=crate::javalibs::native_java_static_owner_alias(&canonical).unwrap_or(&canonical).rsplit('.').next()?;
+    if native_static_owner_qualified_names(family).is_empty(){return None;}
+    native_utility_static_owner(Some(receiver),resolved.as_ref(),types,facts,family)?;
+    let owner=native_static_namespace_owner(&written,types,family)?;
+    let actual=inferred_argument_java_types_with_facts(args,facts,index,types,current_type)?;
+    if !crate::native_operation_backend::default_owner(owner,facts)
+        || !crate::native_operation_backend::default_member(owner,name,args.len(),&actual,facts)
+    {return None;}
+    if let Some(call)=resolved {
+        if !call.invocation_is_consistent() || call.kind!=CallKind::Static
+            || !native_static_owner_matches(&call.declaring_type,family)
+            || call.rust_name!=crate::parser::to_snake_case(name)
+            || call.arg_target_types.len()!=actual.len()
+            || !actual.iter().zip(&call.arg_target_types).all(|(a,b)|a==b||matches!((a,b),
+                (JavaType::Primitive(a),JavaType::Primitive(b))if crate::types::primitive_widens_to(*a,*b)))
+        {return None;}
+    }
+    if family=="Math" && actual.iter().any(|ty|!matches!(ty,JavaType::Primitive(p)if crate::types::is_numeric_primitive_type(*p))
+        && EffectiveFacts::new(facts).native_boxed_number_primitive(ty).is_none()) {return None;}
+    // Select on shallow typed operands, so overload selection sees the same
+    // effective child results. No Java call subtree is cloned or evaluated.
+    let mut operands=types.clone();
+    let arguments=actual.iter().enumerate().map(|(i,ty)|{
+        let token=format!("__native_argument_type_{i}");operands.insert_local(&token,ty.clone());
+        Expr::Var(token,Default::default())
+    }).collect::<Vec<_>>();
+    let selected=plan_native_java_static_owner_call_with_facts(&written,name,Some(&arguments),&operands,facts)?;
+    if !matches!(selected,CallTargetPlan::NativeJavaStatic{..}){return None;}
+    crate::stdlib::known_external_method_return_type_for_call(
+        Some(&JavaType::Named{name:owner.into(),args:vec![]}),name,&actual)
+        // Some certified native operations (notably Character.digit(char,int))
+        // have their exact Java product schema on the selected opcode, without
+        // a duplicate legacy metadata row. Precise argument-sensitive metadata
+        // takes precedence, including the float/double Math.round distinction.
+        .or_else(||native_java_call_lowered_type(&selected).and_then(|ty|ty.java_ty().cloned()))
+}
+
 pub(crate) fn external_call_arg_shapes_for_resolved(
     call: &ResolvedCall,
     source_name: &str,
@@ -14521,6 +14722,186 @@ mod native_buffer_scalar_dispatch_contracts {
         let mut source_types = TypeEnv::new(); source_types.insert_local("buffer",crate::parser::parse_type("ByteBuffer"));
         assert!(native_buffer_operation_plan(&receiver,"put",1,Some(&args),None,&source,&source_types).is_none());
     }
+    #[test]
+    fn nested_buffer_argument_types_use_current_effects_and_preserve_expression_structure() {
+        let facts=crate::stdlib::rust_stdlib_signature_facts();let lookup=facts.external_lookup_index();
+        let mut types=TypeEnv::new();
+        types.insert_local("buffer",crate::parser::parse_type("java.nio.ByteBuffer"));
+        types.insert_local("chars",crate::parser::parse_type("java.nio.CharBuffer"));
+        types.insert_local("list",crate::parser::parse_type("java.util.ArrayList<String>"));
+        types.insert_local("backing",crate::parser::parse_type("byte[]"));
+        let buffer=variable("buffer");let chars=variable("chars");
+        let position=crate::parser::parse_expr("chars.position()");
+        assert!(matches!(infer_expr_type(&position,&types),JavaType::Unknown(_)),
+            "this regression must exercise the facts-only producer, not a legacy return row");
+        for (receiver,runtime,result) in [(&buffer,"JavaNioByteBuffer::get_at",PrimitiveType::Byte),
+                                         (&chars,"CharBuffer::get_index",PrimitiveType::Char)] {
+            for source in ["0","chars.position()","chars.position() + 0","(int) chars.position()","+chars.position()",
+                           "true ? chars.position() : 0", "Math.abs(-1)", "Math.max(0, chars.position())",
+                           "Integer.parseInt(\"1\")", "Character.digit('1', 10)",
+                           "\"x\".length()", "\"xy\".indexOf(\"y\")", "list.size()"] {
+                let args=[crate::parser::parse_expr(source)];let original=args.clone();
+                let selected=target(receiver,"get",&args,&facts,&types);
+                assert!(matches!(selected,CallTargetPlan::ExternalFacadeReceiver{..}),"{source}: {selected:?}");
+                assert_eq!(path(&selected),runtime,"{source}: {selected:?}");
+                assert_eq!(external_call_java_return_type_with_args(Some(receiver),"get",&args,&facts,&lookup,&types,None,None),
+                    Some(JavaType::Primitive(result)),"{source}");
+                assert_eq!(args,original,"logical typing cannot rewrite any original expression");
+            }
+        }
+        for expression in ["backing.clone()", "true ? backing : null"] {
+            let args=[crate::parser::parse_expr(expression)];
+            assert_eq!(path(&target(&buffer,"get",&args,&facts,&types)),"JavaNioByteBuffer::get_array","{expression}");
+            assert_eq!(external_call_java_return_type_with_args(Some(&buffer),"get",&args,&facts,&lookup,&types,None,None),
+                Some(crate::parser::parse_type("java.nio.ByteBuffer")));
+        }
+        // An external generic declaration can retain T in ResolvedCall while
+        // its effective receiver substitutes byte[]. Never require guessed
+        // return-type equality before applying the existing substitution.
+        let mut provider=facts.clone();
+        let mut effect=facts.external_api_effect_for_call(Some("java.nio.CharBuffer"),"position",&[]).unwrap().clone();
+        effect.receiver_type=Some("foreign.Provider".into());effect.method_name="read".into();
+        effect.return_type=Some(crate::parser::parse_type("T"));effect.provenance=FactProvenance::UserOverride;
+        provider.external_api_effect_facts.push(effect);
+        let mut env=types.clone();env.insert_local("provider",crate::parser::parse_type("foreign.Provider<byte[]>"));
+        let mut generic=crate::parser::parse_expr("provider.read()");
+        let Expr::Call{resolved,..}=&mut generic else{panic!()};
+        *resolved=Some(ResolvedCall{invocation:None,declaring_type:"foreign.Provider".into(),rust_name:"read".into(),
+            kind:CallKind::Instance,type_args:vec![],return_type:crate::parser::parse_type("T"),arg_target_types:vec![],arg_coercions:vec![]});
+        let generic=[generic];let index=provider.external_lookup_index();
+        assert_eq!(path(&target(&buffer,"get",&generic,&provider,&env)),"JavaNioByteBuffer::get_array");
+        assert_eq!(external_call_java_return_type_with_args(Some(&buffer),"get",&generic,&provider,&index,&env,None,None),
+            Some(crate::parser::parse_type("java.nio.ByteBuffer")));
+        let args=[position];let selected=target(&chars,"get",&args,&facts,&types);
+        let lowered=crate::call_lowering::apply_call_target_with_facts(&selected,
+            Some(crate::rust_ir::RustExpr::Var("actual_receiver".into())),
+            vec![crate::rust_ir::RustExpr::Var("completed_index".into())],&facts);
+        let emitted=crate::emit::emit_expr(&lowered);
+        assert_eq!(emitted.matches("actual_receiver").count(),1,"{emitted}");
+        assert_eq!(emitted.matches("completed_index").count(),1,"{emitted}");
+        assert!(emitted.contains("get_index")&&!emitted.contains("let _ ="),"{emitted}");
+    }
+
+    #[test]
+    fn nested_buffer_argument_types_reject_stale_metadata_and_changed_provider_results() {
+        let facts=crate::stdlib::rust_stdlib_signature_facts();let mut types=TypeEnv::new();
+        types.insert_local("buffer",crate::parser::parse_type("java.nio.ByteBuffer"));
+        types.insert_local("chars",crate::parser::parse_type("java.nio.CharBuffer"));
+        let buffer=variable("buffer");
+        let original=crate::parser::parse_expr("chars.position()");
+        let metadata=ResolvedCall{invocation:None,declaring_type:"java.nio.CharBuffer".into(),rust_name:"position".into(),
+            kind:CallKind::Instance,type_args:vec![],return_type:JavaType::Primitive(PrimitiveType::Int),
+            arg_target_types:vec![],arg_coercions:vec![]};
+        let mut genuine=original.clone();let Expr::Call{resolved,..}=&mut genuine else{panic!()};*resolved=Some(metadata.clone());
+        assert_eq!(path(&target(&buffer,"get",&[genuine],&facts,&types)),"JavaNioByteBuffer::get_at");
+        for axis in 0..5 {
+            let mut changed=metadata.clone();match axis {
+                0=>changed.declaring_type="foreign.CharBuffer".into(),
+                1=>changed.declaring_type="java.nio.Buffer".into(), // inherited owner needs its own future proof
+                2=>changed.rust_name="clear".into(),
+                3=>changed.kind=CallKind::Static,
+                _=>changed.arg_target_types=vec![JavaType::Primitive(PrimitiveType::Int)],
+            }
+            for wrap in [false,true] {
+                let mut value=original.clone();let Expr::Call{resolved,..}=&mut value else{panic!()};*resolved=Some(changed.clone());
+                if wrap {value=Expr::Cast{origin:Default::default(),ty:JavaType::Primitive(PrimitiveType::Int),expr:Box::new(value)};}
+                let args=[value];let index=facts.external_lookup_index();
+                assert!(matches!(target(&buffer,"get",&args,&facts,&types),
+                    CallTargetPlan::NativeJavaInstance{method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..}),"axis{axis} wrap{wrap}");
+                assert!(external_call_java_return_type_with_args(Some(&buffer),"get",&args,&facts,&index,&types,None,None).is_none());
+            }
+        }
+        for result in [JavaType::Primitive(PrimitiveType::Long),crate::parser::parse_type("foreign.Reference")] {
+            let mut provider=facts.clone();let mut effect=facts.external_api_effect_for_call(Some("java.nio.CharBuffer"),"position",&[]).unwrap().clone();
+            effect.return_type=Some(result);effect.provenance=FactProvenance::UserOverride;provider.external_api_effect_facts.push(effect);
+            let args=[original.clone()];let index=provider.external_lookup_index();
+            assert!(matches!(target(&buffer,"get",&args,&provider,&types),
+                CallTargetPlan::NativeJavaInstance{method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..}));
+            assert!(external_call_java_return_type_with_args(Some(&buffer),"get",&args,&provider,&index,&types,None,None).is_none());
+            // Do not recover int by borrowing the old claimed metadata or by
+            // applying numeric inference's unknown/reference -> int fallback.
+            let binary=Expr::Binary{op:crate::java_ir::BinaryOp::Add,left:Box::new(original.clone()),
+                right:Box::new(crate::parser::parse_expr("0"))};
+            assert!(matches!(target(&buffer,"get",&[binary],&provider,&types),
+                CallTargetPlan::NativeJavaInstance{method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..}));
+        }
+        // An authoritative incomplete provider must not regain the old
+        // native logical schema through either static or instance fallback.
+        for(owner,name,arity,expression)in [("java.lang.String","length",0,"\"x\".length()"),("Math","abs",1,"Math.abs(-1)")] {
+            let mut provider=facts.clone();let mut effect=facts.external_api_effect_for_call(Some("java.nio.CharBuffer"),"position",&[]).unwrap().clone();
+            effect.receiver_type=Some(owner.into());effect.method_name=name.into();effect.arg_count=Some(arity);
+            effect.return_type=None;effect.provenance=FactProvenance::UserOverride;provider.external_api_effect_facts.push(effect);
+            let args=[crate::parser::parse_expr(expression)];let index=provider.external_lookup_index();
+            assert!(matches!(target(&buffer,"get",&args,&provider,&types),
+                CallTargetPlan::NativeJavaInstance{method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..}),"{expression}");
+            assert!(external_call_java_return_type_with_args(Some(&buffer),"get",&args,&provider,&index,&types,None,None).is_none());
+        }
+    }
+
+    #[test]
+    fn nested_buffer_argument_types_preserve_source_namespace_and_binder_boundaries() {
+        let facts=crate::stdlib::rust_stdlib_signature_facts();let buffer=variable("buffer");
+        let mut types=TypeEnv::new();types.insert_local("buffer",crate::parser::parse_type("java.nio.ByteBuffer"));
+        for owner in ["foreign.CharBuffer","T","CharBuffer"] {
+            let mut env=types.clone();env.insert_local("producer",crate::parser::parse_type(owner));
+            if owner=="T" {env.insert_type_param_bound("T",crate::parser::parse_type("java.nio.CharBuffer"));}
+            if owner=="CharBuffer" {env.insert_static_type_alias("CharBuffer","foreign.CharBuffer");}
+            let args=[crate::parser::parse_expr("producer.position()")];let index=facts.external_lookup_index();
+            assert!(matches!(target(&buffer,"get",&args,&facts,&env),
+                CallTargetPlan::NativeJavaInstance{method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..}),"{owner}");
+            assert!(external_call_java_return_type_with_args(Some(&buffer),"get",&args,&facts,&index,&env,None,None).is_none());
+        }
+        let mut prefix=types.clone();prefix.insert_local("producer",crate::parser::parse_type("java.nio.CharBuffer"));
+        prefix.insert_type_param_declaration("java",None);
+        let prefix_args=[crate::parser::parse_expr("producer.position()")];
+        let prefix_target=target(&buffer,"get",&prefix_args,&facts,&prefix);
+        assert!(native_buffer_operation_plan(&buffer,"get",1,Some(&prefix_args),None,&facts,&prefix).is_none(),"{prefix_target:?}");
+        assert!(inferred_argument_java_types_with_facts(&prefix_args,&facts,&facts.external_lookup_index(),&prefix,None).is_none());
+        assert!(matches!(prefix_target,CallTargetPlan::FallbackReceiver{..}),
+            "shadowed outer TYPE keeps ordinary dispatch, never a native ABI/product: {prefix_target:?}");
+        let parsed=crate::parser::parse_java_source("class SourceIndex {int position(){return 1;}} class NativeConsumer {byte read(java.nio.ByteBuffer buffer,SourceIndex producer){return buffer.get(producer.position());}}");
+        let resolved=crate::resolve::resolve_program_with_source_program_and_facts(&parsed.program,parsed.diagnostics,&parsed.program,&facts);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let mut source=facts.clone();source.extend_from(crate::resolve::declaration_facts_from_program(&resolved.program));
+        let owner=resolved.program.types.iter().find(|ty|ty.name=="NativeConsumer").unwrap();
+        let method=owner.members.iter().find_map(|m|if let crate::java_ir::Member::Method(m)=m{Some(m)}else{None}).unwrap();
+        let crate::java_ir::Stmt::Return(Some(Expr::Call{args,..}))=&method.body.as_ref().unwrap().statements[0]else{panic!("actual source caller return")};
+        let Expr::Call{resolved:Some(selected),..}=&args[0]else{panic!("actual source producer selection")};
+        assert_eq!(selected.declaring_type,"SourceIndex");assert_eq!(selected.return_type,JavaType::Primitive(PrimitiveType::Int));
+        assert!(selected.invocation_is_consistent());
+        let mut env=types.clone();env.insert_local("producer",crate::parser::parse_type("SourceIndex"));
+        assert_eq!(path(&target(&buffer,"get",args,&source,&env)),"JavaNioByteBuffer::get_at",
+            "an actual SOURCE int-producing operation remains an int, without a builtin producer loan");
+        let shadow=crate::parser::parse_java_source("class CharBuffer {String position(){return \"source\";}}");
+        let mut source=facts.clone();source.extend_from(crate::resolve::declaration_facts_from_program(&shadow.program));
+        let mut env=types.clone();env.insert_local("producer",crate::parser::parse_type("CharBuffer"));
+        assert!(matches!(target(&buffer,"get",&[crate::parser::parse_expr("producer.position()")],&source,&env),
+            CallTargetPlan::NativeJavaInstance{method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..}));
+        for (family,expression) in [("Math","Math.abs(-1)"),("Integer","Integer.parseInt(\"1\")"),("Character","Character.digit('1',10)")] {
+            for axis in 0..3 {
+                let mut env=types.clone();let mut selected=facts.clone();
+                match axis {
+                    0=>env.insert_static_type_alias(family,&format!("foreign.{family}")),
+                    1=>env.insert_type_param_declaration(family,None),
+                    _=>{let parsed=crate::parser::parse_java_source(&format!("class {family} {{}}"));
+                        selected.extend_from(crate::resolve::declaration_facts_from_program(&parsed.program));},
+                }
+                assert!(matches!(target(&buffer,"get",&[crate::parser::parse_expr(expression)],&selected,&env),
+                    CallTargetPlan::NativeJavaInstance{method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..}),"{family} axis{axis}");
+            }
+        }
+        let mut env=types.clone();env.insert_local("backing",crate::parser::parse_type("byte[]"));
+        let clone=crate::parser::parse_expr("backing.clone()");
+        let mut stale=clone.clone();let Expr::Call{resolved,..}=&mut stale else{panic!()};
+        *resolved=Some(ResolvedCall{invocation:None,declaring_type:"foreign.SourceArray".into(),rust_name:"clone".into(),kind:CallKind::Instance,
+            type_args:vec![],return_type:crate::parser::parse_type("byte[]"),arg_target_types:vec![],arg_coercions:vec![]});
+        assert!(matches!(target(&buffer,"get",&[stale],&facts,&env),CallTargetPlan::NativeJavaInstance{method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..}));
+        let mut override_facts=facts.clone();let mut effect=facts.external_api_effect_for_call(Some("java.nio.CharBuffer"),"position",&[]).unwrap().clone();
+        effect.receiver_type=Some("byte[]".into());effect.method_name="clone".into();effect.return_type=None;effect.provenance=FactProvenance::UserOverride;
+        override_facts.external_api_effect_facts.push(effect);
+        assert!(matches!(target(&buffer,"get",&[clone],&override_facts,&env),CallTargetPlan::NativeJavaInstance{method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..}));
+    }
+
     #[test]
     fn scalar_buffer_recipe_rejects_foreign_or_stale_resolved_metadata() {
         let facts = crate::stdlib::rust_stdlib_signature_facts();

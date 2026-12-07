@@ -1,0 +1,136 @@
+Hex buffer argument and SOURCE loan checkpoint, 2026-12-07
+
+STATE
+This batch repairs three connected translator boundaries exposed by an unchanged
+native regression: nested argument typing, fresh clone allocation domain, and
+SOURCE receiver loan timing. Hex remains incomplete. SOURCE Charset coder return
+transport, native coder bases/lifecycle/callbacks, constructor hooks and
+factory-capable roots still require the architectural work recorded in
+commons-codec-hex-successful-coder-current-entry.txt. No whole-class body
+admission, handwritten Hex algorithm or JVM fallback is claimed.
+
+CHANGES
+Current effective Java return types now propagate through nested arguments before
+exact native buffer overload selection. This fixes CharBuffer.get(position())
+when inherited Buffer.position() returns int but generic resolution leaves the
+external calls unresolved. Provider precedence and generic substitution remain
+intact. Existing selected static/instance/collection/array-clone contracts supply
+precise logical results without raw stale-return or global primitive guessing.
+SOURCE/foreign/binder/metadata/backend refusal boundaries remain checked.
+
+Fresh primitive array.clone arguments now enter existing fresh-producer staging.
+The existing destination-aware clone hook allocates the NEW copy in its required
+domain, retaining original contents/class identity and leaving the original Rc
+array unchanged. Existing late header-conversion and reference-array refusal
+gates remain. ByteBuffer.get_array's runtime ABI was not redesigned. Its mutable
+write-view alternative remains deferred; no copy is used to promote an existing
+Java array into a different owner.
+
+Required Owned/Concrete lexical SOURCE receivers now use the same staged protocol
+already established for nullable inline receivers: capture an inert marker,
+complete arguments once, then acquire the actual receiver loan. This fixes
+source.get(source.position()) without cloning its payload. Exact SOURCE selection,
+genuine binding and no-rebinding guards remain. Nullable late-null handling,
+shared-header snapshots, fields/effectful receivers and borrowed parameters gain
+no new permission. The local object remains live and observes both mutations.
+
+COMPILER / ORIGINAL EVIDENCE
+Final compiler cohort: PASS23, one worker, RUST_MIN_STACK=8388608.
+.tmp/codec-source-receiver-staging-compiler-20261207-r1/RESULT.json
+SHA256 4e4b570342a71c4cf9a34226f057dd54152f4e553bcd3d8966776e3fb4de92d3
+Build5m28s; tests297.69s. This includes earlier17 contracts, three clone-staging
+cases and three SOURCE receiver cases. Focused cases include provider and generic
+returns, current namespace/metadata boundaries, actual fresh-owner/class/copy
+staging, nullable checked completion, alias and shared-header protocols.
+
+Final original-Java fixture: exact 0 newline, guarded/reaped.
+.tmp/codec-buffer-nested-index-original-20261207-r4/RESULT.json
+SHA256 18dc44d7644d9f782edc61b743caa62f04bd4f64df208d4c6f86a06941aab1d5
+Fixture SHA256:
+74e91cdbadfeba0e2cbe1842eb943882582c31b8f453769c548a0535ad6dca50
+It checks both buffer kinds, signed bytes/raw UTF-16, nested position/Math/parse/
+Character/String indices, clone identity/content/isolation and bulk reads,
+receiver/argument order and failures, unchanged buffer state, and ordinary SOURCE
+nested calls. Java is a separate oracle; native execution disables Java access.
+
+Final focused native cohort: PASS4, guarded/reaped.
+.tmp/codec-source-receiver-staging-native-20261207-r1/RESULT.json
+SHA256 64ce3e12b2f7cb813a9ca41a6abab63cba17798f58396628a1fc27fdedd21e7f
+The expanded fixture, two existing scalar-buffer cases and the mark case passed.
+Standalone hosts used RUST_MIN_STACK=8388608. Fresh normal build7m38s; no old
+producer reuse for the compiled SOURCE staging change. Actual final roles:
+/big/temp/codec-source-receiver-staging-native-build-20261207-r1/target/debug/new-java2rust
+SHA256 489b1a4c98210c685c29d60ecdff03f703cdeb81acb8d183d0bf94b17b2046ee
+Regular rlib, same target/debug/libnew_java2rust.rlib:
+SHA256 b7b78d57aa0cb7a6c8836aa6e19a0f6a8f5d442f12e42a45c9fcca96395728ff
+Native probes ran with PATH empty and JAVA_HOME invalid; original Java was a
+separate oracle. Final source/tool/artifact guards matched and children reaped.
+
+One post-batch full Hex closure compiled with zero Rust errors:
+/big/temp/codec-hex-full-baseline-20261207-arguments-r1/RESULT.json
+SHA256 58ebb40027220be611c905d0d9b708b92cacdf7956929245c416b23dd2bde770
+Generation820.364s; pipeline976.062s; all eleven units generated.
+Strict original/native parity matched all15935 rows exactly:
+/big/temp/codec-hex-full-parity-20261207-arguments-r1/RESULT.json
+SHA256 395356e787998616f321cf7c11f418eb6e34df06bbf929507aec5a3bb2f4537d
+Declaration ledger:
+.tmp/codec-hex-arguments-r1-declaration-ledger.json
+SHA256 b1507912b5b0b3bda18d1d3cda6a24ab9da75d9a8767854eb4bc0c0f8cfd44ef
+All65 production declarations remain across ten units, with nine explicit derived
+adapters. Production declaration ID-set SHA256 remains:
+5d0ec8e02bf8cb2a6dff43edda63f5fe2f1de70b1881f175979052240e2e84bf
+All terminal guards/reaping passed; both actual producer roles were rehashed
+unchanged after the complete serial chain. Heavy builds stayed serial /big/temp.
+
+PRESERVED FAILURES / SCOPE
+Earlier receipts remain failures, not acceptance. Initial compiler17 r1 finished
+15PASS/2FAIL: Character.digit needed its existing selected-opcode int schema, and a
+namespace-prefix assertion incorrectly required native refusal instead of ordinary
+fallback. Guarded HISTORICAL marks-r2 normal-library diagnostic established the
+latter without granting native permission:
+.tmp/codec-buffer-nested-index-prefix-diagnostic-20261207-r2/RESULT.json
+SHA256 0d3b2cdf4a5d1b981ed989769f6ca62084c00c5f988ad931b9e5fd9ec0637210
+
+The first native fixture used a SOURCE class named CharBuffer, which hit the
+runtime namespace guard before execution. Only that authored helper's name and
+comment changed to SourceIndexBuffer; methods/assertions stayed unchanged. Its
+old exact image remains in scratch. Same-leaf SOURCE refusal remains covered by
+compiler tests; successful native same-leaf naming is not claimed.
+Native nested-index r2 then exposed the fresh-clone storage refusal; fresh-clone
+native r1 subsequently exposed SOURCE E0499 after that refusal was fixed:
+.tmp/codec-buffer-nested-index-native-20261207-r2/RESULT.json
+SHA256 fee590433fb4ffafea4b871e9ae7ab5c9e45624e11b9876f4e0def007bc36449
+.tmp/codec-buffer-fresh-clone-native-20261207-r1/RESULT.json
+SHA256 938b26d286a070af8e05d81fa22b6606b101fce3b9e205e5b739a240135f6ee8
+Independent structured audits:
+.tmp/codec-hex-successful-charset-entry-20261207/nested-index-native-r2-allocation-failure-audit.json
+SHA256 7c34b84dce16d4584af10c1d0f8199f4d86740fd5b35168ef4c88120e2cbf9be
+.tmp/codec-hex-successful-charset-entry-20261207/fresh-clone-native-r1-source-e0499-audit.json
+SHA256 a789623a8bdd49232478407e21037b88e7a12c76ed2693ac5868e6934919d5b3
+
+Clone compiler20 r1 finished18PASS/2FAIL because two new assertions mistook lexical
+constructor text for runtime argument-evaluation order. Assertion-only repairs
+follow the completed staged header and check the producer's own Result
+propagation; identity/null/alias/class checks remain. Compiler20 r2 passed before
+the final SOURCE extension. All these terminal runs retained final guards/reaping.
+
+NEXT CODER DATA PREPARATION
+Independent original-Java preparation covers all173 pinned charset names,171
+successful encoder factories and173 successful decoders. ISO-2022-CN and
+x-JISAutoDetect actually throw UnsupportedOperationException from newEncoder.
+Raw ratio bits, replacements, actions and original charset identity were captured;
+two fresh runs matched, existing archived properties matched,79 guarded inputs
+and class bytes stayed unchanged, children reaped. This grants no native coder
+capability, constructor permission, SOURCE callback support or data installation.
+.tmp/codec-hex-successful-charset-entry-20261207/coder-properties-preparation/attempt-r2/RESULT.json
+SHA256 e3564f5325a5d49ec1cb641c6fb78ccb53ece3667fe287531e43f73422dad134
+
+The successful-coder31-error entry was measured on the PRE-batch marks-r2 producer;
+it is not a post-repair error count. The full15935-row sweep was deferred until these connected repairs formed one
+substantial batch; each individual fix used focused contracts. The buffer-marks
+checkpoint retains the separately verified previous run.
+All65 production declarations remain in scope. Pinned Java, generated algorithms,
+build outputs and scratch evidence stay outside commits. The unrelated unverified
+array-erasure fixture/test and its single verifier registration remain unstaged.
+This document is added after guarded runs; future producer reuse must acknowledge
+that recipe-only delta or build a fresh producer.

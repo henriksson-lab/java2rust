@@ -46287,6 +46287,34 @@ fn lower_fresh_native_array_for_slot(
     ))
 }
 
+/// An array clone is fresh by the language operation, not by an arbitrary
+/// array-valued method's return shape. This query only selects a storage schema;
+/// the existing clone lowerer owns null/completion/copy and class registration.
+fn fresh_native_array_clone_result_shape(expr:&Expr,env:&ShapeEnv,ctx:LowerCtx)->Option<RustSlotShape>{
+    let Expr::Call{receiver:Some(receiver),name,args,resolved,..}=expr else{return None;};
+    if name!="clone"||!args.is_empty()||ctx.representations.world_plan().is_jvm(){return None;}
+    let actual=physical_call_value_shape(receiver,env,ctx);
+    // Reference-array operation views retain their separate clone/domain
+    // protocol. Staging may not erase that view to bypass its sync refusal.
+    if actual.view==ViewShape::ReferenceArray{return None;}
+    let array=actual.optional_element_type().unwrap_or_else(||actual.java_ty.clone());
+    if !matches!(array,JavaType::Array(_)){return None;}
+    fn owner_key(ty:&JavaType)->Option<String>{Some(match ty{
+        JavaType::Array(child)=>format!("{}[]",owner_key(child)?),
+        JavaType::Primitive(p)=>format!("{p:?}").to_ascii_lowercase(),
+        JavaType::String=>"java.lang.String".into(),JavaType::Named{name,..}=>name.clone(),_=>return None,
+    })}
+    let owner=owner_key(&array)?;
+    if !crate::native_operation_backend::default_owner(&owner,ctx.facts)
+        ||!crate::native_operation_backend::default_member(&owner,"clone",0,&[],ctx.facts)
+        ||!crate::native_operation_backend::default_member("java.lang.Object","clone",0,&[],ctx.facts)
+        ||resolved.as_ref().is_some_and(|call|!call.invocation_is_consistent()||call.kind!=CallKind::Instance
+            ||call.rust_name!="clone"||!call.arg_target_types.is_empty()
+            ||crate::parser::parse_hierarchy_type(&call.declaring_type)!=array)
+    {return None;}
+    Some(RustSlotShape::for_storage(array))
+}
+
 fn fresh_native_array_result_shape(
     expr: &Expr,
     env: &ShapeEnv,
@@ -46302,6 +46330,7 @@ fn fresh_native_array_result_shape(
     else {
         return None;
     };
+    if let Some(shape)=fresh_native_array_clone_result_shape(expr,env,ctx){return Some(shape);}
     if let Some(shape) = crate::stream::fresh_primitive_stream_array_result_shape(expr, env.type_env(), ctx.facts) {
         return Some(shape);
     }
@@ -62329,7 +62358,6 @@ fn lower_staged_nullable_instance_call(
             optional_borrowed_reference_mutability(&shape, ctx)
         };
         let inline_local = source_instance && !owned_snapshot
-            && shape.optional_element_type().is_some()
             && shape.ownership == OwnershipShape::Owned
             && shape.dispatch == DispatchShape::Concrete
             && matches!(receiver, Expr::Var(name, _) if env.local_shape(name).is_some()
@@ -62358,15 +62386,17 @@ fn lower_staged_nullable_instance_call(
             }
             let raw_receiver = if inline_local {
                 // A stable lexical reference cannot be rebound by a called
-                // Java method. Capture its presence before arguments, without
-                // lending T while an argument may read/mutate the same object.
-                // This synthetic carrier is bool, never a source-object slot.
-                RustExpr::shaped_as(RustExprShape::PlainValue,
-                    Some(value_shape(JavaType::Primitive(PrimitiveType::Boolean))),
+                // Java method. Capture nullable presence before arguments;
+                // a required local needs only an inert marker. Neither lends
+                // T while an argument may read/mutate the same object.
+                let present = if shape.optional_element_type().is_some() {
                     receiver_method_call_projection_exact(
                         lower_expr_with_refinements(receiver, env, ctx, &ExprRefinements::default()),
                         "is_some", vec![],
-                    ),
+                    )
+                } else { RustExpr::Raw("true".into()) };
+                RustExpr::shaped_as(RustExprShape::PlainValue,
+                    Some(value_shape(JavaType::Primitive(PrimitiveType::Boolean))), present,
                 )
             } else { match borrowed_reference {
                 // Reborrow the reference carrier, never clone T's
@@ -62451,22 +62481,28 @@ fn lower_staged_nullable_instance_call(
                                 .unwrap_or(bound)
                         } else if inline_local {
                             let mut payload = actual_snapshot_shape.clone();
-                            payload.java_ty = payload.optional_element_type().expect("inline nullable source receiver");
-                            let loan = receiver_method_call_projection_exact(
-                                lower_expr_with_refinements(receiver, env, ctx, &ExprRefinements::default()),
-                                if inline_mutable { "as_mut" } else { "as_ref" }, vec![],
-                            );
+                            let nullable = payload.optional_element_type();
+                            let value = lower_expr_with_refinements(receiver, env, ctx, &ExprRefinements::default());
                             // Binding identity plus the no-eager-rebind guard
                             // proves this is the same receiver object. Delay
                             // only its Rust payload loan, not Java evaluation.
-                            let captured = RustExpr::If {
-                                condition: Box::new(bound),
-                                then_expr: Box::new(loan),
-                                else_expr: Box::new(RustExpr::Var("None".into())),
-                            };
+                            let loan = if let Some(element) = nullable {
+                                payload.java_ty = element;
+                                let projected = receiver_method_call_projection_exact(
+                                    value, if inline_mutable { "as_mut" } else { "as_ref" }, vec![],
+                                );
+                                let captured = RustExpr::If {
+                                    condition: Box::new(bound),
+                                    then_expr: Box::new(projected),
+                                    else_expr: Box::new(RustExpr::Var("None".into())),
+                                };
+                                unwrap_required_java_value(captured, ctx)
+                            } else if inline_mutable {
+                                force_mutable_borrow_projection(value)
+                            } else { force_shared_borrow_projection(value) };
                             RustExpr::shaped_as(
                                 if inline_mutable { RustExprShape::MutBorrowed } else { RustExprShape::Borrowed },
-                                Some(payload), unwrap_required_java_value(captured, ctx),
+                                Some(payload), loan,
                             )
                         } else { adapt_call_target_receiver_with_signature(
                             target,
@@ -161865,3 +161901,11 @@ mod source_default_object_string_shape_contracts;
 #[cfg(test)]
 #[path = "lower_nullable_plain_contracts.rs"]
 mod nullable_plain_contracts;
+
+#[cfg(test)]
+#[path = "lower_native_array_clone_staging_contracts.rs"]
+mod native_array_clone_staging_contracts;
+
+#[cfg(test)]
+#[path = "lower_source_receiver_staging_contracts.rs"]
+mod source_receiver_staging_contracts;

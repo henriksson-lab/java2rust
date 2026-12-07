@@ -1931,6 +1931,43 @@ COHORTS['native-buffer-marks-runtime'] = {
     'native_buffer_marks_contracts': None,
     **COHORTS['native-buffer-scalar-runtime'],
 }
+UNIT_ONLY_COHORTS.add('native-buffer-nested-index-compiler')
+COHORTS['native-buffer-nested-index-compiler'] = {}
+UNIT_CONTRACTS['native-buffer-nested-index-compiler'] = [
+    *UNIT_CONTRACTS['native-buffer-marks-compiler'],
+    *('call_plan::native_buffer_scalar_dispatch_contracts::' + name for name in (
+        'nested_buffer_argument_types_use_current_effects_and_preserve_expression_structure',
+        'nested_buffer_argument_types_reject_stale_metadata_and_changed_provider_results',
+        'nested_buffer_argument_types_preserve_source_namespace_and_binder_boundaries',
+    )),
+]
+COHORTS['native-buffer-nested-index-runtime'] = {
+    'native_buffer_nested_index_contracts': None,
+    'native_buffer_scalar_contracts': None,
+    'native_buffer_marks_contracts': None,
+}
+UNIT_ONLY_COHORTS.add('native-buffer-fresh-clone-compiler')
+COHORTS['native-buffer-fresh-clone-compiler'] = {}
+UNIT_CONTRACTS['native-buffer-fresh-clone-compiler'] = [
+    *UNIT_CONTRACTS['native-buffer-nested-index-compiler'],
+    *('lower::native_array_clone_staging_contracts::' + name for name in (
+        'fresh_array_clone_argument_stages_new_sync_owner_before_bulk_borrow',
+        'fresh_array_clone_staging_preserves_checked_nullable_receiver_once',
+        'fresh_array_clone_demand_rejects_source_clone_and_keeps_alias_and_reference_view_boundaries',
+    )),
+]
+COHORTS['native-buffer-fresh-clone-runtime'] = dict(COHORTS['native-buffer-nested-index-runtime'])
+UNIT_ONLY_COHORTS.add('native-source-receiver-staging-compiler')
+COHORTS['native-source-receiver-staging-compiler'] = {}
+UNIT_CONTRACTS['native-source-receiver-staging-compiler'] = [
+    *UNIT_CONTRACTS['native-buffer-fresh-clone-compiler'],
+    *('lower::source_receiver_staging_contracts::' + name for name in (
+        'required_source_receiver_arguments_complete_before_late_payload_loan',
+        'checked_source_receiver_argument_propagates_once_before_outer_invocation',
+        'nullable_and_retained_source_receiver_staging_preserves_reference_protocols',
+    )),
+]
+COHORTS['native-source-receiver-staging-runtime'] = dict(COHORTS['native-buffer-fresh-clone-runtime'])
 # Unchanged compiled producer; test/recipe-only native replay after the unit gate.
 COHORTS['native-unmodifiable-membership-runtime'] = dict(COHORTS['native-unmodifiable-membership'])
 UNIT_CONTRACTS['native-unmodifiable-membership'] = [
@@ -2529,6 +2566,7 @@ def main():
             proof=json.loads((old/'DEP-INFO-PROOF.json').read_text());proof_source=Path(proof['source_root']);proof_log=old/'build.stdout'
             old_manifest=json.loads((old/'SOURCE-ROWS.json').read_text())
             allowed={'tests/common/mod.rs','tests/external_original_reference_runtime_contracts.rs',
+                'tests/fixtures/native_buffer_nested_index/BufferNestedIndexProbe.java',  # reviewed authored SOURCE helper rename only; failed old image retained, compiled producer equality still mandatory
                 'tests/date_environment_runtime_contracts.rs','scripts/verify-native-url-runtime.py',
                 'scripts/verify-native-translator-contracts.py',
                 'scripts/verify-codec-hex-cause-text.py',  # reviewed standalone oracle recipe; compiled dep-info equality remains mandatory

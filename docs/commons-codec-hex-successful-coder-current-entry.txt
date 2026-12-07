@@ -1,0 +1,131 @@
+Hex successful SOURCE coder entry, 2026-12-07
+
+STATE
+Hex remains incomplete after verified buffer-mark commit 1cd610b. The fresh
+successful-Charset packet generates all eleven units, but its native closure
+fails compilation with 31 current errors. This is diagnostic evidence, not native
+execution/parity or whole-class admission. Do not reuse the historical 40-error
+count. Missing native implementations are repair tasks, not JVM requirements.
+
+FRESH ENTRY EVIDENCE
+Original Java source scripts/corpus-observers/CodecHexSuccessfulCharsetOracle.java
+SHA256 7feb6a54334edd5e5693b31b47dcf07c8831d72aabc2020c241878ca0ce755b8
+Exact ten production files at 965109705c5236b05011e1c45f47d991abfa521e,
+zero resources, 65 production declarations and 32 observer declarations.
+Original Java replay passes three exact rows:
+.tmp/codec-hex-successful-charset-entry-20261207/original-replay/RESULT.json
+SHA256 4b7fb5fb498e1669901b3a2513dc830bfd01b6198fe4fc8fcbf1be1d7c80d220
+The first launcher used a wrong packaged main name. Its ClassNotFoundException
+was a recipe error, preserved separately; the corrected default-package main
+passed on the same compiled artifact. No corpus/source change fixed that launch.
+
+Fresh native baseline:
+/big/temp/codec-hex-successful-charset-baseline-20261207-marks-r2/RESULT.json
+SHA256 fb6967741b722068afc99b7cc0dca7585cf61c6fdd39e8983eb81b80a0a4265c
+Structured actual failure audit:
+.tmp/codec-hex-successful-charset-entry-20261207/current-failure-audit.json
+SHA256 18fe8f47887374ebbbdd7c9131cedfe6ac9e0233a974ed3d8ec087daa8573eee
+All final guards match, children reaped. Eleven files generated in 170.07s.
+No observation-profile widening or native execution occurred.
+
+Authenticated marks-r2 producer:
+/big/temp/codec-buffer-marks-native-build-20261207-r2/target/debug/new-java2rust
+SHA256 b5a30e03021c2298fb6eabe2c86753022c373aa691bf7e033fdbb2f595616ee2
+Regular rlib, same target/debug/libnew_java2rust.rlib:
+SHA256 c4744b10cffe672aa04ee4f6dceeb7e5ebb9749bed95dab225825ee366372777
+All 658 compiled inputs match. The sole source-snapshot difference was the new
+buffer-marks checkpoint document; the explicit recipe-only delta was guarded:
+.tmp/codec-hex-successful-charset-entry-20261207/approved-recipe-delta.json
+SHA256 9cb47cb4b4147426d90846b6db7de6546643f8cf0cb144cf676522ee72f2e7b2
+Producer roles were rehashed unchanged after the complete diagnostic run/audit.
+
+ACTUAL FAILURE FAMILIES / REWRITE SCOPE
+Eight errors are missing CoderResult constants, five mismatched types, six missing
+charset() operations on Any carriers, two invalid unwrap_or_else calls on Any,
+four missing builtin encoder/decoder factories, two nested indexed-read refusals,
+two unsupported coder super constructors and two missing native initialization
+prerequisites. Duplicate SOURCE body/owning-companion emission contributes to
+counts. Counts alone are not a rewrite plan.
+
+1. Nested argument typing is a local cross-consumer type-propagation repair.
+   The original input.get(input.position()) selects CharBuffer.get(I)C; position
+   is inherited Buffer.position()I on a CharBuffer receiver. Current generic
+   resolver leaves ordinary external calls unresolved. The outer buffer plan
+   uses facts-free inference, losing the nested int result despite exact effective
+   native facts. Literal get(0) works. Share recursive facts-aware argument typing
+   between overload selection and logical return inference; preserve exact ABI,
+   provider/SOURCE/binder guards and validated formal widening. Do not add a
+   global spelling-based position=int rule or accept inherited metadata without
+   a separate hierarchy proof. Focused native effect/exception-order tests are
+   required. This repair does not close the coder architecture.
+
+2. Coder results/actions, factories and success returns need real native objects,
+   not Any facades, metadata-selected kernels or fabricated Ok branches. Retain
+   actual originating Charset identity: Delegating returns UTF-16LE coders whose
+   charset() is UTF-16LE, not the requesting SOURCE object. Propagate local/sync,
+   nullable and concrete subtype returns through producer, storage, signature,
+   adapter and consumer. Validate the actual solved return ABI once; do not impose
+   an invented global Option signature on every emitted factory.
+
+3. SOURCE coder constructors need native base layout and canonical default-
+   initialized headers before virtual replacement hooks. Existing Charset base
+   validation alone does not establish this. Hooks can retain this, observe
+   default SOURCE fields or throw after escape. Do not call them on a detached
+   provisional payload. Invoke owning companions outside payload/base/buffer
+   loans and preserve synchronized owners without copying Rc payloads into Arc.
+
+4. Retained Charset roots currently expose access/identity only. FactoryReady
+   requires actual appended executable adapters and genuine coder success
+   conversion. Separate pending declaration/physical-view demands from actual
+   appended adapter receipts, then late-link every demand or reject the packet.
+   Do not copy Number's discarded append receipt as export authority. Connect
+   root slots through fields/returns/params and preserve original header identity.
+
+5. Decoder input must be an owning mutable view of the original byte allocation.
+   JavaArrayReadInput cannot authorize escaping mutable ByteBuffer retention.
+   The observer retains lastBytes, compares array() with original and observes a
+   later original-array mutation. A snapshot or late Rc-to-Arc copy is incorrect.
+   Solve storage from allocation through signatures and consumers, or add a real
+   local/sync buffer representation. The same issue applies to installed encoder
+   replacement arrays retained by implReplaceWith; replacement() returns a copy.
+
+PROTOCOL AND RUNTIME PLAN
+Protocol-only analysis on the actual eleven staged inputs passes 397 rows:
+.tmp/codec-hex-successful-charset-entry-20261207/get-position-protocol/RESULT.json
+SHA256 8e90062c94d54f7fde4d4e1b639125fd541a94e90f3cfa31855b7c1f386f7961
+This includes eight METHOD-detail rows. Core census: CLASS13, METHOD60, CALL137,
+VARIABLE130, RETURN49; zero lexical binders. Actual return operands include two
+encoder CLASS, two decoder CLASS, two null, SOURCE LoopEncoder/LoopDecoder and
+five CoderResult CLASS rows. This is preparation, not widened admission/parity.
+
+Independent concrete plans and local JDK19 javap evidence are preserved in:
+.tmp/codec-hex-successful-charset-entry-20261207/compiler-transport-plan.txt
+.tmp/codec-hex-successful-charset-entry-20261207/native-coder-runtime-plan.md
+Runtime plan SHA256 1d54270f060ea64346b6ae8a7e48ba878de6e5faf06f4a81abe1844724fe0954
+Javap evidence manifest runtime-javap-evidence.json in that directory:
+SHA256 a38501d9d1aee750ee8437e0346ac47c6a74701e077fb61bbc9d9164ef3ba900
+
+Preserve these distinct runtime contracts in the connected implementation:
+- String uses fixed maximum-sized output; coder convenience APIs use average
+  size and overflow growth. Do not substitute one driver for the other.
+- Empty String encode creates a factory and dereferences maxBytesPerChar before
+  returning, without configuration/loops. Empty decode skips its factory.
+- Only RuntimeException thrown by actual encodeLoop/decodeLoop is wrapped in a
+  new CoderMalfunctionError with the original cause. Error identity passes
+  unchanged. Null result processing and other hooks lie outside that catch.
+- Actions/replacements are installed before hooks; failed hooks retain changes.
+  reset runs its hook before changing state. Keep lifecycle and cursor state on
+  underflow/overflow/error; preserve REPORT/REPLACE/IGNORE consumption semantics.
+- Existing native bounded/streaming encoders implement default REPLACE, not full
+  coder lifecycle/error events; there is no general incremental decoder. Census
+  pinned average/max/default properties before extending provider data. Metadata
+  or whole-string kernels alone do not prove executable coder factory support.
+
+Keep these as coherent architectural batches with focused contract tests and
+independent reviews before broad compilation. A bounded builtin transport batch
+must name proven factory capabilities explicitly; dynamic unimplemented coder
+paths must fail closed at translation rather than silently using Java or snapshot
+substitutes. Every original production declaration and rejected path stays in the
+audit. Native buffers now perform real scalar writes in this fresh generated
+packet; neither those repairs nor the 15935-row ordinary observer establish
+successful SOURCE coder admission. Full Codec remains unfinished.
