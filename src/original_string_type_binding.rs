@@ -105,12 +105,23 @@ pub(crate) fn bind_raw_units_implementation(
         pending.extend(crate::original_java_authority::bind_original_initializers_in_unit(current,selected_unit.as_ref(),&source_names));
         for (current, declared) in current.types.iter_mut().zip(&original.types) {
             bind_declaration(current, declared, original, &hierarchy, &mut pending, selected_unit.as_ref(), &source_names);
-            for canonical in ["java.util.HashSet", "java.util.Properties", "java.util.Date", "java.net.URL"] {
+            for canonical in ["java.util.HashSet", "java.util.Properties", "java.util.Date", "java.net.URL"]
+                .into_iter().chain(qualified_only_throwable_nominal_families()) {
                 bind_platform_nominal_declaration(current, declared, &hierarchy, selected_unit.as_ref(), &source_names, &mut pending, canonical, literal_rows);
             }
         }
     }
     pending
+}
+
+/// Original semantic TYPE identity only. These finite qualified-only catalogue
+/// rows deliberately publish no unscoped short alias, executable constructor,
+/// class loading, or native backend permission.
+pub(crate) fn qualified_only_throwable_nominal_families() -> impl Iterator<Item = &'static str> {
+    crate::stdlib::JDK_EXCEPTION_BINARY_NAMES.iter().filter_map(|(alias, binary)|
+        (*alias == *binary && binary.contains('.')
+            && crate::stdlib::JDK_EXCEPTION_PARENTS.iter().any(|(child, _)| child == binary))
+            .then_some(*binary))
 }
 
 fn nominal(name: String) -> JavaType {
@@ -3292,6 +3303,72 @@ mod owned_named_local_type_contracts {
         callable_local_snapshots(member).into_iter().map(|local|if let Stmt::VarDecl{ty,..}=local{ty}else{unreachable!()}).collect()
     }
     fn no_masks(member:&Member){assert!(!format!("{member:?}").contains("verified-original-named-local"));}
+    #[test]
+    fn qualified_only_throwable_type_receipts_bind_slots_locals_and_generic_children() {
+        let source = r#"import java.nio.InvalidMarkException; import java.util.List;
+class NamedLocalTypes {
+    InvalidMarkException field;
+    List<? extends InvalidMarkException[]> nested;
+    NamedLocalTypes(InvalidMarkException input) { InvalidMarkException local=input; }
+    InvalidMarkException named(InvalidMarkException input) {
+        InvalidMarkException local=input;
+        InvalidMarkException absent=null;
+        java.nio.InvalidMarkException exact=null;
+        List<? super InvalidMarkException[]> nested=null;
+        return local;
+    }
+    { InvalidMarkException initialized=null; }
+}"#;
+        let fixture=Fixture::new(source); let context=fixture.context();
+        let bound=fixture.bind(&context).unwrap();
+        let canonical=nominal("java.nio.InvalidMarkException".into());
+        let owner=bound.types.iter().find(|ty|ty.name=="NamedLocalTypes").unwrap();
+        let field=owner.members.iter().find_map(|m|if let Member::Field(f)=m{(f.name=="field").then_some(f)}else{None}).unwrap();
+        assert_eq!(field.ty,canonical);
+        let nested=owner.members.iter().find_map(|m|if let Member::Field(f)=m{(f.name=="nested").then_some(f)}else{None}).unwrap();
+        assert_eq!(nested.ty,JavaType::Named{name:"List".into(),args:vec![JavaType::Wildcard(Some(WildcardBound::Extends(Box::new(JavaType::Array(Box::new(canonical.clone()))))))]});
+        let Member::Method(current)=method(&bound,"named")else{panic!()};
+        assert_eq!(current.return_type,canonical);assert_eq!(current.params[0].ty,canonical);
+        let types=local_types(method(&bound,"named"));assert_eq!(types.len(),4);
+        for ty in &types[..3]{assert_eq!(ty,&canonical);}
+        assert_eq!(types[3],JavaType::Named{name:"List".into(),args:vec![JavaType::Wildcard(Some(WildcardBound::Super(Box::new(JavaType::Array(Box::new(canonical.clone()))))))]});
+        let ctor=owner.members.iter().find(|m|matches!(m,Member::Constructor(_))).unwrap();
+        let Member::Constructor(decl)=ctor else{panic!()};assert_eq!(decl.params[0].ty,canonical);assert_eq!(local_types(ctor),vec![canonical.clone()]);
+        let init=owner.members.iter().find_map(|m|if let Member::InstanceInitializer(i)=m{Some(i)}else{None}).unwrap();
+        assert!(init.original_initializer_context.is_some(),"actual initializer lease is retained");
+        let Stmt::VarDecl{ty,..}=&init.body().statements[0]else{panic!()};assert_eq!(ty,&canonical);
+        for member in &owner.members{no_masks(member);}
+        // TYPE qualification changes neither null nor actual value expressions.
+        let raw=callable_local_snapshots(method(&fixture.parsed.program,"named"));
+        let actual=callable_local_snapshots(method(&bound,"named"));
+        for(a,b)in raw.iter().zip(&actual){let(Stmt::VarDecl{initializer:a,..},Stmt::VarDecl{initializer:b,..})=(a,b)else{panic!()};assert_eq!(a,b);}
+    }
+    #[test]
+    fn qualified_only_throwable_projection_preserves_source_and_lexical_binders() {
+        for source in [
+            "class InvalidMarkException {} class NamedLocalTypes {InvalidMarkException field; InvalidMarkException named(InvalidMarkException input){InvalidMarkException local=input;return local;} java.nio.InvalidMarkException exact;}",
+            "import java.nio.InvalidMarkException; class NamedLocalTypes<InvalidMarkException> {InvalidMarkException field; InvalidMarkException named(InvalidMarkException input){InvalidMarkException local=input;return local;} <InvalidMarkException> InvalidMarkException other(InvalidMarkException input){return input;} java.nio.InvalidMarkException exact;}",
+        ] {
+            let fixture=Fixture::new(source);let bound=fixture.bind(&fixture.context()).unwrap();
+            let owner=bound.types.iter().find(|ty|ty.name=="NamedLocalTypes").unwrap();
+            let field=owner.members.iter().find_map(|m|if let Member::Field(f)=m{(f.name=="field").then_some(f)}else{None}).unwrap();
+            assert_ne!(field.ty,nominal("java.nio.InvalidMarkException".into()));
+            let Member::Method(current)=method(&bound,"named")else{panic!()};
+            assert_eq!(current.return_type,field.ty);assert_eq!(current.params[0].ty,field.ty);assert_eq!(local_types(method(&bound,"named")),vec![field.ty.clone()]);
+            let exact=owner.members.iter().find_map(|m|if let Member::Field(f)=m{(f.name=="exact").then_some(f)}else{None}).unwrap();
+            assert_eq!(exact.ty,nominal("java.nio.InvalidMarkException".into()));
+            if let Some(Member::Method(other))=owner.members.iter().find(|m|matches!(m,Member::Method(v)if v.name=="other")) {assert_eq!(other.return_type,nominal("InvalidMarkException".into()));assert_eq!(other.params[0].ty,other.return_type);}
+        }
+        // A CLASS graph from another module/name cannot certify the java.base
+        // family. This is a refusal test, never a fabricated successful proof.
+        let original=nominal("InvalidMarkException".into());
+        for(name,module)in [("java.nio.InvalidMarkException","foreign.module"),("foreign.InvalidMarkException","foreign.module")] {
+            let graph=OriginalJavaTypeSelection::Declared{binary_name:name.into(),module:module.into(),origin:OriginalSelectedTypeOrigin::Class,enclosing:None,arguments:vec![]};
+            let mut current=original.clone();
+            assert!(project_platform_declaration_type(&mut current,&original,Some(&graph),"InvalidMarkException",None,&HashMap::new(),"java.nio.InvalidMarkException"));
+            assert_eq!(current,original);
+        }
+    }
     const POSITIVE:&str=r#"/* astral UTF16 boundary: 🌍 */
 import java.util.*;
 import java.util.function.*;

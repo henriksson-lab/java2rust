@@ -1,10 +1,10 @@
 #schema=java-native-original-classes-v1
 #jdk_version=19.0.2
-#preparation_result_sha256=f20bcebc5186edeefa01728d8179e4a2d7a2c4c8351dd7504b37e3cffd0c8b69
+#preparation_result_sha256=3497e7c9e179d3ad06f46869c4dc7b1ac0719723efea53f36e72af40c64763b3
 #oracle_source_sha256=99331b91f16ceb9e19f99920d66f2659521a9dd32eb08af1df2ac344c1558297
 #oracle_class_sha256=5a7a5c4a02927920dde56853c5418fa5f19689acc6b905c050430de6610c72dd
 #registry_sha256=3bd5c5c78c23b5f9a01544e63d81565b31bf63068ebc92e9fb8e63d17c97eaaa
-#native_catalogue_source_sha256=339542d5d67311cbde0131b815f71b5a7338ac0ba60fcbda6ab74e24e53fbd1c
+#native_catalogue_source_sha256=37cb7cba0ee010dabb4f284681d0237c3d42330c9384f1ae9f612824fadc91b3
 #jdk_modules_sha256=9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60
 CHARSET	Big5	sun.nio.cs.Big5	java.base	bootstrap	java.lang.Comparable,java.lang.Object,java.nio.charset.Charset,sun.nio.cs.HistoricallyNamedCharset
 CHARSET	Big5-HKSCS	sun.nio.cs.Big5_HKSCS	java.base	bootstrap	java.lang.Comparable,java.lang.Object,java.nio.charset.Charset,sun.nio.cs.HistoricallyNamedCharset
@@ -236,6 +236,7 @@ THROWABLE	java.net.UnknownHostException	java.net.UnknownHostException	java.base	
 THROWABLE	java.net.UnknownServiceException	java.net.UnknownServiceException	java.base	bootstrap	java.io.IOException,java.io.Serializable,java.lang.Exception,java.lang.Object,java.lang.Throwable
 THROWABLE	java.nio.BufferOverflowException	java.nio.BufferOverflowException	java.base	bootstrap	java.io.Serializable,java.lang.Exception,java.lang.Object,java.lang.RuntimeException,java.lang.Throwable
 THROWABLE	java.nio.BufferUnderflowException	java.nio.BufferUnderflowException	java.base	bootstrap	java.io.Serializable,java.lang.Exception,java.lang.Object,java.lang.RuntimeException,java.lang.Throwable
+THROWABLE	java.nio.InvalidMarkException	java.nio.InvalidMarkException	java.base	bootstrap	java.io.Serializable,java.lang.Exception,java.lang.IllegalStateException,java.lang.Object,java.lang.RuntimeException,java.lang.Throwable
 THROWABLE	java.nio.ReadOnlyBufferException	java.nio.ReadOnlyBufferException	java.base	bootstrap	java.io.Serializable,java.lang.Exception,java.lang.Object,java.lang.RuntimeException,java.lang.Throwable,java.lang.UnsupportedOperationException
 THROWABLE	java.nio.channels.ClosedChannelException	java.nio.channels.ClosedChannelException	java.base	bootstrap	java.io.IOException,java.io.Serializable,java.lang.Exception,java.lang.Object,java.lang.Throwable
 THROWABLE	java.nio.charset.IllegalCharsetNameException	java.nio.charset.IllegalCharsetNameException	java.base	bootstrap	java.io.Serializable,java.lang.Exception,java.lang.IllegalArgumentException,java.lang.Object,java.lang.RuntimeException,java.lang.Throwable
@@ -320,6 +321,7 @@ CLASS	java.net.UnknownHostException	java.base	bootstrap	<none>	java.io.IOExcepti
 CLASS	java.net.UnknownServiceException	java.base	bootstrap	<none>	java.io.IOException		false	94f5a8c4bdddd6bb8fb8a8d75cb2aff87c64f3f6086eaf9592f5c31662a69b50	520
 CLASS	java.nio.BufferOverflowException	java.base	bootstrap	<none>	java.lang.RuntimeException		false	3bf25db96d3a9c0913cfa2633468dcdc715c5215595f9793f7d68912744309ed	386
 CLASS	java.nio.BufferUnderflowException	java.base	bootstrap	<none>	java.lang.RuntimeException		false	1cf49b5e56913444fca9863c391ee311c3cbb038162966d15b9642542fb82c9d	389
+CLASS	java.nio.InvalidMarkException	java.base	bootstrap	<none>	java.lang.IllegalStateException		false	0beebc9cca14c7b4d4e9479f75a0a9e8540818ea344e63a5773d99bdc2f2a36f	382
 CLASS	java.nio.ReadOnlyBufferException	java.base	bootstrap	<none>	java.lang.UnsupportedOperationException		false	91149122734b357b092c738faf6101dda488feb7026a48280e0faf9c0af471f0	399
 CLASS	java.nio.channels.ClosedChannelException	java.base	bootstrap	<none>	java.io.IOException		false	7c03dcab157e1ecc75d8848e2cca6f980731abbe302caedc4da7da1fae4d7d80	394
 CLASS	java.nio.charset.Charset	java.base	bootstrap	<none>	java.lang.Object	java.lang.Comparable	false	9e7bd22392fc269b17d8c36813c869bba977535eb8b1a28caaabf9786ff8f55f	9481

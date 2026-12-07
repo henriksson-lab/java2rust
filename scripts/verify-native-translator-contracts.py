@@ -1905,6 +1905,32 @@ COHORTS['native-buffer-scalar-runtime'] = {
     'native_byte_buffer_views_contracts': None,
     **COHORTS['native-charset-reference-runtime'],
 }
+UNIT_ONLY_COHORTS.add('native-buffer-marks-compiler')
+COHORTS['native-buffer-marks-compiler'] = {}
+UNIT_CONTRACTS['native-buffer-marks-compiler'] = [
+    'stdlib::buffer_marks_contracts::mark_cursor_contracts_retain_fluent_headers_and_reset_completion',
+    'stdlib::buffer_marks_contracts::cursor_models_cannot_claim_foreign_source_or_binder_owners_and_keep_providers',
+    'stdlib::buffer_marks_contracts::marked_reset_and_caught_message_use_the_real_emitting_method',
+    'original_string_type_binding::owned_named_local_type_contracts::qualified_only_throwable_type_receipts_bind_slots_locals_and_generic_children',
+    'original_string_type_binding::owned_named_local_type_contracts::qualified_only_throwable_projection_preserves_source_and_lexical_binders',
+    'original_java_authority::initializer_types::binding::date_platform_module_contracts::original_date_class_graph_requires_its_actual_java_base_module',
+    *('slot_render::qualified_throwable_contracts::' + name for name in (
+        'qualified_throwable_native_carrier_covers_slots_nullable_and_generic_children',
+        'qualified_throwable_backend_veto_never_reselects_the_native_carrier',
+        'qualified_throwable_source_declaration_retains_its_own_physical_type',
+    )),
+    'native_charset_class_metadata::tests::exact_original_packet_retains_profiles_origins_ancestry_and_provenance',
+    'native_charset_class_metadata::tests::packet_rejects_duplicate_missing_malformed_and_unproven_profiles',
+    *('call_plan::native_buffer_scalar_dispatch_contracts::' + name for name in (
+        'exact_scalar_and_bulk_buffer_descriptors_select_distinct_real_runtime_calls',
+        'unimplemented_buffer_overloads_fail_closed_without_claiming_source_or_foreign_receivers',
+        'scalar_buffer_recipe_rejects_foreign_or_stale_resolved_metadata',
+    )),
+]
+COHORTS['native-buffer-marks-runtime'] = {
+    'native_buffer_marks_contracts': None,
+    **COHORTS['native-buffer-scalar-runtime'],
+}
 # Unchanged compiled producer; test/recipe-only native replay after the unit gate.
 COHORTS['native-unmodifiable-membership-runtime'] = dict(COHORTS['native-unmodifiable-membership'])
 UNIT_CONTRACTS['native-unmodifiable-membership'] = [

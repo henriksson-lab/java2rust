@@ -153,7 +153,8 @@ pub(super) fn raw_ancestor_member(value:&Member,environment:&Arc<VerifiedOrigina
 
 fn implemented_platform_module_matches(graph:&OriginalJavaTypeSelection)->bool{
     let OriginalJavaTypeSelection::Declared{binary_name,module,origin:OriginalSelectedTypeOrigin::Class,..}=graph else{return true;};
-    !matches!(binary_name.as_str(),"java.lang.String"|"java.util.HashSet"|"java.util.Date"|"java.net.URL"|"java.util.Optional"|"java.util.OptionalInt"|"java.util.OptionalLong"|"java.util.OptionalDouble")||module=="java.base"
+    (!matches!(binary_name.as_str(),"java.lang.String"|"java.util.HashSet"|"java.util.Date"|"java.net.URL"|"java.util.Optional"|"java.util.OptionalInt"|"java.util.OptionalLong"|"java.util.OptionalDouble")
+        && !crate::original_string_type_binding::qualified_only_throwable_nominal_families().any(|name|name==binary_name))||module=="java.base"
 }
 pub(in crate::original_java_authority) fn qualifier_owner(graph:&OriginalJavaTypeSelection,names:&BTreeMap<String,Option<String>>)->Option<String>{
     let OriginalJavaTypeSelection::Declared{binary_name,origin,arguments,enclosing,..}=graph else{return None;};
@@ -174,6 +175,10 @@ mod date_platform_module_contracts {
         assert!(implemented_platform_module_matches(&declared("java.util.Date", "java.base")));
         assert!(!implemented_platform_module_matches(&declared("java.util.Date", "java.sql")));
         assert!(!implemented_platform_module_matches(&declared("java.util.Date", "foreign.module")));
+        for name in crate::original_string_type_binding::qualified_only_throwable_nominal_families() {
+            assert!(implemented_platform_module_matches(&declared(name, "java.base")));
+            assert!(!implemented_platform_module_matches(&declared(name, "foreign.module")));
+        }
         // This name check grants no native Date backend to the distinct SQL owner.
         assert!(implemented_platform_module_matches(&declared("java.sql.Date", "java.sql")));
     }

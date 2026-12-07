@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Pure preparation-protocol contracts; these do not run Java or a translator."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+SPEC = importlib.util.spec_from_file_location('metadata_preparation', Path(__file__).with_name('prepare-native-class-metadata.py'))
+M = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(M)
+ROOT = Path(__file__).resolve().parents[1]
+# Fixtures use the checked-in catalogue with the optional extension removed,
+# so the protocol tests remain runnable after this batch is committed.
+SOURCE = (ROOT / 'src/stdlib.rs').read_text()
+SOURCE = '\n'.join(line for line in SOURCE.splitlines() if '"java.nio.InvalidMarkException" =>' not in line)
+ADDITION = '        "java.nio.InvalidMarkException" => "java.lang.IllegalStateException",\n'
+
+
+def candidate(source=SOURCE):
+    return source.replace('    qualified {\n', '    qualified {\n' + ADDITION, 1)
+
+
+class ProtocolContracts(unittest.TestCase):
+    def test_exact_extension_and_closed_catalogue(self):
+        base = M.extract_catalogue(SOURCE)
+        self.assertEqual(len(base['aliases']), 79)
+        M.validate_catalogue_extension(base, M.extract_catalogue(candidate()))
+        for altered in [
+            candidate().replace('java.lang.IllegalStateException",\n', 'java.lang.RuntimeException",\n'),
+            candidate().replace('        Object => "java.lang.Object",', ''),
+            candidate().replace('RuntimeException),', 'Exception),', 1),
+            candidate().replace('    qualified {\n', '    qualified {\n' + ADDITION),
+            candidate().replace('    qualified {', '    qualified {\n        "other.Extra" => "java.lang.Exception",'),
+        ]:
+            with self.assertRaises(AssertionError):
+                M.validate_catalogue_extension(base, M.extract_catalogue(altered))
+
+    def test_modern_roles_and_legacy_agreement(self):
+        with tempfile.TemporaryDirectory(prefix='native-metadata-protocol-') as tmp:
+            root = Path(tmp)
+            roles = {key: {'path': str(root / key), 'sha256': 'a' * 64,
+                          'cargo_artifact': {'reason': 'compiler-artifact', 'profile': {'test': False},
+                                             'filenames': [str(root / key)], 'target': {'kind': [kind]}}}
+                     for key, kind in [('cli', 'bin'), ('regular-rlib', 'lib')]}
+            receipt = {'status': 'PASS_NATIVE_TRANSLATOR_CONTRACTS_NOT_CLI_ACCEPTANCE',
+                       'source': str(root / 'source'), 'roles': roles, 'final_guards_equal': True, 'all_started_children_reaped': True}
+            result = root / 'RESULT.json'
+            result.write_text(json.dumps(receipt))
+            self.assertEqual(M.checkpoint_roles(root)[0], roles)
+            (root / 'ROLES.json').write_text(json.dumps(roles))
+            self.assertEqual(len(M.checkpoint_roles(root)[1]), 2)
+            (root / 'ROLES.json').write_text('{}')
+            with self.assertRaises(AssertionError): M.checkpoint_roles(root)
+            (root / 'ROLES.json').unlink()
+            for field in ('final_guards_equal', 'all_started_children_reaped'):
+                broken = dict(receipt, **{field: False})
+                result.write_text(json.dumps(broken))
+                with self.assertRaises(AssertionError): M.checkpoint_roles(root)
+
+    def test_candidate_content_guard_refuses_mutation(self):
+        with tempfile.TemporaryDirectory(prefix='native-metadata-protocol-') as tmp:
+            source = Path(tmp) / 'candidate.rs'
+            source.write_text(candidate())
+            before = {str(source): M.sha(source)}
+            M.verify_hashes(before)
+            source.write_text(candidate() + '\n')
+            with self.assertRaises(AssertionError): M.verify_hashes(before)
+
+    def test_old_rows_cannot_be_removed_changed_or_duplicated(self):
+        base = (ROOT / 'runtime/java-charset/data/original-classes.tsv').read_text()
+        rows = M.metadata_rows(base)
+        self.assertTrue(rows)
+        row = next(iter(rows.values()))
+        with self.assertRaises(AssertionError): M.metadata_rows(base + row + '\n')
+        # No successful extension is fabricated: it must come from the original
+        # oracle. These altered packets must fail before any acceptance result.
+        for altered in (base, base.replace(row, ''), base.replace(row, row + 'changed')):
+            with self.assertRaises(AssertionError): M.validate_metadata_extension(base, altered)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -9,6 +9,7 @@ struct JavaByteBufferState {
     bytes: std::sync::Arc<std::sync::Mutex<Vec<i8>>>,
     offset: usize,
     position: usize,
+    mark: Option<usize>,
     capacity: usize,
     limit: usize,
     read_only: bool,
@@ -35,6 +36,7 @@ impl JavaNioByteBuffer {
             bytes,
             offset: 0,
             position: 0,
+            mark: None,
             capacity: capacity as usize,
             limit: capacity as usize,
             read_only: false,
@@ -86,6 +88,7 @@ impl JavaNioByteBuffer {
             bytes: java_register_sync_array_class(std::sync::Arc::clone(array), "[B"),
             offset: 0,
             position: offset as usize,
+            mark: None,
             capacity,
             limit: offset as usize + length as usize,
             read_only: false,
@@ -236,6 +239,9 @@ impl JavaNioByteBuffer {
             ));
         }
         state.position = position as usize;
+        if state.mark.is_some_and(|mark| mark > state.position) {
+            state.mark = None;
+        }
         Ok(self.clone())
     }
     pub fn set_limit(&self, limit: i32) -> Result<Self, JavaException> {
@@ -254,12 +260,42 @@ impl JavaNioByteBuffer {
         }
         state.limit = limit as usize;
         state.position = state.position.min(state.limit);
+        if state.mark.is_some_and(|mark| mark > state.limit) {
+            state.mark = None;
+        }
         Ok(self.clone())
+    }
+    pub fn mark(&self) -> Self {
+        let mut state = self.state.lock().expect("Java byte buffer mutex poisoned");
+        state.mark = Some(state.position);
+        self.clone()
+    }
+    pub fn reset(&self) -> Result<Self, JavaException> {
+        let mut state = self.state.lock().expect("Java byte buffer mutex poisoned");
+        let Some(mark) = state.mark else {
+            return Err(JavaException::from_constructor("java.nio.InvalidMarkException", None, None));
+        };
+        state.position = mark;
+        Ok(self.clone())
+    }
+    pub fn clear(&self) -> Self {
+        let mut state = self.state.lock().expect("Java byte buffer mutex poisoned");
+        state.position = 0;
+        state.limit = state.capacity;
+        state.mark = None;
+        self.clone()
+    }
+    pub fn rewind(&self) -> Self {
+        let mut state = self.state.lock().expect("Java byte buffer mutex poisoned");
+        state.position = 0;
+        state.mark = None;
+        self.clone()
     }
     pub fn flip(&self) -> Self {
         let mut state = self.state.lock().expect("Java byte buffer mutex poisoned");
         state.limit = state.position;
         state.position = 0;
+        state.mark = None;
         self.clone()
     }
     pub fn slice(&self) -> Self {
@@ -272,6 +308,7 @@ impl JavaNioByteBuffer {
         view.capacity = view.limit - view.position;
         view.position = 0;
         view.limit = view.capacity;
+        view.mark = None;
         Self::from_state(view)
     }
     pub fn duplicate(&self) -> Self {
@@ -451,6 +488,145 @@ impl JavaReferenceIdentity for JavaNioByteBuffer {
 #[cfg(test)]
 mod java_byte_buffer_scalar_contracts {
     use super::*;
+
+    fn assert_invalid_mark(buffer: &JavaNioByteBuffer) {
+        let before = buffer.original_state_snapshot();
+        let error = buffer.reset().unwrap_err();
+        assert!(error.is_instance(&["java.nio.InvalidMarkException"]));
+        assert!(error.get_message().is_none());
+        let after = buffer.original_state_snapshot();
+        assert_eq!((after.position, after.limit, after.mark),
+                   (before.position, before.limit, before.mark));
+    }
+
+    #[test]
+    fn marks_share_alias_identity_and_setters_discard_only_after_valid_lowering() {
+        let buffer = JavaNioByteBuffer::allocate(4).unwrap();
+        assert_invalid_mark(&buffer);
+        buffer.set_position(2).unwrap();
+        let returned = buffer.mark();
+        assert!(std::sync::Arc::ptr_eq(&buffer.state, &returned.state));
+        let alias = buffer.clone();
+        alias.set_position(3).unwrap();
+        let returned = alias.reset().unwrap();
+        assert!(std::sync::Arc::ptr_eq(&buffer.state, &returned.state));
+        assert_eq!(buffer.position(), 2);
+        buffer.reset().unwrap();
+        buffer.set_position(2).unwrap();
+        buffer.reset().unwrap();
+        for (position, message) in [(-1, "newPosition < 0: (-1 < 0)"),
+                                    (5, "newPosition > limit: (5 > 4)")] {
+            let error = buffer.set_position(position).unwrap_err();
+            assert!(error.is_instance(&["IllegalArgumentException"]));
+            let expected = message.encode_utf16().collect::<Vec<_>>();
+            assert_eq!(error.message().java_text_view().units(), expected.as_slice());
+            assert_eq!((buffer.position(), buffer.limit()), (2, 4));
+            buffer.reset().unwrap();
+        }
+        for (limit, message) in [(-1, "newLimit < 0: (-1 < 0)"),
+                                 (5, "newLimit > capacity: (5 > 4)")] {
+            let error = buffer.set_limit(limit).unwrap_err();
+            let expected = message.encode_utf16().collect::<Vec<_>>();
+            assert_eq!(error.message().java_text_view().units(), expected.as_slice());
+            assert_eq!((buffer.position(), buffer.limit()), (2, 4));
+            buffer.reset().unwrap();
+        }
+        buffer.set_position(3).unwrap();
+        buffer.set_limit(2).unwrap();
+        buffer.reset().unwrap(); // equal limit preserves the mark while clamping position
+        buffer.set_limit(1).unwrap();
+        assert_eq!(buffer.position(), 1);
+        assert_invalid_mark(&buffer);
+        buffer.set_limit(4).unwrap();
+        buffer.set_position(2).unwrap().mark();
+        buffer.set_position(1).unwrap();
+        assert_invalid_mark(&buffer);
+    }
+
+    #[test]
+    fn views_copy_marks_slices_start_unmarked_and_cursor_resets_keep_bytes() {
+        let array = std::sync::Arc::new(std::sync::Mutex::new(vec![10i8, 20, 30, 40]));
+        let buffer = JavaNioByteBuffer::wrap(Some(&array)).unwrap();
+        buffer.set_position(1).unwrap().mark();
+        buffer.set_position(2).unwrap();
+        let duplicate = buffer.duplicate();
+        let readonly = buffer.as_read_only_buffer();
+        for view in [&duplicate, &readonly] {
+            assert!(!std::sync::Arc::ptr_eq(&buffer.state, &view.state));
+            view.reset().unwrap();
+            assert_eq!(view.position(), 1);
+            assert_eq!(buffer.position(), 2);
+            view.set_position(0).unwrap();
+            assert_invalid_mark(view);
+        }
+        let slice = buffer.slice();
+        assert_invalid_mark(&slice);
+        assert_eq!(slice.get_at(0).unwrap(), 30);
+        slice.mark();
+        slice.put(31).unwrap();
+        slice.reset().unwrap();
+        assert_eq!(buffer.get_at(2).unwrap(), 31);
+        assert_eq!(buffer.position(), 2);
+
+        buffer.set_limit(3).unwrap();
+        let returned = buffer.rewind();
+        assert!(std::sync::Arc::ptr_eq(&buffer.state, &returned.state));
+        assert_eq!((buffer.position(), buffer.limit(), buffer.capacity()), (0, 3, 4));
+        assert_invalid_mark(&buffer);
+        buffer.mark();
+        let returned = buffer.clear();
+        assert!(std::sync::Arc::ptr_eq(&buffer.state, &returned.state));
+        assert_eq!((buffer.position(), buffer.limit(), buffer.capacity()), (0, 4, 4));
+        assert_invalid_mark(&buffer);
+        buffer.set_position(2).unwrap().mark();
+        buffer.flip();
+        assert_eq!((buffer.position(), buffer.limit()), (0, 2));
+        assert_invalid_mark(&buffer);
+        assert_eq!(*array.lock().unwrap(), vec![10, 20, 31, 40]);
+    }
+
+    #[test]
+    fn relative_bulk_and_failed_operations_preserve_marks_and_backing() {
+        let array = std::sync::Arc::new(std::sync::Mutex::new(vec![10i8, 20, 30, 40]));
+        let buffer = JavaNioByteBuffer::wrap_range(Some(&array), 1, 3).unwrap();
+        assert_invalid_mark(&buffer);
+        buffer.mark();
+        assert_eq!(buffer.get().unwrap(), 20);
+        assert_eq!(buffer.get_at(0).unwrap(), 10);
+        buffer.put(31).unwrap();
+        let target = std::sync::Arc::new(std::sync::Mutex::new(vec![0i8]));
+        buffer.get_array(Some(&target)).unwrap();
+        assert_eq!(*target.lock().unwrap(), vec![40]);
+        assert_eq!(buffer.position(), 4);
+        assert!(buffer.get().is_err());
+        assert!(buffer.put(99).is_err());
+        assert!(buffer.get_at(4).is_err());
+        assert!(buffer.get_array(Some(&target)).is_err());
+        assert!(buffer.get_array(None).is_err());
+        assert_eq!(buffer.position(), 4);
+        buffer.reset().unwrap();
+        assert_eq!(buffer.position(), 1);
+        let readonly = buffer.as_read_only_buffer();
+        readonly.set_position(4).unwrap();
+        assert!(readonly.put(99).unwrap_err().is_instance(&["java.nio.ReadOnlyBufferException"]));
+        readonly.reset().unwrap();
+        assert_eq!(readonly.position(), 1);
+        assert_eq!(*array.lock().unwrap(), vec![10, 20, 31, 40]);
+
+        // A bulk read whose target is its own backing array is a memmove and
+        // does not invalidate a mark at zero.
+        buffer.clear().mark();
+        buffer.get_array(Some(&array)).unwrap();
+        buffer.reset().unwrap();
+        assert_eq!(buffer.position(), 0);
+        let direct = JavaNioByteBuffer::allocate_direct(1).unwrap();
+        assert_invalid_mark(&direct);
+        direct.mark();
+        direct.put(7).unwrap();
+        assert!(direct.put(8).is_err());
+        direct.reset().unwrap();
+        assert_eq!(direct.get().unwrap(), 7);
+    }
 
     #[test]
     fn scalar_access_preserves_backing_cursor_views_and_fluent_identity() {

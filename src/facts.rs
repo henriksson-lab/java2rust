@@ -4482,7 +4482,8 @@ fn builtin_facade_operation_owner_is_eligible(fact: &FacadeAbiFact, query_owner:
     {
         match fact.key.owner_type() {
             "ByteBuffer" | "java.nio.ByteBuffer" | "JavaNioByteBuffer"
-                if matches!(fact.key.member_name(), "get" | "put") => {
+                if matches!(fact.key.member_name(), "get" | "put" | "mark" | "reset"
+                    | "clear" | "rewind" | "position" | "limit" | "flip") => {
                 return matches!(query_owner, "ByteBuffer" | "java.nio.ByteBuffer" | "JavaNioByteBuffer");
             }
             "CharBuffer" | "java.nio.CharBuffer" | "JavaNioCharBuffer"

@@ -346,7 +346,7 @@ mod tests {
     fn exact_original_packet_retains_profiles_origins_ancestry_and_provenance() {
         let parsed = parse(DATA, REGISTRY, &exceptions()).unwrap();
         assert_eq!(parsed.charsets.len(), 173);
-        assert_eq!(parsed.throwables.len(), 78);
+        assert_eq!(parsed.throwables.len(), 79);
         assert_eq!(
             parsed
                 .charsets
@@ -376,7 +376,51 @@ mod tests {
         );
         assert_eq!(charset_runtime_classes().len(), 173);
         assert_eq!(date_row().actual_class, "java.util.Date");
-        assert_eq!(throwable_rows().len(), 78);
+        assert_eq!(throwable_rows().len(), 79);
+        let invalid_mark = parsed
+            .throwables
+            .iter()
+            .find(|row| row.canonical_name == "java.nio.InvalidMarkException")
+            .unwrap();
+        assert_eq!(invalid_mark.actual_class, "java.nio.InvalidMarkException");
+        assert_eq!(
+            (invalid_mark.module, invalid_mark.loader),
+            ("java.base", "bootstrap")
+        );
+        assert_eq!(
+            invalid_mark
+                .parents
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from([
+                "java.io.Serializable",
+                "java.lang.Exception",
+                "java.lang.Object",
+                "java.lang.RuntimeException",
+                "java.lang.Throwable",
+                "java.lang.IllegalStateException"
+            ])
+        );
+        let invalid_mark_class = DATA
+            .lines()
+            .find(|line| line.starts_with("CLASS\tjava.nio.InvalidMarkException\t"))
+            .unwrap()
+            .split('\t')
+            .collect::<Vec<_>>();
+        assert_eq!(
+            &invalid_mark_class[2..8],
+            &[
+                "java.base",
+                "bootstrap",
+                "<none>",
+                "java.lang.IllegalStateException",
+                "",
+                "false"
+            ]
+        );
+        assert!(digest(invalid_mark_class[8]));
+        assert!(invalid_mark_class[9].parse::<usize>().unwrap() > 0);
         let support = runtime_support();
         assert!(support.contains("\"UTF-8\" => (\"sun.nio.cs.UTF_8\""));
         assert!(!support.contains("Class.forName") && !support.contains("ClassNotFoundException"));
@@ -392,7 +436,32 @@ mod tests {
             .lines()
             .find(|line| line.starts_with("CLASS\tsun.nio.cs.UTF_8\t"))
             .unwrap();
+        let invalid_mark = DATA
+            .lines()
+            .find(|line| line.starts_with("THROWABLE\tjava.nio.InvalidMarkException\t"))
+            .unwrap();
+        let invalid_mark_class = DATA
+            .lines()
+            .find(|line| line.starts_with("CLASS\tjava.nio.InvalidMarkException\t"))
+            .unwrap();
         for altered in [
+            format!("{DATA}{invalid_mark}\n"),
+            DATA.replace(&format!("{invalid_mark}\n"), ""),
+            DATA.replace(
+                invalid_mark,
+                &invalid_mark.replace(",java.lang.IllegalStateException", ""),
+            ),
+            DATA.replace(
+                invalid_mark_class,
+                &invalid_mark_class.replace(
+                    "java.lang.IllegalStateException",
+                    "java.lang.RuntimeException",
+                ),
+            ),
+            DATA.replace(
+                invalid_mark_class,
+                &invalid_mark_class.replace("java.base\tbootstrap", "jdk.charsets\tplatform"),
+            ),
             format!("{DATA}{charset}\n"),
             DATA.replace(&format!("{charset}\n"), ""),
             DATA.replace(

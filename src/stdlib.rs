@@ -2,6 +2,9 @@
 mod native_url_runtime;
 #[path = "native_buffer_scalar_facts.rs"]
 mod native_buffer_scalar_facts;
+#[cfg(test)]
+#[path = "stdlib_buffer_marks_contracts.rs"]
+mod buffer_marks_contracts;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -1554,6 +1557,7 @@ jdk_exception_catalog! {
     // This short name is also used by co-translated SOURCE classes (including
     // Commons CLI). Native metadata must not claim that unqualified identity.
     qualified {
+        "java.nio.InvalidMarkException" => "java.lang.IllegalStateException",
         "java.nio.charset.IllegalCharsetNameException" => "java.lang.IllegalArgumentException",
         "java.nio.charset.UnsupportedCharsetException" => "java.lang.IllegalArgumentException",
         "java.text.ParseException" => "java.lang.Exception",
@@ -4237,6 +4241,10 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             ("allocateDirect", "allocate_direct", vec![PrimitiveType::Int], buffer.clone(), true, true),
             ("position", "set_position", vec![PrimitiveType::Int], buffer.clone(), true, false),
             ("limit", "set_limit", vec![PrimitiveType::Int], buffer.clone(), true, false),
+            ("mark", "mark", vec![], buffer.clone(), false, false),
+            ("reset", "reset", vec![], buffer.clone(), true, false),
+            ("clear", "clear", vec![], buffer.clone(), false, false),
+            ("rewind", "rewind", vec![], buffer.clone(), false, false),
             ("slice", "slice", vec![], buffer.clone(), false, false),
             ("duplicate", "duplicate", vec![], buffer.clone(), false, false),
             ("asReadOnlyBuffer", "as_read_only_buffer", vec![], buffer.clone(), false, false),
@@ -4324,13 +4332,15 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
                     jdk_instance_api_fact(owner, &method, params.len(), result.clone());
                 if checked {
                     let thrown: &[&str] = match java_name {
+                        "reset" => &["java.nio.InvalidMarkException"],
                         "putInt" | "putLong" => &["java.nio.BufferOverflowException", "java.nio.ReadOnlyBufferException"],
                         "array" | "arrayOffset" => &["UnsupportedOperationException", "java.nio.ReadOnlyBufferException"],
                         _ => &["IllegalArgumentException"],
                     };
                     effect.thrown.extend(thrown.iter().map(|name| JavaType::Named { name: (*name).into(), args: vec![] }));
                 }
-                if !is_static && (!params.is_empty() || java_name == "flip") {
+                if !is_static && (!params.is_empty()
+                    || matches!(java_name, "flip" | "mark" | "reset" | "clear" | "rewind")) {
                     effect.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
                     effect.role = ExternalApiRole::FluentMutator;
                 }

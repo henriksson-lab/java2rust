@@ -1,0 +1,125 @@
+Hex native buffer-mark checkpoint, 2026-12-07
+
+STATE
+The buffer-mark batch is verified by compiler and native contract tests, fresh
+whole marked-closure compilation, and strict 21-row original/native parity.
+Hex remains INCOMPLETE. SOURCE Charset factories still need genuine native coder
+return transport, callback/lifecycle implementation and owning decoder-input
+aliasing before factory-capable Charset roots can be admitted. This checkpoint
+does not claim whole-class body admission or general ByteBuffer completion.
+
+The exact ten production files remain untouched at Codec commit
+965109705c5236b05011e1c45f47d991abfa521e; zero resources. No handwritten Hex
+algorithm, generated-body repair or Java execution fallback was introduced.
+
+ENTRY AND REPAIR
+The authenticated previous scalar producer generated the exact ten production
+files plus CodecHexMarkedBufferOracle. Its original Java observer passed 21 rows,
+while native compilation failed with 14 errors: missing mark/reset/clear, an
+uncatalogued InvalidMarkException message carrier, and four authored sentinel
+AssertionError(Object) constructors. Only those caller sentinels were changed to
+Error with the same conditions; pinned production sources were never edited.
+The original corrected observer and broad typed BufferMarkProbe passed again.
+
+Protocol-only preparation censused the actual packet and actual typed exception
+return operand. No owned javac observation profile widening was performed.
+Native mark state now lives in shared ByteBuffer state. Aliases share it;
+duplicate/read-only views copy cursor and mark independently; slices start
+unmarked. Position/limit validate before invalidating marks, and lowering only
+invalidates a mark above the new bound. Flip/clear/rewind discard marks. Reset
+preserves marks and throws the native InvalidMarkException before mutation when
+unmarked. Reads, writes, partial failures and Hex backing-array paths retain Java
+state/identity semantics.
+
+Qualified-only Throwable TYPE receipts now project the finite catalogued native
+exception families through fields, returns, parameters, locals and generic child
+slots. Exact qualified native slots use JavaException; selected replacements keep
+their actual mapping or fail explicitly when incomplete. SOURCE declarations,
+lexical binders and foreign modules retain their own contracts. No global short
+alias, class loading or executable constructor permission was granted.
+
+The original-Java metadata preparation tool now supports guarded candidate
+catalogues and modern producer receipts. The observed InvalidMarkException rows
+were added while preserving all 513 old data rows. The resulting 515-row packet
+has 173 charset, 79 Throwable, one Date and 262 class rows. Four pure protocol
+tests cover rejected catalogue/receipt cases. Metadata is not executable loading
+or constructor permission. Original-only metadata preparation:
+.tmp/codec-invalid-mark-original-metadata-20261207-r1/RESULT.json
+SHA256 3497e7c9e179d3ad06f46869c4dc7b1ac0719723efea53f36e72af40c64763b3
+Actual typed-return census:
+.tmp/codec-buffer-marks-return-preparation-20261207-r1/RESULT.json
+SHA256 fcb199c35c866bd728fb36595a28a1d963bcf642052f96e91c2d164dd50c1f71
+
+VERIFICATION
+Compiler marks r2: PASS14, one libtest worker, RUST_MIN_STACK=8388608.
+.tmp/codec-buffer-marks-compiler-20261207-r2/RESULT.json
+SHA256 e318ca3d2ce4167d8d8969dcbe9493c88b67a70bdc3412530d80622a0dce4466
+Native marks r2: PASS25, serial standalone hosts, RUST_MIN_STACK=8388608.
+.tmp/codec-buffer-marks-native-20261207-r2/RESULT.json
+SHA256 9c31346ab26b58f8548a8a6fa3a8ddfed975a3654dd1fbe335e0679fa429ee68
+The new typed fixture checks state, view/array aliasing, failures, exception
+class/message/cause/IllegalState ancestry/identity and receiver evaluation.
+Preservation hosts cover scalar/view buffers, Charset references/conversion,
+strings, writers, statistics and SOURCE interfaces. This is bounded preservation
+coverage, not a new whole-corpus RNG/BinaryCodec acceptance claim.
+
+The initial normal r1 failed before native execution because a typed caught
+InvalidMarkException returned an empty nominal facade rather than JavaException.
+That failure remains recorded, not reclassified as a pass:
+.tmp/codec-buffer-marks-native-20261207-r1/RESULT.json
+SHA256 4d8337e05260027021b907d1fc23c570828ffe9c1a0633f5523058c6fdba74d7
+The typed fixture was preserved; authenticated projection/slot repairs above
+fixed the general transport. Fresh compiler and normal r2 rebuilt both roles.
+
+Fresh actual CLI:
+/big/temp/codec-buffer-marks-native-build-20261207-r2/target/debug/new-java2rust
+SHA256 b5a30e03021c2298fb6eabe2c86753022c373aa691bf7e033fdbb2f595616ee2
+Regular rlib, same target/debug/libnew_java2rust.rlib:
+SHA256 c4744b10cffe672aa04ee4f6dceeb7e5ebb9749bed95dab225825ee366372777
+
+Marked closure compilation:
+/big/temp/codec-hex-marked-buffer-baseline-20261207-r2/RESULT.json
+SHA256 6f7cb0330797d501ce1464cedca6705809a037d774f94b538078f3e86a2fab8d
+Strict exact 21-row original/native parity:
+/big/temp/codec-hex-marked-buffer-parity-20261207-r2/RESULT.json
+SHA256 c90fc50ec061d1ed33f59dc50906455a328e7b3cbc5e5efbf56412a4b22e1f73
+The reusable adapter retains the shared verifier's artifact/source/JDK/linkage/
+process guards and JVM-disabled native execution. Independent final assembled
+owner inspection found real buffer mutations and checked exception carriers,
+with no discarded writes or stubs on the selected observer/Hex paths.
+
+Fresh full Hex closure compiled with zero Rust errors:
+/big/temp/codec-hex-full-baseline-20261207-marks-r2/RESULT.json
+SHA256 4c7c97c3b755b4f86fa403afb14483b1f95c5448fd39aadb32128461a7b10dde
+Generation took 743.97s; pipeline total 872s. All eleven units generated.
+Strict original/native parity matched all 15935 rows exactly:
+/big/temp/codec-hex-full-parity-20261207-marks-r2/RESULT.json
+SHA256 fee2d97c78f292f35e3a167c1a5f8d8af6816bde46007ff4d41a6a65834b589f
+Declaration ledger:
+.tmp/codec-hex-marks-r2-declaration-ledger.json
+SHA256 745b0d40d8bd301006caf009fdf965de4f7931b01ee15f921dc56987bf4e4c8f
+All 65 production declarations remain: eight types, 32 methods, 13 fields and
+12 constructors across ten units, with nine explicit derived adapters.
+Production ID-set SHA256 remains:
+5d0ec8e02bf8cb2a6dff43edda63f5fe2f1de70b1881f175979052240e2e84bf
+All terminal receipts report unchanged guards and reaped children. Actual CLI
+and regular rlib hashes remained unchanged after the complete serial chain.
+
+LIMITS AND NEXT ENTRY GATE
+Read commons-codec-hex-charset-root-entry-audit.txt and the scalar checkpoint.
+Remeasure the unchanged successful-Charset packet with the fresh producer before
+coding. Historical errors include now-closed buffer failures. The smallest next
+coherent architectural batch is owning coder returns/base state and callbacks,
+then factory-capable roots connected through signatures/storage/consumers.
+Decoder input must retain the original mutable array. Preserve null-factory
+failure timing, constructor virtual hooks, callback Error identity and overflow
+retry/lifecycle behavior. Missing native implementations are repair tasks.
+
+Absolute put/compact, general Buffer upcasts, arbitrary future Java provider
+execution and public InvalidMarkException construction are not admitted by this
+batch. All production declarations remain in scope; no whole-Hex completion is
+claimed. Heavy builds stayed serial under /big/temp. Pinned Java, generated
+algorithms, build outputs and scratch receipts stay outside commits. The unrelated
+unverified array-erasure fixture/test and its single verifier registration remain
+unstaged. This document is added after guarded runs; future producer reuse must
+acknowledge that recipe-only delta or rebuild.
