@@ -2,6 +2,7 @@ use super::super::native_path_original_contracts::{
     prepared_batch_method, prepared_original_batch,
 };
 use super::*;
+use crate::native_byte_buffer_factory::OWNER;
 
 const CANDIDATES: &str = r#"class FactoryCandidates {
  static java.nio.CharBuffer characters(){return java.nio.CharBuffer.allocate(1);}
@@ -591,4 +592,49 @@ fn native_factory_joins_actual_instance_initializer_frame_and_rejects_edits() {
         )
         .is_none()
     );
+}
+
+#[test]
+fn original_character_array_wrap_uses_the_retained_array_factory() {
+    let batch = prepared_original_batch(vec![("CharacterFactories.java", r#"
+        class CharacterFactories {
+            static java.nio.CharBuffer whole(char[] input) {
+                return java.nio.CharBuffer.wrap(input);
+            }
+            static java.nio.CharBuffer ranged(char[] input) {
+                return java.nio.CharBuffer.wrap(input, 1, 2);
+            }
+            static java.nio.CharBuffer sequence(CharSequence input) {
+                return java.nio.CharBuffer.wrap(input);
+            }
+        }
+    "#)]);
+    for (method_name, expected) in [
+        ("whole", Some("CharBuffer::wrap")),
+        ("ranged", Some("CharBuffer::wrap_range")),
+        ("sequence", None),
+    ] {
+        let (ctx, env, method) = prepared_batch_method(batch, "CharacterFactories", method_name);
+        let Stmt::Return(Some(expr @ Expr::Call { receiver: Some(receiver), name, args, resolved, .. })) =
+            &method.body.as_ref().unwrap().statements[0]
+        else {
+            panic!("original CharBuffer.wrap");
+        };
+        let prepared = ctx.prepared_original_types.unwrap();
+        let storage_factory = crate::native_byte_buffer_factory::in_program(
+            expr, ctx.current_type.unwrap(), ctx.program, prepared, ctx.facts,
+        );
+        let emission_factory = plan(Some(receiver), name, args, resolved.as_ref(), &env, ctx);
+        if let Some(expected) = expected {
+            assert_eq!(storage_factory.unwrap().owner(), "java.nio.CharBuffer");
+            assert!(matches!(emission_factory,
+                Some(CallTargetPlan::ExternalFacadeReceiver {
+                    rust_path, receiver_type, receiver_abi: ReceiverAbi::AssociatedFunction, ..
+                }) if rust_path == expected && receiver_type == "java.nio.CharBuffer"
+            ));
+        } else {
+            assert!(storage_factory.is_none());
+            assert!(emission_factory.is_none());
+        }
+    }
 }

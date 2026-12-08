@@ -102,8 +102,23 @@ mod source_object_text;
 mod native_throwable_constructor;
 #[path = "lower_native_charset_base.rs"]
 mod native_charset_base;
+#[path = "lower_native_charset_coder_base.rs"]
+mod native_charset_coder_base;
 #[path = "lower_native_charset_text.rs"]
 mod native_charset_text;
+#[path = "lower_native_charset_source_access.rs"]
+mod native_charset_source_access;
+#[path = "lower_native_charset_source_callbacks.rs"]
+mod native_charset_source_callbacks;
+#[path = "lower_native_charset_source_coder.rs"]
+mod native_charset_source_coder;
+#[path = "lower_native_charset_source_factories.rs"]
+mod native_charset_source_factories;
+pub(crate) use native_charset_source_callbacks::{
+    SourceCoderCallbackDemand, SourceCoderCallbackSignature,
+    callback_signature as source_coder_callback_signature,
+    prepare_callback_demands as prepare_source_coder_callback_demands,
+};
 #[path = "lower_native_charset_builtin.rs"]
 mod native_charset_builtin;
 #[path = "lower_native_byte_buffer_static.rs"]
@@ -4606,6 +4621,24 @@ fn lower_type(
     if let Some(item) = source_java_hash_impl_item_for_type(ty, ctx, runtime_fragments) {
         file.items.push(RustItem::Raw(item));
     }
+    if let Some(item) = native_charset_source_access::adapter_item(ty, ctx) {
+        file.items.push(item);
+        if let Some(inventory) = protocol_callables.as_ref()
+            && let Some(factory) = native_charset_source_factories::factory_impl(ty, inventory, ctx)
+        {
+            file.items.push(factory);
+        }
+    }
+    if let Some(inventory) = protocol_callables.as_ref()
+        && let Some(item) = native_charset_source_callbacks::source_coder_callbacks_impl(
+            ty, inventory, ctx, runtime_fragments,
+        )
+    {
+        file.items.push(RustItem::Raw(item));
+        if let Some(export) = native_charset_source_coder::export_item(ty, ctx) {
+            file.items.push(export);
+        }
+    }
     if let Some(item) = source_java_display_impl_item_for_type(ty, ctx, runtime_fragments) {
         file.items.push(RustItem::Raw(item));
     }
@@ -5583,7 +5616,7 @@ fn source_charset_text_protocol_body(ty: &TypeDecl, ctx: LowerCtx<'_>) -> Option
 
 fn source_has_native_charset_base(ty: &TypeDecl, ctx: LowerCtx<'_>) -> bool {
     ctx.signatures.field_shape(&ty.name, "__java_super")
-        .is_some_and(|shape| matches!(shape.view, ViewShape::NativeCharsetBase(_)))
+        .is_some_and(|shape| matches!(&shape.view, ViewShape::NativeCharsetBase(base) if base.coder_kind().is_none()))
 }
 
 /// Java classes that inherit `Object.equals` are legal hash keys and compare
@@ -7759,13 +7792,16 @@ fn class_init_function_for_type(ty: &TypeDecl, ctx: LowerCtx) -> Option<RustFunc
         // This finite native dependency is the direct platform superclass.
         // Java initializes it before default-method SOURCE interfaces.
         for dependency in ctx.call_graph.class_initialization_native_dependencies(&ty.name) {
-            match dependency {
-                crate::usage::NativeInitializationDependency::CharsetBaseBootstrap => {
-                    initializer_body.push(RustStmt::Expr(RustExpr::Try(Box::new(function_call_projection(
-                        RustExpr::path(["java_charset_base_ensure_initialized"]), Vec::new(),
-                    )))));
-                }
-            }
+            use crate::native_charset_coder_provider::Kind::{Decoder, Encoder};
+            use crate::usage::NativeInitializationDependency::{CharsetBaseBootstrap, CharsetCoderBaseBootstrap};
+            let bootstrap = match dependency {
+                CharsetBaseBootstrap => "java_charset_base_ensure_initialized",
+                CharsetCoderBaseBootstrap(Encoder) => "java_charset_encoder_base_ensure_initialized",
+                CharsetCoderBaseBootstrap(Decoder) => "java_charset_decoder_base_ensure_initialized",
+            };
+            initializer_body.push(RustStmt::Expr(RustExpr::Try(Box::new(function_call_projection(
+                RustExpr::path([bootstrap]), Vec::new(),
+            )))));
         }
         for dependency in ctx.call_graph.class_initialization_dependencies(&ty.name) {
             if !ctx.call_graph.class_initialization_required(dependency) { continue; }
@@ -12595,6 +12631,7 @@ fn canonical_selected_construction_body(
 fn source_constructor_owns_canonical_header(ty: &TypeDecl, ctx: LowerCtx) -> bool {
     ctx.facts.constructor_self_escapes_for(&ty.name)
         || ctx.representations.construction_header_birth(ty, ctx.facts, ctx.support_local_type_program)
+        || ctx.facts.native_charset_base_layouts.lookup_coder(ty, ctx.facts).is_some()
 }
 
 fn apply_representation_aware_constructor_signature(
@@ -12604,7 +12641,10 @@ fn apply_representation_aware_constructor_signature(
     ctx: LowerCtx,
 ) -> RustFunction {
     prepend_assigned_constructor_parameter_shadows(ctor, &mut function.body);
-    stage_independent_constructor_initializers(&mut function, ty, ctx);
+    let coder_base = ctx.facts.native_charset_base_layouts.lookup_coder(ty, ctx.facts).is_some();
+    if !coder_base {
+        stage_independent_constructor_initializers(&mut function, ty, ctx);
+    }
     let constructor_signature = ctx.signatures.required_constructor_signature(ty, ctor);
     for (param, param_plan) in function
         .params
@@ -12626,7 +12666,14 @@ fn apply_representation_aware_constructor_signature(
     if source_constructor_owns_canonical_header(ty, ctx) {
         let placement = source_shared_storage_placement(&ty.name, ctx);
         if placement.shared() && placement.is_implemented() {
-            wrap_canonical_constructor_self(&mut function, ty, ctx);
+            let reuses_coder_header = coder_base && ctor.body.as_ref().is_some_and(|body| {
+                matches!(body.statements.first(), Some(Stmt::ConstructorInvocation {
+                    kind: ConstructorInvocationKind::This, ..
+                }))
+            });
+            if !reuses_coder_header {
+                wrap_canonical_constructor_self(&mut function, ty, ctx);
+            }
             let handle_type = shared_storage_handle_rust_type(ty, ctx);
             let effective_returns_result = source_constructor_returns_result(ty, ctor, ctx)
                 || matches!(
@@ -15414,6 +15461,9 @@ fn lower_delegating_constructor(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustFunction> {
+    if let Some(function) = native_charset_coder_base::lower_super(ty, ctor, body, env, ctx) {
+        return Some(function);
+    }
     if let Some(base) = native_charset_base::lower_super(ty, body, env, ctx) {
         let body_trailing = crate::constructor_plan::delegated_constructor_trailing_stmts_for_lowering(
             &body.statements[1..],
@@ -47263,7 +47313,24 @@ fn lower_java_string_array_constructor_expr(
         Some((args, env.type_env())),
         ctx.facts,
     )?;
-    let function = plan.array_runtime_function()?;
+    let mut function = plan.array_runtime_function()?;
+    let factory_argument = match plan {
+        crate::call_plan::NativeStringNewTarget::FromBytesWithCharset
+        | crate::call_plan::NativeStringNewTarget::FromByteRangeWithCharset => {
+            let index = plan.charset_argument_index()?;
+            let shape = physical_call_value_shape(&args[index], env, ctx);
+            matches!(&shape.view, ViewShape::NativeCharsetReference(witness) if witness.has_factory_view())
+                .then_some(index)
+        }
+        _ => None,
+    };
+    if let Some(index) = factory_argument {
+        function = if index == 1 {
+            "java_string_from_retained_byte_array_with_charset_factories_result"
+        } else {
+            "java_string_from_retained_byte_array_range_with_charset_factories_result"
+        };
+    }
     let source = args.first()?;
     let mut actual = physical_call_value_shape(source, env, ctx);
     if non_null_refinements_make_optional_expr_an_element(source, refinements)
@@ -47273,15 +47340,28 @@ fn lower_java_string_array_constructor_expr(
         // provisional nullable storage carrier.
         actual.java_ty = element;
     }
-    let mut value = lower_expr_with_refinements(source, env, ctx, refinements);
-    if actual.native_allocation.shared() {
+    let mut value = if factory_argument.is_some() {
+        let mut retained = RustSlotShape::for_storage(crate::types::nullable_java_type(JavaType::Array(
+            Box::new(JavaType::Primitive(PrimitiveType::Byte)),
+        )));
+        retained.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, true);
+        lower_expr_for_slot_with_refinements(source, env, Slot::Assignment(retained), ctx, refinements)
+    } else {
+        lower_expr_with_refinements(source, env, ctx, refinements)
+    };
+    if factory_argument.is_none() && actual.native_allocation.shared() {
         value = clone_native_allocation_reference_for_evaluation(value, &actual);
     }
     let name = env.fresh_local_name("__java_string_array");
     // Usage retains existing array roots at this boundary. A fresh literal
     // has no aliases and can move into its evaluation temporary directly.
     let mut statements = vec![ordered_assignment_let_stmt(&name, value)];
-    let mut arguments = vec![force_shared_borrow_projection(RustExpr::Var(name))];
+    let array = RustExpr::Var(name);
+    let mut arguments = vec![if factory_argument.is_some() {
+        receiver_method_call_projection_exact(array, "as_ref", vec![])
+    } else {
+        force_shared_borrow_projection(array)
+    }];
     for (index, arg) in args[1..].iter().enumerate() {
         let name = env.fresh_local_name(&format!("__java_string_argument_{index}"));
         let actual = physical_call_value_shape(arg, env, ctx);
@@ -47301,7 +47381,13 @@ fn lower_java_string_array_constructor_expr(
         let value = adapt_reused_owned_argument(value, arg, &owned, Some(&actual), env, ctx);
         statements.push(ordered_assignment_let_stmt(&name, value));
         let value = RustExpr::Var(name);
-        arguments.push(if plan.charset_argument_index() == Some(index + 1) {
+        arguments.push(if factory_argument == Some(index + 1) {
+            if owned.optional_element_type().is_some() {
+                receiver_method_call_projection_exact(value, "as_ref", vec![])
+            } else {
+                function_call_projection(RustExpr::path(["Some"]), vec![force_shared_borrow_projection(value)])
+            }
+        } else if plan.charset_argument_index() == Some(index + 1) {
             force_shared_borrow_projection(value)
         } else {
             value
@@ -74299,14 +74385,15 @@ fn source_method_transitively_needs_outer_handle(
             body,
             ctx.support_local_type_program,
         );
-    let mut super_text_needs_identity = false;
+    let mut native_receiver_needs_owner = false;
     crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
-        super_text_needs_identity |= crate::resolve::resolved_native_object_super_text_call(expr, ctx.facts);
-        super_text_needs_identity |= crate::native_throwable_text_operation::current_receiver_needs_owner(expr, ctx.facts);
+        native_receiver_needs_owner |= crate::resolve::resolved_native_object_super_text_call(expr, ctx.facts);
+        native_receiver_needs_owner |= crate::native_throwable_text_operation::current_receiver_needs_owner(expr, ctx.facts);
+        native_receiver_needs_owner |= native_charset_coders::current_receiver_needs_owner(expr, method_owner, ctx);
     });
     let direct = captures_receiver
         || default_equals_needs_identity
-        || super_text_needs_identity
+        || native_receiver_needs_owner
         || (if receiver_mutation_requires_handle {
             block_mentions_this_or_super(body)
         } else {
@@ -96242,6 +96329,24 @@ fn lower_expr_for_slot_with_refinements(
         null_diagnostic: diagnostic.as_ref(),
         ..ctx
     };
+    if slot_target_shape(&slot).is_some_and(|target|
+        matches!(&target.view, ViewShape::NativeCharsetReference(_)))
+        && let Some(actual) = native_charset_builtin::shape(expr, ctx)
+    {
+        let value = lower_expr_with_refinements(expr, env, ctx, refinements);
+        let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = slot_target_shape(&slot)
+        .and_then(|target| native_charset_source_coder::lower_for_slot(expr, env, ctx, refinements, target))
+    {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = slot_target_shape(&slot)
+        .and_then(|target| native_charset_source_access::lower_for_slot(expr, env, ctx, refinements, target))
+    {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     // Storage construction belongs to the assignment/return boundary, not to each
     // named-field, anonymous-field and local statement renderer separately.
     // Existing callers that also adapt construction remain safe: the shared

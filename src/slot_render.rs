@@ -456,12 +456,12 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
         return RustType::Named("compile_error!(\"native Charset physical schema cannot enter JVM storage\")".into());
     }
     if let Some(leaf) = crate::native_charset_builtin_producer::slot_rust_type(shape, facts) { return leaf; }
+    if let Some(base) = crate::native_charset_base_layout::slot_rust_type(shape, facts) {
+        return base;
+    }
     if !representations.world_plan().is_jvm() {
         if let Some(root)=crate::native_charset_coder_provider::charset_reference_slot_rust_type(shape,facts)
             .or_else(||crate::native_charset_coder_provider::slot_rust_type(shape,facts)){return root;}
-    }
-    if let Some(base) = crate::native_charset_base_layout::slot_rust_type(shape, facts) {
-        return base;
     }
     if matches!(shape.dispatch,DispatchShape::JvmReference) || (representations.world_plan().is_jvm() && crate::execution_world::is_java_reference(&shape.java_ty)) { return crate::execution_world::jvm_reference_rust_type(); }
 
@@ -882,11 +882,11 @@ pub fn rust_type_for_slot_with_effective_facts(
         return crate::execution_world::jvm_reference_rust_type();
     }
     if let Some(leaf) = crate::native_charset_builtin_producer::slot_rust_type(shape, facts.base_facts()) { return leaf; }
-    if let Some(root) = crate::native_charset_coder_provider::charset_reference_slot_rust_type(shape, facts.base_facts())
-        .or_else(|| crate::native_charset_coder_provider::slot_rust_type(shape, facts.base_facts())) { return root; }
     if let Some(base) = crate::native_charset_base_layout::slot_rust_type(shape, facts.base_facts()) {
         return base;
     }
+    if let Some(root) = crate::native_charset_coder_provider::charset_reference_slot_rust_type(shape, facts.base_facts())
+        .or_else(|| crate::native_charset_coder_provider::slot_rust_type(shape, facts.base_facts())) { return root; }
 
     if let Some(rendered) = crate::native_properties_storage::slot_rust_type(shape, facts.base_facts(), &RepresentationPlan::default()) { return rendered; }
     if let Some(projected) = crate::native_jdk_string::projected_slot(shape, facts) {

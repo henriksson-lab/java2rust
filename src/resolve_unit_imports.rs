@@ -265,14 +265,28 @@ impl MemberScopes {
         let mut namespace=program.clone();qualify_nested_type_names(&mut namespace);
         let symbols=ProgramSymbols::from_program(&namespace);
         let mut canonical=HashMap::<String,Option<String>>::new();
-        fn names(ty:&TypeDecl,out:&mut HashMap<String,Option<String>>){
+        let mut source_binaries=HashMap::<String,Option<crate::java_ir::SourceTypeNames>>::new();
+        fn names(
+            ty:&TypeDecl, symbols:&ProgramSymbols, out:&mut HashMap<String,Option<String>>,
+            source_binaries:&mut HashMap<String,Option<crate::java_ir::SourceTypeNames>>,
+        ){
             if let Some(names)=&ty.source_names {
                 let value=names.canonical.clone();
                 out.entry(ty.name.clone()).and_modify(|old|if old.as_ref()!=Some(&value){*old=None}).or_insert(Some(value));
+                if !symbols.outer_by_type.contains_key(&ty.name)
+                    && names.original_declaration.as_ref().is_some_and(|id|
+                        symbols.current_unique_original_owner(&ty.name) == Some(id))
+                {
+                    source_binaries.entry(names.binary.clone())
+                        .and_modify(|old| *old=None)
+                        .or_insert(Some(names.clone()));
+                }
             }
-            for m in &ty.members{if let Member::Type(t)=m{names(t,out)}}
+            for m in &ty.members{if let Member::Type(t)=m{names(t,symbols,out,source_binaries)}}
         }
-        for declaration in &namespace.types{names(declaration,&mut canonical)}
+        for declaration in &namespace.types{
+            names(declaration,&symbols,&mut canonical,&mut source_binaries);
+        }
         // Unlike a missing name, an ambiguous nearest member must block import
         // fallback. Keep the original identity index's tombstones for this query.
         let identities=source_type_identity_aliases(&namespace);
@@ -301,8 +315,18 @@ impl MemberScopes {
             }
             None
         }
-        fn ty(value:&mut JavaType,mask:Option<&OwnedClassTypeMask>,owner:&str,binders:&[String],aliases:&HashMap<String,String>,symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,identities:&SourceTypeIdentityAliases){
-            let canonical_name=mask.and_then(|mask|mask.canonical_class_name(value)).map(str::to_owned);
+        fn ty(value:&mut JavaType,mask:Option<&OwnedClassTypeMask>,owner:&str,binders:&[String],aliases:&HashMap<String,String>,symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,source_binaries:&HashMap<String,Option<crate::java_ir::SourceTypeNames>>,identities:&SourceTypeIdentityAliases){
+            let selected_source=mask.and_then(|mask|mask.source_target(value));
+            let canonical_name=if let Some(saved)=selected_source {
+                let current=source_binaries.get(&saved.binary).and_then(Option::as_ref);
+                if current != Some(saved) {
+                    *value=JavaType::Unknown(format!("unproved original SOURCE type {}",saved.binary));
+                    return;
+                }
+                Some(saved.canonical.clone())
+            } else {
+                mask.and_then(|mask|mask.canonical_class_name(value)).map(str::to_owned)
+            };
             let preserved=canonical_name.is_some();
             match value {
                 JavaType::Named{name,args}=>{
@@ -326,16 +350,16 @@ impl MemberScopes {
                             },
                         }
                     }
-                    for (i,arg) in args.iter_mut().enumerate(){ty(arg,mask.and_then(|m|m.child(TypeTransportStep::Argument(i))),owner,binders,aliases,symbols,canonical,identities)}
+                    for (i,arg) in args.iter_mut().enumerate(){ty(arg,mask.and_then(|m|m.child(TypeTransportStep::Argument(i))),owner,binders,aliases,symbols,canonical,source_binaries,identities)}
                 }
-                JavaType::Array(t)=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::Array)),owner,binders,aliases,symbols,canonical,identities),
-                JavaType::Nullable(t)=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::Nullable)),owner,binders,aliases,symbols,canonical,identities),
-                JavaType::Wildcard(Some(WildcardBound::Extends(t)))=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::WildcardExtends)),owner,binders,aliases,symbols,canonical,identities),
-                JavaType::Wildcard(Some(WildcardBound::Super(t)))=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::WildcardSuper)),owner,binders,aliases,symbols,canonical,identities),
-                JavaType::Intersection(ts)=>for (i,t) in ts.iter_mut().enumerate(){ty(t,mask.and_then(|m|m.child(TypeTransportStep::Intersection(i))),owner,binders,aliases,symbols,canonical,identities)},_=>{},
+                JavaType::Array(t)=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::Array)),owner,binders,aliases,symbols,canonical,source_binaries,identities),
+                JavaType::Nullable(t)=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::Nullable)),owner,binders,aliases,symbols,canonical,source_binaries,identities),
+                JavaType::Wildcard(Some(WildcardBound::Extends(t)))=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::WildcardExtends)),owner,binders,aliases,symbols,canonical,source_binaries,identities),
+                JavaType::Wildcard(Some(WildcardBound::Super(t)))=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::WildcardSuper)),owner,binders,aliases,symbols,canonical,source_binaries,identities),
+                JavaType::Intersection(ts)=>for (i,t) in ts.iter_mut().enumerate(){ty(t,mask.and_then(|m|m.child(TypeTransportStep::Intersection(i))),owner,binders,aliases,symbols,canonical,source_binaries,identities)},_=>{},
             }
         }
-        fn walk(decl:&mut TypeDecl,scopes:&MemberScopes,ancestors:&[TypeDecl],unique_owners:&[TypeDecl],unique_members:&HashSet<(usize,usize,usize,bool)>,symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,identities:&SourceTypeIdentityAliases,transports:&mut ConstructorTransports){
+        fn walk(decl:&mut TypeDecl,scopes:&MemberScopes,ancestors:&[TypeDecl],unique_owners:&[TypeDecl],unique_members:&HashSet<(usize,usize,usize,bool)>,symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,source_binaries:&HashMap<String,Option<crate::java_ir::SourceTypeNames>>,identities:&SourceTypeIdentityAliases,transports:&mut ConstructorTransports){
             let owner=decl.source_names.as_ref().map(|n|symbols.source_type_name(&n.canonical).to_string()).unwrap_or_else(||decl.name.clone());
             let original_owner=decl.clone();
             let mut headers=ancestors.to_vec();headers.push(type_header(&original_owner));
@@ -348,24 +372,24 @@ impl MemberScopes {
                 match member{
                 Member::Method(m)=>if let Some(unit)=scopes.unit_for(m.original_type_context.as_ref(),m.span,false){
                     let aliases=scopes.aliases(unit,symbols,canonical);
-                    ty(&mut m.return_type,saved.and_then(|s|s.first()).and_then(Option::as_ref),&owner,&m.type_params,&aliases,symbols,canonical,identities);
-                    for (i,p) in m.params.iter_mut().enumerate(){ty(&mut p.ty,saved.and_then(|s|s.get(i+1)).and_then(Option::as_ref),&owner,&m.type_params,&aliases,symbols,canonical,identities)}
-                    for b in m.type_param_bounds.iter_mut().flatten(){ty(b,None,&owner,&m.type_params,&aliases,symbols,canonical,identities)}
+                    ty(&mut m.return_type,saved.and_then(|s|s.first()).and_then(Option::as_ref),&owner,&m.type_params,&aliases,symbols,canonical,source_binaries,identities);
+                    for (i,p) in m.params.iter_mut().enumerate(){ty(&mut p.ty,saved.and_then(|s|s.get(i+1)).and_then(Option::as_ref),&owner,&m.type_params,&aliases,symbols,canonical,source_binaries,identities)}
+                    for b in m.type_param_bounds.iter_mut().flatten(){ty(b,None,&owner,&m.type_params,&aliases,symbols,canonical,source_binaries,identities)}
                 },
                 Member::Constructor(c)=>if let Some(unit)=scopes.unit_for(c.original_type_context.as_ref(),c.span,true){
                     let aliases=scopes.aliases(unit,symbols,canonical);
                     let atoms=c.params.iter().enumerate().map(|(i,p)|ClassAtoms::capture(&p.ty,saved.and_then(|s|s.get(i)).and_then(Option::as_ref))).collect::<Vec<_>>();
-                    for (i,p) in c.params.iter_mut().enumerate(){ty(&mut p.ty,saved.and_then(|s|s.get(i)).and_then(Option::as_ref),&owner,&c.type_params,&aliases,symbols,canonical,identities)}
-                    for b in c.type_param_bounds.iter_mut().flatten(){ty(b,None,&owner,&c.type_params,&aliases,symbols,canonical,identities)}
+                    for (i,p) in c.params.iter_mut().enumerate(){ty(&mut p.ty,saved.and_then(|s|s.get(i)).and_then(Option::as_ref),&owner,&c.type_params,&aliases,symbols,canonical,source_binaries,identities)}
+                    for b in c.type_param_bounds.iter_mut().flatten(){ty(b,None,&owner,&c.type_params,&aliases,symbols,canonical,source_binaries,identities)}
                     if atoms.iter().any(|a|!a.is_empty())&&let (Some(owner),Some(context))=(&decl.source_names,&c.original_type_context){
                         transports.rows.push(QualifiedConstructorAtoms{owner:owner.clone(),context:context.clone(),span:c.span,atoms});
                     }
                 },
-                Member::Type(t)=>walk(t,scopes,&headers,unique_owners,unique_members,symbols,canonical,identities,transports),_=>{},
+                Member::Type(t)=>walk(t,scopes,&headers,unique_owners,unique_members,symbols,canonical,source_binaries,identities,transports),_=>{},
             }}
         }
         let mut transports=ConstructorTransports::default();
-        for declaration in &mut program.types{walk(declaration,self,&[],&unique_owners,&unique_members,&symbols,&canonical,&identities,&mut transports)}
+        for declaration in &mut program.types{walk(declaration,self,&[],&unique_owners,&unique_members,&symbols,&canonical,&source_binaries,&identities,&mut transports)}
         transports
     }
 }

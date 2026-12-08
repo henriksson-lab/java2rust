@@ -3,8 +3,6 @@ use super::*;
 use crate::facts::{FactProvenance, ReceiverAbi};
 use crate::original_java_authority::OriginalExecutableContext;
 
-const OWNER: &str = "java.nio.ByteBuffer";
-
 #[cfg(test)]
 std::thread_local! {
     static SCOPE_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -164,7 +162,7 @@ pub(super) fn plan<'a>(
         result_abi: abi.result,
         mutates_receiver: false,
         noop_facade_method_call: false,
-        receiver_type: OWNER.into(),
+        receiver_type: operation.owner().into(),
         method_name: operation.java_name().into(),
         arg_count: args.len(),
     })

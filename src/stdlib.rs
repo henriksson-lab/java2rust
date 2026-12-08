@@ -4223,6 +4223,9 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             FacadeSlot::Owned,
         ));
     }
+    for owner in ["CharBuffer", "java.nio.CharBuffer"] {
+        add_jdk_buffer_wrap_facts(facts, owner, "java.nio.CharBuffer", "CharBuffer", PrimitiveType::Char);
+    }
     native_buffer_scalar_facts::add(facts);
     native_coder_value_facts::add(facts);
     native_charset_coder_facts::add(facts);
@@ -4245,7 +4248,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             name: "java.nio.ByteBuffer".into(),
             args: vec![],
         };
-        add_jdk_byte_buffer_wrap_facts(facts, owner);
+        add_jdk_buffer_wrap_facts(facts, owner, "java.nio.ByteBuffer", "JavaNioByteBuffer", PrimitiveType::Byte);
         add_jdk_byte_buffer_bulk_get_facts(facts, owner);
         for (java_name, rust_name, params, result, checked, is_static) in [
             (
@@ -5405,15 +5408,21 @@ fn add_jdk_byte_buffer_bulk_get_facts(facts: &mut FactSet, owner: &str) {
     facts.facade_abi_facts.push(abi);
 }
 
-fn add_jdk_byte_buffer_wrap_facts(facts: &mut FactSet, owner: &str) {
+fn add_jdk_buffer_wrap_facts(facts: &mut FactSet, owner: &str, java_owner: &str, rust_owner: &str, element: PrimitiveType) {
     use crate::facts::NativeArgumentAllocationContract;
     use crate::storage_strategy::StoragePlacement;
     for (arity, runtime) in [(1, "wrap"), (3, "wrap_range")] {
         let buffer = JavaType::Named {
-            name: "java.nio.ByteBuffer".into(),
+            name: java_owner.into(),
             args: vec![],
         };
         let mut effect = jdk_instance_api_fact(owner, "wrap", arity, buffer);
+        let patterns = (element == PrimitiveType::Char).then(|| {
+            let mut params = vec![TypePattern::exact("char[]")];
+            params.extend((1..arity).map(|_| TypePattern::exact("int")));
+            params
+        });
+        effect.parameter_patterns = patterns.clone();
         effect.thrown.push(JavaType::Named {
             name: "NullPointerException".into(),
             args: vec![],
@@ -5425,15 +5434,17 @@ fn add_jdk_byte_buffer_wrap_facts(facts: &mut FactSet, owner: &str) {
             });
         }
         facts.external_api_effect_facts.push(effect);
-        facts
-            .external_rust_result_facts
-            .push(crate::facts::ExternalRustResultFact {
-                receiver_type: Some(owner.into()),
-                method_name: "wrap".into(),
-                arg_count: Some(arity),
-                returns_result: true,
-                provenance: FactProvenance::BuiltinExternalModel,
-            });
+        if element == PrimitiveType::Byte {
+            facts
+                .external_rust_result_facts
+                .push(crate::facts::ExternalRustResultFact {
+                    receiver_type: Some(owner.into()),
+                    method_name: "wrap".into(),
+                    arg_count: Some(arity),
+                    returns_result: true,
+                    provenance: FactProvenance::BuiltinExternalModel,
+                });
+        }
         for index in 0..arity {
             facts
                 .external_api_argument_effect_facts
@@ -5444,7 +5455,7 @@ fn add_jdk_byte_buffer_wrap_facts(facts: &mut FactSet, owner: &str) {
                     arg_count: Some(arity),
                     parameter_index: index,
                     parameter_type: Some(if index == 0 {
-                        JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte)))
+                        JavaType::Array(Box::new(JavaType::Primitive(element)))
                     } else {
                         JavaType::Primitive(PrimitiveType::Int)
                     }),
@@ -5462,10 +5473,13 @@ fn add_jdk_byte_buffer_wrap_facts(facts: &mut FactSet, owner: &str) {
                     provenance: FactProvenance::BuiltinExternalModel,
                 });
         }
-        let path = format!("JavaNioByteBuffer::{runtime}");
+        let path = format!("{rust_owner}::{runtime}");
         let mut slots = vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))];
         slots.extend((1..arity).map(|_| FacadeSlot::Owned));
-        let abi = jdk_result_static_abi(owner, "wrap", arity, &path, slots, FacadeSlot::Owned);
+        let mut abi = jdk_result_static_abi(owner, "wrap", arity, &path, slots, FacadeSlot::Owned);
+        if let Some(params) = patterns {
+            abi.key = CallableKey::method_with_params(owner.to_string(), "wrap", Staticness::Static, params);
+        }
         facts.native_argument_allocations.insert(
             abi.key.clone(),
             NativeArgumentAllocationContract {
@@ -19640,6 +19654,9 @@ pub(crate) fn java_erased_hash_runtime_support_item(
     crate::rust_ir::RustItem::Raw(format!(
         r#"
 pub fn java_erased_any_hash_code_result(value: &dyn std::any::Any) -> Result<i32, JavaException> {{
+    if let Some(operation) = JavaObjectHashQuery::try_from_erased(Some(value)) {{
+        return operation.hash_result();
+    }}
     if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {{ return java_erased_any_hash_code_result(&value.local_view()); }}
     if let Some(value) = value.downcast_ref::<JavaErasedValue>() {{
         if value.as_any().is::<JavaPlainObject>() || value.reference_identity.and_then(java_array_runtime_class).is_some() {{ return Ok(value.java_reference_identity() as usize as i32); }}
@@ -22118,7 +22135,7 @@ pub(crate) fn source_java_hash_protocol_is_supported(
     // No SOURCE override does not mean Object identity. Keep this capability
     // unpublished until its native inherited operation is implemented.
     if signatures.field_shape(&ty.name, "__java_super")
-        .is_some_and(|shape| matches!(shape.view, crate::slot_shape::ViewShape::NativeCharsetBase(_)))
+        .is_some_and(|shape| matches!(&shape.view, crate::slot_shape::ViewShape::NativeCharsetBase(base) if base.coder_kind().is_none()))
     {
         return false;
     }
@@ -27352,11 +27369,9 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             crate::native_operation_backend::default_member(&owner, inherited.method_name(), 1, &[], facts))
     }
 
-    /// Certified SOURCE Charset text is lowered through its retained base
-    /// state. Global call-spelling discovery must not invent an opaque facade
-    /// implementation on that SOURCE owner. This excludes placeholders only;
-    /// actual invocation still requires its original/current METHOD proof.
-    fn source_owns_selected_native_charset_text_surface(
+    /// The SOURCE emitter owns these members for a compiled Charset.
+    /// Global call discovery cannot add a second implementation to that owner.
+    fn source_owns_selected_native_charset_surface(
         &self, facts: &FactSet, representations: &RepresentationPlan,
         ty: &TypeDecl, program: &Program, source_context_program: &Program,
         inherited: &crate::inherited_members::ExternalInheritedInstanceMethod,
@@ -27366,12 +27381,22 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             || inherited.fact().provenance != FactProvenance::BuiltinExternalModel
             || inherited.arg_count() != 0 || inherited.fact().arg_count != Some(0)
             || !matches!(inherited.declaring_type(), "Charset" | "java.nio.charset.Charset")
-            || !matches!((inherited.method_name(), inherited.rust_name()),
-                ("name", "name") | ("toString" | "to_string", "to_string"))
             || ![program, source_context_program].into_iter().any(|program|
                 representations.current_source_owner_in_program(&ty.name, facts, program) == Some(ty.name.as_str()))
         { return false; }
-        source_has_selected_native_charset_text(ty, facts)
+        match (inherited.method_name(), inherited.rust_name()) {
+            ("name", "name") | ("toString" | "to_string", "to_string") => {
+                source_has_selected_native_charset_text(ty, facts)
+            }
+            ("getClass" | "get_class", "get_class") => {
+                matches!(ty.kind, TypeKind::Class | TypeKind::Record)
+                    && facts.native_charset_base_layouts.lookup(ty, facts).is_some()
+                    && crate::native_operation_backend::default_member(
+                        "java.lang.Object", "getClass", 0, &[], facts,
+                    )
+            }
+            _ => false,
+        }
     }
 
     /// A registered native callback definition is not an opaque Java object
@@ -27496,7 +27521,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 if self.source_owns_modeled_interface_object_surface(
                     facts, representations, ty, program, source_context_program, &inherited,
                 ) || self.source_owns_selected_native_composition_surface(facts, representations, ty, &inherited)
-                    || self.source_owns_selected_native_charset_text_surface(facts, representations, ty, program, source_context_program, &inherited)
+                    || self.source_owns_selected_native_charset_surface(facts, representations, ty, program, source_context_program, &inherited)
                 { continue; }
                 let (return_rust, unmodelled_return) =
                     self.external_inherited_method_return(facts, representations, &inherited);
@@ -27585,7 +27610,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 if self.source_owns_modeled_interface_object_surface(
                     facts, representations, ty, program, source_context_program, &inherited,
                 ) || self.source_owns_selected_native_composition_surface(facts, representations, ty, &inherited)
-                    || self.source_owns_selected_native_charset_text_surface(facts, representations, ty, program, source_context_program, &inherited)
+                    || self.source_owns_selected_native_charset_surface(facts, representations, ty, program, source_context_program, &inherited)
                 { continue; }
                 let (return_rust, unmodelled_return) =
                     self.external_inherited_method_return(facts, representations, &inherited);

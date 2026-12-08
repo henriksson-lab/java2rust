@@ -1672,7 +1672,10 @@ enum CharsetAccessTransport {
     Into(&'static str),
     Forbidden,
 }
-fn charset_access_physical(shape: &RustSlotShape, facts: &FactSet) -> Option<&'static str> {
+pub(crate) fn charset_access_physical(
+    shape: &RustSlotShape,
+    facts: &FactSet,
+) -> Option<&'static str> {
     let ViewShape::NativeCharsetReference(witness) = &shape.view else {
         return None;
     };
@@ -1707,11 +1710,7 @@ fn charset_access_physical(shape: &RustSlotShape, facts: &FactSet) -> Option<&'s
     owned.java_ty = java;
     owned.ownership = OwnershipShape::Owned;
     owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
-    let expected = if shape.native_allocation.sync() {
-        "JavaSyncCharset"
-    } else {
-        "JavaLocalCharset"
-    };
+    let expected = witness.physical_name(shape.native_allocation.sync());
     (crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts(
         &owned, facts,
     )) == expected)
@@ -1732,9 +1731,15 @@ fn charset_access_transport(
         return Some(CharsetAccessTransport::Forbidden);
     };
     if let Some(source) = charset_access_physical(actual, facts) {
+        let factory_view = |shape: &RustSlotShape| matches!(&shape.view,
+            ViewShape::NativeCharsetReference(witness) if witness.has_factory_view());
+        let source_factory = factory_view(actual);
+        let target_factory = factory_view(target);
         return Some(if source == destination {
             CharsetAccessTransport::Identity
-        } else if actual.native_allocation.sync() && !target.native_allocation.sync() {
+        } else if (!target_factory || source_factory)
+            && (!target.native_allocation.sync() || actual.native_allocation.sync())
+        {
             CharsetAccessTransport::Into(destination)
         } else {
             CharsetAccessTransport::Forbidden

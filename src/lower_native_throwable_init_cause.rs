@@ -307,9 +307,10 @@ fn positive_non_throwable_source_ancestry<'a>(
     loop {
         if !visited.insert(current.name.clone())
             || !ctx.source_emission.contains_declaration(current)
-            || !ctx
-                .representations
-                .matches_current_source_identity(current, ctx.facts)
+            || (!ctx.representations.matches_current_source_identity(current, ctx.facts)
+                && !ctx.representations.current_source_declaration_in_program(
+                    &current.name, ctx.facts, ctx.support_local_type_program,
+                ).is_some_and(|candidate| std::ptr::eq(candidate, current)))
         {
             return false;
         }
@@ -362,7 +363,12 @@ fn positive_non_throwable_source_ancestry<'a>(
                 && canonical == binary
                 && matches!(
                     canonical.as_str(),
-                    "java.lang.Object" | "java.lang.Enum" | "java.lang.Record"
+                    "java.lang.Object"
+                        | "java.lang.Enum"
+                        | "java.lang.Record"
+                        | "java.nio.charset.Charset"
+                        | "java.nio.charset.CharsetEncoder"
+                        | "java.nio.charset.CharsetDecoder"
                 ) =>
             {
                 let JavaType::Named { name, .. } = crate::parser::parse_hierarchy_type(written)

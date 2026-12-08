@@ -361,6 +361,34 @@ pub(super) fn constructor_shape(
     Some(actual)
 }
 
+enum OriginalObjectTransport<'a> {
+    NativeProvider { original_method: &'a str, factory: String },
+    CharsetFactoryView { builtin_factory: String, erase_method: &'static str },
+}
+
+fn charset_factory_object_transport(
+    actual: &RustSlotShape, target: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'_>,
+) -> Option<OriginalObjectTransport<'static>> {
+    let ViewShape::NativeCharsetReference(witness) = &actual.view else { return None; };
+    if !witness.has_factory_view()
+        || ctx.representations.world_plan().is_jvm()
+        || java_type_is_in_scope_type_parameter(&actual.java_ty, ctx)
+        || java_type_is_in_scope_type_parameter(actual.nominal_java_type(), ctx)
+        || crate::conversion_plan::charset_access_physical(actual, ctx.facts).is_none()
+        || (target.native_allocation.sync() && !actual.native_allocation.sync())
+    {
+        return None;
+    }
+    let ty = crate::types::without_nullable(&actual.java_ty);
+    let recipe = external_original_reference_provider::selected(ty, env, ctx.facts)
+        .filter(|recipe| recipe.is_default_native_charset())?;
+    let sync = target.native_allocation.sync();
+    Some(OriginalObjectTransport::CharsetFactoryView {
+        builtin_factory: crate::external_original_reference_runtime::factory_path(recipe, ctx.facts, sync)?,
+        erase_method: if sync { "charset_sync_erased_reference" } else { "charset_erased_reference" },
+    })
+}
+
 pub(super) fn lower_boundary(
     expr: &Expr,
     env: &ShapeEnv,
@@ -382,18 +410,24 @@ pub(super) fn lower_boundary(
     if !destination(&actual, target, ctx) {
         return None;
     }
-    let recipe = header(&actual, env.type_env(), ctx)?;
-    if recipe.charset_coder().is_some()
-        && target.native_allocation.sync()
-        && !actual.native_allocation.sync()
-    {
-        return None;
-    }
-    let factory = crate::external_original_reference_runtime::factory_path(
-        recipe,
-        ctx.facts,
-        target.native_allocation.sync(),
-    )?;
+    let transport = match charset_factory_object_transport(&actual, target, env.type_env(), ctx) {
+        Some(transport) => transport,
+        None => {
+            let recipe = header(&actual, env.type_env(), ctx)?;
+            if recipe.charset_coder().is_some()
+                && target.native_allocation.sync()
+                && !actual.native_allocation.sync()
+            {
+                return None;
+            }
+            OriginalObjectTransport::NativeProvider {
+                original_method: recipe.operations().original,
+                factory: crate::external_original_reference_runtime::factory_path(
+                    recipe, ctx.facts, target.native_allocation.sync(),
+                )?,
+            }
+        }
+    };
     // Evaluate the typed producer once, then borrow its complete header and
     // explicitly retain the owner. In particular a reusable Fn cannot consume
     // a captured nullable header merely to return it as Object.
@@ -408,9 +442,16 @@ pub(super) fn lower_boundary(
     };
     let name = env.fresh_local_name("__java_external_original");
     let convert = |value| {
-        let original =
-            receiver_method_call_projection_exact(value, recipe.operations().original, vec![]);
-        let header = function_call_projection(RustExpr::path([factory.as_str()]), vec![original]);
+        let header = match &transport {
+            OriginalObjectTransport::NativeProvider { original_method, factory } => {
+                let original = receiver_method_call_projection_exact(value, original_method, vec![]);
+                function_call_projection(RustExpr::path([factory.as_str()]), vec![original])
+            }
+            OriginalObjectTransport::CharsetFactoryView { builtin_factory, erase_method } => {
+                receiver_method_call_projection_exact(value, erase_method,
+                    vec![RustExpr::path([builtin_factory.as_str()])])
+            }
+        };
         if legacy_destination(target, ctx) {
             RustExpr::Cast {
                 expr: Box::new(function_call_projection(

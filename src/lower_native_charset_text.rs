@@ -11,10 +11,11 @@ const OWNER: &str = "java.nio.charset.Charset";
 pub(super) fn selected(ty: &TypeDecl, ctx: LowerCtx<'_>) -> bool {
     ctx.facts.native_charset_base_layouts.lookup(ty, ctx.facts).is_some()
         || ctx.signatures.field_shape(&ty.name, "__java_super")
-            .is_some_and(|shape| matches!(shape.view, ViewShape::NativeCharsetBase(_)))
+            .is_some_and(|shape| matches!(&shape.view, ViewShape::NativeCharsetBase(base)
+                if base.coder_kind().is_none()))
 }
 
-fn checked_projection(ty: &TypeDecl, ctx: LowerCtx<'_>) -> Result<(), String> {
+pub(super) fn checked_projection(ty: &TypeDecl, ctx: LowerCtx<'_>) -> Result<(), String> {
     if ctx.representations.world_plan().is_jvm() || !ctx.facts.java_string_identity_representation {
         return Err("native SOURCE Charset text requires the native lossless String header ABI".into());
     }

@@ -20,7 +20,7 @@ pub(crate) struct Recipe {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharsetReferenceWitness {
-    _private: (),
+    factories: bool,
 }
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Operation {
@@ -376,7 +376,7 @@ pub(crate) fn selected(owner: &str, facts: &FactSet) -> Option<Recipe> {
 }
 // Resolution precedes physical String/header selection. This proves only the
 // current Java result schema; runtime slots must still use selected().
-fn selected_logical_schema(owner: &str, facts: &FactSet) -> Option<Recipe> {
+pub(crate) fn selected_logical_schema(owner: &str, facts: &FactSet) -> Option<Recipe> {
     let kind = kind(owner)?;
     if !crate::native_operation_backend::default_owner(owner, facts)
         || !crate::native_operation_backend::default_owner(kind.owner(), facts)
@@ -554,10 +554,29 @@ pub(crate) fn charset_access_operation(
 impl CharsetReferenceWitness {
     pub(crate) fn selected(facts: &FactSet) -> Option<Self> {
         crate::native_charset_original_provider::selected("java.nio.charset.Charset", facts)?;
-        Some(Self { _private: () })
+        Some(Self { factories: false })
+    }
+    pub(crate) fn with_factories(facts: &FactSet) -> Option<Self> {
+        Self::selected(facts)?;
+        Kind::ALL.into_iter().try_for_each(|kind| {
+            selected_logical_schema(kind.owner(), facts).map(|_| ())
+        })?;
+        Some(Self { factories: true })
+    }
+    pub(crate) fn has_factory_view(&self) -> bool {
+        self.factories
+    }
+    pub(crate) fn physical_name(&self, sync: bool) -> &'static str {
+        match (self.factories, sync) {
+            (false, false) => "JavaLocalCharset",
+            (false, true) => "JavaSyncCharset",
+            (true, false) => "JavaLocalCharsetWithFactories",
+            (true, true) => "JavaSyncCharsetWithFactories",
+        }
     }
     pub(crate) fn current(&self, facts: &FactSet) -> bool {
-        Self::selected(facts).is_some()
+        let current = if self.factories { Self::with_factories(facts) } else { Self::selected(facts) };
+        current.is_some()
     }
 }
 pub(crate) fn slot_rust_type(shape: &RustSlotShape, facts: &FactSet) -> Option<RustType> {
@@ -650,14 +669,7 @@ pub(crate) fn charset_reference_slot_rust_type(
             "compile_error!(\"native Charset access view lost its current root schema\")".into(),
         ));
     }
-    let value = RustType::Named(
-        if shape.native_allocation.sync() {
-            "JavaSyncCharset"
-        } else {
-            "JavaLocalCharset"
-        }
-        .into(),
-    );
+    let value = RustType::Named(witness.physical_name(shape.native_allocation.sync()).into());
     let nullable = shape.optional_element_type().is_some();
     let value = if nullable {
         RustType::Option(Box::new(value))

@@ -50,6 +50,12 @@ PROBES = {
     'rng-provider': ('ClientApiProviderOracle', 'client_api_provider.rs', 'RNG_CLIENT_API_PROVIDER'),
     'codec-binary': ('org.apache.commons.codec.binary.CodecBinaryOracle', 'codec_binary.rs', 'CODEC_BINARY6633'),
     'codec-hex': ('org.apache.commons.codec.binary.CodecHexOracle', 'codec_hex.rs', 'CODEC_HEX15935'),
+    'codec-hex-successful-charset': (
+        'CodecHexSuccessfulCharsetOracle', 'codec_hex_successful_charset.rs', 'CODEC_HEX_SUCCESSFUL_CHARSET3',
+    ),
+    'codec-hex-throwing-charset': (
+        'CodecHexKnownCharsetOracle', 'codec_hex_known_charset.rs', 'CODEC_HEX_THROWING_CHARSET7',
+    ),
 }
 
 CODEC_BINARY_SOURCES = {
@@ -64,49 +70,87 @@ CODEC_HEX_SOURCES = (CODEC_BINARY_SOURCES - {
     'src/main/java/org/apache/commons/codec/CharEncoding.java',
     'src/main/java/org/apache/commons/codec/binary/Hex.java',
 }
-CODEC_HEX_OBSERVER_SHA256 = '77815c63ad311a132fdb8a6b19c2eabce39990d95b38a455d82833b960b2b068'
+CODEC_HEX_OBSERVERS = {
+    'CodecHexOracle.java': '77815c63ad311a132fdb8a6b19c2eabce39990d95b38a455d82833b960b2b068',
+    'CodecHexSuccessfulCharsetOracle.java': '7feb6a54334edd5e5693b31b47dcf07c8831d72aabc2020c241878ca0ce755b8',
+    'CodecHexKnownCharsetOracle.java': 'd5293a9d0177ac61c9f15b697066706e244003a03f50e1a312f14417d4870a07',
+}
+CODEC_HEX_CHARSET_OUTPUT = (
+    b'delegate=true\n'
+    b'source-coder-and-retained-array=true\n'
+    b'null-factory-order=true\n'
+)
+CODEC_HEX_THROWING_CHARSET_OUTPUT = (
+    b'identity=true\n'
+    b'empty-decode=0,0\n'
+    b'empty-encode=signal,1\n'
+    b'byte-and-string-encode=signal,4\n'
+    b'byte-decode=signal,1\n'
+    b'buffer-decode=signal,2,2\n'
+    b'buffer-encode=signal,5,1\n'
+)
+CODEC_HEX_PROBES = {'codec-hex', 'codec-hex-successful-charset', 'codec-hex-throwing-charset'}
+CODEC_HEX_OBSERVER_COUNTS = {
+    'CodecHexOracle.java': {'field': 1, 'method': 38, 'type': 2},
+    'CodecHexSuccessfulCharsetOracle.java': {'constructor': 4, 'field': 12, 'method': 11, 'type': 5},
+    'CodecHexKnownCharsetOracle.java': {'constructor': 1, 'field': 3, 'method': 5, 'type': 2},
+}
 
 
 def probe_inputs(repo, base, baseline, probe):
     require(probe in PROBES, 'Unknown Ranking probe')
     name, rust_name, label = PROBES[probe]
     rng = probe in ('rng-scalar', 'rng-stream', 'rng-provider')
-    codec = probe in ('codec-binary', 'codec-hex')
+    hex_probe = probe in CODEC_HEX_PROBES
+    codec = hex_probe or probe == 'codec-binary'
     if codec:
         directory = repo / 'scripts/corpus-observers'
     else:
         directory = repo / ('tests/corpus/rng/client-api-acceptance' if rng else
                             'tests/corpus/statistics/ranking-acceptance')
     java_source, rust_source = directory / (name.rsplit('.', 1)[-1] + '.java'), directory / rust_name
-    production_count = 10 if probe == 'codec-hex' else (9 if codec else (8 if rng else 5))
+    production_count = 10 if hex_probe else (9 if codec else (8 if rng else 5))
     require(len(baseline['sources']) == production_count and not baseline['resources'], 'Exact production closure required')
     if probe == 'codec-binary':
         require(set(baseline['sources']) == CODEC_BINARY_SOURCES, 'Exact nine-file BinaryCodec source selection required')
-    elif probe == 'codec-hex':
+    elif hex_probe:
         require(set(baseline['sources']) == CODEC_HEX_SOURCES, 'Exact ten-file Hex source selection required')
-        require(sha(java_source) == CODEC_HEX_OBSERVER_SHA256, 'Fixed Hex observer bytes differ')
     extensions = baseline['extensions']
     if probe == 'matrix':
         require(not extensions, 'Matrix requires production-only output')
         input_count = 5
     else:
         relative = 'acceptance/' + java_source.name
-        require(set(extensions) == {relative}, 'Exactly the selected observer extension required')
-        row = extensions[relative]
-        staged = base / 'staged' / relative
-        require(Path(row['path']).resolve() == java_source.resolve(), 'Observer original path differs')
-        require(row['sha256'] == sha(java_source), 'Observer original hash differs')
-        require(staged.is_file() and not staged.is_symlink() and sha(staged) == row['sha256'], 'Observer staged bytes differ')
-        input_count = production_count + 1
+        allowed = {relative}
+        if hex_probe:
+            allowed = {'acceptance/' + filename for filename in CODEC_HEX_OBSERVERS}
+        require(relative in extensions and set(extensions) <= allowed, 'Selected observer extension required')
+        for path, row in extensions.items():
+            original = directory / Path(path).name
+            staged = base / 'staged' / path
+            digest = sha(original)
+            if hex_probe:
+                require(digest == CODEC_HEX_OBSERVERS[original.name], 'Fixed Hex observer bytes differ')
+            require(Path(row['path']).resolve() == original.resolve(), 'Observer original path differs')
+            require(row['sha256'] == digest, 'Observer original hash differs')
+            require(staged.is_file() and not staged.is_symlink() and sha(staged) == digest, 'Observer staged bytes differ')
+        input_count = production_count + len(extensions)
     require(baseline['original_declarations']['input_count'] == input_count, 'Original declaration census missing')
     require(baseline['pipeline_summary']['files'] == str(input_count), 'Complete input/status census differs')
-    expected_counts = ({'type': 8, 'field': 13, 'constructor': 12, 'method': 32} if probe == 'codec-hex' else
+    expected_counts = ({'type': 8, 'field': 13, 'constructor': 12, 'method': 32} if hex_probe else
                        {'type': 7, 'field': 13, 'constructor': 8, 'method': 15} if codec else
                        {'type': 12, 'field': 15, 'constructor': 6, 'method': 85} if rng else
                        {'type': 6, 'field': 26, 'constructor': 9, 'method': 19})
     require(baseline['original_declarations']['counts']['production'] == expected_counts,
             'Production declaration census differs')
-    if probe != 'matrix':
+    if hex_probe:
+        expected_observers = {}
+        for path in extensions:
+            for kind, count in CODEC_HEX_OBSERVER_COUNTS[Path(path).name].items():
+                expected_observers[kind] = expected_observers.get(kind, 0) + count
+        require(baseline['original_declarations']['counts'].get('observer') == expected_observers,
+                'Hex observer declaration census differs')
+    elif probe != 'matrix':
         require(bool(baseline['original_declarations']['counts'].get('observer')), 'Observer declaration census missing')
     return name, java_source, rust_source, label
 
@@ -115,7 +159,7 @@ def probe_corpus(probe):
     require(probe in PROBES, 'Unknown Ranking probe')
     if probe == 'codec-binary':
         return 'commons-codec-binary-1.17.1', '965109705c5236b05011e1c45f47d991abfa521e'
-    if probe == 'codec-hex':
+    if probe in CODEC_HEX_PROBES:
         return 'commons-codec-hex-1.17.1', '965109705c5236b05011e1c45f47d991abfa521e'
     if probe in ('rng-scalar', 'rng-stream', 'rng-provider'):
         return 'commons-rng-client-api-1.6', '618490cf3f072ddc327de90109fac04f404831cb'
@@ -140,7 +184,7 @@ def verify_case_outputs(outputs, probe):
         require(row['original'] == row['native'], 'Ranking case output differs: ' + case)
         require(row['original_stderr'] == row['native_stderr'], 'Ranking case stderr differs: ' + case)
         require(row['original_stderr'] == b'', 'Ranking case stderr must be empty: ' + case)
-        if probe in ('codec-binary', 'codec-hex'):
+        if probe == 'codec-binary' or probe in CODEC_HEX_PROBES:
             verify_probe_output(row['original'], row['native'], probe)
         elif probe != 'matrix':
             require(row['original'] == b'0\n', 'Ranking case must report exactly zero: ' + case)
@@ -164,6 +208,10 @@ def verify_probe_output(original, native, probe):
         require(all(label and separator and value
                     for label, separator, value in (row.partition(b'=') for row in rows)),
                 'Hex observation rows require nonempty labels and values')
+    elif probe == 'codec-hex-successful-charset':
+        require(original == CODEC_HEX_CHARSET_OUTPUT, 'Exactly three reviewed custom Charset rows required')
+    elif probe == 'codec-hex-throwing-charset':
+        require(original == CODEC_HEX_THROWING_CHARSET_OUTPUT, 'Exactly seven reviewed throwing Charset rows required')
     else:
         expected = b'0\n' * len(probe_launches(probe))
         require(original == expected, 'Observer must report exactly one successful zero row per fixed case')

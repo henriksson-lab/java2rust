@@ -191,7 +191,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
     let charset_namespace = |ty: &JavaType| crate::external_original_reference_provider::selected(
         crate::types::without_nullable(ty), env.type_env(), ctx.facts,
     ).is_some_and(crate::external_original_reference_provider::Recipe::is_default_native_charset);
-    let charset_access = !ctx.representations.world_plan().is_jvm()
+    let charset_reference = !ctx.representations.world_plan().is_jvm()
         && charset_namespace(&actual.java_ty)
         && actual.nominal_java_ty.as_ref().is_none_or(charset_namespace)
         && !java_type_is_in_scope_type_parameter(&actual.java_ty, ctx)
@@ -202,8 +202,17 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
                     || env.type_env().is_type_parameter_name(prefix)
                     || env.type_env().local_type_prefix_blocks(prefix)
             })
-        && crate::native_charset_coder_provider::charset_reference_slot_rust_type(actual, ctx.facts)
-            .is_some_and(|ty| !emit::emit_type(&ty).contains("compile_error!"));
+        && (crate::native_charset_coder_provider::charset_reference_slot_rust_type(actual, ctx.facts)
+            .is_some_and(|ty| !emit::emit_type(&ty).contains("compile_error!"))
+            || {
+                let mut header = actual.clone();
+                header.ownership = OwnershipShape::Owned;
+                header.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+                let physical = crate::native_charset_builtin_producer::slot_rust_type(&header, ctx.facts);
+                matches!(physical, Some(RustType::Named(ref name)) if name == "JavaNioCharsetCharset")
+                    || matches!(physical, Some(RustType::Option(inner))
+                        if matches!(*inner, RustType::Named(ref name) if name == "JavaNioCharsetCharset"))
+            });
     // Other external mappings own their reference protocol, even when their
     // selected Rust type happens to look like a built-in header or Arc.
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
@@ -218,7 +227,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
             .is_some()
             || effective.external_crate_rust_type_name_for(name).is_some()
             || crate::native_jdk_string::replacement_backend_selected(name, &effective)
-    }) && !native_provider && !charset_access {
+    }) && !native_provider && !charset_reference {
         return None;
     }
     let mut owned = actual.clone();
@@ -359,7 +368,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
         });
     if !(canonical
         || native_file
-        || charset_access
+        || charset_reference
         || native_spliterator
         || source_throwable_union
         || native_throwable

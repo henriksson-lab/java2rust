@@ -717,6 +717,107 @@ fn actual_function(
         ))],
     })
 }
+
+#[test]
+fn original_source_coder_calls_keep_current_receiver_and_ordered_arguments() {
+    let batch = prepared_original_batch(vec![(
+        "Reentry.java",
+        r#"
+        import java.nio.*;
+        import java.nio.charset.*;
+        class Reentry extends CharsetEncoder {
+            Reentry() { super(StandardCharsets.UTF_8, 1, 1); }
+            public boolean isLegalReplacement(byte[] value) { return true; }
+            protected CoderResult encodeLoop(CharBuffer input, ByteBuffer output) {
+                return CoderResult.UNDERFLOW;
+            }
+            CodingErrorAction implicitAction() { return malformedInputAction(); }
+            Charset implicitCharset() { return charset(); }
+            CharsetEncoder explicitReset() { return this.reset(); }
+            static Reentry receiver() throws Exception { return null; }
+            static CharBuffer input() throws Exception { return null; }
+            static ByteBuffer output() throws Exception { return null; }
+            static CoderResult ordered() throws Exception {
+                return receiver().encode(input(), output(), false);
+            }
+        }
+    "#,
+    )]);
+    for (name, operation, nullable) in [
+        ("implicit_action", "malformed_input_action", true),
+        ("implicit_charset", "charset", true),
+        ("explicit_reset", "reset", false),
+    ] {
+        let (ctx, env, method) = prepared_batch_method(batch, "Reentry", name);
+        let ctx = LowerCtx {
+            current_self_handle: Some("__java_self"),
+            ..ctx
+        };
+        let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type.unwrap()).unwrap();
+        let call = returned(method);
+        assert!(current_receiver_needs_owner(call, owner, ctx));
+        let (value, result) = lower(call, &env, ctx, &ExprRefinements::default()).unwrap();
+        assert_eq!(shape(call, &env, ctx), Some(result.clone()));
+        assert_eq!(
+            result.optional_element_type().is_some(),
+            nullable,
+            "{result:?}"
+        );
+        let text = emit::emit_expr(&value);
+        assert!(!text.contains("compile_error!"), "{text}");
+        assert_eq!(text.matches("__java_self").count(), 1, "{text}");
+        assert_eq!(
+            text.matches("__java_native_source_coder_").count(),
+            1,
+            "{text}"
+        );
+        assert!(text.contains(&format!(".{operation}()")), "{text}");
+        if name == "implicit_action" {
+            let mut impostor = call.clone();
+            let Expr::Call { receiver, .. } = &mut impostor else {
+                unreachable!();
+            };
+            *receiver = Some(Box::new(Expr::This));
+            let (rejected, _) = lower(&impostor, &env, ctx, &ExprRefinements::default()).unwrap();
+            assert!(emit::emit_expr(&rejected).contains("current emitting frame"));
+        }
+    }
+
+    let (ctx, env, method) = prepared_batch_method(batch, "Reentry", "ordered");
+    let call = returned(method);
+    let Expr::Call { receiver: Some(receiver), .. } = call else {
+        panic!("expected an explicitly evaluated receiver: {call:?}");
+    };
+    selection(call, &env, ctx)
+        .expect("owned original Encoder operation")
+        .unwrap_or_else(|error| {
+            let actual = physical_call_value_shape(receiver, &env, ctx);
+            panic!("{error}: {call:?}; receiver slot: {actual:?}");
+        });
+    let (value, result) = lower(call, &env, ctx, &ExprRefinements::default()).unwrap();
+    assert_eq!(shape(call, &env, ctx), Some(result));
+    let text = emit::emit_expr(&value);
+    assert!(!text.contains("compile_error!"), "{text}");
+    let positions = [
+        "Reentry::receiver()",
+        "Reentry::input()",
+        "Reentry::output()",
+        ".ok_or_else",
+        ".encode(",
+    ]
+    .map(|needle| {
+        text.find(needle)
+            .unwrap_or_else(|| panic!("missing {needle}: {text}"))
+    });
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{text}");
+    assert_eq!(text.matches("Reentry::receiver()").count(), 1, "{text}");
+    assert_eq!(
+        text.matches("__java_native_source_coder_").count(),
+        1,
+        "{text}"
+    );
+}
+
 #[test]
 fn original_coder_arguments_retain_distinct_headers_and_complete_in_order() {
     let batch = prepared_original_batch(vec![("CoderStages.java", STAGES)]);

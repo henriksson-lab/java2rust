@@ -1,64 +1,175 @@
-struct JavaCharsetDecoderState {
-    lifecycle: JavaCoderState,
-    malformed: JavaCodingErrorAction,
-    unmappable: JavaCodingErrorAction,
-    replacement: JavaString,
-    kernel: JavaBuiltinDecoderKernel,
+pub(crate) struct JavaCharsetDecoderBase<C> {
+    origin: std::sync::Mutex<Option<C>>,
+    driver: JavaCharsetDecoderDriver,
 }
-struct JavaCharsetDecoderObject {
-    profile: JavaBuiltinCoderProfile,
-    origin: JavaSyncCharset,
+
+pub(crate) struct JavaCharsetDecoderDriver {
     state: std::sync::Mutex<JavaCharsetDecoderState>,
 }
+
+struct JavaCharsetDecoderState {
+    lifecycle: JavaCoderState,
+    average: f32,
+    maximum: f32,
+    malformed: Option<JavaCodingErrorAction>,
+    unmappable: Option<JavaCodingErrorAction>,
+    replacement: Option<JavaString>,
+}
+
+// The handle can outlive a SOURCE payload loan or a throwing super call.
 #[derive(Clone)]
-pub struct JavaLocalCharsetDecoder(std::sync::Arc<JavaCharsetDecoderObject>);
+pub(crate) struct JavaLocalCharsetDecoderBase(
+    std::rc::Rc<JavaCharsetDecoderBase<JavaLocalCharset>>,
+);
 #[derive(Clone)]
-pub struct JavaSyncCharsetDecoder(std::sync::Arc<JavaCharsetDecoderObject>);
-impl From<JavaSyncCharsetDecoder> for JavaLocalCharsetDecoder {
-    fn from(value: JavaSyncCharsetDecoder) -> Self {
-        Self(value.0)
+pub(crate) struct JavaSyncCharsetDecoderBase(
+    std::sync::Arc<JavaCharsetDecoderBase<JavaSyncCharset>>,
+);
+impl JavaLocalCharsetDecoderBase {
+    pub(crate) fn reserve() -> Self {
+        Self(std::rc::Rc::new(
+            <JavaCharsetDecoderBase<JavaLocalCharset>>::reserved(),
+        ))
     }
 }
-impl JavaCharsetDecoderObject {
-    fn new(profile: JavaBuiltinCoderProfile) -> Self {
+
+impl std::ops::Deref for JavaLocalCharsetDecoderBase {
+    type Target = JavaCharsetDecoderBase<JavaLocalCharset>;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref()
+    }
+}
+impl JavaSyncCharsetDecoderBase {
+    pub(crate) fn reserve() -> Self {
+        Self(std::sync::Arc::new(
+            <JavaCharsetDecoderBase<JavaSyncCharset>>::reserved(),
+        ))
+    }
+}
+
+impl std::ops::Deref for JavaSyncCharsetDecoderBase {
+    type Target = JavaCharsetDecoderBase<JavaSyncCharset>;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref()
+    }
+}
+
+impl<C: Clone> JavaCharsetDecoderBase<C> {
+    fn reserved() -> Self {
         Self {
-            profile,
-            origin: JavaSyncCharset::from_builtin(profile.descriptor()),
-            state: std::sync::Mutex::new(JavaCharsetDecoderState {
-                lifecycle: JavaCoderState::Reset,
-                malformed: JavaCodingErrorAction::REPORT,
-                unmappable: JavaCodingErrorAction::REPORT,
-                replacement: JavaString::intern_literal("\u{fffd}"),
-                kernel: JavaBuiltinDecoderKernel::new(profile),
-            }),
+            origin: std::sync::Mutex::new(None),
+            driver: JavaCharsetDecoderDriver {
+                state: std::sync::Mutex::new(JavaCharsetDecoderState {
+                    lifecycle: JavaCoderState::Reset,
+                    average: 0.0,
+                    maximum: 0.0,
+                    malformed: None,
+                    unmappable: None,
+                    replacement: None,
+                }),
+            },
         }
     }
-    fn average(&self) -> f32 {
-        if self.profile.is_utf16() {
-            0.5
-        } else {
-            1.0
+
+    pub(crate) fn initialize_super(
+        &self,
+        origin: Option<C>,
+        average: f32,
+        maximum: f32,
+        callbacks: &dyn JavaCharsetDecoderCallbacks,
+    ) -> Result<(), JavaException> {
+        let replacement = JavaString::intern_literal("\u{fffd}");
+        {
+            let mut state = self.state.lock().expect("decoder state");
+            state.lifecycle = JavaCoderState::Reset;
+            state.malformed = Some(JavaCodingErrorAction::REPORT);
+            state.unmappable = Some(JavaCodingErrorAction::REPORT);
         }
+        *self.origin.lock().expect("decoder origin") = origin;
+        java_coder_validate_ratios(average, maximum, "averageCharsPerByte", "maxCharsPerByte")?;
+        {
+            let mut state = self.state.lock().expect("decoder state");
+            state.replacement = Some(replacement.clone());
+            state.average = average;
+            state.maximum = maximum;
+        }
+        self.replace_with(Some(replacement), callbacks)
     }
-    fn maximum(&self) -> f32 {
-        1.0
+
+    pub(crate) fn charset(&self) -> Option<C> {
+        self.origin.lock().expect("decoder origin").clone()
     }
-    fn replace_with(&self, replacement: Option<JavaString>) -> Result<(), JavaException> {
+}
+
+impl<C> std::ops::Deref for JavaCharsetDecoderBase<C> {
+    type Target = JavaCharsetDecoderDriver;
+
+    fn deref(&self) -> &Self::Target {
+        &self.driver
+    }
+}
+
+impl JavaCharsetDecoderDriver {
+    pub(crate) fn average_chars_per_byte(&self) -> f32 {
+        self.state.lock().expect("decoder state").average
+    }
+    pub(crate) fn max_chars_per_byte(&self) -> f32 {
+        self.state.lock().expect("decoder state").maximum
+    }
+    pub(crate) fn replacement(&self) -> Option<JavaString> {
+        self.state
+            .lock()
+            .expect("decoder state")
+            .replacement
+            .clone()
+    }
+    pub(crate) fn malformed_input_action(&self) -> Option<JavaCodingErrorAction> {
+        self.state.lock().expect("decoder state").malformed
+    }
+    pub(crate) fn unmappable_character_action(&self) -> Option<JavaCodingErrorAction> {
+        self.state.lock().expect("decoder state").unmappable
+    }
+    pub(crate) fn on_malformed_input(
+        &self,
+        action: Option<JavaCodingErrorAction>,
+        callbacks: &dyn JavaCharsetDecoderCallbacks,
+    ) -> Result<(), JavaException> {
+        let action = java_coder_action(action)?;
+        self.state.lock().expect("decoder state").malformed = Some(action);
+        callbacks.impl_on_malformed_input(action)
+    }
+    pub(crate) fn on_unmappable_character(
+        &self,
+        action: Option<JavaCodingErrorAction>,
+        callbacks: &dyn JavaCharsetDecoderCallbacks,
+    ) -> Result<(), JavaException> {
+        let action = java_coder_action(action)?;
+        self.state.lock().expect("decoder state").unmappable = Some(action);
+        callbacks.impl_on_unmappable_character(action)
+    }
+    pub(crate) fn replace_with(
+        &self,
+        replacement: Option<JavaString>,
+        callbacks: &dyn JavaCharsetDecoderCallbacks,
+    ) -> Result<(), JavaException> {
         let replacement = replacement.ok_or_else(|| {
             java_coder_argument_error("java.lang.IllegalArgumentException", "Null replacement")
         })?;
         java_coder_replacement_length(
             JavaTextView::java_text_view(&replacement).units().len(),
-            self.maximum(),
+            self.max_chars_per_byte(),
         )?;
-        self.state.lock().expect("decoder state").replacement = replacement.clone();
-        self.impl_replace_with(replacement)
+        self.state.lock().expect("decoder state").replacement = Some(replacement.clone());
+        callbacks.impl_replace_with(replacement)
     }
-    fn decode(
+    pub(crate) fn decode(
         &self,
         input: Option<&JavaNioByteBuffer>,
         output: Option<&CharBuffer>,
         end: bool,
+        callbacks: &dyn JavaCharsetDecoderCallbacks,
     ) -> Result<JavaCoderResult, JavaException> {
         self.state
             .lock()
@@ -66,7 +177,7 @@ impl JavaCharsetDecoderObject {
             .lifecycle
             .enter(end)?;
         loop {
-            let mut result = self.decode_loop(input, output).map_err(java_coder_loop_error)?
+            let mut result = callbacks.decode_loop(input, output).map_err(java_coder_loop_error)?
                 .ok_or_else(|| java_coder_null("Cannot invoke \"java.nio.charset.CoderResult.isOverflow()\" because \"cr\" is null"))?;
             if result.is_overflow() {
                 return Ok(result);
@@ -92,32 +203,46 @@ impl JavaCharsetDecoderObject {
                     state.replacement.clone(),
                 )
             };
-            if action == JavaCodingErrorAction::REPORT {
+            if action == Some(JavaCodingErrorAction::REPORT) {
                 return Ok(result);
             }
-            if action == JavaCodingErrorAction::REPLACE {
-                let units = JavaTextView::java_text_view(&replacement);
+            if action == Some(JavaCodingErrorAction::REPLACE) {
                 let output = output.ok_or_else(|| {
                     java_coder_null(
                         "Cannot invoke \"java.nio.CharBuffer.remaining()\" because \"out\" is null",
                     )
                 })?;
-                if output.remaining() < units.units().len() as i32 {
+                let remaining = output.remaining();
+                let replacement = replacement.ok_or_else(|| {
+                    java_coder_null(
+                        "Cannot invoke \"String.length()\" because \"this.replacement\" is null",
+                    )
+                })?;
+                let units = JavaTextView::java_text_view(&replacement);
+                if remaining < units.units().len() as i32 {
                     return Ok(JavaCoderResult::OVERFLOW);
                 }
                 for unit in units.units() {
                     output.put_char(JavaCodeUnit(*unit))?;
                 }
             }
-            let input = input.ok_or_else(|| {
-                java_coder_null(
-                    "Cannot invoke \"java.nio.ByteBuffer.position()\" because \"in\" is null",
-                )
-            })?;
-            input.set_position(input.position() + result.length()?)?;
+            if action == Some(JavaCodingErrorAction::IGNORE)
+                || action == Some(JavaCodingErrorAction::REPLACE)
+            {
+                let input = input.ok_or_else(|| {
+                    java_coder_null(
+                        "Cannot invoke \"java.nio.ByteBuffer.position()\" because \"in\" is null",
+                    )
+                })?;
+                input.set_position(input.position().wrapping_add(result.length()?))?;
+            }
         }
     }
-    fn flush(&self, output: Option<&CharBuffer>) -> Result<JavaCoderResult, JavaException> {
+    pub(crate) fn flush(
+        &self,
+        output: Option<&CharBuffer>,
+        callbacks: &dyn JavaCharsetDecoderCallbacks,
+    ) -> Result<JavaCoderResult, JavaException> {
         let state = self.state.lock().expect("decoder state").lifecycle;
         if state == JavaCoderState::Flushed {
             return Ok(JavaCoderResult::UNDERFLOW);
@@ -125,40 +250,44 @@ impl JavaCharsetDecoderObject {
         if state != JavaCoderState::End {
             return Err(java_coder_state_error(state, JavaCoderState::Flushed));
         }
-        let result = self.impl_flush(output)?.ok_or_else(|| java_coder_null("Cannot invoke \"java.nio.charset.CoderResult.isUnderflow()\" because \"cr\" is null"))?;
+        let result = callbacks.impl_flush(output)?.ok_or_else(|| java_coder_null("Cannot invoke \"java.nio.charset.CoderResult.isUnderflow()\" because \"cr\" is null"))?;
         if result.is_underflow() {
             self.state.lock().expect("decoder state").lifecycle = JavaCoderState::Flushed;
         }
         Ok(result)
     }
-    fn reset(&self) -> Result<(), JavaException> {
-        self.impl_reset()?;
+    pub(crate) fn reset(
+        &self,
+        callbacks: &dyn JavaCharsetDecoderCallbacks,
+    ) -> Result<(), JavaException> {
+        callbacks.impl_reset()?;
         self.state.lock().expect("decoder state").lifecycle = JavaCoderState::Reset;
         Ok(())
     }
-    fn decode_buffer(
+    pub(crate) fn decode_buffer(
         &self,
         input: Option<&JavaNioByteBuffer>,
+        callbacks: &dyn JavaCharsetDecoderCallbacks,
     ) -> Result<CharBuffer, JavaException> {
         let input = input.ok_or_else(|| {
             java_coder_null(
                 "Cannot invoke \"java.nio.ByteBuffer.remaining()\" because \"in\" is null",
             )
         })?;
-        let mut capacity = (input.remaining() as f32 * self.average()) as i32;
+        let mut capacity = (input.remaining() as f32 * self.average_chars_per_byte()) as i32;
         let mut output = CharBuffer::allocate(capacity)?;
         if capacity == 0 && !input.has_remaining() {
             return Ok(output);
         }
-        self.reset()?;
+        self.reset(callbacks)?;
         loop {
             let result = if input.has_remaining() {
-                self.decode(Some(input), Some(&output), true)?
+                self.decode(Some(input), Some(&output), true, callbacks)?
             } else {
                 JavaCoderResult::UNDERFLOW
             };
             let result = if result.is_underflow() {
-                self.flush(Some(&output))?
+                self.flush(Some(&output), callbacks)?
             } else {
                 result
             };
@@ -180,6 +309,312 @@ impl JavaCharsetDecoderObject {
         }
     }
 }
+struct JavaCharsetDecoderObject {
+    profile: JavaBuiltinCoderProfile,
+    base: JavaCharsetDecoderBase<JavaSyncCharset>,
+    kernel: std::sync::Mutex<JavaBuiltinDecoderKernel>,
+}
+trait JavaCharsetDecoderSourceOwner: JavaCharsetDecoderCallbacks + JavaReferenceIdentity {
+    fn original_reference(&self) -> &dyn std::any::Any;
+}
+impl<H: JavaCharsetDecoderCallbacks + JavaReferenceIdentity + 'static> JavaCharsetDecoderSourceOwner
+    for H
+{
+    fn original_reference(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+#[derive(Clone)]
+enum JavaLocalCharsetDecoderInner {
+    Synchronized(JavaSyncCharsetDecoder),
+    Source(
+        JavaSourceCoder<
+            std::rc::Rc<dyn JavaCharsetDecoderSourceOwner>,
+            JavaLocalCharsetDecoderBase,
+        >,
+        JavaWeakLocalCharsetDecoder,
+    ),
+}
+#[derive(Clone)]
+enum JavaSyncCharsetDecoderInner {
+    Builtin(std::sync::Arc<JavaCharsetDecoderObject>),
+    Source(
+        JavaSourceCoder<
+            std::sync::Arc<
+                dyn JavaCharsetDecoderSourceOwner + ::std::marker::Send + ::std::marker::Sync,
+            >,
+            JavaSyncCharsetDecoderBase,
+        >,
+        JavaWeakSyncCharsetDecoder,
+    ),
+}
+
+#[derive(Clone)]
+pub struct JavaLocalCharsetDecoder(JavaLocalCharsetDecoderInner);
+#[derive(Clone)]
+pub struct JavaSyncCharsetDecoder(JavaSyncCharsetDecoderInner);
+
+#[derive(Clone)]
+pub(crate) struct JavaWeakLocalCharsetDecoder(JavaWeakLocalCharsetDecoderInner);
+#[derive(Clone)]
+enum JavaWeakLocalCharsetDecoderInner {
+    Synchronized(JavaWeakSyncCharsetDecoder),
+    Source(std::rc::Rc<dyn Fn() -> Option<JavaLocalCharsetDecoder>>),
+}
+#[derive(Clone)]
+pub(crate) struct JavaWeakSyncCharsetDecoder(JavaWeakSyncCharsetDecoderInner);
+#[derive(Clone)]
+enum JavaWeakSyncCharsetDecoderInner {
+    Builtin(std::sync::Weak<JavaCharsetDecoderObject>),
+    Source(
+        std::sync::Arc<
+            dyn Fn() -> Option<JavaSyncCharsetDecoder> + ::std::marker::Send + ::std::marker::Sync,
+        >,
+    ),
+}
+
+impl JavaWeakLocalCharsetDecoder {
+    pub(crate) fn upgrade(&self) -> Option<JavaLocalCharsetDecoder> {
+        match &self.0 {
+            JavaWeakLocalCharsetDecoderInner::Synchronized(decoder) => {
+                decoder.upgrade().map(Into::into)
+            }
+            JavaWeakLocalCharsetDecoderInner::Source(upgrade) => upgrade(),
+        }
+    }
+}
+
+impl JavaWeakSyncCharsetDecoder {
+    pub(crate) fn upgrade(&self) -> Option<JavaSyncCharsetDecoder> {
+        match &self.0 {
+            JavaWeakSyncCharsetDecoderInner::Builtin(decoder) => decoder
+                .upgrade()
+                .map(JavaSyncCharsetDecoderInner::Builtin)
+                .map(JavaSyncCharsetDecoder),
+            JavaWeakSyncCharsetDecoderInner::Source(upgrade) => upgrade(),
+        }
+    }
+}
+
+impl From<JavaSyncCharsetDecoder> for JavaLocalCharsetDecoder {
+    fn from(value: JavaSyncCharsetDecoder) -> Self {
+        Self(JavaLocalCharsetDecoderInner::Synchronized(value))
+    }
+}
+
+impl JavaLocalCharsetDecoder {
+    pub(crate) fn from_source<T: 'static>(
+        owner: std::rc::Rc<std::cell::RefCell<T>>,
+        base: JavaLocalCharsetDecoderBase,
+        class: JavaSourceCoderClass,
+    ) -> Self
+    where
+        std::rc::Rc<std::cell::RefCell<T>>: JavaCharsetDecoderCallbacks,
+    {
+        let weak_owner = std::rc::Rc::downgrade(&owner);
+        let weak_base = std::rc::Rc::downgrade(&base.0);
+        // The lifetime of the Java object is governed by its actual header.
+        // An erased operation view can disappear while a SOURCE alias lives.
+        let weak = JavaWeakLocalCharsetDecoder(JavaWeakLocalCharsetDecoderInner::Source(
+            std::rc::Rc::new(move || {
+                Some(Self::from_source(
+                    weak_owner.upgrade()?,
+                    JavaLocalCharsetDecoderBase(
+                        weak_base
+                            .upgrade()
+                            .expect("live SOURCE decoder retains its base"),
+                    ),
+                    class,
+                ))
+            }),
+        ));
+        Self(JavaLocalCharsetDecoderInner::Source(
+            JavaSourceCoder {
+                owner: std::rc::Rc::new(owner),
+                base,
+                class,
+            },
+            weak,
+        ))
+    }
+
+    pub(crate) fn downgrade(&self) -> JavaWeakLocalCharsetDecoder {
+        match &self.0 {
+            JavaLocalCharsetDecoderInner::Synchronized(value) => JavaWeakLocalCharsetDecoder(
+                JavaWeakLocalCharsetDecoderInner::Synchronized(value.downgrade()),
+            ),
+            JavaLocalCharsetDecoderInner::Source(_, weak) => weak.clone(),
+        }
+    }
+
+    pub fn charset(&self) -> Option<JavaLocalCharset> {
+        match &self.0 {
+            JavaLocalCharsetDecoderInner::Synchronized(value) => value.charset().map(Into::into),
+            JavaLocalCharsetDecoderInner::Source(source, _) => source.base.charset(),
+        }
+    }
+
+    fn driver(&self) -> (&JavaCharsetDecoderDriver, &dyn JavaCharsetDecoderCallbacks) {
+        match &self.0 {
+            JavaLocalCharsetDecoderInner::Synchronized(value) => value.driver(),
+            JavaLocalCharsetDecoderInner::Source(source, _) => {
+                (&source.base, source.owner.as_ref())
+            }
+        }
+    }
+
+    fn builtin(&self) -> Option<&std::sync::Arc<JavaCharsetDecoderObject>> {
+        match &self.0 {
+            JavaLocalCharsetDecoderInner::Synchronized(value) => value.builtin(),
+            JavaLocalCharsetDecoderInner::Source(_, _) => None,
+        }
+    }
+
+    fn source_class(&self) -> Option<JavaSourceCoderClass> {
+        match &self.0 {
+            JavaLocalCharsetDecoderInner::Synchronized(value) => value.source_class(),
+            JavaLocalCharsetDecoderInner::Source(source, _) => Some(source.class),
+        }
+    }
+
+    pub(crate) fn source_original_reference_borrow(&self) -> Option<&dyn std::any::Any> {
+        match &self.0 {
+            JavaLocalCharsetDecoderInner::Synchronized(value) => {
+                value.source_original_reference_borrow()
+            }
+            JavaLocalCharsetDecoderInner::Source(source, _) => {
+                Some(source.owner.original_reference())
+            }
+        }
+    }
+}
+
+impl JavaSyncCharsetDecoder {
+    pub(crate) fn from_source<T: Send + 'static>(
+        owner: std::sync::Arc<std::sync::Mutex<T>>,
+        base: JavaSyncCharsetDecoderBase,
+        class: JavaSourceCoderClass,
+    ) -> Self
+    where
+        std::sync::Arc<std::sync::Mutex<T>>: JavaCharsetDecoderCallbacks,
+    {
+        let weak_owner = std::sync::Arc::downgrade(&owner);
+        let weak_base = std::sync::Arc::downgrade(&base.0);
+        let weak = JavaWeakSyncCharsetDecoder(JavaWeakSyncCharsetDecoderInner::Source(
+            std::sync::Arc::new(move || {
+                Some(Self::from_source(
+                    weak_owner.upgrade()?,
+                    JavaSyncCharsetDecoderBase(
+                        weak_base
+                            .upgrade()
+                            .expect("live SOURCE decoder retains its base"),
+                    ),
+                    class,
+                ))
+            }),
+        ));
+        Self(JavaSyncCharsetDecoderInner::Source(
+            JavaSourceCoder {
+                owner: std::sync::Arc::new(owner),
+                base,
+                class,
+            },
+            weak,
+        ))
+    }
+
+    pub(crate) fn downgrade(&self) -> JavaWeakSyncCharsetDecoder {
+        match &self.0 {
+            JavaSyncCharsetDecoderInner::Builtin(value) => JavaWeakSyncCharsetDecoder(
+                JavaWeakSyncCharsetDecoderInner::Builtin(std::sync::Arc::downgrade(value)),
+            ),
+            JavaSyncCharsetDecoderInner::Source(_, weak) => weak.clone(),
+        }
+    }
+
+    pub fn charset(&self) -> Option<JavaSyncCharset> {
+        match &self.0 {
+            JavaSyncCharsetDecoderInner::Builtin(value) => value.base.charset(),
+            JavaSyncCharsetDecoderInner::Source(source, _) => source.base.charset(),
+        }
+    }
+
+    fn driver(&self) -> (&JavaCharsetDecoderDriver, &dyn JavaCharsetDecoderCallbacks) {
+        match &self.0 {
+            JavaSyncCharsetDecoderInner::Builtin(value) => (&value.base, value.as_ref()),
+            JavaSyncCharsetDecoderInner::Source(source, _) => (&source.base, source.owner.as_ref()),
+        }
+    }
+
+    fn builtin(&self) -> Option<&std::sync::Arc<JavaCharsetDecoderObject>> {
+        match &self.0 {
+            JavaSyncCharsetDecoderInner::Builtin(value) => Some(value),
+            JavaSyncCharsetDecoderInner::Source(_, _) => None,
+        }
+    }
+
+    fn source_class(&self) -> Option<JavaSourceCoderClass> {
+        match &self.0 {
+            JavaSyncCharsetDecoderInner::Builtin(_) => None,
+            JavaSyncCharsetDecoderInner::Source(source, _) => Some(source.class),
+        }
+    }
+
+    pub(crate) fn source_original_reference_borrow(&self) -> Option<&dyn std::any::Any> {
+        match &self.0 {
+            JavaSyncCharsetDecoderInner::Builtin(_) => None,
+            JavaSyncCharsetDecoderInner::Source(source, _) => {
+                Some(source.owner.original_reference())
+            }
+        }
+    }
+}
+
+impl JavaReferenceIdentity for JavaLocalCharsetDecoder {
+    fn java_reference_identity(&self) -> *const () {
+        match &self.0 {
+            JavaLocalCharsetDecoderInner::Synchronized(value) => value.java_reference_identity(),
+            JavaLocalCharsetDecoderInner::Source(source, _) => {
+                source.owner.as_ref().java_reference_identity()
+            }
+        }
+    }
+}
+impl JavaReferenceIdentity for JavaSyncCharsetDecoder {
+    fn java_reference_identity(&self) -> *const () {
+        match &self.0 {
+            JavaSyncCharsetDecoderInner::Builtin(value) => std::sync::Arc::as_ptr(value).cast(),
+            JavaSyncCharsetDecoderInner::Source(source, _) => {
+                source.owner.as_ref().java_reference_identity()
+            }
+        }
+    }
+}
+
+impl JavaCharsetDecoderObject {
+    fn new(profile: JavaBuiltinCoderProfile) -> Self {
+        Self {
+            profile,
+            base: JavaCharsetDecoderBase {
+                origin: std::sync::Mutex::new(Some(JavaSyncCharset::from_builtin(
+                    profile.descriptor(),
+                ))),
+                driver: JavaCharsetDecoderDriver {
+                    state: std::sync::Mutex::new(JavaCharsetDecoderState {
+                        lifecycle: JavaCoderState::Reset,
+                        average: if profile.is_utf16() { 0.5 } else { 1.0 },
+                        maximum: 1.0,
+                        malformed: Some(JavaCodingErrorAction::REPORT),
+                        unmappable: Some(JavaCodingErrorAction::REPORT),
+                        replacement: Some(JavaString::intern_literal("\u{fffd}")),
+                    }),
+                },
+            },
+            kernel: std::sync::Mutex::new(JavaBuiltinDecoderKernel::new(profile)),
+        }
+    }
+}
 impl JavaCharsetDecoderCallbacks for JavaCharsetDecoderObject {
     fn decode_loop(
         &self,
@@ -188,7 +623,7 @@ impl JavaCharsetDecoderCallbacks for JavaCharsetDecoderObject {
     ) -> Result<Option<JavaCoderResult>, JavaException> {
         java_builtin_decode_loop(
             self.profile,
-            &mut self.state.lock().expect("decoder state").kernel,
+            &mut self.kernel.lock().expect("decoder kernel"),
             input,
             output,
         )
@@ -198,8 +633,7 @@ impl JavaCharsetDecoderCallbacks for JavaCharsetDecoderObject {
         Ok(Some(JavaCoderResult::UNDERFLOW))
     }
     fn impl_reset(&self) -> Result<(), JavaException> {
-        self.state.lock().expect("decoder state").kernel =
-            JavaBuiltinDecoderKernel::new(self.profile);
+        *self.kernel.lock().expect("decoder kernel") = JavaBuiltinDecoderKernel::new(self.profile);
         Ok(())
     }
     fn impl_replace_with(&self, _: JavaString) -> Result<(), JavaException> {
@@ -213,61 +647,51 @@ impl JavaCharsetDecoderCallbacks for JavaCharsetDecoderObject {
     }
 }
 macro_rules! java_charset_decoder_view {
-    ($view:ident, $charset:ty, $origin:expr) => {
+    ($view:ident, $charset:ty) => {
         impl $view {
-            pub fn charset(&self) -> Option<$charset> {
-                Some(($origin)(self.0.origin.clone()))
-            }
             pub fn average_chars_per_byte(&self) -> f32 {
-                self.0.average()
+                self.driver().0.average_chars_per_byte()
             }
             pub fn max_chars_per_byte(&self) -> f32 {
-                self.0.maximum()
+                self.driver().0.max_chars_per_byte()
             }
             pub fn replacement(&self) -> Option<JavaString> {
-                Some(
-                    self.0
-                        .state
-                        .lock()
-                        .expect("decoder state")
-                        .replacement
-                        .clone(),
-                )
+                self.driver().0.replacement()
             }
             pub fn replace_with(&self, value: Option<JavaString>) -> Result<Self, JavaException> {
-                self.0.replace_with(value)?;
+                let (driver, callbacks) = self.driver();
+                driver.replace_with(value, callbacks)?;
                 Ok(self.clone())
             }
             pub fn malformed_input_action(
                 &self,
             ) -> Result<Option<JavaCodingErrorAction>, JavaException> {
-                Ok(Some(self.0.state.lock().expect("decoder state").malformed))
+                Ok(self.driver().0.malformed_input_action())
             }
             pub fn unmappable_character_action(
                 &self,
             ) -> Result<Option<JavaCodingErrorAction>, JavaException> {
-                Ok(Some(self.0.state.lock().expect("decoder state").unmappable))
+                Ok(self.driver().0.unmappable_character_action())
             }
             pub fn on_malformed_input(
                 &self,
                 action: Option<JavaCodingErrorAction>,
             ) -> Result<Self, JavaException> {
-                let action = java_coder_action(action)?;
-                self.0.state.lock().expect("decoder state").malformed = action;
-                self.0.impl_on_malformed_input(action)?;
+                let (driver, callbacks) = self.driver();
+                driver.on_malformed_input(action, callbacks)?;
                 Ok(self.clone())
             }
             pub fn on_unmappable_character(
                 &self,
                 action: Option<JavaCodingErrorAction>,
             ) -> Result<Self, JavaException> {
-                let action = java_coder_action(action)?;
-                self.0.state.lock().expect("decoder state").unmappable = action;
-                self.0.impl_on_unmappable_character(action)?;
+                let (driver, callbacks) = self.driver();
+                driver.on_unmappable_character(action, callbacks)?;
                 Ok(self.clone())
             }
             pub fn reset(&self) -> Result<Self, JavaException> {
-                self.0.reset()?;
+                let (driver, callbacks) = self.driver();
+                driver.reset(callbacks)?;
                 Ok(self.clone())
             }
             pub fn decode(
@@ -276,19 +700,22 @@ macro_rules! java_charset_decoder_view {
                 output: Option<&CharBuffer>,
                 end: bool,
             ) -> Result<JavaCoderResult, JavaException> {
-                self.0.decode(input, output, end)
+                let (driver, callbacks) = self.driver();
+                driver.decode(input, output, end, callbacks)
             }
             pub fn flush(
                 &self,
                 output: Option<&CharBuffer>,
             ) -> Result<JavaCoderResult, JavaException> {
-                self.0.flush(output)
+                let (driver, callbacks) = self.driver();
+                driver.flush(output, callbacks)
             }
             pub fn decode_buffer(
                 &self,
                 input: Option<&JavaNioByteBuffer>,
             ) -> Result<CharBuffer, JavaException> {
-                self.0.decode_buffer(input)
+                let (driver, callbacks) = self.driver();
+                driver.decode_buffer(input, callbacks)
             }
             pub fn is_auto_detecting(&self) -> Result<bool, JavaException> {
                 Ok(false)
@@ -311,7 +738,7 @@ macro_rules! java_charset_decoder_view {
                 self.clone()
             }
             pub fn java_identity_eq(&self, other: &Self) -> bool {
-                std::sync::Arc::ptr_eq(&self.0, &other.0)
+                self.java_reference_identity() == other.java_reference_identity()
             }
             pub fn java_object_equals(&self, other: Option<&Self>) -> bool {
                 other.is_some_and(|other| self.java_identity_eq(other))
@@ -320,10 +747,20 @@ macro_rules! java_charset_decoder_view {
                 java_system_identity_hash_code(Some(self))
             }
             pub fn java_original_class_name(&self) -> &'static str {
-                self.0.profile.decoder_class()
+                if let Some(source) = self.source_class() {
+                    source.binary_name
+                } else {
+                    self.builtin()
+                        .expect("builtin decoder")
+                        .profile
+                        .decoder_class()
+                }
             }
             pub fn java_original_class_parents(&self) -> &'static [&'static str] {
-                if self.0.profile.is_utf16() {
+                if let Some(source) = self.source_class() {
+                    return source.parents;
+                }
+                if self.builtin().expect("builtin decoder").profile.is_utf16() {
                     &[
                         "sun.nio.cs.UnicodeDecoder",
                         "java.nio.charset.CharsetDecoder",
@@ -349,25 +786,19 @@ macro_rules! java_charset_decoder_view {
                 .collect()
             }
         }
-        impl JavaReferenceIdentity for $view {
-            fn java_reference_identity(&self) -> *const () {
-                std::sync::Arc::as_ptr(&self.0) as *const ()
-            }
-        }
     };
 }
-java_charset_decoder_view!(
-    JavaLocalCharsetDecoder,
-    JavaLocalCharset,
-    JavaLocalCharset::from
-);
-java_charset_decoder_view!(JavaSyncCharsetDecoder, JavaSyncCharset, |value| value);
+java_charset_decoder_view!(JavaLocalCharsetDecoder, JavaLocalCharset);
+java_charset_decoder_view!(JavaSyncCharsetDecoder, JavaSyncCharset);
 pub fn java_builtin_charset_new_sync_decoder(
     profile: JavaBuiltinCoderProfile,
 ) -> Result<JavaSyncCharsetDecoder, JavaException> {
-    Ok(JavaSyncCharsetDecoder(std::sync::Arc::new(
-        JavaCharsetDecoderObject::new(profile),
-    )))
+    java_charset_decoder_base_ensure_initialized()?;
+    Ok(JavaSyncCharsetDecoder(
+        JavaSyncCharsetDecoderInner::Builtin(std::sync::Arc::new(JavaCharsetDecoderObject::new(
+            profile,
+        ))),
+    ))
 }
 pub fn java_builtin_charset_new_decoder(
     profile: JavaBuiltinCoderProfile,

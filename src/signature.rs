@@ -4093,6 +4093,24 @@ fn seed_native_external_returns(
             let Some(params) = constraints.constructors.get(&callee) else {
                 continue;
             };
+            for index in site.compiled_charset_argument_indices() {
+                let Some(name) = params.param_names.get(*index) else {
+                    continue;
+                };
+                let node = SignatureDependencyNode::ConstructorParam {
+                    constructor: callee.clone(), name: name.clone(), index: *index,
+                };
+                if constraints.native_charset_access_slots.contains(&node)
+                    && let Some(view) = crate::native_charset_coder_provider::CharsetReferenceWitness::with_factories(facts)
+                {
+                    pending.push((node.clone(), SignatureConstraint::RequiredView(
+                        ViewShape::NativeCharsetReference(Box::new(view)),
+                    )));
+                    pending.push((node, SignatureConstraint::RequiredStorageNullability(
+                        NullabilityState::MaybeNull,
+                    )));
+                }
+            }
             for (index, call) in site.native_return_argument_calls() {
                 let Some(name) = params.param_names.get(*index) else {
                     continue;
@@ -11662,6 +11680,34 @@ fn propagate_nested_nullable_collection_element_carriers(
     changed
 }
 
+// Preserve root nullability when a selected source method returns a
+// factory-capable Charset through an Object assignment. The destination
+// retains its Object view and allocation domain.
+fn nullable_charset_object_call_result_bindings<'a>(
+    constraints: &'a SignatureConstraintState,
+    usage: &'a MethodUsageFacts,
+) -> impl Iterator<Item = &'a BindingUseFacts> {
+    usage.assigned_call_results().iter().filter_map(move |assigned| {
+        let binding = usage.binding_facts_for_declaration_id(&assigned.binding)?;
+        if !is_erased_object_alias_type(binding.java_ty()) {
+            return None;
+        }
+        let callee = method_key_for_resolved_call(constraints, assigned.call.resolved()?)?;
+        let method = constraints.methods.get(&callee)?;
+        let producer = SignatureDependencyNode::MethodReturn { method: callee };
+        (constraints.native_charset_access_slots.contains(&producer)
+            && constraints_require_nullable_storage(&method.return_constraints)
+            && method.return_constraints.iter().any(|requirement| {
+                matches!(
+                    requirement,
+                    SignatureConstraint::RequiredView(ViewShape::NativeCharsetReference(witness))
+                        if witness.has_factory_view()
+                )
+            }))
+        .then_some(binding)
+    })
+}
+
 fn propagate_call_result_constraints_to_bindings(
     constraints: &mut SignatureConstraintState,
     usage: &UsageFacts,
@@ -11676,6 +11722,13 @@ fn propagate_call_result_constraints_to_bindings(
         let Some(method_key) = method_key_for_usage(constraints, usage_key) else {
             continue;
         };
+        for binding in nullable_charset_object_call_result_bindings(constraints, method_usage) {
+            pending.push((
+                method_key.clone(),
+                binding.clone(),
+                SignatureConstraint::NullableValueAtPath(Vec::new()),
+            ));
+        }
         for binding in method_usage.all_binding_facts() {
             for use_site in binding.uses() {
                 let BindingUse::AssignedFromCall { name, boundary, .. } = use_site else {
@@ -11733,6 +11786,13 @@ fn propagate_constructor_call_result_constraints_to_bindings(
     let mut pending = Vec::new();
     for (constructor_key, constructor_usage) in usage.constructor_entries() {
         let key = ConstructorKey::from_usage_key(constructor_key);
+        for binding in nullable_charset_object_call_result_bindings(constraints, constructor_usage) {
+            pending.push((
+                key.clone(),
+                binding.clone(),
+                SignatureConstraint::NullableValueAtPath(Vec::new()),
+            ));
+        }
         for binding in constructor_usage.all_binding_facts() {
             for use_site in binding.uses() {
                 let BindingUse::AssignedFromCall { name, boundary, .. } = use_site else {
@@ -16223,7 +16283,7 @@ impl SignaturePlan {
         let uses = |shape: &RustSlotShape| {
             // Charset's physical base owns a lazily cached unmodifiable Set,
             // including packets whose Java signatures never mention Set.
-            matches!(shape.view, ViewShape::NativeCharsetBase(_))
+            matches!(&shape.view, ViewShape::NativeCharsetBase(base) if base.coder_kind().is_none())
                 || (shape.native_allocation.shared()
                 && effective
                     .retained_native_collection_kind(&shape.java_ty)
@@ -17652,16 +17712,34 @@ fn collect_type_signatures(
                     .unwrap_or_else(field_shape_constraints);
                 let field_storage_ty = partially_specified_array_field_storage_type(ty, field)
                     .unwrap_or_else(|| field.ty.clone());
-                plan.fields.insert(
-                    field_key.clone(),
-                    constrained_field_shape(
-                        &field_storage_ty,
-                        representations,
-                        &field_constraints,
-                        facts,
-                        &ty.type_params,
-                    ),
+                let mut shape = constrained_field_shape(
+                    &field_storage_ty, representations, &field_constraints, facts, &ty.type_params,
                 );
+                let synchronized_payload = field.modifiers.contains(&Modifier::Static)
+                    || crate::storage_strategy::effective_storage_placement(
+                        facts.storage_placement_for(&ty.name),
+                        representations.storage_placement_for(&ty.name),
+                    ).sync();
+                if synchronized_payload {
+                    use crate::rust_ir::RustType;
+                    let binder = java_type_name(crate::types::without_nullable(&field.ty))
+                        .is_some_and(|name| ty.type_params.iter().any(|binder| binder == name));
+                    let coder_storage = matches!(&shape.view, ViewShape::Native)
+                        && !binder
+                        && match crate::native_charset_coder_provider::slot_rust_type(&shape, facts) {
+                            Some(RustType::Named(_)) => true,
+                            Some(RustType::Option(inner)) => matches!(*inner, RustType::Named(_)),
+                            _ => false,
+                        };
+                    if matches!(shape.view, ViewShape::NativeCharsetReference(_)) || coder_storage {
+                        // This is the storage cell's domain. A getter may still
+                        // yield a Local view of the same synchronized reference.
+                        shape.native_allocation = shape.native_allocation.join(
+                            crate::storage_strategy::StoragePlacement::new(false, false, true),
+                        );
+                    }
+                }
+                plan.fields.insert(field_key.clone(), shape);
                 if let Some(initializer) = &field.initializer {
                     let block = Block {
                         statements: vec![Stmt::Expr(initializer.clone())],
@@ -18938,6 +19016,23 @@ fn method_param_shape_constraints_with_declared_source_types_and_body_facts(
                 NullabilityState::MaybeNull,
             )],
         );
+    }
+    if let Some(kind) = facts.native_charset_base_layouts.lookup_coder(ty, facts)
+        .and_then(|layout| layout.coder_kind())
+        && let Some(callback) = crate::lower::source_coder_callback_signature(kind, ty, method, facts)
+        && let Some(index) = method.params.iter().position(|candidate| std::ptr::eq(candidate, param))
+    {
+        retain_only_storage_nullability(&mut constraints, NullabilityState::MaybeNull);
+        retain_non_ownership_view_constraints(&mut constraints);
+        push_unique_signature_constraints(&mut constraints, &owned_native_signature_constraints());
+        push_unique_signature_constraints(&mut constraints, &[SignatureConstraint::RequiredStorageNullability(
+            NullabilityState::MaybeNull,
+        )]);
+        if callback.retained_byte_array(index) {
+            push_unique_signature_constraints(&mut constraints, &[SignatureConstraint::RequiredNativeAllocation(
+                crate::storage_strategy::StoragePlacement::new(true, true, true),
+            )]);
+        }
     }
     normalize_param_borrowed_slice_constraints(param, &mut constraints, facts);
     constraints
@@ -21217,7 +21312,8 @@ pub(crate) fn constructor_reference_field_needs_null_storage(
 ) -> bool {
     !field.modifiers.contains(&Modifier::Static)
         && !matches!(field.ty, JavaType::Primitive(_) | JavaType::Void)
-        && facts.constructor_self_escapes_for(owner_type_name)
+        && (facts.constructor_self_escapes_for(owner_type_name)
+            || facts.native_charset_base_layouts.coder_constructor_needs_null_storage(owner_type_name))
 }
 
 fn field_nullability_shape_constraints_with_owner_name(

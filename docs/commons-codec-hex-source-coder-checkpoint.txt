@@ -1,0 +1,168 @@
+Native Commons Codec Hex with compiled Charset providers
+
+The production input is the unchanged ten-file Commons Codec 1.17.1 Hex
+slice at 965109705c5236b05011e1c45f47d991abfa521e. It includes both package
+descriptors, 65 explicit declarations and three separately pinned observers.
+The earlier BinaryCodec baseline and the initial failing custom Charset
+baseline are recorded in commons-codec-hex-source-coder-current-baseline.txt.
+
+Implementation and proof
+
+A compiled coder allocates its canonical original SOURCE header before the
+protected native super call. The native base starts with Java-default state.
+Superclass callbacks can access the partially initialized concrete object
+through its original allocation. A checked throw skips the remaining
+initializers and preserves the same escaped instance and exception. The
+owning callback adapters reuse the native state machines. They release
+loans before reentry and preserve nullable arguments and results, original
+buffer aliases, action and reset order, and the original loop exception.
+
+Factory capability comes from both authenticated original declarations and
+the exact emitted owning factory companions. Charset references preserve the
+original header across constructor, field, getter, String and Object
+boundaries. String paths invoke checked factories, retain the original input
+array for nonempty decoding, and follow the original empty-input and
+configuration order. Object widening preserves null and the original class
+and reference identity. Charset equality, hash and text use the original
+canonical name in both built-in and compiled branches.
+
+The original hierarchy excludes exact JDK Charset, CharsetEncoder and
+CharsetDecoder owners from the Throwable cause domain. The classifier
+checks the current SOURCE declaration and replays its original superclass
+chain through an authenticated JDK terminal.
+
+The guarded R9 build compiled the unchanged custom successful observer and
+matched its three native rows. The direct birth observer also matched two
+native rows including a checked throw after canonical escape. The mixed R9
+build emitted all 13 files and identified nine compiler errors, one joined
+Charset-to-Object assignment and eight cause-domain diagnostics. The
+completed failed attempt is preserved.
+
+R9 native CLI
+/tmp/codec-source-coder-linked-build-20261208-r9/target/debug/new-java2rust
+SHA256 d1a64032bf4002af02e70b71b6d48fac3ee113d314a9539e8307932fcf4cabf3
+R9 regular library
+/tmp/codec-source-coder-linked-build-20261208-r9/target/debug/libnew_java2rust.rlib
+SHA256 6aca61f3df88ec6447adfff69e92439ca9c52c2ca5f0208437e5c30f2554170b
+R9 mixed compile failure receipt
+/tmp/codec-mixed-hex-linked-baseline-20261208-r9/RESULT.json
+SHA256 ea194d0105016d936510cc3712eb14ea1978a033f773fe8f67c54b62192485be
+R9 successful Charset three-row parity
+/tmp/codec-hex-successful-charset-linked-parity-20261208-r9/RESULT.json
+SHA256 67f7ff04af609cc25f98bddb70326cc89113e3a03175925987d9b5c2d902123b
+R9 direct birth two-row parity
+/tmp/codec-source-coder-direct-birth-20261208-r9/RESULT.json
+SHA256 c6b86ec7c7d4e1e04bfd02496e8c220102ef98759f829ea879e28aaa3cef75da
+
+Deployment envelope
+
+The binary runs the linked Rust library. Java is used for original analysis
+and the independent oracle. The ordinary-classpath recipe uses the captured
+JDK19 Charset registry of 173 profiles and 790 aliases. Builtin incremental
+coder kernels cover the six standard Charsets. Hex(String) requires the
+registry to describe the deployment. A newly supplied Java CharsetProvider needs native discovery
+registration and actual translated initialization and factory code, or a
+compatible native provider. Hex(Charset) accepts compiled, emitted
+implementations. A future untranslated class would need its constructors,
+virtual methods and dependency closure to be linked. The cause-only
+Throwable constructors have an analogous boundary at virtual toString.
+The declaration ledger links these conditions to the exact affected
+constructors and methods.
+
+The current entry gates are limited to the proven emitted shapes. General
+SOURCE-to-SOURCE coder constructor delegation with a protected nonvirtual
+super legality call, coder roots erased to Object, and projections from
+Object back to a general Charset base are follow-up implementation work.
+The unchanged mixed probes exercise the supported direct coder birth and
+joined Charset storage and conversions.
+
+Guarded current producer
+
+CLI /tmp/codec-source-coder-linked-build-20261208-r10/target/debug/new-java2rust
+SHA256 ae7c0f528dca7bdb5b82108b8d4723ebc2fb681e54a4db0f03b2aa86484918ec
+Regular rlib /tmp/codec-source-coder-linked-build-20261208-r10/target/debug/libnew_java2rust.rlib
+SHA256 5c65af6a4dec4715a25a9f6980fea1cbff3d5ee80a09fbce70854292ae10f147
+
+The component passed 14 targeted compiler contracts, the built-in coder
+fixture, and seven standalone Throwable behavior tests. The standalone
+hosts ran with RUST_MIN_STACK=8388608. Source, producer, and dependency
+guards passed before and after each component command.
+.tmp/codec-source-coder-linked-component-20261208-r10/RESULT.json
+SHA256 a96b8773292eab07105c0acee766f7a53c2c6e6315ffdbbb8e338c7a9880bae5
+
+The constructor and reentrant action observers matched five strict rows
+with the same producer. This covers the checked failed initialization,
+the original escaped allocation, buffer aliases, action and reset
+ordering, and the original loop exception with its cause. Both guarded
+execution and child reaping passed.
+/tmp/codec-source-coder-live-actions-20261208-r10-r2/RESULT.json
+SHA256 facb01d85f3ec3f12429f04d9bcec7a263163da860db08a1b658d88801c304e1
+
+The focused joined Charset Object probe used the three original storage
+scenarios: built-in, compiled, and null. Its single exact Java/native row
+asserts null preservation, reference identity and dynamic class, mixed
+name-based equals in both directions, hash, canonical String identity and
+a concrete downcast. This additional authored caller uses the same ten
+pinned production inputs and the same current artifacts.
+/tmp/codec-joined-charset-object-linked-20261208-r10/native/RESULT.json
+SHA256 ec02883e1d224a2794441451b0013cc3f19e8dd658ee6f7e73081ecdabf4b8a6
+
+Shared mixed Hex closure and strict parity
+
+All 13 files emitted Rust and the same generated crate compiled with all
+three unchanged observers. The original source and declaration guards passed.
+The pipeline finished in 1407.273 seconds for this mixed input packet.
+/tmp/codec-mixed-hex-linked-baseline-20261208-r10/RESULT.json
+SHA256 e3d766136fb6c889c5840a5a59223855a9215656fa0cd8cab7d5f2e79fee61f4
+
+Each observer ran against the same generated source manifest and the same
+verified producer. These comparisons used exact stdout, empty stderr, no
+command-line arguments and no stdin. The native executable used an empty
+Java environment with a runtime link check.
+
+Ordinary Hex, 15,935 exact rows
+/tmp/codec-mixed-hex-linked-parity-codec-hex-20261208-r10/RESULT.json
+SHA256 53dfa78bbceb4dc32dd87d97529bb06464cda8d3b916381728b9bf0833235f92
+Successful custom Charset, 3 exact rows
+/tmp/codec-mixed-hex-linked-parity-codec-hex-successful-charset-20261208-r10/RESULT.json
+SHA256 23bd60ebf5f3d3e9a977c0fc93ad49684d3c96740d1efcba3d6143fa7e20f8be
+Throwing custom Charset, 7 exact rows
+/tmp/codec-mixed-hex-linked-parity-codec-hex-throwing-charset-20261208-r10/RESULT.json
+SHA256 de6b2f438958a53bf3645700569d24b8019f202eeec616d2e3582e7cd982336c
+
+Declaration audit
+
+The ledger captures all 65 unchanged explicit production declarations in
+ten units. It retains the original source and declaration IDs, exact emitted
+owner and members, nine adapter associations, and explicit deployment
+conditions for the future provider, Charset-object, and Throwable paths.
+The exact-member review found eight type owners, thirteen fields/constants,
+four abstract interface methods with emitted adapters, and forty compiled
+concrete bodies. It found zero placeholder or Java runtime invocation markers
+in those concrete bodies. The evidence covers the captured Native deployment
+and the selected execution paths in the three observers.
+
+The first auditor invocation assumed an immutable Rc<Hex> owner and rejected
+the exact mutable Rc<RefCell<Hex>> adapter in this crate. The corrected
+auditor verifies both carrier forms, matches the original owner, and uses the
+same guarded compile and all three existing execution receipts.
+/tmp/codec-mixed-hex-declaration-ledger-20261208-r10.json
+SHA256 370b7dc62e82a81a3a6013e1194d7af3f689ce52e7bf258c7d9a297e121a194d
+/tmp/codec-hex-emitted-production-body-boundaries-20261208-r10.json
+SHA256 eb342814a49f6c15ec512c11def897d0a8dbf138d4174020232b992319b29285
+
+BinaryCodec preservation
+
+The unchanged BinaryCodec closure compiled with the current exact producer.
+Native execution matched 6,633 strict rows with empty stderr. Both receipts
+record successful final guards and child-process reaping.
+/tmp/codec-binary-linked-preservation-baseline-20261208-r10/RESULT.json
+SHA256 316361f76881d8f3f5bc516fea4686bfc10e6fc131b1c39047d211b753c25e05
+/tmp/codec-binary-linked-preservation-parity-20261208-r10/RESULT.json
+SHA256 34b34c61b6c56f40e2961be2b0474799862a0836fe69610bc9925998da2a8eae
+
+The separate planning-performance checkpoint records the preserved
+2,400-second assembly timeout and the completed 1208.893-second guarded
+run on the same optimized producer. Those full-run observations measure
+wall time under different host conditions. The paired small packet provides
+the bounded planning-throughput comparison.

@@ -40,6 +40,43 @@ impl CharBuffer {
         })) })
     }
 
+    pub fn wrap(
+        array: Option<&std::sync::Arc<std::sync::Mutex<Vec<JavaCodeUnit>>>>,
+    ) -> Result<Self, JavaException> {
+        let array = array.ok_or_else(|| JavaException::new(
+            "NullPointerException",
+            "Cannot read the array length because \"array\" is null".to_string(),
+        ))?;
+        let capacity = array.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len();
+        Self::wrap_range(Some(array), 0, capacity as i32)
+    }
+
+    pub fn wrap_range(
+        array: Option<&std::sync::Arc<std::sync::Mutex<Vec<JavaCodeUnit>>>>,
+        offset: i32,
+        length: i32,
+    ) -> Result<Self, JavaException> {
+        let array = array.ok_or_else(|| JavaException::new(
+            "NullPointerException",
+            "Cannot read the array length because \"buf\" is null".to_string(),
+        ))?;
+        let capacity = array.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len();
+        if offset < 0 || length < 0 || offset as usize > capacity
+            || length as usize > capacity - offset as usize
+        {
+            return Err(JavaException::from_constructor("java.lang.IndexOutOfBoundsException", None, None));
+        }
+        let value = java_register_sync_array_class(std::sync::Arc::clone(array), "[C");
+        Ok(Self {
+            state: std::sync::Arc::new(std::sync::Mutex::new(JavaCharBufferState {
+                value,
+                position: offset as usize,
+                limit: offset as usize + length as usize,
+                read_only: false,
+            })),
+        })
+    }
+
     pub fn flip(&self) -> Self {
         {
             let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

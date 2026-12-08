@@ -1,17 +1,4 @@
 // java2rust-runtime-bundle: java-charset
-// The source caller retains the array root before evaluating later arguments.
-// Reading bytes here snapshots its contents only after argument evaluation.
-fn java_string_byte_array_length<A: JavaArrayReadInput<i8> + ?Sized>(
-    array: &A,
-) -> Result<usize, JavaException> {
-    array.java_arrays_length().ok_or_else(|| {
-        JavaException::new(
-            "NullPointerException",
-            "Cannot read the array length because \"bytes\" is null".to_string(),
-        )
-    })
-}
-
 fn java_string_decode_byte_range<
     A: JavaArrayReadInput<i8> + ?Sized,
     C: JavaResolvedStringCharset + ?Sized,
@@ -26,11 +13,11 @@ fn java_string_decode_byte_range<
     if range.is_empty() {
         return Ok(JavaUtf16::from_units(Vec::new()));
     }
-    // Keep the original argument and validated range intact. A future SOURCE
-    // implementation must acquire/configure its decoder before reading bytes:
-    // those callbacks can mutate an alias of this very array. Do not impose a
-    // pre-callback snapshot or hold an array loan across the conversion.
-    charset.java_string_decode(array, range).map(JavaUtf16::from_units)
+    // Keep the original argument and range intact. The descriptor path
+    // chooses when to read its bytes after validation and argument evaluation.
+    charset
+        .java_string_decode(array, range)
+        .map(JavaUtf16::from_units)
 }
 
 pub fn java_string_from_byte_array_result<A: JavaArrayReadInput<i8> + ?Sized>(

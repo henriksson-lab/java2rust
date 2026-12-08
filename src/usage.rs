@@ -1906,11 +1906,16 @@ pub struct ConstructorCallSiteUse {
     collection_argument_origins: Vec<(usize, CollectionArgumentOrigin)>,
     argument_result_calls: Vec<(usize, ResolvedCall)>,
     native_return_argument_calls: Vec<(usize, CallResultBoundaryPolicy)>,
+    compiled_charset_argument_indices: Vec<usize>,
     boundary: CallArgumentBoundary,
     resolved: Option<ResolvedConstructor>,
 }
 
 impl ConstructorCallSiteUse {
+    pub(crate) fn compiled_charset_argument_indices(&self) -> &[usize] {
+        &self.compiled_charset_argument_indices
+    }
+
     pub(crate) fn native_return_argument_calls(&self) -> &[(usize, CallResultBoundaryPolicy)] {
         &self.native_return_argument_calls
     }
@@ -6235,6 +6240,9 @@ fn analyze_stmt(
             let policy = constructor_invocation_boundary_policy(*kind);
             facts.constructor_call_sites.push(ConstructorCallSiteUse {
                 name: "constructor".to_string(),
+                compiled_charset_argument_indices: compiled_charset_arguments(
+                    args, resolved.as_ref(), facts, current_type, type_env, semantic_facts,
+                ),
                 native_return_argument_calls: native_return_argument_calls(
                     args,
                     internal_methods,
@@ -8253,6 +8261,34 @@ fn record_constructor_argument_value_domains(
             );
         }
     }
+}
+
+// This only demands a representation at the destination. It cannot certify
+// the factories of the selected actual SOURCE value.
+fn compiled_charset_arguments(
+    args: &[Expr],
+    resolved: Option<&ResolvedConstructor>,
+    body: &MethodUsageFacts,
+    owner: &str,
+    types: &TypeEnv,
+    context: &UsageAnalysisContext<'_>,
+) -> Vec<usize> {
+    let (Some(call), Some(program)) = (resolved, context.program) else { return Vec::new(); };
+    args.iter().zip(&call.params).enumerate().filter_map(|(index, (arg, formal))| {
+        let JavaType::Named { name, args } = crate::types::without_nullable(&formal.ty) else { return None; };
+        if !args.is_empty() || !matches!(name.as_str(), "Charset" | "java.nio.charset.Charset") {
+            return None;
+        }
+        crate::native_charset_original_provider::selected(name, context.facts)?;
+        let actual = native_storage_expr_type(arg, body, owner, types, context);
+        let JavaType::Named { name, args } = crate::types::without_nullable(&actual) else { return None; };
+        if !args.is_empty() || types.is_type_parameter_name(name) {
+            return None;
+        }
+        let source = crate::inherited_members::find_type_decl_for_owner_context(program, owner, name)?;
+        context.facts.native_charset_base_layouts.lookup(source, context.facts)?;
+        Some(index)
+    }).collect()
 }
 
 fn record_native_lambda_environment(
@@ -13884,6 +13920,9 @@ fn analyze_expr_with_context(
             }
             facts.constructor_call_sites.push(ConstructorCallSiteUse {
                 name: "new".to_string(),
+                compiled_charset_argument_indices: compiled_charset_arguments(
+                    args, resolved.as_ref(), facts, current_type, type_env, semantic_facts,
+                ),
                 native_return_argument_calls: native_return_argument_calls(
                     args,
                     internal_methods,

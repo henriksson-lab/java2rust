@@ -69,6 +69,61 @@ impl JavaCoderState {
         Ok(())
     }
 }
+
+// Each pinned JDK19 coder class initializes its own private state-name
+// array. Ordinary native execution uses the default assertion status.
+fn java_coder_base_state_names() -> std::sync::Arc<std::sync::Mutex<Vec<Option<JavaString>>>> {
+    let names = [
+        JavaCoderState::Reset,
+        JavaCoderState::Coding,
+        JavaCoderState::End,
+        JavaCoderState::Flushed,
+    ]
+    .into_iter()
+    .map(|state| Some(JavaString::intern_literal(state.name())))
+    .collect();
+    java_register_sync_array_class(
+        std::sync::Arc::new(std::sync::Mutex::new(names)),
+        "[Ljava.lang.String;",
+    )
+}
+
+pub(crate) fn java_charset_encoder_base_ensure_initialized() -> Result<(), JavaException> {
+    static NAMES: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<Vec<Option<JavaString>>>>> =
+        std::sync::OnceLock::new();
+    NAMES.get_or_init(java_coder_base_state_names);
+    Ok(())
+}
+
+pub(crate) fn java_charset_decoder_base_ensure_initialized() -> Result<(), JavaException> {
+    static NAMES: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<Vec<Option<JavaString>>>>> =
+        std::sync::OnceLock::new();
+    NAMES.get_or_init(java_coder_base_state_names);
+    Ok(())
+}
+
+fn java_coder_validate_ratios(
+    average: f32,
+    maximum: f32,
+    average_name: &str,
+    maximum_name: &str,
+) -> Result<(), JavaException> {
+    // The JDK tests strictly positive values, so NaN fails these checks.
+    let message = if !(average > 0.0) {
+        format!("Non-positive {average_name}")
+    } else if !(maximum > 0.0) {
+        format!("Non-positive {maximum_name}")
+    } else if average > maximum {
+        format!("{average_name} exceeds {maximum_name}")
+    } else {
+        return Ok(());
+    };
+    Err(java_coder_argument_error(
+        "java.lang.IllegalArgumentException",
+        &message,
+    ))
+}
+
 fn java_coder_state_error(current: JavaCoderState, next: JavaCoderState) -> JavaException {
     java_coder_argument_error(
         "java.lang.IllegalStateException",
@@ -131,10 +186,40 @@ fn java_coder_malformed(length: i32) -> JavaCoderResult {
 fn java_coder_unmappable(length: i32) -> JavaCoderResult {
     JavaCoderResult::unmappable_for_length(length).expect("positive native unmappable length")
 }
+
+#[derive(Clone, Copy)]
+pub(crate) struct JavaSourceCoderClass {
+    binary_name: &'static str,
+    parents: &'static [&'static str],
+}
+
+impl JavaSourceCoderClass {
+    /// Reserved for emitted adapters whose checked class ancestry and current
+    /// public operation selection permit the inherited implementations.
+    pub(crate) const fn with_inherited_public_operations(
+        binary_name: &'static str,
+        parents: &'static [&'static str],
+    ) -> Self {
+        Self {
+            binary_name,
+            parents,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct JavaSourceCoder<Header, Base> {
+    // The operation adapter itself has no Java object identity. Its header
+    // is the original Rc or Arc, also used to call each SOURCE companion.
+    owner: Header,
+    base: Base,
+    class: JavaSourceCoderClass,
+}
+
 // All callback methods are required. No optional capability or successful
 // placeholder can turn a future SOURCE owner into an executable coder.
 // These protocols own buffer headers; implementations must release payload/base
-// loans before invoking compiled Java hooks. No SOURCE adapter is installed here.
+// loans before invoking compiled Java hooks.
 pub trait JavaCharsetEncoderCallbacks {
     fn encode_loop(
         &self,

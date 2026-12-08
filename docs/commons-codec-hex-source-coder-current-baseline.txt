@@ -1,0 +1,86 @@
+Compiled Charset subclass baseline — 2026-12-08
+
+The committed planning-performance producer from 3031215 compiled the
+BinaryCodec closure and matched 6,633 original/native rows with empty stderr.
+The next run replaced the ordinary Hex observer with the unchanged
+CodecHexSuccessfulCharsetOracle.java. Javac, the complete declaration census
+and all 11 Rust emissions succeeded. Cargo check failed with nine errors.
+The compilation and execution paths of the ordinary Hex and BinaryCodec
+observers are verified on this producer. Custom Charset execution remains open.
+
+Exact producer: see commons-codec-hex-planning-performance-checkpoint.txt.
+Before/after CLI and regular rlib hashes matched. Terminal source/artifact
+guards and child reaping passed for the baseline and preservation runs.
+
+Fresh diagnostics (assembled SOURCE observer owner)
+* 385/461: protected CharsetEncoder and CharsetDecoder super constructors
+  are explicitly refused. The generated concrete structs contain only the
+  Source owner field. 434/492 separately refuse the exact native coder
+  superclass initialization prerequisite.
+* 360/365: LoopCharset factory companions have the declared nullable
+  JavaLocalCharsetEncoder/Decoder result, but construct a reboxed Source
+  payload and unwrap errors. Delegating's built-in factories already emit
+  checked concrete roots. Historical erased Any factory mismatches are absent.
+* 534/545/562: the Hex(Charset) argument/field/getter use the descriptor leaf.
+  Actual retained Source Charset objects are rejected at each constructor call.
+
+Fresh raw owner (before shared-support stripping)
+* 35599/35604: typed factory headers, plus the mismatched Some branches.
+* 35623/35708: no protected coder base state. 35630/35715: constructor
+  returns a checked payload and explicitly rejects the super chain.
+* 35662/35734: owning loop companions currently take nonnull buffer views
+  and partly mutable borrowed forms. The Java callback can receive null
+  even when the real probe's body happens to dereference it.
+
+Implementation boundaries
+
+First connect exact superclass layout, initialization, constructor effects,
+original owning headers and callback/factory export. A SOURCE constructor
+must reserve its header with Java-default fields before protected super
+calls. The base is separately borrowable, and callbacks receive the same
+header and original buffer/array arguments with no active Source/base
+borrow. Constructor throws retain the already-escaped partial instance and
+original exception. The emitted companion ABI needs exact nullable and
+checked results, including the nullable factory branching. The native
+builtin coder drivers supply existing state-transition implementations
+for reuse with an admitted SOURCE callback interface.
+
+Preserve callback method nullability through signature solving and checked
+dispatch. The JVM oracle confirms a RuntimeException from the loop is
+wrapped with its original cause; Error and null result are distinct.
+Action stores precede hooks; reset stores follow the hook. Default encoder
+replacement legality calls the originating Charset factory and uses a
+weak reference to the original decoder allocation. Keep native class,
+identity and original erasure projections distinct from factory admission.
+Cross-file admissions require an exact final emitted companion and
+body obligation, including inherited defaults or selected SOURCE overrides.
+
+Then connect String and Hex transport. Hex constructor, field and getter
+carry a retained Charset reference with either proven builtin conversion
+or proved compiled factory implementations. Keep dynamic-name builtin
+coverage and normal null/exception order. In the compiled provider branch
+String encode/decode uses fixed-capacity incremental coding and flush.
+Nonempty decode opens a ByteBuffer on the actual original input allocation
+at the original range after factory/action setup. The current generic
+JavaArrayReadInput offers inspection but cannot provide that allocation.
+
+The existing authenticated Native-profile source protocol recorded
+11 source records, 173 TYPE_BIND records, 38 constructor edges, and
+zero lexical callable binders or analysis errors. Its separate javac census
+includes 49 return records and eight actual factory operand records:
+the conditional has the JDK root destination, the null arm has no declared
+type, and the constructor arm retains the precise SOURCE subclass descriptor.
+This is preparation on the current profile. No eligibility was widened.
+
+Preservation and diagnostic receipts
+BinaryCodec compile
+/tmp/codec-binary-baseline-20261208-planning-performance-r1/RESULT.json
+SHA256 438bf9e61136a6764895e19b633262eef6c45c349e0c69d7dee8ae389849e62a
+BinaryCodec strict parity
+/tmp/codec-binary-parity-20261208-planning-performance-r1/RESULT.json
+SHA256 fa5bcef7547d9222d7a78a7b5d933821f606c3be6dc1a84ca4efb4c3ccfd25a6
+Custom Charset baseline
+/tmp/codec-hex-successful-charset-baseline-20261208-planning-performance-r1/RESULT.json
+SHA256 7cb25eb786bec8fc352e41d648162d1ad9df62a7176ed066aeaed0e397fc7cf1
+Compiler output SHA256 908d04ef91c97ebf8a647c8e02f710d7dfee5a1e69559501a04a30495c96f7d7
+Raw observer owner SHA256 a26ea5dc914d804be42d07c40f4476c40a3e67fa45b97a87e1752f952ed92afe

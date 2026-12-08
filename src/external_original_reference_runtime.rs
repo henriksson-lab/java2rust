@@ -449,6 +449,9 @@ fn support(recipe: Recipe<'_>, facts: &FactSet) -> String {
         op.equals_abi,
         &format!("original.{}(Some(other))", op.equals),
     );
+    let charset_equals = if recipe.is_default_native_charset() && facts.java_string_identity_representation {
+        "if let Some(name)=java_erased_charset_name(other) { return Ok(original.name().java_equals(&name)); }"
+    } else { "" };
     let mut out = format!(
         r#"
 {identity_impl}
@@ -486,6 +489,7 @@ pub fn {stem}_cast<B:JavaErasedObjectBorrow+?Sized>(value:&B)->Result<{ty},JavaE
 }}
 fn {stem}_equals(original:&{ty}, other:Option<&dyn std::any::Any>)->Result<bool,JavaException> {{
     let Some(mut other)=other else {{ return {null_equals_result}; }};
+    {charset_equals}
     loop {{
         other=java_erased_equals_native_payload(other);
         if let Some(number)=other.downcast_ref::<JavaLocalNumber>() {{ other=number.number_original_reference_borrow(); continue; }}

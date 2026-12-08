@@ -1,8 +1,9 @@
-//! Finite declared-slot TYPE transport. CLASS observations protect only their
-//! exact selected name atoms (including an authenticated raw alias); they grant
-//! no SOURCE owner, body, backend or ABI.
+//! Finite declared-slot TYPE transport. Original observations protect exact
+//! named atoms. SOURCE names still need a unique current declaration, and these
+//! selections grant no body, backend or ABI.
 use super::*;
 use crate::original_java_authority::OriginalDeclarationId;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MemberTypePosition {
@@ -23,12 +24,21 @@ pub(crate) enum TypeTransportStep {
 pub(crate) struct OwnedClassTypeMask {
     schema: JavaType,
     class_name: Option<String>,
+    source_target: Option<crate::java_ir::SourceTypeNames>,
     children: Vec<(TypeTransportStep, OwnedClassTypeMask)>,
 }
 impl OwnedClassTypeMask {
     pub(crate) fn canonical_class_name(&self, current: &JavaType) -> Option<&str> {
         (current == &self.schema && matches!(current, JavaType::Named { .. }))
             .then_some(self.class_name.as_deref())
+            .flatten()
+    }
+    pub(crate) fn source_target(
+        &self,
+        current: &JavaType,
+    ) -> Option<&crate::java_ir::SourceTypeNames> {
+        (current == &self.schema && matches!(current, JavaType::Named { .. }))
+            .then_some(self.source_target.as_ref())
             .flatten()
     }
     pub(crate) fn preserves_name(&self, current: &JavaType) -> bool {
@@ -187,11 +197,13 @@ fn mask(
     raw: &JavaType,
     current: &JavaType,
     graph: &OriginalJavaTypeSelection,
+    source_targets: &BTreeMap<&str, Option<&crate::java_ir::SourceTypeNames>>,
 ) -> Option<OwnedClassTypeMask> {
     use OriginalJavaTypeSelection as G;
     let mut result = OwnedClassTypeMask {
         schema: current.clone(),
         class_name: None,
+        source_target: None,
         children: Vec::new(),
     };
     match (raw, current, graph) {
@@ -227,13 +239,18 @@ fn mask(
                     if name != raw_name {
                         return None;
                     }
+                    result.source_target = source_targets
+                        .get(binary_name.as_str())
+                        .and_then(|entry| *entry)
+                        .cloned();
                 }
             }
             for (i, ((raw, current), graph)) in raw_args.iter().zip(args).zip(arguments).enumerate()
             {
-                result
-                    .children
-                    .push((TypeTransportStep::Argument(i), mask(raw, current, graph)?));
+                result.children.push((
+                    TypeTransportStep::Argument(i),
+                    mask(raw, current, graph, source_targets)?,
+                ));
             }
         }
         (JavaType::String, JavaType::String, graph) if graph.is_jdk_string() => {}
@@ -244,12 +261,16 @@ fn mask(
         {
             result.class_name = Some(name.clone());
         }
-        (JavaType::Array(raw), JavaType::Array(current), G::Array(graph)) => result
-            .children
-            .push((TypeTransportStep::Array, mask(raw, current, graph)?)),
-        (JavaType::Nullable(raw), JavaType::Nullable(current), graph) => result
-            .children
-            .push((TypeTransportStep::Nullable, mask(raw, current, graph)?)),
+        (JavaType::Array(raw), JavaType::Array(current), G::Array(graph)) => {
+            result.children.push((
+                TypeTransportStep::Array,
+                mask(raw, current, graph, source_targets)?,
+            ))
+        }
+        (JavaType::Nullable(raw), JavaType::Nullable(current), graph) => result.children.push((
+            TypeTransportStep::Nullable,
+            mask(raw, current, graph, source_targets)?,
+        )),
         (
             JavaType::Wildcard(Some(WildcardBound::Extends(raw))),
             JavaType::Wildcard(Some(WildcardBound::Extends(current))),
@@ -259,7 +280,7 @@ fn mask(
             },
         ) => result.children.push((
             TypeTransportStep::WildcardExtends,
-            mask(raw, current, graph)?,
+            mask(raw, current, graph, source_targets)?,
         )),
         (
             JavaType::Wildcard(Some(WildcardBound::Super(raw))),
@@ -268,9 +289,10 @@ fn mask(
                 upper: None,
                 lower: Some(graph),
             },
-        ) => result
-            .children
-            .push((TypeTransportStep::WildcardSuper, mask(raw, current, graph)?)),
+        ) => result.children.push((
+            TypeTransportStep::WildcardSuper,
+            mask(raw, current, graph, source_targets)?,
+        )),
         (JavaType::Wildcard(None), JavaType::Wildcard(None), G::Wildcard { lower: None, .. }) => {}
         (JavaType::Named { args, .. }, _, G::TypeVariable { .. })
             if raw == current && args.is_empty() => {}
@@ -283,6 +305,23 @@ fn mask(
 impl MemberTypeTransports {
     pub(super) fn seal(&mut self, namespace: &Program) {
         let owners = owners(namespace);
+        let mut source_targets = BTreeMap::new();
+        // The current consumer requires top-level SOURCE method returns.
+        // Leave nested graphs and existing constructor receipts to their
+        // respective lexical and CLASS authority.
+        for owner in &namespace.types {
+            if let Some(names) = &owner.source_names
+                && names
+                    .original_declaration
+                    .as_ref()
+                    .is_some_and(|id| id.matches_type_declaration(owner))
+            {
+                source_targets
+                    .entry(names.binary.as_str())
+                    .and_modify(|previous| *previous = None)
+                    .or_insert(Some(names));
+            }
+        }
         for row in &mut self.rows {
             let matching_owners = owners
                 .iter()
@@ -309,7 +348,11 @@ impl MemberTypeTransports {
                 continue;
             }
             if let Some(current) = slot(member, row.position) {
-                row.sealed = mask(&row.declared, current, &row.graph);
+                row.sealed = if row.position == MemberTypePosition::MethodReturn {
+                    mask(&row.declared, current, &row.graph, &source_targets)
+                } else {
+                    mask(&row.declared, current, &row.graph, &BTreeMap::new())
+                };
             }
         }
     }

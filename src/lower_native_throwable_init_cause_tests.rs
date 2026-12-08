@@ -584,3 +584,41 @@ fn init_cause_unknown_source_ancestry_never_proves_callback_absence() {
         .expect("missing TYPE is not an empty callback domain");
     assert!(emit::emit_expr(&value).contains("complete current SOURCE cause-domain TYPE census"));
 }
+
+#[test]
+fn original_charset_roots_are_disjoint_from_the_throwable_cause_domain() {
+    let source = r#"
+        import java.nio.charset.Charset;
+        import java.nio.charset.CharsetEncoder;
+        import java.nio.charset.CharsetDecoder;
+        abstract class UnrelatedCharset extends Charset {
+            UnrelatedCharset() { super("test", null); }
+        }
+        abstract class UnrelatedCharsetLeaf extends UnrelatedCharset {}
+        abstract class UnrelatedEncoder extends CharsetEncoder {
+            UnrelatedEncoder() { super(null, 1, 1); }
+        }
+        abstract class UnrelatedDecoder extends CharsetDecoder {
+            UnrelatedDecoder() { super(null, 1, 1); }
+        }
+        class P {
+            static Throwable run(Exception receiver, Throwable cause) {
+                return receiver.initCause(cause);
+            }
+        }
+    "#;
+    let (ctx, expr, env) = selected(source);
+    let unrelated = ctx.program.types.iter()
+        .filter(|ty| ty.name.starts_with("Unrelated"))
+        .collect::<Vec<_>>();
+    assert_eq!(unrelated.len(), 4);
+    for declaration in unrelated {
+        assert!(
+            positive_non_throwable_source_ancestry(declaration, ctx),
+            "missing positive original disjointness for {}", declaration.name,
+        );
+    }
+    assert!(produced_shape(&expr, &env, ctx).is_some());
+    let (value, _) = lower(&expr, &env, ctx, &ExprRefinements::default()).unwrap();
+    assert!(emit::emit_expr(&value).contains(".init_cause_result("));
+}

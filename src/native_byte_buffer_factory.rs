@@ -7,6 +7,8 @@ use crate::original_string_type_binding::{PreparedCurrentMethodSelection, Prepar
 
 pub(crate) const OWNER: &str = "java.nio.ByteBuffer";
 const RESULT: &str = "Ljava/nio/ByteBuffer;";
+const CHAR_OWNER: &str = "java.nio.CharBuffer";
+const CHAR_RESULT: &str = "Ljava/nio/CharBuffer;";
 
 #[cfg(test)]
 std::thread_local! {
@@ -23,21 +25,25 @@ pub(crate) fn original_method_candidate(
     selected: &crate::original_java_authority::PreparedOriginalMethodSelection,
     name: &str, arity: usize,
 ) -> bool {
-    let (name, descriptor) = match (name, arity) {
-        ("allocate", 1) => ("allocate", "(I)Ljava/nio/ByteBuffer;"),
-        ("allocateDirect" | "allocate_direct", 1) => ("allocateDirect", "(I)Ljava/nio/ByteBuffer;"),
-        ("wrap", 1) => ("wrap", "([B)Ljava/nio/ByteBuffer;"),
-        ("wrap", 3) => ("wrap", "([BII)Ljava/nio/ByteBuffer;"),
+    let owner = selected.target_binary_owner();
+    let result = if owner == OWNER { RESULT } else { CHAR_RESULT };
+    let (name, descriptor) = match (owner, name, arity) {
+        (OWNER, "allocate", 1) => ("allocate", "(I)Ljava/nio/ByteBuffer;"),
+        (OWNER, "allocateDirect" | "allocate_direct", 1) => ("allocateDirect", "(I)Ljava/nio/ByteBuffer;"),
+        (OWNER, "wrap", 1) => ("wrap", "([B)Ljava/nio/ByteBuffer;"),
+        (OWNER, "wrap", 3) => ("wrap", "([BII)Ljava/nio/ByteBuffer;"),
+        (CHAR_OWNER, "wrap", 1) => ("wrap", "([C)Ljava/nio/CharBuffer;"),
+        (CHAR_OWNER, "wrap", 3) => ("wrap", "([CII)Ljava/nio/CharBuffer;"),
         _ => return false,
     };
-    selected.target_binary_owner() == OWNER && selected.target_origin() == "CLASS"
+    selected.target_origin() == "CLASS"
         && selected.target_module() == "java.base" && selected.target_source_owner().is_none()
         && selected.target_source_declaration().is_none() && selected.java_name() == name
         && selected.invocation_mode() == InvocationMode::Static
         && selected.receiver_role() == ReceiverRole::Type
         && selected.declared_erasure_descriptor() == descriptor
         && selected.instantiated_descriptor() == descriptor
-        && selected.invocation_result_descriptor() == RESULT
+        && selected.invocation_result_descriptor() == result
         && selected.modifiers().iter().any(|flag| flag == "PUBLIC")
         && selected.modifiers().iter().any(|flag| flag == "STATIC")
 }
@@ -45,10 +51,12 @@ pub(crate) fn original_method_candidate(
 pub(crate) struct Factory<'a> {
     abi: &'a FacadeAbiFact,
     java_name: &'static str,
+    owner: &'static str,
 }
 impl<'a> Factory<'a> {
     pub(crate) fn abi(&self) -> &'a FacadeAbiFact { self.abi }
     pub(crate) fn java_name(&self) -> &'static str { self.java_name }
+    pub(crate) fn owner(&self) -> &'static str { self.owner }
 }
 
 pub(crate) fn from_current_method<'a>(
@@ -57,48 +65,53 @@ pub(crate) fn from_current_method<'a>(
 ) -> Option<Factory<'a>> {
     let Expr::Call {origin, receiver:Some(_), name, args, ..}=expr else{return None;};
     let selected=current.original_selection();
-    if origin.original_site()!=Some(selected.original_site()){return None;}
-    let (java_name, descriptor, path, types, slots)=match (name.as_str(),args.len()) {
-        ("allocate",1)=>("allocate","(I)Ljava/nio/ByteBuffer;","JavaNioByteBuffer::allocate",
+    if origin.original_site()!=Some(selected.original_site())
+        || !original_method_candidate(selected, name, args.len()) { return None; }
+    let (owner, aliases, element) = match selected.target_binary_owner() {
+        OWNER => (OWNER, &["ByteBuffer", OWNER, "JavaNioByteBuffer"][..], PrimitiveType::Byte),
+        CHAR_OWNER => (CHAR_OWNER, &["CharBuffer", CHAR_OWNER][..], PrimitiveType::Char),
+        _ => return None,
+    };
+    let (java_name, path, types, slots)=match (owner,name.as_str(),args.len()) {
+        (OWNER,"allocate",1)=>("allocate","JavaNioByteBuffer::allocate",
             vec![JavaType::Primitive(PrimitiveType::Int)],vec![FacadeSlot::Owned]),
-        ("allocateDirect"|"allocate_direct",1)=>("allocateDirect","(I)Ljava/nio/ByteBuffer;","JavaNioByteBuffer::allocate_direct",
+        (OWNER,"allocateDirect"|"allocate_direct",1)=>("allocateDirect","JavaNioByteBuffer::allocate_direct",
             vec![JavaType::Primitive(PrimitiveType::Int)],vec![FacadeSlot::Owned]),
-        ("wrap",arity @ (1|3))=>{
-            let mut types=vec![JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte)))];
+        (OWNER | CHAR_OWNER,"wrap",arity @ (1|3))=>{
+            let mut types=vec![JavaType::Array(Box::new(JavaType::Primitive(element)))];
             types.extend((1..arity).map(|_|JavaType::Primitive(PrimitiveType::Int)));
             let mut slots=vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))];
             slots.extend((1..arity).map(|_|FacadeSlot::Owned));
-            ("wrap",if arity==1 {"([B)Ljava/nio/ByteBuffer;"}else{"([BII)Ljava/nio/ByteBuffer;"},
-                if arity==1 {"JavaNioByteBuffer::wrap"}else{"JavaNioByteBuffer::wrap_range"},types,slots)
+            let path=match (owner,arity) {
+                (OWNER,1) => "JavaNioByteBuffer::wrap",
+                (OWNER,3) => "JavaNioByteBuffer::wrap_range",
+                (CHAR_OWNER,1) => "CharBuffer::wrap",
+                (CHAR_OWNER,3) => "CharBuffer::wrap_range",
+                _ => return None,
+            };
+            ("wrap",path,types,slots)
         },
         _=>return None,
     };
-    if selected.target_binary_owner()!=OWNER || selected.target_origin()!="CLASS"
-        || selected.target_module()!="java.base" || selected.target_source_owner().is_some()
-        || selected.target_source_declaration().is_some() || selected.java_name()!=java_name
-        || selected.invocation_mode()!=InvocationMode::Static || selected.receiver_role()!=ReceiverRole::Type
-        || selected.declared_erasure_descriptor()!=descriptor || selected.instantiated_descriptor()!=descriptor
-        || selected.invocation_result_descriptor()!=RESULT
-        || !selected.modifiers().iter().any(|flag|flag=="PUBLIC")
-        || !selected.modifiers().iter().any(|flag|flag=="STATIC")
-        || !crate::native_operation_backend::default_owner(OWNER,facts)
-        || !crate::native_operation_backend::default_member(OWNER,java_name,args.len(),&types,facts)
+    if !crate::native_operation_backend::default_owner(owner,facts)
+        || !crate::native_operation_backend::default_member(owner,java_name,args.len(),&types,facts)
         || resolved.is_some_and(|call| !call.invocation_is_consistent()
-            || call.kind!=CallKind::Static || call.declaring_type!=OWNER
+            || call.kind!=CallKind::Static
+            || (call.declaring_type!=owner && !(owner==CHAR_OWNER && call.declaring_type=="CharBuffer"))
             || !(call.rust_name==path.rsplit("::").next().unwrap()
                 || (java_name=="wrap" && (call.rust_name=="wrap" || call.rust_name==format!("wrap_{}",args.len()))))
             || call.arg_target_types!=types)
     {return None;}
-    let abi=facts.facade_abi_for_external_call(OWNER,java_name,args.len(),&types)?;
+    let abi=facts.facade_abi_for_external_call(owner,java_name,args.len(),&types)?;
     if abi.provenance!=FactProvenance::BuiltinExternalModel
-        || !matches!(abi.key.owner_type(),"ByteBuffer"|OWNER|"JavaNioByteBuffer")
+        || !aliases.contains(&abi.key.owner_type())
         || abi.key.member_name()!=java_name || abi.key.kind()!=CallableKind::Method
         || !matches!(abi.key.staticness(),Staticness::Static|Staticness::Unknown)
         || abi.rust_path!=path || abi.receiver!=ReceiverAbi::AssociatedFunction
         || abi.args!=slots || abi.return_slot!=FacadeSlot::Owned || abi.result!=ResultAbi::ResultWrapped
         || abi.borrow_source.is_some() || abi.borrowed_return_recovery.is_some()
     {return None;}
-    Some(Factory {abi,java_name})
+    Some(Factory {abi,java_name,owner})
 }
 
 /// Usage walks the actual current program, before capture copies are appended.

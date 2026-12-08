@@ -6,6 +6,7 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeInitializationDependency {
     CharsetBaseBootstrap,
+    CharsetCoderBaseBootstrap(crate::native_charset_coder_provider::Kind),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -64,13 +65,17 @@ impl InitializationEffects {
                     // This is a finite executable bootstrap selected through
                     // the current owned SOURCE base layout and its native
                     // backends. Charset spelling alone grants no readiness.
-                    if matches!(&dependency, Dependency::ExternalSuperclass(name)
-                        if name == "java.nio.charset.Charset")
-                        && facts.native_charset_base_layouts.lookup(owner, facts).is_some()
+                    if let Dependency::ExternalSuperclass(name) = &dependency
+                        && let Some(layout) = facts.native_charset_base_layouts.lookup_embedded(owner, facts)
+                        && layout.base_owner() == name
                     {
                         required.insert(owner.name.clone());
+                        let bootstrap = match layout.coder_kind() {
+                            Some(kind) => NativeInitializationDependency::CharsetCoderBaseBootstrap(kind),
+                            None => NativeInitializationDependency::CharsetBaseBootstrap,
+                        };
                         result.native_dependencies.entry(owner.name.clone()).or_default()
-                            .push(NativeInitializationDependency::CharsetBaseBootstrap);
+                            .push(bootstrap);
                         continue;
                     }
                     match dependency {

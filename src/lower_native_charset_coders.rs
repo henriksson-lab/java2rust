@@ -1,8 +1,10 @@
-//! Exact original builtin coder factories and root operations. No protected
-//! constructor or SOURCE factory/export permission is inferred here.
+//! Exact original builtin coder factories and root operations, including
+//! retained SOURCE receivers. Export authority comes from the SOURCE adapter.
 use super::*;
 use crate::native_charset_coder_provider::{self as provider, Kind, Operation};
-use crate::original_java_authority::{InvocationMode, OriginalExecutableContext, ReceiverRole};
+use crate::original_java_authority::{
+    InvocationMode, OriginalExecutableContext, PreparedOriginalMethodSelection, ReceiverRole,
+};
 #[cfg(test)]
 #[path = "lower_native_charset_coder_contracts.rs"]
 mod contracts;
@@ -79,8 +81,9 @@ fn context(expr: &Expr, owner: &TypeDecl, ctx: LowerCtx<'_>) -> Option<OriginalE
 struct Plan<'a> {
     kind: Kind,
     operation: Option<Operation>,
-    receiver: &'a Expr,
+    receiver: Option<&'a Expr>,
     actual: RustSlotShape,
+    source_receiver: bool,
     standard: Option<String>,
     standard_value_prefix: Option<&'a Expr>,
 }
@@ -156,13 +159,84 @@ fn produced(plan: &Plan<'_>, facts: &FactSet, sync_factory: bool) -> Option<Rust
     }
     Some(shape)
 }
+
+fn original_class_instance(
+    method: &PreparedOriginalMethodSelection,
+    receiver_role: ReceiverRole,
+) -> bool {
+    method.target_origin() == "CLASS"
+        && method.target_module() == "java.base"
+        && method.target_source_owner().is_none()
+        && method.target_source_declaration().is_none()
+        && method.invocation_mode() == InvocationMode::Virtual
+        && method.receiver_role() == receiver_role
+        && !method.declared_varargs()
+        && method
+            .modifiers()
+            .iter()
+            .any(|modifier| modifier == "PUBLIC")
+}
+
+// Planning only. Exact emission-frame and physical-header checks run
+// independently before the selected operation can execute.
+pub(super) fn current_receiver_needs_owner(
+    expr: &Expr,
+    owner: &TypeDecl,
+    ctx: LowerCtx<'_>,
+) -> bool {
+    let Expr::Call {
+        receiver,
+        origin,
+        args,
+        type_args,
+        ..
+    } = expr
+    else {
+        return false;
+    };
+    let receiver_role = match receiver.as_deref() {
+        None => ReceiverRole::None,
+        Some(Expr::This) => ReceiverRole::Expression,
+        _ => return false,
+    };
+    let Some(names) = owner.source_names.as_ref() else {
+        return false;
+    };
+    if !type_args.is_empty() || ctx.representations.world_plan().is_jvm() {
+        return false;
+    }
+    let Some(kind) = ctx
+        .facts
+        .native_charset_base_layouts
+        .lookup_coder(owner, ctx.facts)
+        .and_then(|layout| layout.coder_kind())
+    else {
+        return false;
+    };
+    let original = ctx
+        .prepared_original_types
+        .and_then(|prepared| prepared.method_selections())
+        .and_then(|selections| {
+            let site = origin.original_site()?;
+            selections.selection_for_call_snapshot(site).ok().flatten()
+        });
+    original.is_some_and(|method| {
+        original_class_instance(method, receiver_role)
+            && names.binary == method.caller_binary_owner()
+            && method.target_binary_owner() == kind.owner()
+            && kind
+                .operation(method.java_name(), method.declared_erasure_descriptor())
+                .is_some_and(|operation| args.len() == operation.params().len())
+    })
+}
+
 fn selection<'a>(
     expr: &'a Expr,
     env: &ShapeEnv,
     ctx: LowerCtx<'_>,
 ) -> Option<Result<Plan<'a>, String>> {
     let Expr::Call {
-        receiver: Some(receiver),
+        receiver,
         name,
         args,
         origin,
@@ -198,7 +272,7 @@ fn selection<'a>(
     }) {
         return None;
     }
-    let actual = physical_call_value_shape(receiver, env, ctx);
+    let receiver = receiver.as_deref();
     let selected_kind = original.and_then(|s| {
         if s.target_binary_owner() == "java.nio.charset.Charset" {
             factory_kind(s.java_name())
@@ -206,6 +280,16 @@ fn selection<'a>(
             provider::kind(s.target_binary_owner())
         }
     });
+    if receiver.is_none() && selected_kind.is_none() {
+        return None;
+    }
+    let actual = match receiver {
+        None | Some(Expr::This) => crate::shape_projection::storage_shape_for_java_type(
+            ctx.representations,
+            current_self_java_type(ctx)?,
+        ),
+        Some(receiver) => physical_call_value_shape(receiver, env, ctx),
+    };
     let kind = selected_kind
         .or_else(|| {
             provider::selected_in_env(&actual.java_ty, env.type_env(), ctx.facts).map(|p| p.kind())
@@ -254,23 +338,29 @@ fn selection<'a>(
                 continue;
             };
             let s = current.original_selection();
+            let receiver_role = if receiver.is_some() {
+                ReceiverRole::Expression
+            } else {
+                ReceiverRole::None
+            };
             if origin
                 .original_site()
                 .is_none_or(|site| site.executable_context() != &emitting)
                 || !type_args.is_empty()
-                || s.target_origin() != "CLASS"
-                || s.target_module() != "java.base"
-                || s.target_source_owner().is_some()
-                || s.target_source_declaration().is_some()
-                || s.invocation_mode() != InvocationMode::Virtual
-                || s.receiver_role() != ReceiverRole::Expression
-                || !s.modifiers().iter().any(|m| m == "PUBLIC")
+                || !original_class_instance(s, receiver_role)
+                || (receiver.is_none()
+                    && owner
+                        .source_names
+                        .as_ref()
+                        .is_none_or(|names| names.binary != s.caller_binary_owner()))
             {
                 return Err(
                     "native coder operation differs from exact original instance METHOD".into(),
                 );
             }
             if let Some(factory) = factory_kind(s.java_name()) {
+                let receiver = receiver
+                    .ok_or("builtin coder factory needs its exact explicit Charset receiver")?;
                 let descriptor = if factory == Kind::Encoder {
                     "()Ljava/nio/charset/CharsetEncoder;"
                 } else {
@@ -342,7 +432,7 @@ fn selection<'a>(
                 let standard_value_prefix = if field.original_selection().receiver_role()
                     == crate::original_java_authority::FieldReceiverRole::Value
                 {
-                    let Expr::FieldAccess(prefix, _, _) = receiver.as_ref() else {
+                    let Expr::FieldAccess(prefix, _, _) = receiver else {
                         return Err("standard coder VALUE field lacks its actual qualifier".into());
                     };
                     Some(prefix.as_ref())
@@ -352,8 +442,9 @@ fn selection<'a>(
                 return Ok(Plan {
                     kind: factory,
                     operation: None,
-                    receiver,
+                    receiver: Some(receiver),
                     actual: actual.clone(),
+                    source_receiver: false,
                     standard: Some(standard.into()),
                     standard_value_prefix,
                 });
@@ -377,18 +468,23 @@ fn selection<'a>(
             {
                 return Err("native coder method differs from exact typed operation schema".into());
             }
-            if provider::selected_in_env(&actual.java_ty, env.type_env(), ctx.facts)
-                .is_none_or(|p| p.kind() != kind)
-                || provider::slot_rust_type(&actual, ctx.facts)
-                    .is_none_or(|ty| emit::emit_type(&ty).contains("compile_error!"))
-            {
-                return Err("native coder receiver lacks its actual current owning header".into());
-            }
+            let typed_root = receiver.is_some()
+                && provider::selected_in_env(&actual.java_ty, env.type_env(), ctx.facts)
+                    .is_some_and(|p| p.kind() == kind)
+                && provider::slot_rust_type(&actual, ctx.facts)
+                    .is_some_and(|ty| !emit::emit_type(&ty).contains("compile_error!"));
+            let root = if typed_root {
+                actual.clone()
+            } else {
+                native_charset_source_coder::root_receiver_shape(&actual, kind, ctx)
+                    .ok_or("native coder receiver lacks its actual current owning header")?
+            };
             return Ok(Plan {
                 kind,
                 operation: Some(op),
                 receiver,
-                actual: actual.clone(),
+                actual: root,
+                source_receiver: !typed_root,
                 standard: None,
                 standard_value_prefix: None,
             });
@@ -679,16 +775,27 @@ fn lower_impl(
         ));
     }
     let op = plan.operation?;
-    let (receiver, receiver_shape) =
-        native_file::materialize_receiver(plan.receiver, &plan.actual, env, ctx, refinements)
-            .unwrap_or_else(|| {
-                (
-                    crate::unsupported::compile_error_expr(
-                        "native coder receiver could not materialize its complete original header",
-                    ),
-                    plan.actual.clone(),
-                )
-            });
+    let implicit_receiver = Expr::This;
+    let original_receiver = plan.receiver.unwrap_or(&implicit_receiver);
+    let receiver = if plan.source_receiver {
+        native_charset_source_coder::lower_for_slot(
+            original_receiver,
+            env,
+            ctx,
+            refinements,
+            &plan.actual,
+        )
+    } else {
+        native_file::materialize_receiver(original_receiver, &plan.actual, env, ctx, refinements)
+    };
+    let (receiver, receiver_shape) = receiver.unwrap_or_else(|| {
+        (
+            crate::unsupported::compile_error_expr(
+                "native coder receiver could not materialize its complete original header",
+            ),
+            plan.actual.clone(),
+        )
+    });
     let mut naming = env.clone();
     let receiver_name = naming.fresh_local_name("__java_coder_receiver");
     naming.insert_local_shape(receiver_name.clone(), receiver_shape.clone());

@@ -2124,6 +2124,26 @@ UNIT_CONTRACTS['native-charset-coders-compiler'] = [
 COHORTS['native-charset-coders-runtime'] = {
     'native_charset_coders_contracts': None,
 }
+COHORTS['native-source-charset-coders'] = {
+    **COHORTS['native-charset-coders-runtime'],
+    'native_throwable_virtual_text_runtime': None,
+}
+UNIT_CONTRACTS['native-source-charset-coders'] = [
+    'native_charset_base_layout::tests::coder_layout_requires_owned_hierarchy_and_preserves_a_distinct_physical_base',
+    'native_charset_base_layout::tests::owned_imported_coder_callbacks_seed_nullable_owning_companions',
+    'native_charset_base_layout::tests::coder_birth_uses_mutable_sync_header_and_sync_static_root',
+    'lower::native_charset_coders::contracts::original_source_coder_calls_keep_current_receiver_and_ordered_arguments',
+    'lower::native_charset_source_access::tests::compiled_charset_access_keeps_nullable_original_header',
+    'lower::native_charset_source_callbacks::tests::nullable_callback_arguments_preserve_header_and_null',
+    'lower::native_charset_source_callbacks::tests::encoder_default_legality_releases_the_source_receiver',
+    'lower::native_charset_source_coder::tests::compiled_coder_ternary_retains_the_original_header_and_checked_birth',
+    'lower::native_charset_source_coder::tests::compiled_charset_static_storage_is_synchronized_after_view_propagation',
+    'lower::native_charset_source_factories::tests::compiled_charset_factories_join_saved_return_types_to_actual_companions',
+    'lower::native_byte_buffer_static::tests::original_character_array_wrap_uses_the_retained_array_factory',
+    'lower::native_byte_buffer_static::tests::unrelated_original_factories_do_not_enter_native_scope_proof',
+    'lower::native_throwable_init_cause::contracts::original_charset_roots_are_disjoint_from_the_throwable_cause_domain',
+    'lower::native_throwable_init_cause::contracts::init_cause_unknown_source_ancestry_never_proves_callback_absence',
+]
 UNIT_ONLY_COHORTS.add('native-charset-coder-seal-compiler')
 COHORTS['native-charset-coder-seal-compiler'] = {}
 UNIT_CONTRACTS['native-charset-coder-seal-compiler'] = [
@@ -2613,7 +2633,7 @@ def main():
     # Two owned-analysis fixtures plus shared-runtime assembly exceeded the
     # generic five-minute watchdog on the loaded host. Keep a bounded resource
     # budget for correctness; performance evidence comes from separate timings.
-    if args.cohort == 'native-charset-coders-runtime':
+    if args.cohort in ('native-charset-coders-runtime', 'native-source-charset-coders'):
         env['NEW_JAVA2RUST_GENERATED_CRATE_TIMEOUT_SECS'] = '600'
     if args.check_only:
         env['CARGO_PROFILE_DEV_OPT_LEVEL'] = '0'

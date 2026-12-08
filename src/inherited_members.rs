@@ -377,12 +377,12 @@ pub(crate) fn external_inherited_instance_fields_for_type(
             Some(NullabilityState::DefinitelyNonNull),
         ));
     }
-    if let Some(layout) = facts.native_charset_base_layouts.lookup(ty, facts)
+    if let Some(layout) = facts.native_charset_base_layouts.lookup_embedded(ty, facts)
         && seen_fields.insert("__java_super".to_string())
     {
         let mut field = ExternalInheritedInstanceField::new(
-            "java.nio.charset.Charset".into(), "__java_super".into(), "__java_super".into(),
-            JavaType::Named { name: "java.nio.charset.Charset".into(), args: Vec::new() },
+            layout.base_owner().into(), "__java_super".into(), "__java_super".into(),
+            JavaType::Named { name: layout.base_owner().into(), args: Vec::new() },
             Some(NullabilityState::DefinitelyNonNull),
         );
         field.charset_base_layout = Some(layout);

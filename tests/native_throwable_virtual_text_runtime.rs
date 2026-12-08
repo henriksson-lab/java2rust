@@ -56,6 +56,9 @@ mod native_throwable_virtual_text_probe {
     fn java_exception_text_from_utf16(s: JavaUtf16) -> JavaUtf16 {
         s
     }
+    fn java_exception_text_literal(s: &str) -> JavaExceptionText {
+        JavaUtf16::from_scalar(s)
+    }
     fn java_exception_text_value(class: &str, message: Option<JavaUtf16>) -> JavaUtf16 {
         let mut text = JavaUtf16::from_scalar(class);
         if let Some(message) = message {

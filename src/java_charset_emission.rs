@@ -13,11 +13,35 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
         output_text: bool,
         writer_profiles: bool,
         base_state: bool,
+        factories: bool,
     }
     impl Uses {
+        fn slot_type(&mut self, ty: &RustType) {
+            match ty {
+                RustType::Named(name) => {
+                    self.factories |= matches!(name.as_str(),
+                        "JavaLocalCharsetWithFactories" | "JavaSyncCharsetWithFactories");
+                }
+                RustType::Option(element) | RustType::Ref { inner: element, .. } => self.slot_type(element),
+                RustType::Generic { args, .. } => {
+                    for argument in args { self.slot_type(argument); }
+                }
+                _ => {}
+            }
+        }
+        fn function(&mut self, function: &mut crate::rust_ir::RustFunction) {
+            for parameter in &function.params { self.slot_type(&parameter.ty); }
+            if let Some(result) = &function.return_type { self.slot_type(result); }
+            for statement in &mut function.body { self.visit_stmt(statement); }
+        }
         fn path(&mut self, name: &str) {
+            self.factories |= matches!(name, "JavaLocalCharsetWithFactories" | "JavaSyncCharsetWithFactories");
             self.base_state |= name == "java_charset_base_ensure_initialized";
             self.encoding |= name == "java_string_get_bytes_result";
+            self.factories |= matches!(name,
+                "java_string_get_bytes_with_charset_factories_result"
+                | "java_string_from_retained_byte_array_with_charset_factories_result"
+                | "java_string_from_retained_byte_array_range_with_charset_factories_result");
             self.output_text |= name == "java_to_string_name_result";
             self.decoding |= matches!(
                 name,
@@ -43,6 +67,9 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
                 .any(|line| line == "// java2rust-writer-encoder-factory-needed");
             for name in [
                 "java_string_get_bytes_result",
+                "java_string_get_bytes_with_charset_factories_result",
+                "java_string_from_retained_byte_array_with_charset_factories_result",
+                "java_string_from_retained_byte_array_range_with_charset_factories_result",
                 "java_string_from_byte_array_result",
                 "java_string_from_byte_array_range_result",
                 "java_string_from_byte_array_with_charset_result",
@@ -67,6 +94,7 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
         fn visit_expr(&mut self, expr: &mut RustExpr) {
             match expr {
                 RustExpr::Path(path) if path.len() == 1 => self.path(&path[0]),
+                RustExpr::Path(path) if path.len() == 2 && path[1] == "from_source" => self.path(&path[0]),
                 RustExpr::Path(path) if path.len() == 2
                     && matches!(path[0].as_str(), "JavaLocalCharsetBaseState" | "JavaSyncCharsetBaseState")
                     && path[1] == "new_result" => self.base_state = true,
@@ -91,6 +119,9 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
             walk_expr(self, expr);
         }
         fn visit_stmt(&mut self, stmt: &mut RustStmt) {
+            if let RustStmt::Let { ty: Some(ty), .. } = stmt {
+                self.slot_type(ty);
+            }
             if let RustStmt::Raw(text) = stmt {
                 self.raw(text);
             }
@@ -101,26 +132,19 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
     for item in &mut file.items {
         match item {
             RustItem::Struct(item) => {
+                for field in &item.fields { uses.slot_type(&field.ty); }
                 uses.base_state |= item.fields.iter().any(|field| matches!(
                     &field.ty, RustType::Named(name)
                         if matches!(name.as_str(), "JavaLocalCharsetBaseState" | "JavaSyncCharsetBaseState")
                 ));
             }
             RustItem::Raw(text) => uses.raw(text),
-            RustItem::Function(function) => {
-                for stmt in &mut function.body {
-                    uses.visit_stmt(stmt);
-                }
-            }
+            RustItem::Function(function) => uses.function(function),
             RustItem::Impl(implementation) => {
                 for constant in &mut implementation.associated_consts {
                     uses.visit_expr(&mut constant.value);
                 }
-                for function in &mut implementation.functions {
-                    for stmt in &mut function.body {
-                        uses.visit_stmt(stmt);
-                    }
-                }
+                for function in &mut implementation.functions { uses.function(function); }
             }
             _ => {}
         }
@@ -131,6 +155,7 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
         && !uses.output_text
         && !uses.writer_profiles
         && !uses.base_state
+        && !uses.factories
     {
         return;
     }
@@ -167,7 +192,17 @@ impl ByteArrayOutputStream {{
 "#));
     }
     if native_charset {
-        support.push_str(include_str!("java_string_native_charset_input.rs"));
+        let input = include_str!("java_string_native_charset_input.rs");
+        let (descriptor, factories) = input
+            .split_once("// java2rust-retained-charset-factory-input\n")
+            .expect("separate native Charset input fragments");
+        support.push_str(descriptor);
+        if lossless && uses.factories {
+            support.push_str(factories);
+        }
+    }
+    if uses.factories && (!native_charset || !lossless) {
+        support.push_str("compile_error!(\"compiled Charset factory conversion requires native Charset and lossless String support\");\n");
     }
     if uses.writer_profiles {
         support.push_str(include_str!("java_io_writer_charset.rs"));

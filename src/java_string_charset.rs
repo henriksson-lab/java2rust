@@ -24,10 +24,9 @@ pub fn java_charset_null_argument() -> JavaException {
     JavaException::from_constructor("NullPointerException", None, None)
 }
 
-// Argument validation/lookup is separate from conversion. A consumer can
-// validate nulls and ranges, or finish an empty decode, before any future
-// SOURCE factory callback is invoked. Resolving a SOURCE reference must not
-// obtain an executable builtin profile from that object's name.
+// Argument validation/lookup is separate from conversion. The descriptor
+// protocol chooses a snapshot profile. Compiled SOURCE conversion has its
+// own typed input and can finish empty decode before invoking a factory.
 pub trait JavaStringCharsetInput {
     type Resolved: JavaResolvedStringCharset;
     fn java_string_charset_resolve(&self) -> Result<Self::Resolved, JavaException>;
@@ -67,7 +66,9 @@ impl JavaResolvedStringCharset for java_charset_runtime::Charset {
         let bytes = range
             .map(|index| array.java_arrays_element(index) as u8)
             .collect::<Vec<_>>();
-        Ok(self.decode(&bytes).expect("registered charset decoder snapshot"))
+        Ok(self
+            .decode(&bytes)
+            .expect("registered charset decoder snapshot"))
     }
 }
 impl<T: JavaCharsetNameInput> JavaStringCharsetInput for T {
@@ -86,13 +87,50 @@ impl<T: JavaCharsetNameInput> JavaStringCharsetInput for T {
     }
 }
 
-pub fn java_string_get_bytes_result<V: JavaTextView, C: JavaStringCharsetInput>(
+/// The getBytes transport admits both snapshot descriptors/names and proved
+/// compiled factories. The general snapshot input trait remains unchanged for
+/// consumers such as writer construction and indirect decode.
+pub trait JavaStringGetBytesCharsetInput {
+    fn java_string_get_encoded_bytes<V: JavaTextView>(
+        &self,
+        value: V,
+    ) -> Result<std::sync::Arc<std::sync::Mutex<Vec<i8>>>, JavaException>;
+}
+
+impl<C: JavaStringCharsetInput> JavaStringGetBytesCharsetInput for C {
+    fn java_string_get_encoded_bytes<V: JavaTextView>(
+        &self,
+        value: V,
+    ) -> Result<std::sync::Arc<std::sync::Mutex<Vec<i8>>>, JavaException> {
+        let resolved = self.java_string_charset_resolve()?;
+        java_string_encode_resolved_bytes(&resolved, value.java_text_view().units())
+    }
+}
+
+pub fn java_string_get_bytes_result<V: JavaTextView, C: JavaStringGetBytesCharsetInput>(
     value: V,
     charset: C,
 ) -> Result<std::sync::Arc<std::sync::Mutex<Vec<i8>>>, JavaException> {
-    let resolved = charset.java_string_charset_resolve()?;
-    let bytes = resolved.java_string_encode(value.java_text_view().units())?;
+    charset.java_string_get_encoded_bytes(value)
+}
+
+fn java_string_encode_resolved_bytes<C: JavaResolvedStringCharset + ?Sized>(
+    charset: &C,
+    input: &[u16],
+) -> Result<std::sync::Arc<std::sync::Mutex<Vec<i8>>>, JavaException> {
+    let bytes = charset.java_string_encode(input)?;
     Ok(std::sync::Arc::new(std::sync::Mutex::new(
         bytes.into_iter().map(|byte| byte as i8).collect(),
     )))
+}
+
+fn java_string_byte_array_length<A: JavaArrayReadInput<i8> + ?Sized>(
+    array: &A,
+) -> Result<usize, JavaException> {
+    array.java_arrays_length().ok_or_else(|| {
+        JavaException::new(
+            "NullPointerException",
+            "Cannot read the array length because \"bytes\" is null".to_string(),
+        )
+    })
 }

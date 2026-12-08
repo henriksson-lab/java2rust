@@ -955,6 +955,28 @@ fn plan_storage_strategies_with_provider_requirements(
         for member in &ty.members{if let Member::Type(child)=member{seed_anonymous_headers(child,types);}}
     }
     for ty in &program.types{seed_anonymous_headers(ty,&mut types);}
+    fn seed_coder_headers(
+        ty: &TypeDecl, facts: &FactSet, types: &mut BTreeMap<String, TypeStorageFacts>,
+    ) {
+        if facts.native_charset_base_layouts.requires_canonical_coder_birth(ty)
+            && let Some(storage) = types.get_mut(&ty.name)
+        {
+            // Protected super can invoke the subclass before it finishes
+            // construction. Its later field writes use the same allocation.
+            storage.locally_aliased = true;
+            storage.constructor_mutates_canonical_self = true;
+        }
+        for member in &ty.members {
+            if let Member::Type(child) = member {
+                seed_coder_headers(child, facts, types);
+            }
+        }
+    }
+    if let Some(facts) = facts {
+        for ty in &program.types {
+            seed_coder_headers(ty, facts, &mut types);
+        }
+    }
     for (name, requirement) in requirements {
         if let Some(source) = types.get_mut(name) {
             source.borrowed_object_dispatch |= requirement.shared();

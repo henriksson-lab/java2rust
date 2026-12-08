@@ -5,12 +5,15 @@ if not __debug__:raise SystemExit('Run without Python optimization: assertion ga
 ap=argparse.ArgumentParser(description=__doc__)
 for name in ('baseline','parity','out','expect-cli-sha256','expect-regular-sha256','expect-baseline-receipt-sha256','expect-parity-receipt-sha256','expect-production-ids-sha256'):
  ap.add_argument('--'+name,required=True)
+for name in ('successful','throwing'):
+ ap.add_argument('--'+name+'-charset-parity')
+ ap.add_argument('--expect-'+name+'-charset-parity-receipt-sha256')
 args=ap.parse_args()
 B=pathlib.Path(args.baseline).resolve();P=pathlib.Path(args.parity).resolve();Q=pathlib.Path(args.out).resolve()
 assert not Q.exists(), 'Refusing to overwrite an existing ledger'
 assert Q != B and Q != P and B not in Q.parents and P not in Q.parents, 'Output must be outside frozen evidence trees'
 for name,value in vars(args).items():
- if name.startswith('expect_'):assert re.fullmatch('[0-9a-f]{64}',value),(name,'must be a SHA256')
+ if name.startswith('expect_') and value is not None:assert re.fullmatch('[0-9a-f]{64}',value),(name,'must be a SHA256')
 G=B/'translation/generated-crate/src/generated'
 def sha(x):return hashlib.sha256(x).hexdigest()
 def artifact(p):return {'path':str(p),'sha256':sha(p.read_bytes())}
@@ -88,13 +91,51 @@ for rel,digest in R['generated_evidence']['files'].items():
  p=root/rel;assert p.is_relative_to(root) and artifact(p)['sha256']==digest,(rel,'assembled artifact changed')
 rows=[x for x in D['explicit_rows'] if x['relative_path'].startswith('src/main/java/')]
 observer_rows=[x for x in D['explicit_rows'] if x['relative_path']=='acceptance/CodecHexOracle.java']
-assert len(rows)==65 and len(observer_rows)==41 and len(D['explicit_rows'])==106
+assert len(rows)==65 and len(observer_rows)==41
+custom_contracts={
+ 'successful': ('CodecHexSuccessfulCharsetOracle.java', 32, '7feb6a54334edd5e5693b31b47dcf07c8831d72aabc2020c241878ca0ce755b8',
+    'CODEC_HEX_SUCCESSFUL_CHARSET3', b'delegate=true\nsource-coder-and-retained-array=true\nnull-factory-order=true\n'),
+ 'throwing': ('CodecHexKnownCharsetOracle.java', 11, 'd5293a9d0177ac61c9f15b697066706e244003a03f50e1a312f14417d4870a07',
+    'CODEC_HEX_THROWING_CHARSET7', b'identity=true\nempty-decode=0,0\nempty-encode=signal,1\nbyte-and-string-encode=signal,4\nbyte-decode=signal,1\nbuffer-decode=signal,2,2\nbuffer-encode=signal,5,1\n'),
+}
+custom={}
+for key,(filename,census,digest,code,stdout) in custom_contracts.items():
+ location=getattr(args,key+'_charset_parity'); receipt_digest=getattr(args,'expect_'+key+'_charset_parity_receipt_sha256')
+ assert bool(location)==bool(receipt_digest), key
+ relative='acceptance/'+filename
+ assert bool(location)==(relative in R['extensions']), (key,'observer receipt and generated closure must agree')
+ if not location:continue
+ directory=pathlib.Path(location).resolve()
+ assert Q != directory and directory not in Q.parents
+ p=directory/'RESULT.json'
+ receipt=artifact(p);assert receipt['sha256']==receipt_digest
+ detail=json.loads(p.read_text())
+ assert detail['status']=='PASS_'+code+'_DIAGNOSTIC_NOT_BODY_ADMISSION'
+ assert detail['final_guards_equal'] is True and detail['all_started_children_reaped'] is True
+ assert detail['baseline']==str(B) and detail['roles']==pr['roles']
+ assert detail['generated_manifest']==R['generated_evidence']['files']
+ assert detail['exact_rows']==len(stdout.splitlines()) and detail['launch_cases']==[{'name':'default','arguments':[]}]
+ assert detail['verified_cases'][0]['stdout_sha256']==sha(stdout)
+ for name in ('original.stdout','native.stdout'):
+  assert (directory/name).read_bytes()==stdout
+ for name in ('original.stderr','native.stderr','diff.txt'):
+  assert (directory/name).read_bytes()==b''
+ assert R['extensions'][relative]['sha256']==digest and artifact(B/'staged'/relative)['sha256']==digest
+ declarations=[x for x in D['explicit_rows'] if x['relative_path']==relative]
+ assert len(declarations)==census
+ custom[key]={'source_relative':relative,'source':artifact(B/'staged'/relative),
+              'receipt':receipt,'exact_rows':detail['exact_rows'],
+              'declarations':len(declarations),'observer_artifacts':{
+                 name:artifact(directory/name) for name in ('original.stdout','native.stdout','original.stderr','native.stderr','diff.txt')}}
+assert set(R['extensions'])=={'acceptance/CodecHexOracle.java',*(probe['source_relative'] for probe in custom.values())}
+explicit_count=106+sum(probe['declarations'] for probe in custom.values())
+assert len(D['explicit_rows'])==explicit_count
 ids=[x['id_sha256'] for x in rows];assert len(set(ids))==65
 production_ids_sha256=sha(('\n'.join(sorted(ids))+'\n').encode())
 assert production_ids_sha256==args.expect_production_ids_sha256,'Pinned original declaration ID set mismatch'
-assert len({x['id_sha256'] for x in D['explicit_rows']})==106
+assert len({x['id_sha256'] for x in D['explicit_rows']})==explicit_count
 manifest=list(csv.DictReader((B/'translation/batch-manifest.tsv').open(),delimiter='\t'))
-assert len(manifest)==11
+assert len(manifest)==11+len(custom)
 source_map={}
 for entry in manifest:
  source=pathlib.Path(entry['source']).resolve();generated=pathlib.Path(entry['rust_path']).resolve()
@@ -220,7 +261,67 @@ for u in D['inputs']:
  units.append({'original_unit':u,'verified_actual_source_sha256':sha((B/'staged'/u['relative_path']).read_bytes()),'declaration_count':len(us),'declaration_ids':[r['original_declaration']['id_sha256'] for r in us],'disposition':'package-info retained: zero source declarations; package annotations/documentation are not algorithm bodies' if u['package_info'] else 'all explicit source declarations retained'})
 counts=dict(collections.Counter(x['kind'] for x in rows));assert counts=={'type':8,'method':32,'field':13,'constructor':12};assert len(units)==10 and sum(u['original_unit']['package_info'] for u in units)==2
 out={'schema':'codec-hex-original-declaration-ledger-v1','purpose':'CURRENT_FINITE_STATIC_ASSOCIATIONS_NOT_BODY_ADMISSION','native_translation_accepted':False,'original_pin':R['corpus']['commit'],'baseline_receipt':artifact(B/'RESULT.json'),'parity_receipt':artifact(P/'RESULT.json'),'census_artifact':artifact(B/'original-declarations.json'),'production_ids_sha256':production_ids_sha256,'producer_label':'CALLER_SELECTED_AUTHENTICATED_CURRENT_CHECKPOINT_NOT_BODY_ADMISSION','producer_role':R['producer_roles']['cli'],'producer_sha_matches_expected':True,'baseline_status':R['status'],'parity_status':pr['status'],'observer_source':artifact(jp),'observer_generated':artifact(obs),'counts':counts,'total_declarations':len(rows),'observer_declarations':len(observer_rows),'unit_count':len(units),'units':units,'declarations':ledger,'limitations':['Read-only cross-reference of existing terminal artifacts; no compilation or emission performed.','Finite static associations are NOT_BODY_ADMISSION and not execution instrumentation.','Typed dynamic callsite evidence below records exact syntax/adapters only, not inferred target execution.','No automatic native-body or shared-runtime/data grant follows from generated code, original metadata or static call reachability.','Complete runtime support includes diagnostic facades; selected production paths require separate admission.','Finite charset deployment, known compiled callbacks and open-world future provider execution remain distinct.']}
+# Attach deployment conditions to the original declarations that expose them.
+# Keep the boundary separate from the finite compile and parity evidence.
+boundaries = {
+ 'future_charset_provider': {
+   'status': 'UNSUPPORTED_OPEN_WORLD_EXECUTABLE_INPUT',
+   'code_path': 'Hex(String) calls Charset.forName before assigning the Charset field.',
+   'required_executable_input': 'Discovery, initialization, and provider callbacks from any CharsetProvider added after translation.',
+   'native_alternative': 'Compile and register each additional provider and its factories, or supply an equivalent native provider ABI.',
+   'deployment_assumption': 'JDK19 ordinary classpath using the captured built-in registry, with no additional runtime providers.',
+ },
+ 'future_charset_object': {
+   'status': 'UNSUPPORTED_OPEN_WORLD_EXECUTABLE_INPUT',
+   'code_path': 'Hex(Charset) retains the original Charset; its String conversions invoke newEncoder/newDecoder and callbacks.',
+   'required_executable_input': 'The future Charset class, coder methods, initialization, and their dependencies.',
+   'native_alternative': 'Translate and link the provider class and its factory/coder closure, or supply a native provider implementing the same contract.',
+   'deployment_assumption': 'Every supplied Charset has native execution through the compiled class closure or the supported runtime registry.',
+ },
+ 'future_throwable_cause': {
+   'status': 'UNSUPPORTED_OPEN_WORLD_EXECUTABLE_INPUT',
+   'code_path': 'The cause-only EncoderException and DecoderException constructors use the cause virtual toString for the message.',
+   'required_executable_input': 'A future Throwable subclass override and its dependencies.',
+   'native_alternative': 'Translate the subclass and emit the owning Throwable adapter including its toString implementation.',
+   'deployment_assumption': 'Each supplied cause uses the native JDK Throwable implementation or a linked compiled SOURCE implementation.',
+ },
+}
+conversion_methods = {
+ ('decode', '([B)[B'),
+ ('decode', '(Ljava/nio/ByteBuffer;)[B'),
+ ('decode', '(Ljava/lang/Object;)Ljava/lang/Object;'),
+ ('encode', '([B)[B'),
+ ('encode', '(Ljava/nio/ByteBuffer;)[B'),
+ ('encode', '(Ljava/lang/Object;)Ljava/lang/Object;'),
+}
+for entry in ledger:
+ x = entry['original_declaration']
+ member = (x['name'], x['erased_descriptor'])
+ owner = x['owner_binary'].rsplit('.', 1)[-1]
+ affected = []
+ if owner == 'Hex':
+  if member == ('<init>', '(Ljava/lang/String;)V'):
+   affected.append('future_charset_provider')
+  if member == ('<init>', '(Ljava/nio/charset/Charset;)V'):
+   affected.append('future_charset_object')
+  if member in conversion_methods:
+   affected.extend(('future_charset_provider', 'future_charset_object'))
+ if owner in ('EncoderException','DecoderException') and member == ('<init>', '(Ljava/lang/Throwable;)V'):
+  affected.append('future_throwable_cause')
+ entry['deployment_boundaries'] = affected
+for name, boundary in boundaries.items():
+ boundary['affected_entry_points'] = [
+  {'owner': x['owner_binary'], 'name': x['name'], 'descriptor': x['erased_descriptor'],
+   'source_path': x['relative_path'], 'line': x['span']['start_line'], 'id_sha256': x['id_sha256']}
+  for entry in ledger if name in entry['deployment_boundaries'] for x in [entry['original_declaration']]
+ ]
+ assert boundary['affected_entry_points']
+out['deployment_boundaries'] = boundaries
+
 # Explicit adapter witnesses: receiver types and Java signatures are checked here rather than guessing from a method spelling.
+# The mixed packet can require a retained mutable Hex owner. Both physical
+# handles must still contain the exact generated Hex declaration.
+hex_rc=r'std::rc::Rc<(?:Hex|std::cell::RefCell<Hex>)>'
 for row in out['declarations']:
  x=row['original_declaration'];o=x['owner_binary'].split('.')[-1]
  source=(B/'staged'/x['relative_path']).read_text();span=x['span'];exact=source.encode('utf-16-le')[span['start_utf16']*2:span['end_utf16']*2].decode('utf-16-le')
@@ -231,20 +332,20 @@ for row in out['declarations']:
  if o in ('Encoder','Decoder','BinaryEncoder','BinaryDecoder'):
   n=('encode' if 'Encoder' in o else 'decode')+('_byte_array' if o.startswith('Binary') else '')
   hp=files['Hex'];hs=hp.read_text();hm=mask(hs)
-  for mt in re.finditer(r'\bimpl\s+'+o+r'\s+for\s+(?:Hex|std::rc::Rc<Hex>)\s*\{',hm):
-   en=endbrace(hm,hm.index('{',mt.start()));row['explicit_adapter_witnesses'].append({'role':'exact generated interface adapter for Hex/Rc<Hex>',**loc(hp,hs,mt.start(),en)})
+  for mt in re.finditer(r'\bimpl\s+'+o+r'\s+for\s+(?:Hex|'+hex_rc+r'|__JavaSharedHexAs'+re.escape(o)+r')\s*\{',hm):
+   en=endbrace(hm,hm.index('{',mt.start()));row['explicit_adapter_witnesses'].append({'role':'exact generated interface adapter for the Hex owner',**loc(hp,hs,mt.start(),en)})
   method='raw_case' if o.startswith('Binary') else ('erased_encode' if o=='Encoder' else 'erased_decode')
   v=OF[method][0];lines=[{'line':i,'text':l} for i,l in enumerate(v['text'].splitlines(),v['start_line']) if '.'+n+'(' in l]
   assert lines,(o,n)
   row['explicit_adapter_witnesses'].append({'role':'typed dynamic interface invocation in authenticated passing observer; exact trait receiver established by signature or local Box<dyn Trait> declaration','generated_observer_method':v['signature'],'generated_path':str(obs),'invocations':lines,'java_observer_method':JF[method],'status':'STATIC_TYPED_CALLSITE_WITH_PASSING_OBSERVER_NOT_PER_BRANCH_TRACE'})
  if o=='Hex' and x['name']=='toString':
-  hp=files['Hex'];hs=hp.read_text();hm=mask(hs);mt=re.search(r'impl JavaArraysDeepToStringElement for std::rc::Rc<Hex>\s*\{',hm);assert mt
+  hp=files['Hex'];hs=hp.read_text();hm=mask(hs);mt=re.search(r'impl JavaArraysDeepToStringElement for '+hex_rc+r'\s*\{',hm);assert mt
   row['explicit_adapter_witnesses'].append({'role':'exact owner protocol adapter forwards to Hex::to_string_with_outer',**loc(hp,hs,mt.start(),endbrace(hm,hm.index('{',mt.start())))})
   for method in ('charset_case','null_charset_paths'):
    # Current observer calls charsetCase, whose emitted snake_case preserves the exact owner context.
    if method not in OF:continue
    v=OF[method][0];lines=[{'line':i,'text':l} for i,l in enumerate(v['text'].splitlines(),v['start_line']) if 'JavaArraysDeepToStringElement::java_object_display_result' in l]
-   if lines:row['explicit_adapter_witnesses'].append({'role':'Object text protocol call on statically Rc<Hex> local; expected relational class/hash/charset text','generated_path':str(obs),'generated_observer_method':v['signature'],'invocations':lines,'java_observer_method':JF.get(method)})
+   if lines:row['explicit_adapter_witnesses'].append({'role':'Object text protocol call on the owning Hex local with relational class/hash/charset text','generated_path':str(obs),'generated_observer_method':v['signature'],'invocations':lines,'java_observer_method':JF.get(method)})
   # Include every exact Hex text-contract witness even when method name differs from preparation naming.
   for name,vv in OF.items():
    for v in vv:
@@ -259,6 +360,9 @@ for u in out['units']:
  u['generated_unit']=artifact(unitfile)
 out['batch_manifest']=artifact(B/'translation/batch-manifest.tsv')
 out['parity_artifacts']=parity_artifacts
+out['custom_charsets']=custom
+for probe in custom.values():
+ probe['generated']=artifact(source_map[probe['source_relative']])
 out['verified_actual_producer_roles']=verified_roles
 out['source_cause_constructor_emission_check']=[]
 for row in out['declarations']:
@@ -285,6 +389,9 @@ for unit in out['units']:
 assert artifact(obs)==out['observer_generated'] and artifact(jp)==out['observer_source']
 assert artifact(B/'translation/batch-manifest.tsv')==out['batch_manifest']
 for name,expected in parity_artifacts.items():assert artifact(P/name)==expected
+for probe in custom.values():
+ for current in (probe['source'],probe['receipt'],probe['generated'],*probe['observer_artifacts'].values()):
+  assert artifact(pathlib.Path(current['path']))==current
 for rel,digest in R['generated_evidence']['files'].items():assert artifact(root/rel)['sha256']==digest
 out['producer_verified_before_and_after']=True
 with Q.open('x') as stream:stream.write(json.dumps(out,indent=2)+'\n')

@@ -3,8 +3,10 @@
 //! native initialization readiness, reference conversion or provider dispatch.
 use crate::{
     execution_world::WorldPlan,
-    facts::{FactProvenance, FactSet},
+    facts::FactSet,
     java_ir::{JavaType, PrimitiveType},
+    native_charset_base_layout::default_constructor_backend,
+    native_charset_coder_provider::{self, Kind},
     original_java_authority::{ConstructorEdgeKind, ConstructorTargetOrigin},
     original_string_type_binding::PreparedCurrentConstructorSelection,
 };
@@ -26,39 +28,6 @@ impl NativeCharsetConstructorEffects<'_> {
     pub(crate) fn thrown(&self) -> &'static [&'static str] {
         THROWN
     }
-}
-
-fn replaces(provenance: FactProvenance) -> bool {
-    !matches!(
-        provenance,
-        FactProvenance::BuiltinExternalModel | FactProvenance::ConservativeFallback
-    )
-}
-fn controls(candidate: &str, owner: &str, provenance: FactProvenance) -> bool {
-    if provenance == FactProvenance::ParsedSource {
-        candidate == owner
-    } else {
-        crate::facts::external_type_name_matches(candidate, owner)
-    }
-}
-fn default_dependency(owner: &str, facts: &FactSet) -> bool {
-    crate::native_operation_backend::default_owner(owner, facts)
-        && !facts
-            .external_constructor_facts
-            .iter()
-            .any(|r| replaces(r.provenance) && controls(&r.type_name, owner, r.provenance))
-        && !facts
-            .external_constructor_argument_effect_facts
-            .iter()
-            .any(|r| replaces(r.provenance) && controls(&r.type_name, owner, r.provenance))
-        && !facts
-            .external_constructor_rust_result_facts
-            .iter()
-            .any(|r| replaces(r.provenance) && controls(&r.type_name, owner, r.provenance))
-        && !facts
-            .unsupported_external_constructor_facts
-            .iter()
-            .any(|r| replaces(r.provenance) && controls(&r.type_name, owner, r.provenance))
 }
 
 /// Consumers must mint `current` through a fresh constructor_body_scope query.
@@ -92,7 +61,7 @@ pub(crate) fn select<'a>(
             "String[]",
         ]
         .into_iter()
-        .any(|owner| !default_dependency(owner, facts))
+        .any(|owner| !default_constructor_backend(owner, facts))
         || !crate::native_operation_backend::default_member(
             "java.lang.String",
             "length",
@@ -117,10 +86,49 @@ pub(crate) fn select<'a>(
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CoderSuper {
+    Encoder,
+    EncoderWithReplacement,
+    Decoder,
+}
+
+/// Validation and virtual replacement callbacks make all three protected
+/// constructors fallible. Private decoder construction has no SOURCE edge.
+pub(crate) fn select_coder(
+    current: &PreparedCurrentConstructorSelection<'_>,
+    facts: &FactSet,
+    world: &WorldPlan,
+) -> Option<CoderSuper> {
+    let original = current.original_selection();
+    let owner = original.target_binary_owner();
+    let kind = Kind::ALL.into_iter().find(|kind| kind.owner() == owner)?;
+    if world.is_jvm()
+        || original.kind() != ConstructorEdgeKind::Super
+        || original.target_origin() != ConstructorTargetOrigin::Class
+        || original.target_module() != "java.base"
+        || original.target_source_declaration().is_some()
+        || original.target_source_owner().is_some()
+        || !original.modifiers().iter().any(|flag| flag == "PROTECTED")
+        || !original.owner_modifiers().iter().any(|flag| flag == "ABSTRACT")
+        || native_charset_coder_provider::selected_logical_schema(owner, facts).is_none()
+        || !default_constructor_backend(owner, facts)
+    {
+        return None;
+    }
+    match (kind, original.declared_erasure_descriptor()) {
+        (Kind::Encoder, "(Ljava/nio/charset/Charset;FF)V") => Some(CoderSuper::Encoder),
+        (Kind::Encoder, "(Ljava/nio/charset/Charset;FF[B)V") => Some(CoderSuper::EncoderWithReplacement),
+        (Kind::Decoder, "(Ljava/nio/charset/Charset;FF)V") => Some(CoderSuper::Decoder),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
+        facts::FactProvenance,
         java_ir::{Member, Program},
         original_java_authority::{
             OriginalEncoding, OriginalTypeUnitRole, OwnedOriginalAnalysisRequest,
