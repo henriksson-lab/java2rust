@@ -8,6 +8,40 @@ use crate::original_string_type_binding::{PreparedCurrentMethodSelection, Prepar
 pub(crate) const OWNER: &str = "java.nio.ByteBuffer";
 const RESULT: &str = "Ljava/nio/ByteBuffer;";
 
+#[cfg(test)]
+std::thread_local! {
+    static IN_PROGRAM_SCOPE_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+#[cfg(test)]
+pub(crate) fn take_in_program_scope_attempts() -> usize {
+    IN_PROGRAM_SCOPE_ATTEMPTS.with(|count| count.replace(0))
+}
+
+/// A negative planning filter over immutable original observations. Passing
+/// this filter supplies neither current-body freshness nor executable authority.
+pub(crate) fn original_method_candidate(
+    selected: &crate::original_java_authority::PreparedOriginalMethodSelection,
+    name: &str, arity: usize,
+) -> bool {
+    let (name, descriptor) = match (name, arity) {
+        ("allocate", 1) => ("allocate", "(I)Ljava/nio/ByteBuffer;"),
+        ("allocateDirect" | "allocate_direct", 1) => ("allocateDirect", "(I)Ljava/nio/ByteBuffer;"),
+        ("wrap", 1) => ("wrap", "([B)Ljava/nio/ByteBuffer;"),
+        ("wrap", 3) => ("wrap", "([BII)Ljava/nio/ByteBuffer;"),
+        _ => return false,
+    };
+    selected.target_binary_owner() == OWNER && selected.target_origin() == "CLASS"
+        && selected.target_module() == "java.base" && selected.target_source_owner().is_none()
+        && selected.target_source_declaration().is_none() && selected.java_name() == name
+        && selected.invocation_mode() == InvocationMode::Static
+        && selected.receiver_role() == ReceiverRole::Type
+        && selected.declared_erasure_descriptor() == descriptor
+        && selected.instantiated_descriptor() == descriptor
+        && selected.invocation_result_descriptor() == RESULT
+        && selected.modifiers().iter().any(|flag| flag == "PUBLIC")
+        && selected.modifiers().iter().any(|flag| flag == "STATIC")
+}
+
 pub(crate) struct Factory<'a> {
     abi: &'a FacadeAbiFact,
     java_name: &'static str,
@@ -74,8 +108,10 @@ pub(crate) fn in_program<'a>(
     expr: &Expr, owner: &str, program: &Program,
     prepared: &PreparedOriginalTypeReplay, facts: &'a FactSet,
 ) -> Option<Factory<'a>> {
-    let Expr::Call {name,args,resolved,..}=expr else{return None;};
+    let Expr::Call {name,args,resolved,origin,..}=expr else{return None;};
     if !matches!((name.as_str(),args.len()),("allocate"|"allocateDirect"|"allocate_direct",1)|("wrap",1|3)){return None;}
+    let original = prepared.method_selections()?.selection_for_call_snapshot(origin.original_site()?).ok()??;
+    if !original_method_candidate(original, name, args.len()) { return None; }
     let mut owners=crate::original_java_authority::source_declaration_sites(program)
         .into_iter().map(|site|site.owner()).filter(|ty|ty.name==owner);
     let owner=owners.next()?;
@@ -84,6 +120,7 @@ pub(crate) fn in_program<'a>(
     crate::semantic_analysis::walk_type_exprs(owner,&mut |candidate|
         if std::ptr::eq(candidate,expr){occurrences+=1;});
     if occurrences!=1{return None;}
+    #[cfg(test)] IN_PROGRAM_SCOPE_ATTEMPTS.with(|count| count.set(count.get() + 1));
     let selected=match prepared.constructor_body_scope(program).ok()? {
         Some(scope)=>scope.method_selection(owner,expr).ok().flatten()?,
         None=>prepared.capture_preserved_named_method_selection(program,owner,expr).ok().flatten()?,

@@ -1,0 +1,78 @@
+Native Commons Codec Hex planning performance checkpoint — 2026-12-08
+
+The pinned ten-file Commons Codec 1.17.1 Hex closure plus its unchanged
+observer generated and compiled with the optimized native producer. The
+raw Rust for all 11 inputs matches the previous accepted producer byte for
+byte. The custom SOURCE Charset observer remains a separate repair target.
+
+The three changes reject unrelated ByteBuffer factory candidates before
+current-body/environment checks, reject mismatched source spans and method
+names before complete call-site equality, and reuse the exact backend-owner
+decision during an existing immutable facts session. The original authority,
+duplicate detection, source freshness and physical readiness checks still
+apply. The native charset coder contract cohort has a 600-second inner
+watchdog; all assertions and the failure from the former budget are retained.
+
+Timing in seconds (translator phase events)
+
+                                Prior accepted   First retry   Final retry
+Translation                         1234.466      2127.793       1070.110
+Original TYPE binding                378.085       806.602        441.341
+Global analysis                      287.437       571.461        251.153
+Emission                             538.224       684.220        350.832
+Assembly                             176.555   interrupted        127.994
+Cargo check                            7.682   uncompleted          6.867
+Total pipeline                      1423.488      2400 cut       1208.893
+
+The first optimized retry completed translation but timed out in assembly.
+The final retry used an explicit 4800-second watchdog and completed all existing
+compile checks. Its translation and total pipeline times were 13.3% and 15.1%
+lower than the older accepted run, respectively. Full-run wall timings vary
+substantially: the two optimized executions used the same producer and differ
+by more than 17 minutes in translation alone. These independent timings do
+not isolate the effect of the planning code. In the small paired ABBA METHOD
+packet (two runs per producer), average old/new wall time was 101.330/78.385 s,
+CPU 86.815/69.420 s and emission 66.022/37.902 s. Rust and normalized owned
+protocol rows matched on that packet. This packet provides bounded throughput
+evidence.
+
+Exact producer and receipts
+
+CLI /big/temp/codec-planning-performance-native-build-20261208-r1/target/debug/new-java2rust
+SHA256 d50cf55edf821c8fdcdb564055ee3860e4d97f2861690d8d1fb4725c794882da
+Regular rlib /big/temp/codec-planning-performance-native-build-20261208-r1/target/debug/libnew_java2rust.rlib
+SHA256 402509e4941cd08ffdb72aaca44db06e2009932d2b1f67ea7219337266471953
+
+17 compiler contracts
+.tmp/codec-planning-performance-compiler-20261208-r1/RESULT.json
+SHA256 50fc5990863891b298190b29b8ffb8e05e19db73225f5831443633f624cf272b
+Native coder fixture cohort
+.tmp/codec-planning-performance-native-20261208-r2/RESULT.json
+SHA256 82e154189520b9af5c1d140f6ab35c1f1c8a1e151592d05853d73777b4ac4306
+Paired performance packet
+.tmp/codec-planning-performance-abba-20261208-r2/RESULT.json
+SHA256 26e0e9c37e8802c4b2e3cc5b4f816188516294193478fcc5a1d87b71b792ab3b
+Preserved optimized timeout
+/big/temp/codec-hex-full-baseline-20261208-planning-performance-r1/RESULT.json
+SHA256 7dd434e3b0b0b9c9397f9224a06b8c845da327738aab900eec8c235c83ceb89f
+Completed optimized compile baseline
+/tmp/codec-hex-full-baseline-20261208-planning-performance-r2/RESULT.json
+SHA256 da7a29d2a502b369836d8c9fbeb28f2107b470dd92deac576ab71073a0c9ecf8
+
+Strict original/native parity matched all 15,935 rows with empty stderr.
+/tmp/codec-hex-full-parity-20261208-planning-performance-r2/RESULT.json
+SHA256 45a03b29d197163759e19fc5f612e52219fd42e49fbf5a22b415deedc10be740
+The declaration ledger retains 65 production declarations, ten units and nine
+explicit adapter associations. The production ID set is unchanged. The ledger
+records associations; executable body admission requires the remaining SOURCE
+paths and their runtime closure review.
+/tmp/codec-hex-full-declaration-ledger-20261208-planning-performance-r2.json
+SHA256 844bc1b05c28d9ec90a204035a5ade794b01a8117f327052cb061e21a255b815
+
+All accepted receipts preserved identical guards, reaped children, and set
+RUST_MIN_STACK=8388608 on standalone libtest hosts. The Java oracle is
+independent from native execution. Pending BinaryCodec and custom Charset
+baselines use the same authenticated producer. The custom Charset packet
+requires compiled subclass constructor identity, callbacks, factory return
+transport and String/Hex retention. See the built-in coder checkpoint for
+the native runtime scope.

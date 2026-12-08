@@ -1,5 +1,52 @@
 use super::*;
 
+#[test]
+fn prepared_method_snapshot_candidate_filter_preserves_reparsed_site_and_duplicate_authority() {
+    let (root, path, environment, parsed) = owned();
+    let context = environment.type_selection_context(&[(path.clone(), OriginalTypeUnitRole::Primary, &parsed)]).unwrap();
+    let inputs = [OriginalTypeSelectionInput {
+        path: Some(&path), role: OriginalTypeUnitRole::Primary,
+        source: SOURCE, program: &parsed.program,
+    }];
+    let mut catalogue = context.validate_raw_units(&inputs).unwrap().method_selections().unwrap();
+    let original = call(&parsed, "super.toString()");
+    let expected = catalogue.selection_for_call_snapshot(original).unwrap().unwrap().clone();
+    let reparsed = crate::parser::parse_java_source(SOURCE);
+    assert!(!Arc::ptr_eq(&parsed.original_syntax.unit, &reparsed.original_syntax.unit));
+    let same = catalogue.selection_for_call_snapshot(call(&reparsed, "super.toString()")).unwrap().unwrap();
+    assert_eq!(same.original_site(), expected.original_site());
+    assert_eq!(same.declared_erasure_descriptor(), "()Ljava/lang/String;");
+
+    let changed_source = SOURCE.replace("source override", "SOURCE override");
+    assert_eq!(changed_source.len(), SOURCE.len());
+    let changed = crate::parser::parse_java_source(&changed_source);
+    let changed_site = call(&changed, "super.toString()");
+    assert_eq!(changed_site.source_span(), original.source_span());
+    assert_eq!(changed_site.original_name(), original.original_name());
+    assert!(catalogue.selection_for_call_snapshot(changed_site).unwrap().is_none(),
+        "equal cheap keys cannot authorize changed source text");
+
+    let changed_context = SOURCE.replace("String lexical()", "String renamed()");
+    assert_eq!(changed_context.len(), SOURCE.len());
+    let changed = crate::parser::parse_java_source(&changed_context);
+    let changed_site = call(&changed, "super.toString()");
+    assert_eq!(changed_site.source_span(), original.source_span());
+    assert_eq!(changed_site.original_name(), original.original_name());
+    assert_ne!(changed_site.executable_context(), original.executable_context());
+    assert!(catalogue.selection_for_call_snapshot(changed_site).unwrap().is_none(),
+        "same-offset call in another original callable cannot borrow its receipt");
+
+    // Ambiguity must be checked across the complete captured inventory before
+    // a public query filters by unit path and role.
+    let mut duplicate = expected;
+    duplicate.path = root.join("Context.java");
+    duplicate.role = OriginalTypeUnitRole::Context;
+    catalogue.rows.push(duplicate);
+    assert!(catalogue.selection_for_call_snapshot(original).is_err());
+    assert!(catalogue.selection_for_call(&path, OriginalTypeUnitRole::Primary, original).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 const SOURCE: &str = r#"import java.util.List;
 interface Text { String value(); }
 class Base extends Exception {

@@ -2143,6 +2143,36 @@ UNIT_CONTRACTS['native-charset-coder-logical-compiler'] = [
     'effective_facts::type_fact_lookup_session_tests::native_charset_coder_shared_headers_require_current_root_and_lossless_profile',
     'external_original_reference_runtime::charset_coder_contracts::builtin_coder_original_membership_requires_current_provider_and_real_namespace',
 ]
+# Focused immutable lookup and original-call planning performance contracts.
+UNIT_ONLY_COHORTS.add('native-original-planning-performance')
+COHORTS['native-original-planning-performance'] = {}
+UNIT_CONTRACTS['native-original-planning-performance'] = [
+    *('native_operation_backend::tests::' + name for name in (
+        'source_namespaces_do_not_veto_unrelated_qualified_native_owners',
+        'external_alias_and_same_rust_backend_replacements_still_veto_native_owners',
+        'source_member_rows_and_selected_lookup_tails_use_exact_source_namespaces',
+    )),
+    *('native_operation_backend::session_tests::' + name for name in (
+        'native_backend_owner_session_preserves_override_and_exact_source_vetoes',
+        'native_backend_owner_session_restarts_after_in_place_fact_mutations',
+        'native_backend_owner_session_restores_nested_facts_after_unwinding',
+        'native_backend_owner_sessions_are_thread_local',
+        'native_backend_owner_memo_keeps_coder_lexical_and_physical_gates_live',
+    )),
+    *('original_java_authority::prepared_method_selection::tests::' + name for name in (
+        'prepared_method_snapshot_candidate_filter_preserves_reparsed_site_and_duplicate_authority',
+        'prepared_method_catalogue_retains_actual_super_source_overload_and_initializer_selections',
+        'prepared_method_catalogue_refuses_duplicate_rows_and_missing_authority_never_guesses',
+    )),
+    *('lower::native_byte_buffer_static::tests::' + name for name in (
+        'unrelated_original_factories_do_not_enter_native_scope_proof',
+        'native_factory_candidates_keep_byte_freshness_with_restored_file_metadata',
+        'actual_buffer_scalar_batch_preserves_native_factories_and_source_local_signature',
+        'imported_native_factory_outside_local_shadow_keeps_exact_owner_and_frame',
+        'native_factory_joins_actual_instance_initializer_frame_and_rejects_edits',
+    )),
+    'effective_facts::type_fact_lookup_session_tests::scoped_type_fact_index_restores_nested_sessions_and_does_not_cache_mutations',
+]
 # Unchanged compiled producer; test/recipe-only native replay after the unit gate.
 COHORTS['native-unmodifiable-membership-runtime'] = dict(COHORTS['native-unmodifiable-membership'])
 UNIT_CONTRACTS['native-unmodifiable-membership'] = [
@@ -2580,6 +2610,11 @@ def main():
     # Retain the actual successful generated inputs and nested test streams;
     # disposable Cargo targets are still removed by the common helper.
     env['JAVA2RUST_TEST_KEEP_GENERATED_SOURCES'] = '1'
+    # Two owned-analysis fixtures plus shared-runtime assembly exceeded the
+    # generic five-minute watchdog on the loaded host. Keep a bounded resource
+    # budget for correctness; performance evidence comes from separate timings.
+    if args.cohort == 'native-charset-coders-runtime':
+        env['NEW_JAVA2RUST_GENERATED_CRATE_TIMEOUT_SECS'] = '600'
     if args.check_only:
         env['CARGO_PROFILE_DEV_OPT_LEVEL'] = '0'
     result = dict(status='RUNNING', whole_cli_accepted=False, cohort=args.cohort,

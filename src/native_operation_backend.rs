@@ -16,7 +16,22 @@ fn controls_owner(candidate: &str, owner: &str, provenance: crate::facts::FactPr
     } else { crate::facts::external_type_name_matches(candidate, owner) }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static DEFAULT_OWNER_EVALUATIONS: std::cell::Cell<usize> = const {
+        std::cell::Cell::new(0)
+    };
+}
+
 pub(crate) fn default_owner(owner: &str, facts: &crate::facts::FactSet) -> bool {
+    crate::effective_facts::native_backend_owner_in_lookup_session(facts, owner, || {
+        #[cfg(test)]
+        DEFAULT_OWNER_EVALUATIONS.with(|count| count.set(count.get() + 1));
+        default_owner_uncached(owner, facts)
+    })
+}
+
+fn default_owner_uncached(owner: &str, facts: &crate::facts::FactSet) -> bool {
     use crate::facts::FactProvenance::BuiltinExternalModel;
     let effective = crate::effective_facts::EffectiveFacts::new(facts);
     // Do not feed SOURCE rows through the external backend alias lookup: a
@@ -82,3 +97,7 @@ pub(crate) fn default_member(owner: &str, name: &str, arity: usize, args: &[Java
 #[cfg(test)]
 #[path = "native_operation_backend_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "native_operation_backend_session_tests.rs"]
+mod session_tests;

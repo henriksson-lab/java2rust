@@ -18,6 +18,7 @@ struct TypeFactLookupSession {
     capabilities: Option<crate::facts::ExternalTypeNameLookupIndex>,
     hierarchy: Option<crate::facts::ExternalTypeNameLookupIndex>,
     parsed_source_names: Option<std::collections::HashSet<String>>,
+    default_native_owners: std::collections::HashMap<String, bool>,
 }
 
 thread_local! {
@@ -48,6 +49,39 @@ pub(crate) fn with_type_fact_lookup_session<R>(facts: &FactSet, f: impl FnOnce()
         let _restore = Restore { slot, previous };
         f()
     })
+}
+
+/// Cache only a facts-dependent backend veto during the existing immutable
+/// borrow. Exact query spelling matters for SOURCE and configured aliases;
+/// lexical TypeEnv checks and physical header readiness remain caller-owned.
+pub(crate) fn native_backend_owner_in_lookup_session(
+    facts: &FactSet,
+    owner: &str,
+    compute: impl FnOnce() -> bool,
+) -> bool {
+    let address = std::ptr::from_ref(facts) as usize;
+    let cached = TYPE_FACT_LOOKUP_SESSION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|session| session.facts_address == address)
+            .and_then(|session| session.default_native_owners.get(owner).copied())
+    });
+    if let Some(value) = cached {
+        return value;
+    }
+    // Computing calls other EffectiveFacts lookups. Release the session
+    // borrow first, and never cache a different FactSet in this session.
+    let value = compute();
+    TYPE_FACT_LOOKUP_SESSION.with(|slot| {
+        if let Some(session) = slot
+            .borrow_mut()
+            .as_mut()
+            .filter(|session| session.facts_address == address)
+        {
+            session.default_native_owners.insert(owner.to_owned(), value);
+        }
+    });
+    value
 }
 
 #[derive(Clone, Copy)]

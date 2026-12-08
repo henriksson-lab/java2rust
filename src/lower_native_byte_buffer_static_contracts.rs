@@ -3,6 +3,79 @@ use super::super::native_path_original_contracts::{
 };
 use super::*;
 
+const CANDIDATES: &str = r#"class FactoryCandidates {
+ static java.nio.CharBuffer characters(){return java.nio.CharBuffer.allocate(1);}
+ static int foreign(){return SourceFactory.wrap(1);}
+ static java.nio.ByteBuffer nativeBuffer(){return java.nio.ByteBuffer.allocate(3);}
+ static java.nio.ByteBuffer inherited(){return java.nio.MappedByteBuffer.allocate(2);}
+}
+class SourceFactory {static int wrap(int value){return value;}}
+"#;
+
+#[test]
+fn unrelated_original_factories_do_not_enter_native_scope_proof() {
+    let batch = prepared_original_batch(vec![("FactoryCandidates.java", CANDIDATES)]);
+    for (method_name, expected) in [("characters", "java.nio.CharBuffer"), ("foreign", "SourceFactory")] {
+        let (ctx, env, method) = prepared_batch_method(batch, "FactoryCandidates", method_name);
+        let Stmt::Return(Some(expr @ Expr::Call { receiver: Some(receiver), name, args, resolved, origin, .. })) = &method.body.as_ref().unwrap().statements[0] else { panic!("actual original factory"); };
+        let raw = ctx.prepared_original_types.unwrap().method_selections().unwrap()
+            .selection_for_call_snapshot(origin.original_site().unwrap()).unwrap().unwrap();
+        assert_eq!(raw.target_binary_owner(), expected, "{expr:?}");
+        take_scope_attempts();
+        assert!(plan(Some(receiver), name, args, resolved.as_ref(), &env, ctx).is_none());
+        assert_eq!(take_scope_attempts(), 0, "an unrelated original callee must not hash the environment or replay a program");
+        crate::native_byte_buffer_factory::take_in_program_scope_attempts();
+        assert!(crate::native_byte_buffer_factory::in_program(expr, ctx.current_type.unwrap(), ctx.program, ctx.prepared_original_types.unwrap(), ctx.facts).is_none());
+        assert_eq!(crate::native_byte_buffer_factory::take_in_program_scope_attempts(), 0, "usage selection must share the negative gate");
+    }
+    // The filter checks the selected declaring owner, not the qualifier leaf.
+    let (ctx, env, method) = prepared_batch_method(batch, "FactoryCandidates", "inherited");
+    let Stmt::Return(Some(Expr::Call { receiver: Some(receiver), name, args, resolved, .. })) = &method.body.as_ref().unwrap().statements[0] else { panic!("inherited static method"); };
+    take_scope_attempts();
+    assert!(plan(Some(receiver), name, args, resolved.as_ref(), &env, ctx).is_some());
+    assert!(take_scope_attempts() > 0);
+    crate::native_byte_buffer_factory::take_in_program_scope_attempts();
+    let Stmt::Return(Some(expr)) = &method.body.as_ref().unwrap().statements[0] else { unreachable!() };
+    assert!(crate::native_byte_buffer_factory::in_program(expr, ctx.current_type.unwrap(), ctx.program, ctx.prepared_original_types.unwrap(), ctx.facts).is_some());
+    assert!(crate::native_byte_buffer_factory::take_in_program_scope_attempts() > 0);
+}
+
+#[test]
+fn native_factory_candidates_keep_byte_freshness_with_restored_file_metadata() {
+    let batch = prepared_original_batch(vec![("FactoryCandidates.java", CANDIDATES)]);
+    let (ctx, env, method) = prepared_batch_method(batch, "FactoryCandidates", "native_buffer");
+    let Stmt::Return(Some(Expr::Call { receiver: Some(receiver), name, args, resolved, origin, .. })) = &method.body.as_ref().unwrap().statements[0] else { panic!("native factory"); };
+    let raw = ctx.prepared_original_types.unwrap().method_selections().unwrap()
+        .selection_for_call_snapshot(origin.original_site().unwrap()).unwrap().unwrap();
+    let path = raw.path().to_path_buf();
+    let original = std::fs::read(&path).unwrap();
+    let metadata = std::fs::metadata(&path).unwrap();
+    let times = std::fs::FileTimes::new().set_modified(metadata.modified().unwrap()).set_accessed(metadata.accessed().unwrap());
+    struct Restore { path: std::path::PathBuf, bytes: Vec<u8>, times: std::fs::FileTimes }
+    impl Drop for Restore { fn drop(&mut self) {
+        std::fs::write(&self.path, &self.bytes).unwrap();
+        std::fs::File::options().write(true).open(&self.path).unwrap().set_times(self.times).unwrap();
+    }}
+    take_scope_attempts();
+    assert!(plan(Some(receiver), name, args, resolved.as_ref(), &env, ctx).is_some());
+    assert!(take_scope_attempts() > 0);
+    let mut changed = original.clone();
+    let at = CANDIDATES.find("allocate(3)").unwrap() + "allocate(".len();
+    changed[at] = b'4';
+    assert_eq!(changed.len(), original.len());
+    let restore = Restore { path: path.clone(), bytes: original, times };
+    std::fs::write(&path, changed).unwrap();
+    std::fs::File::options().write(true).open(&path).unwrap().set_times(times).unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), metadata.modified().unwrap());
+    take_scope_attempts();
+    let stale = plan(Some(receiver), name, args, resolved.as_ref(), &env, ctx).is_some();
+    let attempts = take_scope_attempts();
+    drop(restore);
+    assert!(!stale, "same-size/restored-mtime source edits still invalidate native planning");
+    assert!(attempts > 0, "genuine native candidates must retain the full environment check");
+    assert!(plan(Some(receiver), name, args, resolved.as_ref(), &env, ctx).is_some());
+}
+
 fn assert_native_factories(ctx: LowerCtx<'_>, env: &ShapeEnv, method: &MethodDecl) -> usize {
     let mut count = 0;
     crate::semantic_analysis::walk_block_exprs(method.body.as_ref().unwrap(), &mut |expr| {

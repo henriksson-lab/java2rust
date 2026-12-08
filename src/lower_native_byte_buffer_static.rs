@@ -5,6 +5,13 @@ use crate::original_java_authority::OriginalExecutableContext;
 
 const OWNER: &str = "java.nio.ByteBuffer";
 
+#[cfg(test)]
+std::thread_local! {
+    static SCOPE_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+#[cfg(test)]
+fn take_scope_attempts() -> usize { SCOPE_ATTEMPTS.with(|count| count.replace(0)) }
+
 pub(super) fn plan<'a>(
     receiver: Option<&'a Expr>,
     name: &str,
@@ -32,7 +39,7 @@ pub(super) fn plan<'a>(
     // An immutable original callable ID identifies syntax, not an edited
     // emitting body. Require the complete current member and metadata image
     // before allowing its ID to select the original executable frame.
-    let current_frame_matches = if let Some(initializer) = ctx.current_initializer_type_scope {
+    let current_frame_matches = || if let Some(initializer) = ctx.current_initializer_type_scope {
         initializer.proof.is_some()
             && std::ptr::eq(initializer.owner, owner)
             && ctx.current_constructor_decl.is_none()
@@ -49,19 +56,18 @@ pub(super) fn plan<'a>(
     } else {
         !ctx.current_method_decl.is_some_and(|emitting| {
             !owner.members.iter().any(|member| {
-                matches!(member, Member::Method(actual) if actual == emitting
+                matches!(member, Member::Method(actual) if actual.name == emitting.name
+            && actual.span == emitting.span && actual == emitting
             && body_matches(&actual.body, &emitting.body))
             })
         }) && !ctx.current_constructor_decl.is_some_and(|emitting| {
             !owner.members.iter().any(|member| {
-                matches!(member, Member::Constructor(actual) if actual == emitting
+                matches!(member, Member::Constructor(actual) if actual.name == emitting.name
+                && actual.span == emitting.span && actual == emitting
                 && body_matches(&actual.body, &emitting.body))
             })
         })
     };
-    if !current_frame_matches {
-        return None;
-    }
     let named_context = ctx
         .current_method_decl
         .and_then(|method| {
@@ -104,6 +110,14 @@ pub(super) fn plan<'a>(
         let Some(site) = origin.original_site() else {
             return;
         };
+        // Most allocate/wrap calls do not select ByteBuffer at all. The raw
+        // original callee is only a negative hint: genuine candidates still
+        // perform every environment/current-frame/program/site/ABI check below.
+        let Some(original) = prepared.method_selections().and_then(|catalogue|
+            catalogue.selection_for_call_snapshot(site).ok().flatten()) else { return; };
+        if !crate::native_byte_buffer_factory::original_method_candidate(original, name, args.len())
+            || !current_frame_matches()
+        { return; }
         let context = named_context.clone().or_else(|| {
             ctx.current_initializer_type_scope?
                 .proof?
@@ -128,6 +142,7 @@ pub(super) fn plan<'a>(
             return;
         }
         for program in [ctx.support_local_type_program, ctx.program] {
+            #[cfg(test)] SCOPE_ATTEMPTS.with(|count| count.set(count.get() + 1));
             let Some(scope) = prepared.constructor_body_scope(program).ok().flatten() else {
                 continue;
             };

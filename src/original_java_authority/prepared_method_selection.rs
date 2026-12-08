@@ -81,7 +81,14 @@ impl PreparedOriginalMethodSelections {
     /// repeated JDK-module hashing is performed for individual site queries.
     pub(crate) fn selection_for_call_snapshot(&self, site: &OriginalCallSiteId)
         -> Result<Option<&PreparedOriginalMethodSelection>, String> {
-        let mut rows = self.rows.iter().filter(|row| &row.site == site);
+        // Exact equality begins with the entire original source text. Reject
+        // unrelated sites cheaply before that comparison; these keys never
+        // replace the complete source/context/site authority or duplicate scan.
+        let mut rows = self.rows.iter().filter(|row| {
+            row.site.source_span() == site.source_span()
+                && row.site.original_name() == site.original_name()
+                && &row.site == site
+        });
         let selected = rows.next();
         if rows.next().is_some() { return Err("ambiguous original METHOD call across captured units".into()); }
         Ok(selected)
