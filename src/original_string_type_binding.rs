@@ -118,7 +118,8 @@ pub(crate) fn bind_raw_units_implementation(
 /// rows deliberately publish no unscoped short alias, executable constructor,
 /// class loading, or native backend permission.
 pub(crate) fn coder_value_nominal_families() -> impl Iterator<Item = &'static str> {
-    ["java.nio.charset.CoderResult", "java.nio.charset.CodingErrorAction"].into_iter()
+    ["java.nio.charset.CoderResult", "java.nio.charset.CodingErrorAction",
+     "java.nio.charset.CharsetEncoder", "java.nio.charset.CharsetDecoder"].into_iter()
 }
 
 pub(crate) fn qualified_only_throwable_nominal_families() -> impl Iterator<Item = &'static str> {

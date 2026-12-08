@@ -133,3 +133,48 @@ fn coder_facade_suppression_requires_current_native_owner_and_field_recipe() {
             .contains(&rust_name_for_java_named_type(kind.owner()))
     );
 }
+
+#[test]
+fn selected_native_charset_coder_roots_own_their_surface_without_shadow_shells() {
+    let facts = facts();
+    let representations = RepresentationPlan::default();
+    let mut support = ExternalApiFacadeSupport {
+        native_definition_universe: Some((&facts, &representations)),
+        ..Default::default()
+    };
+    for kind in crate::native_charset_coder_provider::Kind::ALL {
+        assert!(crate::native_charset_coder_provider::selected(kind.owner(), &facts).is_some());
+        for physical in [kind.physical(false), kind.physical(true)] {
+            support.add_opaque_type(physical.into());
+            assert!(!support.opaque_types.contains(physical), "{physical}");
+        }
+        support.add_java_type(&kind.java_type());
+        assert!(!support.opaque_types.contains(&rust_name_for_java_named_type(kind.owner())));
+    }
+    let calls = BTreeMap::from([
+        ("encode".into(), BTreeSet::from([1, 3])),
+        ("decode".into(), BTreeSet::from([1, 3])),
+        ("charset".into(), BTreeSet::from([0])),
+        ("reset".into(), BTreeSet::from([0])),
+    ]);
+    support.add_used_external_api_facts(
+        &facts, &facts.external_lookup_index(), &representations, &calls,
+        &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &BTreeSet::new(),
+    );
+    for kind in crate::native_charset_coder_provider::Kind::ALL {
+        let owner = rust_name_for_java_named_type(kind.owner());
+        assert!(!support.opaque_types.contains(&owner), "{owner}");
+        assert!(!support.impls.contains_key(&owner), "{owner}");
+        let mut overridden = facts.clone();
+        overridden.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: kind.owner().into(), rust_type_name: "ForeignCoderHeader".into(),
+            reference_identity_method: None, provenance: FactProvenance::UserOverride,
+        });
+        let mut foreign_support = ExternalApiFacadeSupport {
+            native_definition_universe: Some((&overridden, &representations)),
+            ..Default::default()
+        };
+        foreign_support.add_java_type(&kind.java_type());
+        assert!(foreign_support.opaque_types.contains(&owner), "replacement owner keeps its own facade: {owner}");
+    }
+}

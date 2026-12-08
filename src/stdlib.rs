@@ -4,6 +4,8 @@ mod native_url_runtime;
 mod native_buffer_scalar_facts;
 #[path = "native_coder_value_facts.rs"]
 mod native_coder_value_facts;
+#[path = "native_charset_coder_facts.rs"]
+mod native_charset_coder_facts;
 #[cfg(test)]
 #[path = "stdlib_buffer_marks_contracts.rs"]
 mod buffer_marks_contracts;
@@ -1562,6 +1564,7 @@ jdk_exception_catalog! {
         "java.nio.charset.CharacterCodingException" => "java.io.IOException",
         "java.nio.charset.MalformedInputException" => "java.nio.charset.CharacterCodingException",
         "java.nio.charset.UnmappableCharacterException" => "java.nio.charset.CharacterCodingException",
+        "java.nio.charset.CoderMalfunctionError" => "java.lang.Error",
         "java.nio.InvalidMarkException" => "java.lang.IllegalStateException",
         "java.nio.charset.IllegalCharsetNameException" => "java.lang.IllegalArgumentException",
         "java.nio.charset.UnsupportedCharsetException" => "java.lang.IllegalArgumentException",
@@ -4222,6 +4225,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
     }
     native_buffer_scalar_facts::add(facts);
     native_coder_value_facts::add(facts);
+    native_charset_coder_facts::add(facts);
     for owner in ["ByteBuffer", "java.nio.ByteBuffer", "JavaNioByteBuffer"] {
         facts
             .type_capability_overrides
@@ -17238,6 +17242,10 @@ pub mod logger {
     if lossless {
         text.push_str(include_str!("java_coder_result.rs"));
         text.push_str(include_str!("java_coding_error_action.rs"));
+        text.push_str(include_str!("java_charset_coder_base.rs"));
+        text.push_str(include_str!("java_charset_encoder.rs"));
+        text.push_str(include_str!("java_charset_decoder.rs"));
+        text.push_str(include_str!("java_charset_builtin_coder.rs"));
     }
     if charset_alias {
         text.push_str("\npub type Charset = JavaNioCharsetCharset;\n");
@@ -28428,7 +28436,8 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             // API. Suppressing a redundant surface grants no METHOD admission.
             if fact.provenance == FactProvenance::BuiltinExternalModel
                 && receiver_key == original_receiver_key
-                && crate::native_coder_value_provider::selected(receiver_type, facts).is_some()
+                && (crate::native_coder_value_provider::selected(receiver_type, facts).is_some()
+                    || crate::native_charset_coder_provider::selected(receiver_type, facts).is_some())
             { continue; }
             // These exact builtin catalog rows describe the current retained
             // java.util.Date runtime, which already exports its methods. They
@@ -30645,10 +30654,14 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         if self.native_definition_universe.is_some_and(|(facts, _)| {
             !self.source_declared_facade_shadows.contains(name)
                 && !self.source_definition_rust_names.contains(name)
-                && crate::native_coder_value_provider::Kind::ALL.into_iter().any(|kind| {
+                && (crate::native_coder_value_provider::Kind::ALL.into_iter().any(|kind| {
                     name == rust_name_for_java_named_type(kind.owner())
                         && crate::native_coder_value_provider::selected(kind.owner(), facts).is_some()
-                })
+                }) || crate::native_charset_coder_provider::Kind::ALL.into_iter().any(|kind| {
+                    (name == rust_name_for_java_named_type(kind.owner())
+                        || name == kind.physical(false) || name == kind.physical(true))
+                        && crate::native_charset_coder_provider::selected(kind.owner(), facts).is_some()
+                }))
         }) { return false; }
         if self.native_definition_universe.is_some()
             && external_facade_type_is_functional_closure_carrier(name)

@@ -20,6 +20,10 @@ use crate::{
 pub(crate) enum ConstructorStateRole {
     DefaultOpenCause,
     MessageOpenCause,
+    /// AssertionError(Object) specialized only after an independently proved
+    /// final native String operand. Null String becomes the literal "null";
+    /// a String can never supply Throwable cause state.
+    AssertionStringDetailOpenCause,
     /// String.valueOf(Object) supplies detailMessage, while the nullable raw
     /// input is separately retained by IllegalCharsetNameException.
     IllegalCharsetNameOpenCause,
@@ -62,7 +66,8 @@ impl NativeThrowableConstructorStateOperation<'_> {
     /// certification and an enclosing Java effect/propagation policy.
     pub(crate) fn runtime_helper(&self) -> &'static str {
         match self.role {
-            ConstructorStateRole::DefaultOpenCause | ConstructorStateRole::MessageOpenCause => {
+            ConstructorStateRole::DefaultOpenCause | ConstructorStateRole::MessageOpenCause
+                | ConstructorStateRole::AssertionStringDetailOpenCause => {
                 "JavaException::from_open_cause_constructor"
             }
             ConstructorStateRole::IllegalCharsetNameOpenCause => {
@@ -447,6 +452,35 @@ fn source_receiver_repair(
     None
 }
 
+/// A refinement of the same selected constructor STATE contract, not an
+/// Object-detail implementation. The caller must additionally prove that this
+/// exact current operand has the selected physical native String header. The
+/// opaque String owner cannot substitute for that physical/lexical proof.
+pub(crate) fn select_string_assertion_detail<'a>(
+    current: &'a PreparedCurrentConstructorSelection<'a>,
+    facts: &'a FactSet,
+    world: &'a WorldPlan,
+    _string_owner: crate::native_jdk_string::NativeJdkStringOwner,
+) -> NativeThrowableConstructorStateSelection<'a> {
+    match select(current, facts, world) {
+        NativeThrowableConstructorStateSelection::NeedsRepair(
+            NativeThrowableConstructorStateRepair::AssertionObjectDetail { descriptor },
+        ) if descriptor == "(Ljava/lang/Object;)V" => {
+            NativeThrowableConstructorStateSelection::Operation(
+                NativeThrowableConstructorStateOperation {
+                    native_owner: "java.lang.AssertionError",
+                    descriptor: "(Ljava/lang/Object;)V",
+                    role: ConstructorStateRole::AssertionStringDetailOpenCause,
+                    _current: current,
+                    _facts: facts,
+                    _world: world,
+                },
+            )
+        }
+        other => other,
+    }
+}
+
 pub(crate) fn select<'a>(
     current: &'a PreparedCurrentConstructorSelection<'a>,
     facts: &'a FactSet,
@@ -698,8 +732,8 @@ mod tests {
                 ConstructorStateRole::MessageOpenCause => 1,
                 ConstructorStateRole::VirtualCauseTextInitializedCause => 2,
                 ConstructorStateRole::ExplicitMessageInitializedCause => 3,
-                ConstructorStateRole::IllegalCharsetNameOpenCause => {
-                    panic!("the four transparent-role fixture contains no ICNE constructor")
+                ConstructorStateRole::IllegalCharsetNameOpenCause | ConstructorStateRole::AssertionStringDetailOpenCause => {
+                    panic!("the four transparent-role fixture contains no specialized constructor")
                 }
             };
             roles[index] += 1;

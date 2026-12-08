@@ -2308,6 +2308,26 @@ fn infer_expr_shape_with_context_and_external_index(
     ctx: ExprShapeContext<'_>,
     external_index: Option<&ExternalFactLookupIndex<'_>>,
 ) -> RustSlotShape {
+    if let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr
+        && matches!(name.as_str(), "charset" | "detectedCharset" | "detected_charset")
+        && args.is_empty()
+        && let Some(facts) = ctx.facts
+        && !ctx.representations.is_some_and(|reps| reps.world_plan().is_jvm())
+    {
+        // Descend only into the receiver, never re-plan this call. This is a
+        // retained access-header schema, not a Charset factory permission.
+        let parent = infer_expr_shape_with_context_and_external_index(receiver, env, ctx, external_index);
+        if let Some(witness) = crate::native_charset_coder_provider::charset_access_operation(
+            parent.nominal_java_type(), name, args.len(), resolved.as_ref(), env.type_env(), facts,
+        ) {
+            let mut result = RustSlotShape::for_storage(crate::types::nullable_java_type(JavaType::Named {
+                name: "java.nio.charset.Charset".into(), args: vec![],
+            }));
+            result.view = ViewShape::NativeCharsetReference(Box::new(witness));
+            result.native_allocation = parent.native_allocation;
+            return result;
+        }
+    }
     if let Some(actual) = native_throwable_text_result_shape(expr, ctx) { return actual; }
     if let Some(actual) = native_throwable_accessor_result_shape(expr, env, ctx) { return actual; }
     if let Expr::Call { receiver: Some(receiver), name, args, .. } = expr

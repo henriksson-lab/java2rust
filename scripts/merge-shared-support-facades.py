@@ -1653,7 +1653,7 @@ def merge_additive_runtime_registries(variants: list[str]) -> str | None:
     """
     def registration_key(line):
         guard = re.match(
-            r"\s*if (?:let Some\(\w+\) = (?P<downcast>\w+)\.downcast_ref|(?P<test>\w+)\.is)::<",
+            r"\s*if\s+(?:let\s+Some\(\w+\)\s*=\s*(?P<downcast>\w+)\.downcast_ref|(?P<test>\w+)\.is)::<",
             line,
         )
         if guard is None:

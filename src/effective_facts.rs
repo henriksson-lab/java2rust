@@ -735,6 +735,12 @@ impl<'a> EffectiveFacts<'a> {
         if self.native_print_writer_reference_carrier(&ty) { return true; }
         if self.native_date_reference_carrier(&ty) { return true; }
         if self.native_charset_reference_carrier(&ty) { return true; }
+        // Selected coder roots clone an owning header and share lifecycle,
+        // replacement and cursor state. Type spelling or arbitrary Clone alone
+        // does not establish this physical contract.
+        if crate::native_charset_coder_provider::selected_in_env(
+            &ty, &crate::types::TypeEnv::default(), self.facts,
+        ).is_some() { return true; }
         if self.native_url_reference_carrier(&ty) { return true; }
         if self.native_reflection_constructor_reference_carrier(&ty) { return true; }
         // The immutable File wrapper retains a real original Arc. Its finite
@@ -1550,6 +1556,43 @@ mod type_fact_lookup_session_tests {
         assert!(!EffectiveFacts::new(&facts).native_throwable_reference_carrier(&ty));
         assert!(!matches!(EffectiveFacts::new(&facts).owned_recovery_capability_for(&ty),
             OwnedRecoveryCapability::ExplicitClone { .. }), "a replacement does not gain the default runtime clone proof");
+    }
+
+    #[test]
+    fn native_charset_coder_shared_headers_require_current_root_and_lossless_profile() {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        for kind in crate::native_charset_coder_provider::Kind::ALL {
+            let ty = kind.java_type();
+            assert!(!EffectiveFacts::new(&facts).native_shared_reference_carrier(&ty));
+            facts.java_string_identity_representation = true;
+            for ty in [ty.clone(), JavaType::Nullable(Box::new(ty.clone()))] {
+                assert!(EffectiveFacts::new(&facts).native_shared_reference_carrier(&ty));
+            }
+            for name in [format!("foreign.{}", kind.short()), format!("{}<T>", kind.owner())] {
+                assert!(!EffectiveFacts::new(&facts).native_shared_reference_carrier(&crate::parser::parse_hierarchy_type(&name)));
+            }
+            let mut changed = facts.clone();
+            changed.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: kind.owner().into(), rust_type_name: "ReplacementCoder".into(),
+                reference_identity_method: None, provenance: FactProvenance::UserOverride,
+            });
+            assert!(!EffectiveFacts::new(&changed).native_shared_reference_carrier(&ty));
+            let parsed = crate::parser::parse_java_source(&format!("class {} {{}}", kind.short()));
+            let mut leaf_source = facts.clone();
+            leaf_source.extend_from(crate::resolve::declaration_facts_from_program(&parsed.program));
+            assert!(!EffectiveFacts::new(&leaf_source).native_shared_reference_carrier(
+                &crate::parser::parse_hierarchy_type(kind.short())));
+            assert!(EffectiveFacts::new(&leaf_source).native_shared_reference_carrier(&ty),
+                "an unrelated SOURCE leaf does not control the qualified platform owner");
+            // Declaration facts consume namespace-normalized IR; parsing a
+            // package clause alone does not qualify top-level declaration names.
+            let mut canonical = parsed.program.clone();
+            canonical.types[0].name = kind.owner().into();
+            let mut source = facts.clone();
+            source.extend_from(crate::resolve::declaration_facts_from_program(&canonical));
+            assert!(!EffectiveFacts::new(&source).native_shared_reference_carrier(&ty));
+            facts.java_string_identity_representation = false;
+        }
     }
 
     #[test]

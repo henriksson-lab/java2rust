@@ -185,6 +185,25 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
     // retains its original allocation. Its builtin type-map row must not
     // force identity comparisons back to borrowed operands across RHS effects.
     let native_provider = external_original_reference::native_builtin_header(actual, env.type_env(), ctx);
+    // An access-only Charset view retains identity even though it deliberately
+    // supplies no general Object-provider/factory permission. Snapshot its
+    // actual Local/Sync header, rather than the nominal builtin leaf mapping.
+    let charset_namespace = |ty: &JavaType| crate::external_original_reference_provider::selected(
+        crate::types::without_nullable(ty), env.type_env(), ctx.facts,
+    ).is_some_and(crate::external_original_reference_provider::Recipe::is_default_native_charset);
+    let charset_access = !ctx.representations.world_plan().is_jvm()
+        && charset_namespace(&actual.java_ty)
+        && actual.nominal_java_ty.as_ref().is_none_or(charset_namespace)
+        && !java_type_is_in_scope_type_parameter(&actual.java_ty, ctx)
+        && !concrete_java_type_name(crate::types::without_nullable(&actual.java_ty))
+            .is_some_and(|name| {
+                let prefix = name.split('.').next().unwrap_or(name);
+                env.type_env().is_type_parameter_name(name)
+                    || env.type_env().is_type_parameter_name(prefix)
+                    || env.type_env().local_type_prefix_blocks(prefix)
+            })
+        && crate::native_charset_coder_provider::charset_reference_slot_rust_type(actual, ctx.facts)
+            .is_some_and(|ty| !emit::emit_type(&ty).contains("compile_error!"));
     // Other external mappings own their reference protocol, even when their
     // selected Rust type happens to look like a built-in header or Arc.
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
@@ -199,7 +218,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
             .is_some()
             || effective.external_crate_rust_type_name_for(name).is_some()
             || crate::native_jdk_string::replacement_backend_selected(name, &effective)
-    }) && !native_provider {
+    }) && !native_provider && !charset_access {
         return None;
     }
     let mut owned = actual.clone();
@@ -340,6 +359,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
         });
     if !(canonical
         || native_file
+        || charset_access
         || native_spliterator
         || source_throwable_union
         || native_throwable
@@ -1117,6 +1137,48 @@ mod source_interface_array_identity_contracts {
 #[cfg(test)]
 mod native_provider_snapshot_contracts {
     use super::*;
+
+    #[test]
+    fn charset_access_identity_snapshots_preserve_domain_without_object_provider_grants() {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.java_string_identity_representation = true;
+        let ctx = tests::lower_test_ctx_with_facts(facts);
+        let env = ShapeEnv::new();
+        for sync in [false, true] {
+            for nullable in [false, true] {
+                let mut actual = RustSlotShape::for_storage(crate::parser::parse_type("java.nio.charset.Charset"));
+                actual.view = ViewShape::NativeCharsetReference(Box::new(
+                    crate::native_charset_coder_provider::CharsetReferenceWitness::selected(ctx.facts).unwrap()));
+                actual.native_allocation = crate::storage_strategy::StoragePlacement::new(false, false, sync);
+                if nullable { actual.java_ty = crate::types::nullable_java_type(actual.java_ty); }
+                assert!(external_original_reference::header(&actual, env.type_env(), ctx).is_none(),
+                    "identity retention must not grant an original Object provider");
+                for ownership in [OwnershipShape::Owned, OwnershipShape::SharedBorrow, OwnershipShape::MutableBorrow] {
+                    actual.ownership = ownership;
+                    let Some(Retain::Header { header, .. }) = plan(&actual, &env, ctx) else {
+                        panic!("access view must retain its actual header: {actual:?}");
+                    };
+                    assert_eq!(emit::emit_type(&header), if sync { "JavaSyncCharset" } else { "JavaLocalCharset" });
+                }
+                for name in ["java.nio.charset.Charset", "java"] {
+                    let mut binder = env.clone();
+                    binder.insert_type_param_declaration(name, None);
+                    assert!(plan(&actual, &binder, ctx).is_none());
+                }
+                let mut short = actual.clone();
+                short.java_ty = crate::parser::parse_type("Charset");
+                if nullable { short.java_ty = crate::types::nullable_java_type(short.java_ty); }
+                let mut foreign = env.clone();
+                foreign.insert_static_type_alias("Charset", "foreign.Charset");
+                assert!(plan(&short, &foreign, ctx).is_none());
+                let mut nominal = actual.clone();
+                nominal.nominal_java_ty = Some(crate::parser::parse_type("Charset"));
+                assert!(plan(&nominal, &foreign, ctx).is_none());
+                actual.dispatch = DispatchShape::ErasedObject;
+                assert!(plan(&actual, &env, ctx).is_none());
+            }
+        }
+    }
 
     #[test]
     fn current_native_provider_aliases_retain_owning_slots_and_refuse_replacements() {

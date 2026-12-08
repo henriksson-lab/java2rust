@@ -399,6 +399,68 @@ fn main() {
             self.assertEqual(result.returncode, 0, result.stderr)
             subprocess.run([str(binary)], check=True)
 
+class SealedInputAssemblyTests(unittest.TestCase):
+    def test_flat_private_seal_moves_with_owning_domain_protocol(self):
+        runtime = """
+use crate::*;
+#[derive(Clone)]
+pub struct Local(std::sync::Arc<usize>);
+#[derive(Clone)]
+pub struct Sync(std::sync::Arc<usize>);
+trait NativeInputSeal {}
+impl NativeInputSeal for Local {}
+impl NativeInputSeal for Sync {}
+pub trait LocalInput: NativeInputSeal { fn into_local(self) -> Local; }
+impl LocalInput for Local { fn into_local(self) -> Local { self } }
+impl LocalInput for Sync { fn into_local(self) -> Local { Local(self.0) } }
+pub fn local<T: LocalInput>(value: T) -> Local { value.into_local() }
+pub fn synchronized(value: Sync) -> Sync { value }
+pub fn pair() -> (Local, Sync) { let data=std::sync::Arc::new(7); (Local(data.clone()), Sync(data)) }
+pub fn same(left: &Local, right: &Sync) -> bool { std::sync::Arc::ptr_eq(&left.0, &right.0) }
+"""
+        with tempfile.TemporaryDirectory(prefix="java-flat-input-seal-") as temp:
+            root = Path(temp)
+            generated = root / "generated"
+            generated.mkdir()
+            for name in ("UseA", "UseB"):
+                (generated / (name + ".rs")).write_text(runtime + f"\npub struct {name};\n")
+            shared = root / "shared.rs"
+            result = subprocess.run([
+                "python3", str(SCRIPT), "--generated-dir", str(generated),
+                "--shared-support", str(shared), "--shared-types", str(root / "types.tsv"),
+                "--conflicts", str(root / "conflicts.tsv"),
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            emitted = shared.read_text()
+            self.assertEqual(emitted.count("trait NativeInputSeal"), 1)
+            self.assertNotIn("pub trait NativeInputSeal", emitted)
+            for owner in ("Local", "Sync"):
+                self.assertEqual(emitted.count("impl NativeInputSeal for " + owner), 1)
+            self.assertNotIn("impl<T> NativeInputSeal", emitted)
+            source = root / "support.rs"
+            source.write_text('include!("shared.rs");\n#[path="generated/UseA.rs"] mod a;\n#[path="generated/UseB.rs"] mod b;\npub use a::{local, synchronized, pair, same};\n')
+            library = root / "libsealed_support.rlib"
+            result = subprocess.run(["rustc", "--edition=2024", "--crate-type=rlib", "--crate-name=sealed_support", str(source), "-o", str(library)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            positive = root / "positive.rs"
+            positive.write_text('fn main(){ let (local,sync)=sealed_support::pair(); let first=sealed_support::local(local); let second=sealed_support::local(sync.clone()); assert!(sealed_support::same(&first,&sync)); assert!(sealed_support::same(&second,&sync)); let _=sealed_support::synchronized(sync); }\n')
+            binary = root / "positive"
+            result = subprocess.run(["rustc", "--edition=2024", str(positive), "--extern", "sealed_support=" + str(library), "-o", str(binary)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            subprocess.run([str(binary)], check=True)
+            negatives = {
+                "outside": 'struct Outside; impl sealed_support::LocalInput for Outside { fn into_local(self)->sealed_support::Local { panic!() } } fn main(){}',
+                "private": 'struct Outside; impl sealed_support::NativeInputSeal for Outside {} fn main(){}',
+                "promote": 'fn main(){ let (local,_)=sealed_support::pair(); let _=sealed_support::synchronized(local); }',
+            }
+            for name, body in negatives.items():
+                with self.subTest(name=name):
+                    path = root / (name + ".rs")
+                    path.write_text(body)
+                    result = subprocess.run(["rustc", "--edition=2024", str(path), "--extern", "sealed_support=" + str(library), "-o", str(root / name)], capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("NativeInputSeal" if name != "promote" else "mismatched types", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

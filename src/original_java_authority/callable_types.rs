@@ -81,7 +81,8 @@ fn selected_graph(row:&OwnedType,written:&JavaType,diamond:bool)->Option<Origina
 }
 macro_rules! type_stage {($trace:ident,$($arg:tt)*)=>{#[cfg(test)]{$trace.stage=format!($($arg)*);}};}
 fn join_body(index:&OriginalSyntaxIndex,body:&Block,syntax:&crate::parser::InitializerSyntax,
-    roles:&[&OwnedType],binders:&[&OwnedBinder],context:&OriginalExecutableContext)->Option<BodySelection>{
+    roles:&[&OwnedType],binders:&[&OwnedBinder],context:&OriginalExecutableContext,
+    ancillary_catch_ranges:&[(usize,usize)])->Option<BodySelection>{
         #[cfg(test)] let mut trace=TypeTrace::new(format!("raw callable {context:?}"));
         let mut expressions=Vec::new();let mut locals=Vec::new();let mut enhanced=Vec::new();
         paths::sites(body,&mut|path,site|match site{
@@ -92,7 +93,7 @@ fn join_body(index:&OriginalSyntaxIndex,body:&Block,syntax:&crate::parser::Initi
         if expressions.len()!=syntax.expressions.len()||locals.len()!=syntax.locals.len(){return None;}
         let boundaries=OriginalUtf16BoundaryIndex::new(&index.unit);
         let byte_range=|r:(usize,usize)|Some((boundaries.byte(r.0)?,boundaries.byte(r.1)?));
-        let mut used=std::collections::BTreeSet::new();let mut types=Vec::new();let mut qualifiers=Vec::new();let mut written_ranges=Vec::new();
+        let mut used=std::collections::BTreeSet::new();let mut types=Vec::new();let mut qualifiers=Vec::new();let mut written_ranges=ancillary_catch_ranges.to_vec();
         for ((path,current),raw) in locals.into_iter().zip(&syntax.locals) {
             type_stage!(trace,"local raw image path={path:?} written={:?}",raw.written);
             if current!=&raw.declaration{return None;}
@@ -231,7 +232,10 @@ pub(super) fn collect(environment:&VerifiedOriginalEnvironment,path:&Path,index:
             || names.original_declaration.as_ref().is_none_or(|owner| !owner.matches_type_declaration(declaring))) {continue;}
         let roles=environment.callable_types.iter().filter(|r|r.source==path&&r.block_utf16==scope.body).collect::<Vec<_>>();
         let binders=environment.callable_binders.iter().filter(|r|r.source==path&&r.block_utf16==scope.body).collect::<Vec<_>>();
-        if let Some(selected)=join_body(index,body,&syntax,&roles,&binders,&OriginalExecutableContext::NamedCallable(origin.clone())){selections.push(CallableBodySelection{original:member.clone(),origin:origin.clone(),selected});#[cfg(test)]{trace.success=true;}}
+        // Catch TYPEs have a separate exact TYPE_BIND proof. Only that
+        // product can cover package fragments absent from the executable AST.
+        let catch_ranges=super::catch_types::ancillary_type_ranges(environment,path,member,&scope.owner).unwrap_or_default();
+        if let Some(selected)=join_body(index,body,&syntax,&roles,&binders,&OriginalExecutableContext::NamedCallable(origin.clone()),&catch_ranges){selections.push(CallableBodySelection{original:member.clone(),origin:origin.clone(),selected});#[cfg(test)]{trace.success=true;}}
     }
     selections
 }

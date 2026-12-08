@@ -19,8 +19,29 @@ struct Packet {
     charsets: Vec<OriginalClassRow>,
     throwables: Vec<OriginalClassRow>,
     coder_values: Vec<OriginalClassRow>,
+    builtin_coders: Vec<OriginalClassRow>,
     date: OriginalClassRow,
 }
+
+// Finite observed builtin classes, not an execution or initialization grant.
+const BUILTIN_CODER_CLASSES: &[(&str, &str)] = &[
+    ("java.nio.charset.CharsetDecoder", "java.lang.Object"),
+    ("java.nio.charset.CharsetEncoder", "java.lang.Object"),
+    ("sun.nio.cs.ISO_8859_1$Decoder", "java.nio.charset.CharsetDecoder"),
+    ("sun.nio.cs.ISO_8859_1$Encoder", "java.nio.charset.CharsetEncoder"),
+    ("sun.nio.cs.US_ASCII$Decoder", "java.nio.charset.CharsetDecoder"),
+    ("sun.nio.cs.US_ASCII$Encoder", "java.nio.charset.CharsetEncoder"),
+    ("sun.nio.cs.UTF_16$Decoder", "sun.nio.cs.UnicodeDecoder"),
+    ("sun.nio.cs.UTF_16$Encoder", "sun.nio.cs.UnicodeEncoder"),
+    ("sun.nio.cs.UTF_16BE$Decoder", "sun.nio.cs.UnicodeDecoder"),
+    ("sun.nio.cs.UTF_16BE$Encoder", "sun.nio.cs.UnicodeEncoder"),
+    ("sun.nio.cs.UTF_16LE$Decoder", "sun.nio.cs.UnicodeDecoder"),
+    ("sun.nio.cs.UTF_16LE$Encoder", "sun.nio.cs.UnicodeEncoder"),
+    ("sun.nio.cs.UTF_8$Decoder", "java.nio.charset.CharsetDecoder"),
+    ("sun.nio.cs.UTF_8$Encoder", "java.nio.charset.CharsetEncoder"),
+    ("sun.nio.cs.UnicodeDecoder", "java.nio.charset.CharsetDecoder"),
+    ("sun.nio.cs.UnicodeEncoder", "java.nio.charset.CharsetEncoder"),
+];
 
 struct ClassDeclaration {
     module: &'static str,
@@ -294,6 +315,23 @@ fn parse(data: &'static str, registry: &str, exceptions: &[&str]) -> Result<Pack
             parents: Box::leak(found.into_iter().collect::<Vec<_>>().into_boxed_slice()),
         });
     }
+    let mut builtin_coders = Vec::new();
+    for &(name, parent) in BUILTIN_CODER_CLASSES {
+        let declaration = declarations.get(name).ok_or("missing original builtin coder class")?;
+        if declaration.module != "java.base" || declaration.loader != "bootstrap"
+            || declaration.interface || declaration.superclass != parent
+            || !declaration.interfaces.is_empty()
+        { return Err("builtin coder original class edge/origin differs".into()); }
+        let mut found = BTreeSet::new();
+        closure(name, &declarations, &mut BTreeSet::new(), &mut found)?;
+        used.insert(name);
+        used.extend(found.iter().copied());
+        builtin_coders.push(OriginalClassRow {
+            canonical_name: name, actual_class: name,
+            module: declaration.module, loader: declaration.loader,
+            parents: Box::leak(found.into_iter().collect::<Vec<_>>().into_boxed_slice()),
+        });
+    }
     if used != declarations.keys().copied().collect() {
         return Err("native class declaration census exceeds original closure".into());
     }
@@ -301,6 +339,7 @@ fn parse(data: &'static str, registry: &str, exceptions: &[&str]) -> Result<Pack
         charsets: charsets.into_values().collect(),
         throwables: throwables.into_values().collect(),
         coder_values,
+        builtin_coders,
         date: date.clone(),
     })
 }
@@ -325,6 +364,9 @@ pub(crate) fn throwable_rows() -> &'static [OriginalClassRow] {
 }
 pub(crate) fn coder_value_rows() -> &'static [OriginalClassRow] {
     &packet().coder_values
+}
+pub(crate) fn builtin_coder_rows() -> &'static [OriginalClassRow] {
+    &packet().builtin_coders
 }
 pub(crate) fn date_row() -> &'static OriginalClassRow {
     &packet().date
@@ -371,7 +413,8 @@ mod tests {
     fn exact_original_packet_retains_profiles_origins_ancestry_and_provenance() {
         let parsed = parse(DATA, REGISTRY, &exceptions()).unwrap();
         assert_eq!(parsed.charsets.len(), 173);
-        assert_eq!(parsed.throwables.len(), 82);
+        assert_eq!(parsed.throwables.len(), 83);
+        assert_eq!(parsed.builtin_coders.len(), 16);
         assert_eq!(parsed.coder_values.len(), 2);
         for value in &parsed.coder_values {
             assert_eq!((value.module, value.loader), ("java.base", "bootstrap"));
@@ -412,7 +455,7 @@ mod tests {
         );
         assert_eq!(charset_runtime_classes().len(), 173);
         assert_eq!(date_row().actual_class, "java.util.Date");
-        assert_eq!(throwable_rows().len(), 82);
+        assert_eq!(throwable_rows().len(), 83);
         let invalid_mark = parsed
             .throwables
             .iter()
@@ -460,6 +503,28 @@ mod tests {
         let support = runtime_support();
         assert!(support.contains("\"UTF-8\" => (\"sun.nio.cs.UTF_8\""));
         assert!(!support.contains("Class.forName") && !support.contains("ClassNotFoundException"));
+    }
+
+    #[test]
+    fn builtin_coder_metadata_requires_exact_edges_origins_and_complete_closure() {
+        let parsed = parse(DATA, REGISTRY, &exceptions()).unwrap();
+        for (name, parent) in BUILTIN_CODER_CLASSES {
+            let row = parsed.builtin_coders.iter().find(|row| row.actual_class == *name).unwrap();
+            assert_eq!((row.module, row.loader), ("java.base", "bootstrap"));
+            assert!(row.parents.contains(parent), "{name}");
+            assert!(row.parents.contains(&"java.lang.Object"), "{name}");
+            let declaration = DATA.lines().find(|line| line.starts_with(&format!("CLASS\t{name}\t"))).unwrap();
+            for altered in [
+                DATA.replace(&format!("{declaration}\n"), ""),
+                DATA.replace(declaration, &declaration.replace("java.base\tbootstrap", "jdk.charsets\tplatform")),
+                DATA.replace(declaration, &declaration.replacen(&format!("\t{parent}\t"), "\tjava.lang.String\t", 1)),
+            ] {
+                assert!(parse(Box::leak(altered.into_boxed_str()), REGISTRY, &exceptions()).is_err(), "{name}");
+            }
+        }
+        let malfunction = parsed.throwables.iter().find(|row| row.actual_class == "java.nio.charset.CoderMalfunctionError").unwrap();
+        assert!(malfunction.parents.contains(&"java.lang.Error"));
+        assert!(!malfunction.parents.contains(&"java.lang.Exception"));
     }
 
     #[test]

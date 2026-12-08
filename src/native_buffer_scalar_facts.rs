@@ -38,6 +38,34 @@ pub(super) fn add(facts: &mut FactSet) {
                     arg_count: Some(0), returns_result: false,
                     provenance: FactProvenance::BuiltinExternalModel,
                 });
+                install(facts, owner, runtime, "limit", "set_limit",
+                    vec![PrimitiveType::Int], buffer.clone(), true, &["IllegalArgumentException"]);
+                for (method, rust, returned) in [
+                    ("limit", "limit", JavaType::Primitive(PrimitiveType::Int)),
+                    ("capacity", "capacity", JavaType::Primitive(PrimitiveType::Int)),
+                    ("isReadOnly", "is_read_only", JavaType::Primitive(PrimitiveType::Boolean)),
+                    ("duplicate", "duplicate", buffer.clone()),
+                    ("asReadOnlyBuffer", "as_read_only_buffer", buffer.clone()),
+                    ("clear", "clear", buffer.clone()),
+                ] {
+                    let mut effect = jdk_instance_api_fact(owner, method, 0, returned);
+                    effect.parameter_patterns = Some(vec![]);
+                    if method == "clear" {
+                        effect.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
+                        effect.role = ExternalApiRole::FluentMutator;
+                    }
+                    facts.external_api_effect_facts.push(effect);
+                    let mut abi = rust_stdlib_method_abi(owner, method, 0,
+                        &format!("CharBuffer::{rust}"), vec![], FacadeSlot::Owned);
+                    abi.key = CallableKey::method_with_params((*owner).to_string(), method.to_string(),
+                        Staticness::Unknown, vec![]);
+                    facts.facade_abi_facts.push(abi);
+                    facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {
+                        receiver_type: Some((*owner).into()), method_name: method.into(),
+                        arg_count: Some(0), returns_result: false,
+                        provenance: FactProvenance::BuiltinExternalModel,
+                    });
+                }
             }
         }
     }

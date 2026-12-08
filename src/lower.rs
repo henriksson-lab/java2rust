@@ -2,6 +2,8 @@
 mod native_reflection_emission;
 #[path = "lower_native_coder_values.rs"]
 mod native_coder_values;
+#[path = "lower_native_charset_coders.rs"]
+mod native_charset_coders;
 #[path = "lower_jvm_component.rs"]
 mod jvm_component_emission;
 #[path = "lower_jvm_world_ops.rs"]
@@ -41648,6 +41650,7 @@ fn lower_expr_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value, _)) = native_charset_coders::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_coder_values::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_charset_text::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_throwable_text::lower(expr, env, ctx, refinements) { return value; }
@@ -44745,7 +44748,8 @@ fn lower_erased_object_cast_to_reference_carrier(
         ctx.representations.storage_placement_for(target_name),
     );
     let runtime_type = if let Some(recipe) = external_recipe {
-        recipe.physical_owner()
+        recipe.charset_coder().map(|coder| coder.physical(actual_shape.native_allocation.sync()).to_string())
+            .unwrap_or_else(|| recipe.physical_owner())
     } else if let Some(runtime_type) = string_runtime_type {
         runtime_type
     } else if crate::effective_facts::EffectiveFacts::new(ctx.facts)
@@ -44798,7 +44802,8 @@ fn lower_erased_object_cast_to_reference_carrier(
             erased_object_downcast_ref_projection(RustExpr::Var("value".into()), &runtime_type);
         let copied = receiver_method_call_projection_exact(downcast, "cloned", vec![]);
         let checked = if let Some(recipe) = external_recipe {
-            let path = crate::external_original_reference_runtime::checked_cast_path(recipe, ctx.facts)?;
+            let path = crate::external_original_reference_runtime::checked_cast_path_for_domain(
+                recipe, ctx.facts, produced.as_ref().is_some_and(|shape| shape.native_allocation.sync()))?;
             function_call_projection(RustExpr::path([path]), vec![RustExpr::Var("value".into())])
         } else if native_constructor { function_call_projection(RustExpr::path(["java_checked_native_constructor_cast"]), vec![RustExpr::Var("value".into())]) }
         else if native_number { checked_number(RustExpr::Var("value".into())) }
@@ -44826,7 +44831,8 @@ fn lower_erased_object_cast_to_reference_carrier(
         )));
     }
     if let Some(recipe) = external_recipe {
-        let path = crate::external_original_reference_runtime::checked_cast_path(recipe, ctx.facts)?;
+        let path = crate::external_original_reference_runtime::checked_cast_path_for_domain(
+                recipe, ctx.facts, produced.as_ref().is_some_and(|shape| shape.native_allocation.sync()))?;
         return Some(record(apply_result_value_policy_from_ctx(function_call_projection(
             RustExpr::path([path]), vec![force_shared_borrow_projection(lowered)],
         ), ctx)));
@@ -71461,6 +71467,7 @@ fn preferred_planned_or_external_call_result_shape(
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
     if let Some(actual) = native_charset_builtin::shape(expr, ctx) { return Some(actual); }
+    if let Some(actual) = native_charset_coders::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_coder_values::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_charset_text::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_throwable_text::shape(expr, ctx) {
@@ -71577,6 +71584,7 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = native_charset_coders::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_coder_values::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_charset_builtin::shape(expr, ctx) { return actual; }
     if let Some(actual) = native_charset_text::shape(expr, env, ctx) { return actual; }
@@ -97695,6 +97703,11 @@ fn lower_expr_for_slot_with_refinements_impl(
         .or_else(|| native_primitive_array_cast::lower_factory(expr, env, ctx, refinements))
         .or_else(|| native_primitive_array_cast::lower_copy(expr, env, ctx, refinements))
     { return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts); }
+    if let Some((value, actual)) = slot_target_shape(&slot)
+        .and_then(|target| native_charset_coders::lower_for_slot(expr, env, ctx, refinements, target))
+        .or_else(|| native_charset_coders::lower(expr, env, ctx, refinements)) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some((value, actual)) = native_coder_values::lower(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
@@ -100744,6 +100757,12 @@ fn erased_producer_result_projection(
     if crate::native_stream_reference_plan::selected_base(ty, env.type_env(), ctx.facts)
         && rust_type == "InputStream"
         && let Some(path) = crate::external_original_reference_runtime::native_input_stream_cast_path(ctx.facts)
+    { return format!("{path}(&__java_erased)"); }
+    if let Some(recipe) = external_original_reference::cast_recipe(ty, env.type_env(), ctx)
+        && let Some(coder) = recipe.charset_coder()
+        && rust_type == coder.physical(cast_shape.native_allocation.sync())
+        && let Some(path) = crate::external_original_reference_runtime::checked_cast_path_for_domain(
+            recipe, ctx.facts, cast_shape.native_allocation.sync())
     { return format!("{path}(&__java_erased)"); }
     if let Some(recipe) = external_original_reference::cast_recipe(ty, env.type_env(), ctx)
         && (recipe.is_default_native_file_input_stream() || recipe.is_default_native_unix_path() || recipe.is_default_native_date() || recipe.is_default_native_url() || recipe.is_default_native_byte_buffer() || recipe.is_default_native_charset()) && recipe.matches_emitted_owner(rust_type)

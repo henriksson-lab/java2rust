@@ -87,6 +87,28 @@ pub(super) fn transport(
     Some((owned, borrowed))
 }
 
+/// A shared producer/static-owner receipt, never inferred from the requested
+/// String destination. Every branch is independently checked in full scope.
+pub(super) fn aggregate(
+    arg: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+) -> Option<crate::reference_aggregate_join::PlannedJoin> {
+    let joined = crate::reference_aggregate_join::plan(
+        arg,
+        env.type_env(),
+        ctx.facts,
+        ctx.representations,
+        |leaf| {
+            let actual = physical_call_value_shape(leaf, env, ctx);
+            transport(&actual, env, ctx)?;
+            Some(actual)
+        },
+    )?;
+    joined.native_string_owner()?;
+    Some(joined)
+}
+
 pub(super) fn lower(
     arg: &Expr,
     env: &ShapeEnv,
@@ -95,7 +117,14 @@ pub(super) fn lower(
 ) -> Option<RustExpr> {
     let actual = physical_call_value_shape(arg, env, ctx);
     let (produced, _) = transport(&actual, env, ctx)?;
-    let value = lower_expr_with_refinements(arg, env, ctx, refinements);
+    let value = if let Some(joined) = aggregate(arg, env, ctx) {
+        // Reuse the established destination-aware branch/Result protocol.
+        // Untyped lowering would join Header and Option<Header> incorrectly.
+        lower_owned_native_string_reference_value(arg, &joined.owning_shape, env, ctx, refinements)
+            .0
+    } else {
+        lower_expr_with_refinements(arg, env, ctx, refinements)
+    };
     let value = apply_result_propagation_policy_from_ctx(value, arg, env, ctx);
     // Loan the complete transport, including Option<&mut Header>: moving a
     // mutable loan into this match would prevent a later use of its local.

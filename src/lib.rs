@@ -13,6 +13,7 @@ mod jvm_assignment_boundary;
 mod jvm_operation_plan;
 mod native_url_constructor;
 mod native_coder_value_provider;
+mod native_charset_coder_provider;
 mod jvm_existing_receiver;
 mod jvm_constructor_actions;
 mod jvm_source_scaffold;

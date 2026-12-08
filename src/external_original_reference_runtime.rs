@@ -67,7 +67,8 @@ pub(crate) fn inventory(facts: &FactSet) -> Vec<Recipe<'_>> {
             owners.insert(recipe.owner().into(), recipe);
         }
     }
-    let url = JavaType::Named {name: "java.net.URL".into(), args: vec![]};
+    let url = JavaType::Named {name: "java.net.URL".into(), args: vec![],
+    };
     if let Some(recipe) = external_original_reference_provider::selected(&url, &env, facts) {
         if recipe.is_default_native_url() {
             owners.insert(recipe.owner().into(), recipe);
@@ -93,13 +94,15 @@ pub(crate) fn inventory(facts: &FactSet) -> Vec<Recipe<'_>> {
             owners.insert(recipe.owner().into(), recipe);
         }
     }
-    let byte_buffer = JavaType::Named { name: "java.nio.ByteBuffer".into(), args: vec![] };
+    let byte_buffer = JavaType::Named { name: "java.nio.ByteBuffer".into(), args: vec![],
+    };
     if let Some(recipe) = external_original_reference_provider::selected(&byte_buffer, &env, facts) {
         if recipe.is_default_native_byte_buffer() {
             owners.insert(recipe.owner().into(), recipe);
         }
     }
-    let charset = JavaType::Named { name: "java.nio.charset.Charset".into(), args: vec![] };
+    let charset = JavaType::Named { name: "java.nio.charset.Charset".into(), args: vec![],
+    };
     if let Some(recipe) = external_original_reference_provider::selected(&charset, &env, facts) {
         if recipe.is_default_native_charset() {
             owners.insert(recipe.owner().into(), recipe);
@@ -112,15 +115,40 @@ pub(crate) fn inventory(facts: &FactSet) -> Vec<Recipe<'_>> {
             }
         }
     }
+    for kind in crate::native_charset_coder_provider::Kind::ALL {
+        if let Some(recipe) =
+            external_original_reference_provider::selected(&kind.java_type(), &env, facts)
+        {
+            if recipe.charset_coder().is_some() {
+                owners.insert(recipe.owner().into(), recipe);
+            }
+        }
+    }
+    let endpoints = |recipe: Recipe<'_>| {
+        if let Some(coder) = recipe.charset_coder() {
+            vec![
+                coder.physical(false).to_owned(),
+                coder.physical(true).to_owned(),
+            ]
+        } else {
+            vec![recipe.physical_owner()]
+        }
+    };
     for recipe in owners.values() {
-        physical
-            .entry(recipe.physical_owner())
+        for endpoint in endpoints(*recipe) {
+            physical
+            .entry(endpoint)
             .or_default()
             .insert(recipe.owner().to_owned());
     }
+    }
     owners
         .into_values()
-        .filter(|recipe| physical[&recipe.physical_owner()].len() == 1)
+        .filter(|recipe| {
+            endpoints(*recipe)
+                .iter()
+                .all(|endpoint| physical[endpoint].len() == 1)
+        })
         .collect()
 }
 
@@ -137,6 +165,7 @@ pub(crate) fn inventory_for_emission(facts: &FactSet, platform_facades: bool) ->
                     || recipe.is_default_native_print_writer()
                     || recipe.is_default_native_byte_buffer()
                     || recipe.is_default_native_charset()
+                    || recipe.charset_coder().is_some()
                     || recipe.is_default_native_date()
                     || recipe.is_default_native_url())
         })
@@ -177,8 +206,27 @@ pub(crate) fn factory_path(
             )
         })
 }
+pub(crate) fn checked_cast_path_for_domain(recipe: Recipe<'_>, facts: &FactSet,
+    synchronized: bool,
+) -> Option<String> {
+    factory_path(recipe, facts, synchronized).map(|_| {
+        format!(
+            "{}_{}",
+            stem(recipe),
+            if synchronized && recipe.charset_coder().is_some() {
+                "cast_sync"
+            } else {
+                "cast"
+            }
+        )
+    })
+}
+pub(crate) fn type_test_method(recipe: Recipe<'_>, facts: &FactSet) -> Option<String> {
+    recipe.charset_coder()?;
+    factory_path(recipe, facts, false).map(|_| format!("{}_is_instance", stem(recipe)))
+}
 pub(crate) fn checked_cast_path(recipe: Recipe<'_>, facts: &FactSet) -> Option<String> {
-    factory_path(recipe, facts, false).map(|_| format!("{}_cast", stem(recipe)))
+    checked_cast_path_for_domain(recipe, facts, false)
 }
 /// A finite base-view cast requires both the actual native base ABI and the
 /// selected descriptor-backed original provider. It is not a base provider.
@@ -217,6 +265,10 @@ pub(crate) struct Registries {
 pub(crate) fn registries(facts: &FactSet, platform_facades: bool) -> Registries {
     let mut out = Registries::default();
     for recipe in inventory_for_emission(facts, platform_facades) {
+        if let Some(coder) = recipe.charset_coder() {
+            coder_registries(&mut out, recipe, coder);
+            continue;
+        }
         let ty = recipe.physical_owner();
         let stem = stem(recipe);
         out.local_header.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Some({stem}_local(value.{}())); }}", recipe.operations().original));
@@ -327,6 +379,9 @@ pub fn __java_native_input_stream_cast<B:JavaErasedObjectBorrow+?Sized>(value:&B
     )
 }
 fn support(recipe: Recipe<'_>, facts: &FactSet) -> String {
+    if let Some(coder) = recipe.charset_coder() {
+        return coder_support(recipe, coder);
+    }
     let ty = recipe.physical_owner();
     let stem = stem(recipe);
     let op = recipe.operations();
@@ -614,3 +669,125 @@ mod byte_buffer_contracts {
         assert!(!registries(&facts, false).class.contains("JavaNioByteBuffer"));
     }
 }
+
+// A logical coder has two owning operation views. Neither the Rust local
+// wrapper's current auto-traits nor its Java Class is a synchronized receipt.
+fn coder_registries(
+    out: &mut Registries,
+    recipe: Recipe<'_>,
+    coder: crate::native_charset_coder_provider::Recipe,
+) {
+    let stem = stem(recipe);
+    for sync in [false, true] {
+        let ty = coder.physical(sync);
+        let suffix = if sync { "_sync" } else { "" };
+        out.local_header.push_str(&format!("\n if let Some(value)=value.downcast_ref::<{ty}>() {{ return Some({stem}_local(value.java_original_reference())); }}"));
+        if sync {
+            out.sync_header.push_str(&format!("\n if let Some(value)=value.downcast_ref::<{ty}>() {{ return Some({stem}_sync(value.java_sync_original_reference())); }}"));
+        }
+        out.identity.push_str(&format!("\n if let Some(value)=self.downcast_ref::<{ty}>() {{ return JavaReferenceIdentity::java_reference_identity(value); }}"));
+        out.optional_identity.push_str(&format!("\n if let Some(value)=value.downcast_ref::<{ty}>() {{ return Some(JavaReferenceIdentity::java_reference_identity(value)); }}"));
+        out.clone.push_str(&format!("\n if let Some(value)=value.downcast_ref::<{ty}>() {{ return Box::new({stem}_local(value.java_original_reference())); }}"));
+        out.class.push_str(&format!("\n if let Some(value)=value.downcast_ref::<{ty}>() {{ return Some({stem}_class{suffix}(value)); }}"));
+        out.text.push_str(&format!("\n if let Some(value)=value.downcast_ref::<{ty}>() {{ return {stem}_text{suffix}(value); }}"));
+        out.checked_text.push_str(&format!("\n if let Some(value)=value.downcast_ref::<{ty}>() {{ return Some(Ok(Some({stem}_text{suffix}(value)))); }}"));
+        out.equals.push_str(&format!("\n if let Some(value)=left.downcast_ref::<{ty}>() {{ return JavaObjectEqualsDispatch::Ready({stem}_equals{suffix}(value,right)); }}"));
+        out.hash.push_str(&format!("\n if let Some(value)=value.downcast_ref::<{ty}>() {{ return Ok(value.java_object_hash_code()); }}"));
+    }
+}
+fn coder_support(
+    recipe: Recipe<'_>,
+    coder: crate::native_charset_coder_provider::Recipe,
+) -> String {
+    let stem = stem(recipe);
+    let local = coder.physical(false);
+    let sync = coder.physical(true);
+    let owner = coder.owner();
+    let allowed = match recipe.runtime_class_policy() {
+        external_original_reference_provider::RuntimeClassPolicy::Finite(classes) => classes
+            .iter()
+            .map(|name| format!("{name:?}"))
+            .collect::<Vec<_>>()
+            .join(","),
+        _ => unreachable!("finite builtin coder class receipt"),
+    };
+    let mut out = String::new();
+    for synchronized in [false, true] {
+        let ty = coder.physical(synchronized);
+        let suffix = if synchronized { "_sync" } else { "" };
+        let carrier = if synchronized {
+            "JavaSyncErasedReference"
+        } else {
+            "JavaErasedValue"
+        };
+        let domain = if synchronized { "sync" } else { "local_owned" };
+        out.push_str(&format!(r#"
+impl JavaErasedObjectBorrow for {ty} {{ fn java_erased_object_borrow(&self)->&dyn std::any::Any {{ self }} }}
+impl JavaHashCode for {ty} {{ fn java_hash_code_result(&self)->Result<i32,JavaException> {{ Ok(self.java_object_hash_code()) }} }}
+impl JavaObjectEquals for {ty} {{ fn java_object_equals_result(&self,other:Option<&dyn std::any::Any>)->Result<bool,JavaException> {{ {stem}_equals{suffix}(self,other) }} }}
+fn {stem}_class{suffix}(original:&{ty})->JavaClass<()> {{
+ assert!([{allowed}].contains(&original.java_original_class_name()),"selected builtin coder original Class ABI");
+ java_provider_runtime_class(original.java_original_class_name(),original.java_original_class_parents()).unwrap_or_else(|error|std::panic::panic_any(error))
+}}
+fn {stem}_text{suffix}(original:&{ty})->JavaLogicalString {{ original.java_object_to_string() }}
+fn {stem}_equals{suffix}(original:&{ty},other:Option<&dyn std::any::Any>)->Result<bool,JavaException> {{
+ let Some(other)=other else {{ return Ok(false); }};
+ let other=java_erased_equals_native_payload(other);
+ if let Some(other)=other.downcast_ref::<{local}>() {{ return Ok(original.java_reference_identity()==other.java_reference_identity()); }}
+ if let Some(other)=other.downcast_ref::<{sync}>() {{ return Ok(original.java_reference_identity()==other.java_reference_identity()); }}
+ if let Some(class)=java_erased_any_class_known(other) {{
+  if !java_runtime_class_is_assignable({owner:?},&class.get_name())? {{ return Ok(false); }}
+ }}
+ panic!("unsupported builtin coder equals: missing original coder owner adapter")
+}}
+pub fn {stem}_{domain}(original:{ty})->{carrier} {{
+ let class={stem}_class{suffix}(&original);
+ let equals_owner=original.java_original_reference();
+ let hash_owner=original.java_original_reference();
+ let text_owner=original.java_original_reference();
+ {carrier}::from_unprojected_source_reference(original).with_java_runtime_class(class)
+ .with_java_canonical_object_equals_projection(move || {{ let original=equals_owner.java_original_reference(); Box::new(JavaCanonicalObjectEqualsOperation::from_fn(move |other:Option<&JavaErasedValue>| {stem}_equals{suffix}(&original,other.map(|header|header as &dyn std::any::Any)))) as Box<dyn JavaCanonicalObjectEquals> }})
+ .with_java_canonical_object_hash_projection(move || {{ let original=hash_owner.java_original_reference(); Box::new(JavaCanonicalObjectHashOperation::from_fn(move || Ok(original.java_object_hash_code()))) as Box<dyn JavaCanonicalObjectHash> }})
+ .with_java_canonical_object_string_projection(move || {{ let original=text_owner.java_original_reference(); Box::new(JavaCanonicalObjectStringOperation::from_fn(move || Ok(Some({stem}_text{suffix}(&original))))) as Box<dyn JavaCanonicalObjectString> }})
+}}
+"#));
+    }
+    out.push_str(&format!(r#"
+/// Sealed by the two concrete owning runtime views; no arbitrary Send upgrade.
+trait {stem}_InputSeal {{}}
+impl {stem}_InputSeal for {local} {{}}
+impl {stem}_InputSeal for {sync} {{}}
+pub trait {stem}_LocalInput: {stem}_InputSeal {{ fn into_local_header(self)->JavaErasedValue; }}
+impl {stem}_LocalInput for {local} {{ fn into_local_header(self)->JavaErasedValue {{ {stem}_local_owned(self) }} }}
+impl {stem}_LocalInput for {sync} {{ fn into_local_header(self)->JavaErasedValue {{ {stem}_sync(self).local_view() }} }}
+pub fn {stem}_local<T:{stem}_LocalInput>(original:T)->JavaErasedValue {{ original.into_local_header() }}
+pub fn {stem}_cast<B:JavaErasedObjectBorrow+?Sized>(value:&B)->Result<{local},JavaException> {{
+ if let Some(original)=java_erased_object_downcast_ref::<{local},B>(value) {{ let _class={stem}_class(original);return Ok(original.java_original_reference()); }}
+ if let Some(original)=java_erased_object_downcast_ref::<{sync},B>(value) {{ let _class={stem}_class_sync(original);return Ok(original.java_original_reference().into()); }}
+ {stem}_cast_failure(value)
+}}
+pub fn {stem}_cast_sync<B:JavaErasedObjectBorrow+?Sized>(value:&B)->Result<{sync},JavaException> {{
+ if let Some(original)=java_erased_object_downcast_ref::<{sync},B>(value) {{ let _class={stem}_class_sync(original);return Ok(original.java_sync_original_reference()); }}
+ // A positive Java member without synchronized storage is not a Java CCE.
+ {stem}_cast_failure(value)
+}}
+fn {stem}_cast_failure<T,B:JavaErasedObjectBorrow+?Sized>(value:&B)->Result<T,JavaException> {{
+ let actual=java_erased_any_class_known(value.java_erased_object_borrow()).unwrap_or_else(||panic!("unsupported coder cast: original runtime Class unknown"));
+ if !java_runtime_class_is_assignable({owner:?},&actual.get_name()).unwrap_or_else(|error|panic!("unsupported coder cast: incomplete ancestry: {{:?}}",error)) {{ return Err(JavaException::new("ClassCastException",format!("cannot cast {{}} to {{}}",actual.get_name(),{owner:?}))); }}
+ panic!("unsupported coder cast: original operation owner or synchronized domain proof missing")
+}}
+pub fn {stem}_is_instance<B:JavaErasedObjectBorrow+?Sized>(value:&B)->bool {{
+ if java_erased_object_downcast_ref::<{local},B>(value).is_some() || java_erased_object_downcast_ref::<{sync},B>(value).is_some() {{ return true; }}
+ let actual=java_erased_any_class_known(value.java_erased_object_borrow()).unwrap_or_else(||panic!("unsupported coder type test: original runtime Class unknown"));
+ if !java_runtime_class_is_assignable({owner:?},&actual.get_name()).unwrap_or_else(|error|panic!("unsupported coder type test: incomplete ancestry: {{:?}}",error)) {{ return false; }}
+ panic!("unsupported coder type test: positive member lacks original operation owner adapter")
+}}
+pub trait {stem}_TypeTest:JavaErasedObjectBorrow {{ fn {stem}_is_instance(&self)->bool {{ {stem}_is_instance(self) }} }}
+impl<T:JavaErasedObjectBorrow+?Sized> {stem}_TypeTest for T {{}}
+"#));
+    out
+}
+
+#[cfg(test)]
+#[path = "external_original_reference_charset_coder_contracts.rs"]
+mod charset_coder_contracts;

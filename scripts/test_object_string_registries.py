@@ -36,6 +36,26 @@ class ObjectStringRegistryTests(unittest.TestCase):
             with self.subTest(other=other), self.assertRaises(ValueError):
                 merge_registries([first, other])
 
+    def test_typed_registry_guards_accept_rust_whitespace_without_relaxing_arms(self):
+        spaced = dispatcher(["Alpha"])
+        for whitespace in ["=", " =", "= ", "\t=\t"]:
+            compact = spaced.replace(" = ", whitespace)
+            merged = merge_registries([compact, dispatcher(["Beta"])])
+            self.assertIn("downcast_ref::<Alpha>", merged)
+            self.assertIn("downcast_ref::<Beta>", merged)
+        for invalid in [
+            spaced.replace(" = ", " != "),
+            spaced.replace(" = ", " == "),
+            spaced.replace("value.downcast_ref", "value.downcast_mut"),
+            spaced.replace("() {", "() && allowed() {"),
+            spaced.replace(" }\n", " } else { touch(); }\n"),
+        ]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                merge_registries([invalid, dispatcher(["Beta"])])
+        compact = spaced.replace(" = ", "=")
+        with self.assertRaises(ValueError):
+            merge_registries([compact, compact.replace("value.label()", '"different"')])
+
     def test_literal_braces_are_not_structural_delimiters(self):
         first = dispatcher(["Alpha"]).replace("value.label()", '"literal } {"')
         self.assertIn('"literal } {"', merge_registries([first, dispatcher(["Beta"])]))

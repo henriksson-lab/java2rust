@@ -101,14 +101,22 @@ fn owner_binary<'a>(program: &'a crate::java_ir::Program, original: &Member) -> 
     visit(&program.types, original, &mut found);
     if found.len() == 1 { found.pop() } else { None }
 }
-fn plan(
-    unit: &OriginalTypeSelectionUnit<'_>,
+// A raw catch TYPE proof is independent of CallableBodySelection. This
+// prevents a cycle when package fragments inside a catch TYPE appear in the
+// named-callable observation census before its body lease has been collected.
+struct RawCatchHeader {
+    ordinal: usize,
+    total: usize,
+    site: OriginalCatchSiteId,
+    types: Vec<JavaType>,
+}
+fn raw_catch_headers(
     original: &Member,
-    names: &std::collections::HashMap<String, Option<String>>,
-    canonical: &str,
-) -> Option<Vec<Slot>> {
-    let environment = unit.environment?;
-    let owner = owner_binary(&unit.snapshot.program, original)?;
+) -> Option<(
+    Arc<OriginalSyntaxIndex>,
+    crate::diagnostics::Span,
+    Vec<RawCatchHeader>,
+)> {
     let (index, span, kind) = match original {
         Member::Method(m) => (
             m.original_type_context.as_ref()?,
@@ -123,11 +131,6 @@ fn plan(
         _ => return None,
     };
     let callable = index.named_declaration_at(span, kind)?;
-    let names = names
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect::<BTreeMap<_, _>>();
-    let mut raw = original.clone();
     let mut sites = index
         .catch_sites
         .iter()
@@ -142,25 +145,16 @@ fn plan(
     {
         return None;
     }
+    let mut raw = original.clone();
     let mut raw_catches = Vec::new();
     catches(&mut body_mut(&mut raw)?.statements, &mut |catch| {
         raw_catches.push(catch.clone())
     });
     if raw_catches.len() != sites.len() {
-        #[cfg(test)]
-        callable_types::note(format!(
-            "catch TYPE {canonical}: complete census AST={} syntax={}",
-            raw_catches.len(),
-            sites.len()
-        ));
         return None;
     }
-    // Native parser deliberately has no catch VALUE origin. TYPE authority is
-    // the complete immutable raw syntax census joined to this callable, never
-    // an origin fabricated onto its executable AST.
     let total = raw_catches.len();
-    let mut result = Vec::new();
-    let mut valid = true;
+    let mut headers = Vec::new();
     for (ordinal, (catch, site)) in raw_catches.iter().zip(sites).enumerate() {
         if crate::parser::expression_identifier_name(site.parameter_name()) != catch.source_name
             || crate::parser::to_snake_case(site.parameter_name()) != catch.name
@@ -171,116 +165,155 @@ fn plan(
                 .is_some_and(|origin| origin != site)
             || site.alternative_spans().len() != catch.types.len()
         {
-            #[cfg(test)]
-            callable_types::note(format!(
-                "catch TYPE {canonical}: raw header ordinal={ordinal} raw={} IR={}/{}",
-                site.parameter_name(),
-                catch.source_name,
-                catch.name
-            ));
             return None;
         }
-        if !catch.types.iter().any(|ty| demand(ty, canonical)) {
-            continue;
-        }
-        #[cfg(test)]
-        let mut joined_stage = "raw declaration identity";
-        let joined = (|| {
-            let [written] = catch.types.as_slice() else {
-                return None;
+        headers.push(RawCatchHeader {
+            ordinal,
+            total,
+            site: site.clone(),
+            types: catch.types.clone(),
+        });
+    }
+    Some((index.clone(), span, headers))
+}
+fn raw_selected_type(
+    environment: &VerifiedOriginalEnvironment,
+    path: &Path,
+    index: &OriginalSyntaxIndex,
+    span: crate::diagnostics::Span,
+    owner: &str,
+    header: &RawCatchHeader,
+) -> Option<OriginalJavaTypeSelection> {
+    let site = &header.site;
+    let callable = index
+        .named_declaration_at(span, "method_declaration")
+        .or_else(|| index.named_declaration_at(span, "constructor_declaration"))?;
+    let [written] = header.types.as_slice() else {
+        return None;
+    };
+    if site.executable_context() != &OriginalExecutableContext::NamedCallable(callable.clone())
+        || index.catch_sites.iter().filter(|s| *s == site).count() != 1
+    {
+        return None;
+    }
+    let mut origins = index.uses.iter().filter(|origin| {
+        origin.declaration.kind == "catch_formal_parameter"
+            && origin.declaration.start == site.parameter_span().start()
+            && origin.declaration.end == site.parameter_span().end()
+            && origin.declaration.enclosing_callable == Some((span.start(), span.end()))
+            && origin.declaration.raw_name == site.parameter_name()
+            && origin.role == format!("VARIABLE:{}", site.parameter_name())
+    });
+    let origin = origins.next()?;
+    if origins.next().is_some() {
+        return None;
+    }
+    let [alternative] = site.alternative_spans() else {
+        return None;
+    };
+    if origin.start != alternative.start() || origin.end != alternative.end() {
+        return None;
+    }
+    let boundary = OriginalUtf16BoundaryIndex::new(&index.unit);
+    let mut rows = environment.type_bindings.iter().filter(|r| {
+        r.source.as_path() == path
+            && r.role == origin.role
+            && boundary.byte(r.start_utf16) == Some(origin.start)
+            && boundary.byte(r.end_utf16) == Some(origin.end)
+            && r.slice == origin.original_slice()
+    });
+    let row = rows.next()?;
+    if rows.next().is_some()
+        || row.binder_kind != "EXCEPTION_PARAMETER"
+        || !row.java_declaration.starts_with(&format!("{owner}#"))
+        || !row
+            .java_declaration
+            .ends_with(&format!("#EXCEPTION_PARAMETER:{}", site.parameter_name()))
+    {
+        return None;
+    }
+    let graph = decode_original_type_selection(&row.selected_type)?;
+    let OriginalJavaTypeSelection::Declared {
+        arguments,
+        enclosing,
+        ..
+    } = &graph
+    else {
+        return None;
+    };
+    if !arguments.is_empty()
+        || enclosing.is_some()
+        || !selected_type_matches_declared_shape(written, &graph)
+    {
+        return None;
+    }
+    Some(graph)
+}
+
+/// Ranges only: no current TYPE projection, masks, body lease or executable
+/// capability is published. An unavailable unrelated catch contributes no
+/// interval; an actual unproved qualifier remains unconsumed by the caller.
+pub(super) fn ancillary_type_ranges(
+    environment: &VerifiedOriginalEnvironment,
+    path: &Path,
+    original: &Member,
+    owner: &str,
+) -> Option<Vec<(usize, usize)>> {
+    let (index, span, headers) = raw_catch_headers(original)?;
+    let mut ranges = Vec::new();
+    for header in headers {
+        if raw_selected_type(environment, path, &index, span, owner, &header).is_some() {
+            let [written] = header.site.alternative_spans() else {
+                continue;
             };
-            if catch.binding.is_some() {
-                return None;
-            }
-            if site.executable_context()
-                != &OriginalExecutableContext::NamedCallable(callable.clone())
-                || index.catch_sites.iter().filter(|s| *s == site).count() != 1
-                || crate::parser::expression_identifier_name(site.parameter_name())
-                    != catch.source_name
-            {
-                return None;
-            }
-            let mut origins = index.uses.iter().filter(|origin| {
-                origin.declaration.kind == "catch_formal_parameter"
-                    && origin.declaration.start == site.parameter_span().start()
-                    && origin.declaration.end == site.parameter_span().end()
-                    && origin.declaration.enclosing_callable == Some((span.start(), span.end()))
-                    && origin.declaration.raw_name == site.parameter_name()
-                    && origin.role == format!("VARIABLE:{}", site.parameter_name())
-            });
-            let origin = origins.next()?;
-            if origins.next().is_some() {
-                return None;
-            }
-            let [alternative] = site.alternative_spans() else {
-                return None;
-            };
-            if origin.start != alternative.start() || origin.end != alternative.end() {
-                return None;
-            }
-            #[cfg(test)]
-            {
-                joined_stage = "exact TYPE_BIND row";
-            }
-            let boundary = OriginalUtf16BoundaryIndex::new(&index.unit);
-            let mut rows = environment.type_bindings.iter().filter(|r| {
-                r.source == unit.snapshot.path
-                    && r.role == origin.role
-                    && boundary.byte(r.start_utf16) == Some(origin.start)
-                    && boundary.byte(r.end_utf16) == Some(origin.end)
-                    && r.slice == origin.original_slice()
-            });
-            let row = rows.next()?;
-            if rows.next().is_some()
-                || row.binder_kind != "EXCEPTION_PARAMETER"
-                || !row.java_declaration.starts_with(&format!("{owner}#"))
-                || !row
-                    .java_declaration
-                    .ends_with(&format!("#EXCEPTION_PARAMETER:{}", site.parameter_name()))
-            {
-                return None;
-            }
-            #[cfg(test)]
-            {
-                joined_stage = "selected graph/module projection";
-            }
-            let graph = decode_original_type_selection(&row.selected_type)?;
-            let OriginalJavaTypeSelection::Declared {
-                arguments,
-                enclosing,
-                ..
-            } = &graph
-            else {
-                return None;
-            };
-            if !arguments.is_empty() || enclosing.is_some() {
-                return None;
-            }
-            let selected =
-                initializer_types::project_body_type(written, &graph, &BTreeMap::new(), &names)?;
-            Some(Slot {
-                ordinal,
-                total,
-                site: site.clone(),
-                written: written.clone(),
-                selected,
-            })
-        })();
-        if let Some(slot) = joined {
-            if result.iter().any(|s: &Slot| s.site == slot.site) {
-                valid = false;
-            }
-            result.push(slot);
-        } else {
-            #[cfg(test)]
-            callable_types::note(format!(
-                "catch TYPE {canonical}: {joined_stage} ordinal={ordinal} raw={}",
-                site.parameter_name()
-            ));
-            valid = false;
+            ranges.push((written.start(), written.end()));
         }
     }
-    valid.then_some(result)
+    Some(ranges)
+}
+fn plan(
+    unit: &OriginalTypeSelectionUnit<'_>,
+    original: &Member,
+    names: &std::collections::HashMap<String, Option<String>>,
+    canonical: &str,
+) -> Option<Vec<Slot>> {
+    let environment = unit.environment?;
+    let owner = owner_binary(&unit.snapshot.program, original)?;
+    let (index, span, headers) = raw_catch_headers(original)?;
+    let names = names
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let mut result = Vec::new();
+    for header in headers {
+        if !header.types.iter().any(|ty| demand(ty, canonical)) {
+            continue;
+        }
+        let graph = raw_selected_type(
+            environment,
+            &unit.snapshot.path,
+            &index,
+            span,
+            owner,
+            &header,
+        )?;
+        let [written] = header.types.as_slice() else {
+            return None;
+        };
+        let selected =
+            initializer_types::project_body_type(written, &graph, &BTreeMap::new(), &names)?;
+        if result.iter().any(|slot: &Slot| slot.site == header.site) {
+            return None;
+        }
+        result.push(Slot {
+            ordinal: header.ordinal,
+            total: header.total,
+            site: header.site,
+            written: written.clone(),
+            selected,
+        });
+    }
+    Some(result)
 }
 fn mask(canonical: &str, slot: &Slot) -> JavaType {
     JavaType::Unknown(format!(

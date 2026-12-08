@@ -12189,6 +12189,14 @@ fn native_return_argument_calls(
                         .facts
                         .native_return_allocation_for(owner, call.name(), call.arg_count())
                         .is_some()
+                }) || call.receiver_type().is_some_and(|receiver| {
+                    // A coder's retained Charset access view has no array or
+                    // collection allocation shell. Preserve this exact typed
+                    // producer for the receiving SOURCE formal nonetheless.
+                    crate::native_charset_coder_provider::charset_access_operation(
+                        receiver, call.name(), call.arg_count(), call.resolved(),
+                        type_env, semantic_facts.facts,
+                    ).is_some()
                 })
             })
             .map(move |call| (index, call))

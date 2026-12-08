@@ -1894,6 +1894,7 @@ pub struct SignatureConstraintState {
     generic_allocation_edges: Arc<Vec<crate::source_generic_allocations::GenericAllocationEdge>>,
     native_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
     native_number_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
+    native_charset_access_slots: Arc<HashSet<SignatureDependencyNode>>,
     number_local_root_requirements: Arc<Vec<SignatureConstraint>>,
     source_producer_allocation_coordinates: Arc<source_producer_allocation::Coordinates>,
     sam_view_coordinates: Arc<sam_view_coordinates::Catalog>,
@@ -3314,8 +3315,8 @@ fn collect_signature_constraints_with_constant_context(
     constraints.method_generic_bounds = method_generic_bounds::collect(program, facts);
     constraints.method_generic_bound_edges = method_generic_bounds::edges(&constraints, usage);
     seed_native_list_projection_slots(&mut constraints, usage);
-    seed_native_external_returns(program, &mut constraints, usage, facts);
     install_source_generic_allocation_edges_with_representations(program, usage, facts, representations, &mut constraints);
+    seed_native_external_returns(program, &mut constraints, usage, facts);
     if let Some(representations) = representations {
         seed_canonical_source_primitive_array_allocations(&mut constraints, facts, representations);
     }
@@ -3722,6 +3723,13 @@ fn install_source_generic_allocation_edges_with_representations(
             && effective.native_number_reference_carrier(&slot.ty)
             && effective.native_shared_reference_carrier(&slot.ty)
     ).map(|slot|slot.node.clone()).collect());
+    constraints.native_charset_access_slots = Arc::new(slots.iter().filter(|slot| {
+        let JavaType::Named { name, args } = crate::types::without_nullable(&slot.ty) else { return false; };
+        args.is_empty() && matches!(name.as_str(), "Charset" | "java.nio.charset.Charset")
+            && !slot.scope.iter().any(|binder| binder == name || binder == name.split('.').next().unwrap_or(name))
+            && !source_declared_type_name_shadows_external_receiver(&slot.ty, &declared)
+            && crate::native_charset_original_provider::selected(name, facts).is_some()
+    }).map(|slot|slot.node.clone()).collect());
     constraints.number_local_root_requirements = Arc::new([false,true].into_iter().map(|interior|
         SignatureConstraint::RequiredNativeAllocation(crate::storage_strategy::StoragePlacement::new(true,interior,false))
     ).collect());
@@ -3928,6 +3936,7 @@ fn seed_native_external_returns(
         name: &str,
         arity: usize,
         facts: &FactSet,
+        scope: &[String],
     ) -> Vec<SignatureConstraint> {
         let ty = receiver.map(|ty| optional_element_type(ty).unwrap_or_else(|| ty.clone()));
         let owner = ty
@@ -3944,6 +3953,18 @@ fn seed_native_external_returns(
             args: vec![],
         }) {
             return vec![];
+        }
+        let mut env = crate::types::TypeEnv::default();
+        for binder in scope { env.insert_type_param_declaration(binder.clone(), None); }
+        if let Some(receiver) = receiver
+            && let Some(witness) = crate::native_charset_coder_provider::charset_access_operation(
+                receiver, name, arity, call, &env, facts,
+            )
+        {
+            return vec![
+                SignatureConstraint::RequiredView(ViewShape::NativeCharsetReference(Box::new(witness))),
+                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+            ];
         }
         facts
             .native_return_allocation_for(owner, name, arity)
@@ -4026,6 +4047,7 @@ fn seed_native_external_returns(
                     assigned.call.name(),
                     assigned.call.arg_count(),
                     facts,
+                    body.type_params_in_scope(),
                 ) {
                     pending.push((node.clone(), requirement));
                 }
@@ -4051,6 +4073,7 @@ fn seed_native_external_returns(
                     call.name(),
                     call.arg_count(),
                     facts,
+                    body.type_params_in_scope(),
                 ) {
                     pending.push((
                         SignatureDependencyNode::MethodParam {
@@ -4080,6 +4103,7 @@ fn seed_native_external_returns(
                     call.name(),
                     call.arg_count(),
                     facts,
+                    body.type_params_in_scope(),
                 ) {
                     pending.push((
                         SignatureDependencyNode::ConstructorParam {
@@ -4100,6 +4124,7 @@ fn seed_native_external_returns(
                     returned.name(),
                     returned.arg_count(),
                     facts,
+                    body.type_params_in_scope(),
                 ) {
                     pending.push((
                         SignatureDependencyNode::MethodReturn {
@@ -4133,6 +4158,7 @@ fn seed_native_external_returns(
     ) {
         let mut env = crate::types::TypeEnv::default();
         env.bind_this_type(ty);
+        for binder in &ty.type_params { env.insert_type_param_declaration(binder.clone(), None); }
         for member in &ty.members {
             if let Member::Field(field) = member {
                 env.insert_field(field.name.clone(), field.ty.clone());
@@ -4160,6 +4186,7 @@ fn seed_native_external_returns(
                         name,
                         args.len(),
                         facts,
+                        &env.type_parameter_names(),
                     )
                 }
                 Expr::Cast { expr, .. } => collect(expr, env, facts),
@@ -9480,6 +9507,9 @@ fn method_generic_allocation_transfer_allowed_with_prefix(
     requirement: &SignatureConstraint,
     source_prefix: &[usize],
 ) -> bool {
+    if matches!(requirement, SignatureConstraint::RequiredView(ViewShape::NativeCharsetReference(_)))
+        && (!source_prefix.is_empty() || !constraints.native_charset_access_slots.contains(source)
+            || !constraints.native_charset_access_slots.contains(target)) { return false; }
     if !source_value_allocation_transfer_allowed(constraints, source, target, requirement) {
         return false;
     }
@@ -9628,12 +9658,29 @@ fn propagate_assigned_call_native_allocation(
                     SignatureConstraint::RequiredNativeAllocation(_)
                         | SignatureConstraint::RequiredNestedNativeAllocation { .. }
                         | SignatureConstraint::RequiredView(ViewShape::ListInterface)
+                        | SignatureConstraint::RequiredView(ViewShape::NativeCharsetReference(_))
                 ) || (list_view && bulk_collection_element_constraint(requirement).is_some())
                 {
                     // These edges are (consumer, callee/initializer producer).
                     let requirement = if direction == 1 {
                         number_forward_value_constraint(constraints,source,target,requirement)
                     } else { requirement };
+                    pending.push((target.clone(), requirement.clone()));
+                }
+            }
+        }
+    }
+    // Fields, locals, formals and returned aliases share the same retained
+    // access header only on genuine root value/alias edges. No generic child,
+    // Object, SOURCE or descriptor-leaf node can acquire this view by name.
+    for (left, right, _, projection) in collection_storage_edges(constraints, usage, CollectionStorageEdgeKind::All) {
+        if !matches!(projection, CollectionStorageProjection::Value | CollectionStorageProjection::Alias)
+            || !left.1.is_empty() || !right.1.is_empty()
+            || !constraints.native_charset_access_slots.contains(&left.0)
+            || !constraints.native_charset_access_slots.contains(&right.0) { continue; }
+        for (source, target) in [(&left.0, &right.0), (&right.0, &left.0)] {
+            for requirement in collection_storage_node_constraints(constraints, source).unwrap_or_default() {
+                if matches!(requirement, SignatureConstraint::RequiredView(ViewShape::NativeCharsetReference(_))) {
                     pending.push((target.clone(), requirement.clone()));
                 }
             }
@@ -10035,6 +10082,8 @@ fn add_collection_storage_constraint_scoped(
     requirement: SignatureConstraint,
     scope: Option<SignatureMutationScope<'_>>,
 ) -> bool {
+    if matches!(requirement, SignatureConstraint::RequiredView(ViewShape::NativeCharsetReference(_)))
+        && !native_write_requirement_allows_node(constraints, &requirement, |node| node == target) { return false; }
     match target {
         SignatureDependencyNode::FieldInitializerLocal { field, binding } => {
             if scope.is_some_and(|scope| !scope.permits(target)) {
@@ -13435,6 +13484,10 @@ fn method_key_for_call_site_in_caller(
 // WRITE requirements may enter only their independently indexed selected
 // original declaration nodes. Other callers use a real total value adapter.
 fn native_write_requirement_allows_node(state:&SignatureConstraintState,requirement:&SignatureConstraint,selected:impl Fn(&SignatureDependencyNode)->bool)->bool{
+    if matches!(requirement, SignatureConstraint::RequiredView(ViewShape::NativeCharsetReference(_))) {
+        let mut nodes = state.method_allocation_slots.keys().filter(|node| selected(node));
+        return nodes.next().is_some_and(|node| state.native_charset_access_slots.contains(node)) && nodes.next().is_none();
+    }
     if !matches!(requirement,SignatureConstraint::RequiredView(ViewShape::NativeConsumerWrite(_)|ViewShape::SourceSpliteratorWrite(_))){return true;}
     let mut origins=state.original_storage_origins.iter().filter(|(node,_)|selected(node));
     let Some((_,origin))=origins.next()else{return false;};if origins.next().is_some(){return false;}
@@ -20782,6 +20835,7 @@ pub fn signature_constraint_provenance(
             | ViewShape::SourceSpliteratorWrite(_)
             | ViewShape::NativeCharsetBase(_)
             | ViewShape::NativeCharsetBuiltin(_)
+            | ViewShape::NativeCharsetReference(_)
             | ViewShape::JavaSemanticHash
             | ViewShape::ListInterface
             | ViewShape::ReferenceArray | ViewShape::ArrayRootQuery(_),
@@ -43639,7 +43693,7 @@ fn constrained_return_shape_before_stored_view(
 }
 
 fn preserve_native_reference_protocol_view(shape:&mut RustSlotShape){
-    if !matches!(shape.view,ViewShape::NativeConsumerWrite(_)|ViewShape::SourceSpliteratorWrite(_)) {
+    if !matches!(shape.view,ViewShape::NativeConsumerWrite(_)|ViewShape::SourceSpliteratorWrite(_)|ViewShape::NativeCharsetReference(_)) {
         apply_required_view(shape,ViewShape::Native);
     }
 }

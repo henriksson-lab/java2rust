@@ -9,6 +9,7 @@ struct JavaCharBufferState {
     value: std::sync::Arc<std::sync::Mutex<Vec<JavaCodeUnit>>>,
     position: usize,
     limit: usize,
+    read_only: bool,
 }
 
 impl PartialEq for CharBuffer {
@@ -35,7 +36,7 @@ impl CharBuffer {
         }
         let capacity = capacity as usize;
         Ok(Self { state: std::sync::Arc::new(std::sync::Mutex::new(JavaCharBufferState {
-            value: std::sync::Arc::new(std::sync::Mutex::new(vec![JavaCodeUnit(0); capacity])), position: 0, limit: capacity,
+            value: std::sync::Arc::new(std::sync::Mutex::new(vec![JavaCodeUnit(0); capacity])), position: 0, limit: capacity, read_only: false,
         })) })
     }
 
@@ -51,6 +52,53 @@ impl CharBuffer {
     pub fn position(&self) -> i32 {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).position as i32
     }
+
+    pub fn capacity(&self) -> i32 {
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let length = state.value.lock().unwrap_or_else(|p| p.into_inner()).len();
+        length as i32
+    }
+
+    pub fn limit(&self) -> i32 {
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).limit as i32
+    }
+
+    pub fn set_limit(&self, limit: i32) -> Result<Self, JavaException> {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let capacity = state.value.lock().unwrap_or_else(|p| p.into_inner()).len();
+        if limit < 0 {
+            return Err(JavaException::new("IllegalArgumentException", format!("newLimit < 0: ({} < 0)", limit)));
+        }
+        if limit as usize > capacity {
+            return Err(JavaException::new("IllegalArgumentException", format!("newLimit > capacity: ({} > {})", limit, capacity)));
+        }
+        state.limit = limit as usize;
+        state.position = state.position.min(state.limit);
+        Ok(self.clone())
+    }
+
+    pub fn clear(&self) -> Self {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let capacity = state.value.lock().unwrap_or_else(|p| p.into_inner()).len();
+        state.position = 0;
+        state.limit = capacity;
+        self.clone()
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).read_only
+    }
+
+    fn copy_view(&self, read_only: bool) -> Self {
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        Self { state: std::sync::Arc::new(std::sync::Mutex::new(JavaCharBufferState {
+            value: state.value.clone(), position: state.position, limit: state.limit,
+            read_only: read_only || state.read_only,
+        })) }
+    }
+
+    pub fn duplicate(&self) -> Self { self.copy_view(false) }
+    pub fn as_read_only_buffer(&self) -> Self { self.copy_view(true) }
 
     pub fn set_position(&self, position: i32) -> Result<Self, JavaException> {
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -93,6 +141,9 @@ impl CharBuffer {
 
     pub fn put_char(&self, value: JavaCodeUnit) -> Result<Self, JavaException> {
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.read_only {
+            return Err(JavaException::from_constructor("java.nio.ReadOnlyBufferException", None, None));
+        }
         if state.position >= state.limit {
             return Err(JavaException::from_constructor("java.nio.BufferOverflowException", None, None));
         }
@@ -135,6 +186,7 @@ impl CharBuffer {
         // A subsequence is a new buffer object/cursor over the original data.
         Ok(Self { state: std::sync::Arc::new(std::sync::Mutex::new(JavaCharBufferState {
             value: state.value.clone(), position: state.position + start as usize, limit: state.position + end as usize,
+            read_only: state.read_only,
         })) })
     }
 

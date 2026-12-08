@@ -159,6 +159,20 @@ fn render_support<'a>(names: impl Iterator<Item = &'a str>, facts: &FactSet) -> 
             }
         }
     }
+    // Only the exact finite native coder recipes select these observed class
+    // origins. This supplies diagnostic metadata, never factory/TYPE authority.
+    for row in crate::native_charset_class_metadata::builtin_coder_rows() {
+        let owner = if row.actual_class.ends_with("Encoder") {
+            "java.nio.charset.CharsetEncoder"
+        } else {
+            "java.nio.charset.CharsetDecoder"
+        };
+        if crate::native_charset_coder_provider::selected(owner, facts).is_some() {
+            if let Some(role) = observed_native_origin_role(row.module, row.loader) {
+                arms.push(format!("        {:?} => Some(JavaRuntimeClassOrigin::{}),", row.actual_class, role));
+            }
+        }
+    }
     if providers.iter().any(|recipe| recipe.is_default_native_date()) {
         let row = crate::native_charset_class_metadata::date_row();
         if let Some(role) = observed_native_origin_role(row.module, row.loader) {
@@ -528,6 +542,9 @@ mod native_value_contracts {
             ("java.lang.IllegalArgumentException", "Jdk19JavaBaseBootstrap"),
             ("java.util.Date", "Jdk19JavaBaseBootstrap"),
             ("sun.nio.cs.UTF_8", "Jdk19JavaBaseBootstrap"),
+            ("sun.nio.cs.UTF_8$Encoder", "Jdk19JavaBaseBootstrap"),
+            ("sun.nio.cs.UTF_16LE$Decoder", "Jdk19JavaBaseBootstrap"),
+            ("java.nio.charset.CoderMalfunctionError", "Jdk19JavaBaseBootstrap"),
             (charset.actual_class, "Jdk19JdkCharsetsPlatform"),
         ] {
             assert!(native.contains(&format!("{name:?} => Some(JavaRuntimeClassOrigin::{role}),")), "{name}");
@@ -536,6 +553,8 @@ mod native_value_contracts {
             ("java.lang.IllegalArgumentException", "java.lang.IllegalArgumentException"),
             ("java.util.Date", "java.util.Date"),
             ("java.nio.charset.Charset", "sun.nio.cs.UTF_8"),
+            ("java.nio.charset.CharsetEncoder", "sun.nio.cs.UTF_8$Encoder"),
+            ("java.nio.charset.CharsetDecoder", "sun.nio.cs.UTF_16LE$Decoder"),
         ] {
             let mut changed = facts.clone();
             changed.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {

@@ -49,7 +49,16 @@ fn matches_emitting_frame(context:&OriginalExecutableContext,expr:&Expr,owner:&T
         if method.or(constructor)==Some(actual))
 }
 
-fn with_new_operation<R>(expr: &Expr, ctx: LowerCtx<'_>,
+fn with_new_operation<R>(
+    expr: &Expr,
+    ctx: LowerCtx<'_>,
+    emit: impl FnOnce(&NativeThrowableConstructorStateOperation<'_>) -> R,
+) -> Result<Option<R>, String> {
+    with_new_operation_and_string_detail(expr, ctx, None, emit)
+}
+
+fn with_new_operation_and_string_detail<R>(expr: &Expr, ctx: LowerCtx<'_>,
+    string_detail: Option<crate::native_jdk_string::NativeJdkStringOwner>,
     emit: impl FnOnce(&NativeThrowableConstructorStateOperation<'_>) -> R,
 ) -> Result<Option<R>, String> {
     let Some(prepared) = ctx.prepared_original_types else { return Ok(None); };
@@ -70,7 +79,10 @@ fn with_new_operation<R>(expr: &Expr, ctx: LowerCtx<'_>,
         if !matches_emitting_frame(selected.original_selection().context(),expr,owner,ctx){
             return Err("native Throwable constructor site belongs to a different emitting executable".into());
         }
-        return match operation::select(&selected, ctx.facts, ctx.representations.world_plan()) {
+        let selected_operation = if let Some(owner) = string_detail {
+            operation::select_string_assertion_detail(&selected, ctx.facts, ctx.representations.world_plan(), owner)
+        } else { operation::select(&selected, ctx.facts, ctx.representations.world_plan()) };
+        return match selected_operation {
             NativeThrowableConstructorStateSelection::Operation(plan) => Ok(Some(emit(&plan))),
             NativeThrowableConstructorStateSelection::NeedsRepair(reason) => Err(format!(
                 "native Throwable constructor requires implementation repair: {reason:?}")),
@@ -94,12 +106,76 @@ fn complete(value: RustExpr, plan: &NativeThrowableConstructorStateOperation<'_>
     } else { value }
 }
 
-pub(super) fn lower_new(expr: &Expr, _class_name: &str, args: &[Expr], env: &ShapeEnv,
-    ctx: LowerCtx<'_>, refinements: &ExprRefinements,
+fn assertion_string_operand(
+    expr: &Expr,
+    args: &[Expr],
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+) -> Option<crate::native_jdk_string::NativeJdkStringOwner> {
+    let Expr::New { args: current, .. } = expr else {
+        return None;
+    };
+    if args.len() != 1
+        || current.len() != 1
+        || !crate::original_java_authority::exact_expr_image(&args[0], &current[0])
+    {
+        return None;
+    }
+    // An Object upcast may retain a physical String header for other
+    // purposes, but it does not supply this bounded static operand proof.
+    let declared = crate::types::infer_expr_type(&args[0], env.type_env());
+    crate::native_jdk_string::owner(crate::types::without_nullable(&declared),
+        &crate::effective_facts::EffectiveFacts::new(ctx.facts))
+        .or_else(|| native_string_value_of::aggregate(&args[0],env,ctx).and_then(|join|join.native_string_owner()))?;
+    let actual = physical_call_value_shape(&args[0], env, ctx);
+    // This checks the actual immutable header, its required/nullable/borrowed
+    // shell, preserved nominal identity and current lexical/default provider.
+    native_string_value_of::transport(&actual, env, ctx)?;
+    crate::native_jdk_string::slot_owner(
+        &actual,
+        &crate::effective_facts::EffectiveFacts::new(ctx.facts),
+    )
+}
+
+pub(super) fn lower_new(
+    expr: &Expr,
+    _class_name: &str,
+    args: &[Expr],
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    match with_new_operation(expr, ctx, |plan| complete(
-        lower_platform_exception_constructor_with_state(plan.native_owner(), args, env, ctx, refinements, Some(plan.role())), plan,
-    )) {
+    let string_detail = assertion_string_operand(expr, args, env, ctx);
+    match with_new_operation_and_string_detail(expr, ctx, string_detail, |plan| {
+        if plan.role() == operation::ConstructorStateRole::AssertionStringDetailOpenCause {
+            // String.valueOf(Object) on a final String preserves its header;
+            // a null String produces the interned literal, not a null message.
+            let Some(message) = native_string_value_of::lower(&args[0], env, ctx, refinements)
+            else {
+                return crate::unsupported::compile_error_expr(
+                    "selected AssertionError String detail lost its physical native String header",
+                );
+            };
+            return function_call_projection(
+                RustExpr::path(["JavaException", "from_open_cause_constructor"]),
+                vec![
+                    rust_string_literal_projection("java.lang.AssertionError"),
+                    option_some_projection(message),
+                ],
+            );
+        }
+        complete(
+            lower_platform_exception_constructor_with_state(
+                plan.native_owner(),
+                args,
+                env,
+                ctx,
+                refinements,
+                Some(plan.role()),
+            ),
+            plan,
+        )
+    }) {
         Ok(value) => value,
         Err(reason) => Some(crate::unsupported::compile_error_expr(&reason)),
     }
@@ -150,3 +226,7 @@ pub(super) fn lower_super(_class_name: &str, args: &[Expr], env: &ShapeEnv,
 #[cfg(test)]
 #[path = "lower_native_throwable_emitting_program_contracts.rs"]
 mod emitting_program_contracts;
+
+#[cfg(test)]
+#[path = "lower_native_assertion_string_detail_contracts.rs"]
+mod assertion_string_detail_contracts;

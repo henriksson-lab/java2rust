@@ -529,3 +529,21 @@ CLASS	sun.nio.cs.ext.MacThai	jdk.charsets	platform	jdk.internal.loader.ClassLoad
 CLASS	sun.nio.cs.ext.MacTurkish	jdk.charsets	platform	jdk.internal.loader.ClassLoaders$PlatformClassLoader	java.nio.charset.Charset	sun.nio.cs.HistoricallyNamedCharset	false	63492c60c9815312ca2b55ff460d3650541b3c7e2191cf1177b0e53bc6011164	1403
 CLASS	sun.nio.cs.ext.MacUkraine	jdk.charsets	platform	jdk.internal.loader.ClassLoaders$PlatformClassLoader	java.nio.charset.Charset	sun.nio.cs.HistoricallyNamedCharset	false	b47bdf8333f978eff10fbb48a7f389c80bdbd5be7c9335101c0e80836cebb70e	1403
 CLASS	sun.nio.cs.ext.SJIS_0213	jdk.charsets	platform	jdk.internal.loader.ClassLoaders$PlatformClassLoader	java.nio.charset.Charset		false	d4f50b93ef1e9d62d8f2cd1458f3191d4883a293fcacd7bf086607706ae7bb00	1351
+CLASS	java.nio.charset.CharsetDecoder	java.base	bootstrap	<none>	java.lang.Object		false	3292215b092798bd3c6b1a272a0d54d79f1818fc9b32038adf418a9152620748	6986
+CLASS	java.nio.charset.CharsetEncoder	java.base	bootstrap	<none>	java.lang.Object		false	a70e413a4e72273d602156145e0924adc759272bdf308fe317df39946304d9a9	8930
+CLASS	java.nio.charset.CoderMalfunctionError	java.base	bootstrap	<none>	java.lang.Error		false	c2e6bcdfd3b9118acf6e9fc2f4be0d75b649eb4d2f35934ac6fd5b91a7462522	480
+CLASS	sun.nio.cs.ISO_8859_1$Decoder	java.base	bootstrap	<none>	java.nio.charset.CharsetDecoder		false	0ebd852e3341203e676488d0163c6404c77901a5e228484c310b5a72e98f641e	2511
+CLASS	sun.nio.cs.ISO_8859_1$Encoder	java.base	bootstrap	<none>	java.nio.charset.CharsetEncoder		false	f97895704dd4b3b8921fd6b1d41dd3e50d916356b60d17e8d73a815bcd512d62	4458
+CLASS	sun.nio.cs.US_ASCII$Decoder	java.base	bootstrap	<none>	java.nio.charset.CharsetDecoder		false	14825e7d76fb518d17ac26f44d9e378c07406d63ce4cd3ce93590ab7d4bbb570	2424
+CLASS	sun.nio.cs.US_ASCII$Encoder	java.base	bootstrap	<none>	java.nio.charset.CharsetEncoder		false	2b35a6d547307b5fe94a5f3ce12c048e3a5fb457a6b7002aefe385b5ac853adc	3574
+CLASS	sun.nio.cs.UTF_16$Decoder	java.base	bootstrap	<none>	sun.nio.cs.UnicodeDecoder		false	c09ba6bf84e648039c46a16777098daec5d08a10b8a8c26985563c80ee2a72b2	482
+CLASS	sun.nio.cs.UTF_16$Encoder	java.base	bootstrap	<none>	sun.nio.cs.UnicodeEncoder		false	07f2e82a221f47b904338d6c0267744481c0bc4fa03b9367981a06814dc10824	484
+CLASS	sun.nio.cs.UTF_16BE$Decoder	java.base	bootstrap	<none>	sun.nio.cs.UnicodeDecoder		false	596a156f804b45ce973d441ad14d54372e08d6e3d46e5b404babc14519bad10e	490
+CLASS	sun.nio.cs.UTF_16BE$Encoder	java.base	bootstrap	<none>	sun.nio.cs.UnicodeEncoder		false	49e68df8480da18895d5f4884d63eae6d335c0d63a5d87287adbd966478a9c2e	492
+CLASS	sun.nio.cs.UTF_16LE$Decoder	java.base	bootstrap	<none>	sun.nio.cs.UnicodeDecoder		false	6fe37278327511a2c2e7e3ca0b7f5221a3f63f9f2af0e4a18bac31830fe4cdf4	490
+CLASS	sun.nio.cs.UTF_16LE$Encoder	java.base	bootstrap	<none>	sun.nio.cs.UnicodeEncoder		false	778ab372127625916495ae9573fbfb0a72aca24661d41dfb3b50655f5c9e881d	492
+CLASS	sun.nio.cs.UTF_8$Decoder	java.base	bootstrap	<none>	java.nio.charset.CharsetDecoder		false	25f118a41f14d524237dd3add6d9dedeca8b31c67e87abfe25b6d28969ff6e8c	7082
+CLASS	sun.nio.cs.UTF_8$Encoder	java.base	bootstrap	<none>	java.nio.charset.CharsetEncoder		false	523ab9de1dde9137498f2873a79d2fd1c2d8d0c9a1bc325ebdada5d105c10c1a	4354
+CLASS	sun.nio.cs.UnicodeDecoder	java.base	bootstrap	<none>	java.nio.charset.CharsetDecoder		false	a3b475c4c8b5d0472f6b0ede5e29546b8a567db14c813d2a6b91a0859657d5b1	2627
+CLASS	sun.nio.cs.UnicodeEncoder	java.base	bootstrap	<none>	java.nio.charset.CharsetEncoder		false	de4bee48883027cc11c9f1d2a02330cdca2d49fcd38d79c53a260640f46b16ef	2752
+THROWABLE	java.nio.charset.CoderMalfunctionError	java.nio.charset.CoderMalfunctionError	java.base	bootstrap	java.io.Serializable,java.lang.Error,java.lang.Object,java.lang.Throwable

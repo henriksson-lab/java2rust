@@ -57,6 +57,8 @@ pub enum ViewShape {
     NativeCharsetBase(Box<crate::native_charset_base_layout::LayoutWitness>),
     /// Original-selected native builtin leaf, not an owning Charset root slot.
     NativeCharsetBuiltin(Box<crate::native_charset_builtin_producer::BuiltinProducerWitness>),
+    /// Owning Charset name/class/identity access; no factory/codec permission.
+    NativeCharsetReference(Box<crate::native_charset_coder_provider::CharsetReferenceWitness>),
     /// Identity-preserving List interface operations, independent of payload storage.
     ListInterface,
     /// Canonical Object[] operations retaining the original covariant owner.

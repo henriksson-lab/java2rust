@@ -23,6 +23,27 @@ def candidate(source=SOURCE):
 
 
 class ProtocolContracts(unittest.TestCase):
+    def test_builtin_coder_profile_retains_exact_observed_edges(self):
+        packet = (ROOT / 'runtime/java-charset/data/original-classes.tsv').read_text()
+        selected = M.EXTENSION_PROFILES['builtin-coders']
+        extra = {('CLASS', name) for name in selected['classes']} | {('THROWABLE', name) for name in selected['throwables']}
+        rows = M.metadata_rows(packet)
+        self.assertEqual(len(extra), 18)
+        self.assertTrue(extra <= rows.keys())
+        base = '\n'.join(row for key, row in rows.items() if key not in extra) + '\n'
+        M.validate_metadata_extension(base, packet, 'builtin-coders')
+        nested = rows[('CLASS', 'sun.nio.cs.UTF_16LE$Encoder')]
+        error = rows[('THROWABLE', 'java.nio.charset.CoderMalfunctionError')]
+        for altered in (
+            packet.replace(nested+'\n', ''),
+            packet.replace(nested, nested.replace('sun.nio.cs.UnicodeEncoder', 'java.nio.charset.CharsetEncoder')),
+            packet.replace(nested, nested.replace('java.base\tbootstrap', 'jdk.charsets\tplatform')),
+            packet.replace(error, error.replace('java.lang.Error', 'java.lang.RuntimeException')),
+            packet + nested + '\n',
+        ):
+            with self.assertRaises(AssertionError):
+                M.validate_metadata_extension(base, altered, 'builtin-coders')
+
     def test_coder_profile_is_exact_and_qualified(self):
         # Restore the already delivered mark entry; only the three coding
         # exception identities may change in this later extension.

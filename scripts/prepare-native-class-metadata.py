@@ -68,6 +68,28 @@ EXTENSION_PROFILES = {
             'java.nio.charset.CodingErrorAction': 'java.lang.Object',
         },
     },
+    'builtin-coders': {
+        'throwables': {'java.nio.charset.CoderMalfunctionError': 'java.lang.Error'},
+        'classes': {
+            'java.nio.charset.CharsetDecoder': 'java.lang.Object',
+            'java.nio.charset.CharsetEncoder': 'java.lang.Object',
+            'java.nio.charset.CoderMalfunctionError': 'java.lang.Error',
+            'sun.nio.cs.ISO_8859_1$Decoder': 'java.nio.charset.CharsetDecoder',
+            'sun.nio.cs.ISO_8859_1$Encoder': 'java.nio.charset.CharsetEncoder',
+            'sun.nio.cs.US_ASCII$Decoder': 'java.nio.charset.CharsetDecoder',
+            'sun.nio.cs.US_ASCII$Encoder': 'java.nio.charset.CharsetEncoder',
+            'sun.nio.cs.UTF_16$Decoder': 'sun.nio.cs.UnicodeDecoder',
+            'sun.nio.cs.UTF_16$Encoder': 'sun.nio.cs.UnicodeEncoder',
+            'sun.nio.cs.UTF_16BE$Decoder': 'sun.nio.cs.UnicodeDecoder',
+            'sun.nio.cs.UTF_16BE$Encoder': 'sun.nio.cs.UnicodeEncoder',
+            'sun.nio.cs.UTF_16LE$Decoder': 'sun.nio.cs.UnicodeDecoder',
+            'sun.nio.cs.UTF_16LE$Encoder': 'sun.nio.cs.UnicodeEncoder',
+            'sun.nio.cs.UTF_8$Decoder': 'java.nio.charset.CharsetDecoder',
+            'sun.nio.cs.UTF_8$Encoder': 'java.nio.charset.CharsetEncoder',
+            'sun.nio.cs.UnicodeDecoder': 'java.nio.charset.CharsetDecoder',
+            'sun.nio.cs.UnicodeEncoder': 'java.nio.charset.CharsetEncoder',
+        },
+    },
 }
 
 

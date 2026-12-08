@@ -2072,6 +2072,77 @@ UNIT_CONTRACTS['native-coder-selector-compiler'] = [
     'original_java_authority::catch_types::contracts::catch_owner_candidates_keep_exact_reparsed_context_and_unique_inventory',
 ]
 COHORTS['native-coder-selector-runtime'] = dict(COHORTS['native-coder-zero-catch-runtime'])
+UNIT_ONLY_COHORTS.add('native-charset-coders-compiler')
+COHORTS['native-charset-coders-compiler'] = {}
+UNIT_CONTRACTS['native-charset-coders-compiler'] = [
+    'lower::native_throwable_constructor::assertion_string_detail_contracts::scoped_string_aggregate_producers_keep_return_local_field_and_constructor_headers',
+    *('reference_aggregate_join::string_contracts::' + name for name in (
+        'native_string_aggregate_joins_only_scoped_static_immutable_headers',
+        'native_string_aggregate_keeps_typed_null_and_object_cast_boundaries',
+    )),
+    *('lower::native_throwable_constructor::assertion_string_detail_contracts::' + name for name in (
+        'native_assertion_string_detail_uses_exact_constructor_and_retains_string_header_once',
+        'native_assertion_string_detail_refuses_stale_frames_source_binders_and_replaced_headers',
+    )),
+    *('lower::native_charset_coders::contracts::' + name for name in (
+        'original_coder_arguments_retain_distinct_headers_and_complete_in_order',
+        'original_coder_result_shapes_and_checked_predicates_follow_result_abi',
+        'original_coder_replacement_arrays_publish_required_birth_storage',
+        'null_coder_arguments_resolve_only_unique_current_reference_descriptors',
+        'null_sequence_arguments_keep_concrete_selected_slots_for_generic_runtime_inputs',
+        'actual_coder_packet_null_predicate_resolves_before_physical_runtime_selection',
+    )),
+    *('original_java_authority::catch_types::contracts::' + name for name in (
+        'qualified_catch_ancillary_fragments_require_the_complete_owned_type',
+        'actual_builtin_coder_packet_qualified_catch_keeps_its_callable_lease',
+    )),
+    *('external_original_reference_runtime::charset_coder_contracts::' + name for name in (
+        'builtin_coder_original_endpoints_retain_both_domains_without_local_sync_exports',
+        'builtin_coder_original_membership_requires_current_provider_and_real_namespace',
+    )),
+    *('lower::external_original_reference::charset_coder_original_contracts::' + name for name in (
+        'builtin_coder_actual_methods_publish_original_owner_casts_and_membership',
+        'builtin_coder_headers_authenticate_domain_loans_nominal_owner_and_no_sync_promotion',
+    )),
+    *('conversion_plan::charset_coder_domain_contracts::' + name for name in (
+        'builtin_coder_domains_localize_same_owner_but_never_promote_local',
+        'builtin_coder_erased_type_tests_cover_both_domains_null_and_checked_receiver_once',
+        'scoped_charset_access_converts_leaf_and_sync_views_without_object_or_leaf_export',
+    )),
+    'lower::reference_identity::native_provider_snapshot_contracts::charset_access_identity_snapshots_preserve_domain_without_object_provider_grants',
+    *UNIT_CONTRACTS['native-coder-selector-compiler'],
+    'effective_facts::type_fact_lookup_session_tests::native_charset_coder_shared_headers_require_current_root_and_lossless_profile',
+    *('lower::native_charset_coders::contracts::' + name for name in (
+        'builtin_coder_factories_require_current_standard_field_and_method_receipts',
+        'builtin_coder_root_slots_and_origin_views_preserve_domain_and_namespace',
+    )),
+    'native_charset_class_metadata::tests::builtin_coder_metadata_requires_exact_edges_origins_and_complete_closure',
+    'native_charset_class_metadata::tests::exact_original_packet_retains_profiles_origins_ancestry_and_provenance',
+    'runtime_class_origin::native_value_contracts::observed_native_value_origins_require_current_carriers_and_providers',
+    'stdlib::native_coder_facade_contracts::selected_native_charset_coder_roots_own_their_surface_without_shadow_shells',
+]
+COHORTS['native-charset-coders-runtime'] = {
+    'native_charset_coders_contracts': None,
+}
+UNIT_ONLY_COHORTS.add('native-charset-coder-seal-compiler')
+COHORTS['native-charset-coder-seal-compiler'] = {}
+UNIT_CONTRACTS['native-charset-coder-seal-compiler'] = [
+    'external_original_reference_runtime::charset_coder_contracts::builtin_coder_original_endpoints_retain_both_domains_without_local_sync_exports',
+    'external_original_reference_runtime::charset_coder_contracts::builtin_coder_original_membership_requires_current_provider_and_real_namespace',
+]
+UNIT_ONLY_COHORTS.add('native-charset-coder-logical-compiler')
+COHORTS['native-charset-coder-logical-compiler'] = {}
+UNIT_CONTRACTS['native-charset-coder-logical-compiler'] = [
+    *('lower::native_charset_coders::contracts::' + name for name in (
+        'actual_coder_packet_null_predicate_resolves_before_physical_runtime_selection',
+        'null_coder_arguments_resolve_only_unique_current_reference_descriptors',
+        'null_sequence_arguments_keep_concrete_selected_slots_for_generic_runtime_inputs',
+        'builtin_coder_factories_require_current_standard_field_and_method_receipts',
+        'builtin_coder_root_slots_and_origin_views_preserve_domain_and_namespace',
+    )),
+    'effective_facts::type_fact_lookup_session_tests::native_charset_coder_shared_headers_require_current_root_and_lossless_profile',
+    'external_original_reference_runtime::charset_coder_contracts::builtin_coder_original_membership_requires_current_provider_and_real_namespace',
+]
 # Unchanged compiled producer; test/recipe-only native replay after the unit gate.
 COHORTS['native-unmodifiable-membership-runtime'] = dict(COHORTS['native-unmodifiable-membership'])
 UNIT_CONTRACTS['native-unmodifiable-membership'] = [
@@ -2581,6 +2652,24 @@ def main():
                 wanted = UNIT_CONTRACTS[args.cohort]
                 if not wanted or not set(wanted) <= set(catalogue((work/'compiler-unit-list.stdout').read_text())):
                     raise RuntimeError('compiler unit test census changed')
+                if args.cohort == 'native-charset-coders-compiler':
+                    # Lead with the actual packet boundary before the broad
+                    # preservation suite. Both runs use the same guarded host;
+                    # PASS still requires the complete wanted census below.
+                    priority = [
+                        *('lower::native_charset_coders::contracts::' + name for name in (
+                            'null_coder_arguments_resolve_only_unique_current_reference_descriptors',
+                            'null_sequence_arguments_keep_concrete_selected_slots_for_generic_runtime_inputs',
+                        )),
+                    ]
+                    if not set(priority) <= set(wanted):
+                        raise RuntimeError('invalid native coder packet priority census')
+                    first = run('compiler-actual-coder-packet', [str(host), '--exact', *priority,
+                        '--nocapture', '--test-threads=1'])
+                    first['verdict'] = verdict((work/'compiler-actual-coder-packet.stdout').read_text(), priority)
+                    save()
+                    if not first['verdict']['exact_nonzero_pass']:
+                        raise RuntimeError('actual native coder packet priority verdict failed')
                 entry = run('compiler-units', [str(host), '--exact', *wanted, '--nocapture',
                                              f'--test-threads={args.compiler_test_threads}'])
                 entry['verdict'] = verdict((work/'compiler-units.stdout').read_text(), wanted)
@@ -2697,6 +2786,7 @@ def main():
                 'tests/constructor_staging_contracts.rs',  # reviewed exact fixture/oracle recipe correction only
                 'tests/native_source_throwable_getter_super_contracts.rs',  # new diagnostic host, not a compiled producer input
                 'tests/native_charset_deferred_conversion_contracts.rs',  # reviewed harness uses public StandardCharsets resolver instead of an indirect Cargo dependency; assertions/Java oracle unchanged
+                'tests/native_charset_coders_contracts.rs',  # reviewed thin-caller sentinel supplies the existing exception constructor's cause=None; Java inputs/assertions unchanged, compiled producer dependency equality remains mandatory
                 'tests/string_charset_contracts.rs',  # reviewed exact existing lossless runtime closure (Charset/TextCase/Date), reproduced on old/current producer; all 173 providers and 2076 behavioral cases unchanged
                 'tests/fixtures/NativeThrowableGetterProbe.java',  # new unchanged original-Java probe
                 'tests/fixtures/NativeThrowableSuperTextProbe.java',  # new unchanged original-Java probe

@@ -8,7 +8,8 @@ use crate::types::TypeEnv;
 #[path = "lower_native_coder_reference_contracts.rs"]
 mod native_coder_contracts;
 
-pub(super) fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a>) -> Option<Recipe<'a>> {
+pub(super) fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a>,
+) -> Option<Recipe<'a>> {
     let java = actual
         .optional_element_type()
         .unwrap_or_else(|| actual.java_ty.clone());
@@ -33,7 +34,9 @@ pub(super) fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a
     }
     let recipe = external_original_reference_provider::selected(java, env, ctx.facts)?;
     if recipe.is_default_native_file() || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer() || recipe.is_default_native_byte_buffer() || recipe.is_default_native_charset() || recipe.is_default_native_date() || recipe.is_default_native_url())
-        || matches!(recipe, Recipe::DefaultNativeCoderValue(_)) {
+        || matches!(recipe, Recipe::DefaultNativeCoderValue(_))
+        || recipe.charset_coder().is_some()
+    {
         if crate::stdlib::programs_declare_java_platform_facade_support_type(&[
             ctx.program,
             ctx.support_local_type_program,
@@ -42,6 +45,13 @@ pub(super) fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a
             return None;
         }
         if let Some(nominal) = &actual.nominal_java_ty {
+            if recipe.charset_coder().is_some()
+                && (java_type_is_in_scope_type_parameter(nominal, ctx)
+                    || external_original_reference_provider::selected(nominal, env, ctx.facts)
+                        != Some(recipe))
+            {
+                return None;
+            }
             if !java_type_is_in_scope_type_parameter(nominal, ctx)
                 && !native_object_erasure_uses_default_backend(nominal, ctx)
                 && !external_original_reference_provider::selected(nominal, env, ctx.facts)
@@ -55,11 +65,13 @@ pub(super) fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a
     owner.java_ty = java.clone();
     owner.ownership = OwnershipShape::Owned;
     owner.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
-    if !recipe.matches_emitted_owner(&emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+    if !recipe.matches_emitted_owner_for_domain(&emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
         &owner,
         ctx.facts,
         ctx.representations,
-    )))
+    )),
+        actual.native_allocation.sync(),
+    )
     {
         return None;
     }
@@ -75,7 +87,7 @@ pub(super) fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a
                 ctx.facts,
                 ctx.representations,
             );
-            if !matches!(physical, RustType::Ref { inner, .. } if recipe.matches_emitted_owner(&emit::emit_type(&inner)))
+            if !matches!(physical, RustType::Ref { inner, .. } if recipe.matches_emitted_owner_for_domain(&emit::emit_type(&inner), actual.native_allocation.sync()))
             {
                 return None;
             }
@@ -91,15 +103,18 @@ pub(super) fn native_file_header(actual: &RustSlotShape, env: &TypeEnv, ctx: Low
     header(actual, env, ctx).is_some_and(Recipe::is_default_native_file)
 }
 
-pub(super) fn native_character_header(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx) -> bool {
+pub(super) fn native_character_header(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx,
+) -> bool {
     header(actual, env, ctx).is_some_and(Recipe::is_default_native_character)
 }
 /// Positive physical proof of one of the finite immutable native providers.
 pub(super) fn native_builtin_header(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx) -> bool {
-    header(actual, env, ctx).is_some_and(|recipe|
+    header(actual, env, ctx).is_some_and(|recipe| {
         recipe.is_default_native_file() || recipe.is_default_native_character()
             || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer() || recipe.is_default_native_byte_buffer() || recipe.is_default_native_charset() || recipe.is_default_native_date() || recipe.is_default_native_url())
-            || matches!(recipe, Recipe::DefaultNativeCoderValue(_)))
+            || matches!(recipe, Recipe::DefaultNativeCoderValue(_))
+            || recipe.charset_coder().is_some()
+    })
 }
 
 fn legacy_destination(target: &RustSlotShape, ctx: LowerCtx) -> bool {
@@ -155,12 +170,14 @@ pub(super) fn cast_actual_shape(
     );
     actual.ownership = OwnershipShape::Owned;
     actual.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    if recipe.charset_coder().is_some() && source.native_allocation.sync() {
+        actual.native_allocation = source.native_allocation;
+    }
     if source.optional_element_type().is_some() {
         actual.java_ty = crate::types::nullable_java_type(actual.java_ty);
     }
     let physical = rust_type_for_slot_with_facts_and_representations(
-        &actual, ctx.facts, ctx.representations,
-    );
+        &actual, ctx.facts, ctx.representations);
     let header = match (&physical, source.optional_element_type().is_some()) {
         (RustType::Option(inner), true) => inner.as_ref(),
         (_, false) => &physical,
@@ -237,6 +254,12 @@ pub(super) fn producer_factory(
         return None;
     }
     let recipe = header(actual, &TypeEnv::default(), ctx)?;
+    if recipe.charset_coder().is_some()
+        && target.native_allocation.sync()
+        && !actual.native_allocation.sync()
+    {
+        return None;
+    }
     let factory = crate::external_original_reference_runtime::factory_path(
         recipe,
         ctx.facts,
@@ -300,7 +323,8 @@ pub(super) fn constructor_shape(
         }
     } else if recipe.is_default_native_file_input_stream() {
         if !crate::native_file_input_stream_original_provider::selected_constructor(
-            ty, resolved.as_ref(), args, env.type_env(), ctx.facts)
+            ty, resolved.as_ref(), args, env.type_env(), ctx.facts,
+        )
             || selected.external_crate().is_some() || selected.native_collection().is_some()
             || selected.native_string().is_some() || selected.rust_name() != "new"
         { return None; }
@@ -314,11 +338,13 @@ pub(super) fn constructor_shape(
             || selected.native_string().is_some() { return None; }
     } else if recipe.is_default_native_print_writer() {
         crate::native_print_writer_original_provider::selected_constructor(
-            ty,resolved.as_ref(),args,env.type_env(),ctx.facts)?;
+            ty,resolved.as_ref(),args,env.type_env(),ctx.facts,
+        )?;
         if selected.external_crate().is_some() || selected.native_collection().is_some()
             || selected.native_string().is_some() { return None; }
     } else if recipe.is_default_native_character() {
-        crate::call_plan::plan_native_character_constructor(ty, resolved.as_ref(), args, env.type_env(), ctx.facts)?;
+        crate::call_plan::plan_native_character_constructor(ty, resolved.as_ref(), args, env.type_env(), ctx.facts,
+        )?;
         if selected.external_crate().is_some() || selected.native_collection().is_some() || selected.native_string().is_some() { return None; }
     } else {
         let external = selected.external_crate()?;
@@ -357,6 +383,12 @@ pub(super) fn lower_boundary(
         return None;
     }
     let recipe = header(&actual, env.type_env(), ctx)?;
+    if recipe.charset_coder().is_some()
+        && target.native_allocation.sync()
+        && !actual.native_allocation.sync()
+    {
+        return None;
+    }
     let factory = crate::external_original_reference_runtime::factory_path(
         recipe,
         ctx.facts,
@@ -558,3 +590,7 @@ pub(super) fn materialize_string_object_cast_source(
         erased,
     ))
 }
+
+#[cfg(test)]
+#[path = "lower_charset_coder_original_contracts.rs"]
+mod charset_coder_original_contracts;

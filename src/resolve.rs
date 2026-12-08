@@ -8965,6 +8965,19 @@ fn infer_resolver_expr_type_with_facts(
                     return selection.call.return_type;
                 }
             }
+            // Null has no exact external fact key. A current native coder
+            // descriptor can still prove its logical result for SOURCE overloads.
+            if let Some(java_ty) = receiver_type.as_ref().and_then(|receiver| {
+                if matches!(crate::types::without_nullable(receiver), JavaType::Named { name, .. }
+                    if symbols.source_type_kind(name).is_some()) {
+                    return None;
+                }
+                crate::native_charset_coder_provider::null_argument_return_type(
+                    receiver, name, &arg_types, env, external_facts.facts,
+                )
+            }) {
+                return java_ty;
+            }
             // A native Spliterator invocation still needs its logical result
             // during SOURCE overload resolution (for example check(cursor
             // .tryAdvance(action))). This selects the finite native model;

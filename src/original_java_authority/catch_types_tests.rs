@@ -434,3 +434,252 @@ fn catch_owner_candidates_keep_exact_reparsed_context_and_unique_inventory() {
         "public raw TYPE admission also refuses duplicate declarations"
     );
 }
+
+#[test]
+fn qualified_catch_ancillary_fragments_require_the_complete_owned_type() {
+    const QUALIFIED: &str = "class CatchTypes { void probe() { try {throw new RuntimeException();} catch (java.nio.charset.CoderMalfunctionError problemCode) {} } }";
+    let f = Fixture::new(QUALIFIED);
+    let raw = f.original();
+    let intervals = ancillary_type_ranges(&f.environment, &f.path, raw, "CatchTypes").unwrap();
+    assert_eq!(intervals.len(), 1);
+    assert_eq!(
+        &f.source[intervals[0].0..intervals[0].1],
+        "java.nio.charset.CoderMalfunctionError"
+    );
+    assert!(
+        f.environment
+            .callable_types
+            .iter()
+            .any(|row| row.role == "QUALIFIER"
+                && matches!(
+                    row.provenance,
+                    initializer_types::InitializerTypeProvenance::PackageQualifier
+                )
+                && row.slice == "java.nio.charset"),
+        "real independent package fragments reproduce the raw callable census"
+    );
+    let assert_join =
+        |environment: &Arc<VerifiedOriginalEnvironment>, current: &mut Member, expected: bool| {
+            let context = f.context(environment);
+            let census = context
+                .validate_raw_units(&[OriginalTypeSelectionInput {
+                    path: Some(f.path.as_path()),
+                    role: OriginalTypeUnitRole::Primary,
+                    source: &f.source,
+                    program: &f.parsed.program,
+                }])
+                .unwrap();
+            let unit = census.unit(0).unwrap();
+            assert_eq!(
+                unit.bind_platform_callable_body_types(
+                    current,
+                    raw,
+                    &f.names(),
+                    "java.nio.charset.CoderMalfunctionError"
+                )
+                .is_some(),
+                expected
+            );
+        };
+    assert_join(&f.environment, &mut raw.clone(), true);
+    let mut edited = raw.clone();
+    if let Member::Method(method) = &mut edited {
+        method
+            .body
+            .as_mut()
+            .unwrap()
+            .statements
+            .push(Stmt::Return(None));
+    }
+    assert_join(&f.environment, &mut edited, false);
+    for duplicate in [false, true] {
+        let mut environment = (*f.environment).clone();
+        let rows = environment
+            .type_bindings
+            .iter()
+            .filter(|row| {
+                row.binder_kind == "EXCEPTION_PARAMETER"
+                    && row.slice == "java.nio.charset.CoderMalfunctionError"
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 1);
+        if duplicate {
+            environment.type_bindings.push(rows[0].clone());
+        } else {
+            environment.type_bindings.retain(|row| row != &rows[0]);
+        }
+        let environment = Arc::new(environment);
+        assert!(
+            ancillary_type_ranges(&environment, &f.path, raw, "CatchTypes")
+                .unwrap()
+                .is_empty(),
+            "package fragments alone cannot donate the missing/duplicate complete catch TYPE"
+        );
+        assert_join(&environment, &mut raw.clone(), false);
+    }
+    let mut value_fragment = (*f.environment).clone();
+    let fragment = value_fragment
+        .callable_types
+        .iter_mut()
+        .find(|row| row.role == "QUALIFIER" && row.slice == "java.nio.charset")
+        .unwrap();
+    fragment.provenance = initializer_types::InitializerTypeProvenance::ValueQualifier;
+    assert_join(&Arc::new(value_fragment), &mut raw.clone(), false);
+    let context = f.context(&f.environment);
+    std::fs::write(&f.path, format!("{}\n// changed original source", f.source)).unwrap();
+    assert!(
+        context
+            .validate_raw_units(&[OriginalTypeSelectionInput {
+                path: Some(&f.path),
+                role: OriginalTypeUnitRole::Primary,
+                source: &f.source,
+                program: &f.parsed.program
+            }])
+            .is_err(),
+        "stale source cannot donate ancillary intervals"
+    );
+    std::fs::write(&f.path, &f.source).unwrap();
+    let source = Fixture::new(
+        "package own; class CoderMalfunctionError extends Error {} class CatchTypes {void probe(){try {throw new RuntimeException();}catch(own.CoderMalfunctionError problemCode){}}}",
+    );
+    let context = source.context(&source.environment);
+    let census = context
+        .validate_raw_units(&[OriginalTypeSelectionInput {
+            path: Some(&source.path),
+            role: OriginalTypeUnitRole::Primary,
+            source: &source.source,
+            program: &source.parsed.program,
+        }])
+        .unwrap();
+    let mut current = source.original().clone();
+    assert!(
+        census
+            .unit(0)
+            .unwrap()
+            .bind_platform_callable_body_types(
+                &mut current,
+                source.original(),
+                &source.names(),
+                "java.nio.charset.CoderMalfunctionError"
+            )
+            .is_some()
+    );
+    assert_eq!(
+        catch_types(&current),
+        vec![JavaType::Named {
+            name: "own.CoderMalfunctionError".into(),
+            args: vec![]
+        }],
+        "qualified SOURCE origin stays SOURCE"
+    );
+}
+
+#[test]
+fn actual_builtin_coder_packet_qualified_catch_keeps_its_callable_lease() {
+    let source = include_str!("../../tests/fixtures/native_charset_coders/CharsetCodersProbe.java");
+    let root = std::env::temp_dir().join(format!(
+        "actual_coder_catch_type_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("CharsetCodersProbe.java");
+    std::fs::write(&path, source).unwrap();
+    let parsed = crate::parser::parse_java_source(source);
+    let environment = Arc::new(
+        VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: "/usr/lib/jvm/java-19-openjdk-amd64".into(),
+            source_files: vec![path.clone()],
+            encoding: OriginalEncoding::Utf8,
+            workspace: root.join("analysis"),
+        })
+        .unwrap(),
+    );
+    let context = environment
+        .type_selection_context(&[(path.clone(), OriginalTypeUnitRole::Primary, &parsed)])
+        .unwrap();
+    let census = context
+        .validate_raw_units(&[OriginalTypeSelectionInput {
+            path: Some(&path),
+            role: OriginalTypeUnitRole::Primary,
+            source,
+            program: &parsed.program,
+        }])
+        .unwrap();
+    // Match production original_source_type_names: nested SOURCE owners
+    // participate in the namespace, and duplicate identities stay ambiguous.
+    fn source_names(ty: &TypeDecl, names: &mut HashMap<String, Option<String>>) {
+        if let Some(source) = ty
+            .source_names
+            .as_ref()
+            .filter(|source| source.original_declaration.is_some())
+        {
+            names
+                .entry(source.binary.clone())
+                .and_modify(|entry| *entry = None)
+                .or_insert_with(|| Some(source.canonical.clone()));
+        }
+        for member in &ty.members {
+            if let Member::Type(child) = member {
+                source_names(child, names);
+            }
+        }
+    }
+    let mut names = HashMap::new();
+    for ty in &parsed.program.types {
+        source_names(ty, &mut names);
+    }
+    assert_eq!(
+        names.get("CharsetCodersProbe$Holder"),
+        Some(&Some("CharsetCodersProbe.Holder".into())),
+        "actual nested SOURCE TYPE graph has its complete original namespace"
+    );
+    let raw = parsed
+        .program
+        .types
+        .iter()
+        .flat_map(|ty| &ty.members)
+        .find(|member| matches!(member,Member::Method(method)if method.name=="verify"))
+        .unwrap();
+    let mut current = raw.clone();
+    let unit = census.unit(0).unwrap();
+    let mut incomplete = names.clone();
+    incomplete.remove("CharsetCodersProbe$Holder");
+    assert!(
+        unit.bind_platform_callable_body_types(
+            &mut raw.clone(),
+            raw,
+            &incomplete,
+            "java.nio.charset.CoderMalfunctionError"
+        )
+        .is_none(),
+        "a missing unrelated SOURCE TYPE owner cannot borrow a complete current-image proof"
+    );
+    assert!(
+        unit.bind_platform_callable_body_types(
+            &mut current,
+            raw,
+            &names,
+            "java.nio.charset.CoderMalfunctionError"
+        )
+        .is_some(),
+        "unchanged actual native API caller needs its full callable/catch TYPE lease: {:#?}",
+        crate::original_java_authority::take_callable_type_diagnostics()
+    );
+    assert!(unit.restore_platform_callable_body_types(
+        &mut current,
+        raw,
+        &names,
+        "java.nio.charset.CoderMalfunctionError",
+        true
+    ));
+    assert_eq!(
+        current, *raw,
+        "mask restoration preserves all values and original TYPE spellings"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}

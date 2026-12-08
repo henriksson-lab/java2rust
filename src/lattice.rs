@@ -50,7 +50,8 @@ pub(crate) fn ownership_lattice_rank(requirement: &OwnershipShape) -> u8 {
 pub(crate) fn view_lattice_rank(requirement: &ViewShape) -> u8 {
     match requirement {
         ViewShape::ArrayRootQuery(_) => 70,
-        ViewShape::NativeCharsetBase(_) | ViewShape::NativeCharsetBuiltin(_) => 75,
+        ViewShape::NativeCharsetBase(_) | ViewShape::NativeCharsetBuiltin(_)
+            | ViewShape::NativeCharsetReference(_) => 75,
         ViewShape::Native => 50,
         // Unequal opaque receipts remain rejected by RankedLatticeJoin;
         // this ordering does not combine or manufacture their authority.

@@ -33,6 +33,7 @@ pub(crate) enum Recipe<'a> {
     DefaultNativeByteBuffer(crate::native_byte_buffer_original_provider::NativeByteBufferRecipe),
     DefaultNativeCharset(crate::native_charset_original_provider::NativeCharsetRecipe),
     DefaultNativeCoderValue(crate::native_coder_value_provider::Recipe),
+    DefaultNativeCharsetCoder(crate::native_charset_coder_provider::Recipe),
 }
 /// A provider's logical operation owner need not be its concrete runtime class.
 /// This is finite class metadata, never a grant to load or execute new classes.
@@ -68,6 +69,22 @@ pub(crate) struct Operations<'a> {
 impl<'a> Recipe<'a> {
     pub(crate) fn operations(self) -> Operations<'a> {
         match self {
+            Self::DefaultNativeCharsetCoder(recipe) => Operations {
+                rust_target: "",
+                rust_type_name: recipe.physical(false),
+                original: "java_original_reference",
+                identity: "java_reference_identity",
+                equals: "java_object_equals",
+                hash: "java_object_hash_code",
+                equals_abi: ExternalOriginalOperationAbi::Value,
+                hash_abi: ExternalOriginalOperationAbi::Value,
+                text: "java_object_to_string",
+                class: "java_original_class_name",
+                parents: "java_original_class_parents",
+                sync_original: Some("java_sync_original_reference"),
+                number: None,
+                text_kind: TextKind::LogicalStringHeader,
+            },
             Self::DefaultNativeCoderValue(recipe) => Operations {
                 rust_target: "", rust_type_name: recipe.physical(),
                 original: "java_original_reference", identity: "java_reference_identity",
@@ -278,8 +295,23 @@ impl<'a> Recipe<'a> {
     pub(crate) fn is_default_native_charset(self) -> bool {
         matches!(self, Self::DefaultNativeCharset(_))
     }
+    pub(crate) fn charset_coder(self) -> Option<crate::native_charset_coder_provider::Recipe> {
+        match self {
+            Self::DefaultNativeCharsetCoder(recipe) => Some(recipe),
+            _ => None,
+        }
+    }
+    pub(crate) fn matches_emitted_owner_for_domain(self, rendered: &str, sync: bool) -> bool {
+        if let Some(recipe) = self.charset_coder() {
+            rendered == recipe.physical(sync)
+        } else {
+            self.matches_emitted_owner(rendered)
+        }
+    }
     pub(crate) fn runtime_class_policy(self) -> RuntimeClassPolicy<'a> {
-        if self.is_default_native_charset() {
+        if let Some(recipe) = self.charset_coder() {
+            RuntimeClassPolicy::Finite(charset_coder_runtime_classes(recipe.kind()))
+        } else if self.is_default_native_charset() {
             RuntimeClassPolicy::Finite(
                 crate::native_charset_class_metadata::charset_runtime_classes(),
             )
@@ -311,6 +343,7 @@ impl<'a> Recipe<'a> {
             Self::DefaultNativeByteBuffer(_) => "java.nio.ByteBuffer",
             Self::DefaultNativeCharset(_) => "java.nio.charset.Charset",
             Self::DefaultNativeCoderValue(recipe) => recipe.owner(),
+            Self::DefaultNativeCharsetCoder(recipe) => recipe.owner(),
         }
     }
     pub(crate) fn physical_owner(self) -> String {
@@ -326,13 +359,16 @@ impl<'a> Recipe<'a> {
             Self::DefaultNativeByteBuffer(_) => "JavaNioByteBuffer".into(),
             Self::DefaultNativeCharset(_) => "JavaNioCharsetCharset".into(),
             Self::DefaultNativeCoderValue(recipe) => recipe.physical().into(),
+            Self::DefaultNativeCharsetCoder(recipe) => recipe.physical(false).into(),
         }
     }
     /// Native facade emission declares these aliases for the same owning
     /// header. Callers must first select this CURRENT provider and prove the
     /// actual slot/namespace; a rendered alias alone grants no reference ABI.
     pub(crate) fn matches_emitted_owner(self, rendered: &str) -> bool {
-        rendered == self.physical_owner()
+        self.charset_coder().is_some_and(|recipe| {
+            rendered == recipe.physical(false) || rendered == recipe.physical(true)
+        }) || rendered == self.physical_owner()
             || match self {
                 Self::DefaultNativeCharset(_) => rendered == "Charset",
                 Self::DefaultNativeByteBuffer(_) => rendered == "ByteBuffer",
@@ -390,6 +426,9 @@ pub(crate) fn selected<'a>(ty: &JavaType, env: &TypeEnv, facts: &'a FactSet) -> 
         args: vec![],
     }) {
         return None;
+    }
+    if let Some(native) = crate::native_charset_coder_provider::selected(owner, facts) {
+        return Some(Recipe::DefaultNativeCharsetCoder(native));
     }
     if let Some(native) = crate::native_coder_value_provider::selected(owner, facts) {
         return Some(Recipe::DefaultNativeCoderValue(native));
@@ -619,3 +658,35 @@ pub(crate) fn parse_fact(
 #[cfg(test)]
 #[path = "external_original_reference_provider_tests.rs"]
 mod tests;
+
+/// Concrete runtime classes are taken from the authenticated finite metadata
+/// packet. This filters observed classes; it grants no factories or loading.
+fn charset_coder_runtime_classes(
+    kind: crate::native_charset_coder_provider::Kind,
+) -> &'static [&'static str] {
+    static CLASSES: std::sync::OnceLock<[Vec<&'static str>; 2]> = std::sync::OnceLock::new();
+    let rows = CLASSES.get_or_init(|| {
+        std::array::from_fn(|index| {
+            let kind = crate::native_charset_coder_provider::Kind::ALL[index];
+            let suffix = if index == 0 { "$Encoder" } else { "$Decoder" };
+            let classes: Vec<_> = crate::native_charset_class_metadata::builtin_coder_rows()
+                .iter()
+                .filter(|row| {
+                    row.actual_class.ends_with(suffix) && row.parents.contains(&kind.owner())
+                })
+                .map(|row| row.actual_class)
+                .collect();
+            assert_eq!(
+                classes.len(),
+                6,
+                "six observed mandatory builtin coder classes"
+            );
+            classes
+        })
+    });
+    &rows[if kind == crate::native_charset_coder_provider::Kind::Encoder {
+        0
+    } else {
+        1
+    }]
+}
