@@ -1,0 +1,138 @@
+Native builtin charset coders — verified checkpoint, 2026-12-08
+
+Outcome and scope
+Code commit d292741f966008207835d313146f32af068e7465 adds native incremental
+encoder/decoder roots for US-ASCII, ISO-8859-1, UTF-8, UTF-16, UTF-16BE and
+UTF-16LE. Both authored Java callers generate, compile and execute natively;
+original Java is a separate oracle. The complete pinned ten-file Hex closure
+also compiles, and all 15,935 existing strict observer rows match exactly.
+This does not complete the Hex goal. SOURCE coder construction/callback export,
+originating Charset factory capability and the connected String/Hex consumer
+path remain repair work. Full Codec is outside this bounded slice.
+
+General implementation
+* Exact original StandardCharsets FIELD6 and Charset METHOD receipts authorize
+  the six factories. The Local/Sync roots retain the same owning header; Sync
+  can be viewed locally without allocating a replacement owner. Local cannot
+  be promoted to Sync. Charset access views preserve the originating header
+  without granting factories, Object export or a descriptor-leaf conversion.
+* Native scalar kernels and state drivers implement incremental encode/decode,
+  REPORT/IGNORE/REPLACE, reset/flush, convenience operations, replacement and
+  detection APIs. Tests cover UTF-16 BOMs, malformed lengths, partial writes,
+  read-only/direct/heap buffers, cursor state and exception wrapping ranges.
+  Encoder replacement arrays are independent copies. Decoder replacement
+  Strings retain identity. CharBuffer views share contents with independent
+  cursors; clone retains the original buffer identity.
+* canEncode(CharSequence) consumes checked sequence capabilities in both
+  domains. It preserves a CharBuffer's cursor and invokes other text callbacks
+  once before lifecycle checks. Null text and thrown callback identity remain
+  observable. Convenience buffer growth is exercised for UTF-8, UTF-16 and
+  malformed UTF-16 replacement.
+* Coder Object protocols preserve the original header through erasure/casts.
+  Private sealing survives shared-runtime assembly; no external Local-to-Sync
+  conversion or SOURCE adapter permission is introduced.
+* Argument headers are retained before later evaluation, with hygienic staging
+  and operation-specific result/storage contracts. Exact catch TYPE joins,
+  scoped immutable String aggregate joins and AssertionError(String detail)
+  handling repair the actual emitted callers without editing their algorithms.
+* Logical null-argument typing is independent of physical String/header
+  readiness. The complete actual fixture is resolved with production's early
+  false flag; physical providers still reject that state. Earlier helper tests
+  enabled this flag too early and did not expose the production phase boundary.
+
+Deployment and limits
+These results use the finite JDK19 ordinary-classpath metadata profile and the
+six receipt-selected standard factories. Existing Charset name/conversion
+support and factory execution are separate capabilities. forName/default or
+other known encodings do not acquire a new incremental factory merely from a
+name or metadata row. Missing native implementations remain repair tasks.
+Arbitrary future untranslated Java provider code has no native executable body;
+this batch adds no loader or Java fallback. No construct is classified as
+inherently untranslatable by this checkpoint.
+
+Every production declaration remains in the audit. Unused shared-support
+inventory contains diagnostic facades; whole generated-crate compilation is not
+blanket admission of those bodies. The selected production paths and observers
+must be distinguished from that inventory. The current declaration ledger is
+an association audit, explicitly NOT_BODY_ADMISSION.
+
+Verification and exact producer
+All standalone Rust libtest hosts used RUST_MIN_STACK=8388608. Terminal guards
+match and started children are reaped for all accepted receipts below.
+Normal CLI:
+/big/temp/codec-builtin-coder-native-build-20261208-r7/target/debug/new-java2rust
+SHA256 d5ab16a88e5b00e8b0cf014a426a318fb135bf02d0c5b289f646a358e31c7a7c
+Regular libnew_java2rust.rlib alongside it:
+SHA256 4cf83963bb4d6eb4b88cfb65f00b1b0c4fbf9f1800e3334ec98fdb5832c3861d
+
+Compiler 41:
+.tmp/codec-builtin-coder-sequence-compiler-20261208-r1/RESULT.json
+SHA256 9569b06ef412a1e14dea75dab7acc735941e904deaf46628ccd0aad15afed45d
+Focused seven after the logical/physical phase repair:
+.tmp/codec-builtin-coder-logical-compiler-20261208-r1/RESULT.json
+SHA256 a71ab9b50c11957a67830224d01f49b9ae73c77929471d2ce4328ddfb00da452
+Normal native acceptance of both fixtures plus expanded runtime assertions:
+.tmp/codec-builtin-coder-native-20261208-r7/RESULT.json
+SHA256 30931323accebaa5651c374be690bc05a767879f05264654307ae682421c8fac
+Five coder-value/scalar/nested-index/mark preservation cases:
+.tmp/codec-builtin-coder-preservation-values-20261208-r1/RESULT.json
+SHA256 425c3c59939ee615908551063c7b6db019a21f911968199ad9241561a9348b8f
+Four Codec string, Ranking callback/array and RNG inherited-default cases:
+.tmp/codec-builtin-coder-preservation-clients-20261208-r1/RESULT.json
+SHA256 5da5bf78e40a6f7e5326880e4ff82257ed7e5dc073a0f7cd572467f5f163a54d
+These are focused preservation results, not fresh full Ranking/RNG deliveries.
+
+Complete Hex closure compile:
+/big/temp/codec-hex-full-baseline-20261208-builtin-coders-r1/RESULT.json
+SHA256 7642e25678c5cba010ac5f3cd70250f2773080df8b52fcb05f922f9bd2ba18d8
+Strict 15,935-row equality:
+/big/temp/codec-hex-full-parity-20261208-builtin-coders-r1/RESULT.json
+SHA256 6b25b163ec83d6754c4c5f90be9d5b687d622ea92373ab447a34148624a5b5bf
+Ledger: 65 production declarations, ten units, nine adapter associations:
+.tmp/codec-hex-builtin-coders-r1-declaration-ledger.json
+SHA256 0b544e9e72d78bb2005d1f398b09854437ccff82f7110bbcceea860542bdc1ed
+Unchanged production-ID set:
+SHA256 5d0ec8e02bf8cb2a6dff43edda63f5fe2f1de70b1881f175979052240e2e84bf
+
+Preparation and next boundary
+Metadata appends 18 finite rows, preserving the previous 523 exactly. Original
+protocol preparations census actual operands and binder roles; metadata grants
+no constructors or executable loading. Both native Java test fixtures have
+independent repeated original-zero/protocol evidence. The separate current
+SOURCE observer original replay returns three expected true rows:
+.tmp/codec-hex-successful-charset-original-20261208-builtin-coders-r1/RESULT.json
+SHA256 19ba18c59aa7b1a58111bc5cfda54a436762ba9eb0b1e6a1d23638e45aed7f61
+This is Java-only evidence. The historical 21-error SOURCE diagnostic predates
+this batch; no fresh native SOURCE error count is claimed here.
+
+Constructor-hardcase Java/protocol evidence proves superclass hooks can publish
+this and throw before SOURCE initializers/body, while the escaped original
+header retains default fields and partially initialized native base state:
+.tmp/codec-source-coder-constructor-hardcase-20261208/after-failure-r2/RESULT.json
+SHA256 0499e73665ac8ed88326050e1943c1a75032debe12822a0b8c522365aeb23047
+The next representation must reserve that canonical SOURCE header before super
+hooks and release source/base/buffer loans across callbacks. Actual emitted
+factory/constructor/callback schemas and body admission must be jointly checked
+before publishing cross-owner factory capability. Existing global signatures
+are insufficient because lowering still changes final function headers.
+
+Performance baseline and subsequent work
+This run took 1234.466 s in translation, including context/TYPE 378.085 s,
+global analysis 287.437 s and emission 538.224 s. Assembly took 176.555 s and
+Rust cargo check 7.682 s; the full pipeline took 1423.488 s.
+A 15-second, 49-Hz user-cycle sample of the exact running producer captured
+402 samples with no loss. About 43.74% leaf cost was byte comparison, heavily
+under repeated environment/source validation in ByteBuffer planning; the
+native default_owner subtree was 11.66% inclusive. This samples emission,
+not the entire pipeline, and does not establish an eventual speedup.
+.tmp/codec-hex-performance-20261208/flat-report.txt
+SHA256 b9fc3664e87fd1b18e95f8024ae1b529b657801f155b89ef221b4ccf9eeaa133
+.tmp/codec-hex-performance-20261208/call-report.txt
+SHA256 eeba6b4821135fb241bc1d36fa1636e039032929bb006c54b59793ec0eb92375
+
+The user requested optimization before another long campaign. The next batch
+uses conservative candidate rejection and immutable fact-session reuse;
+filesystem freshness is not memoized. It must preserve stale-source/context,
+duplicate-authority and SOURCE/binder boundaries, then repeat the same Hex
+compile/parity workload. Fresh BinaryCodec and SOURCE-native baselines remain
+pending until that optimized producer is verified. No corpus switch is planned.
