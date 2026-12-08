@@ -49,11 +49,34 @@ def extract_catalogue(source):
     return {'aliases': aliases, 'edges': edges}
 
 
-def validate_catalogue_extension(base, candidate):
-    added = 'java.nio.InvalidMarkException'
-    assert added not in base['aliases'].values(), 'InvalidMark already in base'
-    assert candidate['aliases'] == dict(base['aliases'], **{added: added}), 'catalogue alias delta must be exactly qualified InvalidMark'
-    assert candidate['edges'] == dict(base['edges'], **{added: 'java.lang.IllegalStateException'}), 'catalogue edge delta must be exactly InvalidMark to IllegalStateException'
+EXTENSION_PROFILES = {
+    'invalid-mark': {
+        'throwables': {'java.nio.InvalidMarkException': 'java.lang.IllegalStateException'},
+        'classes': {'java.nio.InvalidMarkException': 'java.lang.IllegalStateException'},
+    },
+    'coder-values': {
+        'throwables': {
+            'java.nio.charset.CharacterCodingException': 'java.io.IOException',
+            'java.nio.charset.MalformedInputException': 'java.nio.charset.CharacterCodingException',
+            'java.nio.charset.UnmappableCharacterException': 'java.nio.charset.CharacterCodingException',
+        },
+        'classes': {
+            'java.nio.charset.CharacterCodingException': 'java.io.IOException',
+            'java.nio.charset.MalformedInputException': 'java.nio.charset.CharacterCodingException',
+            'java.nio.charset.UnmappableCharacterException': 'java.nio.charset.CharacterCodingException',
+            'java.nio.charset.CoderResult': 'java.lang.Object',
+            'java.nio.charset.CodingErrorAction': 'java.lang.Object',
+        },
+    },
+}
+
+
+def validate_catalogue_extension(base, candidate, profile='invalid-mark'):
+    assert profile in EXTENSION_PROFILES, 'unknown extension profile'
+    added = EXTENSION_PROFILES[profile]['throwables']
+    assert not set(added) & set(base['aliases'].values()), 'extension already in base'
+    assert candidate['aliases'] == dict(base['aliases'], **{name: name for name in added}), 'unexpected catalogue alias delta'
+    assert candidate['edges'] == dict(base['edges'], **added), 'unexpected catalogue parent delta'
 
 
 def checkpoint_roles(checkpoint):
@@ -90,18 +113,23 @@ def metadata_rows(text):
     return dict(zip(keys, rows))
 
 
-def validate_metadata_extension(base_text, observed_text):
+def validate_metadata_extension(base_text, observed_text, profile='invalid-mark'):
+    assert profile in EXTENSION_PROFILES, 'unknown extension profile'
     base, observed = metadata_rows(base_text), metadata_rows(observed_text)
-    added = 'java.nio.InvalidMarkException'
-    assert set(observed) - set(base) == {('THROWABLE', added), ('CLASS', added)}, 'unexpected observed metadata delta'
+    selected = EXTENSION_PROFILES[profile]
+    expected = {('THROWABLE', name) for name in selected['throwables']} | {('CLASS', name) for name in selected['classes']}
+    assert not expected & set(base), 'extension rows already present in base'
+    assert set(observed) - set(base) == expected, 'unexpected observed metadata delta'
     assert all(observed.get(key) == row for key, row in base.items()), 'old original metadata changed or missing'
-    throwable = observed[('THROWABLE', added)].split('\t')
-    assert throwable[2:5] == [added, 'java.base', 'bootstrap'], 'wrong InvalidMark origin'
-    assert set(throwable[5].split(',')) == {'java.lang.IllegalStateException', 'java.lang.RuntimeException', 'java.lang.Exception', 'java.lang.Throwable', 'java.lang.Object', 'java.io.Serializable'}, 'wrong InvalidMark ancestry'
-    cls = observed[('CLASS', added)].split('\t')
-    assert cls[2:8] == ['java.base', 'bootstrap', '<none>', 'java.lang.IllegalStateException', '', 'false'], 'wrong InvalidMark class edge/origin'
-    assert re.fullmatch('[0-9a-f]{64}', cls[8]) and int(cls[9]) > 0, 'unobserved InvalidMark class bytes'
-    assert sum(k[0] == 'CLASS' for k in observed) == 262 and sum(k[0] == 'THROWABLE' for k in observed) == 79, 'unexpected extended census'
+    for name, parent in selected['throwables'].items():
+        throwable = observed[('THROWABLE', name)].split('\t')
+        assert len(throwable) == 6 and throwable[2:5] == [name, 'java.base', 'bootstrap'], 'wrong Throwable identity/origin'
+        parent_row = observed[('THROWABLE', parent)].split('\t')
+        assert set(throwable[5].split(',')) == {parent} | set(parent_row[5].split(',')), 'wrong Throwable ancestry'
+    for name, parent in selected['classes'].items():
+        cls = observed[('CLASS', name)].split('\t')
+        assert len(cls) == 10 and cls[2:8] == ['java.base', 'bootstrap', '<none>', parent, '', 'false'], 'wrong class edge/origin'
+        assert re.fullmatch('[0-9a-f]{64}', cls[8]) and int(cls[9]) > 0, 'unobserved class bytes'
 
 
 def verify_hashes(expected):
@@ -110,7 +138,8 @@ def verify_hashes(expected):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--catalogue-source',type=pathlib.Path,help='Reviewed current catalogue; exact frozen base plus qualified InvalidMark edge only')
+    parser.add_argument('--catalogue-source',type=pathlib.Path,help='Reviewed catalogue with exactly the selected finite extension')
+    parser.add_argument('--extension-profile',choices=EXTENSION_PROFILES,default='invalid-mark',help='Closed original-only extension manifest; no execution permission')
     parser.add_argument('--out',type=pathlib.Path,required=True)
     parser.add_argument('--jdk-home',type=pathlib.Path,required=True)
     parser.add_argument('--producer-checkpoint',type=pathlib.Path,required=True,help='Guard the recorded normal producer and use its frozen source census')
@@ -130,18 +159,23 @@ def main():
     catalogue_bytes=catalogue_source.read_bytes()
     catalogue=extract_catalogue(catalogue_bytes.decode())
     if args.catalogue_source:
-        validate_catalogue_extension(base_catalogue,catalogue)
+        validate_catalogue_extension(base_catalogue,catalogue,args.extension_profile)
+    else:
+        assert args.extension_profile == 'invalid-mark', 'extension profile requires candidate catalogue'
     selected=set(catalogue['aliases'].values())
     throwables=WORK/'native-throwable-catalogue.txt'
     assert not throwables.exists(), 'Preparation output must be fresh'
     throwables.write_text('\n'.join(sorted(selected))+'\n')
+    additional=WORK/'native-additional-classes.txt'
+    extension=EXTENSION_PROFILES[args.extension_profile] if args.catalogue_source else {'classes':{},'throwables':{}}
+    additional.write_text(''.join(name+'\n' for name in sorted(set(extension['classes'])-set(extension['throwables']))))
     manifest=json.loads((CP/'SOURCE-ROWS.json').read_text())
     assert sha(registry)==manifest[str(registry.relative_to(SNAPSHOT))]
     assert sha(stdlib)==manifest[str(stdlib.relative_to(SNAPSHOT))]
     roles,role_evidence=checkpoint_roles(CP)
     old_metadata=SNAPSHOT/'runtime/java-charset/data/original-classes.tsv'
     assert sha(old_metadata)==manifest[str(old_metadata.relative_to(SNAPSHOT))]
-    guarded=[old_metadata,pathlib.Path(__file__).resolve(),ROOT/'scripts/NativeMetadataOracle.java',WORK/'NativeMetadataOracle.java',registry,stdlib,throwables,
+    guarded=[old_metadata,pathlib.Path(__file__).resolve(),ROOT/'scripts/NativeMetadataOracle.java',WORK/'NativeMetadataOracle.java',registry,stdlib,throwables,additional,
         CP/'SOURCE-ROWS.json',*role_evidence,catalogue_source,ROOT/'scripts/checkpoint_process.py',
         JDK/'bin/java',JDK/'bin/javac',JDK/'release',JDK/'lib/modules',JDK/'lib/libjava.so',JDK/'lib/server/libjvm.so']
     guarded.extend(pathlib.Path(row['path']) for row in roles.values())
@@ -160,7 +194,7 @@ def main():
     def run(label,argv):
         guard()
         env={k:v for k,v in os.environ.items() if k not in ('JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','JDK_JAVAC_OPTIONS','_JAVA_OPTIONS','CLASSPATH','LD_PRELOAD','LD_AUDIT')}
-        env.update(PATH='/usr/bin:/bin',JAVA_HOME=str(JDK),LANG='C.UTF-8',LC_ALL='C.UTF-8')
+        env.update(PATH='/usr/bin:/bin',JAVA_HOME=str(JDK),LANG='C.UTF-8',LC_ALL='C.UTF-8',RUST_MIN_STACK='8388608')
         outcome=run_child(argv,WORK,env,WORK/(label+'.stdout'),WORK/(label+'.stderr'),120)
         commands.append({'label':label,'argv':argv,'outcome':outcome})
         guard()
@@ -171,7 +205,7 @@ def main():
     compiled_oracle={str(p):sha(p) for p in (WORK/'classes').rglob('*.class')}
     assert compiled_oracle
     for attempt in (1,2):
-        run('original-'+str(attempt),[str(JDK/'bin/java'),'-cp',str(WORK/'classes'),'NativeMetadataOracle',str(registry),str(throwables)])
+        run('original-'+str(attempt),[str(JDK/'bin/java'),'-Xss8m','-cp',str(WORK/'classes'),'NativeMetadataOracle',str(registry),str(throwables),str(additional)])
     assert (WORK/'original-1.stdout').read_bytes()==(WORK/'original-2.stdout').read_bytes()
     rows=[line.split('\t') for line in (WORK/'original-1.stdout').read_text().splitlines()]
     assert all(r[0] in ('CHARSET','CLASS','DATE','THROWABLE','CONTROL') and len(r)==(10 if r[0]=='CLASS' else 7) for r in rows), 'unexpected original oracle row'
@@ -184,6 +218,9 @@ def main():
     compiled=compiled_oracle
     guard()
     result={'scope':'ORIGINAL_ONLY_FINITE_JDK_METADATA_NOT_NATIVE_PARITY_OR_EXECUTABLE_LOADING','jdk':'19.0.2','canonical_charset_count':len(profiles),'throwable_count':len(other['THROWABLE']),'observed_class_count':len(class_rows),'catalogue_provenance':{'base_source':str(stdlib),'base_sha256':sha(stdlib),'selected_source':str(catalogue_source),'selected_sha256':sha(catalogue_source),'base_catalogue':base_catalogue,'selected_catalogue':catalogue,'checkpoint_roles':roles},'profiles':profiles,'classes':class_rows,**other,'commands':commands,'guarded_inputs_sha256':before,'compiled_oracle_sha256':compiled,'repeat_outputs_equal':True,'output_sha256':sha(WORK/'original-1.stdout'),'final_guards_equal':True,'all_started_children_reaped':all(c['outcome']['direct_child_reaped'] for c in commands),'limitations':'Original-only canonical profile/class metadata observations; no native loading/initialization/constructor/invocation authority, no owned javac profile widening. Native Throwable catalogue census includes Object as a separate control; current facts/backend selection must be replayed before admitting any native origin row.'}
+    result['extension_profile']=args.extension_profile if args.catalogue_source else None
+    result['additional_class_identities']=sorted(set(extension['classes'])-set(extension['throwables']))
+    result['environment']={'RUST_MIN_STACK':'8388608','java_stack_option':'-Xss8m'}
     metadata=[]
     for canonical,row in sorted(profiles.items()):
         metadata.append('\t'.join(['CHARSET',canonical,row['class'],row['module'],row['loader'],','.join(row['parents'])]))
@@ -194,7 +231,7 @@ def main():
         metadata.append('\t'.join(['CLASS',name,row['module'],row['loader'],row['loader_class'],row['superclass'],','.join(row['interfaces']),str(row['interface']).lower(),row['class_byte_sha256'],str(row['class_byte_count'])]))
     serialized='\n'.join(metadata)+'\n'
     if args.catalogue_source:
-        validate_metadata_extension(old_metadata.read_text(),serialized)
+        validate_metadata_extension(old_metadata.read_text(),serialized,args.extension_profile)
     else:
         assert metadata_rows(old_metadata.read_text())==metadata_rows(serialized), 'frozen original metadata rows changed'
     (WORK/'RESULT.json').write_text(json.dumps(result,indent=2)+'\n')

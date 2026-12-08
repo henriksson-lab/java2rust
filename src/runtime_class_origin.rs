@@ -149,6 +149,16 @@ fn render_support<'a>(names: impl Iterator<Item = &'a str>, facts: &FactSet) -> 
         }
     }
     let providers = crate::external_original_reference_runtime::inventory(facts);
+    for kind in crate::native_coder_value_provider::Kind::ALL {
+        if crate::native_coder_value_provider::selected(kind.owner(), facts).is_some() {
+            let row = crate::native_charset_class_metadata::coder_value_rows().iter()
+                .find(|row| row.canonical_name == kind.owner())
+                .expect("observed native coder value metadata");
+            if let Some(role) = observed_native_origin_role(row.module, row.loader) {
+                arms.push(format!("        {:?} => Some(JavaRuntimeClassOrigin::{}),", row.actual_class, role));
+            }
+        }
+    }
     if providers.iter().any(|recipe| recipe.is_default_native_date()) {
         let row = crate::native_charset_class_metadata::date_row();
         if let Some(role) = observed_native_origin_role(row.module, row.loader) {

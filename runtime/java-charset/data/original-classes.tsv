@@ -1,10 +1,10 @@
 #schema=java-native-original-classes-v1
 #jdk_version=19.0.2
-#preparation_result_sha256=3497e7c9e179d3ad06f46869c4dc7b1ac0719723efea53f36e72af40c64763b3
-#oracle_source_sha256=99331b91f16ceb9e19f99920d66f2659521a9dd32eb08af1df2ac344c1558297
-#oracle_class_sha256=5a7a5c4a02927920dde56853c5418fa5f19689acc6b905c050430de6610c72dd
+#preparation_result_sha256=c83e5d7485c6b47caa5c1c5ac819b59bccb8dceaa98d879b8c8426d0415cdee2
+#oracle_source_sha256=6ca803ff69d285822d38a0a27673bb200166f2ff0f075752ff98f85f40aa6d24
+#oracle_class_sha256=a2c8846fad2db436efa086e04113342a4047de3c2bd675909090466f3caa637d
 #registry_sha256=3bd5c5c78c23b5f9a01544e63d81565b31bf63068ebc92e9fb8e63d17c97eaaa
-#native_catalogue_source_sha256=37cb7cba0ee010dabb4f284681d0237c3d42330c9384f1ae9f612824fadc91b3
+#native_catalogue_source_sha256=f4e946624217776fef176a757e5b0a84340d36cdeb747dad8de8b1445763285c
 #jdk_modules_sha256=9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60
 CHARSET	Big5	sun.nio.cs.Big5	java.base	bootstrap	java.lang.Comparable,java.lang.Object,java.nio.charset.Charset,sun.nio.cs.HistoricallyNamedCharset
 CHARSET	Big5-HKSCS	sun.nio.cs.Big5_HKSCS	java.base	bootstrap	java.lang.Comparable,java.lang.Object,java.nio.charset.Charset,sun.nio.cs.HistoricallyNamedCharset
@@ -239,7 +239,10 @@ THROWABLE	java.nio.BufferUnderflowException	java.nio.BufferUnderflowException	ja
 THROWABLE	java.nio.InvalidMarkException	java.nio.InvalidMarkException	java.base	bootstrap	java.io.Serializable,java.lang.Exception,java.lang.IllegalStateException,java.lang.Object,java.lang.RuntimeException,java.lang.Throwable
 THROWABLE	java.nio.ReadOnlyBufferException	java.nio.ReadOnlyBufferException	java.base	bootstrap	java.io.Serializable,java.lang.Exception,java.lang.Object,java.lang.RuntimeException,java.lang.Throwable,java.lang.UnsupportedOperationException
 THROWABLE	java.nio.channels.ClosedChannelException	java.nio.channels.ClosedChannelException	java.base	bootstrap	java.io.IOException,java.io.Serializable,java.lang.Exception,java.lang.Object,java.lang.Throwable
+THROWABLE	java.nio.charset.CharacterCodingException	java.nio.charset.CharacterCodingException	java.base	bootstrap	java.io.IOException,java.io.Serializable,java.lang.Exception,java.lang.Object,java.lang.Throwable
 THROWABLE	java.nio.charset.IllegalCharsetNameException	java.nio.charset.IllegalCharsetNameException	java.base	bootstrap	java.io.Serializable,java.lang.Exception,java.lang.IllegalArgumentException,java.lang.Object,java.lang.RuntimeException,java.lang.Throwable
+THROWABLE	java.nio.charset.MalformedInputException	java.nio.charset.MalformedInputException	java.base	bootstrap	java.io.IOException,java.io.Serializable,java.lang.Exception,java.lang.Object,java.lang.Throwable,java.nio.charset.CharacterCodingException
+THROWABLE	java.nio.charset.UnmappableCharacterException	java.nio.charset.UnmappableCharacterException	java.base	bootstrap	java.io.IOException,java.io.Serializable,java.lang.Exception,java.lang.Object,java.lang.Throwable,java.nio.charset.CharacterCodingException
 THROWABLE	java.nio.charset.UnsupportedCharsetException	java.nio.charset.UnsupportedCharsetException	java.base	bootstrap	java.io.Serializable,java.lang.Exception,java.lang.IllegalArgumentException,java.lang.Object,java.lang.RuntimeException,java.lang.Throwable
 THROWABLE	java.nio.file.AccessDeniedException	java.nio.file.AccessDeniedException	java.base	bootstrap	java.io.IOException,java.io.Serializable,java.lang.Exception,java.lang.Object,java.lang.Throwable,java.nio.file.FileSystemException
 THROWABLE	java.nio.file.FileAlreadyExistsException	java.nio.file.FileAlreadyExistsException	java.base	bootstrap	java.io.IOException,java.io.Serializable,java.lang.Exception,java.lang.Object,java.lang.Throwable,java.nio.file.FileSystemException
@@ -324,8 +327,13 @@ CLASS	java.nio.BufferUnderflowException	java.base	bootstrap	<none>	java.lang.Run
 CLASS	java.nio.InvalidMarkException	java.base	bootstrap	<none>	java.lang.IllegalStateException		false	0beebc9cca14c7b4d4e9479f75a0a9e8540818ea344e63a5773d99bdc2f2a36f	382
 CLASS	java.nio.ReadOnlyBufferException	java.base	bootstrap	<none>	java.lang.UnsupportedOperationException		false	91149122734b357b092c738faf6101dda488feb7026a48280e0faf9c0af471f0	399
 CLASS	java.nio.channels.ClosedChannelException	java.base	bootstrap	<none>	java.io.IOException		false	7c03dcab157e1ecc75d8848e2cca6f980731abbe302caedc4da7da1fae4d7d80	394
+CLASS	java.nio.charset.CharacterCodingException	java.base	bootstrap	<none>	java.io.IOException		false	2161df65ee6f65f43f5faa81624991e7ad30ece0c8305799bfa202bf12d67dee	398
 CLASS	java.nio.charset.Charset	java.base	bootstrap	<none>	java.lang.Object	java.lang.Comparable	false	9e7bd22392fc269b17d8c36813c869bba977535eb8b1a28caaabf9786ff8f55f	9481
+CLASS	java.nio.charset.CoderResult	java.base	bootstrap	<none>	java.lang.Object		false	ba968b85d64c276f69e35210775e0040a9b0179c9ca79885a985e657838bac5b	4455
+CLASS	java.nio.charset.CodingErrorAction	java.base	bootstrap	<none>	java.lang.Object		false	c1273499cb6d1dc71baceb929389950b3e3a76f25d49d5aa23a570cb33affba4	693
 CLASS	java.nio.charset.IllegalCharsetNameException	java.base	bootstrap	<none>	java.lang.IllegalArgumentException		false	a2a6fa4698c19f300dd83a3015152f909aacb15214203f5fabb41fdf49d72f37	704
+CLASS	java.nio.charset.MalformedInputException	java.base	bootstrap	<none>	java.nio.charset.CharacterCodingException		false	1fd24828a3f5c1ea6fb4b1477b727c4d8de03546a04bc5e817b64aefefd2f98f	866
+CLASS	java.nio.charset.UnmappableCharacterException	java.base	bootstrap	<none>	java.nio.charset.CharacterCodingException		false	06a5155878cf4baac45f55daf0c3419e2eacc77cab2a9afa2300c0c3faddbd37	881
 CLASS	java.nio.charset.UnsupportedCharsetException	java.base	bootstrap	<none>	java.lang.IllegalArgumentException		false	bfbc3654fd0887c6b14a1fe185c2666e351878850a80caebe314a0a07d4e43d0	704
 CLASS	java.nio.file.AccessDeniedException	java.base	bootstrap	<none>	java.nio.file.FileSystemException		false	cb2fc8c597a0ae64fd6a7beb1ce3702f55a588dd18ca475f683ccea874f6e2b4	643
 CLASS	java.nio.file.FileAlreadyExistsException	java.base	bootstrap	<none>	java.nio.file.FileSystemException		false	9b1991a19a17c261a3a063503f128aa850fbb1e8977fc7b7c7aa09eebc60a4e8	658

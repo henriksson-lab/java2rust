@@ -6,6 +6,11 @@ pub use catch_sites::{CatchClauseOrigin,OriginalCatchSiteId};
 pub(crate) use catch_selection::VerifiedCatchSelection;
 #[path = "original_java_authority/callable_types.rs"]
 mod callable_types;
+#[cfg(test)]
+pub(crate) fn take_callable_type_diagnostics() -> Vec<String> {
+    callable_types::take_diagnostics()
+}
+mod catch_types;
 mod functional_sites;
 mod functional_selection;
 mod method_type_parameters;
@@ -497,6 +502,13 @@ impl OriginalSyntaxIndex {
                                 add(decl, ty, name.into(), format!("VARIABLE:{name}"));
                             }
                         }
+                    }
+                }
+                "catch_formal_parameter" => {
+                    let mut cursor = node.walk();
+                    let written = node.named_children(&mut cursor).find(|n| n.kind() == "catch_type");
+                    if let (Some(written), Some(name)) = (written, node.child_by_field_name("name").and_then(|n| source.get(n.byte_range()))) {
+                        add(node, written, name.into(), format!("VARIABLE:{name}"));
                     }
                 }
                 "formal_parameter" | "spread_parameter" => {
@@ -3351,6 +3363,15 @@ impl<'a> OriginalTypeSelectionUnit<'a> {
     /// with its complete immutable syntax index, even when no value use exists.
     pub(crate) fn captures_value_origins(&self) -> bool { self.snapshot.captures_value_origins }
 
+    /// Test-only damaged preparation: no production caller can remove or
+    /// manufacture owned callable observations through this hook.
+    #[cfg(test)]
+    pub(crate) fn test_without_callable_observation(
+        environment:&VerifiedOriginalEnvironment,path:&Path,callable:(usize,usize),role:Option<&str>,
+    )->Option<VerifiedOriginalEnvironment>{
+        callable_types::test_without_callable_observation(environment,path,callable,role)
+    }
+
     /// Exact named executable body selection. No declaration slot can lend
     /// permission to another expression or an unselected callable body.
     pub(crate) fn bind_callable_body_types(
@@ -3361,6 +3382,97 @@ impl<'a> OriginalTypeSelectionUnit<'a> {
         let mut found=self.snapshot.callables.iter().filter(|selection|selection.matches_original(original));
         let selected=found.next()?;if found.next().is_some(){return None;}
         selected.bind(current,names)
+    }
+
+    pub(crate) fn bind_platform_callable_body_types(
+        &self,current:&mut crate::java_ir::Member,original:&crate::java_ir::Member,
+        names:&std::collections::HashMap<String,Option<String>>,canonical:&str,
+    )->Option<crate::java_ir::Member> {
+        macro_rules! stage { ($value:expr) => { #[cfg(test)] {
+            let name=match original {crate::java_ir::Member::Method(m)=>m.name.as_str(),crate::java_ir::Member::Constructor(c)=>c.name.as_str(),_=>"non-callable"};
+            callable_types::note(format!("platform parent {name} {canonical}: {}",$value));
+        } }; }
+        stage!("environment/selection");
+        self.environment?;
+        let mut found=self.snapshot.callables.iter().filter(|selection|selection.matches_original(original));
+        let selected=found.next()?;if found.next().is_some(){return None;}
+        stage!("catch/header normalization");
+        let normalized=self.platform_normalized_current(current,original,names,selected)?;
+        stage!("current image");
+        if !selected.platform_current_matches(&normalized,names){return None;}
+        let mut candidate=current.clone();
+        stage!("body plan/masks");
+        let mut coverage=selected.bind_platform_after_validation(&mut candidate,names,canonical)?;
+        stage!("candidate catch masks");
+        catch_types::bind(self,&mut candidate,original,names,canonical)?;
+        stage!("coverage catch masks");
+        catch_types::bind(self,&mut coverage,original,names,canonical)?;
+        stage!("complete");
+        *current=candidate;Some(coverage)
+    }
+    pub(crate) fn restore_platform_callable_body_types(
+        &self,current:&mut crate::java_ir::Member,original:&crate::java_ir::Member,
+        names:&std::collections::HashMap<String,Option<String>>,canonical:&str,complete:bool,
+    )->bool {
+        let Some(_)=self.environment else{return false;};
+        let mut found=self.snapshot.callables.iter().filter(|selection|selection.matches_original(original));
+        let Some(selected)=found.next()else{return false;};if found.next().is_some(){return false;}
+        let expressions=selected.restore_platform(current,names,canonical,complete);
+        let catches=catch_types::restore(self,current,original,names,canonical,complete);
+        expressions&&catches
+    }
+    pub(crate) fn bind_platform_catch_types(
+        &self,current:&mut crate::java_ir::Member,original:&crate::java_ir::Member,
+        names:&std::collections::HashMap<String,Option<String>>,canonical:&str,
+    )->Option<crate::java_ir::Member> {
+        self.environment?;
+        let mut found=self.snapshot.callables.iter().filter(|selection|selection.matches_original(original));
+        let selected=found.next()?;if found.next().is_some(){return None;}
+        let normalized=self.platform_normalized_current(current,original,names,selected)?;
+        if !selected.platform_current_matches(&normalized,names){return None;}
+        catch_types::bind(self,current,original,names,canonical)
+    }
+    pub(crate) fn restore_platform_catch_types(
+        &self,current:&mut crate::java_ir::Member,original:&crate::java_ir::Member,
+        names:&std::collections::HashMap<String,Option<String>>,canonical:&str,complete:bool,
+    )->bool {
+        if self.environment.is_none(){return false;}
+        catch_types::restore(self,current,original,names,canonical,complete)
+    }
+
+    fn platform_normalized_current(
+        &self,current:&crate::java_ir::Member,original:&crate::java_ir::Member,
+        names:&std::collections::HashMap<String,Option<String>>,selected:&callable_types::CallableBodySelection,
+    )->Option<crate::java_ir::Member> {
+        use crate::java_ir::Member;
+        // A selected callable with no raw AST catches AND no immutable
+        // named-callable syntax sites has no catch TYPE rewrite to rewind.
+        // Keep header rewind and the caller's full current-image check intact.
+        let mut normalized=if selected.certifies_zero_named_catches(){
+            current.clone()
+        }else{
+            catch_types::normalized(self,current,original,names)?
+        };
+        let rewind=|actual:&mut crate::java_ir::JavaType,raw:&crate::java_ir::JavaType,receipt:Option<&VerifiedDeclaredTypeSelection>|{
+            if actual==raw{return true;}
+            let Some(receipt)=receipt.filter(|r|r.declared_type()==raw)else{return false;};
+            selected.rewind_declared_type(actual,raw,receipt.selected(),names)
+        };
+        match (&mut normalized,original) {
+            (Member::Method(actual),Member::Method(raw))=>{
+                if actual.params.len()!=raw.params.len()||!rewind(&mut actual.return_type,&raw.return_type,self.method_return(raw)){return None;}
+                for(i,(actual,raw_param))in actual.params.iter_mut().zip(&raw.params).enumerate(){
+                    if !rewind(&mut actual.ty,&raw_param.ty,self.method_parameter(raw,i)){return None;}
+                }
+            },
+            (Member::Constructor(actual),Member::Constructor(raw))=>{
+                if actual.params.len()!=raw.params.len(){return None;}
+                for(i,(actual,raw_param))in actual.params.iter_mut().zip(&raw.params).enumerate(){
+                    if !rewind(&mut actual.ty,&raw_param.ty,self.constructor_parameter(raw,i)){return None;}
+                }
+            },_=>return None,
+        }
+        Some(normalized)
     }
 
     /// A temporary demand-only view. It is never installed in a Program and

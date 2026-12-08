@@ -32,6 +32,7 @@ pub(crate) enum Recipe<'a> {
     DefaultNativePrintWriter(crate::native_print_writer_original_provider::NativePrintWriterRecipe),
     DefaultNativeByteBuffer(crate::native_byte_buffer_original_provider::NativeByteBufferRecipe),
     DefaultNativeCharset(crate::native_charset_original_provider::NativeCharsetRecipe),
+    DefaultNativeCoderValue(crate::native_coder_value_provider::Recipe),
 }
 /// A provider's logical operation owner need not be its concrete runtime class.
 /// This is finite class metadata, never a grant to load or execute new classes.
@@ -67,6 +68,15 @@ pub(crate) struct Operations<'a> {
 impl<'a> Recipe<'a> {
     pub(crate) fn operations(self) -> Operations<'a> {
         match self {
+            Self::DefaultNativeCoderValue(recipe) => Operations {
+                rust_target: "", rust_type_name: recipe.physical(),
+                original: "java_original_reference", identity: "java_reference_identity",
+                equals: "java_object_equals", hash: "java_object_hash_code",
+                equals_abi: ExternalOriginalOperationAbi::Value, hash_abi: ExternalOriginalOperationAbi::Value,
+                text: "java_object_to_string", class: "java_original_class_name",
+                parents: "java_original_class_parents", sync_original: Some("java_sync_original_reference"),
+                number: None, text_kind: TextKind::LogicalStringHeader,
+            },
             Self::DefaultNativeCharset(_) => Operations {
                 rust_target: "",
                 rust_type_name: "JavaNioCharsetCharset",
@@ -300,6 +310,7 @@ impl<'a> Recipe<'a> {
             Self::DefaultNativePrintWriter(_) => "java.io.PrintWriter",
             Self::DefaultNativeByteBuffer(_) => "java.nio.ByteBuffer",
             Self::DefaultNativeCharset(_) => "java.nio.charset.Charset",
+            Self::DefaultNativeCoderValue(recipe) => recipe.owner(),
         }
     }
     pub(crate) fn physical_owner(self) -> String {
@@ -314,6 +325,7 @@ impl<'a> Recipe<'a> {
             Self::DefaultNativePrintWriter(_) => "JavaIoPrintWriter".into(),
             Self::DefaultNativeByteBuffer(_) => "JavaNioByteBuffer".into(),
             Self::DefaultNativeCharset(_) => "JavaNioCharsetCharset".into(),
+            Self::DefaultNativeCoderValue(recipe) => recipe.physical().into(),
         }
     }
     /// Native facade emission declares these aliases for the same owning
@@ -378,6 +390,9 @@ pub(crate) fn selected<'a>(ty: &JavaType, env: &TypeEnv, facts: &'a FactSet) -> 
         args: vec![],
     }) {
         return None;
+    }
+    if let Some(native) = crate::native_coder_value_provider::selected(owner, facts) {
+        return Some(Recipe::DefaultNativeCoderValue(native));
     }
     if let Some(native) = native_date::selected(owner, facts) {
         return Some(Recipe::DefaultNativeDate(native));

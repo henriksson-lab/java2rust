@@ -24,6 +24,7 @@ public class NativeMetadataOracle {
         System.out.println(kind + "\t" + selected + "\t" + c.getName() + "\t" + module(c) + "\t" + loader(c) + "\t" + loaderClass(c) + "\t" + parents(c));
     }
     public static void main(String[] args) throws Exception {
+        if (args.length != 2 && args.length != 3) throw new AssertionError("metadata input arity");
         SortedSet<String> expected = new TreeSet<>();
         for (String line : Files.readAllLines(Path.of(args[0]))) {
             if (!line.startsWith("#") && !line.isBlank()) expected.add(line.split("\t", -1)[0]);
@@ -43,6 +44,14 @@ public class NativeMetadataOracle {
                 if (!Throwable.class.isAssignableFrom(type)) throw new AssertionError("native Throwable table contains non-Throwable " + name);
                 row("THROWABLE", name, type);
             }
+        }
+        // Only the Python preparation manifest selects these finite names.
+        // Loading without initialization observes bytes/ancestry, never a
+        // translated constructor, invocation or class-loading capability.
+        if (args.length == 3) for (String name : Files.readAllLines(Path.of(args[2]))) {
+            if (name.isBlank()) throw new AssertionError("empty extra class identity");
+            Class<?> type = Class.forName(name, false, ClassLoader.getPlatformClassLoader());
+            parents(type);
         }
         for (Class<?> type : classes.values()) {
             String resource = "/" + type.getName().replace('.', '/') + ".class";

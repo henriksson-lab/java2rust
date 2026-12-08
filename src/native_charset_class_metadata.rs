@@ -18,6 +18,7 @@ pub(crate) struct OriginalClassRow {
 struct Packet {
     charsets: Vec<OriginalClassRow>,
     throwables: Vec<OriginalClassRow>,
+    coder_values: Vec<OriginalClassRow>,
     date: OriginalClassRow,
 }
 
@@ -273,12 +274,33 @@ fn parse(data: &'static str, registry: &str, exceptions: &[&str]) -> Result<Pack
         used.insert(row.actual_class);
         used.extend(found);
     }
+    // These are finite original CLASS observations, not Throwable/profile
+    // roots. They supply origin/ancestry only; provider selection separately
+    // proves that a native executable reference carrier exists.
+    let mut coder_values = Vec::new();
+    for name in ["java.nio.charset.CoderResult", "java.nio.charset.CodingErrorAction"] {
+        let declaration = declarations.get(name).ok_or("missing original coder value class")?;
+        if declaration.module != "java.base" || declaration.loader != "bootstrap"
+            || declaration.interface || declaration.superclass != "java.lang.Object"
+            || !declaration.interfaces.is_empty()
+        { return Err("coder value original class edge/origin differs".into()); }
+        let mut found = BTreeSet::new();
+        closure(name, &declarations, &mut BTreeSet::new(), &mut found)?;
+        used.insert(name);
+        used.extend(found.iter().copied());
+        coder_values.push(OriginalClassRow {
+            canonical_name: name, actual_class: name,
+            module: declaration.module, loader: declaration.loader,
+            parents: Box::leak(found.into_iter().collect::<Vec<_>>().into_boxed_slice()),
+        });
+    }
     if used != declarations.keys().copied().collect() {
         return Err("native class declaration census exceeds original closure".into());
     }
     Ok(Packet {
         charsets: charsets.into_values().collect(),
         throwables: throwables.into_values().collect(),
+        coder_values,
         date: date.clone(),
     })
 }
@@ -300,6 +322,9 @@ pub(crate) fn charset_rows() -> &'static [OriginalClassRow] {
 }
 pub(crate) fn throwable_rows() -> &'static [OriginalClassRow] {
     &packet().throwables
+}
+pub(crate) fn coder_value_rows() -> &'static [OriginalClassRow] {
+    &packet().coder_values
 }
 pub(crate) fn date_row() -> &'static OriginalClassRow {
     &packet().date
@@ -346,7 +371,18 @@ mod tests {
     fn exact_original_packet_retains_profiles_origins_ancestry_and_provenance() {
         let parsed = parse(DATA, REGISTRY, &exceptions()).unwrap();
         assert_eq!(parsed.charsets.len(), 173);
-        assert_eq!(parsed.throwables.len(), 79);
+        assert_eq!(parsed.throwables.len(), 82);
+        assert_eq!(parsed.coder_values.len(), 2);
+        for value in &parsed.coder_values {
+            assert_eq!((value.module, value.loader), ("java.base", "bootstrap"));
+            assert_eq!(value.parents, &["java.lang.Object"]);
+        }
+        for name in ["java.nio.charset.CharacterCodingException", "java.nio.charset.MalformedInputException", "java.nio.charset.UnmappableCharacterException"] {
+            let row = parsed.throwables.iter().find(|row| row.canonical_name == name).unwrap();
+            assert!(row.parents.contains(&"java.io.IOException"));
+            assert!(row.parents.contains(&"java.lang.Exception"));
+            assert!(!row.parents.contains(&"java.lang.RuntimeException"));
+        }
         assert_eq!(
             parsed
                 .charsets
@@ -376,7 +412,7 @@ mod tests {
         );
         assert_eq!(charset_runtime_classes().len(), 173);
         assert_eq!(date_row().actual_class, "java.util.Date");
-        assert_eq!(throwable_rows().len(), 79);
+        assert_eq!(throwable_rows().len(), 82);
         let invalid_mark = parsed
             .throwables
             .iter()

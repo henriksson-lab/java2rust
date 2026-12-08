@@ -5501,6 +5501,31 @@ pub fn instanceof_target_policy(target: &RustSlotShape, facts: &FactSet) -> Inst
     }
 }
 
+/// The finite coder values erase their owning reference header, never the
+/// legacy nominal facade. Validate the complete current physical slot first.
+fn native_coder_instanceof_header(
+    shape: &RustSlotShape, env: &crate::types::TypeEnv, facts: &FactSet,
+) -> Option<crate::native_coder_value_provider::Recipe> {
+    if shape.view != ViewShape::Native || shape.dispatch != DispatchShape::Concrete
+        || shape.native_allocation.shared()
+        || !shape.nested_native_allocations.is_empty()
+        || !shape.nested_collection_views.is_empty()
+        || shape.erased_reference_storage.paths().next().is_some()
+    { return None; }
+    let java = shape.optional_element_type().unwrap_or_else(|| shape.java_ty.clone());
+    let recipe = crate::native_coder_value_provider::selected_in_env(&java, env, facts)?;
+    if let Some(nominal) = &shape.nominal_java_ty
+        && crate::native_coder_value_provider::selected_in_env(nominal, env, facts) != Some(recipe)
+    { return None; }
+    let mut owner = shape.clone();
+    owner.java_ty = java;
+    owner.ownership = OwnershipShape::Owned;
+    owner.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let physical = crate::emit::emit_type(
+        &crate::slot_render::rust_type_for_slot_with_facts(&owner, facts));
+    (physical == recipe.physical()).then_some(recipe)
+}
+
 /// The type an erased carrier actually stores for `target`.
 ///
 /// A shared source type is boxed as its handle, so both the runtime type test
@@ -5510,6 +5535,9 @@ pub(crate) fn erased_runtime_target_type(
     target_type: String,
     facts: &FactSet,
 ) -> String {
+    if let Some(recipe) = native_coder_instanceof_header(target, &crate::types::TypeEnv::default(), facts) {
+        return recipe.physical().into();
+    }
     // The finite default Character provider publishes an original reference,
     // not the primitive char payload used by the legacy scalar facade. Both
     // instanceof and checked casts must recover that same complete owner.
@@ -5665,6 +5693,12 @@ pub fn plan_instanceof_check_with_facts(
             );
         }
         _ => {}
+    }
+    if actual.optional_element_type().is_some()
+        && let Some(recipe) = native_coder_instanceof_header(actual, &crate::types::TypeEnv::default(), facts)
+        && native_coder_instanceof_header(target, &crate::types::TypeEnv::default(), facts) == Some(recipe)
+    {
+        return InstanceOfCheck::OptionalPayload { check: Box::new(InstanceOfCheck::AlwaysTrue) };
     }
     if actual.java_ty == target.java_ty {
         return InstanceOfCheck::AlwaysTrue;
@@ -6445,6 +6479,18 @@ pub fn plan_instanceof(
         && crate::native_character_original_provider::selected_in_env(
             &target.java_ty, env.type_env(), facts).is_none()
     {
+        let check = unsupported_instanceof_check(&actual, &target, InstanceOfFallbackPolicy::CompileError);
+        return InstanceOfPlan::new(actual, target, check);
+    }
+    // TYPE scope is independent of backend facts. A binder, SOURCE class or
+    // foreign alias must not borrow a native coder runtime test by leaf name.
+    let invalid_coder_header = [&actual, &target].into_iter().any(|shape| {
+        let ty = shape.optional_element_type().unwrap_or_else(|| shape.java_ty.clone());
+        matches!(&ty, JavaType::Named { name, .. }
+            if crate::native_coder_value_provider::selected(name, facts).is_some())
+            && native_coder_instanceof_header(shape, env.type_env(), facts).is_none()
+    });
+    if invalid_coder_header {
         let check = unsupported_instanceof_check(&actual, &target, InstanceOfFallbackPolicy::CompileError);
         return InstanceOfPlan::new(actual, target, check);
     }
@@ -9323,3 +9369,7 @@ mod native_shared_carrier_alias_contracts {
         assert_eq!(crate::emit::emit_expr(&expression), "{ let _java_value = source; &ReadableFacade }");
     }
 }
+
+#[cfg(test)]
+#[path = "conversion_native_coder_instanceof_contracts.rs"]
+mod native_coder_instanceof_contracts;

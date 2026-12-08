@@ -1106,6 +1106,18 @@ fn native_qualified_throwable_rust_type(ty: &JavaType, facts: &EffectiveFacts<'_
     Some(RustType::Raw("compile_error!(\"qualified Throwable physical representation requires the current default native provider or a complete selected replacement recipe\")".into()))
 }
 
+fn native_coder_value_rust_type(ty: &JavaType, facts: &EffectiveFacts<'_>) -> Option<RustType> {
+    let JavaType::Named { name, args } = ty else { return None; };
+    if !args.is_empty() || facts.parsed_source_controls_native_carrier(ty) { return None; }
+    let kind = crate::native_coder_value_provider::kind(name)?;
+    if let Some(selected) = crate::native_coder_value_provider::selected(name, facts.base_facts()) {
+        return Some(RustType::Named(selected.physical().into()));
+    }
+    if let Some(selected) = external_crate_mapped_named_rust_type(name, args, facts) { return Some(selected); }
+    let _ = kind;
+    Some(RustType::Raw("compile_error!(\"coder value representation requires its current native provider or a complete selected replacement recipe\")".into()))
+}
+
 /// Native SAM facts prove platform identity before canonicalizing its Rust
 /// name. Qualified declarations and captures must use the imported carrier.
 fn native_functional_rust_type(
@@ -1113,7 +1125,7 @@ fn native_functional_rust_type(
     facts: &EffectiveFacts<'_>,
     render_argument: impl FnMut(&JavaType) -> RustType,
 ) -> Option<RustType> {
-    if let Some(selected) = native_byte_buffer_rust_type(java_ty,facts).or_else(|| native_qualified_throwable_rust_type(java_ty,facts)) { return Some(selected); }
+    if let Some(selected) = native_byte_buffer_rust_type(java_ty,facts).or_else(|| native_qualified_throwable_rust_type(java_ty,facts)).or_else(|| native_coder_value_rust_type(java_ty,facts)) { return Some(selected); }
     // The selected current native Charset model is the intrinsic builtin
     // descriptor, not a unit facade alias. SOURCE owning roots require their
     // separate future carrier/adapter proof.
@@ -1779,7 +1791,7 @@ pub fn slot_rust_type_policy_with_effective_facts(
 ) -> SlotRustTypePolicy {
     if matches!(shape.dispatch,DispatchShape::JvmReference){return SlotRustTypePolicy::OwnedOrCopy {ty:crate::execution_world::jvm_reference_rust_type()};}
     if shape.dispatch == DispatchShape::Concrete && shape.view == ViewShape::Native
-        && let Some(ty) = native_byte_buffer_rust_type(&shape.java_ty,facts).or_else(|| native_qualified_throwable_rust_type(&shape.java_ty,facts)) {
+        && let Some(ty) = native_byte_buffer_rust_type(&shape.java_ty,facts).or_else(|| native_qualified_throwable_rust_type(&shape.java_ty,facts)).or_else(|| native_coder_value_rust_type(&shape.java_ty,facts)) {
         return match shape.ownership {
             OwnershipShape::Owned | OwnershipShape::CopyValue => SlotRustTypePolicy::OwnedOrCopy {ty},
             OwnershipShape::SharedBorrow => SlotRustTypePolicy::SharedBorrow {ty},
@@ -4002,7 +4014,7 @@ pub(crate) fn rust_type_for_java_generic_arg_with_effective_facts(
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
     let rendered = rust_type_for_java_generic_arg_unwrapped(ty, facts);
-    if native_byte_buffer_rust_type(ty,facts).or_else(|| native_qualified_throwable_rust_type(ty,facts)).is_some() { return rendered; }
+    if native_byte_buffer_rust_type(ty,facts).or_else(|| native_qualified_throwable_rust_type(ty,facts)).or_else(|| native_coder_value_rust_type(ty,facts)).is_some() { return rendered; }
     if facts.native_boxed_boolean(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_constructor_reference_carrier(ty))) { return rendered; }
     let JavaType::Named { name, .. } = ty else {
         return rendered;
@@ -4016,7 +4028,7 @@ pub(crate) fn rust_type_for_java_generic_arg_with_effective_facts(
 
 fn rust_type_for_java_generic_arg_unwrapped(ty: &JavaType, facts: &EffectiveFacts<'_>) -> RustType {
     let ty = crate::types::generic_read_type_ref(ty);
-    if let Some(selected) = native_byte_buffer_rust_type(ty,facts).or_else(|| native_qualified_throwable_rust_type(ty,facts)) { return selected; }
+    if let Some(selected) = native_byte_buffer_rust_type(ty,facts).or_else(|| native_qualified_throwable_rust_type(ty,facts)).or_else(|| native_coder_value_rust_type(ty,facts)) { return selected; }
 
     if crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, facts).is_some() {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
@@ -4107,7 +4119,7 @@ fn rust_type_for_java_generic_arg_unwrapped(ty: &JavaType, facts: &EffectiveFact
 
 fn rust_type_for_optional_element_arg(ty: &JavaType, facts: &EffectiveFacts<'_>) -> RustType {
     let ty = crate::types::generic_read_type_ref(ty);
-    if let Some(selected) = native_byte_buffer_rust_type(ty,facts).or_else(|| native_qualified_throwable_rust_type(ty,facts)) { return selected; }
+    if let Some(selected) = native_byte_buffer_rust_type(ty,facts).or_else(|| native_qualified_throwable_rust_type(ty,facts)).or_else(|| native_coder_value_rust_type(ty,facts)) { return selected; }
 
     if crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, facts).is_some() {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
@@ -4232,7 +4244,7 @@ pub(crate) fn rust_type_for_java_generic_arg_with_representations(
 ) -> RustType {
     if representations.world_plan().is_jvm() && crate::execution_world::is_java_reference(ty) {return crate::execution_world::jvm_reference_rust_type();}
     let ty = crate::types::generic_read_type_ref(ty);
-    if let Some(selected) = native_byte_buffer_rust_type(ty,facts).or_else(|| native_qualified_throwable_rust_type(ty,facts)) { return selected; }
+    if let Some(selected) = native_byte_buffer_rust_type(ty,facts).or_else(|| native_qualified_throwable_rust_type(ty,facts)).or_else(|| native_coder_value_rust_type(ty,facts)) { return selected; }
 
     if crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, facts).is_some() {
         return rust_type_for_java_type_with_effective_facts_and_representations(ty, *facts, representations);
@@ -4364,7 +4376,7 @@ fn rust_type_for_optional_element_arg_with_representations(
     representations: &RepresentationPlan,
 ) -> RustType {
     let ty = crate::types::generic_read_type_ref(ty);
-    if let Some(selected) = native_byte_buffer_rust_type(ty,facts).or_else(|| native_qualified_throwable_rust_type(ty,facts)) { return selected; }
+    if let Some(selected) = native_byte_buffer_rust_type(ty,facts).or_else(|| native_qualified_throwable_rust_type(ty,facts)).or_else(|| native_coder_value_rust_type(ty,facts)) { return selected; }
 
     if crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, facts).is_some() {
         return rust_type_for_java_type_with_effective_facts_and_representations(ty, *facts, representations);

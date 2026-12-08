@@ -60,6 +60,10 @@ pub struct JavaException {
     // Outer None is missing constructor provenance. Some(None) is the valid
     // IllegalCharsetNameException(null) input, not a missing payload.
     illegal_charset_name: Option<Option<JavaExceptionText>>,
+    // Both concrete coding exceptions store an int without validating it.
+    // Their getMessage override formats it afresh; Throwable.detailMessage
+    // itself remains null, as established by their no-argument superclass.
+    coding_input_length: Option<i32>,
 }
 
 impl JavaAppendValue for JavaException {
@@ -205,6 +209,7 @@ impl JavaException {
             invalid_path: None,
             text_parse: None,
             illegal_charset_name: None,
+            coding_input_length: None,
         }
     }
 
@@ -279,6 +284,24 @@ impl JavaException {
 
     pub fn get_error_offset(&self) -> i32 {
         self.text_parse.as_ref().expect("unsupported java.text.ParseException.getErrorOffset without original native payload").error_offset
+    }
+
+    pub fn from_malformed_input(input_length: i32) -> JavaException {
+        Self::from_coding_input_length("java.nio.charset.MalformedInputException", input_length)
+    }
+
+    pub fn from_unmappable_character(input_length: i32) -> JavaException {
+        Self::from_coding_input_length("java.nio.charset.UnmappableCharacterException", input_length)
+    }
+
+    fn from_coding_input_length(class_name: &'static str, input_length: i32) -> JavaException {
+        let mut error = Self::from_open_cause_constructor(class_name, None);
+        error.coding_input_length = Some(input_length);
+        error
+    }
+
+    pub fn get_input_length(&self) -> i32 {
+        self.coding_input_length.expect("native coding exception getInputLength requires its original constructor payload")
     }
 
     pub fn from_invalid_path_units(input: Vec<u16>, reason: &str, index: i32) -> JavaException {
@@ -449,7 +472,7 @@ impl JavaException {
     pub fn get_message_result(&self) -> Result<Option<JavaExceptionText>, JavaException> {
         match self.original_source_virtual_text_result(JavaThrowableTextOperation::GetMessage) {
             Some(result) => result,
-            None => self.base_get_message_result(),
+            None => Ok(self.get_message()),
         }
     }
 
@@ -496,7 +519,13 @@ impl JavaException {
     }
 
     pub fn get_message(&self) -> Option<JavaExceptionText> {
-        self.message.clone()
+        if let Some(length) = self.coding_input_length {
+            Some(java_exception_text_from_utf16(JavaUtf16::from_scalar(
+                &format!("Input length = {length}"),
+            )))
+        } else {
+            self.message.clone()
+        }
     }
 
     pub fn get_localized_message(&self) -> Option<JavaExceptionText> {

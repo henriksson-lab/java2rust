@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Fixtures use the checked-in catalogue with the optional extension removed,
 # so the protocol tests remain runnable after this batch is committed.
 SOURCE = (ROOT / 'src/stdlib.rs').read_text()
-SOURCE = '\n'.join(line for line in SOURCE.splitlines() if '"java.nio.InvalidMarkException" =>' not in line)
+OPTIONAL = {name for profile in M.EXTENSION_PROFILES.values() for name in profile['throwables']}
+SOURCE = '\n'.join(line for line in SOURCE.splitlines() if not any('"'+name+'" =>' in line for name in OPTIONAL))
 ADDITION = '        "java.nio.InvalidMarkException" => "java.lang.IllegalStateException",\n'
 
 
@@ -22,6 +23,27 @@ def candidate(source=SOURCE):
 
 
 class ProtocolContracts(unittest.TestCase):
+    def test_coder_profile_is_exact_and_qualified(self):
+        # Restore the already delivered mark entry; only the three coding
+        # exception identities may change in this later extension.
+        source = candidate()
+        base = M.extract_catalogue(source)
+        added = ''.join('        "'+name+'" => "'+parent+'",\n'
+                        for name, parent in M.EXTENSION_PROFILES['coder-values']['throwables'].items())
+        selected = source.replace('    qualified {\n', '    qualified {\n'+added, 1)
+        M.validate_catalogue_extension(base, M.extract_catalogue(selected), 'coder-values')
+        for altered in (
+            selected.replace('"java.nio.charset.CharacterCodingException" => "java.io.IOException"',
+                             '"java.nio.charset.CharacterCodingException" => "java.lang.Exception"'),
+            selected.replace('    qualified {\n', '    qualified {\n        "other.Extra" => "java.lang.Exception",'),
+            selected.replace('        IOException => "java.io.IOException",', ''),
+            source,
+        ):
+            with self.assertRaises(AssertionError):
+                M.validate_catalogue_extension(base, M.extract_catalogue(altered), 'coder-values')
+        with self.assertRaises(AssertionError):
+            M.validate_catalogue_extension(base, M.extract_catalogue(selected), 'unknown')
+
     def test_exact_extension_and_closed_catalogue(self):
         base = M.extract_catalogue(SOURCE)
         self.assertEqual(len(base['aliases']), 79)
@@ -77,6 +99,29 @@ class ProtocolContracts(unittest.TestCase):
         # oracle. These altered packets must fail before any acceptance result.
         for altered in (base, base.replace(row, ''), base.replace(row, row + 'changed')):
             with self.assertRaises(AssertionError): M.validate_metadata_extension(base, altered)
+
+    def test_observed_coder_packet_keeps_old_rows_edges_and_origins(self):
+        # Positive bytes are the committed original oracle result, never
+        # invented successful observations or executable capability.
+        packet = (ROOT / 'runtime/java-charset/data/original-classes.tsv').read_text()
+        selected = M.EXTENSION_PROFILES['coder-values']
+        extra = {('CLASS', name) for name in selected['classes']} | {('THROWABLE', name) for name in selected['throwables']}
+        rows = M.metadata_rows(packet)
+        self.assertTrue(extra <= rows.keys())
+        base = '\n'.join(row for key, row in rows.items() if key not in extra) + '\n'
+        M.validate_metadata_extension(base, packet, 'coder-values')
+        action = rows[('CLASS', 'java.nio.charset.CodingErrorAction')]
+        coding = rows[('CLASS', 'java.nio.charset.CharacterCodingException')]
+        old = rows[('CHARSET', 'UTF-8')]
+        for altered in (
+            packet.replace(action+'\n', ''),
+            packet.replace(action, action.replace('java.base\tbootstrap', 'jdk.charsets\tplatform')),
+            packet.replace(coding, coding.replace('java.io.IOException', 'java.lang.Exception')),
+            packet.replace(old, old+'changed'),
+            packet + action + '\n',
+        ):
+            with self.assertRaises(AssertionError):
+                M.validate_metadata_extension(base, altered, 'coder-values')
 
 
 if __name__ == '__main__':

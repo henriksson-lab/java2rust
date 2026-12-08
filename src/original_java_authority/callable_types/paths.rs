@@ -3,7 +3,7 @@
 use crate::java_ir::*;
 #[derive(Debug,Clone,PartialEq,Eq,PartialOrd,Ord)]
 pub(super) struct BodyPath(pub(super) Vec<usize>);
-pub(super) enum Site<'a> { Expression(&'a Expr), Local(&'a Stmt) }
+pub(super) enum Site<'a> { Expression(&'a Expr), Local(&'a Stmt), EnhancedVariable(&'a Stmt) }
 fn child(path:&BodyPath,tag:usize,index:usize)->BodyPath {let mut path=path.0.clone();path.extend([tag,index]);BodyPath(path)}
 pub(super) fn sites<'a>(body:&'a Block,visit:&mut impl FnMut(BodyPath,Site<'a>)) {
     block(body,&BodyPath(Vec::new()),visit);
@@ -21,7 +21,7 @@ fn statement<'a>(value:&'a Stmt,path:&BodyPath,visit:&mut impl FnMut(BodyPath,Si
         Stmt::While{condition,body,..}=>{expression(condition,&child(path,1,0),visit);block(body,&child(path,2,0),visit);},
         Stmt::DoWhile{body,condition,..}=>{block(body,&child(path,2,0),visit);expression(condition,&child(path,1,0),visit);},
         Stmt::For{init,condition,update,body,..}=>{for(i,value)in init.iter().enumerate(){statement(value,&child(path,3,i),visit);}if let Some(value)=condition{expression(value,&child(path,1,0),visit);}for(i,value)in update.iter().enumerate(){expression(value,&child(path,4,i),visit);}block(body,&child(path,2,0),visit);},
-        Stmt::EnhancedFor{iterable,body,..}=>{expression(iterable,&child(path,1,0),visit);block(body,&child(path,2,0),visit);},
+        Stmt::EnhancedFor{iterable,body,..}=>{visit(path.clone(),Site::EnhancedVariable(value));expression(iterable,&child(path,1,0),visit);block(body,&child(path,2,0),visit);},
         Stmt::Switch{selector,cases}=>{expression(selector,&child(path,1,0),visit);for(i,case)in cases.iter().enumerate(){let case_path=child(path,5,i);for(j,label)in case.labels.iter().enumerate(){if let SwitchLabel::Expr(value)=label{expression(value,&child(&case_path,6,j),visit);}}for(j,value)in case.statements.iter().enumerate(){statement(value,&child(&case_path,0,j),visit);}}},
         Stmt::Try{resources,body,catches,finally_block}=>{for(i,value)in resources.iter().enumerate(){statement(value,&child(path,7,i),visit);}block(body,&child(path,2,0),visit);for(i,catch)in catches.iter().enumerate(){block(&catch.body,&child(path,8,i),visit);}if let Some(body)=finally_block{block(body,&child(path,2,1),visit);}},
         Stmt::ConstructorInvocation{args,..}=>for(i,value)in args.iter().enumerate(){expression(value,&child(path,9,i),visit);},

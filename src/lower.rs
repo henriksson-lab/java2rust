@@ -1,5 +1,7 @@
 #[path = "lower_native_reflection_emission.rs"]
 mod native_reflection_emission;
+#[path = "lower_native_coder_values.rs"]
+mod native_coder_values;
 #[path = "lower_jvm_component.rs"]
 mod jvm_component_emission;
 #[path = "lower_jvm_world_ops.rs"]
@@ -41646,6 +41648,7 @@ fn lower_expr_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value, _)) = native_coder_values::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_charset_text::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_throwable_text::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_throwable_init_cause::lower(expr, env, ctx, refinements) { return value; }
@@ -71458,6 +71461,7 @@ fn preferred_planned_or_external_call_result_shape(
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
     if let Some(actual) = native_charset_builtin::shape(expr, ctx) { return Some(actual); }
+    if let Some(actual) = native_coder_values::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_charset_text::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_throwable_text::shape(expr, ctx) {
         return Some(actual);
@@ -71573,6 +71577,7 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = native_coder_values::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_charset_builtin::shape(expr, ctx) { return actual; }
     if let Some(actual) = native_charset_text::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_throwable_text::shape(expr, ctx) { return actual; }
@@ -85607,11 +85612,16 @@ fn lower_erased_object_equals_call_for_op(
         {
             RustExpr::Var("None".into())
         } else {
-            let interface_header=if string_argument_plan.is_none() && !native_string_argument {
+            let reference_header=if string_argument_plan.is_none() && !native_string_argument {
                 class_reference::materialize_object(arg,&arg_shape,env,ctx,refinements)
                     .or_else(|| lower_source_interface_equals_argument_header(arg,&arg_shape,env,ctx,refinements))
+                    .or_else(|| {
+                        let actual=physical_call_value_shape(arg,env,ctx);
+                        if !external_original_reference::native_builtin_header(&actual,env.type_env(),ctx) {return None;}
+                        native_file::materialize_receiver(arg,&actual,env,ctx,refinements)
+                    })
             } else { None };
-            let owns_interface_header=interface_header.is_some() || character_argument_header.is_some();
+            let owns_reference_header=reference_header.is_some() || character_argument_header.is_some();
             let (lowered_arg, materialized_arg_shape) = if let Some(destination) = &character_argument_header {
                 let Some(value) = lower_canonical_erased_reference_for_slot(
                     arg, env, &argument_slot(destination.clone()), ctx, refinements) else {
@@ -85619,7 +85629,7 @@ fn lower_erased_object_equals_call_for_op(
                         "equals(Object) could not complete the selected Character argument boxing header"));
                 };
                 (value, destination.clone())
-            } else if let Some(header)=interface_header {
+            } else if let Some(header)=reference_header {
                 header
             } else if let Some(plan)=&string_argument_plan {
                 match plan {
@@ -85655,7 +85665,7 @@ fn lower_erased_object_equals_call_for_op(
             } else {
                 lowered_arg
             };
-            let lowered_arg=if strict_string_header_receiver || owns_interface_header {
+            let lowered_arg=if strict_string_header_receiver || owns_reference_header {
                 let owner=env.fresh_local_name("__java_string_equals_argument_owner");
                 stmts.push(ordered_assignment_let_stmt(&owner,lowered_arg));
                 RustExpr::Var(owner)
@@ -97685,6 +97695,9 @@ fn lower_expr_for_slot_with_refinements_impl(
         .or_else(|| native_primitive_array_cast::lower_factory(expr, env, ctx, refinements))
         .or_else(|| native_primitive_array_cast::lower_copy(expr, env, ctx, refinements))
     { return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts); }
+    if let Some((value, actual)) = native_coder_values::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some((value, actual)) = native_charset_text::lower(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }

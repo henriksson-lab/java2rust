@@ -1,6 +1,6 @@
 use crate::java_ir::*;
 use super::paths::BodyPath;
-pub(super) enum SiteMut<'a> { Expression(&'a mut Expr), Local(&'a mut Stmt) }
+pub(super) enum SiteMut<'a> { Expression(&'a mut Expr), Local(&'a mut Stmt), EnhancedVariable(&'a mut Stmt) }
 fn child(path:&BodyPath,tag:usize,index:usize)->BodyPath {let mut path=path.0.clone();path.extend([tag,index]);BodyPath(path)}
 pub(super) fn sites_mut(body:&mut Block,visit:&mut impl FnMut(BodyPath,SiteMut<'_>)) {
     block(body,&BodyPath(Vec::new()),visit);
@@ -10,6 +10,7 @@ fn block(body:&mut Block,path:&BodyPath,visit:&mut impl FnMut(BodyPath,SiteMut<'
 }
 fn statement(value:&mut Stmt,path:&BodyPath,visit:&mut impl FnMut(BodyPath,SiteMut<'_>)) {
     if matches!(value,Stmt::VarDecl{..}){visit(path.clone(),SiteMut::Local(value));}
+    if matches!(value,Stmt::EnhancedFor{..}){visit(path.clone(),SiteMut::EnhancedVariable(value));}
     match value {
         Stmt::VarDecl{initializer,..}=>{if let Some(expr)=initializer{expression(expr,&child(path,1,0),visit);}},
         Stmt::Expr(expr)|Stmt::Throw(expr)=>expression(expr,&child(path,1,0),visit),

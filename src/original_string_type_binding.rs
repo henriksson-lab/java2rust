@@ -106,7 +106,7 @@ pub(crate) fn bind_raw_units_implementation(
         for (current, declared) in current.types.iter_mut().zip(&original.types) {
             bind_declaration(current, declared, original, &hierarchy, &mut pending, selected_unit.as_ref(), &source_names);
             for canonical in ["java.util.HashSet", "java.util.Properties", "java.util.Date", "java.net.URL"]
-                .into_iter().chain(qualified_only_throwable_nominal_families()) {
+                .into_iter().chain(qualified_only_throwable_nominal_families()).chain(coder_value_nominal_families()) {
                 bind_platform_nominal_declaration(current, declared, &hierarchy, selected_unit.as_ref(), &source_names, &mut pending, canonical, literal_rows);
             }
         }
@@ -117,6 +117,10 @@ pub(crate) fn bind_raw_units_implementation(
 /// Original semantic TYPE identity only. These finite qualified-only catalogue
 /// rows deliberately publish no unscoped short alias, executable constructor,
 /// class loading, or native backend permission.
+pub(crate) fn coder_value_nominal_families() -> impl Iterator<Item = &'static str> {
+    ["java.nio.charset.CoderResult", "java.nio.charset.CodingErrorAction"].into_iter()
+}
+
 pub(crate) fn qualified_only_throwable_nominal_families() -> impl Iterator<Item = &'static str> {
     crate::stdlib::JDK_EXCEPTION_BINARY_NAMES.iter().filter_map(|(alias, binary)|
         (*alias == *binary && binary.contains('.')
@@ -184,10 +188,21 @@ fn bind_platform_nominal_declaration(
         }
         let member_pending = pending.len();
         let mut candidate = current.clone();
+        // Body TYPE sites and catches own their exact callable observations.
+        // Protect both the candidate and the demand probe while legacy uniform
+        // namespace checks process the remaining, independently owned slots.
+        let body_coverage = selected_unit.and_then(|unit|
+            unit.bind_platform_callable_body_types(&mut candidate, original, source_names, canonical));
         let (mut coverage, locals, aligned) = prepare_named_local_types(&mut candidate, original, selected_unit, source_names, NamedLocalTypeFamily::Platform(canonical));
         let (literals, literals_aligned) = prepare_platform_literal_types(
             &mut candidate, &mut coverage, original, literal_rows, source_names, canonical,
         );
+        if let Some(mut probe) = body_coverage.clone() {
+            if !mask_verified_named_locals(&mut probe, &locals, true)
+                || !mask_platform_literal_types(&mut probe, &literals) {
+                pending.push(format!("{canonical} TYPE callable/local/literal coverage join is unresolved in {owner}"));
+            } else { coverage = probe; }
+        }
         let coverage=selected_unit.map_or_else(||coverage.clone(),|unit|unit.initializer_type_coverage_probe(&coverage,&candidate));
         if !aligned { pending.push(format!("{canonical} TYPE local declaration alignment is unresolved in {owner}")); }
         if !literals_aligned { pending.push(format!("{canonical} TYPE literal selection is unresolved in {owner}")); }
@@ -198,9 +213,14 @@ fn bind_platform_nominal_declaration(
                 _ => selected(hierarchy, owner, None, None, written, OriginalTypeNameRole::Body),
             };
             let mut probe = coverage.clone();
-            crate::java_type_substitution::bind_original_named_type_member_in_value_scope(&mut probe, written, &nominal("__OriginalPlatformTypeBindingProbe".into()), &values);
+            crate::java_type_substitution::bind_original_named_type_residual(&mut probe, written, &nominal("__OriginalPlatformTypeBindingProbe".into()), &values);
             let local_scope = named_type_nested_scope_has_demand(&coverage, written);
-            if probe == coverage && !local_scope { continue; }
+            if probe == coverage && !local_scope {
+                // Declaration receipts do not create residual-body demand or
+                // borrow an unrelated family's earlier pending diagnostic.
+                bind_platform_nominal_slots(&mut candidate, original, selected_unit, written, chosen.as_ref(), source_names, owner, pending, canonical);
+                continue;
+            }
             // Local/anonymous declarations have distinct original lexical frames.
             // The outer selection may not be borrowed to grant their TYPE uses.
             let taint = crate::java_type_substitution::unproved_original_named_type();
@@ -219,7 +239,12 @@ fn bind_platform_nominal_declaration(
         let complete = aligned && literals_aligned && pending.len() == member_pending;
         let taint = crate::java_type_substitution::unproved_original_named_type();
         let mut restored = candidate.clone();
-        let locals_restored = restore_named_local_types(&mut restored, &locals, complete, &taint);
+        let body_restored = body_coverage.is_none() || selected_unit.is_some_and(|unit|
+            unit.restore_platform_callable_body_types(&mut restored, original, source_names, canonical, complete));
+        if !body_restored {
+            pending.push(format!("{canonical} TYPE callable body replay is unresolved in {owner}"));
+        }
+        let locals_restored = restore_named_local_types(&mut restored, &locals, complete && body_restored, &taint);
         let literals_restored = restore_platform_literal_types(&mut restored, &literals, complete);
         if !locals_restored {
             pending.push(format!("{canonical} TYPE local declaration replay is unresolved in {owner}"));
@@ -227,10 +252,13 @@ fn bind_platform_nominal_declaration(
         if !literals_restored {
             pending.push(format!("{canonical} TYPE literal replay is unresolved in {owner}"));
         }
-        if locals_restored && literals_restored {
+        if body_restored && locals_restored && literals_restored {
             *current = restored;
         } else {
             // Never publish a partially restored member or an internal mask.
+            if body_coverage.is_some() { if let Some(unit)=selected_unit {
+                unit.restore_platform_callable_body_types(&mut candidate, original, source_names, canonical, false);
+            }}
             restore_named_local_types(&mut candidate, &locals, false, &taint);
             taint_platform_literal_types(&mut candidate, &literals);
             *current = candidate;
@@ -3921,3 +3949,7 @@ mod raw_parser_policy_contracts {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "original_platform_callable_type_contracts.rs"]
+mod platform_callable_type_contracts;

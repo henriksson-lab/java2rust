@@ -2,6 +2,8 @@
 mod native_url_runtime;
 #[path = "native_buffer_scalar_facts.rs"]
 mod native_buffer_scalar_facts;
+#[path = "native_coder_value_facts.rs"]
+mod native_coder_value_facts;
 #[cfg(test)]
 #[path = "stdlib_buffer_marks_contracts.rs"]
 mod buffer_marks_contracts;
@@ -1557,6 +1559,9 @@ jdk_exception_catalog! {
     // This short name is also used by co-translated SOURCE classes (including
     // Commons CLI). Native metadata must not claim that unqualified identity.
     qualified {
+        "java.nio.charset.CharacterCodingException" => "java.io.IOException",
+        "java.nio.charset.MalformedInputException" => "java.nio.charset.CharacterCodingException",
+        "java.nio.charset.UnmappableCharacterException" => "java.nio.charset.CharacterCodingException",
         "java.nio.InvalidMarkException" => "java.lang.IllegalStateException",
         "java.nio.charset.IllegalCharsetNameException" => "java.lang.IllegalArgumentException",
         "java.nio.charset.UnsupportedCharsetException" => "java.lang.IllegalArgumentException",
@@ -3315,6 +3320,14 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
         "java.text.ParseException", "getErrorOffset", 0,
         "JavaException::get_error_offset", vec![], FacadeSlot::Owned,
     ));
+    for owner in ["java.nio.charset.MalformedInputException", "java.nio.charset.UnmappableCharacterException"] {
+        facts.external_api_effect_facts.push(jdk_instance_api_fact(
+            owner, "getInputLength", 0, JavaType::Primitive(PrimitiveType::Int),
+        ));
+        facts.facade_abi_facts.push(rust_stdlib_method_abi(
+            owner, "getInputLength", 0, "JavaException::get_input_length", vec![], FacadeSlot::Owned,
+        ));
+    }
 
     for owner in ["IllegalCharsetNameException", "java.nio.charset.IllegalCharsetNameException"] {
         let mut effect = jdk_instance_api_fact(owner, "getCharsetName", 0, JavaType::String);
@@ -4208,6 +4221,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
         ));
     }
     native_buffer_scalar_facts::add(facts);
+    native_coder_value_facts::add(facts);
     for owner in ["ByteBuffer", "java.nio.ByteBuffer", "JavaNioByteBuffer"] {
         facts
             .type_capability_overrides
@@ -17221,6 +17235,10 @@ pub mod logger {
         }));
     }
     if lossless { text.push_str(include_str!("java_charset_reference.rs")); }
+    if lossless {
+        text.push_str(include_str!("java_coder_result.rs"));
+        text.push_str(include_str!("java_coding_error_action.rs"));
+    }
     if charset_alias {
         text.push_str("\npub type Charset = JavaNioCharsetCharset;\n");
     }
@@ -28406,6 +28424,12 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             {
                 continue;
             }
+            // The exact selected immutable coder owner already supplies this
+            // API. Suppressing a redundant surface grants no METHOD admission.
+            if fact.provenance == FactProvenance::BuiltinExternalModel
+                && receiver_key == original_receiver_key
+                && crate::native_coder_value_provider::selected(receiver_type, facts).is_some()
+            { continue; }
             // These exact builtin catalog rows describe the current retained
             // java.util.Date runtime, which already exports its methods. They
             // must not create a second opaque surface: the short catalog key
@@ -30284,6 +30308,9 @@ impl<'a> ExternalApiFacadeSupport<'a> {
     ) {
         let field_name = fact.field.field_name();
         let receiver_key = canonical_external_receiver_type_key(fact.field.type_name());
+        if !source_owned && native_coder_constant_is_runtime_owned(&receiver_key, field_name, facts) {
+            return;
+        }
         let owner = rust_name_for_java_named_type(&receiver_key);
         // A source-owned constant gets its value from the parsed declaration.
         // Full-program semantic facts also expose that field through the
@@ -30615,6 +30642,14 @@ impl<'a> ExternalApiFacadeSupport<'a> {
     }
 
     fn opaque_type_can_be_added(&self, name: &str) -> bool {
+        if self.native_definition_universe.is_some_and(|(facts, _)| {
+            !self.source_declared_facade_shadows.contains(name)
+                && !self.source_definition_rust_names.contains(name)
+                && crate::native_coder_value_provider::Kind::ALL.into_iter().any(|kind| {
+                    name == rust_name_for_java_named_type(kind.owner())
+                        && crate::native_coder_value_provider::selected(kind.owner(), facts).is_some()
+                })
+        }) { return false; }
         if self.native_definition_universe.is_some()
             && external_facade_type_is_functional_closure_carrier(name)
             && !self.native_definitions.contains_key(name)
@@ -42677,6 +42712,10 @@ fn is_builtin_external_facade_type(name: &str) -> bool {
             | "SplittableRandom"
             | "JavaUtilSplittableRandom"
             | "JavaException"
+            | "CoderResult"
+            | "CodingErrorAction"
+            | "JavaCoderResult"
+            | "JavaCodingErrorAction"
             | "CharSequence"
             | "Vec"
             | "Option"
@@ -43931,6 +43970,16 @@ struct StaticConstantFact {
     alias_owner: Option<String>,
 }
 
+// A selected native reference owns these FIELD values. This only suppresses
+// speculative support; original FIELD admission remains in the checked lowerer.
+fn native_coder_constant_is_runtime_owned(owner: &str, field: &str, facts: &FactSet) -> bool {
+    crate::native_coder_value_provider::selected(owner, facts).is_some_and(|recipe| {
+        crate::native_coder_value_provider::constant_current(
+            recipe.kind(), &canonical_external_field_name(field), facts,
+        )
+    })
+}
+
 fn external_static_constant_owner(
     receiver: &Expr,
     field: &str,
@@ -43943,6 +43992,7 @@ fn external_static_constant_owner(
         .map(String::as_str)
         .unwrap_or(receiver_name.as_str());
     let lookup_owner = canonical_external_receiver_type_key(owner_name);
+    if native_coder_constant_is_runtime_owned(owner_name, field, facts) { return None; }
     // This real runtime FIELD value never needs a speculative opaque owner
     // or a short TYPE alias. VALUE-prefix lookalikes also gain no facade here.
     if matches!(owner_name,"System"|"java.lang.System") && crate::call_plan::native_system_stream_backend_allowed(field,facts){return None;}
@@ -52935,3 +52985,7 @@ mod source_object_string_collision_contracts;
 #[cfg(test)]
 #[path = "stdlib_source_object_text_consumer_tests.rs"]
 mod source_object_text_consumer_contracts;
+
+#[cfg(test)]
+#[path = "stdlib_native_coder_facade_contracts.rs"]
+mod native_coder_facade_contracts;

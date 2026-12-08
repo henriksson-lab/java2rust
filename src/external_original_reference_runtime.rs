@@ -105,6 +105,13 @@ pub(crate) fn inventory(facts: &FactSet) -> Vec<Recipe<'_>> {
             owners.insert(recipe.owner().into(), recipe);
         }
     }
+    for kind in crate::native_coder_value_provider::Kind::ALL {
+        if let Some(recipe) = external_original_reference_provider::selected(&kind.java_type(), &env, facts) {
+            if matches!(recipe, Recipe::DefaultNativeCoderValue(_)) {
+                owners.insert(recipe.owner().into(), recipe);
+            }
+        }
+    }
     for recipe in owners.values() {
         physical
             .entry(recipe.physical_owner())
@@ -369,7 +376,9 @@ fn support(recipe: Recipe<'_>, facts: &FactSet) -> String {
     // The native platform Writer::Print operation view already requires its
     // intrinsic identity impl even when no original-provider recipe is selected.
     // This recipe is emitted only alongside that actual platform runtime.
-    let identity_impl = if recipe.is_default_native_print_writer() || recipe.is_default_native_byte_buffer() || recipe.is_default_native_charset() {
+    // Coder value runtimes likewise provide identity intrinsically.
+    let identity_impl = if recipe.is_default_native_print_writer() || recipe.is_default_native_byte_buffer() || recipe.is_default_native_charset()
+        || matches!(recipe, Recipe::DefaultNativeCoderValue(_)) {
         String::new()
     } else {
         format!(

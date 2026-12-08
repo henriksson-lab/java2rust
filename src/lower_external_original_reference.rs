@@ -4,6 +4,10 @@ use super::*;
 use crate::external_original_reference_provider::{self, Recipe};
 use crate::types::TypeEnv;
 
+#[cfg(test)]
+#[path = "lower_native_coder_reference_contracts.rs"]
+mod native_coder_contracts;
+
 pub(super) fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a>) -> Option<Recipe<'a>> {
     let java = actual
         .optional_element_type()
@@ -28,7 +32,8 @@ pub(super) fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a
         return None;
     }
     let recipe = external_original_reference_provider::selected(java, env, ctx.facts)?;
-    if recipe.is_default_native_file() || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer() || recipe.is_default_native_byte_buffer() || recipe.is_default_native_charset() || recipe.is_default_native_date() || recipe.is_default_native_url()) {
+    if recipe.is_default_native_file() || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer() || recipe.is_default_native_byte_buffer() || recipe.is_default_native_charset() || recipe.is_default_native_date() || recipe.is_default_native_url())
+        || matches!(recipe, Recipe::DefaultNativeCoderValue(_)) {
         if crate::stdlib::programs_declare_java_platform_facade_support_type(&[
             ctx.program,
             ctx.support_local_type_program,
@@ -93,7 +98,8 @@ pub(super) fn native_character_header(actual: &RustSlotShape, env: &TypeEnv, ctx
 pub(super) fn native_builtin_header(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx) -> bool {
     header(actual, env, ctx).is_some_and(|recipe|
         recipe.is_default_native_file() || recipe.is_default_native_character()
-            || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer() || recipe.is_default_native_byte_buffer() || recipe.is_default_native_charset() || recipe.is_default_native_date() || recipe.is_default_native_url()))
+            || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer() || recipe.is_default_native_byte_buffer() || recipe.is_default_native_charset() || recipe.is_default_native_date() || recipe.is_default_native_url())
+            || matches!(recipe, Recipe::DefaultNativeCoderValue(_)))
 }
 
 fn legacy_destination(target: &RustSlotShape, ctx: LowerCtx) -> bool {

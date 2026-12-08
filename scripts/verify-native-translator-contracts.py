@@ -1968,6 +1968,110 @@ UNIT_CONTRACTS['native-source-receiver-staging-compiler'] = [
     )),
 ]
 COHORTS['native-source-receiver-staging-runtime'] = dict(COHORTS['native-buffer-fresh-clone-runtime'])
+UNIT_ONLY_COHORTS.add('native-coder-values-compiler')
+COHORTS['native-coder-values-compiler'] = {}
+UNIT_CONTRACTS['native-coder-values-compiler'] = [
+    *UNIT_CONTRACTS['native-source-receiver-staging-compiler'],
+    *('lower::native_coder_values::contracts::' + name for name in (
+        'original_coder_constants_and_factories_require_current_field_method_and_provider',
+        'native_coder_slots_and_object_inventory_keep_reference_carriers',
+        'coder_original_type_projection_preserves_lexical_source_and_binder_names',
+    )),
+]
+COHORTS['native-coder-values-runtime'] = {
+    'native_coder_values_contracts': None,
+    **COHORTS['native-source-receiver-staging-runtime'],
+}
+UNIT_ONLY_COHORTS.add('native-coder-type-sites-compiler')
+COHORTS['native-coder-type-sites-compiler'] = {}
+UNIT_CONTRACTS['native-coder-type-sites-compiler'] = [
+    *UNIT_CONTRACTS['native-coder-values-compiler'],
+    *('original_string_type_binding::platform_callable_type_contracts::' + name for name in (
+        'wildcard_platform_body_types_use_exact_cast_instanceof_and_catch_sites',
+        'platform_body_projection_refuses_wrong_frames_edits_and_preserves_source_binders',
+    )),
+    *('original_java_authority::catch_types::contracts::' + name for name in (
+        'platform_catch_type_uses_its_exact_exception_parameter_row_and_current_body',
+        'platform_catch_type_preserves_source_same_leaf_and_refuses_missing_observation',
+    )),
+]
+COHORTS['native-coder-type-sites-runtime'] = dict(COHORTS['native-coder-values-runtime'])
+# Recheck the repaired TYPE join, intrinsic identity support and existing String
+# contracts after the preserved 28/30 run; unrelated clone/receiver gates retain
+# their recorded evidence and are exercised by the native preservation hosts.
+UNIT_ONLY_COHORTS.add('native-coder-type-sites-repair-compiler')
+COHORTS['native-coder-type-sites-repair-compiler'] = {}
+UNIT_CONTRACTS['native-coder-type-sites-repair-compiler'] = [
+    *UNIT_CONTRACTS['native-coder-type-sites-compiler'][-7:],
+    *('original_java_authority::callable_types::contracts::' + name for name in (
+        'exact_owned_named_method_constructor_and_lambda_sites_close_open_import_string_body',
+        'value_qualifier_and_source_string_and_type_binder_cannot_borrow_native_selection',
+        'missing_duplicate_wrong_site_and_foreign_module_rows_keep_body_pending',
+        'copied_origin_or_edited_body_cannot_reuse_original_callable_selection',
+        'local_class_body_or_shadow_never_borrows_enclosing_native_string_coverage',
+    )),
+]
+UNIT_ONLY_COHORTS.add('native-coder-type-sites-diagnostic')
+COHORTS['native-coder-type-sites-diagnostic'] = {}
+UNIT_CONTRACTS['native-coder-type-sites-diagnostic'] = [
+    'original_string_type_binding::platform_callable_type_contracts::wildcard_platform_body_types_use_exact_cast_instanceof_and_catch_sites',
+]
+UNIT_ONLY_COHORTS.add('native-coder-reference-compiler')
+COHORTS['native-coder-reference-compiler'] = {}
+UNIT_CONTRACTS['native-coder-reference-compiler'] = [
+    *UNIT_CONTRACTS['native-coder-type-sites-repair-compiler'],
+    *('lower::external_original_reference::native_coder_contracts::' + name for name in (
+        'native_coder_reference_operators_and_equals_use_actual_retained_headers',
+        'native_coder_reference_header_requires_current_provider_and_physical_schema',
+    )),
+    *('stdlib::native_coder_facade_contracts::' + name for name in (
+        'selected_native_coder_values_cannot_acquire_shadow_facades_or_constants',
+        'coder_facade_suppression_requires_current_native_owner_and_field_recipe',
+    )),
+    *('conversion_plan::native_coder_instanceof_contracts::' + name for name in (
+        'native_coder_type_tests_use_owning_headers_and_preserve_optional_evaluation',
+        'native_coder_type_tests_refuse_forged_views_namespaces_and_replaced_providers',
+    )),
+]
+COHORTS['native-coder-reference-runtime'] = dict(COHORTS['native-coder-type-sites-runtime'])
+UNIT_ONLY_COHORTS.add('native-coder-equals-argument-compiler')
+COHORTS['native-coder-equals-argument-compiler'] = {}
+UNIT_CONTRACTS['native-coder-equals-argument-compiler'] = [
+    'lower::external_original_reference::native_coder_contracts::native_coder_reference_operators_and_equals_use_actual_retained_headers',
+]
+UNIT_ONLY_COHORTS.add('native-coder-zero-catch-compiler')
+COHORTS['native-coder-zero-catch-compiler'] = {}
+UNIT_CONTRACTS['native-coder-zero-catch-compiler'] = [
+    *('original_java_authority::callable_types::contracts::' + name for name in (
+        'exact_owned_named_method_constructor_and_lambda_sites_close_open_import_string_body',
+        'value_qualifier_and_source_string_and_type_binder_cannot_borrow_native_selection',
+        'missing_duplicate_wrong_site_and_foreign_module_rows_keep_body_pending',
+        'copied_origin_or_edited_body_cannot_reuse_original_callable_selection',
+        'local_class_body_or_shadow_never_borrows_enclosing_native_string_coverage',
+    )),
+    *('original_string_type_binding::platform_callable_type_contracts::' + name for name in (
+        'wildcard_platform_body_types_use_exact_cast_instanceof_and_catch_sites',
+        'platform_body_projection_refuses_wrong_frames_edits_and_preserves_source_binders',
+        'platform_zero_catch_normalization_preserves_prior_type_projections',
+        'platform_zero_catch_normalization_preserves_current_frame_refusal',
+    )),
+    *('original_java_authority::catch_types::contracts::' + name for name in (
+        'platform_catch_type_uses_its_exact_exception_parameter_row_and_current_body',
+        'platform_catch_type_preserves_source_same_leaf_and_refuses_missing_observation',
+    )),
+    *UNIT_CONTRACTS['native-coder-equals-argument-compiler'],
+]
+COHORTS['native-coder-zero-catch-runtime'] = {
+    'native_coder_values_contracts': None,
+}
+UNIT_ONLY_COHORTS.add('native-coder-selector-compiler')
+COHORTS['native-coder-selector-compiler'] = {}
+UNIT_CONTRACTS['native-coder-selector-compiler'] = [
+    *UNIT_CONTRACTS['native-coder-zero-catch-compiler'],
+    'original_java_authority::callable_types::contracts::callable_selector_keeps_exact_method_constructor_proofs_across_reparsed_indexes',
+    'original_java_authority::catch_types::contracts::catch_owner_candidates_keep_exact_reparsed_context_and_unique_inventory',
+]
+COHORTS['native-coder-selector-runtime'] = dict(COHORTS['native-coder-zero-catch-runtime'])
 # Unchanged compiled producer; test/recipe-only native replay after the unit gate.
 COHORTS['native-unmodifiable-membership-runtime'] = dict(COHORTS['native-unmodifiable-membership'])
 UNIT_CONTRACTS['native-unmodifiable-membership'] = [

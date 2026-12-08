@@ -100,3 +100,61 @@ fn local_class_body_or_shadow_never_borrows_enclosing_native_string_coverage(){
  assert!(types.iter().all(|ty|!matches!(ty,JavaType::String)&&!matches!(ty,JavaType::Named{name,..}if name=="java.lang.String")),"local SOURCE String cannot become native through enclosing body proof: {types:?}");
  assert!(!pending.is_empty()||types.iter().any(|ty|matches!(ty,JavaType::Named{name,..}if name!="java.lang.String")),"a supported local owner must remain exact SOURCE, otherwise pending");
 }
+
+#[test]
+fn callable_selector_keeps_exact_method_constructor_proofs_across_reparsed_indexes() {
+    let source=r#"class OpenBody {
+ OpenBody(){String[] values=new String[]{"constructor"};}
+ static Object method(Object value){return (String)value;}
+ static Object other(Object value){return value;}
+}"#;
+    let fixture=Fixture::new(source);let context=fixture.context(&fixture.environment);
+    // The production binder reparses after the analyzer's immutable snapshot.
+    // Equal content at a new Arc must remain a genuine selectable original.
+    let reparsed=crate::parser::parse_java_source(source);
+    let saved_method=fixture.parsed[0].program.types[0].members.iter().find(|m|matches!(m,Member::Method(m)if m.name=="method")).unwrap();
+    let reparsed_method=reparsed.program.types[0].members.iter().find(|m|matches!(m,Member::Method(m)if m.name=="method")).unwrap();
+    assert!(!Arc::ptr_eq(member_body(saved_method).unwrap().0,member_body(reparsed_method).unwrap().0));
+    let input=[
+        OriginalTypeSelectionInput{path:Some(fixture.paths[0].as_path()),role:OriginalTypeUnitRole::Primary,source,program:&reparsed.program},
+        OriginalTypeSelectionInput{path:Some(fixture.paths[1].as_path()),role:OriginalTypeUnitRole::Primary,source:&fixture.sources[1],program:&fixture.parsed[1].program},
+    ];
+    let census=context.validate_raw_units(&input).unwrap();let unit=census.unit(0).unwrap();
+    let members=&reparsed.program.types[0].members;
+    let method=members.iter().find(|m|matches!(m,Member::Method(m)if m.name=="method")).unwrap();
+    let other=members.iter().find(|m|matches!(m,Member::Method(m)if m.name=="other")).unwrap();
+    let constructor=members.iter().find(|m|matches!(m,Member::Constructor(_))).unwrap();
+    let names=std::collections::HashMap::new();
+    for original in [method,constructor]{
+        let mut current=original.clone();
+        assert!(unit.bind_callable_body_types(&mut current,original,&names).is_some(),"real reparse retains actual method/constructor proof");
+        let Member::Method(m)=method else{unreachable!()};
+        let Member::Constructor(c)=constructor else{unreachable!()};
+        // Every cheap-key match remains subordinate to full member equality.
+        let mut edits=Vec::new();
+        let mut body=original.clone();
+        match &mut body{Member::Method(m)=>m.body.as_mut().unwrap().statements.push(Stmt::Return(None)),Member::Constructor(c)=>c.body.as_mut().unwrap().statements.push(Stmt::Return(None)),_=>unreachable!()}
+        edits.push(body);
+        let mut name=original.clone();match &mut name{Member::Method(m)=>m.name="changed".into(),Member::Constructor(c)=>c.name="Changed".into(),_=>unreachable!()};edits.push(name);
+        let mut span=original.clone();match &mut span{Member::Method(m)=>m.span=crate::diagnostics::Span::new(m.span.start()+1,m.span.end()),Member::Constructor(c)=>c.span=crate::diagnostics::Span::new(c.span.start()+1,c.span.end()),_=>unreachable!()};edits.push(span);
+        let mut wrong_index=original.clone();match &mut wrong_index{Member::Method(m)=>m.original_type_context=Some(Arc::new(fixture.parsed[1].original_syntax.clone())),Member::Constructor(c)=>c.original_type_context=Some(Arc::new(fixture.parsed[1].original_syntax.clone())),_=>unreachable!()};edits.push(wrong_index);
+        // Opposite variant with the same cheap name/span must still refuse.
+        let variant=match original{
+            Member::Method(_)=>{let mut other=c.clone();other.name=m.name.clone();other.span=m.span;Member::Constructor(other)},
+            Member::Constructor(_)=>{let mut other=m.clone();other.name=c.name.clone();other.span=c.span;Member::Method(other)},_=>unreachable!()};edits.push(variant);
+        for edited in edits {
+            // Supply the edited tree as the claimed original too: a caller may
+            // not re-mint the selection by retaining only its cheap header keys.
+            let mut current=edited.clone();let before=current.clone();
+            assert!(unit.bind_callable_body_types(&mut current,&edited,&names).is_none(),"old snapshot cannot select edited original: {edited:?}");
+            assert_eq!(current,before,"failed lookup cannot publish a projection");
+        }
+        let mut wrong_frame=original.clone();assert!(unit.bind_callable_body_types(&mut wrong_frame,other,&names).is_none(),"one actual callable cannot donate another current body");
+    }
+    let stale_source=source.replace("return value;","return null;");let stale=crate::parser::parse_java_source(&stale_source);
+    let stale_input=[
+        OriginalTypeSelectionInput{path:Some(fixture.paths[0].as_path()),role:OriginalTypeUnitRole::Primary,source:&stale_source,program:&stale.program},
+        OriginalTypeSelectionInput{path:Some(fixture.paths[1].as_path()),role:OriginalTypeUnitRole::Primary,source:&fixture.sources[1],program:&fixture.parsed[1].program},
+    ];
+    assert!(context.validate_raw_units(&stale_input).is_err(),"same pathname cannot replace immutable original source");
+}

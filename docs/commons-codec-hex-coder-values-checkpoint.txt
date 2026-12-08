@@ -1,0 +1,182 @@
+Native coder value foundation — review checkpoint, 2026-12-08
+
+Outcome and scope
+CoderResult/CodingErrorAction value APIs, original Object protocols and coding-
+length exception payloads execute natively. The unchanged value API caller
+passes. The current producer also preserves full Hex closure compilation,
+the selected 15,935-row strict observer and the exact declaration ledger.
+These are scoped results: native_translation_accepted remains false in the
+closure/parity receipts, and static associations remain NOT_BODY_ADMISSION.
+The current successful SOURCE Charset diagnostic still fails with 21 errors.
+The exact ten-file Hex goal is unfinished; no executable SOURCE coder factory,
+protected coder constructor or loop-driver permission is granted by this batch.
+
+Implemented general contracts
+* Immutable Copy handles retain real canonical pooled headers. Results use the
+  JDK19 strong caches; invalid factory lengths fail before object birth. These
+  value classes are not enums and acquire no public constructor or Default.
+* Predicates, length(), text and throwException() are real native operations.
+  Singleton text is interned; error text is fresh UTF16 JavaString. Coding
+  exceptions retain the original int, raw null detailMessage, fresh public
+  getMessage strings and IOException ancestry. Cause/suppression aliases share
+  state; SOURCE virtual text remains authoritative over a native base.
+* Typed/Object identity, equals, hash, Class, cast and instanceof require the
+  current provider and actual physical header. SOURCE/binder/foreign/replacement
+  owners cannot borrow native permission. Runtime identity impls are emitted once.
+  Speculative nominal facades and duplicate FIELD surfaces are suppressed only
+  for the selected runtime recipe.
+* equals snapshots the receiver, completes its argument and then checks receiver
+  null. Borrowed native arguments become owning header copies before Any loans.
+  Actual emitted &Header, Option<Header> and Option<&Header> cases are typechecked;
+  &Option<Header> is not represented by this nullable coder ABI and is not claimed.
+* TYPE binding consumes existing exact callable cast/instanceof/qualifier rows,
+  enhanced-for LOCAL rows and independent catch TYPE_BIND EXCEPTION_PARAMETER
+  rows. Raw syntax/context, declaration/header and full current-body proofs stay
+  separate. Native catch/loop VALUE origins remain absent. Raw camelCase keys
+  remain raw; only IR comparisons use parser spelling. No observation profile
+  or original Java emitter was widened.
+* Zero-catch normalization requires both raw AST zero and immutable named-catch
+  site zero. Two selectors add variant/name/span rejection before unchanged exact
+  member/index equality. Unique owner inventory, header/current-image checks,
+  distinct-reparse acceptance and stale/missing/edited/duplicate refusals remain.
+  No cache or new authority was introduced.
+
+Preparation and finite data (not executable coder admission)
+Original value API: 113 deterministic JDK19 rows, cache/text/error/cause evidence:
+.tmp/codec-hex-successful-charset-entry-20261207/coder-values-original-preparation/attempt-r1/RESULT.json
+SHA256 ce755ae6c6f8801d7d27fe51937f4301d663ebfdb4a1ca2da259de466a8a72a7.
+Unchanged caller original-zero/protocol499 passed; four return operands, no binders:
+.tmp/codec-coder-values-entry-20261207/RESULT.json
+SHA256 7dd68cd794bf790184ef897a2782b37b2fd99df7fed54e71d0cd9c43b8858d8f.
+Caller SHA256 6b3147ec224475b03332085e75c3896cf2e7a6edb7880159383ea5cc8588bdf9.
+Five exact classes added eight metadata rows; all previous 515 data rows retained:
+.tmp/codec-coder-values-original-metadata-20261207-r1/RESULT.json
+SHA256 c83e5d7485c6b47caa5c1c5ac819b59bccb8dceaa98d879b8c8426d0415cdee2.
+The actual hierarchy is CharacterCodingException -> IOException, with the two
+length exceptions below it. Metadata grants no loading/allocation/constructor.
+Next-batch properties: 173 decoder and 171 encoder factories returned; actual
+ISO-2022-CN/x-JISAutoDetect encoder factories threw UnsupportedOperationException.
+Raw ratio bits, replacements/actions and originating charset identities repeat:
+.tmp/codec-hex-successful-charset-entry-20261207/coder-properties-preparation/attempt-r2/RESULT.json
+SHA256 e3564f5325a5d49ec1cb641c6fb78ccb53ece3667fe287531e43f73422dad134.
+These original-Java properties are not native factory/coder capabilities.
+
+Verification and material provenance
+Compiler18 passed: .tmp/codec-coder-reference-compiler-20261207-r1/RESULT.json
+SHA256 b9708fcb9aa94dc2ab0f44b04cc8c9e897482d7c6bde960ccbaf26bcb67a8cef.
+Borrowed-Any repair then had 17 passes and one incorrect &Option harness claim;
+the failed ae4e... receipt is retained below. Corrected real-schema case passed:
+.tmp/codec-coder-equals-argument-compiler-20261207-r2/RESULT.json
+SHA256 437ae4f4c3339921a8f156201c6e734852b428c7f560937daf519cbb6976b1d9.
+Material amendment: root briefly added/restored a future verifier cohort while
+that failed run was active. Frozen artifacts/compiled production source were
+unchanged; final live/frozen hashes agree. Intermediate bytes/times were not
+captured. Final equality is NOT continuous worktree immutability; no normal or
+runtime acceptance relies on that failed run. Preserve the amendment:
+.tmp/codec-coder-equals-argument-compiler-20261207-r1/PROVENANCE-AMENDMENT.json
+SHA256 a85c760d746a5c92953fdc9fc891be447586a3174c70b81d397ce850abb57fb1.
+Native5 passed (value caller plus scalar/nested-index/mark preservation):
+.tmp/codec-coder-equals-argument-native-20261207-r1/RESULT.json
+SHA256 ddb786a24520bb22dd128dc2105d9aa31e27040592e0414166f1e7e2634ae2e1.
+After selector repairs: check/14 compiler/API1 passed respectively:
+.tmp/codec-selector-check-20261208-r1/RESULT.json SHA256 110727d4778ed425bf3cc1809cb3ecdcad3d792d6b8c40b1789c05772410fce7
+.tmp/codec-selector-compiler-20261208-r1/RESULT.json SHA256 1e7239006c00a8e8303fcaf2e6893fde6ed9d57e383baf4789cdaf46a13f04c2
+.tmp/codec-selector-native-20261208-r1/RESULT.json SHA256 78831398ee623000b3a237dba40f211765ad8a4388b6736932d5052fad53fab0
+Current roles, rehashed unchanged through final SOURCE audit:
+/big/temp/codec-selector-native-build-20261208-r1/target/debug/new-java2rust
+SHA256 9a2ad656508ac9071855d0ff21e7887f18abd1f9a8f32d2285efb206c554587c;
+regular libnew_java2rust.rlib alongside it SHA256 17e6b8910869b55f4cbc891dda078ed732aea863a617219ab38d39939cc634ad.
+API1 reruns the value caller on this producer; it does not rerun all five cases.
+
+Current Hex preservation and declaration audit
+Full closure plus unchanged observer compiles with zero cargo errors:
+/big/temp/codec-hex-full-baseline-20261208-selector-r1/RESULT.json
+SHA256 b95b343109834f7748f4a42cb4bf6b01cebc15618fd6e4394171037c4dd6b0af.
+Total 1410.097 s; generation 1266.436 s; TYPE 438.774 s. Complete support includes
+diagnostic facades; compilation is not automatic body/shared-runtime admission.
+All 15,935 strict selected-observer rows match exactly:
+/big/temp/codec-hex-full-parity-20261208-selector-r1/RESULT.json
+SHA256 1169b4aa78f4e298f41d5deed48da4a24e008362fef88a5b6cdea7b8ed64ab8d.
+Ledger: exact 65 production declarations, ten units, nine adapter associations:
+.tmp/codec-hex-selector-r1-declaration-ledger.json
+SHA256 3c1f270c182e88b86527f12329452053ebf26d91b03e525a821b2e5231e8df88.
+Counts: 8 types/32 methods/13 fields/12 constructors; unchanged production ID
+SHA256 5d0ec8e02bf8cb2a6dff43edda63f5fe2f1de70b1881f175979052240e2e84bf.
+No rejected or unproved production declaration is dropped from the goal.
+
+Current successful SOURCE diagnostic — measured incomplete frontier
+Original Java/census pass and generation is nonempty, but Rust fails with 21:
+/big/temp/codec-hex-successful-charset-baseline-20261208-selector-r1/RESULT.json
+SHA256 0dccfa7d3c46334047f3eea2d23e3ef7c628f7600746dce34ba2f4f2001a964a.
+Actual generated-code audit:
+.tmp/codec-hex-successful-charset-entry-20261208-selector/current-failure-audit.json
+SHA256 533f3d2a20b81ae48d49ea37a5b71a8cbfe4029b1be25630039d6f792a3e4f7e;
+selected-owner excerpt SHA256 4fb12a121d660ad77afafac193ada67b9fca342399e0680274d2da140b75355a.
+Families: five E0308 mismatches; six charset() on Any/ref-Any; two Any unwrap;
+four missing builtin encoder/decoder factories; two protected-super constructor
+refusals; two unproved coder initialization prerequisites. Examples in generated
+CodecHexSuccessfulCharsetOracle.rs: Delegating factories 305/310/315/320;
+LoopCharset returns 360/365; LoopEncoder 385/init434; LoopDecoder 461/init492;
+main charset() 532/533/544 and remaining value/type mismatches 534/545/562.
+The historical eight unbound result FIELD errors are absent. Do not infer that
+all value/type mismatches are gone: the current five E0308 remain. No SOURCE
+coder execution or new factory permission is proved by this diagnostic.
+
+Performance evidence and remaining work
+Historical full TYPE timeout2400 receipt /big/temp/codec-hex-full-baseline-20261207-coder-values-r1/RESULT.json
+SHA256 5ac2d60d8f360ac381c8d0c622a0e26b2a3ec059846622bd81477ef543952581;
+zero-catch TYPE-only timeout900 .tmp/codec-type-only-event-probe-20261208/actual-zero-catch-r1/RESULT.json
+SHA256 b4f8d7a1759543a4c3892793ae8cc1f01d7811ea69cdf768d6a0f06340b02309.
+Censored profiler .tmp/codec-type-profile-20261208-r1/RESULT.json
+SHA256 fa57a65a09c44b1a265f81008174716b639c1b396fcbc37766785ec8ad8fa21c;
+REFINED-INTERPRETATION.json alongside it SHA256 7fd1343e712adc1c4bd3f0a1f6b96be41ecc6d01a551842d5bbb8f83de913adc.
+Inclusive host-weighted matches_original34.86%, owner_binary13.46%, index-eq77.76%
+overlap: never add them. Direct owner->MethodDecl->index/field/declaration->memcmp
+stacks justify the bounded filters. Approximately135s TYPE sample is censored;
+host-only includes setup/analysis, excludes Java child samples, and DWARF8192/
+debuginfo0 can omit/truncate frames. No complete-phase speedup ratio is claimed.
+Selector TYPE-only completed 540384ms,536.44s selfCPU,588.995s hostwall inclsetup:
+.tmp/codec-type-only-event-probe-20261208/actual-selector-r1/RESULT.json
+SHA256 07e73cef48fa1c764b5947c87cc9d675303a218b14d7afcf9df6857ec6546254.
+This is preparation, not translation/execution. Remaining validation cost needs
+profiling and an exact-index-equality reuse audit before broader optimization.
+Ordinary foreach camelCase/post-name-array/range-join limitations remain repair
+tasks, not inherent untranslatability; actual Hex/Successful/V5 foreach census
+is zero. The value API fixture's two simple int foreach sites are covered.
+
+The retained Hex charset field, charset constructor and getter still use the
+builtin-only leaf, while SOURCE charset owners are Rc-backed and coder factory
+returns are erased Any. That is an owning root/signature/storage gap; a name
+lookup or payload copy cannot preserve the original object and codec capability.
+Next connected batch: owning charset/coder roots and actual builtin/SOURCE
+factory returns through signatures, storage and exported callbacks; canonical
+SOURCE header birth before superclass hooks; replacement/action/lifecycle state,
+loan release, overflow/error results and retained mutable decoder input arrays.
+Coder.charset() must retain its actual originating object. String fixed-capacity
+conversion differs from convenience coder growth; empty encode/decode differ.
+No name-to-builtin substitution, metadata-only FactoryReady, handwritten Hex,
+Writer/BAOS SOURCE grant or fake coder/error result may replace that whole path.
+Follow-up assertions remain: erased toString/String.valueOf header identity and
+repeated-throw exception isolation from one cached result. Not claimed executed.
+
+All terminal guards agree and children are reaped. Standalone hosts use
+RUST_MIN_STACK=8388608. Native execution has empty PATH/invalid JAVA_HOME;
+original Java is a separate oracle. Production runs use no JVM/JNI/Java fallback.
+Pinned ten-file Java is untouched. The unrelated unverified array-erasure
+candidate is excluded. No result or ledger here completes the whole-Hex goal.
+
+Historical failures remain unchanged, not acceptance (all paths under .tmp/):
+codec-coder-equals-argument-compiler-20261207-r1/RESULT.json SHA256 ae4ebacc4342a845328824f97889781181a65126c222232927782aafebd2f808
+codec-coder-reference-check-20261207-r1/RESULT.json SHA256 9f61222575f349bd4c43b35cbb15c1fe10f6b0dff9815517d4a775905a1e97fd
+codec-coder-reference-native-20261207-r1/RESULT.json SHA256 264039b1ab4b14b1739b21bccdca1700d133a886fd610a2d461386b03de2b6d6
+codec-coder-type-sites-compiler-20261207-r1/RESULT.json SHA256 364ae403302de7963f4b70dd5d040b835ee17b981b27a1ff907a2d16f4268174
+codec-coder-type-sites-diagnostic-20261207-r1/RESULT.json SHA256 b317c7e0a3c34754106dc7b67b21c45051f3629d7b3b99707747c4def3989f0e
+codec-coder-type-sites-native-20261207-r1/RESULT.json SHA256 23d0c3d2f73573ec51e91cc2952a9f8314f982162a457e3218c01f95e403af38
+codec-coder-type-sites-repair-compiler-20261207-r1/RESULT.json SHA256 95b3a7c866d0e3bdacabb6c16bd36714fb6069723f8c47c7a6b1d2b82eb79c22
+codec-coder-values-check-20261207-r1/RESULT.json SHA256 f8a0a64e39ca3de458531a6242ae958b702ba8a408a1f80c502ab20b99ab2e26
+codec-coder-values-native-20261207-r1/RESULT.json SHA256 396bbc3b3ff1ef4a1f056aa62a046de774755310a4caf6e92a9f97156f6d407d
+TYPE-only failed smoke: codec-type-only-event-probe-20261208/smoke-attempt-r1-RESULT.json SHA256 cdbdec09b219958da46874f4d024d858bca2706395e0eadf8ac44e83f1ccbe61.
+
+Fresh architectural entry audit (diagnostic, not body admission):
+.tmp/codec-hex-successful-charset-entry-20261208-selector/entry-audit.txt
+SHA256 17d2a5e7eac58f6c0a79e7d45cfc58d852d4c96e057e4c167f78fe509a2c4686.
