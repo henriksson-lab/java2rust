@@ -2236,6 +2236,17 @@ pub(crate) fn external_call_lowered_type_from_static_owner_plan_with_external_in
     external_index: &ExternalFactLookupIndex<'_>,
     types: &TypeEnv,
 ) -> Option<LoweredType> {
+    // A computed Java receiver cannot spell a static type owner. Preserve
+    // resolved static expressions and pack metadata that corrects an
+    // instance-shaped resolution before taking the static-only shortcut.
+    if matches!(receiver, Some(Expr::Call { .. }))
+        && let Some(call) = resolved
+        && call.kind == CallKind::Instance
+        && call.invocation_is_consistent()
+        && !external_declares_static_method(&call.declaring_type, name, args.len())
+    {
+        return None;
+    }
     let plan = plan_call_expr_with_external_index(
         receiver,
         name,
@@ -2715,7 +2726,7 @@ pub(crate) fn external_call_returns_rust_result_with_external_index(
     ) else {
         return false;
     };
-    external_receiver_hierarchy_keys(facts, receiver_key.as_deref())
+    external_receiver_hierarchy_keys(external_index, receiver_key.as_deref())
         .into_iter()
         .any(|receiver_key| {
             if let Some(receiver_key) = receiver_key.as_deref()
@@ -2756,7 +2767,7 @@ pub(crate) fn external_call_returns_rust_result_with_external_index(
 /// not redeclare the JDK/external ABI merely because the Java resolver records
 /// the subclass as the call's declaring type.
 fn external_receiver_hierarchy_keys(
-    facts: &FactSet,
+    external_index: &ExternalFactLookupIndex<'_>,
     receiver_key: Option<&str>,
 ) -> Vec<Option<String>> {
     let mut keys = vec![receiver_key.map(str::to_string)];
@@ -2764,8 +2775,8 @@ fn external_receiver_hierarchy_keys(
         return keys;
     };
     keys.extend(
-        facts
-            .reachable_hierarchy_edges_for_type(&JavaType::Named {
+        external_index
+            .reachable_receiver_hierarchy(&JavaType::Named {
                 name: receiver_key.to_string(),
                 args: Vec::new(),
             })
@@ -3695,7 +3706,91 @@ fn external_call_receiver_type_key_with_index(
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct ExternalReceiverQueryMemo {
+    environment: *const TypeEnv,
+    facts: *const FactSet,
+    chain: Vec<*const Expr>,
+    values: std::collections::HashMap<ExternalReceiverQueryKey, Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ExternalReceiverQueryKey {
+    receiver: *const Expr,
+    method: String,
+    current_type: Option<String>,
+}
+
+struct EndExternalReceiverQuery<'a>(&'a std::cell::RefCell<Option<ExternalReceiverQueryMemo>>);
+impl Drop for EndExternalReceiverQuery<'_> {
+    fn drop(&mut self) {
+        self.0.borrow_mut().take();
+    }
+}
+
 fn external_receiver_expr_type_key_with_index(
+    receiver: &Expr,
+    method_name: &str,
+    facts: &FactSet,
+    external_index: &ExternalFactLookupIndex<'_>,
+    types: &TypeEnv,
+    current_type: Option<&str>,
+) -> Option<String> {
+    let queries = &external_index.receiver_queries;
+    // The outermost receiver owns every cached AST node for the life of
+    // this query. Ignore other subexpressions, TypeEnvs and fact snapshots.
+    let start_scope = queries.borrow().is_none();
+    let _scope = if start_scope {
+        let mut chain = Vec::new();
+        let mut next = receiver;
+        while let Expr::Call { receiver: Some(inner), .. } = next {
+            chain.push(std::ptr::from_ref(next));
+            next = inner;
+        }
+        if chain.is_empty() {
+            None
+        } else {
+            *queries.borrow_mut() = Some(ExternalReceiverQueryMemo {
+                environment: std::ptr::from_ref(types),
+                facts: std::ptr::from_ref(facts),
+                chain,
+                values: Default::default(),
+            });
+            Some(EndExternalReceiverQuery(queries))
+        }
+    } else {
+        None
+    };
+    let key = {
+        let receiver = std::ptr::from_ref(receiver);
+        let scope = queries.borrow();
+        scope.as_ref()
+            .filter(|scope| std::ptr::eq(scope.environment, types)
+                && std::ptr::eq(scope.facts, facts)
+                && scope.chain.contains(&receiver))
+            .map(|scope| {
+                let key = ExternalReceiverQueryKey {
+                    receiver,
+                    method: method_name.to_owned(),
+                    current_type: current_type.map(str::to_owned),
+                };
+                (scope.values.get(&key).cloned(), key)
+            })
+    };
+    if let Some((Some(cached), _)) = key.as_ref() {
+        return cached.clone();
+    }
+    let value = compute_external_receiver_expr_type_key(
+        receiver, method_name, facts, external_index, types, current_type,
+    );
+    if let Some((None, key)) = key {
+        queries.borrow_mut().as_mut().expect("active receiver scope")
+            .values.insert(key, value.clone());
+    }
+    value
+}
+
+fn compute_external_receiver_expr_type_key(
     receiver: &Expr,
     method_name: &str,
     facts: &FactSet,
@@ -4927,7 +5022,7 @@ pub(crate) fn resolved_external_instance_call_rust_name_with_external_index(
     if call.kind != CallKind::Instance {
         return None;
     }
-    for owner in external_receiver_hierarchy_keys(facts, Some(&call.declaring_type))
+    for owner in external_receiver_hierarchy_keys(external_index, Some(&call.declaring_type))
         .into_iter()
         .flatten()
     {
@@ -5268,6 +5363,11 @@ fn plan_resolved_static_call<'a>(
 /// type-qualified call even inside a method with a local named `allele`.
 /// Resolution can conservatively classify that normalized receiver as an
 /// instance; declared pack staticness is the stronger ABI fact.
+fn external_declares_static_method(owner: &str, name: &str, arity: usize) -> bool {
+    crate::javalibs::is_static_facade_method(owner, name, arity)
+        || crate::external_packs::external_pack_api_is_static(owner, name, arity)
+}
+
 fn plan_declared_external_static_call<'a>(
     receiver: Option<&Expr>,
     name: &str,
@@ -5286,9 +5386,7 @@ fn plan_declared_external_static_call<'a>(
     }
     .filter(|owner| crate::external_packs::external_pack_api_is_static(owner, name, arg_count));
     let declared_owner = imported_owner.unwrap_or(&call.declaring_type);
-    if !crate::javalibs::is_static_facade_method(declared_owner, name, arg_count)
-        && !crate::external_packs::external_pack_api_is_static(declared_owner, name, arg_count)
-    {
+    if !external_declares_static_method(declared_owner, name, arg_count) {
         return None;
     }
     let effect = if imported_owner.is_some() {

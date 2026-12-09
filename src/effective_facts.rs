@@ -769,6 +769,11 @@ impl<'a> EffectiveFacts<'a> {
         if self.native_print_writer_reference_carrier(&ty) { return true; }
         if self.native_date_reference_carrier(&ty) { return true; }
         if self.native_charset_reference_carrier(&ty) { return true; }
+        if crate::stdlib::native_decimal_symbols_facts::selected(name, self.facts)
+            && !self.parsed_source_controls_native_carrier(&ty)
+        {
+            return true;
+        }
         // Selected coder roots clone an owning header and share lifecycle,
         // replacement and cursor state. Type spelling or arbitrary Clone alone
         // does not establish this physical contract.

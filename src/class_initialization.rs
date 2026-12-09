@@ -123,13 +123,18 @@ pub(crate) fn native_external_interface_descriptor_with_facts(
     // <clinit>. Implementing classes therefore acquire no initialization
     // prerequisite from either interface. CharSequence, in contrast, declares
     // defaults and must retain its existing initialization prerequisite.
-    if matches!(owner, "java.lang.Appendable" | "java.util.function.IntSupplier" | "java.lang.CharSequence") {
+    // JDK19 DoubleFunction declares only apply(double), with no direct
+    // superinterface, field, default method or class initializer.
+    // SHA-256 6a29ddf7ec447dd7896f9ac9e2d95ffa61390e42bc455a8453dcb734d3c5803c.
+    if matches!(owner, "java.lang.Appendable" | "java.util.function.IntSupplier"
+        | "java.util.function.DoubleFunction" | "java.lang.CharSequence") {
         if !crate::native_operation_backend::default_owner(owner, facts) { return None; }
         let effective = crate::effective_facts::EffectiveFacts::new(facts);
         let ty = JavaType::Named { name: owner.into(), args: Vec::new() };
         let selected = match owner {
             "java.lang.Appendable" => effective.native_appendable_reference_carrier(&ty),
-            "java.util.function.IntSupplier" => effective.native_functional_carrier(&ty).is_some(),
+            "java.util.function.IntSupplier" | "java.util.function.DoubleFunction" =>
+                effective.native_functional_carrier(&ty).is_some(),
             "java.lang.CharSequence" => effective.native_sequence_reference_carrier(&ty),
             _ => unreachable!(),
         };

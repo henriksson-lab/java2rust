@@ -190,6 +190,8 @@ pub struct ExternalFactLookupIndex<'a> {
     external_api_candidates_by_query: RefCell<HashMap<String, Rc<[usize]>>>,
     external_field_by_name_alias: RefCell<Option<HashMap<String, Vec<usize>>>>,
     external_field_value_by_name_alias: RefCell<Option<HashMap<String, Vec<usize>>>>,
+    receiver_hierarchy: RefCell<HashMap<String, HierarchyReachabilityResult>>,
+    pub(crate) receiver_queries: RefCell<Option<crate::call_plan::ExternalReceiverQueryMemo>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,7 +233,13 @@ impl<'a> ExternalFactLookupIndex<'a> {
             external_api_candidates_by_query: RefCell::new(HashMap::new()),
             external_field_by_name_alias: RefCell::new(None),
             external_field_value_by_name_alias: RefCell::new(None),
+            receiver_hierarchy: RefCell::new(HashMap::new()),
+            receiver_queries: RefCell::new(None),
         }
+    }
+
+    pub(crate) fn reachable_receiver_hierarchy(&self, receiver: &JavaType) -> Vec<HierarchyEdgeFact> {
+        indexed_hierarchy_reachability(self.facts, &self.receiver_hierarchy, receiver).into_parts().0
     }
 
     fn ensure_external_api_alias_index(&self) {
@@ -1141,23 +1149,7 @@ impl<'a> HierarchyFactLookupIndex<'a> {
         &self,
         java_ty: &JavaType,
     ) -> HierarchyReachabilityResult {
-        let Some(sub_name) = java_type_name(java_ty) else {
-            return HierarchyReachabilityResult {
-                edges: Vec::new(),
-                stats: WorklistStats::default(),
-                diagnostics: Vec::new(),
-            };
-        };
-        if let Some(reachable) = self.reachable_by_sub_name.borrow().get(sub_name).cloned() {
-            return reachable;
-        }
-        let reachable = self
-            .facts
-            .reachable_hierarchy_edges_for_type_with_stats(java_ty);
-        self.reachable_by_sub_name
-            .borrow_mut()
-            .insert(sub_name.to_string(), reachable.clone());
-        reachable
+        indexed_hierarchy_reachability(self.facts, &self.reachable_by_sub_name, java_ty)
     }
 
     pub fn reachable_hierarchy_edges_for_type(&self, java_ty: &JavaType) -> Vec<HierarchyEdgeFact> {
@@ -1184,6 +1176,26 @@ impl<'a> HierarchyFactLookupIndex<'a> {
         };
         HierarchySubtypePolicy::new(reaches)
     }
+}
+
+fn indexed_hierarchy_reachability(
+    facts: &FactSet,
+    reachable_by_sub_name: &RefCell<HashMap<String, HierarchyReachabilityResult>>,
+    java_ty: &JavaType,
+) -> HierarchyReachabilityResult {
+    let Some(sub_name) = java_type_name(java_ty) else {
+        return HierarchyReachabilityResult {
+            edges: Vec::new(),
+            stats: WorklistStats::default(),
+            diagnostics: Vec::new(),
+        };
+    };
+    if let Some(reachable) = reachable_by_sub_name.borrow().get(sub_name).cloned() {
+        return reachable;
+    }
+    let reachable = facts.reachable_hierarchy_edges_for_type_with_stats(java_ty);
+    reachable_by_sub_name.borrow_mut().insert(sub_name.to_string(), reachable.clone());
+    reachable
 }
 
 /// Extend recorded source edges through the shared JDK subtype authority. A

@@ -12,6 +12,8 @@ pub(crate) mod native_checksum_calls;
 mod checksum_source_view;
 #[path = "lower_native_checksum_source_emission.rs"]
 mod checksum_source_emission;
+#[path = "lower_native_decimal_symbols.rs"]
+mod native_decimal_symbols;
 #[path = "lower_jvm_component.rs"]
 mod jvm_component_emission;
 #[path = "lower_jvm_world_ops.rs"]
@@ -1590,6 +1592,16 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     if facts.native_executable_class_profile.is_some() {
         runtime_needs.extend(&crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeTextFacades));
     }
+    if !representations.world_plan().is_jvm()
+        && crate::stdlib::native_decimal_symbols_facts::selected(
+            crate::stdlib::native_decimal_symbols_facts::SHORT, facts,
+        )
+        && crate::stdlib::program_mentions_java_type(program, "DecimalFormatSymbols")
+    {
+        runtime_needs.extend(&crate::runtime_support::RuntimeNeeds::one(
+            crate::runtime_support::RuntimeNeed::NativeDecimalSymbols,
+        ));
+    }
     let runtime_needs = runtime_needs.dependency_closure();
     let uses_native_properties = runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeProperties);
     runtime_frame.erase_metadata(&mut user_file);
@@ -1660,6 +1672,24 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             if args.is_empty() && matches!(name.as_str(), "hashCode" | "hash_code"));
     });
     let mut file = RustFile::default();
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeDecimalSymbols) {
+        let declared = support_item_declared_type_names(&user_file.items);
+        let mut recipe = include_str!("java_decimal_format_symbols.rs").to_owned();
+        if !declared.contains("DecimalFormatSymbols") {
+            recipe.push_str("\npub type DecimalFormatSymbols = JavaTextDecimalFormatSymbols;\n");
+        }
+        let recipe = RustItem::Raw(recipe);
+        if support_item_declared_type_names(std::slice::from_ref(&recipe))
+            .iter().any(|name| declared.contains(name))
+        {
+            diagnostics.error("runtime_support_namespace_conflict", "native decimal format symbols name belongs to an emitted SOURCE declaration");
+            return LoweredProgram::new(RustFile { items: vec![RustItem::Raw(
+                "compile_error!(\"native decimal symbols runtime conflicts with SOURCE namespace\");".into(),
+            )] }, diagnostics);
+        }
+        file.items.push(recipe);
+    }
+
     let uses_splittable_random =
         crate::stdlib::program_mentions_java_type(program, "SplittableRandom");
     let uses_character_reference_runtime = emits_erased_object_runtime
@@ -42055,6 +42085,7 @@ fn lower_expr_with_refinements_impl(
 ) -> RustExpr {
     if let Some((value, _)) = native_checksum_calls::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_bit_set_calls::lower(expr, env, ctx, refinements) { return value; }
+    if let Some((value, _)) = native_decimal_symbols::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_charset_coders::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_coder_values::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_charset_text::lower(expr, env, ctx, refinements) { return value; }
@@ -62105,6 +62136,9 @@ fn introduce_mutating_self_argument_temporaries(
         // existing owned interface adapter before lending it, rather than
         // erasing the owner and asking a later argument to recover a trait
         // object from Any.
+        let current_self_reference_view = matches!(source, Expr::This)
+            .then(|| lower_current_self_owned_reference_view(&collection_shape, ctx))
+            .flatten();
         let current_self_interface_owner = matches!(source, Expr::This)
             && matches!(
                 target_shape.dispatch,
@@ -62118,6 +62152,7 @@ fn introduce_mutating_self_argument_temporaries(
         let staged_shape = if collection_value.is_some()
             || conditional_array_owner
             || current_self_interface_owner
+            || current_self_reference_view.is_some()
         {
             collection_shape
         } else if let Some(owner) = borrowed_conversion_owner_shape(source, target_shape, env, ctx)
@@ -62131,7 +62166,7 @@ fn introduce_mutating_self_argument_temporaries(
             owned_shape
         };
         let temp_name = env.fresh_local_name(&format!("__java_self_field_arg_{index}"));
-        let value = collection_value.unwrap_or_else(|| {
+        let value = collection_value.or(current_self_reference_view).unwrap_or_else(|| {
             if borrowed_string_call {
                 return lower_owned_native_string_reference_value(source, &actual, env, ctx, &ExprRefinements::default()).0;
             }
@@ -64386,6 +64421,44 @@ fn lower_current_self_interface_argument(
     lower_current_self_cast_for_slot(expr, slot, ctx)
 }
 
+fn lower_current_self_owned_reference_view(
+    target: &RustSlotShape, ctx: LowerCtx<'_>,
+) -> Option<RustExpr> {
+    let DispatchShape::ReferenceDynTrait { trait_name, sync } = &target.dispatch else { return None; };
+    if target.ownership != OwnershipShape::Owned
+        || ctx.representations.source_interface_reference_sync(trait_name) != Some(*sync)
+    {
+        return None;
+    }
+    let handle = ctx.current_self_handle?;
+    let program = ctx.support_local_type_program;
+    let owner = ctx.representations.current_source_declaration_in_program(ctx.current_type?, ctx.facts, program)?;
+    let interface = ctx.representations.current_source_declaration_in_program(trait_name, ctx.facts, program)?;
+    if interface.kind != TypeKind::Interface || !interface.type_params.is_empty()
+        || !ctx.source_emission.contains_exact_named_declaration(owner)
+        || !crate::representation_lowering::implemented_interfaces_for_type(program, owner)
+            .into_iter().any(|name| {
+                ctx.representations.current_source_owner_in_program(
+                    erased_java_type_name(&name), ctx.facts, program,
+                ) == Some(interface.name.as_str())
+            })
+    {
+        return None;
+    }
+    let mut present = target.clone();
+    present.java_ty = target.optional_element_type().unwrap_or_else(|| target.java_ty.clone());
+    present.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let wrapper = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+        &present, ctx.facts, ctx.representations,
+    ));
+    let value = function_call_projection(
+        RustExpr::path([format!("<{wrapper}>"), "from".to_string()]),
+        vec![apply_clone_projection(RustExpr::Var(handle.to_string()))],
+    );
+    let value = if target.optional_element_type().is_some() { option_some_projection(value) } else { value };
+    Some(RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), value))
+}
+
 fn lower_current_self_cast_for_slot(expr: &Expr, slot: &Slot, ctx: LowerCtx) -> Option<RustExpr> {
     if let Some(value) = lower_managed_self_erasure_for_slot(expr, slot, ctx) {
         return Some(value);
@@ -64407,6 +64480,9 @@ fn lower_current_self_cast_for_slot(expr: &Expr, slot: &Slot, ctx: LowerCtx) -> 
         _ => return None,
     };
     let target = slot_target_shape(slot)?;
+    if is_bare_this && let Some(view) = lower_current_self_owned_reference_view(target, ctx) {
+        return Some(view);
+    }
     let target_ty = target
         .optional_element_type()
         .unwrap_or_else(|| target.java_ty.clone());
@@ -69865,6 +69941,9 @@ fn lower_functional_interface_local_call(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
+    if !crate::stdlib::possible_native_functional_invocation(name, args.len()) {
+        return None;
+    }
     let receiver = receiver?;
     if name == "accept"
         && args.len() == 1
@@ -72142,6 +72221,7 @@ fn preferred_planned_or_external_call_result_shape(
     if let Some(actual) = native_charset_builtin::shape(expr, ctx) { return Some(actual); }
     if let Some(actual) = native_checksum_calls::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_bit_set_calls::shape(expr, env, ctx) { return Some(actual); }
+    if let Some(actual) = native_decimal_symbols::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_charset_coders::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_coder_values::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_charset_text::shape(expr, env, ctx) { return Some(actual); }
@@ -72261,6 +72341,7 @@ fn native_enum_set_factory_value_shape(
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
     if let Some(actual) = native_checksum_calls::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_bit_set_calls::shape(expr, env, ctx) { return actual; }
+    if let Some(actual) = native_decimal_symbols::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_charset_coders::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_coder_values::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_charset_builtin::shape(expr, ctx) { return actual; }
@@ -98408,6 +98489,9 @@ fn lower_expr_for_slot_with_refinements_impl(
         .or_else(|| native_primitive_array_cast::lower_factory(expr, env, ctx, refinements))
         .or_else(|| native_primitive_array_cast::lower_copy(expr, env, ctx, refinements))
     { return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts); }
+    if let Some((value, actual)) = native_decimal_symbols::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some((value, actual)) = slot_target_shape(&slot)
         .and_then(|target| native_charset_coders::lower_for_slot(expr, env, ctx, refinements, target))
         .or_else(|| native_charset_coders::lower(expr, env, ctx, refinements)) {

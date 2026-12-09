@@ -1,0 +1,149 @@
+Java source	Line	Source owner	Kind	Declaration	JVM descriptor	Rust owner	Rust item	Native disposition
+DoubleFormat.java	99	org.apache.commons.text.numbers.DoubleFormat	type	DoubleFormat	Lorg/apache/commons/text/numbers/DoubleFormat;	DoubleFormat	DoubleFormat	type and runtime metadata
+DoubleFormat.java	115	org.apache.commons.text.numbers.DoubleFormat	field	PLAIN	Lorg/apache/commons/text/numbers/DoubleFormat;	DoubleFormat	PLAIN	field or constant storage
+DoubleFormat.java	131	org.apache.commons.text.numbers.DoubleFormat	field	SCIENTIFIC	Lorg/apache/commons/text/numbers/DoubleFormat;	DoubleFormat	SCIENTIFIC	field or constant storage
+DoubleFormat.java	148	org.apache.commons.text.numbers.DoubleFormat	field	ENGINEERING	Lorg/apache/commons/text/numbers/DoubleFormat;	DoubleFormat	ENGINEERING	field or constant storage
+DoubleFormat.java	166	org.apache.commons.text.numbers.DoubleFormat	field	MIXED	Lorg/apache/commons/text/numbers/DoubleFormat;	DoubleFormat	MIXED	field or constant storage
+DoubleFormat.java	171	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	type	AbstractDoubleFormat	Lorg/apache/commons/text/numbers/DoubleFormat$AbstractDoubleFormat;	DoubleFormat_AbstractDoubleFormat	DoubleFormat_AbstractDoubleFormat	type and runtime metadata
+DoubleFormat.java	174	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	field	maxPrecision	I	DoubleFormat_AbstractDoubleFormat	max_precision	field or constant storage
+DoubleFormat.java	177	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	field	minDecimalExponent	I	DoubleFormat_AbstractDoubleFormat	min_decimal_exponent	field or constant storage
+DoubleFormat.java	180	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	field	positiveInfinity	Ljava/lang/String;	DoubleFormat_AbstractDoubleFormat	positive_infinity	field or constant storage
+DoubleFormat.java	183	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	field	negativeInfinity	Ljava/lang/String;	DoubleFormat_AbstractDoubleFormat	negative_infinity	field or constant storage
+DoubleFormat.java	186	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	field	nan	Ljava/lang/String;	DoubleFormat_AbstractDoubleFormat	nan	field or constant storage
+DoubleFormat.java	189	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	field	fractionPlaceholder	Z	DoubleFormat_AbstractDoubleFormat	fraction_placeholder	field or constant storage
+DoubleFormat.java	192	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	field	signedZero	Z	DoubleFormat_AbstractDoubleFormat	signed_zero	field or constant storage
+DoubleFormat.java	195	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	field	digits	[C	DoubleFormat_AbstractDoubleFormat	digits	field or constant storage
+DoubleFormat.java	198	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	field	decimalSeparator	C	DoubleFormat_AbstractDoubleFormat	decimal_separator	field or constant storage
+DoubleFormat.java	201	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	field	groupingSeparator	C	DoubleFormat_AbstractDoubleFormat	grouping_separator	field or constant storage
+DoubleFormat.java	204	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	field	groupThousands	Z	DoubleFormat_AbstractDoubleFormat	group_thousands	field or constant storage
+DoubleFormat.java	207	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	field	minusSign	C	DoubleFormat_AbstractDoubleFormat	minus_sign	field or constant storage
+DoubleFormat.java	210	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	field	exponentSeparatorChars	[C	DoubleFormat_AbstractDoubleFormat	exponent_separator_chars	field or constant storage
+DoubleFormat.java	213	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	field	alwaysIncludeExponent	Z	DoubleFormat_AbstractDoubleFormat	always_include_exponent	field or constant storage
+DoubleFormat.java	220	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	constructor	<init>	(Lorg/apache/commons/text/numbers/DoubleFormat$Builder;)V	DoubleFormat_AbstractDoubleFormat	new	constructor body
+DoubleFormat.java	240	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	method	apply	(D)Ljava/lang/String;	DoubleFormat_AbstractDoubleFormat	apply	method body
+DoubleFormat.java	256	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	method	applyFinite	(D)Ljava/lang/String;	DoubleFormat_AbstractDoubleFormat	apply_finite	method body
+DoubleFormat.java	274	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	method	applyFiniteInternal	(Lorg/apache/commons/text/numbers/ParsedDecimal;)Ljava/lang/String;	DoubleFormat_AbstractDoubleFormat	apply_finite_internal	abstract dispatch contract
+DoubleFormat.java	277	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	method	getDecimalSeparator	()C	DoubleFormat_AbstractDoubleFormat	get_decimal_separator	method body
+DoubleFormat.java	283	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	method	getDigits	()[C	DoubleFormat_AbstractDoubleFormat	get_digits	method body
+DoubleFormat.java	289	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	method	getExponentSeparatorChars	()[C	DoubleFormat_AbstractDoubleFormat	get_exponent_separator_chars	method body
+DoubleFormat.java	295	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	method	getGroupingSeparator	()C	DoubleFormat_AbstractDoubleFormat	get_grouping_separator	method body
+DoubleFormat.java	301	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	method	getMinusSign	()C	DoubleFormat_AbstractDoubleFormat	get_minus_sign	method body
+DoubleFormat.java	307	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	method	isAlwaysIncludeExponent	()Z	DoubleFormat_AbstractDoubleFormat	is_always_include_exponent	method body
+DoubleFormat.java	313	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	method	isGroupThousands	()Z	DoubleFormat_AbstractDoubleFormat	is_group_thousands	method body
+DoubleFormat.java	319	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	method	isIncludeFractionPlaceholder	()Z	DoubleFormat_AbstractDoubleFormat	is_include_fraction_placeholder	method body
+DoubleFormat.java	325	org.apache.commons.text.numbers.DoubleFormat$AbstractDoubleFormat	method	isSignedZero	()Z	DoubleFormat_AbstractDoubleFormat	is_signed_zero	method body
+DoubleFormat.java	334	org.apache.commons.text.numbers.DoubleFormat$Builder	type	Builder	Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	DoubleFormat_Builder	type and runtime metadata
+DoubleFormat.java	337	org.apache.commons.text.numbers.DoubleFormat$Builder	field	DEFAULT_PLAIN_FORMAT_MAX_DECIMAL_EXPONENT	I	DoubleFormat_Builder	DEFAULT_PLAIN_FORMAT_MAX_DECIMAL_EXPONENT	field or constant storage
+DoubleFormat.java	340	org.apache.commons.text.numbers.DoubleFormat$Builder	field	DEFAULT_PLAIN_FORMAT_MIN_DECIMAL_EXPONENT	I	DoubleFormat_Builder	DEFAULT_PLAIN_FORMAT_MIN_DECIMAL_EXPONENT	field or constant storage
+DoubleFormat.java	343	org.apache.commons.text.numbers.DoubleFormat$Builder	field	DEFAULT_DECIMAL_DIGITS	Ljava/lang/String;	DoubleFormat_Builder	DEFAULT_DECIMAL_DIGITS	field or constant storage
+DoubleFormat.java	352	org.apache.commons.text.numbers.DoubleFormat$Builder	method	getDigitString	(Ljava/text/DecimalFormatSymbols;)Ljava/lang/String;	DoubleFormat_Builder	get_digit_string	method body
+DoubleFormat.java	364	org.apache.commons.text.numbers.DoubleFormat$Builder	field	factory	Ljava/util/function/Function;	DoubleFormat_Builder	factory	field or constant storage
+DoubleFormat.java	367	org.apache.commons.text.numbers.DoubleFormat$Builder	field	maxPrecision	I	DoubleFormat_Builder	max_precision	field or constant storage
+DoubleFormat.java	370	org.apache.commons.text.numbers.DoubleFormat$Builder	field	minDecimalExponent	I	DoubleFormat_Builder	min_decimal_exponent	field or constant storage
+DoubleFormat.java	373	org.apache.commons.text.numbers.DoubleFormat$Builder	field	plainFormatMaxDecimalExponent	I	DoubleFormat_Builder	plain_format_max_decimal_exponent	field or constant storage
+DoubleFormat.java	376	org.apache.commons.text.numbers.DoubleFormat$Builder	field	plainFormatMinDecimalExponent	I	DoubleFormat_Builder	plain_format_min_decimal_exponent	field or constant storage
+DoubleFormat.java	379	org.apache.commons.text.numbers.DoubleFormat$Builder	field	infinity	Ljava/lang/String;	DoubleFormat_Builder	infinity	field or constant storage
+DoubleFormat.java	382	org.apache.commons.text.numbers.DoubleFormat$Builder	field	nan	Ljava/lang/String;	DoubleFormat_Builder	nan	field or constant storage
+DoubleFormat.java	385	org.apache.commons.text.numbers.DoubleFormat$Builder	field	fractionPlaceholder	Z	DoubleFormat_Builder	fraction_placeholder	field or constant storage
+DoubleFormat.java	388	org.apache.commons.text.numbers.DoubleFormat$Builder	field	signedZero	Z	DoubleFormat_Builder	signed_zero	field or constant storage
+DoubleFormat.java	391	org.apache.commons.text.numbers.DoubleFormat$Builder	field	digits	Ljava/lang/String;	DoubleFormat_Builder	digits	field or constant storage
+DoubleFormat.java	394	org.apache.commons.text.numbers.DoubleFormat$Builder	field	decimalSeparator	C	DoubleFormat_Builder	decimal_separator	field or constant storage
+DoubleFormat.java	397	org.apache.commons.text.numbers.DoubleFormat$Builder	field	groupingSeparator	C	DoubleFormat_Builder	grouping_separator	field or constant storage
+DoubleFormat.java	400	org.apache.commons.text.numbers.DoubleFormat$Builder	field	groupThousands	Z	DoubleFormat_Builder	group_thousands	field or constant storage
+DoubleFormat.java	403	org.apache.commons.text.numbers.DoubleFormat$Builder	field	minusSign	C	DoubleFormat_Builder	minus_sign	field or constant storage
+DoubleFormat.java	406	org.apache.commons.text.numbers.DoubleFormat$Builder	field	exponentSeparator	Ljava/lang/String;	DoubleFormat_Builder	exponent_separator	field or constant storage
+DoubleFormat.java	409	org.apache.commons.text.numbers.DoubleFormat$Builder	field	alwaysIncludeExponent	Z	DoubleFormat_Builder	always_include_exponent	field or constant storage
+DoubleFormat.java	416	org.apache.commons.text.numbers.DoubleFormat$Builder	constructor	<init>	(Ljava/util/function/Function;)V	DoubleFormat_Builder	new	constructor body
+DoubleFormat.java	429	org.apache.commons.text.numbers.DoubleFormat$Builder	method	allowSignedZero	(Z)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	allow_signed_zero	method body
+DoubleFormat.java	442	org.apache.commons.text.numbers.DoubleFormat$Builder	method	alwaysIncludeExponent	(Z)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	always_include_exponent	method body
+DoubleFormat.java	453	org.apache.commons.text.numbers.DoubleFormat$Builder	method	build	()Ljava/util/function/DoubleFunction;	DoubleFormat_Builder	build	method body
+DoubleFormat.java	465	org.apache.commons.text.numbers.DoubleFormat$Builder	method	decimalSeparator	(C)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	decimal_separator	method body
+DoubleFormat.java	478	org.apache.commons.text.numbers.DoubleFormat$Builder	method	digits	(Ljava/lang/String;)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	digits	method body
+DoubleFormat.java	496	org.apache.commons.text.numbers.DoubleFormat$Builder	method	exponentSeparator	(Ljava/lang/String;)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	exponent_separator	method body
+DoubleFormat.java	519	org.apache.commons.text.numbers.DoubleFormat$Builder	method	formatSymbols	(Ljava/text/DecimalFormatSymbols;)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	format_symbols	method body
+DoubleFormat.java	531	org.apache.commons.text.numbers.DoubleFormat$Builder	method	get	()Ljava/util/function/DoubleFunction;	DoubleFormat_Builder	get	method body
+DoubleFormat.java	543	org.apache.commons.text.numbers.DoubleFormat$Builder	method	groupingSeparator	(C)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	grouping_separator	method body
+DoubleFormat.java	557	org.apache.commons.text.numbers.DoubleFormat$Builder	method	groupThousands	(Z)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	group_thousands	method body
+DoubleFormat.java	571	org.apache.commons.text.numbers.DoubleFormat$Builder	method	includeFractionPlaceholder	(Z)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	include_fraction_placeholder	method body
+DoubleFormat.java	583	org.apache.commons.text.numbers.DoubleFormat$Builder	method	infinity	(Ljava/lang/String;)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	infinity	method body
+DoubleFormat.java	595	org.apache.commons.text.numbers.DoubleFormat$Builder	method	maxPrecision	(I)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	max_precision	method body
+DoubleFormat.java	609	org.apache.commons.text.numbers.DoubleFormat$Builder	method	minDecimalExponent	(I)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	min_decimal_exponent	method body
+DoubleFormat.java	620	org.apache.commons.text.numbers.DoubleFormat$Builder	method	minusSign	(C)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	minus_sign	method body
+DoubleFormat.java	632	org.apache.commons.text.numbers.DoubleFormat$Builder	method	nan	(Ljava/lang/String;)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	nan	method body
+DoubleFormat.java	655	org.apache.commons.text.numbers.DoubleFormat$Builder	method	plainFormatMaxDecimalExponent	(I)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	plain_format_max_decimal_exponent	method body
+DoubleFormat.java	678	org.apache.commons.text.numbers.DoubleFormat$Builder	method	plainFormatMinDecimalExponent	(I)Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat_Builder	plain_format_min_decimal_exponent	method body
+DoubleFormat.java	687	org.apache.commons.text.numbers.DoubleFormat$EngineeringDoubleFormat	type	EngineeringDoubleFormat	Lorg/apache/commons/text/numbers/DoubleFormat$EngineeringDoubleFormat;	DoubleFormat_EngineeringDoubleFormat	DoubleFormat_EngineeringDoubleFormat	type and runtime metadata
+DoubleFormat.java	694	org.apache.commons.text.numbers.DoubleFormat$EngineeringDoubleFormat	constructor	<init>	(Lorg/apache/commons/text/numbers/DoubleFormat$Builder;)V	DoubleFormat_EngineeringDoubleFormat	new	constructor body
+DoubleFormat.java	699	org.apache.commons.text.numbers.DoubleFormat$EngineeringDoubleFormat	method	applyFiniteInternal	(Lorg/apache/commons/text/numbers/ParsedDecimal;)Ljava/lang/String;	DoubleFormat_EngineeringDoubleFormat	apply_finite_internal	method body
+DoubleFormat.java	709	org.apache.commons.text.numbers.DoubleFormat$MixedDoubleFormat	type	MixedDoubleFormat	Lorg/apache/commons/text/numbers/DoubleFormat$MixedDoubleFormat;	DoubleFormat_MixedDoubleFormat	DoubleFormat_MixedDoubleFormat	type and runtime metadata
+DoubleFormat.java	712	org.apache.commons.text.numbers.DoubleFormat$MixedDoubleFormat	field	plainMaxExponent	I	DoubleFormat_MixedDoubleFormat	plain_max_exponent	field or constant storage
+DoubleFormat.java	715	org.apache.commons.text.numbers.DoubleFormat$MixedDoubleFormat	field	plainMinExponent	I	DoubleFormat_MixedDoubleFormat	plain_min_exponent	field or constant storage
+DoubleFormat.java	722	org.apache.commons.text.numbers.DoubleFormat$MixedDoubleFormat	constructor	<init>	(Lorg/apache/commons/text/numbers/DoubleFormat$Builder;)V	DoubleFormat_MixedDoubleFormat	new	constructor body
+DoubleFormat.java	730	org.apache.commons.text.numbers.DoubleFormat$MixedDoubleFormat	method	applyFiniteInternal	(Lorg/apache/commons/text/numbers/ParsedDecimal;)Ljava/lang/String;	DoubleFormat_MixedDoubleFormat	apply_finite_internal	method body
+DoubleFormat.java	743	org.apache.commons.text.numbers.DoubleFormat$PlainDoubleFormat	type	PlainDoubleFormat	Lorg/apache/commons/text/numbers/DoubleFormat$PlainDoubleFormat;	DoubleFormat_PlainDoubleFormat	DoubleFormat_PlainDoubleFormat	type and runtime metadata
+DoubleFormat.java	750	org.apache.commons.text.numbers.DoubleFormat$PlainDoubleFormat	constructor	<init>	(Lorg/apache/commons/text/numbers/DoubleFormat$Builder;)V	DoubleFormat_PlainDoubleFormat	new	constructor body
+DoubleFormat.java	757	org.apache.commons.text.numbers.DoubleFormat$PlainDoubleFormat	method	applyFiniteInternal	(Lorg/apache/commons/text/numbers/ParsedDecimal;)Ljava/lang/String;	DoubleFormat_PlainDoubleFormat	apply_finite_internal	method body
+DoubleFormat.java	766	org.apache.commons.text.numbers.DoubleFormat$ScientificDoubleFormat	type	ScientificDoubleFormat	Lorg/apache/commons/text/numbers/DoubleFormat$ScientificDoubleFormat;	DoubleFormat_ScientificDoubleFormat	DoubleFormat_ScientificDoubleFormat	type and runtime metadata
+DoubleFormat.java	773	org.apache.commons.text.numbers.DoubleFormat$ScientificDoubleFormat	constructor	<init>	(Lorg/apache/commons/text/numbers/DoubleFormat$Builder;)V	DoubleFormat_ScientificDoubleFormat	new	constructor body
+DoubleFormat.java	778	org.apache.commons.text.numbers.DoubleFormat$ScientificDoubleFormat	method	applyFiniteInternal	(Lorg/apache/commons/text/numbers/ParsedDecimal;)Ljava/lang/String;	DoubleFormat_ScientificDoubleFormat	apply_finite_internal	method body
+DoubleFormat.java	785	org.apache.commons.text.numbers.DoubleFormat	field	factory	Ljava/util/function/Function;	DoubleFormat	factory	original per-constant payload storage and accessor
+DoubleFormat.java	792	org.apache.commons.text.numbers.DoubleFormat	constructor	<init>	(Ljava/util/function/Function;)V	DoubleFormat	__java_enum_new	constructor body
+DoubleFormat.java	801	org.apache.commons.text.numbers.DoubleFormat	method	builder	()Lorg/apache/commons/text/numbers/DoubleFormat$Builder;	DoubleFormat	builder	method body
+ParsedDecimal.java	38	org.apache.commons.text.numbers.ParsedDecimal	type	ParsedDecimal	Lorg/apache/commons/text/numbers/ParsedDecimal;	ParsedDecimal	ParsedDecimal	type and runtime metadata
+ParsedDecimal.java	43	org.apache.commons.text.numbers.ParsedDecimal$FormatOptions	type	FormatOptions	Lorg/apache/commons/text/numbers/ParsedDecimal$FormatOptions;	ParsedDecimal_FormatOptions	ParsedDecimal_FormatOptions	type and runtime metadata
+ParsedDecimal.java	49	org.apache.commons.text.numbers.ParsedDecimal$FormatOptions	method	getDecimalSeparator	()C	ParsedDecimal_FormatOptions	get_decimal_separator	abstract dispatch contract
+ParsedDecimal.java	56	org.apache.commons.text.numbers.ParsedDecimal$FormatOptions	method	getDigits	()[C	ParsedDecimal_FormatOptions	get_digits	abstract dispatch contract
+ParsedDecimal.java	62	org.apache.commons.text.numbers.ParsedDecimal$FormatOptions	method	getExponentSeparatorChars	()[C	ParsedDecimal_FormatOptions	get_exponent_separator_chars	abstract dispatch contract
+ParsedDecimal.java	68	org.apache.commons.text.numbers.ParsedDecimal$FormatOptions	method	getGroupingSeparator	()C	ParsedDecimal_FormatOptions	get_grouping_separator	abstract dispatch contract
+ParsedDecimal.java	74	org.apache.commons.text.numbers.ParsedDecimal$FormatOptions	method	getMinusSign	()C	ParsedDecimal_FormatOptions	get_minus_sign	abstract dispatch contract
+ParsedDecimal.java	81	org.apache.commons.text.numbers.ParsedDecimal$FormatOptions	method	isAlwaysIncludeExponent	()Z	ParsedDecimal_FormatOptions	is_always_include_exponent	abstract dispatch contract
+ParsedDecimal.java	87	org.apache.commons.text.numbers.ParsedDecimal$FormatOptions	method	isGroupThousands	()Z	ParsedDecimal_FormatOptions	is_group_thousands	abstract dispatch contract
+ParsedDecimal.java	94	org.apache.commons.text.numbers.ParsedDecimal$FormatOptions	method	isIncludeFractionPlaceholder	()Z	ParsedDecimal_FormatOptions	is_include_fraction_placeholder	abstract dispatch contract
+ParsedDecimal.java	101	org.apache.commons.text.numbers.ParsedDecimal$FormatOptions	method	isSignedZero	()Z	ParsedDecimal_FormatOptions	is_signed_zero	abstract dispatch contract
+ParsedDecimal.java	105	org.apache.commons.text.numbers.ParsedDecimal	field	MINUS_CHAR	C	ParsedDecimal	MINUS_CHAR	field or constant storage
+ParsedDecimal.java	108	org.apache.commons.text.numbers.ParsedDecimal	field	DECIMAL_SEP_CHAR	C	ParsedDecimal	DECIMAL_SEP_CHAR	field or constant storage
+ParsedDecimal.java	111	org.apache.commons.text.numbers.ParsedDecimal	field	EXPONENT_CHAR	C	ParsedDecimal	EXPONENT_CHAR	field or constant storage
+ParsedDecimal.java	114	org.apache.commons.text.numbers.ParsedDecimal	field	ZERO_CHAR	C	ParsedDecimal	ZERO_CHAR	field or constant storage
+ParsedDecimal.java	117	org.apache.commons.text.numbers.ParsedDecimal	field	THOUSANDS_GROUP_SIZE	I	ParsedDecimal	THOUSANDS_GROUP_SIZE	field or constant storage
+ParsedDecimal.java	120	org.apache.commons.text.numbers.ParsedDecimal	field	DECIMAL_RADIX	I	ParsedDecimal	DECIMAL_RADIX	field or constant storage
+ParsedDecimal.java	123	org.apache.commons.text.numbers.ParsedDecimal	field	ROUND_CENTER	I	ParsedDecimal	ROUND_CENTER	field or constant storage
+ParsedDecimal.java	126	org.apache.commons.text.numbers.ParsedDecimal	field	ENG_EXPONENT_MOD	I	ParsedDecimal	ENG_EXPONENT_MOD	field or constant storage
+ParsedDecimal.java	134	org.apache.commons.text.numbers.ParsedDecimal	method	digitValue	(C)I	ParsedDecimal	digit_value	method body
+ParsedDecimal.java	144	org.apache.commons.text.numbers.ParsedDecimal	method	from	(D)Lorg/apache/commons/text/numbers/ParsedDecimal;	ParsedDecimal	from	method body
+ParsedDecimal.java	213	org.apache.commons.text.numbers.ParsedDecimal	method	parseExponent	([CI)I	ParsedDecimal	parse_exponent	method body
+ParsedDecimal.java	229	org.apache.commons.text.numbers.ParsedDecimal	field	negative	Z	ParsedDecimal	negative	field or constant storage
+ParsedDecimal.java	232	org.apache.commons.text.numbers.ParsedDecimal	field	digits	[I	ParsedDecimal	digits	field or constant storage
+ParsedDecimal.java	235	org.apache.commons.text.numbers.ParsedDecimal	field	digitCount	I	ParsedDecimal	digit_count	field or constant storage
+ParsedDecimal.java	238	org.apache.commons.text.numbers.ParsedDecimal	field	exponent	I	ParsedDecimal	exponent	field or constant storage
+ParsedDecimal.java	241	org.apache.commons.text.numbers.ParsedDecimal	field	outputChars	[C	ParsedDecimal	output_chars	field or constant storage
+ParsedDecimal.java	244	org.apache.commons.text.numbers.ParsedDecimal	field	outputIdx	I	ParsedDecimal	output_idx	field or constant storage
+ParsedDecimal.java	253	org.apache.commons.text.numbers.ParsedDecimal	constructor	<init>	(Z[III)V	ParsedDecimal	new	constructor body
+ParsedDecimal.java	265	org.apache.commons.text.numbers.ParsedDecimal	method	append	(C)V	ParsedDecimal	append_char	method body
+ParsedDecimal.java	273	org.apache.commons.text.numbers.ParsedDecimal	method	append	([C)V	ParsedDecimal	append_char_array	method body
+ParsedDecimal.java	286	org.apache.commons.text.numbers.ParsedDecimal	method	appendFraction	(IILorg/apache/commons/text/numbers/ParsedDecimal$FormatOptions;)V	ParsedDecimal	append_fraction	method body
+ParsedDecimal.java	314	org.apache.commons.text.numbers.ParsedDecimal	method	appendLocalizedDigit	(I[C)V	ParsedDecimal	append_localized_digit	method body
+ParsedDecimal.java	326	org.apache.commons.text.numbers.ParsedDecimal	method	appendWhole	(ILorg/apache/commons/text/numbers/ParsedDecimal$FormatOptions;)I	ParsedDecimal	append_whole	method body
+ParsedDecimal.java	360	org.apache.commons.text.numbers.ParsedDecimal	method	appendWholeGrouped	(ILorg/apache/commons/text/numbers/ParsedDecimal$FormatOptions;)I	ParsedDecimal	append_whole_grouped	method body
+ParsedDecimal.java	402	org.apache.commons.text.numbers.ParsedDecimal	method	getDigitStringSize	(ILorg/apache/commons/text/numbers/ParsedDecimal$FormatOptions;)I	ParsedDecimal	get_digit_string_size	method body
+ParsedDecimal.java	432	org.apache.commons.text.numbers.ParsedDecimal	method	getExponent	()I	ParsedDecimal	get_exponent	method body
+ParsedDecimal.java	444	org.apache.commons.text.numbers.ParsedDecimal	method	getPlainStringSize	(ILorg/apache/commons/text/numbers/ParsedDecimal$FormatOptions;)I	ParsedDecimal	get_plain_string_size	method body
+ParsedDecimal.java	461	org.apache.commons.text.numbers.ParsedDecimal	method	getScientificExponent	()I	ParsedDecimal	get_scientific_exponent	method body
+ParsedDecimal.java	470	org.apache.commons.text.numbers.ParsedDecimal	method	isZero	()Z	ParsedDecimal	is_zero	method body
+ParsedDecimal.java	481	org.apache.commons.text.numbers.ParsedDecimal	method	maxPrecision	(I)V	ParsedDecimal	max_precision	method body
+ParsedDecimal.java	495	org.apache.commons.text.numbers.ParsedDecimal	method	outputString	()Ljava/lang/String;	ParsedDecimal	output_string	method body
+ParsedDecimal.java	505	org.apache.commons.text.numbers.ParsedDecimal	method	prepareOutput	(I)V	ParsedDecimal	prepare_output	method body
+ParsedDecimal.java	517	org.apache.commons.text.numbers.ParsedDecimal	method	requiresGroupingSeparatorAfterPosition	(I)Z	ParsedDecimal	requires_grouping_separator_after_position	method body
+ParsedDecimal.java	527	org.apache.commons.text.numbers.ParsedDecimal	method	round	(I)V	ParsedDecimal	round	method body
+ParsedDecimal.java	549	org.apache.commons.text.numbers.ParsedDecimal	method	roundUp	(I)V	ParsedDecimal	round_up	method body
+ParsedDecimal.java	580	org.apache.commons.text.numbers.ParsedDecimal	method	setSingleDigitValue	(II)V	ParsedDecimal	set_single_digit_value	method body
+ParsedDecimal.java	593	org.apache.commons.text.numbers.ParsedDecimal	method	shouldIncludeExponent	(ILorg/apache/commons/text/numbers/ParsedDecimal$FormatOptions;)Z	ParsedDecimal	should_include_exponent	method body
+ParsedDecimal.java	603	org.apache.commons.text.numbers.ParsedDecimal	method	shouldIncludeMinus	(Lorg/apache/commons/text/numbers/ParsedDecimal$FormatOptions;)Z	ParsedDecimal	should_include_minus	method body
+ParsedDecimal.java	615	org.apache.commons.text.numbers.ParsedDecimal	method	shouldRoundUp	(I)Z	ParsedDecimal	should_round_up	method body
+ParsedDecimal.java	645	org.apache.commons.text.numbers.ParsedDecimal	method	toEngineeringString	(Lorg/apache/commons/text/numbers/ParsedDecimal$FormatOptions;)Ljava/lang/String;	ParsedDecimal	to_engineering_string	method body
+ParsedDecimal.java	665	org.apache.commons.text.numbers.ParsedDecimal	method	toPlainString	(Lorg/apache/commons/text/numbers/ParsedDecimal$FormatOptions;)Ljava/lang/String;	ParsedDecimal	to_plain_string	method body
+ParsedDecimal.java	698	org.apache.commons.text.numbers.ParsedDecimal	method	toScientificString	(Lorg/apache/commons/text/numbers/ParsedDecimal$FormatOptions;)Ljava/lang/String;	ParsedDecimal	to_scientific_string_parsed_decimal_format_options	method body
+ParsedDecimal.java	710	org.apache.commons.text.numbers.ParsedDecimal	method	toScientificString	(ILorg/apache/commons/text/numbers/ParsedDecimal$FormatOptions;)Ljava/lang/String;	ParsedDecimal	to_scientific_string_int_parsed_decimal_format_options	method body
+ParsedDecimal.java	765	org.apache.commons.text.numbers.ParsedDecimal	method	truncate	(I)V	ParsedDecimal	truncate	method body
+package-info.java	25	org.apache.commons.text.numbers	package	numbers		package_info		package metadata
+DoubleFormat.java		org.apache.commons.text.numbers.DoubleFormat	derived method	values	()[Lorg/apache/commons/text/numbers/DoubleFormat;	DoubleFormat	values	enum operation
+DoubleFormat.java		org.apache.commons.text.numbers.DoubleFormat	derived method	valueOf	(Ljava/lang/String;)Lorg/apache/commons/text/numbers/DoubleFormat;	DoubleFormat	value_of	enum operation

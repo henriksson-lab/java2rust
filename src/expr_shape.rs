@@ -3861,6 +3861,14 @@ pub(crate) fn native_functional_call_result_shape(
     else {
         return None;
     };
+    // A functional result is produced only by a supported default
+    // composition or a modeled SAM invocation. Reject unrelated receiver
+    // calls before exploring their prefixes, which may themselves be calls.
+    if crate::stdlib::NativeFunctionalComposition::for_call(name, args.len()).is_none()
+        && !crate::stdlib::possible_native_functional_invocation(name, args.len())
+    {
+        return None;
+    }
     let facts = ctx.facts?;
     let effective = crate::effective_facts::EffectiveFacts::new(facts);
     // A compatibility getter may expose E/V rather than the stored callback

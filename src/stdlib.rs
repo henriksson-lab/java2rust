@@ -5,6 +5,8 @@ pub(crate) mod native_bit_set_facts;
 mod native_url_runtime;
 #[path = "native_buffer_scalar_facts.rs"]
 mod native_buffer_scalar_facts;
+#[path = "native_decimal_symbols_facts.rs"]
+pub(crate) mod native_decimal_symbols_facts;
 #[path = "native_coder_value_facts.rs"]
 mod native_coder_value_facts;
 #[path = "native_checksum_facts.rs"]
@@ -964,6 +966,21 @@ fn native_functional_method_has_invalid_arity(
             crate::parser::to_snake_case(sam.method()) == crate::parser::to_snake_case(method)
                 && sam.inputs().len() != arity
         })
+}
+
+/// Cheap admission for the invocation names and arities produced by
+/// functional_interface_shape. The selected owner and input types still
+/// come from the actual carrier descriptor.
+pub(crate) fn possible_native_functional_invocation(name: &str, arity: usize) -> bool {
+    matches!((name, arity),
+            ("iterator" | "run" | "get" | "getAsInt" | "get_as_int" |
+             "getAsLong" | "get_as_long" | "getAsDouble" | "get_as_double" |
+             "getAsBoolean" | "get_as_boolean", 0)
+            | ("compareTo" | "compare_to", 1)
+            | ("compare", 2)
+            | ("accept" | "test" | "apply" | "applyAsInt" | "apply_as_int" |
+               "applyAsLong" | "apply_as_long" | "applyAsDouble" | "apply_as_double" |
+               "applyAsBoolean" | "apply_as_boolean", 1 | 2))
 }
 
 /// Reads a functional interface's shape out of its **name**.
@@ -4103,6 +4120,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
     native_buffer_scalar_facts::add(facts);
     native_coder_value_facts::add(facts);
     native_checksum_facts::add(facts);
+    native_decimal_symbols_facts::add(facts);
     native_charset_coder_facts::add(facts);
     for owner in ["ByteBuffer", "java.nio.ByteBuffer", "JavaNioByteBuffer"] {
         facts
@@ -7143,7 +7161,7 @@ fn known_typed_constant_field_type(receiver: &str, field_name: &str) -> Option<J
             "Option"
         }
         ("Level", "SEVERE" | "WARNING" | "INFO" | "DEBUG" | "ERROR") => "Level",
-        ("Locale", "ENGLISH" | "US") => "Locale",
+        ("Locale", "ENGLISH" | "US" | "ROOT") => "Locale",
         ("ElementKind", "FIELD") => "ElementKind",
         ("StandardOpenOption", "CREATE_NEW" | "CREATE" | "WRITE" | "READ" | "APPEND") => {
             "StandardOpenOption"
@@ -28122,6 +28140,11 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             {
                 continue;
             }
+            // The selected native provider owns construction. Do not generate
+            // a default-value constructor for a locale with no admitted provider.
+            if !source_summary_is_read && native_decimal_symbols_facts::selected(current_name, facts) {
+                continue;
+            }
             let owner = rust_name_for_java_named_type(&type_key);
             if !valid_external_facade_type_ident(&owner) || is_builtin_external_facade_type(&owner)
             {
@@ -28303,6 +28326,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 && receiver_key == original_receiver_key
                 && (crate::native_coder_value_provider::selected(receiver_type, facts).is_some()
                     || crate::native_charset_coder_provider::selected(receiver_type, facts).is_some()
+                    || native_decimal_symbols_facts::selected(receiver_type, facts)
                     || (matches!(receiver_type, crate::class_initialization::CHECKSUM_OWNER | "Checksum")
                         && crate::native_checksum_plan::backend_selected(facts)))
             { continue; }
@@ -30521,7 +30545,8 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         if self.native_definition_universe.is_some_and(|(facts, _)| {
             !self.source_declared_facade_shadows.contains(name)
                 && !self.source_definition_rust_names.contains(name)
-                && ((matches!(name, "Checksum" | "JavaChecksum")
+                && (native_decimal_symbols_facts::selected(name, facts)
+                    || (matches!(name, "Checksum" | "JavaChecksum")
                     && crate::native_checksum_plan::backend_selected(facts))
                 || crate::native_coder_value_provider::Kind::ALL.into_iter().any(|kind| {
                     name == rust_name_for_java_named_type(kind.owner())
@@ -32507,7 +32532,7 @@ fn is_known_value_object_static_constant(receiver_key: &str, field_name: &str) -
     matches!(
         (receiver, field.as_str()),
         ("BigInteger", "ZERO" | "ONE")
-            | ("Locale", "ENGLISH" | "US")
+            | ("Locale", "ENGLISH" | "US" | "ROOT")
             | (
                 "TimeUnit",
                 "DAYS"
@@ -32551,7 +32576,7 @@ impl std::fmt::Display for Locale {
 }
 
 fn java_locale_static_constants_impl() -> String {
-    "impl Locale {\n    pub const ENGLISH: Locale = Locale::new(\"en\");\n    pub const US: Locale = Locale::new(\"en_US\");\n}"
+    "impl Locale {\n    pub const ENGLISH: Locale = Locale::new(\"en\");\n    pub const US: Locale = Locale::new(\"en_US\");\n    pub const ROOT: Locale = Locale::new(\"\");\n}"
         .to_string()
 }
 
@@ -44555,6 +44580,7 @@ pub(crate) fn known_jdk_static_constant_value(owner: &str, field: &str) -> Optio
         ("Math", "E") => Some("std::f64::consts::E"),
         ("Locale" | "JavaUtilLocale", "ENGLISH") => Some("Locale::new(\"en\")"),
         ("Locale" | "JavaUtilLocale", "US") => Some("Locale::new(\"en_US\")"),
+        ("Locale" | "JavaUtilLocale", "ROOT") => Some("Locale::new(\"\")"),
         ("System", "OUT") => Some("PrintStream::Stdout"),
         ("System", "ERR") => Some("PrintStream::Stderr"),
         ("System", "IN") => Some("InputStream::empty()"),

@@ -2962,6 +2962,13 @@ fn solve_signature_round_with_protocol_items(
             seed_class_view_field_writer_ingress(support_program, representations, prepared, &mut constraints);
         }
     }
+    if !representations.world_plan().is_jvm() {
+        seed_native_decimal_symbols_parameter_presence(&mut constraints, facts);
+        seed_checked_string_ingress(program, facts, prepared, &mut constraints);
+        if !std::ptr::eq(program, support_program) {
+            seed_checked_string_ingress(support_program, facts, prepared, &mut constraints);
+        }
+    }
     seed_canonical_source_primitive_array_allocations(&mut constraints, facts, representations);
     // Producer-item qualifiers enter the ordinary constraint graph before
     // callable ABI finalization and every call-result/storage propagation.
@@ -3486,9 +3493,8 @@ fn seed_class_view_field_writer_ingress(
             if !is_this_receiver_expr(receiver) {
                 continue;
             }
-            let (Expr::Var(actual_name, _), [param]) = (right, params.as_slice()) else { continue; };
-            // The one-statement body has no local declaration or reassignment.
-            if (actual_name != &param.name && actual_name != &param.source_name) || param.is_varargs() {
+            let (Expr::Var(_, original), [param]) = (right, params.as_slice()) else { continue; };
+            if param.is_varargs() {
                 continue;
             }
             let JavaType::Named { name: binder, args } = crate::types::without_nullable(&param.ty) else {
@@ -3500,6 +3506,22 @@ fn seed_class_view_field_writer_ingress(
             let Some(context) = crate::original_string_type_binding::named_executable_context(member) else {
                 continue;
             };
+            let syntax = match member {
+                Member::Method(method) => method.original_type_context.as_ref()
+                    .and_then(|syntax| syntax.parameter_at(method.span, 0)),
+                Member::Constructor(ctor) => ctor.original_type_context.as_ref()
+                    .and_then(|syntax| syntax.parameter_at(ctor.span, 0)),
+                _ => None,
+            };
+            let Some(formal) = syntax else { continue; };
+            // There are no earlier local bindings. Match original syntax
+            // names at both ends because the resolved names can collide.
+            if !original.field_selection_site().is_some_and(|site| {
+                site.executable_context() == &context
+                    && site.original_name() == formal.declaration().original_name()
+            }) {
+                continue;
+            }
             let Some(field) = scope.field_selection_in_context(owner, &context, left).ok().flatten() else {
                 continue;
             };
@@ -3568,6 +3590,121 @@ fn seed_native_bit_set_parameter_presence(facts: &FactSet, constraints: &mut Sig
     for constructor in constraints.constructors.values_mut() {
         for (ty, slot) in constructor.param_java_types.iter().zip(&mut constructor.params) {
             seed(ty, slot);
+        }
+    }
+}
+
+/// Preserve a public nullable String ingress until its original Java check.
+fn seed_checked_string_ingress(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    use crate::original_java_authority::{InvocationMode, ReceiverRole};
+    const OBJECTS: &str = "java.util.Objects";
+    if !facts.java_string_identity_representation
+        || !crate::native_operation_backend::default_owner(OBJECTS, facts)
+        || EffectiveFacts::new(facts).parsed_source_controls_native_carrier(&JavaType::String)
+    {
+        return;
+    }
+    let Some(scope) = prepared.and_then(|p| p.constructor_body_scope(program).ok().flatten()) else {
+        return;
+    };
+    let mut owners: Vec<&TypeDecl> = program.types.iter().collect();
+    while let Some(owner) = owners.pop() {
+        owners.extend(owner.members.iter().filter_map(|member| match member {
+            Member::Type(nested) => Some(nested),
+            _ => None,
+        }));
+        if owner.kind != TypeKind::Class || !owner.modifiers.contains(&Modifier::Final)
+            || !owner.type_params.is_empty()
+        {
+            continue;
+        }
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            if !method.modifiers.contains(&Modifier::Public)
+                || method.modifiers.contains(&Modifier::Static) || !method.type_params.is_empty()
+            {
+                continue;
+            }
+            let Some(first) = method.body.as_ref().and_then(|b| b.statements.first()) else {
+                continue;
+            };
+            let check = match first {
+                Stmt::Assign { value, .. } => value,
+                Stmt::Expr(Expr::Binary { op: BinaryOp::Assign, right, .. }) => right.as_ref(),
+                Stmt::Expr(expr) => expr,
+                _ => continue,
+            };
+            let Expr::Call { receiver: Some(_), args, .. } = check else { continue; };
+            let [Expr::Var(_, origin), ..] = args.as_slice() else { continue; };
+            let Some(context) = crate::original_string_type_binding::named_executable_context(member) else {
+                continue;
+            };
+            let Some(site) = origin.field_selection_site() else { continue; };
+            if site.executable_context() != &context {
+                continue;
+            }
+            let Some(syntax) = method.original_type_context.as_ref() else { continue; };
+            let Some(index) = method.params.iter().enumerate().find_map(|(index, param)| {
+                let formal = syntax.parameter_at(method.span, index)?;
+                (formal.declaration().original_name() == site.original_name() && !param.is_varargs()
+                    && matches!(crate::types::without_nullable(&param.ty), JavaType::String))
+                    .then_some(index)
+            }) else { continue; };
+
+            // At the first statement there is no intervening local binding.
+            // Verify that this call in the current body really selects Objects.
+            let Some(selection) = scope.method_selection(owner, check).ok().flatten() else { continue; };
+            let selected = selection.original_selection();
+            let formals = [crate::parser::parse_type("java.lang.Object"), JavaType::String];
+            if selected.target_binary_owner() != OBJECTS || selected.target_module() != "java.base"
+                || selected.target_origin() != "CLASS" || selected.java_name() != "requireNonNull"
+                || selected.invocation_mode() != InvocationMode::Static
+                || selected.receiver_role() != ReceiverRole::Type || selected.declared_varargs()
+                || selected.declared_erasure_descriptor() != "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;"
+                || args.len() != formals.len()
+                || !selected.argument_descriptors().first().is_some_and(|ty| ty == "Ljava/lang/String;")
+                || !crate::native_operation_backend::default_member(
+                    OBJECTS, "requireNonNull", args.len(), &formals, facts,
+                )
+            {
+                continue;
+            }
+            let key = MethodKey::source_method(owner, method);
+            if let Some(slot) = constraints.methods.get_mut(&key).and_then(|m| m.params.get_mut(index)) {
+                push_unique_signature_constraints(slot, &[
+                    SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                ]);
+            }
+        }
+    }
+}
+
+fn seed_native_decimal_symbols_parameter_presence(
+    constraints: &mut SignatureConstraintState, facts: &FactSet,
+) {
+    let preserve = |ty: &JavaType, slot: &mut Vec<SignatureConstraint>| {
+        if let JavaType::Named { name, args } = crate::types::without_nullable(ty)
+            && args.is_empty()
+            && crate::stdlib::native_decimal_symbols_facts::selected(name, facts)
+        {
+            push_unique_signature_constraints(slot, &[
+                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+            ]);
+        }
+    };
+    for method in constraints.methods.values_mut() {
+        for (ty, slot) in method.param_java_types.iter().zip(&mut method.params) {
+            preserve(ty, slot);
+        }
+    }
+    for constructor in constraints.constructors.values_mut() {
+        for (ty, slot) in constructor.param_java_types.iter().zip(&mut constructor.params) {
+            preserve(ty, slot);
         }
     }
 }

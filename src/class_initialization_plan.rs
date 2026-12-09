@@ -209,7 +209,16 @@ impl<'a> Namespace<'a, '_> {
             if raw_args.len() != current_args.len() {
                 return false;
             }
-            if written != name {
+            // The prepared resolver qualifies the logical Java String in
+            // nested headers. Rejoin its lexical binding before accepting
+            // that exact leaf transport.
+            let logical_string_leaf = root.is_none() && written == "String"
+                && name == "java.lang.String" && raw_args.is_empty()
+                && raw_owner.source_names.as_ref().is_some_and(|owner| matches!(
+                    self.scopes.bind_name(&owner.canonical, None, None, written, Role::Header),
+                    Ok(Binding::External(bound)) if bound == "java.lang.String"
+                ));
+            if written != name && !logical_string_leaf {
                 let selected = match root {
                     Some(OriginalHierarchySelectedOwner::Source {
                         canonical,

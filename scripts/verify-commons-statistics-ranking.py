@@ -55,6 +55,7 @@ PROBES = {
     'lang-fluent-bit-set': ('acceptance.LangFluentBitSetOracle', 'lang_fluent_bit_set.rs', 'LANG_FLUENT_BIT_SET19'),
     'codec-crc': ('CodecCrcOracle', 'codec_crc.rs', 'CODEC_CRC326'),
     'lang-mutable-object': ('acceptance.LangMutableObjectOracle', 'lang_mutable_object.rs', 'LANG_MUTABLE_OBJECT10'),
+    'text-double-format': ('acceptance.TextDoubleFormatOracle', 'text_double_format.rs', 'TEXT_DOUBLE_FORMAT16'),
     'codec-hex': ('org.apache.commons.codec.binary.CodecHexOracle', 'codec_hex.rs', 'CODEC_HEX15935'),
     'codec-hex-successful-charset': (
         'CodecHexSuccessfulCharsetOracle', 'codec_hex_successful_charset.rs', 'CODEC_HEX_SUCCESSFUL_CHARSET3',
@@ -158,6 +159,16 @@ LANG_MUTABLE_OBJECT_CALLERS = {
 }
 LANG_MUTABLE_OBJECT_OUTPUT_SHA256 = 'b2930e3b4c9be2841be06682f34e77c01a0654324ae464f8f237d6dc06ea2e2f'
 
+TEXT_DOUBLE_FORMAT_SOURCES = {
+    'src/main/java/org/apache/commons/text/numbers/' + name + '.java'
+    for name in ('DoubleFormat', 'ParsedDecimal', 'package-info')
+}
+TEXT_DOUBLE_FORMAT_CALLERS = {
+    'TextDoubleFormatOracle.java': '3be890dde93c28cd63d32a2826feaef53c00679db6e4a73f071424c279225f89',
+    'text_double_format.rs': '7f3940847b69395a9324707cdab1554b234cdfe6e0aefbedfc693c81afe3ce3f',
+}
+TEXT_DOUBLE_FORMAT_OUTPUT_SHA256 = 'ee18958c19772c84abdbf997cb25538c568e6ba991bd57f061382936aba2a4a2'
+
 CODEC_HEX_PROBES = {'codec-hex', 'codec-hex-successful-charset', 'codec-hex-throwing-charset'}
 CODEC_HEX_OBSERVER_COUNTS = {
     'CodecHexOracle.java': {'field': 1, 'method': 38, 'type': 2},
@@ -177,7 +188,7 @@ def probe_inputs(repo, base, baseline, probe):
     codec = hex_probe or crc or probe == 'codec-binary'
     levenshtein = probe == 'text-levenshtein'
     diff = probe == 'text-diff'
-    small_closure = probe in {'lang-mutable-object'}
+    small_closure = probe in {'lang-mutable-object', 'text-double-format'}
     if codec or charset or small_closure or bit_set or probe in COMMONS_TEXT_PROBES:
         directory = repo / 'scripts/corpus-observers'
     else:
@@ -214,6 +225,10 @@ def probe_inputs(repo, base, baseline, probe):
         require(set(baseline['sources']) == LANG_MUTABLE_OBJECT_SOURCES, 'Exact lang-mutable-object source selection required')
         for caller in (java_source, rust_source):
             require(sha(caller) == LANG_MUTABLE_OBJECT_CALLERS[caller.name], 'Fixed observer bytes differ')
+    elif probe == 'text-double-format':
+        require(set(baseline['sources']) == TEXT_DOUBLE_FORMAT_SOURCES, 'Exact text-double-format source selection required')
+        for caller in (java_source, rust_source):
+            require(sha(caller) == TEXT_DOUBLE_FORMAT_CALLERS[caller.name], 'Fixed observer bytes differ')
     extensions = baseline['extensions']
     if probe == 'matrix':
         require(not extensions, 'Matrix requires production-only output')
@@ -240,7 +255,7 @@ def probe_inputs(repo, base, baseline, probe):
                         and sha(original_input) == caller_hashes[original.name],
                         'Fixed baseline observer bytes differ')
             elif small_closure:
-                caller_hashes = {'lang-mutable-object': LANG_MUTABLE_OBJECT_CALLERS}[probe]
+                caller_hashes = {'lang-mutable-object': LANG_MUTABLE_OBJECT_CALLERS, 'text-double-format': TEXT_DOUBLE_FORMAT_CALLERS}[probe]
                 require(original_input.is_file() and not original_input.is_symlink()
                         and sha(original_input) == caller_hashes[original.name],
                         'Fixed baseline observer bytes differ')
@@ -267,6 +282,8 @@ def probe_inputs(repo, base, baseline, probe):
         expected_counts = {'type': 10, 'field': 15, 'constructor': 8, 'method': 25}
     elif probe == 'lang-mutable-object':
         expected_counts = {'method': 7, 'type': 2, 'field': 2, 'constructor': 2}
+    elif probe == 'text-double-format':
+        expected_counts = {'method': 74, 'type': 9, 'field': 54, 'constructor': 8}
     require(baseline['original_declarations']['counts']['production'] == expected_counts,
             'Production declaration census differs')
     if hex_probe:
@@ -312,6 +329,8 @@ def probe_corpus(probe):
         return 'commons-codec-crc-1.17.1', '965109705c5236b05011e1c45f47d991abfa521e'
     if probe == 'lang-mutable-object':
         return 'commons-lang-mutable-object-3.17.0', '29ccc7665f3bc5d84155a3092ab2209a053324e6'
+    if probe == 'text-double-format':
+        return 'commons-text-double-format-1.12.0', '2c2d0818b0540c59f055f5174db51d0574af46da'
     if probe == 'codec-binary':
         return 'commons-codec-binary-1.17.1', '965109705c5236b05011e1c45f47d991abfa521e'
     if probe in CODEC_HEX_PROBES:
@@ -339,7 +358,7 @@ def verify_case_outputs(outputs, probe):
         require(row['original'] == row['native'], 'Ranking case output differs: ' + case)
         require(row['original_stderr'] == row['native_stderr'], 'Ranking case stderr differs: ' + case)
         require(row['original_stderr'] == b'', 'Ranking case stderr must be empty: ' + case)
-        if probe in {'codec-binary', 'codec-crc', 'io-charset', 'lang-fluent-bit-set', 'lang-mutable-object'} or probe in COMMONS_TEXT_PROBES or probe in CODEC_HEX_PROBES:
+        if probe in {'codec-binary', 'codec-crc', 'io-charset', 'lang-fluent-bit-set', 'lang-mutable-object', 'text-double-format'} or probe in COMMONS_TEXT_PROBES or probe in CODEC_HEX_PROBES:
             verify_probe_output(row['original'], row['native'], probe)
         elif probe != 'matrix':
             require(row['original'] == b'0\n', 'Ranking case must report exactly zero: ' + case)
@@ -380,6 +399,10 @@ def verify_probe_output(original, native, probe):
         require(original.endswith(b'\n') and len(original.splitlines()) == 10
                 and hashlib.sha256(original).hexdigest() == LANG_MUTABLE_OBJECT_OUTPUT_SHA256,
                 'Exact independent 10-row oracle differs')
+    elif probe == 'text-double-format':
+        require(original.endswith(b'\n') and len(original.splitlines()) == 16
+                and hashlib.sha256(original).hexdigest() == TEXT_DOUBLE_FORMAT_OUTPUT_SHA256,
+                'Exact independent 16-row oracle differs')
     elif probe == 'codec-hex':
         rows = original.splitlines()
         require(original.endswith(b'\n') and len(rows) == 15935,
@@ -547,7 +570,7 @@ edition="2024"
         require(shutil.disk_usage(repo).free >= 2 * 1024**3 and shutil.disk_usage(out).free >= 3100 * 1024**2, 'Build reserves insufficient')
         sources = [str(base / 'staged' / name) for name in baseline['sources']]
         require(all(sha(path) == baseline['sources'][name]['sha256'] for name, path in zip(baseline['sources'], sources)), 'Staged source drift')
-        javac_source = (['--release', '8', '-encoding', 'ISO-8859-1'] if args.probe in COMMONS_TEXT_PROBES or args.probe in {'lang-mutable-object'}
+        javac_source = (['--release', '8', '-encoding', 'ISO-8859-1'] if args.probe in COMMONS_TEXT_PROBES or args.probe in {'lang-mutable-object', 'text-double-format'}
                         else ['-encoding', 'UTF-8'])
         run('javac', [str(jdk / 'bin/javac'), '-proc:none', *javac_source,
                       '-d', str(out / 'classes'), *sources, str(out / 'callers' / java_source.name)])
@@ -557,7 +580,7 @@ edition="2024"
         result['java_classes'] = class_rows
         for case, arguments in probe_launches(args.probe):
             label = 'original' if case == 'default' else 'original-' + case
-            encoding_options = ['-Dfile.encoding=UTF-8'] if args.probe in {'lang-mutable-object'} else []
+            encoding_options = ['-Dfile.encoding=UTF-8'] if args.probe in {'lang-mutable-object', 'text-double-format'} else []
             run(label, [str(jdk / 'bin/java'), '-Xss8m', *encoding_options,
                         '-cp', str(out / 'classes'), java_main, *arguments])
         run('native-lock', [str(tools / 'cargo'), 'generate-lockfile', '--offline', '--manifest-path', str(out / 'probe/Cargo.toml')])

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::rust_ir::{RustExpr, RustFile, RustItem, RustStmt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum RuntimeNeed { ErasedSequenceFactories, ErasedObjectCore, NativeTextFacades, NativeStreams, NativeBitSetStreams, NativeProperties, NativeProcess, NativeStringListEquals }
+pub(crate) enum RuntimeNeed { ErasedSequenceFactories, ErasedObjectCore, NativeTextFacades, NativeStreams, NativeBitSetStreams, NativeProperties, NativeProcess, NativeStringListEquals, NativeDecimalSymbols }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RuntimeNeeds(BTreeSet<RuntimeNeed>, Option<FrameIdentity>);
@@ -20,6 +20,9 @@ impl RuntimeNeeds {
             if self.contains(RuntimeNeed::NativeBitSetStreams) {
                 self.0.insert(RuntimeNeed::NativeTextFacades);
                 self.0.insert(RuntimeNeed::NativeStreams);
+            }
+            if self.contains(RuntimeNeed::NativeDecimalSymbols) {
+                self.0.insert(RuntimeNeed::ErasedObjectCore);
             }
             if self.contains(RuntimeNeed::NativeProperties) {
                 // Fixed Properties entries retain canonical Object operations.
