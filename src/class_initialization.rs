@@ -11,6 +11,7 @@ pub(crate) mod plan;
 const INITIALIZER_NAME: &str = "<clinit>";
 pub(crate) const ENSURE_NAME: &str = "<ensure_initialized>";
 pub(crate) const ENSURE_RUST_NAME: &str = "__java_class_init";
+pub(crate) const CHECKSUM_OWNER: &str = "java.util.zip.Checksum";
 
 /// Recursive active uses can observe the JVM-prepared null before an ordered
 /// initializer writes even a final reference. Constant variables are prepared
@@ -105,6 +106,14 @@ fn native_spliterator_initialization_backend(owner: &str, facts: &crate::facts::
 pub(crate) fn native_external_interface_descriptor_with_facts(
     owner: &str, facts: &crate::facts::FactSet,
 ) -> Option<plan::ExternalInterfaceDescriptor> {
+    // Pinned JDK19 Checksum declares two defaults, no immediate parents and
+    // no fields. Its initializer reads the generated assertion companion.
+    // Checksum.class: 955aa1b7e4c6d11494d7bbd65932fc100ac9f3d05b03477e5873b79a6a41808e.
+    if owner == CHECKSUM_OWNER {
+        return crate::native_operation_backend::default_owner(owner, facts).then_some(
+            plan::ExternalInterfaceDescriptor { superinterfaces: Vec::new(), declares_default_methods: true },
+        );
+    }
     // Complete JDK19 java.base surfaces, not a rule for arbitrary interfaces:
     // Appendable.class SHA256
     // 650c419dc3b8948a060b1e66abb88e920914c493a3809735988772912de69f4f;

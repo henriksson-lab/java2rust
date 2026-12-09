@@ -189,15 +189,44 @@ impl JavaNioByteBuffer {
         &self,
         target: Option<&std::sync::Arc<std::sync::Mutex<Vec<i8>>>>,
     ) -> Result<Self, JavaException> {
-        // Java get(dst) evaluates dst.length before entering get(dst,0,length).
+        self.get_array_into(target, None)
+    }
+
+    pub fn get_array_range(
+        &self,
+        target: Option<&std::sync::Arc<std::sync::Mutex<Vec<i8>>>>,
+        offset: i32,
+        length: i32,
+    ) -> Result<Self, JavaException> {
+        self.get_array_into(target, Some((offset, length)))
+    }
+
+    fn get_array_into(
+        &self,
+        target: Option<&std::sync::Arc<std::sync::Mutex<Vec<i8>>>>,
+        range: Option<(i32, i32)>,
+    ) -> Result<Self, JavaException> {
         let target = target.ok_or_else(|| {
             JavaException::new(
                 "NullPointerException",
                 "Cannot read the array length because \"dst\" is null".to_string(),
             )
         })?;
+        let array_length = target.lock().expect("Java byte array mutex poisoned").len();
+        let (offset, length) = if let Some((offset, length)) = range {
+            if offset < 0 || length < 0 || offset as usize > array_length
+                || length as usize > array_length - offset as usize
+            {
+                return Err(JavaException::new(
+                    "IndexOutOfBoundsException",
+                    format!("Range [{offset}, {offset} + {length}) out of bounds for length {array_length}"),
+                ));
+            }
+            (offset as usize, length as usize)
+        } else {
+            (0, array_length)
+        };
         let mut state = self.state.lock().expect("Java byte buffer mutex poisoned");
-        let length = target.lock().expect("Java byte array mutex poisoned").len();
         if length > state.limit - state.position {
             return Err(JavaException::from_constructor(
                 "java.nio.BufferUnderflowException",
@@ -209,17 +238,15 @@ impl JavaNioByteBuffer {
         if std::sync::Arc::ptr_eq(&state.bytes, target) {
             // Bulk transfer is memmove even when dst is this buffer's array.
             let mut array = target.lock().expect("Java byte array mutex poisoned");
-            array.copy_within(start..start + length, 0);
+            array.copy_within(start..start + length, offset);
         } else {
             // Do not hold two array mutexes together: distinct buffers may
             // perform reversed transfers, and a Java reference can alias dst.
             let bytes = state.bytes.lock().expect("Java byte array mutex poisoned")
                 [start..start + length]
                 .to_vec();
-            target
-                .lock()
-                .expect("Java byte array mutex poisoned")
-                .copy_from_slice(&bytes);
+            target.lock().expect("Java byte array mutex poisoned")
+                [offset..offset + length].copy_from_slice(&bytes);
         }
         state.position += length;
         Ok(self.clone())
@@ -626,6 +653,35 @@ mod java_byte_buffer_scalar_contracts {
         assert!(direct.put(8).is_err());
         direct.reset().unwrap();
         assert_eq!(direct.get().unwrap(), 7);
+    }
+
+    #[test]
+    fn relative_array_range_observes_bounds_before_underflow_and_handles_overlap() {
+        let array = std::sync::Arc::new(std::sync::Mutex::new(vec![10i8, 20, 30, 40]));
+        let buffer = JavaNioByteBuffer::wrap(Some(&array)).unwrap();
+        buffer.mark();
+        let result = buffer.get_array_range(Some(&array), 1, 3).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&buffer.state, &result.state));
+        assert_eq!(*array.lock().unwrap(), vec![10, 10, 20, 30]);
+        assert_eq!(buffer.position(), 3);
+
+        let target = std::sync::Arc::new(std::sync::Mutex::new(vec![0i8; 4]));
+        assert!(buffer.get_array_range(None, -1, 2).unwrap_err()
+            .is_instance(&["NullPointerException"]));
+        assert!(buffer.get_array_range(Some(&target), -1, 2).unwrap_err()
+            .is_instance(&["IndexOutOfBoundsException"]));
+        assert!(buffer.get_array_range(Some(&target), 0, 2).unwrap_err()
+            .is_instance(&["java.nio.BufferUnderflowException"]));
+        buffer.get_array_range(Some(&target), 4, 0).unwrap();
+        assert_eq!(buffer.position(), 3);
+        assert_eq!(*target.lock().unwrap(), vec![0; 4]);
+        buffer.reset().unwrap();
+        assert_eq!(buffer.position(), 0);
+
+        let view = buffer.as_read_only_buffer();
+        view.get_array_range(Some(&target), 2, 1).unwrap();
+        assert_eq!(*target.lock().unwrap(), vec![0, 0, 10, 0]);
+        assert_eq!(view.position(), 1);
     }
 
     #[test]

@@ -6500,6 +6500,13 @@ fn native_buffer_operation_plan_with_index<'a>(
         ("get",[actual]) if byte && matches!(crate::types::without_nullable(actual),JavaType::Array(element)
             if **element == JavaType::Primitive(PrimitiveType::Byte)) => Some(("JavaNioByteBuffer::get_array",
                 vec![TypePattern::exact("byte[]")],vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))],true)),
+        ("get", [actual, JavaType::Primitive(PrimitiveType::Int), JavaType::Primitive(PrimitiveType::Int)])
+            if byte && matches!(crate::types::without_nullable(actual), JavaType::Array(element)
+                if **element == JavaType::Primitive(PrimitiveType::Byte)) =>
+            Some(("JavaNioByteBuffer::get_array_range",
+                vec![TypePattern::exact("byte[]"), TypePattern::exact("int"), TypePattern::exact("int")],
+                vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed)), FacadeSlot::Owned, FacadeSlot::Owned],
+                true)),
         _ => None,
     };
     if selected_types.is_some()
@@ -14607,6 +14614,8 @@ mod native_buffer_scalar_dispatch_contracts {
         assert_eq!(path(&target(&receiver,"get",&[],&facts,&types)),"JavaNioByteBuffer::get");
         assert_eq!(path(&target(&receiver,"get",&index,&facts,&types)),"JavaNioByteBuffer::get_at");
         assert_eq!(path(&target(&receiver,"get",&array,&facts,&types)),"JavaNioByteBuffer::get_array");
+        let range = [variable("array"), variable("index"), variable("index")];
+        assert_eq!(path(&target(&receiver,"get",&range,&facts,&types)),"JavaNioByteBuffer::get_array_range");
         assert_eq!(path(&target(&receiver,"put",&byte,&facts,&types)),"JavaNioByteBuffer::put");
         assert_eq!(path(&target(&chars,"get",&[],&facts,&types)),"CharBuffer::get");
         assert_eq!(path(&target(&chars,"get",&index,&facts,&types)),"CharBuffer::get_index");

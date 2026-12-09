@@ -4,6 +4,8 @@ mod native_url_runtime;
 mod native_buffer_scalar_facts;
 #[path = "native_coder_value_facts.rs"]
 mod native_coder_value_facts;
+#[path = "native_checksum_facts.rs"]
+mod native_checksum_facts;
 #[path = "native_charset_coder_facts.rs"]
 mod native_charset_coder_facts;
 #[cfg(test)]
@@ -4228,6 +4230,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
     }
     native_buffer_scalar_facts::add(facts);
     native_coder_value_facts::add(facts);
+    native_checksum_facts::add(facts);
     native_charset_coder_facts::add(facts);
     for owner in ["ByteBuffer", "java.nio.ByteBuffer", "JavaNioByteBuffer"] {
         facts
@@ -5378,34 +5381,43 @@ fn add_jdk_regex_matcher_facts(facts: &mut FactSet) {
 
 fn add_jdk_byte_buffer_bulk_get_facts(facts: &mut FactSet, owner: &str) {
     let buffer = JavaType::Named { name: "java.nio.ByteBuffer".into(), args: vec![] };
-    let mut effect = jdk_instance_api_fact(owner, "get", 1, buffer);
-    effect.parameter_patterns = Some(vec![TypePattern::exact("byte[]")]);
-    effect.role = ExternalApiRole::FluentMutator;
-    effect.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
-    effect.thrown = ["NullPointerException", "java.nio.BufferUnderflowException"].iter()
-        .map(|name| JavaType::Named { name: (*name).into(), args: vec![] }).collect();
-    facts.external_api_effect_facts.push(effect);
-    facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {
-        receiver_type: Some(owner.into()), method_name: "get".into(), arg_count: Some(1),
-        returns_result: true, provenance: FactProvenance::BuiltinExternalModel,
-    });
-    facts.external_api_argument_effect_facts.push(ExternalApiArgumentEffectFact {
-        null_message_function: None, receiver_type: Some(owner.into()), method_name: "get".into(),
-        arg_count: Some(1), parameter_index: 0,
-        parameter_type: Some(JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte)))),
-        parameter_nullability: NullabilityState::MaybeNull,
-        argument_mutability: ReceiverMutabilityFact::MutatesReceiver,
-        alias_policy: ExternalArgumentAliasPolicy::Borrowed,
-        provenance: FactProvenance::BuiltinExternalModel,
-    });
-    let abi = jdk_result_method_abi_with_params(owner, "get", "JavaNioByteBuffer::get_array",
-        vec![TypePattern::exact("byte[]")],
-        vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))], FacadeSlot::Owned);
-    facts.native_argument_allocations.insert(abi.key.clone(), crate::facts::NativeArgumentAllocationContract {
-        rust_path: abi.rust_path.clone(),
-        arguments: vec![(0, vec![], crate::storage_strategy::StoragePlacement::new(true, true, true))],
-    });
-    facts.facade_abi_facts.push(abi);
+    for (arity, rust_path) in [
+        (1, "JavaNioByteBuffer::get_array"),
+        (3, "JavaNioByteBuffer::get_array_range"),
+    ] {
+        let mut parameters = vec![TypePattern::exact("byte[]")];
+        parameters.extend((1..arity).map(|_| TypePattern::exact("int")));
+        let mut slots = vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))];
+        slots.extend((1..arity).map(|_| FacadeSlot::Owned));
+        let mut effect = jdk_instance_api_fact(owner, "get", arity, buffer.clone());
+        effect.parameter_patterns = Some(parameters.clone());
+        effect.role = ExternalApiRole::FluentMutator;
+        effect.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
+        effect.thrown = ["NullPointerException", "java.nio.BufferUnderflowException"].iter()
+            .chain((arity == 3).then_some(&"IndexOutOfBoundsException"))
+            .map(|name| JavaType::Named { name: (*name).into(), args: vec![] }).collect();
+        facts.external_api_effect_facts.push(effect);
+        facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {
+            receiver_type: Some(owner.into()), method_name: "get".into(), arg_count: Some(arity),
+            returns_result: true, provenance: FactProvenance::BuiltinExternalModel,
+        });
+        facts.external_api_argument_effect_facts.push(ExternalApiArgumentEffectFact {
+            null_message_function: None, receiver_type: Some(owner.into()), method_name: "get".into(),
+            arg_count: Some(arity), parameter_index: 0,
+            parameter_type: Some(JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte)))),
+            parameter_nullability: NullabilityState::MaybeNull,
+            argument_mutability: ReceiverMutabilityFact::MutatesReceiver,
+            alias_policy: ExternalArgumentAliasPolicy::Borrowed,
+            provenance: FactProvenance::BuiltinExternalModel,
+        });
+        let abi = jdk_result_method_abi_with_params(owner, "get", rust_path,
+            parameters, slots, FacadeSlot::Owned);
+        facts.native_argument_allocations.insert(abi.key.clone(), crate::facts::NativeArgumentAllocationContract {
+            rust_path: abi.rust_path.clone(),
+            arguments: vec![(0, vec![], crate::storage_strategy::StoragePlacement::new(true, true, true))],
+        });
+        facts.facade_abi_facts.push(abi);
+    }
 }
 
 fn add_jdk_buffer_wrap_facts(facts: &mut FactSet, owner: &str, java_owner: &str, rust_owner: &str, element: PrimitiveType) {
@@ -28525,7 +28537,9 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             if fact.provenance == FactProvenance::BuiltinExternalModel
                 && receiver_key == original_receiver_key
                 && (crate::native_coder_value_provider::selected(receiver_type, facts).is_some()
-                    || crate::native_charset_coder_provider::selected(receiver_type, facts).is_some())
+                    || crate::native_charset_coder_provider::selected(receiver_type, facts).is_some()
+                    || (matches!(receiver_type, crate::class_initialization::CHECKSUM_OWNER | "Checksum")
+                        && crate::native_checksum_plan::backend_selected(facts)))
             { continue; }
             // These exact builtin catalog rows describe the current retained
             // java.util.Date runtime, which already exports its methods. They
@@ -30742,7 +30756,9 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         if self.native_definition_universe.is_some_and(|(facts, _)| {
             !self.source_declared_facade_shadows.contains(name)
                 && !self.source_definition_rust_names.contains(name)
-                && (crate::native_coder_value_provider::Kind::ALL.into_iter().any(|kind| {
+                && ((matches!(name, "Checksum" | "JavaChecksum")
+                    && crate::native_checksum_plan::backend_selected(facts))
+                || crate::native_coder_value_provider::Kind::ALL.into_iter().any(|kind| {
                     name == rust_name_for_java_named_type(kind.owner())
                         && crate::native_coder_value_provider::selected(kind.owner(), facts).is_some()
                 }) || crate::native_charset_coder_provider::Kind::ALL.into_iter().any(|kind| {
@@ -45073,6 +45089,8 @@ pub(crate) fn program_uses_java_platform_facades(program: &Program) -> bool {
                 | "java.lang.Runtime"
                 | "java.util.Properties"
                 | "java.nio.charset.Charset"
+                | "java.nio.charset.CoderResult"
+                | "java.nio.charset.CodingErrorAction"
                 | "java.nio.charset.StandardCharsets"
                 | "java.util.concurrent.CountDownLatch"
                 | "java.security.ProtectionDomain"
@@ -45581,6 +45599,11 @@ pub(crate) fn is_java_platform_value_carrier_type_name(name: &str) -> bool {
 }
 
 pub(crate) fn is_java_platform_facade_type_name(name: &str) -> bool {
+    if crate::native_coder_value_provider::kind(name).is_some()
+        || crate::native_coder_value_provider::Kind::ALL.iter().any(|kind| name == kind.physical())
+    {
+        return true;
+    }
     if matches!(name, "Date" | "java.util.Date" | "SimpleDateFormat" | "java.text.SimpleDateFormat") {
         return true;
     }
@@ -45592,6 +45615,8 @@ pub(crate) fn is_java_platform_facade_type_name(name: &str) -> bool {
         "Path"
             | "Class"
             | "ByteBuffer"
+            | "Checksum"
+            | crate::class_initialization::CHECKSUM_OWNER
             | "CharSequence"
             | "URI"
             | "File"

@@ -31,7 +31,7 @@ mod reference_return_nullability;
 #[path = "usage_class_initialization.rs"]
 mod class_initialization_effects;
 pub(crate) use class_initialization_effects::ensure_key as source_initialization_ensure_key;
-pub(crate) use class_initialization_effects::NativeInitializationDependency;
+pub(crate) use class_initialization_effects::{InitializationStep, NativeInitializationDependency};
 pub(crate) use reference_return_nullability::{
     ReferenceReturnNullabilitySource, is_reference_type as returned_value_is_reference_type,
 };
@@ -173,11 +173,17 @@ impl CallGraph {
     pub(crate) fn class_initialization_ensure_for(&self, owner: &str) -> Option<&CallableKey> { self.initialization.owner_key(owner) }
     pub(crate) fn class_initialization_ensures(&self) -> impl Iterator<Item=&CallableKey> { self.initialization.ensures.iter() }
     pub(crate) fn class_initialization_unresolved(&self) -> &HashMap<String,String> { &self.initialization.unresolved }
-    pub(crate) fn class_initialization_dependencies(&self, owner: &str) -> &[String] {
+    pub(crate) fn class_initialization_dependencies(&self, owner: &str) -> Vec<&str> {
+        self.class_initialization_steps(owner).iter().filter_map(|step| match step {
+            InitializationStep::Source(parent) => Some(parent.as_str()),
+            InitializationStep::Native(_) => None,
+        }).collect()
+    }
+    pub(crate) fn class_initialization_steps(&self, owner: &str) -> &[InitializationStep] {
         self.initialization.dependencies_for(owner)
     }
-    pub(crate) fn class_initialization_native_dependencies(&self, owner: &str) -> &[NativeInitializationDependency] {
-        self.initialization.native_dependencies_for(owner)
+    pub(crate) fn uses_checksum_bootstrap(&self) -> bool {
+        self.initialization.uses_checksum_bootstrap()
     }
     pub(crate) fn constructor_namespace(&self)->Option<std::sync::Arc<crate::constructor_targets::NamespaceIndex>>{self.constructor_namespace.clone()}
 

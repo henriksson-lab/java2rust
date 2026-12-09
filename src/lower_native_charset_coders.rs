@@ -8,7 +8,7 @@ use crate::original_java_authority::{
 #[cfg(test)]
 #[path = "lower_native_charset_coder_contracts.rs"]
 mod contracts;
-fn context(expr: &Expr, owner: &TypeDecl, ctx: LowerCtx<'_>) -> Option<OriginalExecutableContext> {
+pub(super) fn context(expr: &Expr, owner: &TypeDecl, ctx: LowerCtx<'_>) -> Option<OriginalExecutableContext> {
     let same_body = |a: &Option<Block>, b: &Option<Block>| match (a, b) {
         (Some(a), Some(b)) => crate::original_java_authority::exact_block_image(a, b),
         (None, None) => true,

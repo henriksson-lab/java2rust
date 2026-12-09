@@ -29,6 +29,7 @@ REVIEWED_STANDALONE_TEST_RECIPES = frozenset({
     # neither changes the normal producer. Compiled dependencies stay excluded.
     'tests/native_charset_deferred_conversion_contracts.rs',
     'tests/string_charset_contracts.rs',
+    'tests/native_reflection_production_contracts.rs',  # exact shared-runtime libtest census
     # Production assembly now requests the same original-Java analysis as the
     # standalone lane. Java inputs, native assertions and compiler code stay fixed.
     'tests/owning_source_producer_ingress_contracts.rs',

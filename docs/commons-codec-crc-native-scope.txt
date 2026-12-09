@@ -1,0 +1,59 @@
+Commons Codec CRC Native scope
+
+The corpus commons-codec-crc-1.17.1 uses commit
+965109705c5236b05011e1c45f47d991abfa521e. It consists of the original
+PureJavaCrc32.java, PureJavaCrc32C.java and package-info.java under
+org.apache.commons.codec.digest. The package uses UTF-8 and has no
+external production dependencies or runtime resources.
+
+The independent original declaration census found 25 explicit rows.
+The production-only closure generated and compiled in Native mode. Each
+source had zero translation diagnostics, invalid patterns, unsupported
+members and stubbed constants.
+
+The authenticated selected Native run matched 326 independent JDK 19
+rows byte for byte with empty stderr. Stdout SHA-256 was
+426c7db8ebd1a2847683b856f2189c04ddf9d1153751dd5a537bee31e07f8aea.
+The observer covered scalar truncation, offset and chunk boundaries,
+reset, source subclass dispatch, and exceptions with partial progress.
+The verifier checked the compiled Native dependencies and ELF linkage
+independently of the Java oracle.
+
+PureJavaCrc32 (9 declarations)
+  Class: owning Native PureJavaCrc32 reference and source state.
+  T [I: source table initialized once and reached through __static_T.
+  crc I: per-instance state.
+  <init>()V: new, including the lexical resetCrc call.
+  resetCrc()V: lexical reset_crc and the owning companion used by new.
+  getValue()J: get_value returns an unsigned 32-bit value in a Java long.
+  reset()V: reset and the owning companion.
+  update(I)V: update_int and the owning companion, taking the low byte.
+  update([BII)V: update_byte_array_int_int and the owning companion.
+
+PureJavaCrc32C (16 declarations)
+  Class: owning Native PureJavaCrc32C reference and source state.
+  T8_0_START, T8_1_START, T8_2_START, T8_3_START, T8_4_START,
+  T8_5_START, T8_6_START, T8_7_START, all I: eight exact associated
+  constants at the original 256-entry intervals.
+  T [I: source table initialized once and reached through __static_T.
+  crc I: per-instance state.
+  <init>()V: new, preserving reset dispatch for compiled subclasses.
+  getValue()J: get_value returns an unsigned 32-bit value in a Java long.
+  reset()V: reset and the owning companion.
+  update(I)V: update_int and the owning companion, taking the low byte.
+  update([BII)V: update_byte_array_int_int and the owning companion.
+
+package-info.java is retained as package metadata. Inherited Checksum
+JDK defaults are additional reachable entry points. For a compiled
+receiver they use the checked Native virtual update operation. The
+ByteBuffer heap route retains its original backing array. Direct and
+read-only routes read through reusable Native scratch storage.
+
+Subclasses supplied as untranslated bytecode at deployment cannot run
+override bodies. The affected paths include the CRC32C constructor's
+virtual reset, ordinary virtual reset, getValue and update, and the
+inherited Checksum array and ByteBuffer defaults that dispatch to update.
+Compile subclasses and their class views in the AOT input closure.
+Independent Checksum implementations may link through the checked Native
+provider interface. No production declaration requires dynamic class
+loading.

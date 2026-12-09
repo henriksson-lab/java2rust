@@ -536,6 +536,17 @@ pub(crate) fn select<'a>(
         });
     }
     if owner == "java.lang.AssertionError" {
+        // OpenJDK's public int overload delegates with String.valueOf(int).
+        // The existing primitive detail transport supplies that message and
+        // leaves Throwable's cause available for one initCause call.
+        if selected.declared_erasure_descriptor() == "(I)V" {
+            return Operation(NativeThrowableConstructorStateOperation {
+                native_owner: owner,
+                descriptor: "(I)V",
+                role: ConstructorStateRole::MessageOpenCause,
+                _current: current, _facts: facts, _world: world,
+            });
+        }
         // The current runtime has no correct Object-detail helper. A Throwable
         // actual argument does not change this selected Object descriptor into
         // Throwable(Throwable), including null/cause-initialization semantics.

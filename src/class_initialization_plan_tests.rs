@@ -252,6 +252,40 @@ fn source_consumer_cannot_borrow_the_native_empty_initialization_proof() {
 }
 
 #[test]
+fn checksum_bootstrap_keeps_its_position_between_source_defaults() {
+    use crate::usage::{InitializationStep, NativeInitializationDependency};
+    let program = parsed("
+        import java.util.zip.Checksum;
+        class Counter { static int mark() { return 1; } }
+        interface Before { int MARK = Counter.mark(); default void before() {} }
+        interface After { int MARK = Counter.mark(); default void after() {} }
+        class Actor implements Before, Checksum, After {
+            public void update(int value) {}
+            public void update(byte[] value, int offset, int length) {}
+            public long getValue() { return 0; }
+            public void reset() {}
+        }
+    ");
+    let actor = program.types.last().unwrap();
+    let facts = crate::stdlib::rust_stdlib_signature_facts();
+    let graph = crate::usage::build_call_graph_with_facts(&program, &facts);
+    assert!(graph.class_initialization_unresolved().is_empty(), "{:?}", graph.class_initialization_unresolved());
+    assert!(graph.class_initialization_required(&actor.name));
+    assert!(graph.uses_checksum_bootstrap());
+    assert_eq!(
+        graph.class_initialization_steps(&actor.name),
+        [
+            InitializationStep::Source(program.types[1].name.clone()),
+            InitializationStep::Native(NativeInitializationDependency::ChecksumBootstrap),
+            InitializationStep::Source(program.types[2].name.clone()),
+        ],
+    );
+    assert!(!crate::class_initialization::native_prerequisite_has_empty_initializer_with_facts(
+        crate::class_initialization::CHECKSUM_OWNER, &facts,
+    ));
+}
+
+#[test]
 fn source_default_interface_after_native_consumer_keeps_order_and_own_initialization() {
     let program = parsed("class Effects { static int mark(){return 1;} } interface Own extends java.util.function.Consumer<String> { int MARK = Effects.mark(); default void own() {} } class Actor implements Own { public void accept(String value) {} } ");
     let own = &program.types[1];

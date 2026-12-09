@@ -13,6 +13,34 @@ fn facts() -> FactSet {
 }
 
 #[test]
+fn coder_value_bridges_require_the_platform_carriers() {
+    let ordinary = crate::parser::parse_java_source("class Ordinary {}");
+    assert!(!crate::stdlib::program_uses_java_platform_facades(&ordinary.program));
+    let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+    facts.java_string_identity_representation = true;
+    let supported = support_items(&facts, true);
+    let source_only = support_items(&facts, false);
+    let full_registries = registries(&facts, true);
+    let source_only_registries = registries(&facts, false);
+    for kind in crate::native_coder_value_provider::Kind::ALL {
+        let carrier = kind.physical();
+        let owner = kind.owner();
+        let caller = crate::parser::parse_java_source(&format!(
+            "class Caller {{ {owner} echo({owner} value) {{ return value; }} }}"
+        ));
+        assert!(!caller.diagnostics.has_errors(), "{:?}", caller.diagnostics);
+        assert!(crate::stdlib::program_uses_java_platform_facades(&caller.program));
+        let mentions_carrier = |item: &RustItem| {
+            matches!(item, RustItem::Raw(code) if code.contains(carrier))
+        };
+        assert!(supported.iter().any(mentions_carrier));
+        assert!(!source_only.iter().any(mentions_carrier));
+        assert!(full_registries.class.contains(carrier));
+        assert!(!source_only_registries.class.contains(carrier));
+    }
+}
+
+#[test]
 fn selected_complete_inventory_drives_all_provider_endpoints() {
     let facts = facts();
     let recipes = inventory(&facts);

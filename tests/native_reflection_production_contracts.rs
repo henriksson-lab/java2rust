@@ -409,7 +409,9 @@ mod storage_probe {
         }],
         "2024",
         &[],
-        1,
+        // The translated fixture includes seven tests in shared Native
+        // support in addition to the constructor-local assertions above.
+        8,
     );
 }
 

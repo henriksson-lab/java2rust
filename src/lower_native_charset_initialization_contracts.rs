@@ -30,9 +30,10 @@ fn initialization_context() -> (LowerCtx<'static>, &'static TypeDecl, &'static T
         ctx, batch.context.source_symbols.source_type_name("P.NeedsDefault"),
     ).expect("actual SOURCE default-method interface");
     assert!(ctx.facts.native_charset_base_layouts.lookup(known, ctx.facts).is_some());
-    assert_eq!(ctx.call_graph.class_initialization_native_dependencies(&known.name),
-        &[crate::usage::NativeInitializationDependency::CharsetBaseBootstrap]);
-    assert!(ctx.call_graph.class_initialization_dependencies(&known.name).contains(&interface.name));
+    assert_eq!(ctx.call_graph.class_initialization_steps(&known.name), [
+        crate::usage::InitializationStep::Native(crate::usage::NativeInitializationDependency::CharsetBaseBootstrap),
+        crate::usage::InitializationStep::Source(interface.name.clone()),
+    ]);
     assert!(ctx.call_graph.class_initialization_required(&interface.name),
         "the interface has a real nonconstant static initializer");
     assert!(crate::class_initialization::initializer(interface).is_some());

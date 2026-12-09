@@ -437,3 +437,32 @@ fn returned_string_aggregate(method: &MethodDecl) -> &Expr {
     };
     expr
 }
+
+#[test]
+fn native_assertion_int_detail_reuses_checked_decimal_message_construction() {
+    let source = r#"
+        class AssertionIntDetail {
+            static int operand() throws Exception { throw new Exception(); }
+            static AssertionError make(int value) { return new AssertionError(value); }
+            static AssertionError checked() throws Exception { return new AssertionError(operand()); }
+        }
+    "#;
+    let batch = prepared_original_batch(vec![("AssertionIntDetail.java", source)]);
+    for name in ["make", "checked"] {
+        let (ctx, _, method) = prepared_batch_method(batch, "AssertionIntDetail", name);
+        let expr = creation(method);
+        let plan = with_new_operation(expr, ctx, |plan| {
+            assert_eq!(plan.declared_descriptor(), "(I)V");
+            assert_eq!(plan.role(), operation::ConstructorStateRole::MessageOpenCause);
+            assert!(!plan.requires_virtual_cause_text());
+        }).unwrap();
+        assert_eq!(plan, Some(()));
+        let text = emitted_method(ctx, method);
+        assert!(text.contains("JavaException::from_open_cause_constructor"), "{text}");
+        assert!(!text.contains("compile_error!"), "{text}");
+        if name == "checked" {
+            assert_eq!(text.matches("AssertionIntDetail::operand(").count(), 1, "{text}");
+            assert!(text.contains('?'), "{text}");
+        }
+    }
+}

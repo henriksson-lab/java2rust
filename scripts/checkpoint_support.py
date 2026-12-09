@@ -373,6 +373,7 @@ def producer_source_view(checkpoint, result, roles, proof):
         reviewed_test_recipes = {
             'tests/native_charset_deferred_conversion_contracts.rs',
             'tests/string_charset_contracts.rs',
+            'tests/native_reflection_production_contracts.rs',  # exact shared-runtime libtest census
         }
         if changed != reuse['reviewed_delta'] or any(
                 not p.startswith(('scripts/', 'docs/')) and p not in reviewed_test_recipes

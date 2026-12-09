@@ -70,6 +70,18 @@ public class ByteBufferViewsProbe {
         catch (IllegalArgumentException expected) { }
         ByteBuffer empty = ByteBuffer.wrap(new byte[0]);
         if (consume(empty, new byte[0]) != empty || empty.position() != 0) return 33;
+        directRead.position(0);
+        byte[] ranged = new byte[]{9,9,9,9};
+        if (directRead.get(ranged, 1, 2) != directRead || directRead.position() != 2
+                || ranged[0] != 9 || ranged[1] != 17 || ranged[2] != 34 || ranged[3] != 9) return 34;
+        try { directRead.get(ranged, -1, 3); return 35; }
+        catch (IndexOutOfBoundsException expected) { if (directRead.position() != 2) return 36; }
+        try { directRead.get(ranged, 0, 3); return 37; }
+        catch (BufferUnderflowException expected) { if (directRead.position() != 2) return 38; }
+        allocated.position(0);
+        allocated.get(allocatedArray, 1, 3);
+        if (allocated.position() != 3 || allocatedArray[0] != 85 || allocatedArray[1] != 85
+                || allocatedArray[2] != 102 || allocatedArray[3] != 119) return 39;
         return 0;
     }
     public static void main(String[] args) { System.out.println(run()); }

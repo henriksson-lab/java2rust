@@ -3,7 +3,7 @@
 //! state-base certificate, and does not rewrite direct escape facts.
 use crate::facts::FactSet;
 use crate::java_ir::{
-    Block, ConstructorInvocationKind, Expr, JavaType, Member, Modifier, Program, Stmt, TypeDecl,
+    Block, ConstructorInvocationKind, Expr, FieldDecl, JavaType, Literal, Member, Modifier, Program, Stmt, TypeDecl,
     TypeKind,
 };
 use crate::storage_strategy::StoragePlacement;
@@ -275,6 +275,122 @@ fn initializer_operations_supported(
     block(init.body(), &mut env, &mut bindings, &mut expression)
 }
 
+fn reference_field(field: &FieldDecl) -> bool {
+    !field.modifiers.contains(&Modifier::Static)
+        && crate::execution_world::is_java_reference(&field.ty)
+}
+
+fn absent_or_null_initializer(field: &FieldDecl) -> bool {
+    field.initializer.as_ref().is_none_or(|expr| matches!(expr, Expr::Literal(Literal::Null)))
+}
+
+/// This shape can demand early storage while the solver runs. It cannot
+/// certify a constructor, or allow the initializer to execute before replay.
+fn provisional_throwable_initializer(field: &FieldDecl, facts: &FactSet) -> bool {
+    let Some(Expr::New {
+        ty, qualifier: None, body: None, args, infer_type_arguments: false, ..
+    }) = &field.initializer else {
+        return false;
+    };
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    effective.native_throwable_reference_carrier(&field.ty)
+        && effective.native_throwable_reference_carrier(ty)
+        && matches!(args.as_slice(), [] | [Expr::Literal(Literal::String(_) | Literal::StringUtf16(_))])
+}
+
+fn selected_reference_field_initializer_supported(
+    field: &FieldDecl,
+    owner: &TypeDecl,
+    facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+    prepared: Option<&crate::original_string_type_binding::PreparedConstructorBodyScope<'_>>,
+) -> bool {
+    if absent_or_null_initializer(field) {
+        return true;
+    }
+    use crate::native_throwable_constructor_operation::{self, ConstructorStateRole, NativeThrowableConstructorStateSelection};
+    use crate::original_java_authority::OriginalExecutableContext;
+    let Some((scope, expr)) = prepared.zip(field.initializer.as_ref()) else {
+        return false;
+    };
+    let Ok(Some(selected)) = scope.new_selection_for_type(owner, expr) else {
+        return false;
+    };
+    let owned_field = matches!(
+        selected.original_selection().context(),
+        OriginalExecutableContext::FieldInitializer { field: selected_field, .. }
+            if field.original_type_use.as_ref().map(|origin| origin.declaration()) == Some(selected_field)
+    );
+    owned_field && provisional_throwable_initializer(field, facts)
+        && matches!(
+            native_throwable_constructor_operation::select(&selected, facts, representations.world_plan()),
+            NativeThrowableConstructorStateSelection::Operation(operation)
+                if matches!(operation.role(), ConstructorStateRole::DefaultOpenCause | ConstructorStateRole::MessageOpenCause)
+        )
+}
+
+fn nullable_preparation_type(
+    shape: &crate::slot_shape::RustSlotShape,
+    facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+) -> Option<crate::rust_ir::RustType> {
+    if shape.ownership != crate::slot_shape::OwnershipShape::Owned
+        || !matches!(shape.java_ty, JavaType::Nullable(_))
+    {
+        return None;
+    }
+    let rust = crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+        shape, facts, representations,
+    );
+    matches!(rust, crate::rust_ir::RustType::Option(_)).then_some(rust)
+}
+
+fn completed_reference_field_storage(
+    owner: &TypeDecl,
+    program: &Program,
+    facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+    signatures: &crate::signature::SignaturePlan,
+    prepared: Option<&crate::original_string_type_binding::PreparedConstructorBodyScope<'_>>,
+) -> bool {
+    for member in &owner.members {
+        let Member::Field(field) = member else { continue; };
+        if !reference_field(field) {
+            continue;
+        }
+        let Some(shape) = signatures.field_shape_for_declared_field(owner, field) else {
+            return false;
+        };
+        let Some(rust) = nullable_preparation_type(shape, facts, representations) else {
+            return false;
+        };
+        if !selected_reference_field_initializer_supported(field, owner, facts, representations, prepared)
+            || !absent_or_null_initializer(field)
+                && rust != crate::rust_ir::RustType::Option(Box::new(
+                    crate::rust_ir::RustType::Named("JavaException".into()),
+                ))
+        {
+            return false;
+        }
+    }
+    // A flattened child's emitted field is a distinct physical solver slot,
+    // even when inferred from the same inherited Java field declaration.
+    let declarations = types(program);
+    crate::inherited_members::inherited_instance_fields_for_type(owner, program)
+        .iter()
+        .filter(|field| reference_field(field.field()))
+        .all(|inherited| {
+            let Some(declaring) = declaration(&declarations, inherited.declaring_type()) else {
+                return false;
+            };
+            let declared = signatures.field_shape_for_declared_field(declaring, inherited.field())
+                .and_then(|shape| nullable_preparation_type(shape, facts, representations));
+            let copied = signatures.exact_emitted_field_shape(&owner.name, inherited.rust_name())
+                .and_then(|shape| nullable_preparation_type(shape, facts, representations));
+            declared.is_some() && copied == declared
+        })
+}
+
 fn source_admitted(ty: &TypeDecl, facts: &FactSet, program: &Program, symbols: &crate::resolve::SourceSymbols) -> bool {
     if ty.kind != TypeKind::Class
         || !ty.type_params.is_empty()
@@ -305,19 +421,23 @@ fn source_admitted(ty: &TypeDecl, facts: &FactSet, program: &Program, symbols: &
             f.modifiers.contains(&Modifier::Static)
                 || (matches!(f.ty, JavaType::Primitive(_))
                     && f.initializer.as_ref().is_none_or(expression_supported))
+                || (reference_field(f)
+                    && (absent_or_null_initializer(f) || provisional_throwable_initializer(f, facts)))
         }
         Member::InstanceInitializer(i) => body_supported(i.body()) || initializer_operations_supported(program, ty, i, facts, symbols, None, &mut Vec::new()),
         Member::Unsupported { .. } => false,
-        Member::Method(m) => {
-            m.type_params.is_empty() && m.body.as_ref().is_some_and(body_supported)
-        }
+        // Method bodies retain their ordinary callable emission and effect
+        // checks. Only the constructor and member initialization above run
+        // in a replayed frame. A native call in a sibling's ordinary method
+        // cannot dispose of this construction proof.
+        Member::Method(m) => m.type_params.is_empty() && m.body.is_some(),
         _ => true,
     })
 }
 
 /// Only the exact current prepared-source lease may issue an owning family.
 /// This first contract admits noarg named nongeneric source chains with Java
-/// primitive defaults. Missing/default/native/generic competitors are declined.
+/// defaults. Reference fields stay provisional through the signature solve.
 pub(crate) fn plan(
     program: &Program,
     facts: &FactSet,
@@ -506,7 +626,23 @@ pub(crate) fn plan(
                             && m.params.len() == args.len()
                     })
                     .collect::<Vec<_>>();
-                if !matches!(matches.as_slice(),[m] if !m.modifiers.iter().any(|v|matches!(v,Modifier::Static|Modifier::Private|Modifier::Final)))
+                let [method] = matches.as_slice() else {
+                    operations_supported = false;
+                    return;
+                };
+                if method.modifiers.contains(&Modifier::Static)
+                    || method.modifiers.contains(&Modifier::Final)
+                {
+                    operations_supported = false;
+                    return;
+                }
+                // A private instance call uses its lexical ancestor's body
+                // on the most-derived slots. It must not enter virtual dispatch.
+                if method.modifiers.contains(&Modifier::Private)
+                    && (!std::ptr::eq(declaring, *ancestor)
+                        || method.body.is_none()
+                        || !method.params.iter().map(|p| &p.ty)
+                            .eq(selected.arg_target_types.iter()))
                 {
                     operations_supported = false;
                 }
@@ -631,8 +767,11 @@ pub(crate) fn plan(
                 .map(|t| Snapshot(Arc::new((**t).clone())))
                 .collect(),
         };
-        let native_pending = family.iter().any(|ty| ty.members.iter().any(|member|
-            matches!(member, Member::InstanceInitializer(init) if !body_supported(init.body()))));
+        let native_pending = family.iter().any(|ty| ty.members.iter().any(|member| match member {
+            Member::InstanceInitializer(init) => !body_supported(init.body()),
+            Member::Field(field) => reference_field(field),
+            _ => false,
+        }));
         if native_pending { result.pending_native.insert(child.name.clone(), receipt); }
         else { result.receipts.insert(child.name.clone(), receipt); }
     }
@@ -640,11 +779,23 @@ pub(crate) fn plan(
 }
 
 impl ConstructionHeaderPlan {
+    /// This demand owns no replay permission. It requests Java's preparation
+    /// value before the finalized field ABI and initializer are certified.
+    pub(crate) fn needs_nullable_reference_storage(&self, owner: &TypeDecl, field: &FieldDecl) -> bool {
+        reference_field(field)
+            && owner.members.iter().any(|member| matches!(member, Member::Field(actual) if actual == field))
+            && self.pending_native.values().chain(self.receipts.values()).any(|receipt|
+                receipt.snapshots.iter().any(|snapshot| snapshot.0.as_ref() == owner))
+    }
+
     pub(crate) fn complete_native_operations(
         &mut self, program: &Program, facts: &FactSet,
         representations: &crate::representation::RepresentationPlan,
         signatures: &crate::signature::SignaturePlan,
+        prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
     ) -> Vec<String> {
+        let constructor_scope = prepared
+            .and_then(|prepared| prepared.constructor_body_scope(program).ok().flatten());
         let symbols = crate::resolve::source_symbols_from_program(program);
         let all = types(program);
         let pending = std::mem::take(&mut self.pending_native);
@@ -653,10 +804,14 @@ impl ConstructionHeaderPlan {
             let mut witnesses = Vec::new();
             let accepted = receipt.matches_current(program)
                 && receipt.owners().all(|wire| representations.current_source_owner_in_program(wire, facts, program).is_some())
-                && receipt.owners().all(|wire| declaration(&all, wire).is_some_and(|ty| ty.members.iter().all(|member| match member {
-                    Member::InstanceInitializer(init) if !body_supported(init.body()) => initializer_operations_supported(program, ty, init, facts, &symbols, Some((representations, signatures)), &mut witnesses),
-                    _ => true,
-                })));
+                && receipt.owners().all(|wire| declaration(&all, wire).is_some_and(|ty| {
+                    completed_reference_field_storage(
+                        ty, program, facts, representations, signatures, constructor_scope.as_ref(),
+                    ) && ty.members.iter().all(|member| match member {
+                        Member::InstanceInitializer(init) if !body_supported(init.body()) => initializer_operations_supported(program, ty, init, facts, &symbols, Some((representations, signatures)), &mut witnesses),
+                        _ => true,
+                    })
+                }));
             if accepted { receipt.native_operations = witnesses; self.receipts.insert(owner, receipt); }
             else { refused.push(owner); }
         }

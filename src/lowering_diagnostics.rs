@@ -51,6 +51,21 @@ pub fn collect_lowering_diagnostic_plans(
     signatures: &SignaturePlan,
     control_flow_plans: &[MethodControlFlowPlan],
 ) -> Vec<LoweringDiagnosticPlan> {
+    collect_lowering_diagnostic_plans_for_emission_stage(
+        program, support_local_type_program, facts, representations, signatures,
+        control_flow_plans, true,
+    )
+}
+
+pub(crate) fn collect_lowering_diagnostic_plans_for_emission_stage(
+    program: &Program,
+    support_local_type_program: &Program,
+    facts: &FactSet,
+    representations: &RepresentationPlan,
+    signatures: &SignaturePlan,
+    control_flow_plans: &[MethodControlFlowPlan],
+    include_hierarchy: bool,
+) -> Vec<LoweringDiagnosticPlan> {
     let mut diagnostics = Vec::new();
     diagnostics.extend(facts.diagnostics().into_iter().map(|diagnostic| {
         let (code, message) = diagnostic.into_parts();
@@ -58,7 +73,9 @@ pub fn collect_lowering_diagnostic_plans(
     }));
     diagnostics.extend(
         representations
-            .diagnostics_for_program_with_anonymous_context(program, support_local_type_program)
+            .diagnostics_for_program_at_emission_stage(
+                program, support_local_type_program, include_hierarchy,
+            )
             .into_iter()
             .map(|diagnostic| {
                 LoweringDiagnosticPlan::new(

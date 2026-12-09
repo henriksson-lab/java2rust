@@ -163,6 +163,7 @@ pub struct ObjectHierarchyEdgeDiagnosticInput {
     declared_implements: Vec<String>,
     edges: Vec<ObjectHierarchyEdge>,
     represented_super_names: BTreeSet<String>,
+    checked_interface_representation: Option<(BTreeSet<String>, bool)>,
 }
 
 impl ObjectHierarchyEdgeDiagnosticInput {
@@ -179,7 +180,21 @@ impl ObjectHierarchyEdgeDiagnosticInput {
             declared_implements,
             edges,
             represented_super_names,
+            checked_interface_representation: None,
         }
+    }
+
+    pub(crate) fn with_checked_interface_representation(
+        mut self, names: BTreeSet<String>, emitted: bool,
+    ) -> Self {
+        self.checked_interface_representation = Some((names, emitted));
+        self
+    }
+
+    fn interface_is_represented(&self, name: &str) -> bool {
+        self.checked_interface_representation.as_ref()
+            .filter(|(names, _)| names.contains(name))
+            .map_or_else(|| self.represented_super_names.contains(name), |(_, emitted)| *emitted)
     }
 }
 
@@ -1596,7 +1611,7 @@ pub fn object_hierarchy_edge_diagnostic_policy(
                 .flatten()
                 .map(String::as_str),
         )
-        .filter(|interface_name| !input.represented_super_names.contains(*interface_name))
+        .filter(|interface_name| !input.interface_is_represented(interface_name))
         .map(str::to_string)
         .collect::<Vec<_>>();
     if !unsupported_interfaces.is_empty() {
@@ -1609,6 +1624,40 @@ pub fn object_hierarchy_edge_diagnostic_policy(
         .map(|outcome| render_hierarchy_edge_diagnostic_outcome(&input.type_name, outcome))
         .collect();
     HierarchyEdgeDiagnosticPolicy::new(input.type_name, outcomes, diagnostics)
+}
+
+#[cfg(test)]
+#[test]
+fn checked_interface_emission_controls_only_its_own_edge() {
+    let edge_names = BTreeSet::from(["Checksum".to_string()]);
+    let inputs = |baseline_represents_checksum| ObjectHierarchyEdgeDiagnosticInput::new(
+        "Provider".to_string(),
+        Some("Parent".to_string()),
+        vec!["Checksum".to_string(), "Other".to_string()],
+        vec![
+            ObjectHierarchyEdge::new("Parent".to_string(), "Provider".to_string(), ObjectHierarchyEdgeKind::Extends),
+            ObjectHierarchyEdge::new("Checksum".to_string(), "Provider".to_string(), ObjectHierarchyEdgeKind::Implements),
+            ObjectHierarchyEdge::new("Other".to_string(), "Provider".to_string(), ObjectHierarchyEdgeKind::Implements),
+        ],
+        if baseline_represents_checksum { edge_names.clone() } else { BTreeSet::new() },
+    );
+    let causes = |baseline, emitted| object_hierarchy_edge_diagnostic_policy(
+        inputs(baseline).with_checked_interface_representation(edge_names.clone(), emitted),
+    );
+    assert_eq!(
+        causes(false, true).outcomes(),
+        &[
+            HierarchyEdgeDiagnosticOutcome::UnsupportedInheritance,
+            HierarchyEdgeDiagnosticOutcome::UnsupportedInterfaceImpl { interfaces: vec!["Other".into()] },
+        ],
+    );
+    assert_eq!(
+        causes(true, false).outcomes(),
+        &[
+            HierarchyEdgeDiagnosticOutcome::UnsupportedInheritance,
+            HierarchyEdgeDiagnosticOutcome::UnsupportedInterfaceImpl { interfaces: vec!["Checksum".into(), "Other".into()] },
+        ],
+    );
 }
 
 fn render_hierarchy_edge_diagnostic_outcome(

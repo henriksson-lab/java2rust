@@ -274,6 +274,100 @@
       "production_dependencies": [],
       "scope": "Complete Hex class, its seven production dependencies and both package metadata files; ten-file incremental slice, not whole Commons Codec acceptance.",
       "translator_baseline": "pending authenticated baseline and generated-code entry audit"
+    },
+    {
+      "id": "commons-codec-crc-1.17.1",
+      "checkout": ".tmp/corpus-sweep-candidates/commons-codec-1.17.1",
+      "repository": "https://github.com/apache/commons-codec.git",
+      "tag": "rel/commons-codec-1.17.1",
+      "commit": "965109705c5236b05011e1c45f47d991abfa521e",
+      "source_files": [
+        "src/main/java/org/apache/commons/codec/digest/PureJavaCrc32.java",
+        "src/main/java/org/apache/commons/codec/digest/PureJavaCrc32C.java",
+        "src/main/java/org/apache/commons/codec/digest/package-info.java"
+      ],
+      "own_files": 3,
+      "closure_files": 3,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "scope": "PureJavaCrc32 and PureJavaCrc32C, including digest package metadata",
+      "translator_baseline": "pending authenticated Native baseline and generated-code entry audit"
+    },
+    {
+      "id": "commons-io-charset-2.16.1",
+      "checkout": ".tmp/corpus-sweep-candidates/commons-io-2.16.1",
+      "repository": "https://github.com/apache/commons-io.git",
+      "tag": "rel/commons-io-2.16.1",
+      "commit": "290d72eda9152d1e11b79d48453908ff3f6b9897",
+      "source_files": [
+        "src/main/java/org/apache/commons/io/charset/CharsetDecoders.java",
+        "src/main/java/org/apache/commons/io/charset/CharsetEncoders.java",
+        "src/main/java/org/apache/commons/io/charset/package-info.java"
+      ],
+      "own_files": 3,
+      "closure_files": 3,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "scope": "Complete org.apache.commons.io.charset package and metadata",
+      "translator_baseline": "pending authenticated Native baseline and generated-code entry audit"
+    },
+    {
+      "id": "commons-lang-mutable-object-3.17.0",
+      "checkout": ".tmp/corpus-sweep-candidates/commons-lang-3.17.0",
+      "repository": "https://github.com/apache/commons-lang.git",
+      "tag": "rel/commons-lang-3.17.0",
+      "commit": "29ccc7665f3bc5d84155a3092ab2209a053324e6",
+      "source_files": [
+        "src/main/java/org/apache/commons/lang3/mutable/Mutable.java",
+        "src/main/java/org/apache/commons/lang3/mutable/MutableObject.java",
+        "src/main/java/org/apache/commons/lang3/mutable/package-info.java"
+      ],
+      "own_files": 3,
+      "closure_files": 3,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "ISO-8859-1",
+      "scope": "MutableObject and the Mutable interface, including mutable package metadata",
+      "translator_baseline": "pending authenticated Native baseline and generated-code entry audit"
+    },
+    {
+      "id": "commons-lang-fluent-bit-set-3.17.0",
+      "checkout": ".tmp/corpus-sweep-candidates/commons-lang-3.17.0",
+      "repository": "https://github.com/apache/commons-lang.git",
+      "tag": "rel/commons-lang-3.17.0",
+      "commit": "29ccc7665f3bc5d84155a3092ab2209a053324e6",
+      "source_files": [
+        "src/main/java/org/apache/commons/lang3/util/FluentBitSet.java",
+        "src/main/java/org/apache/commons/lang3/util/package-info.java"
+      ],
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "ISO-8859-1",
+      "scope": "Complete org.apache.commons.lang3.util package and metadata",
+      "translator_baseline": "pending authenticated Native baseline and generated-code entry audit"
+    },
+    {
+      "id": "commons-text-double-format-1.12.0",
+      "checkout": ".tmp/corpus-sweep-candidates/commons-text-1.12.0",
+      "repository": "https://github.com/apache/commons-text.git",
+      "tag": "rel/commons-text-1.12.0",
+      "commit": "2c2d0818b0540c59f055f5174db51d0574af46da",
+      "source_files": [
+        "src/main/java/org/apache/commons/text/numbers/DoubleFormat.java",
+        "src/main/java/org/apache/commons/text/numbers/ParsedDecimal.java",
+        "src/main/java/org/apache/commons/text/numbers/package-info.java"
+      ],
+      "own_files": 3,
+      "closure_files": 3,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "ISO-8859-1",
+      "scope": "Complete org.apache.commons.text.numbers package and metadata",
+      "translator_baseline": "pending authenticated Native baseline and generated-code entry audit"
     }
   ],
   "non_commons_reserve": [

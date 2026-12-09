@@ -2394,6 +2394,12 @@ fn representation_for_strategy_with_external_final_facade_policy(
     provenance: FactProvenance,
     facts: &EffectiveFacts<'_>,
 ) -> ObjectRepresentation {
+    if matches!(type_name, crate::class_initialization::CHECKSUM_OWNER | "Checksum")
+        && crate::native_operation_backend::default_owner(type_name, facts.base_facts())
+        && crate::native_checksum_plan::backend_selected(facts.base_facts())
+    {
+        return ObjectRepresentation::ConcreteStruct;
+    }
     if facts.native_file_input_stream_reference_carrier(&JavaType::Named {
         name: type_name.to_string(), args: Vec::new(),
     }) || facts.native_input_stream_reference_environment(&JavaType::Named {
@@ -3009,14 +3015,29 @@ impl RepresentationPlan {
             .then_some((first, variant))
     }
 
-    /// Finish only pending native initializer recipes after physical local slots
+    pub(crate) fn construction_needs_nullable_reference_field(
+        &self, owner: &TypeDecl, field: &crate::java_ir::FieldDecl,
+    ) -> bool {
+        !self.world_plan().is_jvm()
+            && self.construction_headers.needs_nullable_reference_storage(owner, field)
+    }
+
+    /// Finish only pending native initializer recipes after physical slots
     /// have been solved. Provisional layout demand cannot answer receipt queries.
     pub(crate) fn complete_construction_headers(
         &mut self, program: &Program, facts: &FactSet,
         signatures: &crate::signature::SignaturePlan,
     ) {
+        self.complete_construction_headers_with_original_types(program, facts, signatures, None);
+    }
+
+    pub(crate) fn complete_construction_headers_with_original_types(
+        &mut self, program: &Program, facts: &FactSet,
+        signatures: &crate::signature::SignaturePlan,
+        prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
+    ) {
         let mut headers = std::mem::take(&mut self.construction_headers);
-        let refused = headers.complete_native_operations(program, facts, self, signatures);
+        let refused = headers.complete_native_operations(program, facts, self, signatures, prepared);
         self.construction_headers = headers;
         for owner in refused {
             self.diagnostics.push(RepresentationDiagnostic::new(
@@ -3580,6 +3601,12 @@ impl RepresentationPlan {
         program: &Program,
         anonymous_context: &Program,
     ) -> Vec<RepresentationDiagnostic> {
+        self.diagnostics_for_program_at_emission_stage(program, anonymous_context, true)
+    }
+
+    pub(crate) fn diagnostics_for_program_at_emission_stage(
+        &self, program: &Program, anonymous_context: &Program, include_hierarchy: bool,
+    ) -> Vec<RepresentationDiagnostic> {
         // These diagnostics describe Native layout and trait products. The JVM
         // owns that storage/inheritance; its member and body checks are separate.
         if self.world_plan.is_jvm() { return Vec::new(); }
@@ -3587,8 +3614,7 @@ impl RepresentationPlan {
             .iter()
             .cloned()
             .chain(
-                all_types(program)
-                    .into_iter()
+                include_hierarchy.then(|| all_types(program)).into_iter().flatten()
                     .flat_map(|ty| self.diagnostics_for_type(ty)),
             )
             .chain(anonymous_class_diagnostics_with_plan(
@@ -3597,6 +3623,25 @@ impl RepresentationPlan {
                 Some(self),
             ))
             .collect()
+    }
+
+    pub(crate) fn hierarchy_diagnostics_after_source_emission(
+        &self,
+        program: &Program,
+        checksum_edges: &[(crate::native_checksum_plan::SourceChecksumInterfaceEdge, bool)],
+    ) -> Vec<RepresentationDiagnostic> {
+        if self.world_plan.is_jvm() { return Vec::new(); }
+        all_types(program).into_iter().flat_map(|ty| {
+            let mut input = self.hierarchy_edge_diagnostic_input(ty);
+            let mut matching = checksum_edges.iter().filter(|(edge, _)| edge.matches(ty));
+            if let Some((edge, emitted)) = matching.next() {
+                let names = edge.names().map(str::to_owned).collect();
+                input = input.with_checked_interface_representation(
+                    names, *emitted && matching.next().is_none(),
+                );
+            }
+            object_hierarchy_edge_diagnostic_policy(input).into_diagnostics()
+        }).collect()
     }
 
     pub fn diagnostics_for_type(&self, ty: &TypeDecl) -> Vec<RepresentationDiagnostic> {

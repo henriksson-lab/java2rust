@@ -13,6 +13,7 @@ mod jvm_assignment_boundary;
 mod jvm_operation_plan;
 mod native_url_constructor;
 mod native_coder_value_provider;
+mod native_checksum_plan;
 mod native_charset_coder_provider;
 mod jvm_existing_receiver;
 mod jvm_constructor_actions;
@@ -1918,7 +1919,9 @@ fn build_batch_translation_context_with_world(
     if !world.is_jvm() {
         representations.source_generic_allocations = signature_plan.source_generic_allocations.clone();
         representations.install_hierarchy_products(&support_program, &signature_plan);
-        representations.complete_construction_headers(&support_program, &semantic.facts, &signature_plan);
+        representations.complete_construction_headers_with_original_types(
+        &support_program, &semantic.facts, &signature_plan, source_symbols.prepared_original_type_replay(),
+    );
         representations.record_certified_flattened_state_base_edges_with_signatures(&support_program, &summary_program, &semantic.facts, &signature_plan);
         source_interface_projection::publish_with_signature_context_and_emission_plan(
             &support_program, &summary_program, &mut semantic.facts,
@@ -2487,7 +2490,9 @@ fn translate_parsed_source_with_context(
     ).into_parts().0;
     representations.source_generic_allocations = signatures.source_generic_allocations.clone();
     representations.install_hierarchy_products(support_program, &signatures);
-    representations.complete_construction_headers(&semantic_program, &semantic.facts, &signatures);
+    representations.complete_construction_headers_with_original_types(
+        &semantic_program, &semantic.facts, &signatures, source_symbols.prepared_original_type_replay(),
+    );
     representations.record_certified_flattened_state_base_edges_with_signatures(support_program, summary_program, &semantic.facts, &signatures);
     source_interface_projection::publish_with_signature_context_and_emission_plan(
         support_program, summary_program, &mut semantic.facts,

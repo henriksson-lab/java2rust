@@ -188,7 +188,7 @@ fn selected_implicit_super_replay_keeps_payload_mode_and_real_parent_effect_with
 }
 
 #[test]
-fn unsupported_field_deferred_execution_and_private_parent_receiver_decline_replay() {
+fn unsupported_field_deferred_execution_declines_replay() {
     // These are genuine source operation boundaries, not missing-name guesses.
     let deferred = crate::parser::parse_java_source(
         "class P {int x=call(()->1);static int call(java.util.function.IntSupplier f){return f.getAsInt();}}",
@@ -235,17 +235,81 @@ fn unsupported_field_deferred_execution_and_private_parent_receiver_decline_repl
             .is_none(),
         "native primitive signature is not a source effect body"
     );
-    let build = prepared(
-        "class Host {static Parent saved;static class Parent {Parent(){saved=this;read();}private int read(){return 1;}}static class Child extends Parent {Child(){super();}int read(){return 2;}}}",
+}
+
+#[test]
+fn private_ancestor_calls_keep_their_lexical_owner_in_implicit_child_construction() {
+    let source = "
+        class Host {
+            static class Parent {
+                int state = 3;
+                Parent() { updateHidden(); this.updateHidden(); }
+                private void updateHidden() { state = state * 10 + 4; }
+            }
+            static final class Child extends Parent {
+                int observed;
+                { observed = state + 1; }
+                void updateHidden() { state = 99; }
+            }
+        }";
+    let build = prepared(source);
+    let context = &build.context;
+    let program = &context.support_program;
+    let child = owner(program, "Host.Child");
+    let parent = owner(program, "Host.Parent");
+    assert!(sole_zeroarg_constructor(child).is_some_and(|constructor| constructor.is_none()));
+    assert!(context.representations.construction_header_birth(
+        child, &context.semantic.facts, program
+    ));
+    assert_eq!(
+        context.representations
+            .construction_replay_parents(child, &context.semantic.facts, program)
+            .expect("exact lexical ancestor replay"),
+        [parent.name.clone()]
     );
-    let c = &build.context;
-    let child = owner(&c.support_program, "Host.Child");
-    assert!(
-        c.representations
-            .construction_replay_parents(child, &c.semantic.facts, &c.support_program)
-            .is_none(),
-        "a private parent operation is not a virtual carrier call capability"
-    );
+}
+
+#[test]
+fn ordinary_native_buffer_call_in_final_sibling_preserves_constructor_replay() {
+    let build = prepared(r#"
+        import java.nio.ByteBuffer;
+        class Host {
+            static class Parent {
+                int state;
+                Parent() { write(); }
+                private void write() { state = 3; }
+            }
+            static final class Noisy extends Parent {
+                int after(ByteBuffer buffer) { return buffer.position(); }
+            }
+            static final class Quiet extends Parent {}
+        }
+    "#);
+    let context = &build.context;
+    let program = &context.support_program;
+    let parent = owner(program, "Host.Parent");
+    let noisy = owner(program, "Host.Noisy");
+    let method = noisy.members.iter().find_map(|member| match member {
+        Member::Method(method) if method.name == "after" => Some(method),
+        _ => None,
+    }).expect("actual ordinary method");
+    assert!(matches!(
+        method.body.as_ref().unwrap().statements.as_slice(),
+        [Stmt::Return(Some(Expr::Call { name, resolved: None, .. }))] if name == "position"
+    ));
+
+    for name in ["Host.Noisy", "Host.Quiet"] {
+        let child = owner(program, name);
+        assert!(context.representations.construction_header_birth(
+            child, &context.semantic.facts, program,
+        ), "{name}");
+        assert_eq!(
+            context.representations.construction_replay_parents(
+                child, &context.semantic.facts, program,
+            ).expect("actual lexical ancestor replay"),
+            [parent.name.clone()],
+        );
+    }
 }
 
 #[test]
@@ -334,7 +398,7 @@ fn owned_initializer_native_collection_calls_keep_real_unresolved_metadata_and_e
     provisional.complete_construction_headers(current,&build.context.semantic.facts,&crate::signature::SignaturePlan::default());
     assert!(!provisional.construction_header_birth(child,&build.context.semantic.facts,current));
     assert!(provisional.diagnostics_for_program(current).iter().any(|d|d.code()=="unsupported_construction_initializer_operation"),"missing actual locals must emit explicit Unsupported despite provisional hierarchy layout");
-    let refused=candidate.complete_native_operations(current,&build.context.semantic.facts,&build.context.representations,&build.context.signatures);
+    let refused=candidate.complete_native_operations(current,&build.context.semantic.facts,&build.context.representations,&build.context.signatures,symbols.prepared_original_type_replay());
     assert!(refused.is_empty(),"{refused:?}");
     assert!(candidate.receipts.contains_key(&child.name));
     assert!(build.context.representations.construction_header_birth(child,&build.context.semantic.facts,current));
@@ -342,7 +406,7 @@ fn owned_initializer_native_collection_calls_keep_real_unresolved_metadata_and_e
     fn mutate(types:&mut[TypeDecl]) { for ty in types { for member in &mut ty.members { match member {Member::InstanceInitializer(init)=>init.body_mut().statements.clear(),Member::Type(child)=>mutate(std::slice::from_mut(child)),_=>{}} } } }
     mutate(&mut changed.types);
     let mut stale=plan(current,&build.context.semantic.facts,&aliases);
-    assert!(!stale.complete_native_operations(&changed,&build.context.semantic.facts,&build.context.representations,&build.context.signatures).is_empty());
+    assert!(!stale.complete_native_operations(&changed,&build.context.semantic.facts,&build.context.representations,&build.context.signatures,symbols.prepared_original_type_replay()).is_empty());
     assert!(!stale.receipts.contains_key(&child.name));
     let copied=init.clone();
     assert!(symbols.construction_initializer_type_env(parent,&copied,current).is_none(),"detached initializer cannot borrow its copied origin");

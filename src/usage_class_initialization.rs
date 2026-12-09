@@ -7,6 +7,13 @@ use super::*;
 pub(crate) enum NativeInitializationDependency {
     CharsetBaseBootstrap,
     CharsetCoderBaseBootstrap(crate::native_charset_coder_provider::Kind),
+    ChecksumBootstrap,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum InitializationStep {
+    Source(String),
+    Native(NativeInitializationDependency),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -14,8 +21,7 @@ pub(super) struct InitializationEffects {
     owners: HashMap<String, CallableKey>,
     pub(super) ensures: HashSet<CallableKey>,
     pub(super) unresolved: HashMap<String,String>,
-    dependencies: HashMap<String,Vec<String>>,
-    native_dependencies: HashMap<String,Vec<NativeInitializationDependency>>,
+    dependencies: HashMap<String, Vec<InitializationStep>>,
     bodies: HashMap<String,CallableKey>,
 }
 pub(crate) fn ensure_key(owner: &TypeDecl) -> CallableKey {
@@ -26,11 +32,13 @@ fn types(program: &Program) -> Vec<&TypeDecl> {
     let mut out=vec![]; for ty in &program.types {visit(ty,&mut out);} out
 }
 impl InitializationEffects {
-    pub(super) fn dependencies_for(&self, owner: &str) -> &[String] {
+    pub(super) fn dependencies_for(&self, owner: &str) -> &[InitializationStep] {
         self.dependencies.get(owner).map(Vec::as_slice).unwrap_or(&[])
     }
-    pub(super) fn native_dependencies_for(&self, owner: &str) -> &[NativeInitializationDependency] {
-        self.native_dependencies.get(owner).map(Vec::as_slice).unwrap_or(&[])
+    pub(super) fn uses_checksum_bootstrap(&self) -> bool {
+        self.dependencies.values().flatten().any(|step| {
+            matches!(step, InitializationStep::Native(NativeInitializationDependency::ChecksumBootstrap))
+        })
     }
     pub(super) fn required(&self, owner: &str) -> bool { self.owners.contains_key(owner) }
     pub(super) fn owner_key(&self,owner:&str)->Option<&CallableKey>{self.owners.get(owner)}
@@ -48,7 +56,7 @@ impl InitializationEffects {
             result.unresolved.insert("<constant-frame>".into(),format!("unproved SOURCE constant frame: {reason}"));
         }
         let owners=types(program);
-        let mut dependencies=HashMap::<String,Vec<String>>::new();
+        let mut dependencies = HashMap::<String, Vec<InitializationStep>>::new();
         let mut required=HashSet::new();
         for owner in &owners {
             match crate::class_initialization::requires_initialization_with_constants(owner, constants) {
@@ -74,12 +82,23 @@ impl InitializationEffects {
                             Some(kind) => NativeInitializationDependency::CharsetCoderBaseBootstrap(kind),
                             None => NativeInitializationDependency::CharsetBaseBootstrap,
                         };
-                        result.native_dependencies.entry(owner.name.clone()).or_default()
-                            .push(bootstrap);
+                        dependencies.entry(owner.name.clone()).or_default()
+                            .push(InitializationStep::Native(bootstrap));
                         continue;
                     }
                     match dependency {
-                        Dependency::SourceSuperclass(parent)|Dependency::DefaultMethodInterface(parent)=>dependencies.entry(owner.name.clone()).or_default().push(parent.name.clone()),
+                        Dependency::SourceSuperclass(parent) | Dependency::DefaultMethodInterface(parent) => {
+                            dependencies.entry(owner.name.clone()).or_default()
+                                .push(InitializationStep::Source(parent.name.clone()));
+                        }
+                        Dependency::ExternalDefaultMethodInterface(name)
+                            if name == crate::class_initialization::CHECKSUM_OWNER =>
+                        {
+                            required.insert(owner.name.clone());
+                            dependencies.entry(owner.name.clone()).or_default().push(
+                                InitializationStep::Native(NativeInitializationDependency::ChecksumBootstrap),
+                            );
+                        }
                         Dependency::ExternalSuperclass(name)|Dependency::ExternalDefaultMethodInterface(name)=>{
                             if crate::class_initialization::native_prerequisite_is_ready(&name)
                                 || crate::class_initialization::native_prerequisite_has_empty_initializer_with_facts(&name,facts)
@@ -96,7 +115,13 @@ impl InitializationEffects {
         }
         loop {
             let before=required.len();
-            for(owner,parents)in &dependencies {if parents.iter().any(|p|required.contains(p)){required.insert(owner.clone());}}
+            for (owner, parents) in &dependencies {
+                if parents.iter().any(|step| {
+                    matches!(step, InitializationStep::Source(parent) if required.contains(parent))
+                }) {
+                    required.insert(owner.clone());
+                }
+            }
             if before==required.len(){break;}
         }
         for owner in owners {if required.contains(&owner.name) {
@@ -112,8 +137,12 @@ pub(super) fn install_plan_edges(graph:&mut CallGraph){
         if let Some(body)=graph.initialization.bodies.get(&owner){
             graph.nodes.insert(body.clone());graph.edges.push(CallGraphEdge{caller:key.clone(),callee:body.clone(),kind:CallGraphEdgeKind::DirectMethodCall});
         }
-        for parent in graph.initialization.dependencies.get(&owner).into_iter().flatten(){
-            if let Some(parent)=graph.initialization.owners.get(parent){graph.edges.push(CallGraphEdge{caller:key.clone(),callee:parent.clone(),kind:CallGraphEdgeKind::ClassInitialization});}
+        for step in graph.initialization.dependencies_for(&owner) {
+            if let InitializationStep::Source(parent) = step
+                && let Some(parent) = graph.initialization.owners.get(parent)
+            {
+                graph.edges.push(CallGraphEdge{caller:key.clone(),callee:parent.clone(),kind:CallGraphEdgeKind::ClassInitialization});
+            }
         }
     }
 }

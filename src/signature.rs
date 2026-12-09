@@ -2942,6 +2942,15 @@ fn solve_signature_round_with_protocol_items(
         );
         merge_support_context_nullability_constraints(&mut constraints, support_constraints);
     }
+    if !representations.world_plan().is_jvm() {
+        let declarations = crate::native_checksum_plan::retained_source_array_methods(
+            support_program,
+            facts,
+            prepared,
+            emission,
+        );
+        seed_native_checksum_array_parameters(declarations, &mut constraints);
+    }
     // Imported context call boundaries intentionally drop other allocation
     // observations. Re-seed the same SOURCE type-level ABI before graph/SCC
     // construction so all units agree on the primitive array header contract.
@@ -3530,6 +3539,44 @@ fn seed_native_spliterator_overrides(program:&Program,facts:&FactSet,usage:&Usag
                 _=>{},
             }
         }
+    }
+}
+
+fn seed_native_checksum_array_parameters(
+    declarations: Vec<(&TypeDecl, &MethodDecl)>,
+    constraints: &mut SignatureConstraintState,
+) {
+    for (owner, method) in declarations {
+        let key = MethodKey::source_method(owner, method);
+        let Some(parameter) = constraints
+            .methods
+            .get_mut(&key)
+            .and_then(|method| method.params.first_mut())
+        else {
+            continue;
+        };
+        // The interface forwards a nullable Java array reference. A slice
+        // inferred from a particular body loses null, identity, and retention.
+        // The synchronized allocation matches ByteBuffer's backing array.
+        retain_non_ownership_view_constraints(parameter);
+        retain_only_storage_nullability(parameter, NullabilityState::MaybeNull);
+        parameter.retain(|constraint| {
+            !matches!(
+                constraint,
+                SignatureConstraint::RequiredDispatch(_) | SignatureConstraint::ApiOwnedFallback
+            )
+        });
+        push_unique_signature_constraints(parameter, &owned_native_signature_constraints());
+        push_unique_signature_constraints(
+            parameter,
+            &[
+                SignatureConstraint::RequiredDispatch(DispatchShape::Concrete),
+                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                SignatureConstraint::RequiredNativeAllocation(
+                    crate::storage_strategy::StoragePlacement::new(true, true, true),
+                ),
+            ],
+        );
     }
 }
 
@@ -22366,17 +22413,15 @@ fn collect_type_signature_constraints(
                 constraints
                     .field_java_types
                     .insert(FieldKey::source_field(ty, field), field.ty.clone());
-                constraints.fields.insert(
-                    FieldKey::source_field(ty, field),
-                    field_shape_constraints_with_usage_and_declared_source_types(
-                        ty,
-                        field,
-                        usage,
-                        facts,
-                        declared_source_types,
-                        &constraints.source_field_constants,
-                    ),
+                let mut field_requirements = field_shape_constraints_with_usage_and_declared_source_types(
+                    ty, field, usage, facts, declared_source_types, &constraints.source_field_constants,
                 );
+                if representations.is_some_and(|plan| plan.construction_needs_nullable_reference_field(ty, field)) {
+                    push_unique_signature_constraints(&mut field_requirements, &[
+                        SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                    ]);
+                }
+                constraints.fields.insert(FieldKey::source_field(ty, field), field_requirements);
                 #[cfg(test)]
                 rng_stream_diagnostics::record_initial(
                     &ty.name, &field.name, &field.ty,
@@ -22572,6 +22617,7 @@ fn collect_type_signature_constraints(
                                 facts,
                                 declared_source_types,
                                 &constraints.source_field_constants,
+                                representations,
                             ),
                         locals,
                         receiver: receiver_constraints_with_facts_or_usage(
@@ -23415,7 +23461,7 @@ pub(crate) fn typed_source_method_return_nullability_constraints(
     method: &MethodDecl,
     facts: &FactSet,
 ) -> Vec<SignatureConstraint> {
-    typed_source_method_return_nullability_constraints_with_active_calls(ty, method, facts, &[], &SignatureSourceConstants::UnownedCompatibility)
+    typed_source_method_return_nullability_constraints_with_active_calls(ty, method, facts, &[], &SignatureSourceConstants::UnownedCompatibility, None)
 }
 
 fn typed_source_method_return_nullability_constraints_with_active_calls(
@@ -23424,6 +23470,7 @@ fn typed_source_method_return_nullability_constraints_with_active_calls(
     facts: &FactSet,
     active_calls: &[SourceReturnNullabilityCallKey],
     constants: &SignatureSourceConstants,
+    representations: Option<&RepresentationPlan>,
 ) -> Vec<SignatureConstraint> {
     let Some(body) = &method.body else {
         return Vec::new();
@@ -23434,7 +23481,9 @@ fn typed_source_method_return_nullability_constraints_with_active_calls(
     }
     let mut active_calls = active_calls.to_vec();
     active_calls.push(key);
-    let ctx = SourceReturnNullabilityContext::for_method_with_constants(ty, method, body, facts, active_calls, constants);
+    let ctx = SourceReturnNullabilityContext::for_method_with_constants(
+        ty, method, body, facts, active_calls, constants, representations,
+    );
     source_method_return_nullability_constraints_with_context(method, Some(&ctx))
 }
 
@@ -23583,7 +23632,7 @@ fn same_type_source_call_nullability_state(
     expr: &Expr,
     facts: &FactSet,
 ) -> Option<NullabilityState> {
-    same_type_source_call_nullability_state_with_active_calls(ty, current_method, expr, facts, &[], &SignatureSourceConstants::UnownedCompatibility)
+    same_type_source_call_nullability_state_with_active_calls(ty, current_method, expr, facts, &[], &SignatureSourceConstants::UnownedCompatibility, None)
 }
 
 fn same_type_source_call_nullability_state_with_active_calls(
@@ -23593,6 +23642,7 @@ fn same_type_source_call_nullability_state_with_active_calls(
     facts: &FactSet,
     active_calls: &[SourceReturnNullabilityCallKey],
     constants: &SignatureSourceConstants,
+    representations: Option<&RepresentationPlan>,
 ) -> Option<NullabilityState> {
     let Expr::Call {
         receiver,
@@ -23625,6 +23675,7 @@ fn same_type_source_call_nullability_state_with_active_calls(
             facts,
             active_calls,
             constants,
+            representations,
         )
         .into_iter()
         .find_map(|constraint| match constraint {
@@ -23643,6 +23694,7 @@ fn source_return_nullability_call_key(method: &MethodDecl) -> SourceReturnNullab
 struct SourceReturnNullabilityContext<'a> {
     owner: &'a TypeDecl,
     constants: &'a SignatureSourceConstants,
+    representations: Option<&'a RepresentationPlan>,
     current_method: &'a MethodDecl,
     type_name: &'a str,
     declared_return_type: &'a JavaType,
@@ -23661,12 +23713,13 @@ impl<'a> SourceReturnNullabilityContext<'a> {
         facts: &'a FactSet,
         active_calls: Vec<SourceReturnNullabilityCallKey>,
     ) -> Self {
-        Self::for_method_with_constants(ty, method, body, facts, active_calls, &SignatureSourceConstants::UnownedCompatibility)
+        Self::for_method_with_constants(ty, method, body, facts, active_calls, &SignatureSourceConstants::UnownedCompatibility, None)
     }
 
     fn for_method_with_constants(
         ty: &'a TypeDecl, method: &'a MethodDecl, body: &Block, facts: &'a FactSet,
         active_calls: Vec<SourceReturnNullabilityCallKey>, constants: &'a SignatureSourceConstants,
+        representations: Option<&'a RepresentationPlan>,
     ) -> Self {
         let mut field_names = HashSet::new();
         let mut binding_types = method
@@ -23708,6 +23761,7 @@ impl<'a> SourceReturnNullabilityContext<'a> {
         Self {
             owner: ty,
             constants,
+            representations,
             current_method: method,
             type_name: &ty.name,
             declared_return_type: &method.return_type,
@@ -23762,6 +23816,8 @@ impl<'a> SourceReturnNullabilityContext<'a> {
         if declared.is_some_and(|field| {
             self.constants.reference_field_requires_prepared_null(self.owner, field)
                 || constructor_reference_field_needs_null_storage(self.type_name, field, self.facts)
+                || self.representations.is_some_and(|plan|
+                    plan.construction_needs_nullable_reference_field(self.owner, field))
         }) {
             // A method may run through a published partial receiver. Reads
             // follow physical storage even when completed constructors prove
@@ -23812,6 +23868,7 @@ impl<'a> SourceReturnNullabilityContext<'a> {
             self.facts,
             &self.active_calls,
             self.constants,
+            self.representations,
         ) {
             return Some(state);
         }
@@ -27473,6 +27530,82 @@ fn next_local_binding_id(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_checksum_selected_array_slots_replace_payload_loans() {
+        use super::*;
+
+        let parsed = crate::parser::parse_java_source(
+            "class Selected {
+                public void update(byte[] bytes, int off, int len) { bytes[off] = 1; }
+                public void update(byte[] bytes) { bytes[0] = 2; }
+            }
+            class Unrelated {
+                public void update(byte[] bytes, int off, int len) { bytes[off] = 3; }
+            }",
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let program = &resolved.program;
+        let semantic = crate::semantic_analysis::analyze_program(
+            program,
+            &resolved.facts,
+            &crate::stdlib::rust_stdlib_signature_facts(),
+        );
+        let facts = &semantic.facts;
+        let representations = crate::representation::plan_representations(program, facts);
+        let mut constraints = collect_signature_constraints_with_representations(
+            program, &representations, &semantic.usage, facts,
+        );
+        let selected = &program.types[0];
+        let unrelated = &program.types[1];
+        let Member::Method(unrelated_method) = &unrelated.members[0] else {
+            panic!("unrelated byte-array overload");
+        };
+        let unrelated_key = MethodKey::source_method(unrelated, unrelated_method);
+        let original_unrelated = constraints.methods[&unrelated_key].params.clone();
+        let methods = selected
+            .members
+            .iter()
+            .filter_map(|member| match member {
+                Member::Method(method) => Some((selected, method)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(methods.len(), 2);
+        let bulk_key = MethodKey::source_method(selected, methods[0].1);
+        let original_bounds = constraints.methods[&bulk_key].params[1..].to_vec();
+        for (owner, method) in &methods {
+            let slot = &constraints.methods[&MethodKey::source_method(owner, method)].params[0];
+            assert!(slot.contains(&SignatureConstraint::RequiredOwnership(
+                OwnershipShape::MutableBorrow
+            )));
+        }
+
+        seed_native_checksum_array_parameters(methods.clone(), &mut constraints);
+        assert_eq!(constraints.methods[&unrelated_key].params, original_unrelated);
+        assert_eq!(constraints.methods[&bulk_key].params[1..], original_bounds);
+        let plan = build_signature_plan_from_constraints(
+            program, program, &representations, &constraints, 0, Vec::new(), facts, &semantic.usage,
+        );
+        for (owner, method) in methods {
+            let shape = plan.required_method_signature(owner, method).params()[0].shape();
+            assert_eq!(shape.ownership, OwnershipShape::Owned);
+            assert_eq!(shape.dispatch, DispatchShape::Concrete);
+            assert_eq!(shape.view, ViewShape::Native);
+            assert_eq!(
+                shape.optional_element_type(),
+                Some(JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte)))),
+            );
+            assert_eq!(
+                shape.native_allocation,
+                crate::storage_strategy::StoragePlacement::new(true, true, true),
+            );
+            let key = JavaCallableKey::source_method_for_type(owner, method);
+            let caller_shape = plan.methods_by_java_key.get(&key).unwrap().params()[0].shape();
+            assert_eq!(shape, caller_shape);
+        }
+    }
+
     mod stored_reference_array_return_contracts {
         use super::super::*;
         use crate::slot_shape::ViewShape;
@@ -42422,12 +42555,13 @@ fn method_return_shape_constraints_with_declared_source_types(
     facts: &FactSet,
     declared_source_types: &HashSet<String>,
 ) -> Vec<SignatureConstraint> {
-    method_return_shape_constraints_with_constant_context(ty, method, usage, facts, declared_source_types, &SignatureSourceConstants::UnownedCompatibility)
+    method_return_shape_constraints_with_constant_context(ty, method, usage, facts, declared_source_types, &SignatureSourceConstants::UnownedCompatibility, None)
 }
 
 fn method_return_shape_constraints_with_constant_context(
     ty: &TypeDecl, method: &MethodDecl, usage: &UsageFacts, facts: &FactSet,
     declared_source_types: &HashSet<String>, constants: &SignatureSourceConstants,
+    representations: Option<&RepresentationPlan>,
 ) -> Vec<SignatureConstraint> {
     if method.body.is_none()
         && !method.modifiers.contains(&Modifier::Abstract)
@@ -42519,7 +42653,9 @@ fn method_return_shape_constraints_with_constant_context(
     });
     let returns_call_result_alias = method_returns_local_initialized_from_call(method);
     let typed_return_nullability =
-        typed_source_method_return_nullability_constraints_with_active_calls(ty, method, facts, &[], constants);
+        typed_source_method_return_nullability_constraints_with_active_calls(
+            ty, method, facts, &[], constants, representations,
+        );
     let flow_return_nullability = if boundary_kind == Some(SignatureBoundaryKind::PublicApi) {
         nullable_storage_constraints(&typed_return_nullability)
     } else {

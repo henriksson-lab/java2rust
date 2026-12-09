@@ -4,6 +4,12 @@ mod native_reflection_emission;
 mod native_coder_values;
 #[path = "lower_native_charset_coders.rs"]
 mod native_charset_coders;
+#[path = "lower_native_checksum_calls.rs"]
+pub(crate) mod native_checksum_calls;
+#[path = "lower_native_checksum_source_view.rs"]
+mod checksum_source_view;
+#[path = "lower_native_checksum_source_emission.rs"]
+mod checksum_source_emission;
 #[path = "lower_jvm_component.rs"]
 mod jvm_component_emission;
 #[path = "lower_jvm_world_ops.rs"]
@@ -344,7 +350,9 @@ use crate::javalibs::{
 };
 use crate::loop_lowering::{assemble_for_loop, assignment_condition_loop, continue_with_updates};
 use crate::loop_plan::{ForBodyStmtPlan, WhileStmtPlan, plan_for_body_stmt, plan_while_stmt};
-use crate::lowering_diagnostics::{LoweringDiagnosticPlan, collect_lowering_diagnostic_plans};
+use crate::lowering_diagnostics::{
+    LoweringDiagnosticPlan, collect_lowering_diagnostic_plans_for_emission_stage,
+};
 use crate::method_reference_lowering::{
     method_reference_expr, typed_single_input_method_reference_callback_expr,
     typed_single_input_method_reference_callback_expr_with_facts,
@@ -1219,13 +1227,14 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     let source_context_fallback_signature_cache = SourceContextFallbackSignatureCache::default();
     let external_index = facts.external_lookup_index();
     push_lowering_diagnostic_plans(
-        collect_lowering_diagnostic_plans(
+        collect_lowering_diagnostic_plans_for_emission_stage(
             program,
             support_local_type_program,
             facts,
             representations,
             signatures,
             control_flow_plans,
+            false,
         ),
         &mut diagnostics,
     );
@@ -1241,6 +1250,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         .map(|diagnostic| format!("{}: {}", diagnostic.code(), diagnostic.message()))
         .collect::<Vec<_>>();
     if !native_contract_failures.is_empty() {
+        push_hierarchy_diagnostics_after_source_emission(
+            program, representations, &[], &mut diagnostics,
+        );
         return LoweredProgram::new(
             RustFile {
                 items: vec![RustItem::Raw(format!(
@@ -1479,6 +1491,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     }
     let mut user_file = RustFile::default();
     let mut source_equals_emissions = Vec::new();
+    let mut checksum_edges = Vec::new();
 
     let suppressed_nested_type_simple_aliases =
         suppressed_nested_type_simple_aliases(program, &local_types);
@@ -1503,7 +1516,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             continue;
         }
         let local_ty=published.unwrap_or(candidate);
-        lower_type(
+        lower_type_with_emission(
             program,
             local_ty,
             &mut user_file,
@@ -1511,10 +1524,11 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             ctx,
             &suppressed_nested_type_simple_aliases,
             &mut source_equals_emissions,
+            &mut checksum_edges,
         );
     }
     for ty in &program.types {
-        lower_type(
+        lower_type_with_emission(
             program,
             ty,
             &mut user_file,
@@ -1522,8 +1536,12 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             ctx,
             &suppressed_nested_type_simple_aliases,
             &mut source_equals_emissions,
+            &mut checksum_edges,
         );
     }
+    push_hierarchy_diagnostics_after_source_emission(
+        program, representations, &checksum_edges, &mut diagnostics,
+    );
     record_lowering_profile_phase(profile_lowering, &mut profile_phase_start, "source_types");
     let occupied_inherent_methods = occupied_inherent_methods_for_items(&user_file.items);
     let mut fallback_program = program.clone();
@@ -1660,7 +1678,13 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     file.items
         .push(java_semantic_hash_collection_support_item());
     file.items.push(java_arrays_set_all_support_item());
+    let uses_checksum_bootstrap = ctx.call_graph.uses_checksum_bootstrap();
+    let uses_native_checksum = uses_checksum_bootstrap
+        || crate::stdlib::program_mentions_java_type(program, "Checksum")
+        || (context_sources_are_emitted
+            && crate::stdlib::program_mentions_java_type(support_local_type_program, "Checksum"));
     if callable_context.exceptions.emits_support_item()
+        || uses_native_checksum
         || uses_splittable_random
         || uses_number_reference_runtime
         || facts.java_string_identity_representation
@@ -1688,6 +1712,10 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         file.items
             .push(java_exception_support_item_with_facts(ctx.facts));
     }
+    if uses_native_checksum {
+        file.items.push(RustItem::Raw(include_str!("java_checksum_initialization.rs").into()));
+        file.items.push(RustItem::Raw(include_str!("java_checksum.rs").into()));
+    }
     if facts.java_string_identity_representation {
         file.items.push(java_string_identity_support_item());
     }
@@ -1709,7 +1737,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
                         || plan.selected_operation(crate::java_spliterator_plan::SpliteratorOperation::Split).is_some()))
         });
     let uses_java_platform_facades = !declares_java_platform_facade_shadow
-        && (typed_text_support || uses_source_spliterator_runtime
+        && (uses_native_checksum || typed_text_support || uses_source_spliterator_runtime
             || program_uses_java_platform_facades(program)
             || crate::stdlib::program_mentions_java_type(program, "DecimalFormat")
             || (context_sources_are_emitted
@@ -3386,6 +3414,20 @@ fn source_object_fallback_method_name_is_generated(name: &str) -> bool {
     matches!(name, "to_string" | "get_class")
 }
 
+fn push_hierarchy_diagnostics_after_source_emission(
+    program: &Program,
+    representations: &RepresentationPlan,
+    checksum_edges: &[(crate::native_checksum_plan::SourceChecksumInterfaceEdge, bool)],
+    diagnostics: &mut DiagnosticBag,
+) {
+    for diagnostic in representations.hierarchy_diagnostics_after_source_emission(program, checksum_edges) {
+        diagnostics.push(
+            crate::diagnostics::Severity::Unsupported, diagnostic.code(),
+            diagnostic.message().to_string(), None,
+        );
+    }
+}
+
 fn push_lowering_diagnostic_plans(
     diagnostic_plans: Vec<LoweringDiagnosticPlan>,
     diagnostics: &mut DiagnosticBag,
@@ -4149,6 +4191,7 @@ fn imported_static_owner_type_name(import: &ImportDecl) -> Option<String> {
     (!owner.is_empty()).then(|| owner.to_string())
 }
 
+#[cfg(test)]
 fn lower_type(
     program: &Program,
     ty: &TypeDecl,
@@ -4158,6 +4201,24 @@ fn lower_type(
     suppressed_nested_type_simple_aliases: &HashSet<String>,
     source_equals_emissions: &mut Vec<SourceObjectEqualsEmission>,
 ) {
+    lower_type_with_emission(
+        program, ty, file, diagnostics, ctx,
+        suppressed_nested_type_simple_aliases, source_equals_emissions, &mut Vec::new(),
+    );
+}
+
+fn lower_type_with_emission(
+    program: &Program,
+    ty: &TypeDecl,
+    file: &mut RustFile,
+    diagnostics: &mut DiagnosticBag,
+    ctx: LowerCtx,
+    suppressed_nested_type_simple_aliases: &HashSet<String>,
+    source_equals_emissions: &mut Vec<SourceObjectEqualsEmission>,
+    checksum_edges: &mut Vec<(crate::native_checksum_plan::SourceChecksumInterfaceEdge, bool)>,
+) {
+    let checksum_edge = checksum_source_emission::diagnostic_edge(ty, ctx);
+    let mut checksum_adapter_emitted = false;
     let runtime_builder = crate::runtime_support::FragmentBuilder::new(ctx.runtime_frame);
     let runtime_fragments = &runtime_builder;
     let mut native_reflection_publication = false;
@@ -4176,7 +4237,7 @@ fn lower_type(
     let mut profile_phase_start = std::time::Instant::now();
     for member in &ty.members {
         if let Member::Type(nested) = member {
-            lower_type(
+            lower_type_with_emission(
                 program,
                 nested,
                 file,
@@ -4184,6 +4245,7 @@ fn lower_type(
                 ctx,
                 suppressed_nested_type_simple_aliases,
                 source_equals_emissions,
+                checksum_edges,
             );
             if let Some(item) =
                 nested_type_simple_alias_item(nested, suppressed_nested_type_simple_aliases)
@@ -4576,6 +4638,13 @@ fn lower_type(
     }
     if let Some(inventory) = protocol_callables.as_ref() {
         let _number_access = source_number_access::append(ty, ctx, inventory, file, runtime_fragments);
+        match checksum_source_emission::append(ty, ctx, inventory, file, runtime_fragments) {
+            Ok(emitted) => checksum_adapter_emitted = emitted,
+            Err(reason) => {
+                diagnostics.error("unsupported_source_checksum", reason.clone());
+                file.items.push(RustItem::Raw(compile_error_item_text(&reason)));
+            }
+        }
     }
     if let Some(inventory) = protocol_callables.as_ref()
         && let Some(item) = source_native_spliterator_impl_item(ty, ctx, inventory, runtime_fragments)
@@ -4684,6 +4753,9 @@ fn lower_type(
     );
 
     })();
+    if let Some(edge) = checksum_edge {
+        checksum_edges.push((edge, checksum_adapter_emitted));
+    }
     file.items.extend(native_reflection_emission::source_items_with_publication(ty, ctx, native_reflection_publication));
     runtime_builder.finish_into_file(file);
     runtime_value
@@ -4716,6 +4788,11 @@ fn source_hierarchy_dispatch_items_for_type(ty: &TypeDecl, ctx: LowerCtx) -> Vec
         Some(*ctx.callable_analysis),
      runtime_fragments) {
         items.push(RustItem::Raw(item));
+    }
+    match checksum_source_emission::family_view(ty, ctx) {
+        Ok(Some(item)) => items.push(item),
+        Ok(None) => {}
+        Err(reason) => items.push(RustItem::Raw(compile_error_item_text(&reason))),
     }
     items
 
@@ -7877,32 +7954,30 @@ fn class_init_function_for_type(ty: &TypeDecl, ctx: LowerCtx) -> Option<RustFunc
             "missing solved SOURCE initialization callable",
         )));
     } else {
-        // This finite native dependency is the direct platform superclass.
-        // Java initializes it before default-method SOURCE interfaces.
-        for dependency in ctx.call_graph.class_initialization_native_dependencies(&ty.name) {
-            use crate::native_charset_coder_provider::Kind::{Decoder, Encoder};
-            use crate::usage::NativeInitializationDependency::{CharsetBaseBootstrap, CharsetCoderBaseBootstrap};
-            let bootstrap = match dependency {
-                CharsetBaseBootstrap => "java_charset_base_ensure_initialized",
-                CharsetCoderBaseBootstrap(Encoder) => "java_charset_encoder_base_ensure_initialized",
-                CharsetCoderBaseBootstrap(Decoder) => "java_charset_decoder_base_ensure_initialized",
+        use crate::native_charset_coder_provider::Kind::{Decoder, Encoder};
+        use crate::usage::{InitializationStep, NativeInitializationDependency::*};
+        for step in ctx.call_graph.class_initialization_steps(&ty.name) {
+            let function = match step {
+                InitializationStep::Native(dependency) => RustExpr::path([match dependency {
+                    CharsetBaseBootstrap => "java_charset_base_ensure_initialized",
+                    CharsetCoderBaseBootstrap(Encoder) => "java_charset_encoder_base_ensure_initialized",
+                    CharsetCoderBaseBootstrap(Decoder) => "java_charset_decoder_base_ensure_initialized",
+                    ChecksumBootstrap => "java_checksum_ensure_initialized",
+                }]),
+                InitializationStep::Source(dependency) => {
+                    if !ctx.call_graph.class_initialization_required(dependency) { continue; }
+                    let Some(parent) = emitted_source_type_for_fallibility_lookup(dependency, ctx) else {
+                        initializer_body.push(RustStmt::Expr(crate::unsupported::compile_error_expr(
+                            &format!("missing selected SOURCE initialization prerequisite {dependency}"),
+                        )));
+                        continue;
+                    };
+                    owner_associated_path_projection(&source_static_owner_use_name(parent, ctx), CLASS_INIT_NAME)
+                }
             };
-            initializer_body.push(RustStmt::Expr(RustExpr::Try(Box::new(function_call_projection(
-                RustExpr::path([bootstrap]), Vec::new(),
-            )))));
-        }
-        for dependency in ctx.call_graph.class_initialization_dependencies(&ty.name) {
-            if !ctx.call_graph.class_initialization_required(dependency) { continue; }
-            if let Some(parent) = emitted_source_type_for_fallibility_lookup(dependency, ctx) {
-                initializer_body.push(RustStmt::Expr(RustExpr::Try(Box::new(function_call_projection(
-                    owner_associated_path_projection(&source_static_owner_use_name(parent, ctx), CLASS_INIT_NAME),
-                    Vec::new(),
-                )))));
-            } else {
-                initializer_body.push(RustStmt::Expr(crate::unsupported::compile_error_expr(
-                    &format!("missing selected SOURCE initialization prerequisite {dependency}"),
-                )));
-            }
+            initializer_body.push(RustStmt::Expr(RustExpr::Try(Box::new(
+                function_call_projection(function, Vec::new())
+            ))));
         }
         if let Some(method) = crate::class_initialization::initializer(ty) {
             let call = function_call_projection(
@@ -13527,6 +13602,21 @@ fn wrap_bare_shared_constructor_for_assignment_slot(
     value
 }
 
+fn wrap_selected_source_constructor_carrier(
+    constructed: RustExpr,
+    owner: &str,
+    owns_header: bool,
+    ctx: LowerCtx<'_>,
+) -> RustExpr {
+    if owns_header {
+        crate::call_lowering::wrap_source_hierarchy_carrier_constructor_handle(
+            constructed, owner, ctx.representations,
+        )
+    } else {
+        wrap_source_hierarchy_carrier_value(constructed, owner, ctx.representations)
+    }
+}
+
 fn shared_assignment_slot_storage_placement(
     shape: &RustSlotShape,
     ctx: LowerCtx,
@@ -16522,7 +16612,7 @@ fn source_super_constructor_fields_and_trailing<'a>(
                 .map(|stmt| substitute_source_constructor_param_stmt_vars_by_name_compat(stmt, &super_bindings))
                 .collect() }),
             lexical_declaring_type: Some(super_ty),
-            initializer_scope: false,
+            initializer_field: None,
         }).chain(trailing.into_iter().skip(child_prefix_len)).collect::<Vec<_>>()
     } else {
         trailing
@@ -18324,14 +18414,23 @@ fn delegated_constructor_trailing_can_throw(
         DelegatedConstructorTrailingStmt::OwnedStatement {
             stmt,
             lexical_declaring_type,
-            ..
+            initializer_field,
         } => {
+            let field_returns_result = match (lexical_declaring_type, initializer_field) {
+                (Some(owner), Some(field)) => ctx.callable_analysis.callable_returns_result(
+                    &crate::usage::CallableKey::FieldInitializer {
+                        type_name: crate::java_signature::JavaOwnerKey::source_type(owner),
+                        field_name: field.name.clone(),
+                    },
+                ),
+                _ => false,
+            };
             let lexical_ctx = LowerCtx {
                 lowering_inherited_method_body: lexical_declaring_type.is_some(),
                 inherited_method_declaring_type: *lexical_declaring_type,
                 ..ctx
             };
-            delegated_constructor_trailing_stmt_can_throw(stmt, env, lexical_ctx)
+            field_returns_result || delegated_constructor_trailing_stmt_can_throw(stmt, env, lexical_ctx)
         }
     })
 }
@@ -18431,7 +18530,7 @@ fn lower_constructor_completion_phase(
             let name = reserved_names.fresh_local_name("__java_constructor_parent_view");
             phase_env.insert_local_shape(name.clone(), target.clone());
             reserved_names.insert_local_shape(name.clone(), target);
-            prefix.push(RustStmt::Let { mutable: false, name: name.clone(), ty: None,
+            prefix.push(RustStmt::Let { mutable: true, name: name.clone(), ty: None,
                 value: Some(function_call_projection(RustExpr::Path(constructor.split("::").map(str::to_string).collect()),
                     vec![apply_clone_projection(RustExpr::Var(handle.into()))])) });
             view_name = Some(name);
@@ -18515,6 +18614,16 @@ fn lower_delegated_constructor_trailing_stmts(
             ));
             continue;
         }
+        if let DelegatedConstructorTrailingStmt::OwnedStatement {
+            lexical_declaring_type: Some(owner),
+            initializer_field: Some(field),
+            ..
+        } = stmt {
+            body.push(lower_replayed_instance_field_initializer(
+                ty, owner, field, &local_env, ctx, returns_result,
+            ));
+            continue;
+        }
         let source_stmt = match stmt {
             DelegatedConstructorTrailingStmt::Statement { stmt } => Some(*stmt),
             DelegatedConstructorTrailingStmt::OwnedStatement { stmt, .. } => Some(stmt),
@@ -18522,7 +18631,7 @@ fn lower_delegated_constructor_trailing_stmts(
         };
         if let Some(source_stmt) = source_stmt {
             if let DelegatedConstructorTrailingStmt::OwnedStatement {
-                stmt: Stmt::Block(phase), lexical_declaring_type: Some(declaring), initializer_scope: false,
+                stmt: Stmt::Block(phase), lexical_declaring_type: Some(declaring), initializer_field: None,
             } = stmt {
                 let phase = lower_constructor_completion_phase(phase, &local_env, LowerCtx {
                     lowering_inherited_method_body: true,
@@ -18546,32 +18655,6 @@ fn lower_delegated_constructor_trailing_stmts(
                 },
                 _ => ctx,
             };
-            if matches!(
-                stmt,
-                DelegatedConstructorTrailingStmt::OwnedStatement {
-                    initializer_scope: true,
-                    ..
-                }
-            ) {
-                let mut initializer_env = constructor_initializer_scope_env(&local_env,lexical_ctx.constructor_virtual_view);
-                let initializer_ctx = LowerCtx {
-                    control_completion: None,
-        constructor_virtual_view: lexical_ctx.constructor_virtual_view,
-                    completion_boundary: None,
-                    current_constructor_decl: None,
-                    current_local_shapes: &[],
-                    ..lexical_ctx
-                };
-                body.extend(lower_delegated_constructor_trailing_plain_stmt(
-                    ty,
-                    source_stmt,
-                    &future_reads,
-                    &mut initializer_env,
-                    initializer_ctx,
-                    returns_result,
-                ));
-                continue;
-            }
             body.extend(lower_delegated_constructor_trailing_plain_stmt(
                 ty,
                 source_stmt,
@@ -18593,6 +18676,69 @@ fn lower_delegated_constructor_trailing_stmts(
         }
     }
     body
+}
+
+fn lower_replayed_instance_field_initializer<'a>(
+    ty: &'a TypeDecl,
+    owner: &'a TypeDecl,
+    field: &'a FieldDecl,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'a>,
+    returns_result: bool,
+) -> RustStmt {
+    let inherited = ty.name != owner.name;
+    let storage_name = if inherited {
+        let Some(name) = inherited_field_storage_rust_name(ty, owner, &field.name, ctx) else {
+            return expr_stmt(crate::unsupported::compile_error_expr(
+                "replayed instance initializer is missing its inherited field storage",
+            ));
+        };
+        name
+    } else {
+        source_instance_field_rust_name_for_type(ty, &field.name)
+    };
+    let shape = ctx.signatures.required_field_shape(&ty.name, &storage_name);
+    let value = field.initializer.as_ref().expect("replayed field initializer");
+    let plan = ConstructorFieldValuePlan::FieldInitializer {
+        field_name: field.name.clone(),
+        value,
+        shape: shape.clone(),
+    };
+    let lexical_ctx = LowerCtx {
+        constructor_frame_owner: Some(ty),
+        inherited_method_declaring_type: inherited.then_some(owner),
+        lowering_inherited_method_body: inherited,
+        current_initializer_type_scope: None,
+        current_stmt: None,
+        result_propagation_mode: if returns_result {
+            ResultPropagationMode::Propagate
+        } else {
+            ctx.result_propagation_mode
+        },
+        ..ctx
+    };
+    let (field_env, field_ctx) = constructor_field_value_scope(&plan, env, lexical_ctx);
+    if field.original_type_use.is_some()
+        && !field_ctx.current_field_initializer.is_some_and(|(actual_owner, actual_field)| {
+            std::ptr::eq(actual_owner, owner) && std::ptr::eq(actual_field, field)
+        })
+    {
+        return expr_stmt(crate::unsupported::compile_error_expr(
+            "replayed instance initializer lost its exact source declaration",
+        ));
+    }
+    let lowered = lower_self_dependent_constructor_field_value(value, &shape, &field_env, field_ctx);
+    let target = constructor_self_field_projection_for_ctx(&storage_name, ctx);
+    if ctx.current_self_handle.is_some() {
+        // Finish evaluation and propagate failures before borrowing the owner
+        // for its field write. The initializer may read or publish that owner.
+        ordered_assignment_block_stmt(vec![
+            ordered_assignment_let_stmt(ORDERED_ASSIGNMENT_VALUE_TEMP, lowered),
+            assignment_stmt(target, ordered_assignment_value_temp_expr()),
+        ])
+    } else {
+        assignment_stmt(target, lowered)
+    }
 }
 
 fn learn_delegated_constructor_trailing_stmt_shapes(
@@ -18858,6 +19004,11 @@ fn lower_delegated_constructor_trailing_stmt(
                 returns_result,
             )
         }
+        DelegatedConstructorTrailingStmt::OwnedStatement {
+            lexical_declaring_type: Some(owner),
+            initializer_field: Some(field),
+            ..
+        } => vec![lower_replayed_instance_field_initializer(ty, owner, field, env, ctx, returns_result)],
         DelegatedConstructorTrailingStmt::OwnedStatement {
             stmt,
             lexical_declaring_type,
@@ -41822,6 +41973,7 @@ fn lower_expr_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value, _)) = native_checksum_calls::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_charset_coders::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_coder_values::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_charset_text::lower(expr, env, ctx, refinements) { return value; }
@@ -44466,15 +44618,20 @@ fn lower_new_expr_variant_with_staged_qualifier(
             // only then apply the representation wrapper.
             let source_constructor_result =
                 planned_source_constructor_expr_returns_result(ty, args, resolved, env, ctx);
-            let mut lowered = if source_constructor_result == Some(true) {
+            let carrier_owner = concrete_java_type_name(&target.owner_shape().java_ty);
+            let owns_header = constructor_expr_targets_source_type(ty, resolved.as_ref(), ctx)
+                && carrier_owner.and_then(|owner| {
+                    emitted_source_type_for_fallibility_lookup(owner, ctx)
+                }).is_some_and(|owner| source_constructor_owns_canonical_header(owner, ctx));
+            let mut lowered = if source_constructor_result == Some(true) || owns_header {
                 let constructed = apply_new_target_with_facts(&target, rust_args, ctx.facts);
-                let constructed = apply_result_value_policy_from_ctx(constructed, ctx);
-                if let Some(owner_name) = concrete_java_type_name(&target.owner_shape().java_ty) {
-                    wrap_source_hierarchy_carrier_value(
-                        constructed,
-                        owner_name,
-                        ctx.representations,
-                    )
+                let constructed = if source_constructor_result == Some(true) {
+                    apply_result_value_policy_from_ctx(constructed, ctx)
+                } else {
+                    constructed
+                };
+                if let Some(owner_name) = carrier_owner {
+                    wrap_selected_source_constructor_carrier(constructed, owner_name, owns_header, ctx)
                 } else {
                     constructed
                 }
@@ -57835,7 +57992,11 @@ fn current_local_is_proven_non_null(value: &Expr, env: &ShapeEnv, ctx: LowerCtx)
 }
 
 fn current_instance_field_is_proven_non_null(value: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
-    if bare_local_name_shadows_field(value, env) {
+    if bare_local_name_shadows_field(value, env)
+        || current_instance_field_shape_with_env(value, env, ctx).is_some_and(|shape| {
+            shape.optional_element_type().is_some()
+        })
+    {
         return false;
     }
     let Some(type_name) = ctx.current_type else {
@@ -71729,6 +71890,7 @@ fn preferred_planned_or_external_call_result_shape(
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
     if let Some(actual) = native_charset_builtin::shape(expr, ctx) { return Some(actual); }
+    if let Some(actual) = native_checksum_calls::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_charset_coders::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_coder_values::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_charset_text::shape(expr, env, ctx) { return Some(actual); }
@@ -71846,6 +72008,7 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = native_checksum_calls::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_charset_coders::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_coder_values::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_charset_builtin::shape(expr, ctx) { return actual; }
@@ -74565,6 +74728,7 @@ fn source_method_transitively_needs_outer_handle(
     crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
         native_receiver_needs_owner |= crate::resolve::resolved_native_object_super_text_call(expr, ctx.facts);
         native_receiver_needs_owner |= crate::native_throwable_text_operation::current_receiver_needs_owner(expr, ctx.facts);
+        native_receiver_needs_owner |= native_checksum_calls::current_receiver_needs_owner(expr, ctx);
         native_receiver_needs_owner |= native_charset_coders::current_receiver_needs_owner(expr, method_owner, ctx);
     });
     let direct = captures_receiver
@@ -98173,6 +98337,14 @@ fn lower_expr_for_slot_with_refinements_impl(
         return value;
     }
     if let Some(value) = source_throwable_upcast::lower(expr, env, &slot, ctx, refinements) { return value; }
+    if let Some((value, actual)) = native_checksum_calls::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some(target) = slot_target_shape(&slot)
+        && let Some((value, actual)) = checksum_source_view::lower_for_slot(expr, env, ctx, refinements, &target)
+    {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some(value) = lower_source_number_for_slot(expr, env, &slot, ctx, refinements) { return value; }
     if let Expr::Call { receiver, name, args, .. } = expr
         && let Some(value) = lower_native_number_call(receiver.as_deref(), name, args, env, ctx)
@@ -103105,7 +103277,9 @@ fn lower_selected_source_constructor_for_concrete_slot(
     } else {
         lowered
     };
-    let lowered = wrap_source_hierarchy_carrier_value(lowered, type_name, ctx.representations);
+    let lowered = wrap_selected_source_constructor_carrier(
+        lowered, type_name, source_constructor_owns_canonical_header(source_ty, ctx), ctx,
+    );
     let mut actual = value_shape_for_java_type(ctx.representations, constructed_ty.clone());
     let mut lowered = lowered;
     // Nullability wraps the reference, not the freshly allocated source
@@ -162376,3 +162550,7 @@ mod native_array_clone_staging_contracts;
 #[cfg(test)]
 #[path = "lower_source_receiver_staging_contracts.rs"]
 mod source_receiver_staging_contracts;
+
+#[cfg(test)]
+#[path = "lower_native_checksum_contracts.rs"]
+mod native_checksum_contracts;

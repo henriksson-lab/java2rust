@@ -81,6 +81,7 @@ pub enum FallibilityReason {
     /// Checked native Spliterator operations can reject null receivers,
     /// actions or provider callbacks; they need no fabricated SOURCE callee.
     NativeSpliteratorCallThrow,
+    NativeChecksumCallThrow,
     NativeNumericTextThrow,
     /// Compiler-provided enum lookup rejects unknown names and null inputs.
     EnumLookupThrow,
@@ -820,6 +821,38 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
         entry.returns_result = true;
         if !entry.reasons.contains(&FallibilityReason::NativeThrowableVirtualTextThrow) {
             entry.reasons.push(FallibilityReason::NativeThrowableVirtualTextThrow);
+        }
+    }
+    if prepared.is_some()
+        && !representations.is_some_and(|plan| plan.world_plan().is_jvm())
+        && (call_graph.uses_checksum_bootstrap() || crate::stdlib::program_mentions_java_type(program, "Checksum"))
+    {
+        let selects_checksum = |expr: &Expr| {
+            crate::lower::native_checksum_calls::checked_original_operation(expr, prepared, facts).is_some()
+        };
+        for key in shaped_immediate_effect_callables_with_return(
+            program, facts, signatures, representations, selects_checksum, None,
+            |body, env, ctx, locals, signatures, _| {
+                let learn = |stmt: &Stmt, env: &mut crate::expr_shape::ShapeEnv| {
+                    crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, signatures, Some(ctx));
+                };
+                let expression = |expr: &Expr, _: &crate::expr_shape::ShapeEnv| {
+                    let mut found = false;
+                    crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
+                        found |= selects_checksum(node);
+                    });
+                    found
+                };
+                block_has_unhandled_expression_effect(body, env, &ExpressionEffect {
+                    expression: &expression,
+                    handles: &|types| catches_intrinsic_exception(types, "Throwable"),
+                    learn: Some(&learn),
+                })
+            },
+        ) {
+            let entry = callables.entry(key).or_default();
+            entry.returns_result = true;
+            entry.reasons.push(FallibilityReason::NativeChecksumCallThrow);
         }
     }
     for key in shaped_immediate_effect_callables(

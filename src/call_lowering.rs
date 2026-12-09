@@ -3711,6 +3711,25 @@ pub(crate) fn wrap_source_hierarchy_carrier_value(
     owner_name: &str,
     representations: &RepresentationPlan,
 ) -> RustExpr {
+    wrap_source_hierarchy_constructor_payload(constructed, owner_name, representations, false)
+}
+
+/// A source constructor with an owning publication contract has already
+/// allocated this header. Only select the exact class's carrier variant.
+pub(crate) fn wrap_source_hierarchy_carrier_constructor_handle(
+    handle: RustExpr,
+    owner_name: &str,
+    representations: &RepresentationPlan,
+) -> RustExpr {
+    wrap_source_hierarchy_constructor_payload(handle, owner_name, representations, true)
+}
+
+fn wrap_source_hierarchy_constructor_payload(
+    constructed: RustExpr,
+    owner_name: &str,
+    representations: &RepresentationPlan,
+    already_owns_header: bool,
+) -> RustExpr {
     if owner_name.is_empty() {
         return constructed;
     }
@@ -3728,7 +3747,7 @@ pub(crate) fn wrap_source_hierarchy_carrier_value(
     // sites about the enum's representation.
     let placement = representations.storage_placement_for(owner_name);
     let result_propagated = expr_is_result_propagated(&constructed);
-    let payload = if placement.shared() && placement.is_implemented() {
+    let payload = if !already_owns_header && placement.shared() && placement.is_implemented() {
         crate::slot_render::storage_placement_construction_expr(placement, constructed)
     } else {
         constructed

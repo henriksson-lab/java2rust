@@ -165,6 +165,7 @@ pub(crate) fn inventory_for_emission(facts: &FactSet, platform_facades: bool) ->
                     || recipe.is_default_native_print_writer()
                     || recipe.is_default_native_byte_buffer()
                     || recipe.is_default_native_charset()
+                    || matches!(recipe, Recipe::DefaultNativeCoderValue(_))
                     || recipe.charset_coder().is_some()
                     || recipe.is_default_native_date()
                     || recipe.is_default_native_url())

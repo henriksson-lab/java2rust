@@ -265,9 +265,10 @@ pub enum DelegatedConstructorTrailingStmt<'a> {
         /// statement. Calls to private methods and `super` remain statically
         /// bound to that class after constructor flattening.
         lexical_declaring_type: Option<&'a TypeDecl>,
-        /// Instance initializers run in class scope, outside constructor
-        /// parameter/local bindings, even when replayed inside its Rust fn.
-        initializer_scope: bool,
+        /// The exact declaration supplying a field assignment's RHS. A
+        /// copied statement is useful for inventory, but does not own its
+        /// lexical initializer or the original executable selection.
+        initializer_field: Option<&'a FieldDecl>,
     },
     ExprStatement {
         expr: &'a Expr,
@@ -533,13 +534,19 @@ pub(crate) fn instance_field_initializer_statement<'a>(
     field_name: &str,
     value: &Expr,
 ) -> DelegatedConstructorTrailingStmt<'a> {
+    let field = ty.members.iter().find_map(|member| match member {
+        Member::Field(field)
+            if field.name == field_name && !is_static_field(field)
+                && field.initializer.as_ref().is_some_and(|rhs| std::ptr::eq(rhs, value)) => Some(field),
+        _ => None,
+    }).expect("instance field phase comes from its original declaration");
     DelegatedConstructorTrailingStmt::OwnedStatement {
         stmt: Stmt::Assign {
             target: Expr::FieldAccess(Box::new(Expr::This), field_name.to_string(), Default::default()),
             value: value.clone(),
         },
         lexical_declaring_type: Some(ty),
-        initializer_scope: true,
+        initializer_field: Some(field),
     }
 }
 
