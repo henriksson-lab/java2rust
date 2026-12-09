@@ -13289,11 +13289,11 @@ pub(crate) fn generic_object_string_result_projection(
     shape: &RustSlotShape,
     borrowed_native_storage: bool,
 ) -> RustExpr {
-    generic_object_text_result_projection(expr, shape, borrowed_native_storage,
+    generic_object_reference_result_projection(expr, shape, borrowed_native_storage,
         "java_generic_object_string_result")
 }
 
-pub(crate) fn generic_object_text_result_projection(
+pub(crate) fn generic_object_reference_result_projection(
     expr: RustExpr,
     shape: &RustSlotShape,
     borrowed_native_storage: bool,
@@ -14947,6 +14947,26 @@ pub(crate) fn instanceof_check_projection(expr: RustExpr, check: &InstanceOfChec
         }
         InstanceOfCheck::JavaSerializableMarker => function_call_projection(
             RustExpr::path(["java_is_serializable"]),
+            vec![force_shared_borrow_projection(expr)],
+        ),
+        InstanceOfCheck::OptionalJavaSerializableMarker
+        | InstanceOfCheck::JavaCloneableMarker { optional: true } => {
+            let helper = if matches!(check, InstanceOfCheck::OptionalJavaSerializableMarker) {
+                "java_is_serializable"
+            } else {
+                "java_is_cloneable"
+            };
+            let present = function_call_projection(
+                RustExpr::path([helper]), vec![RustExpr::Var("value".into())],
+            );
+            method_call_projection(
+                zero_arg_method_projection(parenthesize_raw_method_receiver(expr), "as_ref"),
+                "is_some_and",
+                vec![single_param_closure_expr("value", present)],
+            )
+        }
+        InstanceOfCheck::JavaCloneableMarker { optional: false } => function_call_projection(
+            RustExpr::path(["java_is_cloneable"]),
             vec![force_shared_borrow_projection(expr)],
         ),
         InstanceOfCheck::JavaNumberMarker => function_call_projection(

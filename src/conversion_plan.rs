@@ -5752,6 +5752,8 @@ pub enum InstanceOfCheck {
         optional: bool,
     },
     JavaSerializableMarker,
+    OptionalJavaSerializableMarker,
+    JavaCloneableMarker { optional: bool },
     /// `java.lang.Number` is an abstract supertype whose translated boxed
     /// values use their native Rust scalar carriers.  A nominal
     /// `Any::is::<Number>()` check can therefore never be correct.
@@ -6077,8 +6079,14 @@ pub fn plan_instanceof_check_with_facts(
             optional: actual.optional_element_type().is_some(),
         };
     }
-    if is_java_serializable_marker_type(&target.java_ty) {
-        return InstanceOfCheck::JavaSerializableMarker;
+    if let Some(marker) = java_class_marker_name(&target.java_ty, facts) {
+        let optional = actual.optional_element_type().is_some();
+        return match (marker, optional) {
+            ("java.io.Serializable", false) => InstanceOfCheck::JavaSerializableMarker,
+            ("java.io.Serializable", true) => InstanceOfCheck::OptionalJavaSerializableMarker,
+            ("java.lang.Cloneable", _) => InstanceOfCheck::JavaCloneableMarker { optional },
+            _ => unreachable!("selected native Java marker"),
+        };
     }
     if is_java_number_marker_type(&target.java_ty)
         && EffectiveFacts::new(facts).native_number_reference_carrier(&target.java_ty)
@@ -6416,13 +6424,17 @@ fn external_capability_instanceof_method(
     }
 }
 
-fn is_java_serializable_marker_type(ty: &JavaType) -> bool {
-    matches!(
-        ty,
-        JavaType::Named { name, args }
-            if args.is_empty()
-                && crate::stdlib::canonical_external_receiver_type_key(name) == "Serializable"
-    )
+fn java_class_marker_name(ty: &JavaType, facts: &FactSet) -> Option<&'static str> {
+    let JavaType::Named { name, args } = ty else { return None };
+    if !args.is_empty() || !EffectiveFacts::new(facts).allows_platform_hierarchy_fallback(name) {
+        return None;
+    }
+    let marker = match crate::stdlib::canonical_external_receiver_type_key(name).as_str() {
+        "Serializable" | "java.io.Serializable" => "java.io.Serializable",
+        "Cloneable" | "java.lang.Cloneable" => "java.lang.Cloneable",
+        _ => return None,
+    };
+    crate::native_operation_backend::default_owner(marker, facts).then_some(marker)
 }
 
 fn is_java_number_marker_type(ty: &JavaType) -> bool {

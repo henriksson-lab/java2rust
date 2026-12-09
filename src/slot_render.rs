@@ -805,9 +805,8 @@ fn rust_type_for_slot_with_facts_and_representations_unwrapped(
             }
         }
         (_, DispatchShape::SourceClassView { owner, view_name }) => {
-            let valid=representations.source_class_view_layout(&shape.java_ty)
-                .is_some_and(|layout|layout.owner==*owner&&layout.view_name==*view_name)
-                && representations.current_parsed_source_owner_with_facts(owner,facts).is_some();
+            let valid = representations.source_class_view_layout_with_facts(&shape.java_ty, facts)
+                .is_some_and(|layout| layout.owner == *owner && layout.view_name == *view_name);
             if valid { RustType::Named(view_name.clone()) } else { RustType::Raw("compile_error!(\"stale or unproved SOURCE class view layout\")".into()) }
         }
         (_, DispatchShape::ReferenceDynTrait { trait_name, sync }) => {
@@ -4789,6 +4788,13 @@ pub(crate) fn rust_type_for_source_generic_argument(
     let mut shape = RustSlotShape::for_storage(java_ty.clone());
     shape.native_allocation = required.native_allocation;
     shape.nested_native_allocations = required.nested_native_allocations.clone();
+    if facts.native_erased_object_carrier(&shape.java_ty) {
+        shape.erased_reference_storage.join(&required.erased_reference_storage);
+        if let Some(header) = canonical_local_erased_object_slot_rust_type(&shape, facts) {
+            return header;
+        }
+    }
+
     fn wrap(shape: &RustSlotShape, facts: &EffectiveFacts<'_>, representations: &RepresentationPlan, rendered: RustType) -> RustType {
         if let RustType::Option(inner) = rendered {
             let mut element = shape.clone();

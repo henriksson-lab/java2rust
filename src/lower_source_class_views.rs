@@ -1,5 +1,6 @@
 //! Completion and consumption of one owning SOURCE class existential frame.
 use super::*;
+use std::collections::BTreeMap;
 use crate::source_class_views::{ClassViewLayout, mentions};
 
 struct Operation<'a>{method:&'a MethodDecl,name:String,result:Option<RustType>}
@@ -8,8 +9,10 @@ fn wildcard_type(owner:&TypeDecl)->JavaType{JavaType::Named{name:owner.name.clon
 fn complete<'a>(java:&JavaType,ctx:LowerCtx<'a>)->Result<Completed<'a>,String>{
     let layout=ctx.representations.source_class_view_layout(java).ok_or("no SOURCE class view layout")?;
     let owner=crate::source_class_views::declaration(ctx.support_local_type_program,&layout.owner).ok_or("SOURCE class view owner is absent")?;
-    if !layout.matches(owner)||!ctx.representations.matches_current_source_identity(owner,ctx.facts)
-        ||ctx.representations.current_source_owner_in_program(&layout.owner,ctx.facts,ctx.support_local_type_program).is_none()
+    if !layout.matches(owner)
+        || ctx.representations.current_source_owner_in_program(
+            &layout.owner, ctx.facts, ctx.support_local_type_program,
+        ) != Some(owner.name.as_str())
         ||!ctx.source_emission.contains_declaration(owner){return Err("stale or omitted SOURCE class view declaration/body".into());}
     let placement=crate::storage_strategy::effective_storage_placement(ctx.facts.storage_placement_for(&owner.name),ctx.representations.storage_placement_for(&owner.name));
     if !placement.is_implemented()||!placement.shared()||placement.sync(){return Err("SOURCE class view requires an admitted LOCAL owning header".into());}
@@ -32,21 +35,348 @@ fn complete<'a>(java:&JavaType,ctx:LowerCtx<'a>)->Result<Completed<'a>,String>{
     Ok(Completed{layout,owner,header,operations})
 }
 
+fn captured_field<'a>(
+    expr: &Expr,
+    owner: &'a TypeDecl,
+    method: &MethodDecl,
+    ctx: LowerCtx<'_>,
+) -> Option<&'a FieldDecl> {
+    use crate::original_java_authority::{
+        FieldReceiverRole, OriginalExecutableContext, OriginalJavaTypeSelection, OriginalSelectedTypeOrigin,
+    };
+    let Expr::FieldAccess(_, _, _) = expr else { return None };
+    let names = owner.source_names.as_ref()?;
+    let lexical = method.original_type_context.as_ref()?
+        .named_declaration_at(method.span, "method_declaration")?;
+    let emitting = OriginalExecutableContext::NamedCallable(lexical.clone());
+    let prepared = ctx.prepared_original_types?;
+    for program in [ctx.support_local_type_program, ctx.program] {
+        let Some(scope) = prepared.constructor_body_scope(program).ok().flatten() else { continue };
+        let Some(selected) = scope.field_selection_in_context(owner, &emitting, expr).ok().flatten() else { continue };
+        let original = selected.original_selection();
+        if original.target_origin() != "SOURCE_DECLARED"
+            || original.caller_binary_owner() != names.binary
+            || original.target_source_owner() != names.original_declaration.as_ref()
+            || original.is_static() || original.is_volatile()
+            || !original.modifiers().iter().any(|flag| flag == "PRIVATE")
+            || original.receiver_role() != FieldReceiverRole::Value
+            || original.declared_erasure_descriptor() != "Ljava/lang/Object;"
+            || original.use_erasure_descriptor() != "Ljava/lang/Object;"
+            || original.can_view_as_declared_storage()
+        {
+            return None;
+        }
+        let OriginalJavaTypeSelection::TypeVariable { identity: capture } = original.use_type() else {
+            return None;
+        };
+        let OriginalJavaTypeSelection::TypeVariable { identity: binder } = original.declared_type() else {
+            return None;
+        };
+        let Some(OriginalJavaTypeSelection::Declared {
+            binary_name, origin: OriginalSelectedTypeOrigin::Source, arguments, ..
+        }) = original.receiver_type() else { return None };
+        if binary_name != &names.binary || arguments.len() != owner.type_params.len()
+            || !arguments.iter().all(|arg|
+                matches!(arg, OriginalJavaTypeSelection::Wildcard { upper: None, lower: None }))
+            || capture != "#OTHER::<captured wildcard>"
+        {
+            return None;
+        }
+        return owner.members.iter().find_map(|member| {
+            let Member::Field(field) = member else { return None };
+            let JavaType::Named { name, args } = &field.ty else { return None };
+            let stored = ctx.signatures.field_shape_for_declared_field(owner, field)?;
+            let slot = stored.optional_element_type()?;
+            (args.is_empty() && owner.type_params.contains(name)
+                && binder == &format!("{}:{name}", names.binary)
+                && stored.ownership == OwnershipShape::Owned && slot == field.ty
+                && original.target_source_declaration()
+                    == field.original_type_use.as_ref().map(|use_id| use_id.declaration()))
+                .then_some(field)
+        });
+    }
+    None
+}
+
+fn captured_field_accessor(field: &FieldDecl, owner: &TypeDecl) -> String {
+    let field_ordinal = owner.members.iter()
+        .position(|member| matches!(member, Member::Field(other) if std::ptr::eq(field, other)))
+        .expect("authenticated SOURCE field belongs to its owner");
+    let mut name = format!("__java_capture_read_field_{field_ordinal}");
+    while owner.members.iter().any(|member| matches!(member,
+        Member::Method(method) if crate::java_signature::source_method_rust_name(method) == name
+    )) {
+        name.push('_');
+    }
+    name
+}
+
+fn captured_field_demands<'a>(owner: &'a TypeDecl, ctx: LowerCtx<'_>) -> BTreeMap<String, &'a FieldDecl> {
+    let mut demanded = BTreeMap::new();
+    for member in &owner.members {
+        let Member::Method(method) = member else { continue };
+        let Some(body) = &method.body else { continue };
+        crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+            if let Some(field) = captured_field(expr, owner, method, ctx) {
+                demanded.insert(captured_field_accessor(field, owner), field);
+            }
+        });
+    }
+    demanded
+}
+
+fn capture_uses_local_cell(plan: &Completed<'_>) -> bool {
+    let owner = rust_use_name_for_source_type(plan.owner);
+    let local_cell = crate::storage_strategy::StoragePlacement::new(true, true, false);
+    plan.header == RustType::Raw(local_cell.wrap(owner))
+}
+
+pub(super) fn lower_captured_field(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    let Expr::FieldAccess(receiver, _, _) = expr else { return None };
+    let shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
+    let DispatchShape::SourceClassView { .. } = shape.dispatch else { return None };
+    let plan = complete(&shape.java_ty, ctx).ok()?;
+    if !capture_uses_local_cell(&plan) {
+        return None;
+    }
+    let method = ctx.current_method_decl?;
+    let field = captured_field(expr, plan.owner, method, ctx)?;
+    let accessor = captured_field_accessor(field, plan.owner);
+    let value = lower_expr_with_refinements(receiver, env, ctx, refinements);
+    let value = if shape.optional_element_type().is_some() {
+        make_java_null_expect_catchable_in_propagating_ctx(
+            unwrap_java_null_receiver_projection(receiver_method_call_projection_exact(value, "as_ref", vec![])),
+            ctx,
+        )
+    } else {
+        value
+    };
+    let value = receiver_method_call_projection_exact(value, &accessor, vec![]);
+    Some(captured_reference_value(value))
+}
+
+fn captured_reference_value(value: RustExpr) -> (RustExpr, RustSlotShape) {
+    let mut produced = RustSlotShape::for_storage(crate::types::nullable_java_type(
+        crate::parser::parse_type("java.lang.Object"),
+    ));
+    produced.dispatch = DispatchShape::ErasedObject;
+    produced.ownership = OwnershipShape::Owned;
+    produced.erased_reference_storage.require_canonical_at(&[]);
+    (RustExpr::shaped_as(RustExprShape::OwnedRecovery, Some(produced.clone()), value), produced)
+}
+
+pub(super) fn snapshot_lexical_capture_field(
+    expr: &Expr,
+    captured_peer: &Expr,
+    ctx: LowerCtx<'_>,
+) -> Option<(RustExpr, RustSlotShape)> {
+    use crate::original_java_authority::{FieldReceiverRole, OriginalExecutableContext, OriginalJavaTypeSelection};
+
+    let Expr::FieldAccess(receiver, _, _) = expr else { return None };
+    if !is_this_receiver_expr(receiver) {
+        return None;
+    }
+    let handle = ctx.current_self_handle?;
+    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    let names = owner.source_names.as_ref()?;
+    let plan = complete(&wildcard_type(owner), ctx).ok()?;
+    if !capture_uses_local_cell(&plan) {
+        return None;
+    }
+
+    let method = ctx.current_method_decl?;
+    let field = captured_field(captured_peer, owner, method, ctx)?;
+    let JavaType::Named { name: binder, .. } = &field.ty else { return None };
+    let declaration = field.original_type_use.as_ref()?.declaration();
+    let lexical = method.original_type_context.as_ref()?
+        .named_declaration_at(method.span, "method_declaration")?;
+    let emitting = OriginalExecutableContext::NamedCallable(lexical.clone());
+    let prepared = ctx.prepared_original_types?;
+    for program in [ctx.support_local_type_program, ctx.program] {
+        let Some(scope) = prepared.constructor_body_scope(program).ok().flatten() else { continue };
+        let Some(selected) = scope.field_selection_in_context(owner, &emitting, expr).ok().flatten() else { continue };
+        let original = selected.original_selection();
+        let binder_identity = format!("{}:{binder}", names.binary);
+        let same_storage_type = |ty: &OriginalJavaTypeSelection| matches!(ty,
+            OriginalJavaTypeSelection::TypeVariable { identity }
+                if identity == &binder_identity);
+        if original.target_origin() != "SOURCE_DECLARED"
+            || original.caller_binary_owner() != names.binary
+            || original.target_source_owner() != names.original_declaration.as_ref()
+            || original.target_source_declaration() != Some(declaration)
+            || original.is_static() || original.is_volatile()
+            || original.receiver_role() != FieldReceiverRole::Value
+            || !same_storage_type(original.declared_type())
+            || !same_storage_type(original.use_type())
+            || original.declared_erasure_descriptor() != "Ljava/lang/Object;"
+            || original.use_erasure_descriptor() != "Ljava/lang/Object;"
+            || !original.can_view_as_declared_storage()
+        {
+            return None;
+        }
+        let rust_field = source_instance_field_rust_name_for_type(owner, &field.name);
+        let value = RustExpr::Raw(format!(
+            "{{ let guard = {handle}.borrow(); guard.{rust_field}.as_ref().map(|value| java_retain_source_capture_field(value)) }}"
+        ));
+        return Some(captured_reference_value(value));
+    }
+    None
+}
+
+fn erased_factory_name(layout: &ClassViewLayout, owner: &TypeDecl) -> String {
+    let mut name = format!("{}_erased", layout.factory_name);
+    while owner.members.iter().any(|member| matches!(member,
+        Member::Method(method) if crate::java_signature::source_method_rust_name(method) == name
+    )) {
+        name.push('_');
+    }
+    name
+}
+
+fn capture_carrier<'a>(
+    owner: &TypeDecl,
+    ctx: LowerCtx<'a>,
+) -> Option<(&'a str, &'a [String])> {
+    use crate::representation::ObjectRepresentation;
+    let entry = ctx.representations.type_representation(&owner.name)?;
+    let ObjectRepresentation::SourceHierarchyCarrier { carrier_name, variants } =
+        entry.representation() else { return None; };
+    if !crate::representation_lowering::source_hierarchy_carrier_uses_only_interior_mutable_handles(
+        &wildcard_type(owner), ctx.representations,
+    ) {
+        return None;
+    }
+    variants.iter().all(|variant| {
+        let placement = source_shared_storage_placement(variant, ctx);
+        !placement.sync()
+            && find_context_type_decl_by_erased_name(ctx, variant)
+                .is_some_and(|ty| ctx.source_emission.contains_exact_named_declaration(ty))
+    }).then_some((carrier_name, variants))
+}
+
+fn carrier_erased_factory_name(layout: &ClassViewLayout, owner: &TypeDecl) -> String {
+    format!("{}_carrier", erased_factory_name(layout, owner))
+}
+
 pub(super) fn append(owner:&TypeDecl,ctx:LowerCtx<'_>,inventory:&crate::source_emission::SourceCallableEmissionInventory,file:&mut RustFile)->Result<(),String>{
     if ctx.representations.source_class_view_layout(&wildcard_type(owner)).is_none(){return Ok(());}
     let plan=complete(&wildcard_type(owner),ctx)?;
-    let mut signatures=vec![];let mut methods=vec![];
+    let mut signatures=vec![];let mut methods=vec![];let mut forwarders=vec![];
+    let mut clone_bounds = BTreeSet::new();
+    let mut carrier_bounds = BTreeSet::new();
+    let mut carrier_methods = Vec::new();
+    let captured_fields = captured_field_demands(owner, ctx);
+    let publishes_erased_capture = !captured_fields.is_empty();
+    let carrier = publishes_erased_capture.then(|| capture_carrier(owner, ctx)).flatten();
+    if publishes_erased_capture && !capture_uses_local_cell(&plan) {
+        return Err("SOURCE class capture requires the actual local RefCell header".into());
+    }
+    for (accessor, field) in captured_fields {
+        let ty = "Option<JavaErasedValue>";
+        let rust_field = source_instance_field_rust_name_for_type(owner, &field.name);
+        signatures.push(format!("fn {accessor}(&self) -> {ty};"));
+        methods.push(format!(
+            "fn {accessor}(&self) -> {ty} {{ self.original.borrow().{rust_field}.as_ref().map(|value| java_retain_source_capture_field(value)) }}"
+        ));
+        if carrier.is_some() {
+            let getter = crate::representation_lowering::source_hierarchy_carrier_field_access_name(
+                owner,
+                crate::representation_lowering::SourceCarrierFieldName::Java(&field.name),
+                ctx.support_local_type_program,
+            ).ok_or("SOURCE class capture carrier lacks its selected field")?;
+            carrier_methods.push(format!(
+                "fn {accessor}(&self) -> {ty} {{ self.original.{getter}().as_ref().map(|value| java_retain_source_capture_field(value)) }}"
+            ));
+        }
+        forwarders.push(format!("pub(crate) fn {accessor}(&self) -> {ty} {{ self.operations.{accessor}() }}"));
+    }
     for operation in &plan.operations{
         let key=crate::java_signature::JavaCallableKey::source_method_for_type(owner,operation.method);
         let actual=inventory.exact_companion(&key,&[]).ok_or_else(||format!("SOURCE class view lacks actual owning companion {}",operation.name))?;
-        if actual.return_type!=operation.result || !actual.where_bounds.is_empty(){return Err(format!("SOURCE class view operation physical/effect ABI differs: {}",operation.name));}
+        if actual.return_type!=operation.result {return Err(format!("SOURCE class view operation physical/effect ABI differs: {}",operation.name));}
+        for bound in &actual.where_bounds {
+            let Some(param) = owner.type_params.iter().find(|param|
+                bound == &format!("{param}: Clone") || bound == &format!("{param}: std::clone::Clone")
+            ) else { return Err(format!("unsupported SOURCE class view operation bound: {bound}")); };
+            clone_bounds.insert(param.clone());
+        }
         let result=operation.result.as_ref().map(|t|format!(" -> {}",emit::emit_type(t))).unwrap_or_default();
         signatures.push(format!("fn {}(&self){result};",operation.name));
         let type_arguments=owner.type_params.join(", ");
         methods.push(format!("fn {}(&self){result} {{ {}::<{type_arguments}>::{}(std::clone::Clone::clone(&self.original)) }}",operation.name,crate::java_naming::rust_name_for_java_named_type(&owner.name),actual.rust_name));
+        if let Some((_, variants)) = carrier {
+            carrier_bounds.extend(crate::representation_lowering::source_hierarchy_selected_method_bounds(
+                owner, operation.method, variants, ctx.support_local_type_program,
+                ctx.facts, ctx.representations, ctx.signatures,
+            ));
+            carrier_methods.push(format!(
+                "fn {}(&self){result} {{ self.original.{}() }}", operation.name, operation.name,
+            ));
+        }
+        forwarders.push(format!("pub fn {}(&self){result} {{self.operations.{}()}}",operation.name,operation.name));
     }
     let view=&plan.layout.view_name;let ops=format!("{view}Ops");let adapter=format!("{view}Header");let factory=&plan.layout.factory_name;let identity=&plan.layout.identity_name;
-    let params=owner.type_params.join(", ");let bounds=owner.type_params.iter().map(|p|format!("{p}: std::any::Any")).collect::<Vec<_>>().join(", ");let header=emit::emit_type(&plan.header);
+    let params=owner.type_params.join(", ");let bounds = owner.type_params.iter().map(|p| {
+        let clone_bound = if clone_bounds.contains(p) { " + Clone" } else { "" };
+        format!("{p}: std::any::Any{clone_bound}")
+    }).collect::<Vec<_>>().join(", ");let header=emit::emit_type(&plan.header);
+    let erased_forwarder = if publishes_erased_capture {
+        let binary = &owner.source_names.as_ref().expect("authenticated SOURCE owner").binary;
+        let erased_factory = erased_factory_name(plan.layout, owner);
+        format!(r#"
+pub fn {erased_factory}<{bounds}>(original: {header}) -> JavaErasedValue {{
+    let retained = std::clone::Clone::clone(&original);
+    JavaErasedValue::from_unprojected_source_reference(original)
+        .with_java_runtime_class(JavaClass::<()>::literal({binary:?}))
+        .with_source_interface_projection::<Self, _>(move || Self::{factory}(std::clone::Clone::clone(&retained)))
+}}
+"#)
+    } else {
+        String::new()
+    };
+    let carrier_forwarder = if let Some((carrier, variants)) = carrier {
+        carrier_bounds.extend(clone_bounds.iter().map(|p| format!("{p}: Clone")));
+        let carrier_where = if carrier_bounds.is_empty() {
+            String::new()
+        } else {
+            format!(" where {}", carrier_bounds.into_iter().collect::<Vec<_>>().join(", "))
+        };
+        let carrier_adapter = format!("{adapter}Carrier");
+        let factory = carrier_erased_factory_name(plan.layout, owner);
+        let marker = crate::representation_lowering::source_hierarchy_type_marker_name(variants);
+        let arms = variants.iter().map(|variant| format!(
+            "{carrier}::{variant}(value, ..) => JavaErasedValue::from_unprojected_source_reference(value),"
+        )).collect::<Vec<_>>().join("\n");
+        let methods = carrier_methods.join("\n");
+        format!(r#"
+struct {carrier_adapter}<{params}> {{ original: {carrier}<{params}> }}
+impl<{bounds}> {ops} for {carrier_adapter}<{params}>{carrier_where} {{
+{methods}
+fn {identity}(&self) -> *const () {{ JavaReferenceIdentity::java_reference_identity(&self.original) }}
+}}
+impl {view} {{
+pub fn {factory}<{bounds}>(original: {carrier}<{params}>) -> JavaErasedValue{carrier_where} {{
+    let runtime_class = original.get_class();
+    let retained = std::clone::Clone::clone(&original);
+    let erased = match original {{
+        {arms}
+        {carrier}::{marker}(never, _) => match never {{}},
+    }};
+    erased.with_java_runtime_class(runtime_class).with_source_interface_projection::<Self, _>(move || {{
+        let original = std::clone::Clone::clone(&retained);
+        Self {{ operations: std::rc::Rc::new({carrier_adapter} {{ original }}) }}
+    }})
+}}
+}}
+"#)
+    } else {
+        String::new()
+    };
     let code=format!(r#"
 trait {ops} {{
 {signatures}
@@ -61,12 +391,12 @@ fn {identity}(&self)->*const () {{ JavaReferenceIdentity::java_reference_identit
 pub struct {view} {{ operations: std::rc::Rc<dyn {ops}> }}
 impl {view} {{
 pub fn {factory}<{bounds}>(original:{header})->Self {{ Self {{ operations:std::rc::Rc::new({adapter} {{original}}) }} }}
+{erased_forwarder}
 {forwarders}
 }}
 impl JavaReferenceIdentity for {view} {{fn java_reference_identity(&self)->*const () {{self.operations.{identity}()}}}}
-"#,signatures=signatures.join("\n"),methods=methods.join("\n"),forwarders=plan.operations.iter().map(|op|{
-        let result=op.result.as_ref().map(|t|format!(" -> {}",emit::emit_type(t))).unwrap_or_default();format!("pub fn {}(&self){result} {{self.operations.{}()}}",op.name,op.name)
-    }).collect::<Vec<_>>().join("\n"));
+{carrier_forwarder}
+"#,signatures=signatures.join("\n"),methods=methods.join("\n"),forwarders=forwarders.join("\n"));
     let committed=crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::ErasedObjectCore).preserve(RustExpr::Raw(code));
     let fragment=ctx.runtime_frame.map(|frame|frame.render_expr(&committed)).unwrap_or_else(||crate::runtime_support::render_conversion_expr(&committed));
     file.items.push(fragment.into_item());Ok(())
@@ -168,4 +498,240 @@ pub(super) fn refuse_slot(expr:&Expr,env:&ShapeEnv,slot:&Slot,ctx:LowerCtx<'_>)-
         return Some(unsupported_class_view("SOURCE class view erasure/interface/capture transport requires an original-header receipt"));
     }
     None
+}
+
+/// Borrow a complete erased header until the positive class view is recovered.
+pub(super) fn lower_erased_cast(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    let Expr::Cast { origin, ty, expr: source } = expr else { return None };
+    if ctx.representations.world_plan().is_jvm() {
+        return None;
+    }
+    source_interface_checked_cast::current_cast_site(origin, ctx)?;
+    // Reuse the current SOURCE/LOCAL/owning declaration gates. The view's
+    // producer must attach this precise Rust TypeId to the erased header.
+    let plan = complete(ty, ctx).ok()?;
+    if !ctx.source_emission.contains_exact_named_declaration(plan.owner) {
+        return None;
+    }
+
+    let actual = physical_call_value_shape(source, env, ctx);
+    if actual.dispatch != DispatchShape::ErasedObject {
+        return None;
+    }
+    let nullable = actual.optional_element_type().is_some();
+    let mut produced = crate::shape_projection::storage_shape_for_java_type(
+        ctx.representations, ty.clone(),
+    );
+    if !matches!(produced.dispatch, DispatchShape::SourceClassView { .. }) {
+        return None;
+    }
+    produced.ownership = OwnershipShape::Owned;
+    if nullable {
+        produced.java_ty = crate::types::nullable_java_type(produced.java_ty);
+    }
+    let binary = plan.owner.source_names.as_ref()?.binary.as_str();
+    let supplied = lower_expr_with_refinements(source, env, ctx, refinements);
+    let supplied = apply_result_propagation_policy_from_ctx(supplied, source, env, ctx);
+    let input = env.fresh_local_name("__java_class_view_erased");
+    let input_ref = RustExpr::Var(input.clone());
+    let recover = |borrow| function_call_projection(
+        RustExpr::GenericPath {
+            base: vec!["java_checked_source_class_view".into()],
+            args: vec![RustType::Named(plan.layout.view_name.clone()), RustType::Named("_".into())],
+            member: None,
+        },
+        vec![borrow, rust_string_literal_projection(binary)],
+    );
+    let checked = if nullable {
+        let present = recover(RustExpr::Var("__java_class_view_present".into()));
+        let mapped = receiver_method_call_projection_exact(
+            receiver_method_call_projection_exact(input_ref, "as_ref", vec![]),
+            "map", vec![single_untyped_closure_expr("__java_class_view_present", present)],
+        );
+        receiver_method_call_projection_exact(mapped, "transpose", vec![])
+    } else {
+        recover(input_ref)
+    };
+    let value = RustExpr::Block {
+        stmts: vec![ordered_assignment_let_stmt(
+            &input, force_shared_borrow_projection(RustExpr::Grouped(Box::new(supplied))),
+        )],
+        tail: Some(Box::new(apply_result_value_policy_from_ctx(checked, ctx))),
+    };
+    let value = crate::runtime_support::RuntimeNeeds::one(
+        crate::runtime_support::RuntimeNeed::ErasedObjectCore,
+    ).preserve(value);
+    let completion = match ctx.result_propagation_mode {
+        ResultPropagationMode::Propagate => RustExprShape::ResultPropagated,
+        ResultPropagationMode::UncaughtPanic => RustExprShape::ResultPanicRecovered,
+    };
+    Some((RustExpr::shaped_as(completion, Some(produced.clone()), value), produced))
+}
+
+/// Erase an exact SOURCE allocation and publish its admitted capture facet.
+/// Carrier variants keep their own allocation and runtime class.
+pub(super) fn lower_root_erasure(
+    expr: &Expr,
+    env: &ShapeEnv,
+    slot: &Slot,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    if ctx.representations.world_plan().is_jvm() {
+        return None;
+    }
+    let target = slot_target_shape(slot)?;
+    if target.ownership != OwnershipShape::Owned
+        || target.dispatch != DispatchShape::ErasedObject
+        || !context_param_is_declared_java_object(crate::types::without_nullable(&target.java_ty))
+        || !native_object_erasure_uses_default_backend(&target.java_ty, ctx)
+    {
+        return None;
+    }
+
+    let actual = physical_call_value_shape(expr, env, ctx);
+    let payload = crate::types::without_nullable(&actual.java_ty);
+    let JavaType::Named { name, args } = payload else { return None; };
+    let is_carrier = slot_shape_is_source_hierarchy_carrier(&actual, ctx.representations);
+    if args.iter().any(|arg| matches!(arg, JavaType::Wildcard(_) | JavaType::Unknown(_)))
+        || actual.ownership != OwnershipShape::Owned
+        || (actual.dispatch != DispatchShape::Concrete && !is_carrier)
+    {
+        return None;
+    }
+    let source = ctx.representations.current_source_declaration_in_program(
+        name, ctx.facts, ctx.support_local_type_program,
+    )?;
+    let mut payload_shape = actual.clone();
+    payload_shape.java_ty = payload.clone();
+    let header = rust_type_for_slot_with_facts_and_representations(
+        &payload_shape, ctx.facts, ctx.representations,
+    );
+    let mut child_projection = None;
+    let (plan, carrier_factory) = if let Ok(plan) = complete(&wildcard_type(source), ctx)
+        && !args.is_empty() && plan.owner == source && !captured_field_demands(source, ctx).is_empty()
+    {
+        if is_carrier {
+            capture_carrier(source, ctx)?;
+        } else if !rust_type_is_top_level_shared_handle(&header) {
+            return None;
+        }
+        (plan, is_carrier)
+    } else {
+        if is_carrier || !args.is_empty() || !source.type_params.is_empty()
+            || !rust_type_is_top_level_shared_handle(&header) {
+            return None;
+        }
+        let program = ctx.support_local_type_program;
+        let mut selected = ctx.representations.source_class_view_layouts().filter_map(|layout| {
+            let owner = crate::source_class_views::declaration(program, &layout.owner)?;
+            let plan = complete(&wildcard_type(owner), ctx).ok()?;
+            if captured_field_demands(owner, ctx).is_empty() {
+                return None;
+            }
+            let (carrier, variants) = capture_carrier(owner, ctx)?;
+            let variant = variants.iter().find(|variant| {
+                find_context_type_decl_by_erased_name(ctx, variant) == Some(source)
+            })?;
+            let parent_args = crate::inherited_members::source_class_ancestor_type_arguments(
+                program, source, owner,
+            )?;
+            let type_args = owner.type_params.iter().map(|parameter| {
+                let actual = parent_args.get(parameter)?;
+                if matches!(actual, JavaType::Wildcard(_) | JavaType::Unknown(_)) {
+                    return None;
+                }
+                let shape = crate::shape_projection::storage_shape_for_java_type(
+                    ctx.representations, actual.clone(),
+                );
+                Some(rust_type_for_slot_with_facts_and_representations(
+                    &shape, ctx.facts, ctx.representations,
+                ))
+            }).collect::<Option<Vec<_>>>()?;
+            Some((plan, carrier, variant, type_args))
+        });
+        let (plan, carrier, variant, type_args) = selected.next()?;
+        if selected.next().is_some() {
+            return None;
+        }
+        child_projection = Some((carrier, variant, type_args));
+        (plan, true)
+    };
+
+    let target_payload = crate::shape_projection::storage_shape_for_java_type(
+        ctx.representations, crate::types::without_nullable(&target.java_ty).clone(),
+    );
+    let boxed = !crate::erased_reference_storage::canonical_header_slot(target, ctx.facts)
+        && rust_type_for_slot_with_facts_and_representations(
+            &target_payload, ctx.facts, ctx.representations,
+        ) == crate::slot_render::erased_object_rust_type();
+    if !boxed && !crate::erased_reference_storage::canonical_header_slot(target, ctx.facts) {
+        return None;
+    }
+
+    let nullable_input = actual.optional_element_type().is_some();
+    let nullable_target = target.optional_element_type().is_some();
+    if nullable_input && !nullable_target {
+        return None;
+    }
+    let value = lower_expr_with_refinements(expr, env, ctx, refinements);
+    let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
+    let erased_factory = if carrier_factory {
+        carrier_erased_factory_name(plan.layout, plan.owner)
+    } else {
+        erased_factory_name(plan.layout, plan.owner)
+    };
+    let retain = |reference| {
+        let copied = function_call_projection(
+            RustExpr::TraitAssociatedPath {
+                ty: header.clone(),
+                trait_name: "std::clone::Clone".into(),
+                member: "clone".into(),
+            },
+            vec![reference],
+        );
+        let header = if let Some((carrier, variant, type_args)) = &child_projection {
+            function_call_projection(
+                RustExpr::GenericPath {
+                    base: vec![(*carrier).to_string()],
+                    args: type_args.clone(),
+                    member: Some(crate::representation_lowering::closed_enum_payload_constructor_name(variant)),
+                },
+                vec![copied],
+            )
+        } else {
+            copied
+        };
+        let value = function_call_projection(
+            RustExpr::path([plan.layout.view_name.as_str(), erased_factory.as_str()]),
+            vec![header],
+        );
+        if boxed {
+            RustExpr::Cast {
+                expr: Box::new(function_call_projection(RustExpr::path(["Box", "new"]), vec![value])),
+                ty: "Box<dyn std::any::Any>".into(),
+            }
+        } else {
+            value
+        }
+    };
+    let value = if nullable_input {
+        let present = env.fresh_local_name("__java_class_view_header");
+        receiver_method_call_projection_exact(
+            receiver_method_call_projection_exact(value, "as_ref", vec![]),
+            "map", vec![single_untyped_closure_expr(&present, retain(RustExpr::Var(present.clone())))],
+        )
+    } else {
+        let value = retain(force_shared_borrow_projection(RustExpr::Grouped(Box::new(value))));
+        if nullable_target { option_some_projection(value) } else { value }
+    };
+    let value = crate::runtime_support::RuntimeNeeds::one(
+        crate::runtime_support::RuntimeNeed::ErasedObjectCore,
+    ).preserve(value);
+    Some(RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), value))
 }

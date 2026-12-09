@@ -3403,10 +3403,27 @@ impl RepresentationPlan {
     pub(crate) fn source_class_view_layout(&self, java_ty: &JavaType) -> Option<&crate::source_class_views::ClassViewLayout> {
         if self.world_plan.is_jvm(){return None;}
         let (name,args)=crate::source_class_views::unbounded_owner(java_ty)?;
-        let owner=self.current_parsed_source_owner(name)?;
-        let layout=self.source_class_views.get(owner)?;
+        // A prepared SOURCE owner keeps its identity when hierarchy
+        // planning chooses a conservative physical carrier.
+        let owner = self.prepared_source_aliases.get(name)?.as_deref()?;
+        let layout = self.source_class_views.get(owner)?;
         (args.len()==layout.type_params.len()).then_some(layout)
     }
+    pub(crate) fn source_class_view_layout_with_facts(
+        &self, java: &JavaType, facts: &FactSet,
+    ) -> Option<&crate::source_class_views::ClassViewLayout> {
+        let (alias, _) = crate::source_class_views::unbounded_owner(java)?;
+        let layout = self.source_class_view_layout(java)?;
+        let owner = layout.owner.as_str();
+        let identity = self.prepared_source_identities.get(owner)?.as_ref()?;
+        let aliases = [alias, owner, identity.canonical.as_str(), identity.binary.as_str()];
+        (!aliases.into_iter().any(|name| source_owner_spelling_has_selected_override(name, owner, facts))
+            && !self.prepared_source_aliases.iter().any(|(spelling, selected)| {
+                selected.as_deref() == Some(owner)
+                    && source_owner_spelling_has_selected_override(spelling, owner, facts)
+            })).then_some(layout)
+    }
+
     pub(crate) fn unsupported_source_class_existential(&self,java:&JavaType,facts:&FactSet)->bool {
         let java=match java{JavaType::Nullable(t)=>t.as_ref(),other=>other};
         let JavaType::Named{name,args}=java else{return false};

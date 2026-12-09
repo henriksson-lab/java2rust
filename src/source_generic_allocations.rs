@@ -262,6 +262,12 @@ impl SourceGenericAllocationPlan {
             _ => unreachable!("source binder has a named identity"),
         }).collect::<Vec<_>>();
         for (index, prefix) in binder_paths(declared, &params, &[]) {
+            if arguments[index].erased_reference_storage.at(&[])
+                == crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader
+                && object_actual_at(&instantiated.java_ty, &prefix)
+            {
+                instantiated.erased_reference_storage.require_canonical_at(&prefix);
+            }
             for (suffix, placement) in allocation_paths(&arguments[index]) {
                 let mut path = prefix.clone(); path.extend(suffix);
                 if native_argument_allocation_target(&instantiated.java_ty, &path) {
@@ -437,6 +443,14 @@ impl SourceGenericAllocationPlan {
         self.arguments.get(&self.owner_key(owner)?)?.get(index)
     }
 
+    pub(crate) fn require_canonical_object_actual(&mut self, owner: &str, index: usize) {
+        let Some(key) = self.owner_key(owner) else { return; };
+        let Some(argument) = self.arguments.get_mut(&key).and_then(|args| args.get_mut(index)) else {
+            return;
+        };
+        argument.erased_reference_storage.require_canonical_at(&[]);
+    }
+
     /// Annotate an instantiated source type at its structural child paths.
     /// Qualifiers are attached only where substitution produces a native
     /// value; a String/class argument does not become an array allocation.
@@ -505,6 +519,13 @@ fn project_binders(
             }
         }
     }
+}
+
+fn object_actual_at(ty: &JavaType, path: &[usize]) -> bool {
+    RustSlotShape::native_child_type_at_path(ty, path)
+        .is_some_and(|ty| matches!(crate::types::without_nullable(&ty),
+            JavaType::Named { name, args }
+                if args.is_empty() && matches!(name.as_str(), "Object" | "java.lang.Object")))
 }
 
 pub(crate) fn native_argument_allocation_target(ty: &JavaType, path: &[usize]) -> bool {

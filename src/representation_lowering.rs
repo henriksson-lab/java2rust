@@ -1176,6 +1176,11 @@ fn source_hierarchy_carrier_item(
         ));
     }
     item.push_str("\n\n");
+    if virtual_dispatch_trait.is_none() {
+        item.push_str(&source_hierarchy_carrier_reference_conversions(
+            enum_name, variants, ty, support_program, facts, representations,
+        ));
+    }
     let identity_arms = variants
         .iter()
         .map(|variant| {
@@ -1297,6 +1302,84 @@ fn source_hierarchy_carrier_java_append_value_impls(
 /// `<T extends Base> void add(Map<K, T>, T)` otherwise reject a `BaseValue`
 /// even though every variant is a valid `Base` and the carrier already owns
 /// the hierarchy-wide dispatch surface.
+fn source_hierarchy_carrier_reference_conversions(
+    enum_name: &str,
+    variants: &[String],
+    owner: &TypeDecl,
+    program: &Program,
+    facts: &FactSet,
+    representations: &RepresentationPlan,
+) -> String {
+    if owner.type_params.is_empty()
+        || !variants.iter().any(|name| find_type_decl_for_owner_context(program, &owner.name, name)
+            .is_some_and(|ty| ty.name == owner.name))
+    {
+        return String::new();
+    }
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    let prefix = source_hierarchy_carrier_impl_prefix(owner, program, representations);
+    let carrier = source_hierarchy_carrier_use_name(enum_name, owner);
+    let mut output = String::new();
+    let mut emitted = HashSet::new();
+    for name in implemented_interfaces_for_type(program, owner) {
+        let Some(interface) = find_type_decl_for_owner_context(program, &owner.name, &name) else { continue; };
+        let Some(trait_name) = dyn_trait_name_for(representations, &interface.name) else { continue; };
+        if interface.type_params.is_empty()
+            || representations.source_interface_reference_sync(&interface.name).is_none()
+            || !emitted.insert(interface.name.clone())
+        {
+            continue;
+        }
+        let wrapper = |implementation: &TypeDecl| {
+            let args = interface_type_arguments_in_target(program, implementation, interface)?;
+            let named = JavaType::Named { name: interface.name.clone(), args };
+            let path = crate::slot_render::parameterized_dyn_trait_path(
+                &rust_name_for_java_named_type(&trait_name), &named, &effective, representations,
+            );
+            Some(crate::slot_render::reference_trait_type_name(&path))
+        };
+        let Some(target) = wrapper(owner) else { continue; };
+        let mut arms = Vec::with_capacity(variants.len() + 1);
+        let mut receipts = Vec::with_capacity(variants.len());
+        for variant in variants {
+            let Some(payload) = find_type_decl_for_owner_context(program, &owner.name, variant)
+                else { break; };
+            let storage = storage_placement_for_emitted_type_name(representations, variant);
+            if !storage.shared() || !storage.is_implemented()
+                || representations.abstract_owner_has_no_runtime_instances(&payload.name)
+                || (payload.name != owner.name && !payload.type_params.is_empty())
+            {
+                break;
+            }
+            let Some(view) = wrapper(payload) else { break; };
+            let bare = emitted_carrier_variant_payload_name(program, &owner.name, variant);
+            let header = source_hierarchy_carrier_variant_payload_type(variant, &bare, representations);
+            // The bound is the actual generated From endpoint for this stored
+            // reference. A class name or inferred method list is insufficient.
+            receipts.push(format!("{view}: From<{header}>"));
+            let forward = format!("<{view} as From<{header}>>::from(value)");
+            let result = if view == target {
+                forward
+            } else {
+                // Concrete variants only inhabit the carrier instantiation
+                // for their selected Java type arguments.
+                recover_generic_hierarchy_value(&forward, "Self")
+            };
+            arms.push(format!("{enum_name}::{variant}(value, ..) => {result},"));
+        }
+        if arms.len() != variants.len() {
+            continue;
+        }
+        let marker = source_hierarchy_type_marker_name(variants);
+        arms.push(format!("{enum_name}::{marker}(never, _) => match never {{}},"));
+        output.push_str(&format!(
+            "\n{prefix} From<{carrier}> for {target} where {} {{\n    fn from(value: {carrier}) -> Self {{ match value {{ {} }} }}\n}}\n",
+            receipts.join(", "), arms.join(" "),
+        ));
+    }
+    output
+}
+
 fn source_hierarchy_carrier_class_bound_trait_impls(
     enum_name: &str,
     owner: &TypeDecl,
@@ -1645,7 +1728,7 @@ fn source_hierarchy_carrier_java_hash_impl(
 /// The public carrier must discharge every actual forwarding arm's method
 /// requirements, rebased into the carrier root's binders. Do not impose these
 /// capabilities on unrelated methods or on the whole carrier declaration.
-fn source_hierarchy_selected_method_bounds(
+pub(crate) fn source_hierarchy_selected_method_bounds(
     owner: &TypeDecl,
     method: &MethodDecl,
     variants: &[String],
@@ -2132,7 +2215,7 @@ fn carrier_runtime_class_names_use_original_binary_metadata() {
 /// specialization, e.g. Reader<O> with only IntegerReader and RealReader.
 /// Infallible keeps this marker uninhabited; fn() -> T avoids imposing T's
 /// auto-traits or Clone capability on a carrier which does not store a T.
-fn source_hierarchy_type_marker_name(variants: &[String]) -> String {
+pub(crate) fn source_hierarchy_type_marker_name(variants: &[String]) -> String {
     let mut name = "__JavaTypeMarker".to_string();
     let mut suffix = 0;
     while variants.contains(&name) {
@@ -3068,10 +3151,21 @@ fn adapt_source_hierarchy_carrier_covariant_return(
             }
             recover_generic_hierarchy_value(value, &type_param)
         };
+        let optional_payload = signatures.method_return_shape(carrier_owner, carrier_method)
+            .is_some_and(|shape| shape.optional_element_type().is_some())
+            && payload_owner.and_then(|owner| signatures.method_return_shape(owner, payload_method))
+                .is_some_and(|shape| shape.optional_element_type().is_some());
+        let recover_carrier = |value: &str| {
+            if optional_payload {
+                format!("({value}).map(|__java_present| {})", recover("__java_present"))
+            } else {
+                recover(value)
+            }
+        };
         return if exceptions.wrap_returns_in_result() {
-            format!("{call}.map(|__java_value| {})", recover("__java_value"))
+            format!("{call}.map(|__java_value| {})", recover_carrier("__java_value"))
         } else {
-            recover(&call)
+            recover_carrier(&call)
         };
     }
     // Covariance can cross more than one carrier root. Adapt the solved
@@ -3553,6 +3647,32 @@ fn source_hierarchy_carrier_field_accessor(
     let return_ty = emit_type(&source_hierarchy_virtual_dispatch_field_type(
         ty, field, signatures, facts, representations,
     ));
+    // A concrete subclass fixes the ancestor binder independently of
+    // the enum's Rust type parameter. A variant built with that Java
+    // substitution can project the original field through a checked
+    // borrow instead of coercing or copying the whole payload.
+    let specialized_storage = |variant: &str| {
+        let JavaType::Named { name: binder, args } = &field.ty else { return false; };
+        if !args.is_empty() || !ty.type_params.contains(binder)
+            || field_shape.optional_element_type().is_none()
+        {
+            return false;
+        }
+        let Some(child) = find_type_decl_for_owner_context(support_program, &ty.name, variant)
+            else { return false; };
+        if child.name == ty.name || !child.type_params.is_empty() {
+            return false;
+        }
+        crate::inherited_members::source_class_ancestor_type_arguments(support_program, child, ty)
+            .and_then(|substitution| substitution.get(binder).cloned())
+            .is_some_and(|actual| !matches!(actual, JavaType::Wildcard(_) | JavaType::Unknown(_)))
+    };
+    let checked_reference = |slot: &str| {
+        format!("(&{slot} as &dyn std::any::Any).downcast_ref::<{return_ty}>().expect(\"invalid Java hierarchy field carrier\")")
+    };
+    let checked_mutable_reference = |slot: &str| {
+        format!("(&mut {slot} as &mut dyn std::any::Any).downcast_mut::<{return_ty}>().expect(\"invalid Java hierarchy field carrier\")")
+    };
     let mut arms = variants
         .iter()
         .map(|variant| {
@@ -3565,10 +3685,12 @@ fn source_hierarchy_carrier_field_accessor(
                     field,
                     support_program,
                 ));
-            let projection = source_class_bound_field_read_from_shape(
-                &field_shape,
-                &format!("{receiver}.{storage_name}"),
-            );
+            let storage = format!("{receiver}.{storage_name}");
+            let projection = if specialized_storage(variant) {
+                format!("std::clone::Clone::clone({})", checked_reference(&storage))
+            } else {
+                source_class_bound_field_read_from_shape(&field_shape, &storage)
+            };
             format!("            Self::{variant}(value, ..) => {projection},")
         })
         .collect::<Vec<_>>();
@@ -3624,9 +3746,13 @@ fn source_hierarchy_carrier_field_accessor(
                     field,
                     support_program,
                 ));
-            format!(
-                "            Self::{variant}(value, ..) => {receiver}.{storage_name} = __java_value,"
-            )
+            let storage = format!("{receiver}.{storage_name}");
+            let target = if specialized_storage(variant) {
+                format!("*{}", checked_mutable_reference(&storage))
+            } else {
+                storage
+            };
+            format!("            Self::{variant}(value, ..) => {target} = __java_value,")
         })
         .chain(source_hierarchy_type_marker_arm(variants, has_type_marker))
         .collect::<Vec<_>>()
@@ -3657,8 +3783,14 @@ fn source_hierarchy_carrier_field_accessor(
                     support_program,
                 ),
             );
+            let storage = format!("value.{storage_name}");
+            let projection = if specialized_storage(variant) {
+                checked_mutable_reference(&storage)
+            } else {
+                format!("&mut {storage}")
+            };
             format!(
-                "            Self::{variant}(value, ..) => std::cell::RefMut::map(value.borrow_mut(), |value| &mut value.{storage_name}),"
+                "            Self::{variant}(value, ..) => std::cell::RefMut::map(value.borrow_mut(), |value| {projection}),"
             )
         })
         .chain(source_hierarchy_type_marker_arm(variants, has_type_marker))

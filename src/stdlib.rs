@@ -18146,6 +18146,9 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
     } else { "" };
     let mut source_equals_downcasts =
         source_erased_object_equals_downcasts(source_downcast_programs, facts, representations, equals_emissions);
+    let source_capture_factories = equals_emissions.into_iter().flatten()
+        .filter_map(|emission| emission.capture_factory.as_deref())
+        .collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join("\n");
     let mut source_class_downcasts =
         source_erased_object_class_downcasts(source_downcast_programs, facts, representations);
     let provider = crate::external_original_reference_runtime::registries(facts, native_text_runtime);
@@ -18490,6 +18493,9 @@ impl JavaArraysDeepToStringElement for JavaCodeUnit {
     } else {
         ""
     };
+    let captured_string_reference = if facts.java_string_identity_representation {
+        "    if let Some(value) = value.downcast_ref::<JavaString>() { return JavaErasedValue::from_native_reference(value.clone()); }"
+    } else { "" };
     let object_string_join = if facts.java_string_identity_representation {
         r#"let mut result = JavaUtf16::from_scalar("");
     let separator = JavaUtf16::from_scalar(separator);
@@ -18503,8 +18509,19 @@ impl JavaArraysDeepToStringElement for JavaCodeUnit {
     };
     crate::rust_ir::RustItem::Raw(format!(
         r#"{reference_array_support}
-pub fn java_is_serializable<T: ?Sized>(_value: &T) -> bool {{
-    true
+pub fn java_is_serializable(value: &dyn std::any::Any) -> bool {{
+    java_implements_runtime_marker("java.io.Serializable", value)
+}}
+
+pub fn java_is_cloneable(value: &dyn std::any::Any) -> bool {{
+    java_implements_runtime_marker("java.lang.Cloneable", value)
+}}
+
+fn java_implements_runtime_marker(marker: &str, value: &dyn std::any::Any) -> bool {{
+    let class = java_erased_any_class_known(value)
+        .expect("unsupported Java marker test: original class metadata is not registered");
+    java_runtime_class_is_assignable(marker, &class.get_name())
+        .unwrap_or_else(|error| panic!("unsupported Java marker test: {{:?}}", error))
 }}
 
 pub trait JavaNumberInstanceOf {{
@@ -18716,6 +18733,18 @@ pub fn java_erased_known_reference_header(value: &dyn std::any::Any) -> Option<J
 {anonymous_local_headers}
     None
 }}
+/// Copy only an admitted owning reference at a lexical generic field read.
+pub fn java_retain_source_capture_field(value: &dyn std::any::Any) -> JavaErasedValue {{
+{captured_string_reference}
+    // java2rust: additive-registry-begin source_capture_reference
+{source_capture_factories}
+    // java2rust: additive-registry-end source_capture_reference
+    java_erased_reference_header_from_transport(value)
+        .or_else(|| java_erased_known_reference_header(value))
+        .filter(|header| header.reference_identity.is_some())
+        .expect("unsupported SOURCE capture: generic field does not carry an original reference")
+}}
+
 pub fn java_sync_erased_known_reference_header(value: &dyn std::any::Any) -> Option<JavaSyncErasedReference> {{
     if let Some(value) = value.downcast_ref::<JavaClass<()>>() {{ return value.original_reference_identity().map(|_| java_sync_class_object_header(value.clone())); }}
 {provider_sync_headers}
@@ -19744,6 +19773,23 @@ impl JavaHashCode for JavaSyncErasedReference {{
 }}
 impl<T: JavaHashCode + ?Sized> JavaHashCode for Box<T> {{
     fn java_hash_code_result(&self) -> Result<i32, JavaException> {{ JavaHashCode::java_hash_code_result(self.as_ref()) }}
+}}
+
+pub fn java_objects_equals_result<L: std::any::Any, R: std::any::Any>(
+    left: Option<&L>, right: Option<&R>,
+) -> Result<bool, JavaException> {{
+    let Some(left) = left else {{ return Ok(right.is_none()); }};
+    let right = right.map(|value| value as &dyn std::any::Any);
+    if java_erased_reference_identity(left)
+        .is_some_and(|identity| right.and_then(java_erased_reference_identity) == Some(identity))
+    {{
+        return Ok(true);
+    }}
+    java_erased_any_equals_result(left, right)
+}}
+
+pub fn java_objects_hash_code_result<T: std::any::Any>(value: Option<&T>) -> Result<i32, JavaException> {{
+    value.map_or(Ok(0), |value| java_erased_any_hash_code_result(value))
 }}
 
 pub fn java_objects_hash_expanded_result(values: &[Option<JavaErasedValue>]) -> Result<i32, JavaException> {{

@@ -820,7 +820,7 @@ struct VerifiedPlatformLiteralSlot {
 fn platform_literal_mask(position: usize) -> JavaType {
     JavaType::Unknown(format!("{VERIFIED_PLATFORM_LITERAL_MASK}{position}"))
 }
-fn named_executable_context(member: &Member) -> Option<crate::original_java_authority::OriginalExecutableContext> {
+pub(crate) fn named_executable_context(member: &Member) -> Option<crate::original_java_authority::OriginalExecutableContext> {
     let (index, span, kind) = match member {
         Member::Method(method) => (method.original_type_context.as_ref()?, method.span, "method_declaration"),
         Member::Constructor(ctor) => (ctor.original_type_context.as_ref()?, ctor.span, "constructor_declaration"),

@@ -177,7 +177,7 @@ pub(super) fn callback_entry_value(
     Some((produced, RustExpr::raw_leaf(text)))
 }
 
-fn current_cast_site(
+pub(super) fn current_cast_site(
     origin: &crate::original_java_authority::TypeOperationExprOrigin,
     ctx: LowerCtx,
 ) -> Option<()> {

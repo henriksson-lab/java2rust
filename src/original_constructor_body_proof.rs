@@ -200,6 +200,23 @@ impl<'a> PreparedConstructorBodyScope<'a> {
         let original = catalogue.selection_for_call_snapshot(site)?;
         Ok(original.map(|original| PreparedCurrentMethodSelection { original }))
     }
+    pub(crate) fn default_super_selection_for_type(&self, owner: &TypeDecl)
+        -> Result<Option<crate::original_java_authority::PreparedDefaultSuperSelection<'a>>, String> {
+        if owner.members.iter().any(|member| matches!(member, Member::Constructor(_)))
+            || !self.contains_current_type(owner)
+        {
+            return Ok(None);
+        }
+        let Some(declaration) = owner.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) else {
+            return Ok(None);
+        };
+        if !declaration.matches_type_declaration(owner) {
+            return Ok(None);
+        }
+        self.replay.constructor_selections().expect("scope has catalogue")
+            .default_super_for_class_snapshot(declaration)
+    }
+
     pub(crate) fn new_selection_for_type(&self, owner: &TypeDecl, current: &Expr)
         -> Result<Option<PreparedCurrentConstructorSelection<'a>>, String> {
         if !self.contains_current_type(owner) { return Ok(None); }

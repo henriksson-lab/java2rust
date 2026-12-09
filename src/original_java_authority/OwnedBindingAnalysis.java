@@ -347,9 +347,8 @@ public final class OwnedBindingAnalysis {
             while(owner.getEnclosingElement() instanceof TypeElement)owner=(TypeElement)owner.getEnclosingElement();
             return elements.getBinaryName(owner).toString();
         }
-        // An attributed executable/access-context observation, not execution
-        // authority. Generated default CALLERS have no original callable span.
-        // Implicit super SITES anchor to their real original constructor only.
+        // A compiler-generated default caller has a class anchor and no
+        // original callable or call-site span.
         void emitConstructorEdge(Tree node,String kind) {
             TreePath callerPath=getCurrentPath().getParentPath();
             while(callerPath!=null && !(callerPath.getLeaf() instanceof MethodTree)) {
@@ -359,7 +358,7 @@ public final class OwnedBindingAnalysis {
             if(callerPath==null)return;
             MethodTree caller=(MethodTree)callerPath.getLeaf();
             long ca=positions.getStartPosition(unit,caller),cb=positions.getEndPosition(unit,caller);
-            if(ca<0||cb<=ca||cb>source.length())return;
+            boolean writtenCaller=ca>=0&&cb>ca&&cb<=source.length();
             Element callerElement=trees.getElement(callerPath),selected=trees.getElement(getCurrentPath());
             if(!(callerElement instanceof ExecutableElement)||!(callerElement.getEnclosingElement() instanceof TypeElement)
                 ||!(selected instanceof ExecutableElement)||selected.getKind()!=ElementKind.CONSTRUCTOR)return;
@@ -368,8 +367,20 @@ public final class OwnedBindingAnalysis {
             if(ownerPath==null||ownerPath.getCompilationUnit()!=unit)return;
             long oa=positions.getStartPosition(unit,ownerPath.getLeaf()),ob=positions.getEndPosition(unit,ownerPath.getLeaf());
             if(oa<0||ob<=oa||ob>source.length())return;
+            if(!writtenCaller) {
+                if(!kind.equals("SUPER")||cb!=-1||caller.getReturnType()!=null
+                    ||callerElement.getKind()!=ElementKind.CONSTRUCTOR
+                    ||callerOwner.getKind()!=ElementKind.CLASS
+                    ||unrepresentedOperatorOwner(callerOwner)
+                    ||!((ExecutableElement)callerElement).getParameters().isEmpty()
+                    ||!(ownerPath.getLeaf() instanceof ClassTree))return;
+                for(Tree member:((ClassTree)ownerPath.getLeaf()).getMembers()) {
+                    if(member instanceof MethodTree&&((MethodTree)member).getReturnType()==null
+                        &&member!=caller)return;
+                }
+            }
             long sa=positions.getStartPosition(unit,node),sb=positions.getEndPosition(unit,node);
-            boolean originalSite=sa>=ca&&sb>sa&&sb<=cb;
+            boolean originalSite=writtenCaller&&sa>=ca&&sb>sa&&sb<=cb;
             if(!originalSite) {
                 if(!kind.equals("SUPER")||caller.getReturnType()!=null)return;
                 kind="IMPLICIT_SUPER";
@@ -403,8 +414,11 @@ public final class OwnedBindingAnalysis {
                     }
                 }catch(IOException error){throw new java.io.UncheckedIOException(error);}
             }
-            record("CONSTRUCTOR_EDGE_V1",unit.getSourceFile().toUri().toString(),caller.getReturnType()==null?"CONSTRUCTOR":"METHOD",
-                Long.toString(ca),Long.toString(cb),source.substring((int)ca,(int)cb),elements.getBinaryName(callerOwner).toString(),
+            record(writtenCaller?"CONSTRUCTOR_EDGE_V1":"DEFAULT_CONSTRUCTOR_SUPER_V1",
+                unit.getSourceFile().toUri().toString(),
+                !writtenCaller?"IMPLICIT_DEFAULT":caller.getReturnType()==null?"CONSTRUCTOR":"METHOD",
+                writtenCaller?Long.toString(ca):"",writtenCaller?Long.toString(cb):"",
+                writtenCaller?source.substring((int)ca,(int)cb):"",elements.getBinaryName(callerOwner).toString(),
                 Long.toString(oa),Long.toString(ob),source.substring((int)oa,(int)ob),kind,
                 originalSite?Long.toString(sa):"",originalSite?Long.toString(sb):"",originalSite?source.substring((int)sa,(int)sb):"",
                 elements.getBinaryName(targetOwner).toString(),elements.getModuleOf(targetOwner).getQualifiedName().toString(),origin,

@@ -2955,6 +2955,12 @@ fn solve_signature_round_with_protocol_items(
     // Imported context call boundaries intentionally drop other allocation
     // observations. Re-seed the same SOURCE type-level ABI before graph/SCC
     // construction so all units agree on the primitive array header contract.
+    if !representations.world_plan().is_jvm() {
+        seed_class_view_field_writer_ingress(program, representations, prepared, &mut constraints);
+        if !std::ptr::eq(program, support_program) {
+            seed_class_view_field_writer_ingress(support_program, representations, prepared, &mut constraints);
+        }
+    }
     seed_canonical_source_primitive_array_allocations(&mut constraints, facts, representations);
     // Producer-item qualifiers enter the ordinary constraint graph before
     // callable ABI finalization and every call-result/storage propagation.
@@ -3433,6 +3439,103 @@ fn seed_native_coder_supplier_result_presence(
                 constraints, &MethodKey::source_method(owner, method), position,
                 SignatureConstraint::NullableValueAtPath(vec![0]),
             );
+        }
+    }
+}
+
+/// A SOURCE class view may capture a reference written through a public
+/// constructor or mutator before any caller has been translated. Preserve
+/// Java null at an exact, unguarded write of the class binder.
+fn seed_class_view_field_writer_ingress(
+    program: &Program,
+    representations: &RepresentationPlan,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    use crate::original_java_authority::{FieldReceiverRole, OriginalJavaTypeSelection};
+    let Some(scope) = prepared.and_then(|p| p.constructor_body_scope(program).ok().flatten()) else {
+        return;
+    };
+    for layout in representations.source_class_view_layouts() {
+        let Some(owner) = crate::source_class_views::declaration(program, &layout.owner) else {
+            continue;
+        };
+        let Some(names) = owner.source_names.as_ref() else { continue; };
+        for member in &owner.members {
+            let (params, body, modifiers) = match member {
+                Member::Method(method) if method.type_params.is_empty()
+                    && !method.modifiers.contains(&Modifier::Static) =>
+                    (&method.params, &method.body, &method.modifiers),
+                Member::Constructor(ctor) if ctor.type_params.is_empty() =>
+                    (&ctor.params, &ctor.body, &ctor.modifiers),
+                _ => continue,
+            };
+            if !modifiers.contains(&Modifier::Public) {
+                continue;
+            }
+            let Some(Block { statements, .. }) = body else { continue; };
+            let [statement] = statements.as_slice() else { continue; };
+            let (left, right) = match statement {
+                Stmt::Assign { target, value } => (target, value),
+                Stmt::Expr(Expr::Binary { op: BinaryOp::Assign, left, right }) =>
+                    (left.as_ref(), right.as_ref()),
+                _ => continue,
+            };
+            let Expr::FieldAccess(receiver, written_field, _) = left else { continue; };
+            if !is_this_receiver_expr(receiver) {
+                continue;
+            }
+            let (Expr::Var(actual_name, _), [param]) = (right, params.as_slice()) else { continue; };
+            // The one-statement body has no local declaration or reassignment.
+            if (actual_name != &param.name && actual_name != &param.source_name) || param.is_varargs() {
+                continue;
+            }
+            let JavaType::Named { name: binder, args } = crate::types::without_nullable(&param.ty) else {
+                continue;
+            };
+            if !args.is_empty() || !owner.type_params.contains(binder) {
+                continue;
+            }
+            let Some(context) = crate::original_string_type_binding::named_executable_context(member) else {
+                continue;
+            };
+            let Some(field) = scope.field_selection_in_context(owner, &context, left).ok().flatten() else {
+                continue;
+            };
+            let selected = field.original_selection();
+            if selected.target_binary_owner() != names.binary
+                || selected.target_source_owner() != names.original_declaration.as_ref()
+                || selected.target_origin() != "SOURCE_DECLARED"
+                || selected.receiver_role() != FieldReceiverRole::Value || selected.is_static()
+                || !selected.can_view_as_declared_storage()
+                || !matches!(selected.declared_type(), OriginalJavaTypeSelection::TypeVariable { .. })
+                || selected.declared_type() != selected.use_type()
+            {
+                continue;
+            }
+            let Some(declaration) = owner.members.iter().find_map(|member| match member {
+                Member::Field(f) if f.original_type_use.as_ref()
+                    .is_some_and(|origin| Some(origin.declaration()) == selected.target_source_declaration())
+                    && (&f.name == written_field || f.name == selected.name()) => Some(f),
+                _ => None,
+            }) else { continue; };
+            if crate::types::without_nullable(&declaration.ty) != crate::types::without_nullable(&param.ty)
+                || declaration.initializer.is_some()
+            {
+                continue;
+            }
+            let nullable = SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull);
+            match member {
+                Member::Method(method) => {
+                    let key = MethodKey::source_method(owner, method);
+                    add_method_param_constraint(constraints, &key, &param.name, nullable);
+                }
+                Member::Constructor(ctor) => {
+                    let key = ConstructorKey::source_constructor(owner, ctor);
+                    add_constructor_param_constraint(constraints, &key, &param.name, nullable);
+                }
+                _ => unreachable!("selected SOURCE writer is a method or constructor"),
+            }
         }
     }
 }
@@ -14967,6 +15070,36 @@ fn build_signature_plan_from_constraints(
             },
         );
 
+    if !representations.world_plan().is_jvm()
+        && let Some(original) = &facts.original_raw_collection_context
+    {
+        for slot in source_generic_allocation_slots(support_program, constraints) {
+            let Some(origin) = constraints.original_storage_origins.get(&slot.node) else { continue; };
+            let JavaType::Named { name, args } = crate::types::without_nullable(&slot.ty)
+                else { continue; };
+            let wildcard = JavaType::Named {
+                name: name.clone(),
+                args: args.iter().map(|_| JavaType::Wildcard(None)).collect(),
+            };
+            let Some(layout) = representations.source_class_view_layout_with_facts(&wildcard, facts)
+                else { continue; };
+            let Some(owner) = representations.current_source_declaration_in_program(
+                name, facts, support_program,
+            ) else { continue; };
+            let Some(names) = &owner.source_names else { continue; };
+            if owner.name != layout.owner {
+                continue;
+            }
+            for (index, actual) in args.iter().enumerate() {
+                if EffectiveFacts::new(facts).native_erased_object_carrier(actual)
+                    && original.verified_source_object_actual(origin, &names.binary, index)
+                {
+                    plan.source_generic_allocations.require_canonical_object_actual(&layout.owner, index);
+                }
+            }
+        }
+    }
+
     if representations.world_plan().is_jvm() {
         plan.project_world_slots(representations);
         return plan;
@@ -24028,12 +24161,18 @@ impl<'a> SourceReturnNullabilityContext<'a> {
         {
             return Some(NullabilityState::MaybeNull);
         }
-        if args.len() == 1 && matches!(name.as_str(), "valueOf" | "value_of")
+        if args.len() == 1
             && receiver_key.or_else(|| match receiver.as_deref() {
                 Some(Expr::Var(owner, _)) if !self.binding_types.contains_key(owner) => Some(owner.as_str()),
                 _ => None,
-            }).is_some_and(|owner| crate::stdlib::canonical_external_receiver_type_key(owner) == "String"
-                && EffectiveFacts::new(self.facts).allows_platform_hierarchy_fallback(owner))
+            }).is_some_and(|owner| {
+                let key = crate::stdlib::canonical_external_receiver_type_key(owner);
+                let delegates_to_object_string = matches!((key.as_str(), name.as_str()),
+                    ("String", "valueOf" | "value_of")
+                    | ("Objects", "toString" | "to_string"));
+                delegates_to_object_string
+                    && EffectiveFacts::new(self.facts).allows_platform_hierarchy_fallback(owner)
+            })
             && self.java_type_for_expr(&args[0]).as_ref()
                 .map(|ty| crate::stdlib::string_value_of_has_open_object_result(ty, self.facts))
                 .unwrap_or(true)

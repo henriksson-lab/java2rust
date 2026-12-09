@@ -3210,16 +3210,6 @@ RUST
     >> "$shared_support_types_path"
 fi
 
-if grep -R -q 'java_is_serializable' "$generated_dir"; then
-  cat >> "$shared_support_path" <<'RUST'
-pub fn java_is_serializable<T: ?Sized>(_value: &T) -> bool {
-    true
-}
-
-RUST
-  printf "java_is_serializable\n" >> "$shared_support_types_path"
-fi
-
 if grep -R -q 'FlatMapFunction' "$generated_dir"; then
   cat >> "$shared_support_path" <<'RUST'
 #[derive(Clone, Debug, Default)]

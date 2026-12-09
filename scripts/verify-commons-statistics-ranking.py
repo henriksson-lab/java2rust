@@ -53,6 +53,7 @@ PROBES = {
     'codec-binary': ('org.apache.commons.codec.binary.CodecBinaryOracle', 'codec_binary.rs', 'CODEC_BINARY6633'),
     'io-charset': ('acceptance.IoCharsetOracle', 'io_charset.rs', 'IO_CHARSET9'),
     'codec-crc': ('CodecCrcOracle', 'codec_crc.rs', 'CODEC_CRC326'),
+    'lang-mutable-object': ('acceptance.LangMutableObjectOracle', 'lang_mutable_object.rs', 'LANG_MUTABLE_OBJECT10'),
     'codec-hex': ('org.apache.commons.codec.binary.CodecHexOracle', 'codec_hex.rs', 'CODEC_HEX15935'),
     'codec-hex-successful-charset': (
         'CodecHexSuccessfulCharsetOracle', 'codec_hex_successful_charset.rs', 'CODEC_HEX_SUCCESSFUL_CHARSET3',
@@ -136,6 +137,16 @@ CODEC_HEX_THROWING_CHARSET_OUTPUT = (
     b'buffer-decode=signal,2,2\n'
     b'buffer-encode=signal,5,1\n'
 )
+LANG_MUTABLE_OBJECT_SOURCES = {
+    'src/main/java/org/apache/commons/lang3/mutable/' + name + '.java'
+    for name in ('Mutable', 'MutableObject', 'package-info')
+}
+LANG_MUTABLE_OBJECT_CALLERS = {
+    'LangMutableObjectOracle.java': '875e10d02e6d0a9c7d03934f18fbba3646ab9ad1eae459978b5cff5d5bc20519',
+    'lang_mutable_object.rs': 'a95d14d941da26ed0cc844fbc3f32a365e596ccbbe7c992be19c5287cf4add15',
+}
+LANG_MUTABLE_OBJECT_OUTPUT_SHA256 = 'b2930e3b4c9be2841be06682f34e77c01a0654324ae464f8f237d6dc06ea2e2f'
+
 CODEC_HEX_PROBES = {'codec-hex', 'codec-hex-successful-charset', 'codec-hex-throwing-charset'}
 CODEC_HEX_OBSERVER_COUNTS = {
     'CodecHexOracle.java': {'field': 1, 'method': 38, 'type': 2},
@@ -154,13 +165,14 @@ def probe_inputs(repo, base, baseline, probe):
     codec = hex_probe or crc or probe == 'codec-binary'
     levenshtein = probe == 'text-levenshtein'
     diff = probe == 'text-diff'
-    if codec or charset or probe in COMMONS_TEXT_PROBES:
+    small_closure = probe in {'lang-mutable-object'}
+    if codec or charset or small_closure or probe in COMMONS_TEXT_PROBES:
         directory = repo / 'scripts/corpus-observers'
     else:
         directory = repo / ('tests/corpus/rng/client-api-acceptance' if rng else
                             'tests/corpus/statistics/ranking-acceptance')
     java_source, rust_source = directory / (name.rsplit('.', 1)[-1] + '.java'), directory / rust_name
-    production_count = 3 if crc or charset else (6 if levenshtein else (10 if hex_probe or diff else (9 if codec else (8 if rng else 5))))
+    production_count = 3 if crc or charset or small_closure else (6 if levenshtein else (10 if hex_probe or diff else (9 if codec else (8 if rng else 5))))
     require(len(baseline['sources']) == production_count and not baseline['resources'], 'Exact production closure required')
     if probe == 'codec-binary':
         require(set(baseline['sources']) == CODEC_BINARY_SOURCES, 'Exact nine-file BinaryCodec source selection required')
@@ -182,6 +194,10 @@ def probe_inputs(repo, base, baseline, probe):
         require(set(baseline['sources']) == TEXT_DIFF_SOURCES, 'Exact ten-file diff source selection required')
         for caller in (java_source, rust_source):
             require(sha(caller) == TEXT_DIFF_CALLERS[caller.name], 'Fixed diff caller bytes differ')
+    elif probe == 'lang-mutable-object':
+        require(set(baseline['sources']) == LANG_MUTABLE_OBJECT_SOURCES, 'Exact lang-mutable-object source selection required')
+        for caller in (java_source, rust_source):
+            require(sha(caller) == LANG_MUTABLE_OBJECT_CALLERS[caller.name], 'Fixed observer bytes differ')
     extensions = baseline['extensions']
     if probe == 'matrix':
         require(not extensions, 'Matrix requires production-only output')
@@ -206,6 +222,11 @@ def probe_inputs(repo, base, baseline, probe):
                 require(original_input.is_file() and not original_input.is_symlink()
                         and sha(original_input) == caller_hashes[original.name],
                         'Fixed baseline observer bytes differ')
+            elif small_closure:
+                caller_hashes = {'lang-mutable-object': LANG_MUTABLE_OBJECT_CALLERS}[probe]
+                require(original_input.is_file() and not original_input.is_symlink()
+                        and sha(original_input) == caller_hashes[original.name],
+                        'Fixed baseline observer bytes differ')
             else:
                 require(original_input.resolve() == original.resolve(), 'Observer original path differs')
             require(row['sha256'] == digest, 'Observer original hash differs')
@@ -225,6 +246,8 @@ def probe_inputs(repo, base, baseline, probe):
         expected_counts = {'type': 5, 'field': 8, 'constructor': 5, 'method': 20}
     elif diff:
         expected_counts = {'type': 10, 'field': 15, 'constructor': 8, 'method': 25}
+    elif probe == 'lang-mutable-object':
+        expected_counts = {'method': 7, 'type': 2, 'field': 2, 'constructor': 2}
     require(baseline['original_declarations']['counts']['production'] == expected_counts,
             'Production declaration census differs')
     if hex_probe:
@@ -263,6 +286,8 @@ def probe_corpus(probe):
         return 'commons-io-charset-2.16.1', '290d72eda9152d1e11b79d48453908ff3f6b9897'
     if probe == 'codec-crc':
         return 'commons-codec-crc-1.17.1', '965109705c5236b05011e1c45f47d991abfa521e'
+    if probe == 'lang-mutable-object':
+        return 'commons-lang-mutable-object-3.17.0', '29ccc7665f3bc5d84155a3092ab2209a053324e6'
     if probe == 'codec-binary':
         return 'commons-codec-binary-1.17.1', '965109705c5236b05011e1c45f47d991abfa521e'
     if probe in CODEC_HEX_PROBES:
@@ -290,7 +315,7 @@ def verify_case_outputs(outputs, probe):
         require(row['original'] == row['native'], 'Ranking case output differs: ' + case)
         require(row['original_stderr'] == row['native_stderr'], 'Ranking case stderr differs: ' + case)
         require(row['original_stderr'] == b'', 'Ranking case stderr must be empty: ' + case)
-        if probe in {'codec-binary', 'codec-crc', 'io-charset'} or probe in COMMONS_TEXT_PROBES or probe in CODEC_HEX_PROBES:
+        if probe in {'codec-binary', 'codec-crc', 'io-charset', 'lang-mutable-object'} or probe in COMMONS_TEXT_PROBES or probe in CODEC_HEX_PROBES:
             verify_probe_output(row['original'], row['native'], probe)
         elif probe != 'matrix':
             require(row['original'] == b'0\n', 'Ranking case must report exactly zero: ' + case)
@@ -323,6 +348,10 @@ def verify_probe_output(original, native, probe):
     elif probe == 'codec-binary':
         require(original.endswith(b'\n') and len(original.splitlines()) == 6633,
                 'Exactly6633 complete Codec observation rows required')
+    elif probe == 'lang-mutable-object':
+        require(original.endswith(b'\n') and len(original.splitlines()) == 10
+                and hashlib.sha256(original).hexdigest() == LANG_MUTABLE_OBJECT_OUTPUT_SHA256,
+                'Exact independent 10-row oracle differs')
     elif probe == 'codec-hex':
         rows = original.splitlines()
         require(original.endswith(b'\n') and len(rows) == 15935,
@@ -490,7 +519,7 @@ edition="2024"
         require(shutil.disk_usage(repo).free >= 2 * 1024**3 and shutil.disk_usage(out).free >= 3100 * 1024**2, 'Build reserves insufficient')
         sources = [str(base / 'staged' / name) for name in baseline['sources']]
         require(all(sha(path) == baseline['sources'][name]['sha256'] for name, path in zip(baseline['sources'], sources)), 'Staged source drift')
-        javac_source = (['--release', '8', '-encoding', 'ISO-8859-1'] if args.probe in COMMONS_TEXT_PROBES
+        javac_source = (['--release', '8', '-encoding', 'ISO-8859-1'] if args.probe in COMMONS_TEXT_PROBES or args.probe in {'lang-mutable-object'}
                         else ['-encoding', 'UTF-8'])
         run('javac', [str(jdk / 'bin/javac'), '-proc:none', *javac_source,
                       '-d', str(out / 'classes'), *sources, str(out / 'callers' / java_source.name)])
@@ -500,7 +529,9 @@ edition="2024"
         result['java_classes'] = class_rows
         for case, arguments in probe_launches(args.probe):
             label = 'original' if case == 'default' else 'original-' + case
-            run(label, [str(jdk / 'bin/java'), '-Xss8m', '-cp', str(out / 'classes'), java_main, *arguments])
+            encoding_options = ['-Dfile.encoding=UTF-8'] if args.probe in {'lang-mutable-object'} else []
+            run(label, [str(jdk / 'bin/java'), '-Xss8m', *encoding_options,
+                        '-cp', str(out / 'classes'), java_main, *arguments])
         run('native-lock', [str(tools / 'cargo'), 'generate-lockfile', '--offline', '--manifest-path', str(out / 'probe/Cargo.toml')])
         guarded[str(out / 'probe/Cargo.lock')] = sha(out / 'probe/Cargo.lock')
         run('native-build', [str(tools / 'cargo'), 'build', '--offline', '--locked', '--manifest-path', str(out / 'probe/Cargo.toml')], timeout=600)

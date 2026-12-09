@@ -32,12 +32,15 @@ fn all_types<'a>(types:&'a[TypeDecl],out:&mut Vec<&'a TypeDecl>){for ty in types
 pub(crate) fn seed(program:&Program,facts:&FactSet,reps:&RepresentationPlan)->BTreeMap<String,ClassViewLayout>{
     let mut types=vec![];all_types(&program.types,&mut types);
     let mut occupied=types.iter().map(|t|crate::java_naming::rust_name_for_java_named_type(&t.name)).collect::<HashSet<_>>();
-    let demand=body_type_demands(program);
+    let written_demand = body_type_demands(program);
+    let demand = written_demand.iter()
+        .filter_map(|name| reps.current_source_owner_in_program(name, facts, program))
+        .collect::<HashSet<_>>();
     let mut out=BTreeMap::new();
     for ty in types {
         if ty.kind!=TypeKind::Class||ty.type_params.is_empty()||ty.extends.is_some()||ty.compiler_anonymous_origin.is_some()
-            ||ty.type_param_bounds.iter().any(Option::is_some)||!reps.matches_current_source_identity(ty,facts)
-            ||!demand.iter().any(|name|reps.current_parsed_source_owner(name)==Some(ty.name.as_str())){continue;}
+            || ty.type_param_bounds.iter().any(Option::is_some)
+            || !demand.contains(ty.name.as_str()) { continue; }
         if ty.source_names.is_none()||ty.modifiers.contains(&Modifier::Abstract){continue;}
         let stem=format!("__JavaWildcardClassView{}",crate::java_naming::rust_name_for_java_named_type(&ty.name));
         let mut name=stem.clone();let mut index=0;

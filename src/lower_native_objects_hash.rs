@@ -1,4 +1,4 @@
-//! Native lowering for the exact JDK Objects.hash(Object...) declaration.
+//! Exact JDK Objects hashing and lexical capture equality.
 use super::*;
 use crate::original_java_authority::{
     InvocationMode, OriginalExecutableContext, PreparedOriginalMethodSelection, ReceiverRole,
@@ -8,22 +8,24 @@ const OWNER: &str = "java.util.Objects";
 const DESCRIPTOR: &str = "([Ljava/lang/Object;)I";
 
 fn selected(method: &PreparedOriginalMethodSelection) -> bool {
+    let (descriptor, returns, varargs) = match method.java_name() {
+        "hash" => (DESCRIPTOR, "I", true),
+        "hashCode" => ("(Ljava/lang/Object;)I", "I", false),
+        "equals" => ("(Ljava/lang/Object;Ljava/lang/Object;)Z", "Z", false),
+        _ => return false,
+    };
     method.target_origin() == "CLASS"
         && method.target_module() == "java.base"
         && method.target_binary_owner() == OWNER
-        && method.java_name() == "hash"
-        && method.declared_erasure_descriptor() == DESCRIPTOR
-        && method.instantiated_descriptor() == DESCRIPTOR
-        && method.invocation_result_descriptor() == "I"
+        && method.declared_erasure_descriptor() == descriptor
+        && method.instantiated_descriptor() == descriptor
+        && method.invocation_result_descriptor() == returns
         && method.invocation_mode() == InvocationMode::Static
-        && method
-            .modifiers()
-            .iter()
-            .any(|modifier| modifier == "PUBLIC")
-        && method.declared_varargs()
+        && method.modifiers().iter().any(|modifier| modifier == "PUBLIC")
+        && method.declared_varargs() == varargs
 }
 
-fn default_backend(facts: &FactSet, count: usize) -> bool {
+fn default_backend(facts: &FactSet, name: &str, count: usize) -> bool {
     use crate::facts::FactProvenance::{ExternalLibraryPack, UserOverride};
     let replaced = |provenance| matches!(provenance, ExternalLibraryPack | UserOverride);
     facts.external_crate_rust_type_name_for(OWNER).is_none()
@@ -32,23 +34,23 @@ fn default_backend(facts: &FactSet, count: usize) -> bool {
             .is_none()
         && [1, count].into_iter().all(|arity| {
             facts
-                .external_crate_api_mapping_for_receiver(OWNER, "hash", Some(arity))
+                .external_crate_api_mapping_for_receiver(OWNER, name, Some(arity))
                 .is_none()
                 && !facts
-                    .external_rust_result_for_receiver(Some(OWNER), "hash", Some(arity))
+                    .external_rust_result_for_receiver(Some(OWNER), name, Some(arity))
                     .is_some_and(|fact| replaced(fact.provenance))
                 && !facts
-                    .external_rust_return_type_for_receiver(Some(OWNER), "hash", Some(arity))
+                    .external_rust_return_type_for_receiver(Some(OWNER), name, Some(arity))
                     .is_some_and(|fact| replaced(fact.provenance))
                 && !facts.facade_abi_facts.iter().any(|fact| {
                     replaced(fact.provenance)
-                        && fact.key.member_name() == "hash"
+                        && fact.key.member_name() == name
                         && fact.key.arity() == arity
                         && crate::facts::external_type_name_matches(fact.key.owner_type(), OWNER)
                 })
                 && !facts.external_api_effect_facts.iter().any(|fact| {
                     replaced(fact.provenance)
-                        && fact.method_name == "hash"
+                        && fact.method_name == name
                         && fact.arg_count.is_none_or(|count| count == arity)
                         && fact.receiver_type.as_deref().is_none_or(|owner| {
                             crate::facts::external_type_name_matches(owner, OWNER)
@@ -58,7 +60,7 @@ fn default_backend(facts: &FactSet, count: usize) -> bool {
                     facts
                         .external_api_argument_effect_for_receiver_with_arity(
                             Some(OWNER),
-                            "hash",
+                            name,
                             Some(arity),
                             index,
                         )
@@ -78,16 +80,32 @@ fn observed<'a>(
     else {
         return None;
     };
-    if name != "hash" {
+    if !matches!(name.as_str(), "hash" | "hashCode" | "equals") {
         return None;
     }
-    let method = prepared?
+    let prepared = prepared?;
+    if name == "equals" && !args.iter().any(|arg| {
+        let Expr::FieldAccess(_, _, origin) = arg else { return false; };
+        use crate::original_java_authority::OriginalJavaTypeSelection;
+        prepared.field_selections()
+            .zip(origin.field_selection_site())
+            .and_then(|(selections, site)| selections.selection_for_field_snapshot(site).ok().flatten())
+            .is_some_and(|field| {
+                field.target_origin() == "SOURCE_DECLARED"
+                    && !field.can_view_as_declared_storage()
+                    && matches!(field.use_type(), OriginalJavaTypeSelection::TypeVariable { identity }
+                        if identity == "#OTHER::<captured wildcard>")
+            })
+    }) {
+        return None;
+    }
+    let method = prepared
         .method_selections()?
         .selection_for_call_snapshot(origin.original_site()?)
         .ok()??;
     (selected(method)
         && method.argument_descriptors().len() == args.len()
-        && default_backend(facts, args.len()))
+        && default_backend(facts, method.java_name(), args.len()))
     .then_some(method)
 }
 
@@ -222,6 +240,37 @@ fn lower_boxed_hash_argument(
     })
 }
 
+fn erased_object_hash_argument_slot() -> RustSlotShape {
+    let mut slot = RustSlotShape::for_storage(crate::types::nullable_java_type(
+        crate::parser::parse_type("java.lang.Object"),
+    ));
+    slot.dispatch = DispatchShape::ErasedObject;
+    slot.ownership = OwnershipShape::Owned;
+    slot.erased_reference_storage.require_canonical_at(&[]);
+    slot
+}
+
+fn lower_hash_object_argument(
+    arg: &Expr,
+    descriptor: &str,
+    slot: &RustSlotShape,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> RustExpr {
+    if let Some(value) = lower_boxed_hash_argument(arg, descriptor, slot, env, ctx) {
+        return value;
+    }
+    let value = if let Some(null) = reference_cast_null_literal(arg) {
+        lower_expr_for_slot(null, env, Slot::Argument(slot.clone()), ctx)
+    } else {
+        lower_expr_for_slot_with_refinements(
+            arg, env, Slot::Argument(slot.clone()), ctx, refinements,
+        )
+    };
+    apply_result_propagation_policy_from_ctx(value, arg, env, ctx)
+}
+
 pub(super) fn lower(
     expr: &Expr,
     env: &ShapeEnv,
@@ -278,7 +327,7 @@ fn lower_selected(
                 })
         });
     if !current {
-        return Err("native Objects.hash requires its authenticated current JDK call site");
+        return Err("native Objects operation requires its authenticated current JDK call site");
     }
 
     let mut stmts = Vec::new();
@@ -292,86 +341,122 @@ fn lower_selected(
             apply_result_propagation_policy_from_ctx(value, qualifier, env, ctx),
         ));
     }
-    let value = match arguments(original.argument_descriptors()) {
-        Arguments::NullArray => RustExpr::Literal("0i32".into()),
-        Arguments::FixedArray if reference_cast_null_literal(&args[0]).is_some() => {
-            RustExpr::Literal("0i32".into())
-        }
-        Arguments::FixedArray => {
-            let array = &args[0];
-            let name = if let Some((prelude, name)) =
-                lower_immediate_erased_array_capture(array, env, ctx, refinements)
-            {
-                stmts.extend(prelude);
-                name
+    let value = if original.java_name() == "equals" {
+        let [left, right] = args.as_slice() else {
+            return Err("native Objects.equals requires two original arguments");
+        };
+        let mut loans = Vec::new();
+        for (index, (arg, peer)) in [(left, right), (right, left)].into_iter().enumerate() {
+            let name = env.fresh_local_name(&format!("__java_objects_equals_argument_{index}"));
+            let (value, shape) = source_class_views::lower_captured_field(arg, env, ctx, refinements)
+                .or_else(|| source_class_views::snapshot_lexical_capture_field(arg, peer, ctx))
+                .or_else(|| snapshot_current_object_field(arg, env, ctx))
+                .unwrap_or_else(|| {
+                    let slot = erased_object_hash_argument_slot();
+                    let value = lower_hash_object_argument(
+                        arg, &original.argument_descriptors()[index], &slot, env, ctx, refinements,
+                    );
+                    (value, slot)
+                });
+            stmts.push(ordered_assignment_let_stmt(&name, value));
+            let original = RustExpr::Var(name);
+            let loan = if shape.optional_element_type().is_some() {
+                receiver_method_call_projection_exact(original, "as_ref", vec![])
             } else {
-                let mut shape = RustSlotShape::for_storage(crate::types::nullable_java_type(
-                    crate::parser::parse_type("java.lang.Object[]"),
-                ));
-                shape.view = ViewShape::ReferenceArray;
-                let value = lower_stored_reference_array_for_slot(
-                    array,
-                    env,
-                    &Slot::Argument(shape),
-                    ctx,
-                    refinements,
-                )
-                .ok_or(
-                    "native Objects.hash fixed arity requires a retained reference-array view",
-                )?;
-                let name = env.fresh_local_name("__java_objects_hash_array");
-                stmts.push(ordered_assignment_let_stmt(&name, value));
-                name
+                option_some_projection(force_shared_borrow_projection(original))
             };
-            let loan = receiver_method_call_projection_exact(RustExpr::Var(name), "as_ref", vec![]);
-            apply_result_value_policy_from_ctx(
-                function_call_projection(
-                    RustExpr::path(["java_objects_hash_array_result"]),
-                    vec![loan],
-                ),
-                ctx,
-            )
+            loans.push(loan);
         }
-        Arguments::Expanded => {
-            let mut element = RustSlotShape::for_storage(crate::types::nullable_java_type(
-                crate::parser::parse_type("java.lang.Object"),
-            ));
-            element.dispatch = DispatchShape::ErasedObject;
-            element.ownership = OwnershipShape::Owned;
-            element.erased_reference_storage.require_canonical_at(&[]);
-            let values = args
-                .iter()
-                .zip(original.argument_descriptors())
-                .map(|(arg, descriptor)| {
-                    if let Some(value) =
-                        lower_boxed_hash_argument(arg, descriptor, &element, env, ctx)
-                    {
-                        return value;
-                    }
-                    let value = if let Some(null) = reference_cast_null_literal(arg) {
-                        lower_expr_for_slot(null, env, Slot::Argument(element.clone()), ctx)
-                    } else {
-                        lower_expr_for_slot_with_refinements(
-                            arg,
-                            env,
-                            Slot::Argument(element.clone()),
-                            ctx,
-                            refinements,
-                        )
-                    };
-                    apply_result_propagation_policy_from_ctx(value, arg, env, ctx)
-                })
-                .collect();
-            apply_result_value_policy_from_ctx(
-                function_call_projection(
-                    RustExpr::path(["java_objects_hash_expanded_result"]),
-                    vec![force_shared_borrow_projection(
-                        varargs_packed_vec_projection(values),
-                    )],
-                ),
-                ctx,
-            )
-        }
+        apply_result_value_policy_from_ctx(
+            function_call_projection(RustExpr::path(["java_objects_equals_result"]), loans),
+            ctx,
+        )
+    } else if original.java_name() == "hashCode" {
+        let [arg] = args.as_slice() else {
+            return Err("native Objects.hashCode requires one original argument");
+        };
+        let name = env.fresh_local_name("__java_objects_hash_code_argument");
+        let (value, shape) = if let Some((value, shape)) =
+            snapshot_current_object_field(arg, env, ctx)
+        {
+            // The owned argument snapshot releases the wrapper's borrow
+            // before a Java payload override can inspect or mutate it.
+            (value, shape)
+        } else {
+            let slot = erased_object_hash_argument_slot();
+            let value = lower_hash_object_argument(
+                arg, &original.argument_descriptors()[0], &slot, env, ctx, refinements,
+            );
+            (value, slot)
+        };
+        stmts.push(ordered_assignment_let_stmt(&name, value));
+        apply_result_value_policy_from_ctx(
+            crate::coercion::generic_object_reference_result_projection(
+                RustExpr::Var(name), &shape, false, "java_objects_hash_code_result",
+            ),
+            ctx,
+        )
+    } else {
+        match arguments(original.argument_descriptors()) {
+            Arguments::NullArray => RustExpr::Literal("0i32".into()),
+            Arguments::FixedArray if reference_cast_null_literal(&args[0]).is_some() => {
+                RustExpr::Literal("0i32".into())
+            }
+            Arguments::FixedArray => {
+                let array = &args[0];
+                let name = if let Some((prelude, name)) =
+                    lower_immediate_erased_array_capture(array, env, ctx, refinements)
+                {
+                    stmts.extend(prelude);
+                    name
+                } else {
+                    let mut shape = RustSlotShape::for_storage(crate::types::nullable_java_type(
+                        crate::parser::parse_type("java.lang.Object[]"),
+                    ));
+                    shape.view = ViewShape::ReferenceArray;
+                    let value = lower_stored_reference_array_for_slot(
+                        array,
+                        env,
+                        &Slot::Argument(shape),
+                        ctx,
+                        refinements,
+                    )
+                    .ok_or(
+                        "native Objects.hash fixed arity requires a retained reference-array view",
+                    )?;
+                    let name = env.fresh_local_name("__java_objects_hash_array");
+                    stmts.push(ordered_assignment_let_stmt(&name, value));
+                    name
+                };
+                let loan = receiver_method_call_projection_exact(RustExpr::Var(name), "as_ref", vec![]);
+                apply_result_value_policy_from_ctx(
+                    function_call_projection(
+                        RustExpr::path(["java_objects_hash_array_result"]),
+                        vec![loan],
+                    ),
+                    ctx,
+                )
+            }
+            Arguments::Expanded => {
+                let element = erased_object_hash_argument_slot();
+                let values = args
+                    .iter()
+                    .zip(original.argument_descriptors())
+                    .map(|(arg, descriptor)| {
+                        lower_hash_object_argument(arg, descriptor, &element, env, ctx, refinements)
+                    })
+                    .collect();
+                apply_result_value_policy_from_ctx(
+                    function_call_projection(
+                        RustExpr::path(["java_objects_hash_expanded_result"]),
+                        vec![force_shared_borrow_projection(
+                            varargs_packed_vec_projection(values),
+                        )],
+                    ),
+                    ctx,
+                )
+            }
+         }
     };
     let value = if stmts.is_empty() {
         value
@@ -415,6 +500,8 @@ class HashProbe {
     static int fixed() { return java.util.Objects.hash(new Object[] { null }); }
     static int nullArray() { return java.util.Objects.hash((Object[]) null); }
     static int empty() { return java.util.Objects.hash(); }
+    static int singleNull() { return java.util.Objects.hashCode(null); }
+    static int singleBox(Integer input) { return java.util.Objects.hashCode(input); }
     static int shadow() { return Objects.hash(); }
     static class Objects { static int hash() { return 12; } }
 }
@@ -426,6 +513,8 @@ class HashProbe {
             ("fixed", "java_objects_hash_array_result"),
             ("null_array", "0i32"),
             ("empty", "java_objects_hash_expanded_result"),
+            ("single_null", "java_objects_hash_code_result"),
+            ("single_box", "java_objects_hash_code_result"),
         ] {
             let (ctx, env, method) = prepared_batch_method(batch, "HashProbe", method);
             let Stmt::Return(Some(expr)) = &method.body.as_ref().unwrap().statements[0] else {

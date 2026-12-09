@@ -56,7 +56,7 @@ pub(crate) use result_use::ResultUseTarget as ReferenceTypeTarget;
 pub use executable_sites::{ClassLiteralExprOrigin,CallExprOrigin,OriginalCallSiteId,OriginalExecutableContext,OriginalExecutableTypeSiteId};
 pub(crate) use executable_selection::{VerifiedExecutableSelection,InvocationMode,ReceiverRole};
 pub(crate) use constructor_argument_adaptation::VerifiedConstructorArgumentAdaptation;
-pub(crate) use constructor_selection::{ConstructorEdgeKind, ConstructorTargetOrigin, VerifiedConstructorSelection, PreparedOriginalConstructorSelections, PreparedOriginalConstructorSelection};
+pub(crate) use constructor_selection::{ConstructorEdgeKind, ConstructorTargetOrigin, PreparedDefaultSuperSelection, VerifiedConstructorSelection, PreparedOriginalConstructorSelections, PreparedOriginalConstructorSelection};
 pub use functional_sites::{FunctionalExprOrigin,FunctionalSiteKind,OriginalFunctionalSiteId};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -1361,8 +1361,10 @@ impl VerifiedOriginalEnvironment {
             if kind == "EXECUTABLE_EDGE_V1" {
                 executable_edges.push(executable_selection::parse_observation(&fields,&sources,&mut constructor_units)?);
             }
-            if kind == "CONSTRUCTOR_EDGE_V1" {
-                constructor_edges.push(constructor_selection::parse_observation(&fields, &sources, &mut constructor_units)?);
+            if matches!(kind, "CONSTRUCTOR_EDGE_V1" | "DEFAULT_CONSTRUCTOR_SUPER_V1") {
+                constructor_edges.push(constructor_selection::parse_observation(
+                    kind == "DEFAULT_CONSTRUCTOR_SUPER_V1", &fields, &sources, &mut constructor_units,
+                )?);
             }
             if matches!(kind,"CALLABLE_SCOPE"|"CALLABLE_TYPE"|"CALLABLE_BINDER") {
                 callable_types::parse_observation(kind,&fields,&sources,&mut callable_scopes,&mut callable_types,&mut callable_binders)?;
@@ -2586,6 +2588,27 @@ impl VerifiedRawCollectionContext {
             .find(|b| b.original() == origin)
             .is_some_and(|b| owned_type_native_object_at(b.selected_type(), path))
     }
+    pub(crate) fn verified_source_object_actual(
+        &self, origin: &OriginalTypeUseId, binary_owner: &str, index: usize,
+    ) -> bool {
+        let mut uses = self.type_uses.iter().filter(|binding| binding.original() == origin);
+        let Some(binding) = uses.next() else { return false; };
+        if uses.next().is_some() {
+            return false;
+        }
+        let descriptor = binding.selected_type();
+        let Some(header) = descriptor.strip_prefix("DECLARED[")
+            .and_then(|text| text.split_once(";args=[").map(|(header, _)| header))
+        else { return false; };
+        if header.split(';').next() != Some(binary_owner) || !header.contains(";origin=SOURCE") {
+            return false;
+        }
+        owned_descriptor_children(descriptor).and_then(|args| args.get(index).copied())
+            .is_some_and(|argument| matches!(argument,
+                "DECLARED[java.lang.Object;module=java.base;origin=CLASS;args=[]]"
+                | "DECLARED[java.lang.Object;module=java.base;origin=CLASS;enclosing=<none>;args=[]]"))
+    }
+
     pub(crate) fn same_universe(&self, other: &Self) -> bool {
         self.environment.execution == other.environment.execution
             && self.environment == other.environment

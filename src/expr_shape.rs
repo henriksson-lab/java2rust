@@ -2865,9 +2865,19 @@ fn specialize_selected_call_return_shape(
 ) -> RustSlotShape {
     if let Some(representations) = representations {
         match facts {
-            Some(facts) => crate::shape_projection::specialize_nominal_resolved_return_shape_with_facts(
-                representations, facts, &shape, &call.return_type,
-            ),
+            Some(facts) => {
+                let mut actual = crate::shape_projection::specialize_nominal_resolved_return_shape_with_facts(
+                    representations, facts, shape, &call.return_type,
+                );
+                if crate::effective_facts::EffectiveFacts::new(facts)
+                    .native_erased_object_carrier(&actual.java_ty)
+                {
+                    representations.source_generic_allocations.project_instantiated_declared_slot(
+                        &call.declaring_type, &shape.java_ty, &mut actual,
+                    );
+                }
+                actual
+            }
             None => crate::shape_projection::specialize_nominal_resolved_return_shape(
                 representations, &shape, &call.return_type,
             ),
@@ -3322,7 +3332,8 @@ fn native_java_call_expr_shape(
         return Some(value_shape_or_conservative(ctx, call.return_type.clone()));
     }
     if matches!(&target, crate::call_plan::CallTargetPlan::NativeJavaStatic {
-        method: crate::call_plan::NativeJavaStaticMethod::StringValueOf,
+        method: crate::call_plan::NativeJavaStaticMethod::StringValueOf
+            | crate::call_plan::NativeJavaStaticMethod::ObjectsToString,
     }) && args.len() == 1
         && crate::stdlib::string_value_of_has_open_object_result(&crate::types::infer_expr_type(&args[0], env.type_env()), facts)
     {

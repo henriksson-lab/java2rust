@@ -10,6 +10,7 @@ pub(crate) enum ConstructorTargetOrigin { Class, SourceDeclared, SourceImplicitD
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct OwnedConstructorEdge {
     source: PathBuf,
+    default_caller: bool,
     caller: Option<OriginalDeclarationId>,
     caller_owner: Option<OriginalDeclarationId>,
     caller_binary: String,
@@ -130,25 +131,46 @@ fn owner_identity(parsed: &crate::parser::ParsedProgram, span: Span, binary: &st
     Ok(parsed.original_syntax.named_type_declaration_at(span).cloned())
 }
 
-pub(super) fn parse_observation(fields: &[String], sources: &BTreeMap<PathBuf, String>,
+pub(super) fn parse_observation(default_caller: bool, fields: &[String], sources: &BTreeMap<PathBuf, String>,
     parsed: &mut BTreeMap<PathBuf, crate::parser::ParsedProgram>) -> Result<OwnedConstructorEdge, String> {
     if fields.len() != 32 || fields[31] != "DECLARED_ERASURE" { return Err("invalid constructor edge version/columns".into()); }
     let source = source_path(&fields[0], sources)?;
     let text = &sources[&source];
-    let caller_span = source_span(text, fields, 2)?;
     let owner_span = source_span(text, fields, 6)?;
-    if !(owner_span.start() < caller_span.start() && caller_span.end() < owner_span.end()) { return Err("constructor caller outside lexical owner".into()); }
-    let caller_kind = match fields[1].as_str() { "CONSTRUCTOR" => "constructor_declaration", "METHOD" => "method_declaration", _ => return Err("invalid constructor caller kind".into()) };
+    let written_caller = match (default_caller, fields[1].as_str()) {
+        (true, "IMPLICIT_DEFAULT") if fields[2..5].iter().all(String::is_empty) => None,
+        (false, "CONSTRUCTOR" | "METHOD") => {
+            let span = source_span(text, fields, 2)?;
+            if !(owner_span.start() < span.start() && span.end() < owner_span.end()) {
+                return Err("constructor caller outside lexical owner".into());
+            }
+            let kind = if fields[1] == "CONSTRUCTOR" { "constructor_declaration" } else { "method_declaration" };
+            Some((span, kind))
+        }
+        _ => return Err("invalid constructor caller kind or coordinates".into()),
+    };
     let kind = match fields[9].as_str() { "NEW"=>ConstructorEdgeKind::New,"THIS"=>ConstructorEdgeKind::This,
         "SUPER"=>ConstructorEdgeKind::Super,"IMPLICIT_SUPER"=>ConstructorEdgeKind::ImplicitSuper,_=>return Err("invalid constructor edge kind".into()) };
-    if kind != ConstructorEdgeKind::New && caller_kind != "constructor_declaration" { return Err("constructor chain caller is not a constructor".into()); }
     let site = if kind == ConstructorEdgeKind::ImplicitSuper {
-        if fields[10..13].iter().any(|field| !field.is_empty()) { return Err("implicit super fabricated a source site".into()); } None
+        if fields[10..13].iter().any(|field| !field.is_empty()) {
+            return Err("implicit super fabricated a source site".into());
+        }
+        None
     } else {
+        let Some((caller_span, _)) = written_caller else {
+            return Err("default constructor requires an implicit super edge".into());
+        };
         let site = source_span(text, fields, 10)?;
-        if site.start() < caller_span.start() || site.end() > caller_span.end() { return Err("constructor site outside caller".into()); }
+        if site.start() < caller_span.start() || site.end() > caller_span.end() {
+            return Err("constructor site outside caller".into());
+        }
         Some(site)
     };
+    if kind != ConstructorEdgeKind::New
+        && written_caller.is_some_and(|(_, kind)| kind != "constructor_declaration")
+    {
+        return Err("constructor chain caller is not a constructor".into());
+    }
     if !valid_descriptor(&fields[16]) || fields[13].is_empty() || fields[28].is_empty() || fields[29].is_empty()
         || !matches!(fields[30].as_str(), "TOP_LEVEL"|"MEMBER"|"LOCAL"|"ANONYMOUS") {
         return Err("invalid constructor target descriptor/owner".into());
@@ -159,8 +181,21 @@ pub(super) fn parse_observation(fields: &[String], sources: &BTreeMap<PathBuf, S
     let unit = &parsed[&source];
     let caller_owner = owner_identity(unit, owner_span, &fields[5], &fields[28])?;
     if unit.program.package.as_deref().unwrap_or("") != fields[26] { return Err("constructor caller package mismatch".into()); }
-    let caller = unit.original_syntax.named_declaration_at(caller_span, caller_kind).cloned().filter(|id|
-        caller_owner.as_ref().is_some_and(|owner| if caller_kind == "constructor_declaration" {id.is_direct_constructor_of(owner)} else {id.is_direct_method_of(owner)}));
+    if default_caller && (caller_owner.is_none()
+        || named_owner(&unit.program.types, owner_span).is_none_or(|(owner, _)| {
+            owner.kind != crate::java_ir::TypeKind::Class
+                || owner.members.iter().any(|member| matches!(member, Member::Constructor(_)))
+        }))
+    {
+        return Err("default constructor lacks an exact constructor-free class declaration".into());
+    }
+    let caller = written_caller.and_then(|(span, kind)| {
+        unit.original_syntax.named_declaration_at(span, kind).cloned().filter(|id|
+            caller_owner.as_ref().is_some_and(|owner| {
+                if kind == "constructor_declaration" { id.is_direct_constructor_of(owner) }
+                else { id.is_direct_method_of(owner) }
+            }))
+    });
     let target_origin = match fields[15].as_str() { "CLASS"=>ConstructorTargetOrigin::Class,
         "SOURCE_DECLARED"=>ConstructorTargetOrigin::SourceDeclared,"SOURCE_IMPLICIT_DEFAULT"=>ConstructorTargetOrigin::SourceImplicitDefault,
         "SOURCE_UNPOSITIONED"=>ConstructorTargetOrigin::SourceUnpositioned,_=>return Err("invalid constructor target origin".into()) };
@@ -183,7 +218,7 @@ pub(super) fn parse_observation(fields: &[String], sources: &BTreeMap<PathBuf, S
         };
         (owner, declaration)
     };
-    Ok(OwnedConstructorEdge { source, caller, caller_owner, caller_binary:fields[5].clone(), kind, site,
+    Ok(OwnedConstructorEdge { source, default_caller, caller, caller_owner, caller_binary:fields[5].clone(), kind, site,
         target_binary:fields[13].clone(), target_module:fields[14].clone(),target_origin,target_declaration,target_owner,
         descriptor:fields[16].clone(),modifiers:constructor_modifiers,owner_modifiers,caller_package:fields[26].clone(),
         caller_module:fields[27].clone(),caller_nest:fields[28].clone(),target_nest:fields[29].clone(),target_nesting:fields[30].clone() })
@@ -314,6 +349,17 @@ impl PreparedOriginalConstructorSelection {
     pub(crate) fn declared_erasure_descriptor(&self) -> &str { &self.descriptor }
 }
 
+/// A javac-selected super call in a generated default constructor.
+pub(crate) struct PreparedDefaultSuperSelection<'a>(&'a OwnedConstructorEdge);
+impl PreparedDefaultSuperSelection<'_> {
+    pub(crate) fn target_binary_owner(&self) -> &str { &self.0.target_binary }
+    pub(crate) fn target_module(&self) -> &str { &self.0.target_module }
+    pub(crate) fn target_origin(&self) -> ConstructorTargetOrigin { self.0.target_origin }
+    pub(crate) fn target_source_owner(&self) -> Option<&OriginalDeclarationId> { self.0.target_owner.as_ref() }
+    pub(crate) fn target_source_declaration(&self) -> Option<&OriginalDeclarationId> { self.0.target_declaration.as_ref() }
+    pub(crate) fn declared_erasure_descriptor(&self) -> &str { &self.0.descriptor }
+}
+
 /// Captured only after the complete raw path/role/source/program census has
 /// joined an owned analysis. Missing observations stay missing. In particular,
 /// implicit super edges are retained only when actually reported by javac.
@@ -321,8 +367,20 @@ impl PreparedOriginalConstructorSelection {
 pub(crate) struct PreparedOriginalConstructorSelections {
     environment: Arc<VerifiedOriginalEnvironment>,
     rows: Vec<PreparedOriginalConstructorSelection>,
+    default_supers: Vec<OwnedConstructorEdge>,
 }
 impl PreparedOriginalConstructorSelections {
+    pub(crate) fn default_super_for_class_snapshot(
+        &self, class: &OriginalDeclarationId,
+    ) -> Result<Option<PreparedDefaultSuperSelection<'_>>, String> {
+        let mut rows = self.default_supers.iter().filter(|row| row.caller_owner.as_ref() == Some(class));
+        let row = rows.next();
+        if rows.next().is_some() {
+            return Err("duplicate prepared default-constructor super selection".into());
+        }
+        Ok(row.map(PreparedDefaultSuperSelection))
+    }
+
     pub(crate) fn new_context_for_owner_snapshot(&self, owner: &OriginalDeclarationId,
         site: Span,
     ) -> Result<Option<&OriginalExecutableContext>, String> {
@@ -396,6 +454,7 @@ impl OriginalTypeSelectionCensus<'_> {
         let environment = &self.context.environment;
         environment.validate_unchanged()?;
         let mut rows = Vec::new();
+        let mut default_supers = Vec::new();
         for index in &self.association {
             let unit = &self.context.units[*index];
             let parsed = crate::parser::parse_exact_original(&unit.source, &unit.program)
@@ -422,6 +481,14 @@ impl OriginalTypeSelectionCensus<'_> {
                 });
             }
             for edge in environment.constructor_edges.iter().filter(|edge| edge.source == unit.path && edge.kind != ConstructorEdgeKind::New) {
+                if edge.default_caller {
+                    if edge.target_origin != ConstructorTargetOrigin::SourceDeclared
+                        || edge.target_owner.is_some() && edge.target_declaration.is_some()
+                    {
+                        default_supers.push(edge.clone());
+                    }
+                    continue;
+                }
                 let Some(caller) = &edge.caller else { continue; };
                 let Some(selected) = environment.constructor_chain_selection_for_preparation_snapshot(&unit.path, caller, edge.kind)? else { continue; };
                 rows.push(PreparedOriginalConstructorSelection {
@@ -442,7 +509,7 @@ impl OriginalTypeSelectionCensus<'_> {
             }
         }
         environment.validate_unchanged()?;
-        Ok(PreparedOriginalConstructorSelections { environment: environment.clone(), rows })
+        Ok(PreparedOriginalConstructorSelections { environment: environment.clone(), rows, default_supers })
     }
 }
 
