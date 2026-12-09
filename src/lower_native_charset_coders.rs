@@ -84,9 +84,14 @@ struct Plan<'a> {
     receiver: Option<&'a Expr>,
     actual: RustSlotShape,
     source_receiver: bool,
-    standard: Option<String>,
-    standard_value_prefix: Option<&'a Expr>,
+    factory: Option<BuiltinFactory<'a>>,
 }
+
+struct BuiltinFactory<'a> {
+    profile: &'static str,
+    value_qualifier: Option<&'a Expr>,
+}
+
 fn factory_kind(name: &str) -> Option<Kind> {
     match name {
         "newEncoder" | "new_encoder" => Some(Kind::Encoder),
@@ -378,9 +383,8 @@ fn selection<'a>(
                     );
                 }
                 let ViewShape::NativeCharsetBuiltin(witness) = &actual.view else {
-                    return Err("native incremental coder factory requires a certified StandardCharsets constant; other known encodings remain unimplemented native kernel work".into());
+                    return Err("native incremental coder factory requires a certified standard or default Charset producer".into());
                 };
-                let standard=witness.standard_constant_name(ctx.facts).ok_or("native incremental coder factory cannot borrow a forName/default/dynamic descriptor as a six-standard FIELD producer")?;
                 if actual.dispatch != DispatchShape::Concrete
                     || actual.optional_element_type().is_some()
                     || actual.native_allocation.shared()
@@ -391,7 +395,7 @@ fn selection<'a>(
                     )) != "JavaNioCharsetCharset"
                 {
                     return Err(
-                        "standard coder factory lost its actual builtin descriptor carrier".into(),
+                        "native coder factory lost its actual builtin descriptor carrier".into(),
                     );
                 }
                 if resolved.as_ref().is_some_and(|r| {
@@ -412,32 +416,66 @@ fn selection<'a>(
                         "native coder factory has inconsistent resolved method metadata".into(),
                     );
                 }
-                // Rejoin the direct FIELD producer at this exact current
-                // frame. Its VALUE qualifier is evaluated even for a static
-                // field read through null; the resulting constant is nonnull.
-                let field = scope
-                    .field_selection_in_context(owner, &emitting, receiver)
-                    .map_err(|error| error.to_string())?
-                    .ok_or("standard coder factory requires its actual direct FIELD producer")?;
-                let field_witness =
-                    crate::native_charset_builtin_producer::BuiltinProducerWitness::from_field(
-                        &field, ctx.facts,
-                    )
-                    .ok_or("standard coder factory FIELD producer changed")?;
-                if field_witness.standard_constant_name(ctx.facts) != Some(standard) {
-                    return Err(
-                        "standard coder factory producer receipt differs from receiver".into(),
-                    );
-                }
-                let standard_value_prefix = if field.original_selection().receiver_role()
-                    == crate::original_java_authority::FieldReceiverRole::Value
-                {
-                    let Expr::FieldAccess(prefix, _, _) = receiver else {
-                        return Err("standard coder VALUE field lacks its actual qualifier".into());
+                let factory_plan = if let Some(standard) = witness.standard_constant_name(ctx.facts) {
+                    let field = scope
+                        .field_selection_in_context(owner, &emitting, receiver)
+                        .map_err(|error| error.to_string())?
+                        .ok_or("standard coder factory requires its actual direct FIELD producer")?;
+                    let field_witness =
+                        crate::native_charset_builtin_producer::BuiltinProducerWitness::from_field(
+                            &field, ctx.facts,
+                        )
+                        .ok_or("standard coder factory FIELD producer changed")?;
+                    if &field_witness != witness.as_ref() {
+                        return Err("standard coder factory receipt differs from receiver".into());
+                    }
+                    let value_qualifier = if field.original_selection().receiver_role()
+                        == crate::original_java_authority::FieldReceiverRole::Value
+                    {
+                        let Expr::FieldAccess(prefix, _, _) = receiver else {
+                            return Err("standard coder VALUE field lacks its actual qualifier".into());
+                        };
+                        Some(prefix.as_ref())
+                    } else {
+                        None
                     };
-                    Some(prefix.as_ref())
+                    let profile = match standard {
+                        "US_ASCII" => "UsAscii",
+                        "ISO_8859_1" => "Iso8859_1",
+                        "UTF_8" => "Utf8",
+                        "UTF_16" => "Utf16",
+                        "UTF_16BE" => "Utf16Be",
+                        "UTF_16LE" => "Utf16Le",
+                        _ => unreachable!("sealed StandardCharsets producer"),
+                    };
+                    BuiltinFactory { profile, value_qualifier }
+                } else if witness.is_default_charset_method(ctx.facts) {
+                    let method = scope
+                        .method_selection(owner, receiver)
+                        .map_err(|error| error.to_string())?
+                        .ok_or("default coder factory requires its actual direct METHOD producer")?;
+                    let selected = method.original_selection();
+                    let method_witness =
+                        crate::native_charset_builtin_producer::BuiltinProducerWitness::from_method(
+                            &method, ctx.facts,
+                        )
+                        .ok_or("default coder factory METHOD producer changed")?;
+                    if selected.context() != &emitting || &method_witness != witness.as_ref() {
+                        return Err("default coder factory receipt differs from receiver".into());
+                    }
+                    let value_qualifier = if selected.receiver_role() == ReceiverRole::Expression {
+                        let Expr::Call { receiver: Some(prefix), .. } = receiver else {
+                            return Err("defaultCharset VALUE call lacks its actual qualifier".into());
+                        };
+                        Some(prefix.as_ref())
+                    } else {
+                        None
+                    };
+                    // JavaNioCharsetCharset::default_charset is the UTF-8
+                    // descriptor in the native process profile.
+                    BuiltinFactory { profile: "Utf8", value_qualifier }
                 } else {
-                    None
+                    return Err("native incremental coder factory has no selected profile for this Charset producer".into());
                 };
                 return Ok(Plan {
                     kind: factory,
@@ -445,8 +483,7 @@ fn selection<'a>(
                     receiver: Some(receiver),
                     actual: actual.clone(),
                     source_receiver: false,
-                    standard: Some(standard.into()),
-                    standard_value_prefix,
+                    factory: Some(factory_plan),
                 });
             }
             if s.target_binary_owner() != kind.owner() {
@@ -485,8 +522,7 @@ fn selection<'a>(
                 receiver,
                 actual: root,
                 source_receiver: !typed_root,
-                standard: None,
-                standard_value_prefix: None,
+                factory: None,
             });
         }
         Err("native coder operation has no actual current original METHOD frame".into())
@@ -730,24 +766,17 @@ fn lower_impl(
     };
     let result_shape = produced(&plan, ctx.facts, sync)?;
     let mut stmts = vec![];
-    if let Some(standard) = &plan.standard {
-        if let Some(prefix) = plan.standard_value_prefix {
+    if let Some(factory) = &plan.factory {
+        // Java evaluates a VALUE qualifier of a static member, without
+        // dereferencing it. Preserve its effects before creating the coder.
+        if let Some(prefix) = factory.value_qualifier {
             let value = lower_expr_with_refinements(prefix, env, ctx, refinements);
             let value = apply_result_propagation_policy_from_ctx(value, prefix, env, ctx);
             stmts.push(ordered_assignment_let_stmt(
-                &env.fresh_local_name("__java_standard_charset_receiver"),
+                &env.fresh_local_name("__java_builtin_charset_qualifier"),
                 value,
             ));
         }
-        let variant = match standard.as_str() {
-            "US_ASCII" => "UsAscii",
-            "ISO_8859_1" => "Iso8859_1",
-            "UTF_8" => "Utf8",
-            "UTF_16" => "Utf16",
-            "UTF_16BE" => "Utf16Be",
-            "UTF_16LE" => "Utf16Le",
-            _ => unreachable!("sealed standard6"),
-        };
         let function = match (plan.kind, sync) {
             (Kind::Encoder, false) => "java_builtin_charset_new_encoder",
             (Kind::Encoder, true) => "java_builtin_charset_new_sync_encoder",
@@ -756,7 +785,7 @@ fn lower_impl(
         };
         let value = function_call_projection(
             RustExpr::path([function]),
-            vec![RustExpr::path(["JavaBuiltinCoderProfile", variant])],
+            vec![RustExpr::path(["JavaBuiltinCoderProfile", factory.profile])],
         );
         return Some((
             RustExpr::shaped_as(

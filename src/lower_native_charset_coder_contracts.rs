@@ -240,6 +240,9 @@ class CoderBuiltin {
  static CharsetEncoder dynamic(Charset charset){return charset.newEncoder();}
  static CharsetEncoder byName(){return Charset.forName("UTF-8").newEncoder();}
  static CharsetEncoder defaults(){return Charset.defaultCharset().newEncoder();}
+ static CharsetDecoder defaultDecoder(){return Charset.defaultCharset().newDecoder();}
+ static Charset defaultPrefix() throws Exception {return null;}
+ static CharsetEncoder defaultQualifiedValue() throws Exception {return defaultPrefix().defaultCharset().newEncoder();}
  static Charset origin(CharsetEncoder coder){return coder.charset();}
  static float ratio(CharsetEncoder coder){return coder.maxBytesPerChar();}
  static Charset held;
@@ -395,7 +398,7 @@ fn builtin_coder_factories_require_current_standard_field_and_method_receipts() 
             && !text.contains("ok_or_else"),
         "null static qualifier is not dereferenced: {text}"
     );
-    for name in ["dynamic", "by_name", "defaults"] {
+    for name in ["dynamic", "by_name"] {
         let (ctx, env, method) = prepared_batch_method(batch, "CoderBuiltin", name);
         assert!(shape(returned(method), &env, ctx).is_none());
         let (value, _) = lower(returned(method), &env, ctx, &ExprRefinements::default())
@@ -407,6 +410,76 @@ fn builtin_coder_factories_require_current_standard_field_and_method_receipts() 
         );
     }
 }
+#[test]
+fn native_default_coder_factory_uses_its_current_method_and_utf8_profile() {
+    let batch = prepared_original_batch(vec![("CoderBuiltin.java", SOURCE)]);
+    for (name, kind, local, sync) in [
+        ("defaults", Kind::Encoder, "java_builtin_charset_new_encoder", "java_builtin_charset_new_sync_encoder"),
+        ("default_decoder", Kind::Decoder, "java_builtin_charset_new_decoder", "java_builtin_charset_new_sync_decoder"),
+    ] {
+        let (ctx, env, method) = prepared_batch_method(batch, "CoderBuiltin", name);
+        let expr = returned(method);
+        let actual = shape(expr, &env, ctx).expect("current default Charset METHOD and factory");
+        assert_eq!(actual.java_ty, kind.java_type());
+        let (value, _) = lower(expr, &env, ctx, &ExprRefinements::default()).unwrap();
+        let text = emit::emit_expr(&value);
+        assert!(text.contains(local) && text.contains("JavaBuiltinCoderProfile::Utf8")
+            && !text.contains("compile_error!"), "{text}");
+        let mut sync_shape = actual;
+        sync_shape.native_allocation = crate::storage_strategy::StoragePlacement::new(false, false, true);
+        let (value, produced) = lower_for_slot(expr, &env, ctx, &ExprRefinements::default(), &sync_shape).unwrap();
+        let text = emit::emit_expr(&value);
+        assert!(text.contains(sync) && text.contains("JavaBuiltinCoderProfile::Utf8")
+            && !text.contains("compile_error!"), "{text}");
+        assert_eq!(
+            emit::emit_type(&rust_type_for_slot_with_facts(&produced, ctx.facts)), kind.physical(true)
+        );
+    }
+
+    let (ctx, env, method) = prepared_batch_method(batch, "CoderBuiltin", "default_qualified_value");
+    let (value, _) = lower(returned(method), &env, ctx, &ExprRefinements::default()).unwrap();
+    let text = emit::emit_expr(&value);
+    let qualifier = text.find("CoderBuiltin::default_prefix(").expect("VALUE qualifier");
+    let factory = text.find("java_builtin_charset_new_encoder(").expect("native factory");
+    assert_eq!(text.matches("CoderBuiltin::default_prefix(").count(), 1, "{text}");
+    assert!(qualifier < factory && text.contains('?') && !text.contains("ok_or_else")
+        && !text.contains("compile_error!"), "{text}");
+}
+
+#[test]
+fn native_coder_supplier_public_result_is_nullable_without_callers() {
+    let source = r#"
+        import java.nio.charset.CharsetEncoder;
+        import java.util.function.Supplier;
+
+        public final class CoderFallback {
+            public static CharsetEncoder retainOrGet(
+                CharsetEncoder encoder, Supplier<CharsetEncoder> supplier) {
+                return encoder != null ? encoder : supplier.get();
+            }
+        }
+    "#;
+    let batch = prepared_original_batch(vec![("CoderFallback.java", source)]);
+    let (ctx, _, method) = prepared_batch_method(batch, "CoderFallback", "retain_or_get");
+    let owner = &ctx.program.types[0];
+    let params = ctx.signatures.method_param_plans(owner, method).unwrap();
+    let callback = params[1].shape();
+    let result = RustSlotShape::native_child_type_at_path(&callback.java_ty, &[0]).unwrap();
+    assert!(
+        matches!(result, JavaType::Nullable(_)),
+        "original unannotated Supplier result: {callback:?}",
+    );
+    let callable = crate::item_assembly::source_method_callback_param_type(
+        owner, method, 1, callback, ctx.signatures, ctx.facts, Some(ctx.representations),
+        false, Some(*ctx.callable_analysis),
+    ).expect("inline Supplier parameter");
+    let text = emit::emit_type(&callable);
+    assert!(
+        text.contains("Result<Option<JavaLocalCharsetEncoder>, JavaException>"),
+        "{text}",
+    );
+}
+
 #[test]
 fn builtin_coder_root_slots_and_origin_views_preserve_domain_and_namespace() {
     let batch = prepared_original_batch(vec![("CoderBuiltin.java", SOURCE)]);

@@ -1,5 +1,5 @@
-// Shared native coder state. Only the six certified StandardCharsets factory
-// producers may select these kernels; this enum is not a name/provider lookup.
+// Shared native coder state for the six standard profiles, including the
+// native UTF-8 process default. This enum is not a name/provider lookup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JavaBuiltinCoderProfile {
     UsAscii,

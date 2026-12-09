@@ -97,14 +97,19 @@ impl BuiltinProducerWitness {
         { return None; }
         Some(Self { producer: Producer::Method { name: selected.java_name().into(), site: selected.original_site().clone() } })
     }
-    /// Only an actually selected standard FIELD producer can supply the six
-    /// incremental native coder kernels. Lookup/default method results do not.
+    /// The six explicit standard constants have FIELD provenance. The native
+    /// process default has its own METHOD provenance.
     pub(crate) fn standard_constant_name(&self, facts: &FactSet) -> Option<&str> {
         if !self.current(facts) { return None; }
         match &self.producer {
             Producer::Constant { name, .. } => Some(name),
             Producer::Method { .. } => None,
         }
+    }
+
+    pub(crate) fn is_default_charset_method(&self, facts: &FactSet) -> bool {
+        matches!(&self.producer, Producer::Method { name, .. } if name == "defaultCharset")
+            && self.current(facts)
     }
 
     pub(crate) fn current(&self, facts: &FactSet) -> bool {

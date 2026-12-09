@@ -2950,6 +2950,7 @@ fn solve_signature_round_with_protocol_items(
             emission,
         );
         seed_native_checksum_array_parameters(declarations, &mut constraints);
+        seed_native_coder_supplier_result_presence(support_program, facts, prepared, &mut constraints);
     }
     // Imported context call boundaries intentionally drop other allocation
     // observations. Re-seed the same SOURCE type-level ABI before graph/SCC
@@ -3330,6 +3331,110 @@ fn collect_signature_constraints_with_constant_context(
         seed_canonical_source_primitive_array_allocations(&mut constraints, facts, representations);
     }
     constraints
+}
+
+/// A public source operation may invoke a JDK Supplier whose coder result is
+/// null independently of its receiver. Discover this ABI from the exact
+/// original call on the formal, even when the production packet has no caller
+/// that supplies a null result. Coder headers are the first concrete result
+/// family with this selected ABI; raw and generic-binder SAMs keep their plans.
+fn seed_native_coder_supplier_result_presence(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    use crate::original_java_authority::{InvocationMode, OriginalExecutableContext, ReceiverRole};
+    const SUPPLIER: &str = "java.util.function.Supplier";
+    let Some(prepared) = prepared else { return; };
+    let effective = EffectiveFacts::new(facts);
+    if !crate::native_operation_backend::default_owner(SUPPLIER, facts)
+        || !crate::native_operation_backend::default_member(SUPPLIER, "get", 0, &[], facts)
+    {
+        return;
+    }
+    let candidates: Vec<_> = crate::original_java_authority::source_declaration_sites(program)
+        .into_iter()
+        .flat_map(|site| {
+            let owner = site.owner();
+            owner.members.iter().filter_map(move |member| {
+                let Member::Method(method) = member else { return None; };
+                (method.body.is_some() && method.modifiers.contains(&Modifier::Public))
+                    .then_some((owner, method))
+            })
+        })
+        .flat_map(|(owner, method)| method.params.iter().enumerate()
+            .map(move |(position, formal)| (owner, method, position, formal)))
+        .filter_map(|(owner, method, position, formal)| {
+            let JavaType::Named { name, args } = crate::types::without_nullable(&formal.ty) else {
+                return None;
+            };
+            let [JavaType::Named { name: result, args: result_args }] = args.as_slice() else {
+                return None;
+            };
+            if formal.is_varargs
+                || !matches!(name.as_str(), "Supplier" | SUPPLIER)
+                || !result_args.is_empty()
+                || effective.native_functional_carrier(&formal.ty).is_none()
+            {
+                return None;
+            }
+            let coder = crate::native_charset_coder_provider::selected(result, facts)?;
+            Some((owner, method, position, formal, coder.kind()))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return; };
+    let callbacks = crate::source_callbacks::SourceCallbackPlan::build(program, facts);
+    for (owner, method, position, formal, coder) in candidates {
+        if !callbacks.is_inline(owner, method, position) {
+            continue;
+        }
+        let Some(method_id) = method.original_type_context.as_ref().and_then(|index|
+            index.named_declaration_at(method.span, "method_declaration"))
+        else { continue; };
+        let expected_result = match coder {
+            crate::native_charset_coder_provider::Kind::Encoder => "Ljava/nio/charset/CharsetEncoder;",
+            crate::native_charset_coder_provider::Kind::Decoder => "Ljava/nio/charset/CharsetDecoder;",
+        };
+        let Some(body) = &method.body else { continue; };
+        let mut selected = false;
+        crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+            let Expr::Call { receiver: Some(receiver), args, type_args, .. } = expr else {
+                return;
+            };
+            if selected || !args.is_empty() || !type_args.is_empty()
+                || !matches!(receiver.as_ref(), Expr::Var(name, _)
+                    if name == &formal.name || name == &formal.source_name)
+            {
+                return;
+            }
+            let Ok(Some(method)) = scope.method_selection(owner, expr) else { return; };
+            let original = method.original_selection();
+            selected = matches!(original.context(), OriginalExecutableContext::NamedCallable(actual)
+                    if actual == method_id)
+                && original.target_binary_owner() == SUPPLIER
+                && original.target_module() == "java.base"
+                && original.target_origin() == "CLASS"
+                && original.target_source_declaration().is_none()
+                && original.target_source_owner().is_none()
+                && original.java_name() == "get"
+                && original.invocation_mode() == InvocationMode::Interface
+                && original.receiver_role() == ReceiverRole::Expression
+                && !original.declared_varargs()
+                && original.declared_erasure_descriptor() == "()Ljava/lang/Object;"
+                && original.instantiated_descriptor().strip_prefix("()") == Some(expected_result)
+                && original.invocation_result_descriptor() == expected_result;
+        });
+        if selected {
+            add_method_param_index_constraint(
+                constraints, &MethodKey::source_method(owner, method), position,
+                SignatureConstraint::NullableValueAtPath(vec![0]),
+            );
+        }
+    }
 }
 
 fn seed_canonical_source_primitive_array_allocations(
@@ -20265,7 +20370,13 @@ fn normalize_source_hierarchy_dispatch_constraints(
     type_param_scope: TypeParamScope<'_>,
 ) {
     let declared_ty = optional_element_type(java_ty).unwrap_or_else(|| java_ty.clone());
-    if EffectiveFacts::new(facts)
+    let builtin_coder_header = !java_type_is_type_param_in_scope(&declared_ty, type_param_scope)
+        && crate::native_charset_coder_provider::selected_in_env(
+            &declared_ty,
+            &TypeEnv::default(),
+            facts,
+        ).is_some();
+    if builtin_coder_header || EffectiveFacts::new(facts)
         .native_functional_carrier(&declared_ty)
         .is_some()
         || EffectiveFacts::new(facts).native_boxed_number_primitive(&declared_ty).is_some()
@@ -20287,7 +20398,8 @@ fn normalize_source_hierarchy_dispatch_constraints(
                 DispatchShape::Concrete,
             )],
         );
-        if EffectiveFacts::new(facts).native_number_reference_carrier(&declared_ty)
+        if builtin_coder_header
+            || EffectiveFacts::new(facts).native_number_reference_carrier(&declared_ty)
             || EffectiveFacts::new(facts).native_boxed_number_primitive(&declared_ty).is_some()
             || EffectiveFacts::new(facts).native_boxed_character(&declared_ty) {
             push_unique_signature_constraints(constraints, &[
@@ -29578,6 +29690,35 @@ mod tests {
         let shape = solve_signature_shape_with_facts(&representations, request, &facts).unwrap();
         assert_eq!(shape.dispatch, DispatchShape::Concrete, "{shape:?}");
         assert_eq!(shape.view, ViewShape::Native, "{shape:?}");
+    }
+
+    #[test]
+    fn native_charset_coder_header_survives_erased_consumer_constraints() {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.java_string_identity_representation = true;
+        let representations = RepresentationPlan::default();
+        for (owner, header) in [
+            ("java.nio.charset.CharsetEncoder", "JavaLocalCharsetEncoder"),
+            ("java.nio.charset.CharsetDecoder", "JavaLocalCharsetDecoder"),
+        ] {
+            let request = SignatureShapeRequest::new(
+                crate::parser::parse_type(owner),
+                SignatureSlotRole::Param { is_varargs: false },
+                vec![
+                    SignatureConstraint::RequiredDispatch(DispatchShape::ErasedObject),
+                    SignatureConstraint::RequiredView(ViewShape::ErasedObjectView),
+                    SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                ],
+                vec![],
+            );
+            let shape = solve_signature_shape_with_facts(&representations, request, &facts).unwrap();
+            assert_eq!(shape.dispatch, DispatchShape::Concrete, "{shape:?}");
+            assert_eq!(shape.view, ViewShape::Native, "{shape:?}");
+            assert_eq!(
+                crate::native_charset_coder_provider::slot_rust_type(&shape, &facts),
+                Some(RustType::Option(Box::new(RustType::Named(header.into())))),
+            );
+        }
     }
 
     #[test]

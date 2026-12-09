@@ -70044,6 +70044,35 @@ fn native_throwable_callback_capture_reference(
     matches!(header, RustType::Named(name) if name == "JavaException")
 }
 
+/// A selected native coder owns its state behind a cloneable reference
+/// header. Keep the solved Local/Sync and nullable layout when retaining it.
+fn native_charset_coder_callback_capture_reference(
+    shape: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> bool {
+    if shape.ownership != OwnershipShape::Owned || ctx.representations.world_plan().is_jvm() {
+        return false;
+    }
+    use crate::native_charset_coder_provider::selected_in_env;
+    let Some(recipe) = selected_in_env(&shape.java_ty, env.type_env(), ctx.facts) else {
+        return false;
+    };
+    if selected_in_env(shape.nominal_java_type(), env.type_env(), ctx.facts) != Some(recipe) {
+        return false;
+    }
+    let header = RustType::Named(recipe.physical(shape.native_allocation.sync()).into());
+    let expected = if shape.optional_element_type().is_some() {
+        RustType::Option(Box::new(header))
+    } else {
+        header
+    };
+    rust_type_for_slot_with_facts_and_representations(shape, ctx.facts, ctx.representations)
+        == expected
+}
+
+#[cfg(test)]
+#[path = "lower_native_charset_coder_capture_tests.rs"]
+mod native_charset_coder_capture_contracts;
+
 #[cfg(test)]
 #[path = "lower_native_throwable_capture_tests.rs"]
 mod native_throwable_capture_contracts;
@@ -70132,6 +70161,7 @@ fn lower_functional_callback_with_selected_inputs(
     };
     let retained_reference = |shape: &RustSlotShape| {
         if native_throwable_callback_capture_reference(shape, env, ctx)
+            || native_charset_coder_callback_capture_reference(shape, env, ctx)
             || class_reference::retained_capture(shape, env, ctx)
             || properties_reference(shape) || shape.native_allocation.shared() || string_reference(shape) || interface_reference(shape)
         {

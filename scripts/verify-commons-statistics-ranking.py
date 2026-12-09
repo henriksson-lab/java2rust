@@ -51,6 +51,7 @@ PROBES = {
     'text-levenshtein': ('CommonsTextLevenshteinOracle', 'commons_text_levenshtein.rs', 'TEXT_LEVENSHTEIN2293'),
     'text-diff': ('CommonsTextDiffOracle', 'commons_text_diff.rs', 'TEXT_DIFF337'),
     'codec-binary': ('org.apache.commons.codec.binary.CodecBinaryOracle', 'codec_binary.rs', 'CODEC_BINARY6633'),
+    'io-charset': ('acceptance.IoCharsetOracle', 'io_charset.rs', 'IO_CHARSET9'),
     'codec-crc': ('CodecCrcOracle', 'codec_crc.rs', 'CODEC_CRC326'),
     'codec-hex': ('org.apache.commons.codec.binary.CodecHexOracle', 'codec_hex.rs', 'CODEC_HEX15935'),
     'codec-hex-successful-charset': (
@@ -70,6 +71,16 @@ CODEC_CRC_CALLERS = {
     'codec_crc.rs': '79ffbfc0b6afabb454dace3741b9026b0b85d309edc9e2a27e922bf5f52bf8b7',
 }
 CODEC_CRC_OUTPUT_SHA256 = '426c7db8ebd1a2847683b856f2189c04ddf9d1153751dd5a537bee31e07f8aea'
+
+IO_CHARSET_SOURCES = {
+    'src/main/java/org/apache/commons/io/charset/' + name + '.java'
+    for name in ('CharsetDecoders', 'CharsetEncoders', 'package-info')
+}
+IO_CHARSET_CALLERS = {
+    'IoCharsetOracle.java': 'eac55e8b60fe6072fa213efb50a528409b4d91543c08d95e8ff9609f157958b1',
+    'io_charset.rs': '7e7fb4d9af349310db1a8f21dc7223a70f28d90339921507b1712e521a3b51a0',
+}
+IO_CHARSET_OUTPUT_SHA256 = 'bceb2ed102bcd8079eb1508acbe4be16861b424a63a04a9425db21ccd355d4ac'
 
 TEXT_LEVENSHTEIN_SOURCES = {
     'src/main/java/org/apache/commons/text/similarity/' + name + '.java'
@@ -139,16 +150,17 @@ def probe_inputs(repo, base, baseline, probe):
     rng = probe in ('rng-scalar', 'rng-stream', 'rng-provider')
     hex_probe = probe in CODEC_HEX_PROBES
     crc = probe == 'codec-crc'
+    charset = probe == 'io-charset'
     codec = hex_probe or crc or probe == 'codec-binary'
     levenshtein = probe == 'text-levenshtein'
     diff = probe == 'text-diff'
-    if codec or probe in COMMONS_TEXT_PROBES:
+    if codec or charset or probe in COMMONS_TEXT_PROBES:
         directory = repo / 'scripts/corpus-observers'
     else:
         directory = repo / ('tests/corpus/rng/client-api-acceptance' if rng else
                             'tests/corpus/statistics/ranking-acceptance')
     java_source, rust_source = directory / (name.rsplit('.', 1)[-1] + '.java'), directory / rust_name
-    production_count = 3 if crc else (6 if levenshtein else (10 if hex_probe or diff else (9 if codec else (8 if rng else 5))))
+    production_count = 3 if crc or charset else (6 if levenshtein else (10 if hex_probe or diff else (9 if codec else (8 if rng else 5))))
     require(len(baseline['sources']) == production_count and not baseline['resources'], 'Exact production closure required')
     if probe == 'codec-binary':
         require(set(baseline['sources']) == CODEC_BINARY_SOURCES, 'Exact nine-file BinaryCodec source selection required')
@@ -156,6 +168,10 @@ def probe_inputs(repo, base, baseline, probe):
         require(set(baseline['sources']) == CODEC_CRC_SOURCES, 'Exact three-file CRC source selection required')
         for caller in (java_source, rust_source):
             require(sha(caller) == CODEC_CRC_CALLERS[caller.name], 'Fixed CRC caller bytes differ')
+    elif charset:
+        require(set(baseline['sources']) == IO_CHARSET_SOURCES, 'Exact three-file IO Charset source selection required')
+        for caller in (java_source, rust_source):
+            require(sha(caller) == IO_CHARSET_CALLERS[caller.name], 'Fixed IO Charset caller bytes differ')
     elif hex_probe:
         require(set(baseline['sources']) == CODEC_HEX_SOURCES, 'Exact ten-file Hex source selection required')
     elif levenshtein:
@@ -183,12 +199,13 @@ def probe_inputs(repo, base, baseline, probe):
             if hex_probe:
                 require(digest == CODEC_HEX_OBSERVERS[original.name], 'Fixed Hex observer bytes differ')
             original_input = Path(row['path'])
-            if crc:
-                # The guarded baseline may use a staged copy of the exact
-                # observer while the component source snapshot is frozen.
+            if crc or charset:
+                # A guarded baseline may use a byte-exact observer copy
+                # while the component source snapshot is frozen.
+                caller_hashes = CODEC_CRC_CALLERS if crc else IO_CHARSET_CALLERS
                 require(original_input.is_file() and not original_input.is_symlink()
-                        and sha(original_input) == CODEC_CRC_CALLERS[original.name],
-                        'Fixed CRC baseline observer bytes differ')
+                        and sha(original_input) == caller_hashes[original.name],
+                        'Fixed baseline observer bytes differ')
             else:
                 require(original_input.resolve() == original.resolve(), 'Observer original path differs')
             require(row['sha256'] == digest, 'Observer original hash differs')
@@ -200,7 +217,9 @@ def probe_inputs(repo, base, baseline, probe):
                        {'type': 7, 'field': 13, 'constructor': 8, 'method': 15} if codec else
                        {'type': 12, 'field': 15, 'constructor': 6, 'method': 85} if rng else
                        {'type': 6, 'field': 26, 'constructor': 9, 'method': 19})
-    if crc:
+    if charset:
+        expected_counts = {'type': 2, 'constructor': 2, 'method': 3}
+    elif crc:
         expected_counts = {'type': 2, 'field': 12, 'constructor': 2, 'method': 9}
     elif levenshtein:
         expected_counts = {'type': 5, 'field': 8, 'constructor': 5, 'method': 20}
@@ -215,6 +234,9 @@ def probe_inputs(repo, base, baseline, probe):
                 expected_observers[kind] = expected_observers.get(kind, 0) + count
         require(baseline['original_declarations']['counts'].get('observer') == expected_observers,
                 'Hex observer declaration census differs')
+    elif charset:
+        require(baseline['original_declarations']['counts'].get('observer')
+                == {'type': 1, 'method': 4}, 'IO Charset observer declaration census differs')
     elif crc:
         require(baseline['original_declarations']['counts'].get('observer')
                 == {'type': 5, 'field': 9, 'method': 16}, 'CRC observer declaration census differs')
@@ -237,6 +259,8 @@ def probe_corpus(probe):
         return 'commons-text-levenshtein-1.12.0', '2c2d0818b0540c59f055f5174db51d0574af46da'
     if probe == 'text-diff':
         return 'commons-text-diff-1.12.0', '2c2d0818b0540c59f055f5174db51d0574af46da'
+    if probe == 'io-charset':
+        return 'commons-io-charset-2.16.1', '290d72eda9152d1e11b79d48453908ff3f6b9897'
     if probe == 'codec-crc':
         return 'commons-codec-crc-1.17.1', '965109705c5236b05011e1c45f47d991abfa521e'
     if probe == 'codec-binary':
@@ -266,7 +290,7 @@ def verify_case_outputs(outputs, probe):
         require(row['original'] == row['native'], 'Ranking case output differs: ' + case)
         require(row['original_stderr'] == row['native_stderr'], 'Ranking case stderr differs: ' + case)
         require(row['original_stderr'] == b'', 'Ranking case stderr must be empty: ' + case)
-        if probe in {'codec-binary', 'codec-crc'} or probe in COMMONS_TEXT_PROBES or probe in CODEC_HEX_PROBES:
+        if probe in {'codec-binary', 'codec-crc', 'io-charset'} or probe in COMMONS_TEXT_PROBES or probe in CODEC_HEX_PROBES:
             verify_probe_output(row['original'], row['native'], probe)
         elif probe != 'matrix':
             require(row['original'] == b'0\n', 'Ranking case must report exactly zero: ' + case)
@@ -288,6 +312,10 @@ def verify_probe_output(original, native, probe):
         require(original.endswith(b'\n') and len(original.splitlines()) == 337
                 and hashlib.sha256(original).hexdigest() == TEXT_DIFF_OUTPUT_SHA256,
                 'Exact independent 337-row diff oracle differs')
+    elif probe == 'io-charset':
+        require(original.endswith(b'\n') and len(original.splitlines()) == 9
+                and hashlib.sha256(original).hexdigest() == IO_CHARSET_OUTPUT_SHA256,
+                'Exact independent nine-row IO Charset oracle differs')
     elif probe == 'codec-crc':
         require(original.endswith(b'\n') and len(original.splitlines()) == 326
                 and hashlib.sha256(original).hexdigest() == CODEC_CRC_OUTPUT_SHA256,

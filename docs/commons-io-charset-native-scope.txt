@@ -1,0 +1,39 @@
+Commons IO charset Native scope
+
+The corpus commons-io-charset-2.16.1 uses commit
+290d72eda9152d1e11b79d48453908ff3f6b9897. It consists of the original
+CharsetDecoders.java, CharsetEncoders.java and package-info.java under
+org.apache.commons.io.charset. The package uses UTF-8 and has no
+external production dependencies or runtime resources.
+
+The six explicit original declarations have these Native dispositions.
+
+  CharsetDecoders: emitted class and class initialization.
+  CharsetDecoders.<init>()V: source-private constructor emitted as new.
+  CharsetDecoders.toCharsetDecoder(CharsetDecoder): preserves a supplied
+  handle or allocates a fresh default decoder on demand.
+  CharsetEncoders: emitted class and class initialization.
+  CharsetEncoders.<init>()V: source-private constructor emitted as new.
+  CharsetEncoders.toCharsetEncoder(CharsetEncoder): preserves a supplied
+  handle or allocates a fresh default encoder on demand.
+  CharsetEncoders.toCharsetEncoder(CharsetEncoder,Supplier): invokes
+  the supplier lazily with correct Java null and exception behavior.
+  package-info.java: metadata recorded in the source/status census.
+
+The production-only and extended observer closures both generated and
+compiled in Native mode. The nine-row independent JDK 19 comparison
+used UTF-8 as the declared default charset. It covered supplied coder
+identity and state, default allocation, actual encoding and decoding,
+lazy supplier invocation, null supplier and results, and throwable
+identity. Both stderrs were empty. Stdout SHA-256 was
+bceb2ed102bcd8079eb1508acbe4be16861b424a63a04a9425db21ccd355d4ac.
+The selected verifier checked the compiled Native dependencies and ELF
+linkage independently of the Java oracle.
+
+When the encoder is null, the two-argument overload needs executable
+Supplier.get behavior. An implementation supplied only as untranslated
+bytecode at deployment cannot run. Include it in the AOT input closure
+or supply a linked Native JavaSupplier callback using the translated
+coder and exception carriers. The same deployment rule applies to
+untranslated CharsetEncoder or CharsetDecoder subclass operations
+invoked on a returned coder.
