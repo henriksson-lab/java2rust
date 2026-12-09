@@ -11315,6 +11315,45 @@ where B: JavaNativeCollectionBacking<T>,
     source.java_write(|list| list.sort_commit(values, expected))
 }
 
+pub fn java_native_collection_for_each_result<T, B, H>(
+    source: &H,
+    mut action: impl FnMut(T) -> Result<(), JavaException>,
+    copy: fn(&T) -> T,
+) -> Result<(), JavaException>
+where T: 'static, B: JavaNativeCollectionBacking<T> + 'static,
+      H: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, B>> + 'static,
+{
+    let array_list = source.java_read(|list| {
+        (list.sort_policy == JavaNativeListSortPolicy::ArrayList)
+            .then(|| (list.len(), list.modification_count()))
+    });
+    if let Some((length, expected)) = array_list {
+        let concurrent_modification =
+            || JavaException::from_open_cause_constructor("ConcurrentModificationException", None);
+        for index in 0..length {
+            let item = source.java_read(|list| {
+                if list.modification_count() != expected {
+                    return Err(concurrent_modification());
+                }
+                list.get_with_copy(index, copy).ok_or_else(concurrent_modification)
+            })?;
+            // Release the allocation guard before invoking Java code. An
+            // exception from the callback wins over a structural change.
+            action(item)?;
+        }
+        if source.java_read(|list| list.modification_count()) != expected {
+            return Err(concurrent_modification());
+        }
+        return Ok(());
+    }
+
+    let mut cursor = java_native_collection_iterator_with_copy_result(source, copy)?;
+    while cursor.has_next_result()? {
+        action(cursor.next_result()?)?;
+    }
+    Ok(())
+}
+
 pub fn java_native_collection_contains_projected_result<T, Q, B, H>(
     source: &H,
     query: &Q,

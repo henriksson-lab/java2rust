@@ -40,16 +40,16 @@ fn normalized_type(
     ty: &JavaType,
     owner: &TypeDecl,
     program: &Program,
-    binders: &HashMap<String, JavaType>,
+    is_binder: &impl Fn(&str) -> bool,
 ) -> JavaType {
-    let recurse = |ty: &JavaType| normalized_type(ty, owner, program, binders);
+    let recurse = |ty: &JavaType| normalized_type(ty, owner, program, is_binder);
     match ty {
         JavaType::Nullable(inner) => recurse(inner),
         JavaType::String => JavaType::Named {
             name: "#external:String".into(),
             args: vec![],
         },
-        JavaType::Named { name, args } if args.is_empty() && binders.contains_key(name) => {
+        JavaType::Named { name, args } if args.is_empty() && is_binder(name) => {
             ty.clone()
         }
         JavaType::Named { name, args } => {
@@ -112,6 +112,25 @@ fn method_shape(
     );
     let substitute =
         |ty: &JavaType| crate::resolve::substitute_method_type_variables(ty, &substitutions);
+    // Arguments written on an interface edge use that edge's lexical
+    // namespace. A type substituted into an ancestor formal can be entirely
+    // invisible in the ancestor's package.
+    let comparison_substitutions = if owner.kind == TypeKind::Interface && owner.name != target.name {
+        crate::representation_lowering::interface_ancestor_instantiations_with(
+            program, target, |edge_owner, actual| {
+                normalized_type(actual, edge_owner, program, &|name| {
+                    edge_owner.type_params.iter().any(|binder| binder == name)
+                })
+            },
+        )
+        .into_iter()
+        .find(|edge| edge.interface.name == owner.name)
+        .map(|edge| owner.type_params.iter().cloned().zip(edge.args)
+            .filter(|(name, _)| !method.type_params.contains(name))
+            .collect::<HashMap<_, _>>())
+    } else {
+        None
+    };
     let object = JavaType::Named {
         name: "java.lang.Object".into(),
         args: vec![],
@@ -119,43 +138,36 @@ fn method_shape(
     let mut bounds = HashMap::new();
     for declaration in [owner, target] {
         for (index, name) in declaration.type_params.iter().enumerate() {
-            bounds.insert(
-                name.clone(),
-                substitute(
-                    declaration
-                        .type_param_bounds
-                        .get(index)
-                        .and_then(Option::as_ref)
-                        .unwrap_or(&object),
-                ),
-            );
+            let bound = declaration.type_param_bounds.get(index)
+                .and_then(Option::as_ref).unwrap_or(&object);
+            bounds.insert(name.clone(), (declaration, bound));
         }
     }
     for (index, name) in method.type_params.iter().enumerate() {
-        bounds.insert(
-            name.clone(),
-            substitute(
-                method
-                    .type_param_bounds
-                    .get(index)
-                    .and_then(Option::as_ref)
-                    .unwrap_or(&object),
-            ),
-        );
+        let bound = method.type_param_bounds.get(index)
+            .and_then(Option::as_ref).unwrap_or(&object);
+        bounds.insert(name.clone(), (owner, bound));
     }
-    let normalized_bounds = bounds
-        .iter()
-        .map(|(name, bound)| {
-            (
-                name.clone(),
-                normalized_type(bound, owner, program, &bounds),
-            )
-        })
+    let is_binder = |name: &str| bounds.contains_key(name);
+    let normalize = |authored: &JavaType, frame: &TypeDecl| {
+        if let Some(substitutions) = &comparison_substitutions {
+            let normalized = normalized_type(authored, frame, program, &is_binder);
+            if frame.name == owner.name {
+                crate::resolve::substitute_method_type_variables(&normalized, substitutions)
+            } else {
+                normalized
+            }
+        } else {
+            normalized_type(&substitute(authored), owner, program, &is_binder)
+        }
+    };
+    let normalized_bounds = bounds.iter()
+        .map(|(name, (frame, bound))| (name.clone(), normalize(bound, frame)))
         .collect::<HashMap<_, _>>();
     let parameters = method
         .params
         .iter()
-        .map(|param| normalized_type(&substitute(&param.ty), owner, program, &bounds))
+        .map(|param| normalize(&param.ty, owner))
         .collect::<Vec<_>>();
     let slot = OverrideSlot {
         name: method.name.clone(),
@@ -165,16 +177,16 @@ fn method_shape(
             .map(|ty| crate::java_signature::erased_type_name_with_bounds(ty, &normalized_bounds))
             .collect(),
     };
-    fn plain_erased_type(ty: &JavaType, bounds: &HashMap<String, JavaType>) -> bool {
+    fn plain_erased_type(ty: &JavaType, is_binder: &impl Fn(&str) -> bool) -> bool {
         match ty {
-            JavaType::Named { name, args } => args.is_empty() && !bounds.contains_key(name),
-            JavaType::Array(inner) => plain_erased_type(inner, bounds),
+            JavaType::Named { name, args } => args.is_empty() && !is_binder(name),
+            JavaType::Array(inner) => plain_erased_type(inner, is_binder),
             JavaType::Primitive(_) => true,
             _ => false,
         }
     }
     let nongeneric_erasure_signature =
-        method.type_params.is_empty() && parameters.iter().all(|ty| plain_erased_type(ty, &bounds));
+        method.type_params.is_empty() && parameters.iter().all(|ty| plain_erased_type(ty, &is_binder));
     let alpha = method
         .type_params
         .iter()
@@ -200,12 +212,7 @@ fn method_shape(
             .collect(),
         nongeneric_erasure_signature,
         raw_return: substitute(&method.return_type),
-        normalized_return: rename(&normalized_type(
-            &substitute(&method.return_type),
-            owner,
-            program,
-            &bounds,
-        )),
+        normalized_return: rename(&normalize(&method.return_type, owner)),
     }
 }
 
@@ -769,5 +776,36 @@ mod tests {
         let selected = select(&program, "C");
         assert!(selected.issues.is_empty(), "{:?}", selected.issues);
         assert_eq!(owner(&selected, "f"), "B");
+    }
+
+    #[test]
+    fn interface_edge_arguments_keep_their_lexical_namespace() {
+        let mut program = parsed(
+            "package api;
+             public class Token {}
+             public interface Handler<T> { void handle(java.util.List<T> first, java.util.List<api.Token> second); }
+             public interface Bridge<U> extends Handler<U> {}",
+        );
+        let client = parsed(
+            "class Client {
+                 static class Token {}
+                 static class Correct implements api.Bridge<Client.Token> {
+                     public void handle(java.util.List<Client.Token> first, java.util.List<api.Token> second) {}
+                 }
+                 static class Conflict implements api.Bridge<Client.Token> {
+                     public void handle(java.util.List<Client.Token> first, java.util.List<Client.Token> second) {}
+                 }
+             }",
+        );
+        crate::merge_program_context(&mut program, client);
+        let select_client = |name| {
+            let ty = find_type_decl_for_owner_context(&program, "Client", name)
+                .expect("nested class in the default-package Client");
+            checked_inherited_instance_method_selection(ty, &program)
+        };
+        let correct = select_client("Client.Correct");
+        assert!(correct.issues.is_empty(), "{:?}", correct.issues);
+        let conflict = select_client("Client.Conflict");
+        assert!(conflict.issues.iter().any(|issue| issue.code == "inherited_method_name_clash"));
     }
 }

@@ -6581,12 +6581,23 @@ pub(crate) fn interface_ancestor_instantiations<'a>(
     program: &'a Program,
     interface: &'a TypeDecl,
 ) -> Vec<InterfaceAncestorInstantiation<'a>> {
+    interface_ancestor_instantiations_with(program, interface, |_, actual| actual.clone())
+}
+
+/// Project the written arguments in each edge's lexical frame before
+/// replacing binders with values carried from earlier edges.
+pub(crate) fn interface_ancestor_instantiations_with<'a>(
+    program: &'a Program,
+    interface: &'a TypeDecl,
+    project_argument: impl Fn(&TypeDecl, &JavaType) -> JavaType,
+) -> Vec<InterfaceAncestorInstantiation<'a>> {
     fn visit<'a>(
         program: &'a Program,
         interface: &'a TypeDecl,
         substitutions: &HashMap<String, JavaType>,
         seen: &mut HashSet<String>,
         out: &mut Vec<InterfaceAncestorInstantiation<'a>>,
+        project_argument: &impl Fn(&TypeDecl, &JavaType) -> JavaType,
     ) {
         for parent_name in interface.extends.iter().chain(interface.implements.iter()) {
             let JavaType::Named { name, args } = crate::parser::parse_hierarchy_type(parent_name)
@@ -6605,10 +6616,12 @@ pub(crate) fn interface_ancestor_instantiations<'a>(
                 .iter()
                 .enumerate()
                 .map(|(index, type_param)| {
-                    let actual = args.get(index).cloned().unwrap_or_else(|| JavaType::Named {
-                        name: type_param.clone(),
-                        args: Vec::new(),
-                    });
+                    let actual = args.get(index)
+                        .map(|actual| project_argument(interface, actual))
+                        .unwrap_or_else(|| JavaType::Named {
+                            name: type_param.clone(),
+                            args: Vec::new(),
+                        });
                     crate::resolve::substitute_method_type_variables(&actual, substitutions)
                 })
                 .collect::<Vec<_>>();
@@ -6624,7 +6637,7 @@ pub(crate) fn interface_ancestor_instantiations<'a>(
                     args,
                 });
             }
-            visit(program, parent, &parent_substitutions, seen, out);
+            visit(program, parent, &parent_substitutions, seen, out, project_argument);
         }
     }
 
@@ -6635,6 +6648,7 @@ pub(crate) fn interface_ancestor_instantiations<'a>(
         &HashMap::new(),
         &mut HashSet::new(),
         &mut ancestors,
+        &project_argument,
     );
     ancestors
 }

@@ -20760,6 +20760,16 @@ pub(crate) fn emitted_source_method_param_shape(
         // paths below, including owned capture/representation requirements.
         return solved_shape.clone();
     }
+    if solved_shape.ownership == OwnershipShape::MutableBorrow
+        && matches!(solved_shape.dispatch, DispatchShape::ReferenceDynTrait { .. })
+    {
+        // A virtual call can mutate the object behind this reference, but
+        // its shared interface adapter owns that access. The caller passes
+        // a copy of the Java reference, which can also be rebound locally.
+        let mut shape = solved_shape.clone();
+        shape.ownership = OwnershipShape::Owned;
+        return shape;
+    }
     if crate::representation_lowering::source_hierarchy_carrier_uses_only_interior_mutable_handles(
         &solved_shape.java_ty,
         representations,
@@ -37807,6 +37817,9 @@ fn lower_platform_iterable_for_each_expr(
         return None;
     }
     let stream_element = native_stream.then(|| native_collection_child_result_shape(&actual, 0, ctx)).flatten();
+    let collection_element =
+        crate::call_plan::retained_native_iteration_element_type(&actual, ctx.facts)
+            .and_then(|_| native_collection_child_result_shape(&actual, 0, ctx));
     let element = stream_element.as_ref().map(|shape| shape.java_ty.clone())
         .or_else(|| crate::types::sequence_element_type(&java_ty))
         .or(native_iterable)
@@ -37909,10 +37922,10 @@ fn lower_platform_iterable_for_each_expr(
     ));
     loop_env.insert_local_shape_with_java_type(receiver_name.clone(), captured_receiver, java_ty);
     loop_env.insert_local_shape_with_java_type(action_name.clone(), consumer.clone(), consumer_ty);
-    if let Some(mut element) = stream_element {
-        // Retained JavaStream owns each yielded value. Its checked terminal
-        // accepts ordinary typed callback lowering, including statements that
-        // the finite-stream structured renderer cannot represent.
+    let retained_collection = collection_element.is_some();
+    if let Some(mut element) = stream_element.or(collection_element) {
+        // The terminal yields an owned Java value and keeps its checked
+        // callback result in the enclosing method's exception flow.
         element.ownership = OwnershipShape::Owned;
         element.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
         let mut input = crate::shape_projection::retained_native_functional_input_shapes(
@@ -37934,11 +37947,28 @@ fn lower_platform_iterable_for_each_expr(
                 RustExpr::Var(action_name), "accept_result", vec![item],
             ))),
         };
-        statements.push(expr_stmt(apply_result_value_policy_from_ctx(
+        let terminal = if retained_collection {
+            let copy = single_untyped_closure_expr(
+                "__java_each_stored_item",
+                copy_native_stored_reference(
+                    deref_borrowed_projection(RustExpr::Var("__java_each_stored_item".into())),
+                    &element,
+                ),
+            );
+            function_call_projection(
+                RustExpr::path(["java_native_collection_for_each_result"]),
+                vec![
+                    force_shared_borrow_projection(RustExpr::Var(receiver_name)),
+                    callback,
+                    copy,
+                ],
+            )
+        } else {
             receiver_method_call_projection_exact(
                 RustExpr::Var(receiver_name), "for_each_ordered_result", vec![callback],
-            ), ctx,
-        )));
+            )
+        };
+        statements.push(expr_stmt(apply_result_value_policy_from_ctx(terminal, ctx)));
         return Some(RustExpr::Block { stmts: statements, tail: None });
     }
     let body = Block {
@@ -61580,8 +61610,34 @@ fn introduce_mutating_self_argument_temporaries(
 
     let mut staged_env = env.clone();
     let mut temporaries = Vec::new();
+    let instantiated_interface_shapes = resolved
+        .filter(|call| {
+            shapes.iter().any(|shape| matches!(shape.dispatch, DispatchShape::ReferenceDynTrait { .. }))
+                && emitted_source_callable_for_resolved_call(call, args.len(), ctx).is_some()
+        })
+        .and_then(|call| {
+            match specialize_emitted_source_call_arguments(
+                ArgumentLoweringPlan::Shaped(shapes.to_vec()),
+                call,
+                ctx,
+            ) {
+                ArgumentLoweringPlan::Shaped(shapes) => Some(shapes),
+                _ => None,
+            }
+        });
     for (index, (source, target_shape)) in args.iter().zip(shapes).enumerate() {
         let actual = physical_call_value_shape(source, env, ctx);
+        // A temporary can split construction from conversion. Keep the
+        // selected source interface instantiation at the conversion site,
+        // including owner binders supplied by the receiver.
+        let target_shape = if matches!(target_shape.dispatch, DispatchShape::ReferenceDynTrait { .. }) {
+            instantiated_interface_shapes
+                .as_ref()
+                .and_then(|shapes| shapes.get(index))
+                .unwrap_or(target_shape)
+        } else {
+            target_shape
+        };
         // Argument lowering already specializes captured source inputs. Keep
         // that same instantiation when introducing an owner for a fresh value;
         // otherwise its second conversion revives the provisional wildcard.
@@ -103669,8 +103725,7 @@ fn record_completed_source_closed_carrier(
     let admitted = || {
         let JavaType::Named { name: actual_name, args: actual_args } = &actual.java_ty else { return false; };
         let JavaType::Named { name: target_name, args: target_args } = &target.java_ty else { return false; };
-        if !actual_args.is_empty() || !target_args.is_empty()
-            || actual.ownership != OwnershipShape::Owned
+        if actual.ownership != OwnershipShape::Owned
             || target.ownership != OwnershipShape::Owned
             || !matches!(actual.dispatch, DispatchShape::Concrete)
             || !matches!(target.dispatch, DispatchShape::ClosedEnum { .. })
@@ -103683,9 +103738,13 @@ fn record_completed_source_closed_carrier(
         let Some(actual_decl) = find_source_conversion_context_type_by_key(ctx, actual_name, true, true) else { return false; };
         let Some(target_decl) = find_source_conversion_context_type_by_key(ctx, target_name, true, ctx.context_sources_are_emitted) else { return false; };
         if actual_decl.kind != TypeKind::Class || target_decl.kind != TypeKind::Class
-            || !actual_decl.type_params.is_empty() || !target_decl.type_params.is_empty()
             || !source_subtype_conversion_available(actual_name, target_name, ctx)
         { return false; }
+        let generic = !actual_args.is_empty() || !target_args.is_empty()
+            || !actual_decl.type_params.is_empty() || !target_decl.type_params.is_empty();
+        if generic && exact_generic_closed_carrier_edge(&actual.java_ty, &target.java_ty, ctx).is_none() {
+            return false;
+        }
         let mut current = projected_storage_shape_for_java_type(ctx.representations, target.java_ty.clone());
         // Binding mutability and original descriptor attribution do not change
         // the produced owned carrier. Every physical qualifier must agree.
@@ -103708,6 +103767,61 @@ fn record_completed_source_closed_carrier(
     } else {
         converted
     }
+}
+
+/// Match the closed carrier's generated `From<Child<...>>` impl to a complete
+/// direct superclass instantiation, including each physical Rust argument.
+fn exact_generic_closed_carrier_edge(
+    actual: &JavaType,
+    target: &JavaType,
+    ctx: LowerCtx,
+) -> Option<()> {
+    let JavaType::Named { name: child_name, args: child_args } = actual else { return None; };
+    let JavaType::Named { name: parent_name, args: parent_args } = target else { return None; };
+    let (child, child_program) =
+        find_preferred_emitted_context_type_and_program_by_key(ctx, child_name)?;
+    let (parent, parent_program) =
+        find_preferred_emitted_context_type_and_program_by_key(ctx, parent_name)?;
+    let edge = child.extends.as_deref()?;
+    let (edge_parent, edge_program) = source_context_super_type_for_decl(child_program, edge, ctx)?;
+    let JavaType::Named { name: edge_name, args: edge_args } = crate::parser::parse_type(edge)
+    else { return None; };
+    if context_type_decl_context_name(edge_parent, edge_program)
+        != context_type_decl_context_name(parent, parent_program)
+        || !source_type_conversion_impl_is_emitted(child, ctx)
+        || !source_supertype_conversion_target_is_emitted(parent, ctx)
+        || ctx.representations.hierarchy_product_root(&parent.name).is_some()
+        || child.type_params.len() != child_args.len()
+        || parent.type_params.len() != parent_args.len()
+        || edge_args.len() != parent_args.len()
+        || edge_args.len() != child_args.len()
+    {
+        return None;
+    }
+
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    let render_argument = |owner, index, ty| {
+        crate::slot_render::rust_type_for_source_generic_argument(
+            owner, index, ty, &effective, ctx.representations,
+        )
+    };
+    let mut matched = HashSet::new();
+    for (parent_index, formal) in edge_args.iter().enumerate() {
+        let JavaType::Named { name, args } = formal else { return None; };
+        let child_index = child.type_params.iter().position(|binder| binder == name)?;
+        let argument = &child_args[child_index];
+        if !args.is_empty()
+            || !matched.insert(child_index)
+            || argument != &parent_args[parent_index]
+            || matches!(argument, JavaType::Wildcard(_))
+            || render_argument(&edge_name, parent_index, formal) != RustType::Named(name.clone())
+            || render_argument(child_name, child_index, argument)
+                != render_argument(parent_name, parent_index, argument)
+        {
+            return None;
+        }
+    }
+    Some(())
 }
 
 fn rust_expr_is_reflective_new_instance_value(expr: &RustExpr) -> bool {

@@ -25,17 +25,18 @@ class RankingProbeGuards(unittest.TestCase):
             callers.mkdir(parents=True, exist_ok=True)
             simple = name.rsplit('.', 1)[-1]
             java = simple + '.java'
-            if probe in VERIFIER.CODEC_HEX_PROBES or probe == 'text-levenshtein':
+            if probe in VERIFIER.CODEC_HEX_PROBES or probe in VERIFIER.COMMONS_TEXT_PROBES:
                 (callers / java).write_bytes((SCRIPT.parent / 'corpus-observers' / java).read_bytes())
             else:
                 (callers / java).write_text('class ' + simple + ' {}\n')
-            if probe == 'text-levenshtein':
+            if probe in VERIFIER.COMMONS_TEXT_PROBES:
                 (callers / rust).write_bytes((SCRIPT.parent / 'corpus-observers' / rust).read_bytes())
             else:
                 (callers / rust).write_text('fn main() {}\n')
 
     def directory(self, probe):
-        if probe in VERIFIER.CODEC_HEX_PROBES or probe in ('codec-binary', 'text-levenshtein'):
+        if (probe in VERIFIER.CODEC_HEX_PROBES or probe in VERIFIER.COMMONS_TEXT_PROBES
+                or probe == 'codec-binary'):
             return self.repo / 'scripts/corpus-observers'
         return (self.repo / 'tests/corpus/rng/client-api-acceptance'
                 if probe in ('rng-scalar', 'rng-stream', 'rng-provider') else self.callers)
@@ -74,6 +75,12 @@ class RankingProbeGuards(unittest.TestCase):
             result['original_declarations']['counts']['production'] = dict(type=5, field=8, constructor=5, method=20)
             result['original_declarations']['counts']['observer'] = dict(type=2, field=5, constructor=1, method=10)
             result['pipeline_summary']['files'] = '7'
+        if probe == 'text-diff':
+            result['sources'] = {name: {} for name in VERIFIER.TEXT_DIFF_SOURCES}
+            result['original_declarations']['input_count'] = 11
+            result['original_declarations']['counts']['production'] = dict(type=10, field=15, constructor=8, method=25)
+            result['original_declarations']['counts']['observer'] = dict(type=6, field=14, constructor=3, method=17)
+            result['pipeline_summary']['files'] = '11'
         return result
 
     def select(self, packet, probe):

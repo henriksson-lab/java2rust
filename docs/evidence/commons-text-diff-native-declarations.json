@@ -1,0 +1,3497 @@
+{
+  "schema": 1,
+  "scope": "complete Apache Commons Text 1.12.0 diff package",
+  "original_commit": "2c2d0818b0540c59f055f5174db51d0574af46da",
+  "source_encoding": "ISO-8859-1",
+  "resource_files": 0,
+  "java_production_dependencies": [],
+  "normal_producer_roles": {
+    "cli": {
+      "path": "/tmp/commons-text-diff-build-r4/target/debug/new-java2rust",
+      "sha256": "096867bd9ef4ae08ec035a4ccad0864525bcf7364ef8ff16f7bfa19172ec0853"
+    },
+    "regular-rlib": {
+      "path": "/tmp/commons-text-diff-build-r4/target/debug/libnew_java2rust.rlib",
+      "sha256": "53da79ab25a84edcf892c6fb868087e4397e6a8c6a2e2aebd05d78a79e2df727"
+    }
+  },
+  "evidence": {
+    "original_source_hashes": {
+      "path": "/tmp/commons-text-diff-javac.vPCOem/sources.sha256",
+      "sha256": "a9c36f1d0268a359e52daea3cb836d82f0c4783d4e6ed31c996f5fd77324b1a4"
+    },
+    "pre_repair_baseline": {
+      "path": "/tmp/commons-text-diff-baseline-r1/RESULT.json",
+      "sha256": "5cd949e5d65f2301f8025e7060a2ce1ce286361285c2773d5f513dae4832be37"
+    },
+    "original_method_selection_packet": {
+      "path": "/tmp/commons-text-diff-original-method-protocol/RESULT.json",
+      "sha256": "b8f8c611f643634a38b72d22ce67fd9ca712d061185eb8118da05dea0bd883ee"
+    },
+    "producer_checkpoint": {
+      "path": "/data/henriksson/github/claude/new_java2rust/.tmp/commons-text-diff-component-r4/RESULT.json",
+      "sha256": "165a2c9bd1d191a004803e5efe4efa6393aaee47b509ab7c4e4ca01cfb70884e"
+    },
+    "producer_dependencies": {
+      "path": "/data/henriksson/github/claude/new_java2rust/.tmp/commons-text-diff-component-r4/DEP-INFO-PROOF.json",
+      "sha256": "a2ecb1f4bf5a3acabd728eb85cebe3fb2ad4f30bafde649fa96abbdee440b76c"
+    },
+    "baseline": {
+      "path": "/tmp/commons-text-diff-baseline-r4/RESULT.json",
+      "sha256": "b07d620625c0b507367eea0dc766424fa36365975ab9539bca0006166553a2b8"
+    },
+    "original_declarations": {
+      "path": "/tmp/commons-text-diff-baseline-r4/original-declarations.json",
+      "sha256": "f57c12e9e851f2d616a792a425ad179a1a99dee312f27fb7c3ebc18c8a779bc8"
+    },
+    "selected_parity": {
+      "path": "/tmp/commons-text-diff-parity-r4/RESULT.json",
+      "sha256": "3dffabb993bea318c05da0cbd9d7df258a0aa6824a1f4f8ca2264e111b4072b9"
+    },
+    "compiled_observer": {
+      "path": "/tmp/commons-text-diff-parity-r4/target/debug/statistics-ranking-core-probe",
+      "sha256": "152fa2abcca2cc50d94e67f75707734b0994f2a67890de51ce6c6fbd1bad7196"
+    },
+    "production_anchor_replay": {
+      "path": "/tmp/commons-text-diff-final-audit-r4/production-anchors.json",
+      "sha256": "250ce53f9f38d24fe75564831dca0dd86bc765546cd08d26bad67fd30eca2fc1"
+    },
+    "facade_audit": {
+      "path": "/tmp/commons-text-diff-final-audit-r4/facade-inventory.json",
+      "sha256": "820c4af2052edeebb0c4cc7410bd91129316a91b1d79a7f4511c3eb2d52c1916"
+    }
+  },
+  "exact_rows": 337,
+  "stdout_sha256": "3dfbcb817390e4258f08cfb33c5b3ab9d1bfb0cd36e504cef42fb46a8095d458",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "elf_needed": [
+    "libgcc_s.so.1",
+    "libm.so.6",
+    "libc.so.6",
+    "ld-linux-x86-64.so.2"
+  ],
+  "declaration_counts": {
+    "type": 10,
+    "method": 25,
+    "constructor": 8,
+    "field": 15
+  },
+  "production_ids_sha256": "81a62065140c0845cba5af5f5810d80412b59bc9489c3ab7d96326f0f5638a25",
+  "production_units": [
+    {
+      "file": "src/main/java/org/apache/commons/text/diff/CommandVisitor.java",
+      "sha256": "2dd6652399bcca316dd455a0efcd2c03ef4b805234a60e40b125df64bf2cf16e",
+      "declaration_ids": [
+        "977915636e6553359fc887b761332869f1ddafb0a6823bd96ded77a166705714",
+        "9e35bcb39bbf1b487450913613a463cdfc5f18cfa17fccb4a6a527fa51312e3f",
+        "1c5f36b713f346a63a4bf568fa2269871e0732afb655d82c81d7f3d594997a1c",
+        "ac045ba8a4e72cab85ccc62c392968baf6e951805f6b4ec61b8deff3edebabba"
+      ],
+      "unit_disposition": "source_module"
+    },
+    {
+      "file": "src/main/java/org/apache/commons/text/diff/DeleteCommand.java",
+      "sha256": "9a81e74f288b8dcca1b21e79b2163f69cf442f9ad530520c33f97dafc951114e",
+      "declaration_ids": [
+        "204a027fb2a49890b63d889275cd771a308e298d0de5ba33b8fa9913d1909085",
+        "54a39e173a5643f5454bab7b0b435b55c0703806b64b5ab37b5bee9857d2ae56",
+        "4d2a2909462efbf7884f8c0b45b7870a7d6f8485687247346a9ccd8dd2a5d533"
+      ],
+      "unit_disposition": "source_module"
+    },
+    {
+      "file": "src/main/java/org/apache/commons/text/diff/EditCommand.java",
+      "sha256": "1b15ad5399973883f5a6f8b62f69628d3f2f773c208b51d5949723492fb759bf",
+      "declaration_ids": [
+        "f3eea517005b0eb1a0e24c5422ee2fc000f006db3ce47a0288fd67e8fb5f34c2",
+        "89989a889d520dad7a2e7f062bcabcdfd50db79c849f70c9139b81cae49bbc46",
+        "af73c2c16614617372c8448c96d5c7ed87c8cac1ffd71cbe6a97aab4651ad534",
+        "f0715a7534657a506ed29c281967933231b80830b8fc9cfce47412ce82c6fee7",
+        "3a9be06dbddc4d67d93e62c59cb3094d7fb9b9506adcb7ff0d9fa57c58a33195"
+      ],
+      "unit_disposition": "source_module"
+    },
+    {
+      "file": "src/main/java/org/apache/commons/text/diff/EditScript.java",
+      "sha256": "2299cc34c06dffce4bb9e0726ae332e9d3baa6576ccae1c191d0823932bbcb8d",
+      "declaration_ids": [
+        "cde6541721940bedfbcbaab391f6d9a6e402666c3a9a335cc813006a7d62ba29",
+        "5825417b79fee28efc501982bf702d3b5fe50a0fd547976718215143e5de5604",
+        "51f277e54791f3b3b82c014fe5530cde4d26e83b9de2e4cdc1f6cf688d02823f",
+        "c5daee90445d3c324717d145639040a6cd5c65b79df3992c6ccc36fe10574f7c",
+        "b7e676c87f3ba35c64230db8dca221d0be4f7b38e04fe73e1c01eba6bb67e740",
+        "1f1334f04525946a1d0404f16cfa065375ec9467cd85f94d3f748312205f2e03",
+        "b782a1189bd9ee088a1a95efed6703ab732f0ddf757effb43197bcdcb24ef2a8",
+        "aa6653f30b21066ee957b9365a7545f4aebd923c620de6beb63eca5204d7554b",
+        "f6d50a91bf6f35581047dd3c290577bcb64dffd9d110769af6425eae99dedfd8",
+        "5228c1eb86b53147296bbd5ccc58b907ec178daf4b7d67af0542919980e9bfc8",
+        "33e1397477195cb743b12339f107ffdf5b773d2f91d61ccb77f5992a4168122d"
+      ],
+      "unit_disposition": "source_module"
+    },
+    {
+      "file": "src/main/java/org/apache/commons/text/diff/InsertCommand.java",
+      "sha256": "83f5cbd3b8df8153dca303145f605a7c11507b798c5ca05aa9821be232b57fe3",
+      "declaration_ids": [
+        "30975fcf1e67bd477970b88db51039106c6be23dab4c8a97bcbd985a1a21b613",
+        "c8f9679409dfa5179cecb2b9f99327ffbabe3848198ef503c945ead946aafe2a",
+        "10a375e86b8eee53822943d879d94b873852d0e9ce4dfa9e9fce9dc7e5349ca8"
+      ],
+      "unit_disposition": "source_module"
+    },
+    {
+      "file": "src/main/java/org/apache/commons/text/diff/KeepCommand.java",
+      "sha256": "6a1c5e466a27da2a6b35f8d5f8a1c029c0797f1da22a274c719686d69292674b",
+      "declaration_ids": [
+        "87247752700e8e06757fd0e14d38b87f62aeaa412534736baca934fc23988306",
+        "43b67673d8cffb00d87624855dfe9375313f0fcc0d84aa95b1ce20e75ebf3c0b",
+        "f6796127e8c77456fdf591253c9f68a86db9f344e842695deaf19ee06d8c5596"
+      ],
+      "unit_disposition": "source_module"
+    },
+    {
+      "file": "src/main/java/org/apache/commons/text/diff/ReplacementsFinder.java",
+      "sha256": "5ce1686a36b516d58ad48606e03738a98f48e8bd7d1c3318f5d98067e1009ccb",
+      "declaration_ids": [
+        "b96a1bd420758249591e786945ab97ed802cf9981df871ba152f66ed1cff3689",
+        "68163d5f68152762651712e18213516d2b5fe57d48589c7fa110f2616f84229c",
+        "e8d99688dca3a7f8cdee990749c306efaf1e9ef2492be75ae8faaf8c46383a75",
+        "ee9f2483d73b296638135b250f76f2389230df743582f1bc29d7fb8a01106621",
+        "c1123519d1f51b56d5583a6bf328c9db02b5363779aa9503920fd6ca80c3f796",
+        "ca5aea71f4fa980b65f7dbeea54b2d4c1cb005aea9d771449fb1886c7db5397c",
+        "baf1f8f97fee8a5c19536d6bfaf1b9b313a20d3cd391763eba1dff4a370c7650",
+        "ed6e48d6636b827ab5e30b5eb79ac6a8cc299031aefd79bd070407a40286a0a3",
+        "575c4fcc72f0c5a1fab9e3e811edaba56f3d0ece2c365d37072022bd8cbd96b4"
+      ],
+      "unit_disposition": "source_module"
+    },
+    {
+      "file": "src/main/java/org/apache/commons/text/diff/ReplacementsHandler.java",
+      "sha256": "1ad0f525d67aa845138a29d5a216d067a5639ff383a364242b24451ce07978b8",
+      "declaration_ids": [
+        "f98bd9590481cab5f07d30fdb17d9390c4e4be23a771ade866d6f0748c616763",
+        "aa7ac2116bac15dd398699fb7d748b6fab3083c21a423971e278a01bae511ffc"
+      ],
+      "unit_disposition": "source_module"
+    },
+    {
+      "file": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "sha256": "3b6885e44e57b4fc1c9a7dcddaa8eab1a31874fab63cc706fcfbb6accf7995b1",
+      "declaration_ids": [
+        "9fbc7a9e4b10c04927e87bf78083c0c39fd6ae0859ffa0f7e105068048d4e3ae",
+        "3fc72b03dc4c92af959c5c3c0c0418448cbfb610b5a85b41a412b2ac1a9d9b3c",
+        "f6c8a1ad29d81bf7e16267f1b230981f9339f772e63620f86e806acb72a3bb11",
+        "5ff4dfd84714792f67777915e7131df2efa19e35509a482bd5ab12f104637490",
+        "114852ab60f3bf87d75f7d405dbb6c45b5486e8ff56e839cff2e78950a910487",
+        "8c7e18e5b2620016aa870e01790c0eb4be29346110e4431406cc1d9598fe7e15",
+        "280cd3428689a08248767986cac7bf242c9312864c555d1008212a2afb04ee5e",
+        "fd778bcac941926073669bf29857cf9fbfcf2d48b9726eedc6c95c1093041644",
+        "dc4d7bf9fc73b8b6592bef262af28816a22e7a157c3ab216b4a030da40b43e1e",
+        "4653320b5002302b32dc164d3de72ef05e244ddc7f902d60a6ac87e879ad0937",
+        "e6b33dc8684ebce7537f5bc2ec03beb4567a4c543288426e39df691dc1e445aa",
+        "afbb65c4f222b45599aa3cde324ca2d25af92c2232f307b73c4642dabeefc3f8",
+        "6c4ee2438d4ce78c4ac8d88671901257107c3b607e9b0475134502f71e5b999d",
+        "6aeb3880a0124a2dd93a579677a97c4ca7f4515b29acac6bfe075b34b007cf68",
+        "7687c50e676b19b2e8f009c063ca324ec6e01216d87b147f09f52d03b3867c55",
+        "223cf979ea997e895fc6eb39b80016bcdebe4b19703ec02a7c9d769191419125",
+        "83496b3370f4afb1e07a606dcc7256bbad3a97b06473256ac19b4213ec3d5216",
+        "a3af2dc87790b28931589cc7c4fcdc523c74eda99effe7b2cb1f103103b01e42"
+      ],
+      "unit_disposition": "source_module"
+    },
+    {
+      "file": "src/main/java/org/apache/commons/text/diff/package-info.java",
+      "sha256": "c1013dc3795fe78b1eba91f4b180319a02cc316be653b77df76e8aeeeacda2db",
+      "declaration_ids": [],
+      "unit_disposition": "package_metadata"
+    }
+  ],
+  "production_declarations": [
+    {
+      "id_sha256": "977915636e6553359fc887b761332869f1ddafb0a6823bd96ded77a166705714",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/CommandVisitor.java",
+      "owner_binary": "org.apache.commons.text.diff.CommandVisitor",
+      "kind": "type",
+      "name": "CommandVisitor",
+      "erased_descriptor": "Lorg/apache/commons/text/diff/CommandVisitor;",
+      "span": {
+        "valid": true,
+        "start_utf16": 3635,
+        "end_utf16": 4282,
+        "start_line": 124,
+        "start_column_utf16": 1,
+        "sha256_utf8": "018af1b0a9acd12bdf3fecc2c04d749089db1ed0922348ae1d82dd7d07a95617"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "type",
+      "anchors": [
+        {
+          "path": "src/generated/00002_CommandVisitor.rs",
+          "file_sha256": "d9914315fd52be7a580ba2441cb5b1cf5d731e5538049bf0b6236ba54ee95565",
+          "owner": "CommandVisitor",
+          "name": "CommandVisitor",
+          "kind": "trait_item",
+          "start_line": 210,
+          "end_line": 219,
+          "start_utf8_byte": 34451,
+          "end_utf8_byte": 35386,
+          "sha256": "c3a84bbd93fe28d043c0de5cf45ce8b72e6b5edff1b40034a00d1fd019ef2594",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "9e35bcb39bbf1b487450913613a463cdfc5f18cfa17fccb4a6a527fa51312e3f",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/CommandVisitor.java",
+      "owner_binary": "org.apache.commons.text.diff.CommandVisitor",
+      "kind": "method",
+      "name": "visitDeleteCommand",
+      "erased_descriptor": "(Ljava/lang/Object;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 3841,
+        "end_utf16": 3875,
+        "start_line": 131,
+        "start_column_utf16": 5,
+        "sha256_utf8": "4e554b94ee13f8cceef538d87c5c43d782d898abee54afa0715a801e9b8152af"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "virtual_contract",
+      "anchors": [
+        {
+          "path": "src/generated/00002_CommandVisitor.rs",
+          "file_sha256": "d9914315fd52be7a580ba2441cb5b1cf5d731e5538049bf0b6236ba54ee95565",
+          "owner": "CommandVisitor",
+          "name": "visit_delete_command",
+          "kind": "function_signature_item",
+          "start_line": 211,
+          "end_line": 211,
+          "start_utf8_byte": 34485,
+          "end_utf8_byte": 34564,
+          "sha256": "49066418db62ca0aa537535de6908d5055981a7153d05252c2323646db75b0b7",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "1c5f36b713f346a63a4bf568fa2269871e0732afb655d82c81d7f3d594997a1c",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/CommandVisitor.java",
+      "owner_binary": "org.apache.commons.text.diff.CommandVisitor",
+      "kind": "method",
+      "name": "visitInsertCommand",
+      "erased_descriptor": "(Ljava/lang/Object;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 4047,
+        "end_utf16": 4081,
+        "start_line": 138,
+        "start_column_utf16": 5,
+        "sha256_utf8": "a6330a2ae39d6a45c5fea5d720963a42b7f65af3134f679403a2f0350de13994"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "virtual_contract",
+      "anchors": [
+        {
+          "path": "src/generated/00002_CommandVisitor.rs",
+          "file_sha256": "d9914315fd52be7a580ba2441cb5b1cf5d731e5538049bf0b6236ba54ee95565",
+          "owner": "CommandVisitor",
+          "name": "visit_insert_command",
+          "kind": "function_signature_item",
+          "start_line": 212,
+          "end_line": 212,
+          "start_utf8_byte": 34569,
+          "end_utf8_byte": 34648,
+          "sha256": "dc5e3aa78691b7b02492e547a09722a3e18361db073f7cbf83404194134a95ba",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "ac045ba8a4e72cab85ccc62c392968baf6e951805f6b4ec61b8deff3edebabba",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/CommandVisitor.java",
+      "owner_binary": "org.apache.commons.text.diff.CommandVisitor",
+      "kind": "method",
+      "name": "visitKeepCommand",
+      "erased_descriptor": "(Ljava/lang/Object;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 4247,
+        "end_utf16": 4279,
+        "start_line": 145,
+        "start_column_utf16": 5,
+        "sha256_utf8": "8a4846f079377d0cea681a8b999bd15374615b45b972c473163cef25fb7daf23"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "virtual_contract",
+      "anchors": [
+        {
+          "path": "src/generated/00002_CommandVisitor.rs",
+          "file_sha256": "d9914315fd52be7a580ba2441cb5b1cf5d731e5538049bf0b6236ba54ee95565",
+          "owner": "CommandVisitor",
+          "name": "visit_keep_command",
+          "kind": "function_signature_item",
+          "start_line": 213,
+          "end_line": 213,
+          "start_utf8_byte": 34653,
+          "end_utf8_byte": 34730,
+          "sha256": "372010cf6f2f156beec5415701ada44485b9af22066ab0bfa7c2add0d9bad684",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "204a027fb2a49890b63d889275cd771a308e298d0de5ba33b8fa9913d1909085",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/DeleteCommand.java",
+      "owner_binary": "org.apache.commons.text.diff.DeleteCommand",
+      "kind": "type",
+      "name": "DeleteCommand",
+      "erased_descriptor": "Lorg/apache/commons/text/diff/DeleteCommand;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1403,
+        "end_utf16": 2056,
+        "start_line": 35,
+        "start_column_utf16": 1,
+        "sha256_utf8": "45f411e66b524463f1029244b04f990d2d99cc99dde7d6af4f71c2ba93f23908"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "type",
+      "anchors": [
+        {
+          "path": "src/generated/00003_DeleteCommand.rs",
+          "file_sha256": "8a352e7640797cc6dd3d4f1205f6ccaeb081d9a09a105153ed9d36a18aeb8242",
+          "owner": "DeleteCommand",
+          "name": "DeleteCommand",
+          "kind": "struct_item",
+          "start_line": 210,
+          "end_line": 213,
+          "start_utf8_byte": 34565,
+          "end_utf8_byte": 34681,
+          "sha256": "08d5ec42c9d341f8bfcf9bdf47b81838654d0d6f7e4e0da07b6c7e02442cb5c5",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "54a39e173a5643f5454bab7b0b435b55c0703806b64b5ab37b5bee9857d2ae56",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/DeleteCommand.java",
+      "owner_binary": "org.apache.commons.text.diff.DeleteCommand",
+      "kind": "constructor",
+      "name": "<init>",
+      "erased_descriptor": "(Ljava/lang/Object;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 1623,
+        "end_utf16": 1690,
+        "start_line": 42,
+        "start_column_utf16": 5,
+        "sha256_utf8": "a09e32b2425735b55116a9a8d92f80626c721f3a35d80eb2f3b3975255d6f1b4"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 1660,
+        "end_utf16": 1690,
+        "start_line": 42,
+        "start_column_utf16": 42,
+        "sha256_utf8": "784cdb54cdef4c44d982db69030d7181220a59fcc487f01bcfdef3fe1b461b43"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00003_DeleteCommand.rs",
+          "file_sha256": "8a352e7640797cc6dd3d4f1205f6ccaeb081d9a09a105153ed9d36a18aeb8242",
+          "owner": "DeleteCommand<T>",
+          "name": "new",
+          "kind": "function_item",
+          "start_line": 220,
+          "end_line": 224,
+          "start_utf8_byte": 35000,
+          "end_utf8_byte": 35250,
+          "sha256": "b64061d8b2a0124739d98e57506b2ade593ce51430e5d0afbf75316cd7da1295",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "4d2a2909462efbf7884f8c0b45b7870a7d6f8485687247346a9ccd8dd2a5d533",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/DeleteCommand.java",
+      "owner_binary": "org.apache.commons.text.diff.DeleteCommand",
+      "kind": "method",
+      "name": "accept",
+      "erased_descriptor": "(Lorg/apache/commons/text/diff/CommandVisitor;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 1932,
+        "end_utf16": 2054,
+        "start_line": 52,
+        "start_column_utf16": 5,
+        "sha256_utf8": "b769bbd130a248fdcf3b7d57972104ba3dc920a2d4b55f47f1ff670ce510a2dc"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 1998,
+        "end_utf16": 2054,
+        "start_line": 53,
+        "start_column_utf16": 57,
+        "sha256_utf8": "b015ce87c0489ee7665243b5639b24372fdc727cc21e19d94673765a8c7a45f4"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00003_DeleteCommand.rs",
+          "file_sha256": "8a352e7640797cc6dd3d4f1205f6ccaeb081d9a09a105153ed9d36a18aeb8242",
+          "owner": "DeleteCommand<T>",
+          "name": "accept",
+          "kind": "function_item",
+          "start_line": 226,
+          "end_line": 229,
+          "start_utf8_byte": 35256,
+          "end_utf8_byte": 35892,
+          "sha256": "0952834784b7ee01093d28f2c1c967bd24c88572c03d7937c5baa98d87d0b878",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00003_DeleteCommand.rs",
+          "file_sha256": "8a352e7640797cc6dd3d4f1205f6ccaeb081d9a09a105153ed9d36a18aeb8242",
+          "owner": "DeleteCommand<T>",
+          "name": "accept_with_outer",
+          "kind": "function_item",
+          "start_line": 231,
+          "end_line": 234,
+          "start_utf8_byte": 35898,
+          "end_utf8_byte": 36641,
+          "sha256": "2d1c57ac43d91ca46691fa7b73410f8e1dc5658fea8e6a841a6d5afa332744b2",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "f3eea517005b0eb1a0e24c5422ee2fc000f006db3ce47a0288fd67e8fb5f34c2",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditCommand.java",
+      "owner_binary": "org.apache.commons.text.diff.EditCommand",
+      "kind": "type",
+      "name": "EditCommand",
+      "erased_descriptor": "Lorg/apache/commons/text/diff/EditCommand;",
+      "span": {
+        "valid": true,
+        "start_utf16": 2392,
+        "end_utf16": 3351,
+        "start_line": 54,
+        "start_column_utf16": 1,
+        "sha256_utf8": "2d81589d0b956dd889739c5076cfebc7479f3767eb4f767f5d59748e90bb9236"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "type",
+      "anchors": [
+        {
+          "path": "src/generated/00004_EditCommand.rs",
+          "file_sha256": "a6a1e9ef6f258bfe382e5d77d5c53e6c581e55b8cbfe809db9d195d9c656346a",
+          "owner": "EditCommand",
+          "name": "EditCommand",
+          "kind": "struct_item",
+          "start_line": 210,
+          "end_line": 213,
+          "start_utf8_byte": 34550,
+          "end_utf8_byte": 34664,
+          "sha256": "c5b7ae6269e771c31a239574d32f7d832d6165796099e834ed7ac190dd85e270",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00004_EditCommand.rs",
+          "file_sha256": "a6a1e9ef6f258bfe382e5d77d5c53e6c581e55b8cbfe809db9d195d9c656346a",
+          "owner": "EditCommandValue",
+          "name": "EditCommandValue",
+          "kind": "enum_item",
+          "start_line": 226,
+          "end_line": 231,
+          "start_utf8_byte": 35127,
+          "end_utf8_byte": 35393,
+          "sha256": "d6314aa58ae48d3d1a25df52b4829acaf2c49e4e1db046f57eefc03d193cbb32",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "89989a889d520dad7a2e7f062bcabcdfd50db79c849f70c9139b81cae49bbc46",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditCommand.java",
+      "owner_binary": "org.apache.commons.text.diff.EditCommand",
+      "kind": "field",
+      "name": "object",
+      "erased_descriptor": "Ljava/lang/Object;",
+      "span": {
+        "valid": true,
+        "start_utf16": 2494,
+        "end_utf16": 2517,
+        "start_line": 57,
+        "start_column_utf16": 5,
+        "sha256_utf8": "a52874dd5356e4e4b841ca514b3e661c5422d7e6d331ab4efc724620444a879f"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00004_EditCommand.rs",
+          "file_sha256": "a6a1e9ef6f258bfe382e5d77d5c53e6c581e55b8cbfe809db9d195d9c656346a",
+          "owner": "EditCommand",
+          "name": "object",
+          "kind": "field_declaration",
+          "start_line": 211,
+          "end_line": 211,
+          "start_utf8_byte": 34582,
+          "end_utf8_byte": 34610,
+          "sha256": "2a90816584fdb60c412bbf28fbd7328329a997d6f5fdb9329a004747602307a3",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00003_DeleteCommand.rs",
+          "file_sha256": "8a352e7640797cc6dd3d4f1205f6ccaeb081d9a09a105153ed9d36a18aeb8242",
+          "owner": "DeleteCommand",
+          "name": "object",
+          "kind": "field_declaration",
+          "start_line": 211,
+          "end_line": 211,
+          "start_utf8_byte": 34599,
+          "end_utf8_byte": 34627,
+          "sha256": "2a90816584fdb60c412bbf28fbd7328329a997d6f5fdb9329a004747602307a3",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00006_InsertCommand.rs",
+          "file_sha256": "3389d78c063b216ad56d2f0c91f2023844c5997442404a8ad695845ed89e7efa",
+          "owner": "InsertCommand",
+          "name": "object",
+          "kind": "field_declaration",
+          "start_line": 211,
+          "end_line": 211,
+          "start_utf8_byte": 34599,
+          "end_utf8_byte": 34627,
+          "sha256": "2a90816584fdb60c412bbf28fbd7328329a997d6f5fdb9329a004747602307a3",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00007_KeepCommand.rs",
+          "file_sha256": "143c951c6398e02438e048a643fa696d9d4a4ab3318c36be72f73111a33028c5",
+          "owner": "KeepCommand",
+          "name": "object",
+          "kind": "field_declaration",
+          "start_line": 211,
+          "end_line": 211,
+          "start_utf8_byte": 34599,
+          "end_utf8_byte": 34627,
+          "sha256": "2a90816584fdb60c412bbf28fbd7328329a997d6f5fdb9329a004747602307a3",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "af73c2c16614617372c8448c96d5c7ed87c8cac1ffd71cbe6a97aab4651ad534",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditCommand.java",
+      "owner_binary": "org.apache.commons.text.diff.EditCommand",
+      "kind": "constructor",
+      "name": "<init>",
+      "erased_descriptor": "(Ljava/lang/Object;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 2745,
+        "end_utf16": 2820,
+        "start_line": 65,
+        "start_column_utf16": 5,
+        "sha256_utf8": "d9be7ad37fbc8f77dd1eecd8a4828a1ddb860b6f38b605421378a4560934746a"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 2783,
+        "end_utf16": 2820,
+        "start_line": 65,
+        "start_column_utf16": 43,
+        "sha256_utf8": "ff1ebb67a0a2868dfde8bec1cc1cf590377a1399099ac9fed33e67f3f8c8b81c"
+      },
+      "disposition": "executable_including_inlined_super_initialization",
+      "anchors": [
+        {
+          "path": "src/generated/00004_EditCommand.rs",
+          "file_sha256": "a6a1e9ef6f258bfe382e5d77d5c53e6c581e55b8cbfe809db9d195d9c656346a",
+          "owner": "EditCommand<T>",
+          "name": "new",
+          "kind": "function_item",
+          "start_line": 220,
+          "end_line": 222,
+          "start_utf8_byte": 34979,
+          "end_utf8_byte": 35122,
+          "sha256": "e5865b979470bebbb1541c0ecf6829c31082a36b93b94478ae751745f68cfd9d",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00003_DeleteCommand.rs",
+          "file_sha256": "8a352e7640797cc6dd3d4f1205f6ccaeb081d9a09a105153ed9d36a18aeb8242",
+          "owner": "DeleteCommand<T>",
+          "name": "new",
+          "kind": "function_item",
+          "start_line": 220,
+          "end_line": 224,
+          "start_utf8_byte": 35000,
+          "end_utf8_byte": 35250,
+          "sha256": "b64061d8b2a0124739d98e57506b2ade593ce51430e5d0afbf75316cd7da1295",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00006_InsertCommand.rs",
+          "file_sha256": "3389d78c063b216ad56d2f0c91f2023844c5997442404a8ad695845ed89e7efa",
+          "owner": "InsertCommand<T>",
+          "name": "new",
+          "kind": "function_item",
+          "start_line": 220,
+          "end_line": 224,
+          "start_utf8_byte": 35000,
+          "end_utf8_byte": 35250,
+          "sha256": "80a8bc2e67dd24871d06393608f48a44c6167150ecdd58d88dfd4538437c6cfe",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00007_KeepCommand.rs",
+          "file_sha256": "143c951c6398e02438e048a643fa696d9d4a4ab3318c36be72f73111a33028c5",
+          "owner": "KeepCommand<T>",
+          "name": "new",
+          "kind": "function_item",
+          "start_line": 220,
+          "end_line": 224,
+          "start_utf8_byte": 34996,
+          "end_utf8_byte": 35242,
+          "sha256": "86cb4f6d1cfb9263eaecfccd832b32387b253606ec8128ce89b74cfca5579349",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "f0715a7534657a506ed29c281967933231b80830b8fc9cfce47412ce82c6fee7",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditCommand.java",
+      "owner_binary": "org.apache.commons.text.diff.EditCommand",
+      "kind": "method",
+      "name": "accept",
+      "erased_descriptor": "(Lorg/apache/commons/text/diff/CommandVisitor;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 3099,
+        "end_utf16": 3154,
+        "start_line": 78,
+        "start_column_utf16": 5,
+        "sha256_utf8": "12975bcc372400673913c39655256fb5dd5495df9d14e319a761679a2d13298e"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "virtual_dispatch",
+      "anchors": [
+        {
+          "path": "src/generated/00004_EditCommand.rs",
+          "file_sha256": "a6a1e9ef6f258bfe382e5d77d5c53e6c581e55b8cbfe809db9d195d9c656346a",
+          "owner": "EditCommandValue<T>",
+          "name": "accept",
+          "kind": "function_item",
+          "start_line": 283,
+          "end_line": 290,
+          "start_utf8_byte": 39203,
+          "end_utf8_byte": 39900,
+          "sha256": "7e9fafa8fbba5f275ed8e29864a5ea16f0ab520990c93ea866fd20ae9fb68cfc",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00003_DeleteCommand.rs",
+          "file_sha256": "8a352e7640797cc6dd3d4f1205f6ccaeb081d9a09a105153ed9d36a18aeb8242",
+          "owner": "DeleteCommand<T>",
+          "name": "accept",
+          "kind": "function_item",
+          "start_line": 226,
+          "end_line": 229,
+          "start_utf8_byte": 35256,
+          "end_utf8_byte": 35892,
+          "sha256": "0952834784b7ee01093d28f2c1c967bd24c88572c03d7937c5baa98d87d0b878",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00003_DeleteCommand.rs",
+          "file_sha256": "8a352e7640797cc6dd3d4f1205f6ccaeb081d9a09a105153ed9d36a18aeb8242",
+          "owner": "DeleteCommand<T>",
+          "name": "accept_with_outer",
+          "kind": "function_item",
+          "start_line": 231,
+          "end_line": 234,
+          "start_utf8_byte": 35898,
+          "end_utf8_byte": 36641,
+          "sha256": "2d1c57ac43d91ca46691fa7b73410f8e1dc5658fea8e6a841a6d5afa332744b2",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00006_InsertCommand.rs",
+          "file_sha256": "3389d78c063b216ad56d2f0c91f2023844c5997442404a8ad695845ed89e7efa",
+          "owner": "InsertCommand<T>",
+          "name": "accept",
+          "kind": "function_item",
+          "start_line": 226,
+          "end_line": 229,
+          "start_utf8_byte": 35256,
+          "end_utf8_byte": 35892,
+          "sha256": "c38477e751217db23378e3e7aefd60f5d643604d8b27ff9ae3d736e1d3c30ad1",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00006_InsertCommand.rs",
+          "file_sha256": "3389d78c063b216ad56d2f0c91f2023844c5997442404a8ad695845ed89e7efa",
+          "owner": "InsertCommand<T>",
+          "name": "accept_with_outer",
+          "kind": "function_item",
+          "start_line": 231,
+          "end_line": 234,
+          "start_utf8_byte": 35898,
+          "end_utf8_byte": 36641,
+          "sha256": "1c49e3ea93dab1d9e544a7d4f9f7a297f6b773547c33d8d2e3d67fd43aa791d9",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00007_KeepCommand.rs",
+          "file_sha256": "143c951c6398e02438e048a643fa696d9d4a4ab3318c36be72f73111a33028c5",
+          "owner": "KeepCommand<T>",
+          "name": "accept",
+          "kind": "function_item",
+          "start_line": 226,
+          "end_line": 229,
+          "start_utf8_byte": 35248,
+          "end_utf8_byte": 35882,
+          "sha256": "7661a5f865080765cf7e4493932e30223fe84fe6de9f75af994d108f939e311b",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00007_KeepCommand.rs",
+          "file_sha256": "143c951c6398e02438e048a643fa696d9d4a4ab3318c36be72f73111a33028c5",
+          "owner": "KeepCommand<T>",
+          "name": "accept_with_outer",
+          "kind": "function_item",
+          "start_line": 231,
+          "end_line": 234,
+          "start_utf8_byte": 35888,
+          "end_utf8_byte": 36625,
+          "sha256": "b2e0eea6c1abf9c8b9f86df852c434ddaca5d429bcdd561ebf60e6fe188ac98a",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "3a9be06dbddc4d67d93e62c59cb3094d7fb9b9506adcb7ff0d9fa57c58a33195",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditCommand.java",
+      "owner_binary": "org.apache.commons.text.diff.EditCommand",
+      "kind": "method",
+      "name": "getObject",
+      "erased_descriptor": "()Ljava/lang/Object;",
+      "span": {
+        "valid": true,
+        "start_utf16": 3294,
+        "end_utf16": 3348,
+        "start_line": 85,
+        "start_column_utf16": 5,
+        "sha256_utf8": "51f647614d8f9e1d50a27f59ce0d72ffbf985ce8aa8beccd02dbc684a3709dec"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3318,
+        "end_utf16": 3348,
+        "start_line": 85,
+        "start_column_utf16": 29,
+        "sha256_utf8": "2668d7a0a4693f53709a6dd5b73cde8624c4733ba96e9eb837a861b87980bc52"
+      },
+      "disposition": "executable_inherited_body_and_dispatch",
+      "anchors": [
+        {
+          "path": "src/generated/00004_EditCommand.rs",
+          "file_sha256": "a6a1e9ef6f258bfe382e5d77d5c53e6c581e55b8cbfe809db9d195d9c656346a",
+          "owner": "EditCommandValue<T>",
+          "name": "get_object",
+          "kind": "function_item",
+          "start_line": 292,
+          "end_line": 299,
+          "start_utf8_byte": 39906,
+          "end_utf8_byte": 40525,
+          "sha256": "df87fc8d49b36bf45c19fcc80f952d531a923a5a12f64245fb64ee7fe77819d2",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00003_DeleteCommand.rs",
+          "file_sha256": "8a352e7640797cc6dd3d4f1205f6ccaeb081d9a09a105153ed9d36a18aeb8242",
+          "owner": "DeleteCommand<T>",
+          "name": "get_object",
+          "kind": "function_item",
+          "start_line": 236,
+          "end_line": 238,
+          "start_utf8_byte": 36647,
+          "end_utf8_byte": 36798,
+          "sha256": "497c1326c125aab9a64cb0bf861f8c018e1e95063f8a84a24eee8f4795f64015",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00003_DeleteCommand.rs",
+          "file_sha256": "8a352e7640797cc6dd3d4f1205f6ccaeb081d9a09a105153ed9d36a18aeb8242",
+          "owner": "DeleteCommand<T>",
+          "name": "get_object_with_outer",
+          "kind": "function_item",
+          "start_line": 240,
+          "end_line": 242,
+          "start_utf8_byte": 36804,
+          "end_utf8_byte": 37013,
+          "sha256": "3202957d34e167bbca720767a578a9cdd3934ced03e1fd240e3275e43f4bae8a",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00006_InsertCommand.rs",
+          "file_sha256": "3389d78c063b216ad56d2f0c91f2023844c5997442404a8ad695845ed89e7efa",
+          "owner": "InsertCommand<T>",
+          "name": "get_object",
+          "kind": "function_item",
+          "start_line": 236,
+          "end_line": 238,
+          "start_utf8_byte": 36647,
+          "end_utf8_byte": 36798,
+          "sha256": "497c1326c125aab9a64cb0bf861f8c018e1e95063f8a84a24eee8f4795f64015",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00006_InsertCommand.rs",
+          "file_sha256": "3389d78c063b216ad56d2f0c91f2023844c5997442404a8ad695845ed89e7efa",
+          "owner": "InsertCommand<T>",
+          "name": "get_object_with_outer",
+          "kind": "function_item",
+          "start_line": 240,
+          "end_line": 242,
+          "start_utf8_byte": 36804,
+          "end_utf8_byte": 37013,
+          "sha256": "becebe887adb99db66bb3c34403152e686ea867ffa4aea72c8dcd9ac035b4b07",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00007_KeepCommand.rs",
+          "file_sha256": "143c951c6398e02438e048a643fa696d9d4a4ab3318c36be72f73111a33028c5",
+          "owner": "KeepCommand<T>",
+          "name": "get_object",
+          "kind": "function_item",
+          "start_line": 236,
+          "end_line": 238,
+          "start_utf8_byte": 36631,
+          "end_utf8_byte": 36782,
+          "sha256": "497c1326c125aab9a64cb0bf861f8c018e1e95063f8a84a24eee8f4795f64015",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00007_KeepCommand.rs",
+          "file_sha256": "143c951c6398e02438e048a643fa696d9d4a4ab3318c36be72f73111a33028c5",
+          "owner": "KeepCommand<T>",
+          "name": "get_object_with_outer",
+          "kind": "function_item",
+          "start_line": 240,
+          "end_line": 242,
+          "start_utf8_byte": 36788,
+          "end_utf8_byte": 36995,
+          "sha256": "f953739e6e8ea409d39cb96d5820e989a27cbe971769cfa3cb1e6950c3cf2497",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "cde6541721940bedfbcbaab391f6d9a6e402666c3a9a335cc813006a7d62ba29",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditScript.java",
+      "owner_binary": "org.apache.commons.text.diff.EditScript",
+      "kind": "type",
+      "name": "EditScript",
+      "erased_descriptor": "Lorg/apache/commons/text/diff/EditScript;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1915,
+        "end_utf16": 4265,
+        "start_line": 48,
+        "start_column_utf16": 1,
+        "sha256_utf8": "26f68021d44f5f7a139f66c8bc60c5735d154dd68a4ac23a69a40d664ce19cdc"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "type",
+      "anchors": [
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript",
+          "name": "EditScript",
+          "kind": "struct_item",
+          "start_line": 210,
+          "end_line": 215,
+          "start_utf8_byte": 34568,
+          "end_utf8_byte": 34790,
+          "sha256": "b98cc92fb4483068ce1668003a4157c255c648a29eafbc51cc88280b5cf3812e",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "5825417b79fee28efc501982bf702d3b5fe50a0fd547976718215143e5de5604",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditScript.java",
+      "owner_binary": "org.apache.commons.text.diff.EditScript",
+      "kind": "field",
+      "name": "commands",
+      "erased_descriptor": "Ljava/util/List;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1988,
+        "end_utf16": 2032,
+        "start_line": 51,
+        "start_column_utf16": 5,
+        "sha256_utf8": "affb11bd424c29d7c1fcf78d44aacc747d671083345307212493331dc12c9cb3"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript",
+          "name": "commands",
+          "kind": "field_declaration",
+          "start_line": 211,
+          "end_line": 211,
+          "start_utf8_byte": 34599,
+          "end_utf8_byte": 34691,
+          "sha256": "16e16e27958cb21e27d79e50b17b2f731d1c28b05e3abda9a4043a6c87d6a0a8",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "51f277e54791f3b3b82c014fe5530cde4d26e83b9de2e4cdc1f6cf688d02823f",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditScript.java",
+      "owner_binary": "org.apache.commons.text.diff.EditScript",
+      "kind": "field",
+      "name": "lcsLength",
+      "erased_descriptor": "I",
+      "span": {
+        "valid": true,
+        "start_utf16": 2091,
+        "end_utf16": 2113,
+        "start_line": 54,
+        "start_column_utf16": 5,
+        "sha256_utf8": "e8159255071f5709bb8d4811261a57251908d3334f9e9d3278ee0ed98bff8e06"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript",
+          "name": "lcs_length",
+          "kind": "field_declaration",
+          "start_line": 212,
+          "end_line": 212,
+          "start_utf8_byte": 34697,
+          "end_utf8_byte": 34712,
+          "sha256": "65f5fad0f239a74aca75199e26b6c062d89335239e2e4a2ecca0c7a52f2fcd03",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "c5daee90445d3c324717d145639040a6cd5c65b79df3992c6ccc36fe10574f7c",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditScript.java",
+      "owner_binary": "org.apache.commons.text.diff.EditScript",
+      "kind": "field",
+      "name": "modifications",
+      "erased_descriptor": "I",
+      "span": {
+        "valid": true,
+        "start_utf16": 2155,
+        "end_utf16": 2181,
+        "start_line": 57,
+        "start_column_utf16": 5,
+        "sha256_utf8": "b09dd93951f07016dd61392dcd92246484bbc4c6802d9b2e27f9ba287425cc4a"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript",
+          "name": "modifications",
+          "kind": "field_declaration",
+          "start_line": 213,
+          "end_line": 213,
+          "start_utf8_byte": 34718,
+          "end_utf8_byte": 34736,
+          "sha256": "f92633f5b8dd755d2c98213d43b26b324213632d0fa3546c3f822bc9a667eb59",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "b7e676c87f3ba35c64230db8dca221d0be4f7b38e04fe73e1c01eba6bb67e740",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditScript.java",
+      "owner_binary": "org.apache.commons.text.diff.EditScript",
+      "kind": "constructor",
+      "name": "<init>",
+      "erased_descriptor": "()V",
+      "span": {
+        "valid": true,
+        "start_utf16": 2241,
+        "end_utf16": 2356,
+        "start_line": 62,
+        "start_column_utf16": 5,
+        "sha256_utf8": "5187e56616794aa97bc968881503933f81a9af94a13634503f4eaa69a5ac7b9f"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 2261,
+        "end_utf16": 2356,
+        "start_line": 62,
+        "start_column_utf16": 25,
+        "sha256_utf8": "cf2462e9bee1a36b0360bec9f6d04b827ff5c43333ba4bed762c899bd321c2a2"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript<T>",
+          "name": "new",
+          "kind": "function_item",
+          "start_line": 222,
+          "end_line": 228,
+          "start_utf8_byte": 35322,
+          "end_utf8_byte": 35855,
+          "sha256": "1308e95972b0b918438c95a63da00aa8bd2a8fc04dccd30de43bb55cb7afa7e9",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "1f1334f04525946a1d0404f16cfa065375ec9467cd85f94d3f748312205f2e03",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditScript.java",
+      "owner_binary": "org.apache.commons.text.diff.EditScript",
+      "kind": "method",
+      "name": "append",
+      "erased_descriptor": "(Lorg/apache/commons/text/diff/DeleteCommand;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 2470,
+        "end_utf16": 2584,
+        "start_line": 73,
+        "start_column_utf16": 5,
+        "sha256_utf8": "099cf5d5b6fc745f6207c61ae94e043ed5476ff4f46449f29b1cdcd467595c4b"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 2521,
+        "end_utf16": 2584,
+        "start_line": 73,
+        "start_column_utf16": 56,
+        "sha256_utf8": "b5f10c7b5b99d2bd08c66fe265bacf3950a334b61f40c6c9b4ccdbbb34a99f12"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript<T>",
+          "name": "append_delete_command",
+          "kind": "function_item",
+          "start_line": 230,
+          "end_line": 234,
+          "start_utf8_byte": 35861,
+          "end_utf8_byte": 36416,
+          "sha256": "0ac8d1a61b918eb09da11f34d57334818242f0866e12e2f77dba54898fd55282",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript<T>",
+          "name": "append_delete_command_with_outer",
+          "kind": "function_item",
+          "start_line": 236,
+          "end_line": 240,
+          "start_utf8_byte": 36422,
+          "end_utf8_byte": 37215,
+          "sha256": "a1a8be275bbcc094899cd77c22465f7015f47d4bd484868f2d53c832a0d93756",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "b782a1189bd9ee088a1a95efed6703ab732f0ddf757effb43197bcdcb24ef2a8",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditScript.java",
+      "owner_binary": "org.apache.commons.text.diff.EditScript",
+      "kind": "method",
+      "name": "append",
+      "erased_descriptor": "(Lorg/apache/commons/text/diff/InsertCommand;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 2699,
+        "end_utf16": 2813,
+        "start_line": 83,
+        "start_column_utf16": 5,
+        "sha256_utf8": "a4193bce4760df62cf8a41db4ff521ba2f2c362f73888f384b15bffe3cd5c466"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 2750,
+        "end_utf16": 2813,
+        "start_line": 83,
+        "start_column_utf16": 56,
+        "sha256_utf8": "b5f10c7b5b99d2bd08c66fe265bacf3950a334b61f40c6c9b4ccdbbb34a99f12"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript<T>",
+          "name": "append_insert_command",
+          "kind": "function_item",
+          "start_line": 242,
+          "end_line": 246,
+          "start_utf8_byte": 37221,
+          "end_utf8_byte": 37776,
+          "sha256": "c90d82323b1f5866b82152fa35b0305290f17f78749fee8176bc40bcb4403c93",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript<T>",
+          "name": "append_insert_command_with_outer",
+          "kind": "function_item",
+          "start_line": 248,
+          "end_line": 252,
+          "start_utf8_byte": 37782,
+          "end_utf8_byte": 38575,
+          "sha256": "78769fa6cc852d348a1162195fc94be165d09aa5100d21d24ccd0701a297e040",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "aa6653f30b21066ee957b9365a7545f4aebd923c620de6beb63eca5204d7554b",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditScript.java",
+      "owner_binary": "org.apache.commons.text.diff.EditScript",
+      "kind": "method",
+      "name": "append",
+      "erased_descriptor": "(Lorg/apache/commons/text/diff/KeepCommand;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 2925,
+        "end_utf16": 3033,
+        "start_line": 93,
+        "start_column_utf16": 5,
+        "sha256_utf8": "dd5a7e70aec35c1855066ec753a054a9afcab9e3a3d58424ce581f9f190ecf02"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 2974,
+        "end_utf16": 3033,
+        "start_line": 93,
+        "start_column_utf16": 54,
+        "sha256_utf8": "b15cf9ebcc043ca437543f0c80ed9de7ad6718734d4e1c0cbfdbb1c7bf1c7239"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript<T>",
+          "name": "append_keep_command",
+          "kind": "function_item",
+          "start_line": 254,
+          "end_line": 258,
+          "start_utf8_byte": 38581,
+          "end_utf8_byte": 39123,
+          "sha256": "f743309aa988a4bb5097dd86b913a3601cc73a60e48d870a9bf7c5ae009ebb3c",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript<T>",
+          "name": "append_keep_command_with_outer",
+          "kind": "function_item",
+          "start_line": 260,
+          "end_line": 264,
+          "start_utf8_byte": 39129,
+          "end_utf8_byte": 39915,
+          "sha256": "5dacfb347a26ecd2415f1f880c8b11138096f4a3313137fdaf7da054a0961132",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "f6d50a91bf6f35581047dd3c290577bcb64dffd9d110769af6425eae99dedfd8",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditScript.java",
+      "owner_binary": "org.apache.commons.text.diff.EditScript",
+      "kind": "method",
+      "name": "getLCSLength",
+      "erased_descriptor": "()I",
+      "span": {
+        "valid": true,
+        "start_utf16": 3307,
+        "end_utf16": 3366,
+        "start_line": 105,
+        "start_column_utf16": 5,
+        "sha256_utf8": "d42cd33218c30ea9c22fde05aae556d316625e0c14191d1ac52ef05c0296bf0c"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3333,
+        "end_utf16": 3366,
+        "start_line": 105,
+        "start_column_utf16": 31,
+        "sha256_utf8": "a7fe5045d7c169857918194c2054e2e94b49d3f480107cd4fad6b391ca12bb90"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript<T>",
+          "name": "get_l_c_s_length",
+          "kind": "function_item",
+          "start_line": 266,
+          "end_line": 268,
+          "start_utf8_byte": 39921,
+          "end_utf8_byte": 39998,
+          "sha256": "52fc7b236ae59a545083e273912bac2e7dad2c0e82f0fe23033126dd5ccf1e12",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript<T>",
+          "name": "get_l_c_s_length_with_outer",
+          "kind": "function_item",
+          "start_line": 270,
+          "end_line": 272,
+          "start_utf8_byte": 40004,
+          "end_utf8_byte": 40311,
+          "sha256": "745885b4f0b4235df29f2fe3088edb5dd50f6d5a4b42b5b78be0a2d1a6c69ba0",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "5228c1eb86b53147296bbd5ccc58b907ec178daf4b7d67af0542919980e9bfc8",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditScript.java",
+      "owner_binary": "org.apache.commons.text.diff.EditScript",
+      "kind": "method",
+      "name": "getModifications",
+      "erased_descriptor": "()I",
+      "span": {
+        "valid": true,
+        "start_utf16": 3649,
+        "end_utf16": 3716,
+        "start_line": 116,
+        "start_column_utf16": 5,
+        "sha256_utf8": "28fdb2c7842855ce192aef8c2c8a3f938419be2287fd76fff3cd43a48ea2eb2e"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3679,
+        "end_utf16": 3716,
+        "start_line": 116,
+        "start_column_utf16": 35,
+        "sha256_utf8": "74260a8b2b8eef4bd4a8f938d1393688e1c4ba96152828f27d3c50e06757dacb"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript<T>",
+          "name": "get_modifications",
+          "kind": "function_item",
+          "start_line": 274,
+          "end_line": 276,
+          "start_utf8_byte": 40317,
+          "end_utf8_byte": 40398,
+          "sha256": "441076207a96f99ed70f87ed51b6a4c83974b65ec9dd17fb46c757c89bded488",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript<T>",
+          "name": "get_modifications_with_outer",
+          "kind": "function_item",
+          "start_line": 278,
+          "end_line": 280,
+          "start_utf8_byte": 40404,
+          "end_utf8_byte": 40715,
+          "sha256": "f60e5b9d0c924583eb8351e618f7326bbeb5e5f1d65eacc550e8fca537a91394",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "33e1397477195cb743b12339f107ffdf5b773d2f91d61ccb77f5992a4168122d",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/EditScript.java",
+      "owner_binary": "org.apache.commons.text.diff.EditScript",
+      "kind": "method",
+      "name": "visit",
+      "erased_descriptor": "(Lorg/apache/commons/text/diff/CommandVisitor;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 4142,
+        "end_utf16": 4262,
+        "start_line": 129,
+        "start_column_utf16": 5,
+        "sha256_utf8": "169ddea8475e321c9b4586e3fc1e11d636620043fcd908c36ebed7308204df43"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 4193,
+        "end_utf16": 4262,
+        "start_line": 129,
+        "start_column_utf16": 56,
+        "sha256_utf8": "66ece77c767abbbbe99c4e3d45f27c4ddbd53897c83b827e4b05eac036ba3a73"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript<T>",
+          "name": "visit",
+          "kind": "function_item",
+          "start_line": 282,
+          "end_line": 285,
+          "start_utf8_byte": 40721,
+          "end_utf8_byte": 41788,
+          "sha256": "95d57e83bf7260ad1a827ec3b922f4ef980efc4fc2c9a36f8cfede42938414f8",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00005_EditScript.rs",
+          "file_sha256": "6ad16b6f1f8040bb14d31c3449f859ed2c614c3171d1ab0965cef9b084f78137",
+          "owner": "EditScript<T>",
+          "name": "visit_with_outer",
+          "kind": "function_item",
+          "start_line": 287,
+          "end_line": 290,
+          "start_utf8_byte": 41794,
+          "end_utf8_byte": 42942,
+          "sha256": "700a5fb80d7ff9254847890c577112fa64dc8b30da2337143fcca6eb48d82d51",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "30975fcf1e67bd477970b88db51039106c6be23dab4c8a97bcbd985a1a21b613",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/InsertCommand.java",
+      "owner_binary": "org.apache.commons.text.diff.InsertCommand",
+      "kind": "type",
+      "name": "InsertCommand",
+      "erased_descriptor": "Lorg/apache/commons/text/diff/InsertCommand;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1407,
+        "end_utf16": 2063,
+        "start_line": 35,
+        "start_column_utf16": 1,
+        "sha256_utf8": "ca2af3f8c56b779fe80c69665283b852b6aecf97cf3597a11346079d79f3eaff"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "type",
+      "anchors": [
+        {
+          "path": "src/generated/00006_InsertCommand.rs",
+          "file_sha256": "3389d78c063b216ad56d2f0c91f2023844c5997442404a8ad695845ed89e7efa",
+          "owner": "InsertCommand",
+          "name": "InsertCommand",
+          "kind": "struct_item",
+          "start_line": 210,
+          "end_line": 213,
+          "start_utf8_byte": 34565,
+          "end_utf8_byte": 34681,
+          "sha256": "cca56330448696312ccdfa3f1600465c37105570a4ccbdcad2b81a1a6fadea4f",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "c8f9679409dfa5179cecb2b9f99327ffbabe3848198ef503c945ead946aafe2a",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/InsertCommand.java",
+      "owner_binary": "org.apache.commons.text.diff.InsertCommand",
+      "kind": "constructor",
+      "name": "<init>",
+      "erased_descriptor": "(Ljava/lang/Object;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 1621,
+        "end_utf16": 1688,
+        "start_line": 42,
+        "start_column_utf16": 5,
+        "sha256_utf8": "f3125a80b14be821e145d1c15f9da7c30324ccd8a471cca157e9d9f1ee590cbf"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 1658,
+        "end_utf16": 1688,
+        "start_line": 42,
+        "start_column_utf16": 42,
+        "sha256_utf8": "784cdb54cdef4c44d982db69030d7181220a59fcc487f01bcfdef3fe1b461b43"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00006_InsertCommand.rs",
+          "file_sha256": "3389d78c063b216ad56d2f0c91f2023844c5997442404a8ad695845ed89e7efa",
+          "owner": "InsertCommand<T>",
+          "name": "new",
+          "kind": "function_item",
+          "start_line": 220,
+          "end_line": 224,
+          "start_utf8_byte": 35000,
+          "end_utf8_byte": 35250,
+          "sha256": "80a8bc2e67dd24871d06393608f48a44c6167150ecdd58d88dfd4538437c6cfe",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "10a375e86b8eee53822943d879d94b873852d0e9ce4dfa9e9fce9dc7e5349ca8",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/InsertCommand.java",
+      "owner_binary": "org.apache.commons.text.diff.InsertCommand",
+      "kind": "method",
+      "name": "accept",
+      "erased_descriptor": "(Lorg/apache/commons/text/diff/CommandVisitor;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 1938,
+        "end_utf16": 2060,
+        "start_line": 53,
+        "start_column_utf16": 5,
+        "sha256_utf8": "c968537f6f4fc3634e5b1ea1f7cf03963bdc102ebe8ff91d8b7d5ca8377b17f7"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 2004,
+        "end_utf16": 2060,
+        "start_line": 54,
+        "start_column_utf16": 57,
+        "sha256_utf8": "f16a6aa603775943577d3555d4e684e0f2436e34937134681080b8c600d0d7fa"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00006_InsertCommand.rs",
+          "file_sha256": "3389d78c063b216ad56d2f0c91f2023844c5997442404a8ad695845ed89e7efa",
+          "owner": "InsertCommand<T>",
+          "name": "accept",
+          "kind": "function_item",
+          "start_line": 226,
+          "end_line": 229,
+          "start_utf8_byte": 35256,
+          "end_utf8_byte": 35892,
+          "sha256": "c38477e751217db23378e3e7aefd60f5d643604d8b27ff9ae3d736e1d3c30ad1",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00006_InsertCommand.rs",
+          "file_sha256": "3389d78c063b216ad56d2f0c91f2023844c5997442404a8ad695845ed89e7efa",
+          "owner": "InsertCommand<T>",
+          "name": "accept_with_outer",
+          "kind": "function_item",
+          "start_line": 231,
+          "end_line": 234,
+          "start_utf8_byte": 35898,
+          "end_utf8_byte": 36641,
+          "sha256": "1c49e3ea93dab1d9e544a7d4f9f7a297f6b773547c33d8d2e3d67fd43aa791d9",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "87247752700e8e06757fd0e14d38b87f62aeaa412534736baca934fc23988306",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/KeepCommand.java",
+      "owner_binary": "org.apache.commons.text.diff.KeepCommand",
+      "kind": "type",
+      "name": "KeepCommand",
+      "erased_descriptor": "Lorg/apache/commons/text/diff/KeepCommand;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1408,
+        "end_utf16": 2171,
+        "start_line": 35,
+        "start_column_utf16": 1,
+        "sha256_utf8": "eafca83ac5478e64f44e92d4517590096240b34063b60c1e76a75b201f00874b"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "type",
+      "anchors": [
+        {
+          "path": "src/generated/00007_KeepCommand.rs",
+          "file_sha256": "143c951c6398e02438e048a643fa696d9d4a4ab3318c36be72f73111a33028c5",
+          "owner": "KeepCommand",
+          "name": "KeepCommand",
+          "kind": "struct_item",
+          "start_line": 210,
+          "end_line": 213,
+          "start_utf8_byte": 34567,
+          "end_utf8_byte": 34681,
+          "sha256": "60a08aa7b7d78e05361e2a7dac236802448e7961f6c1ee5eb633e8e33c919d61",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "43b67673d8cffb00d87624855dfe9375313f0fcc0d84aa95b1ce20e75ebf3c0b",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/KeepCommand.java",
+      "owner_binary": "org.apache.commons.text.diff.KeepCommand",
+      "kind": "constructor",
+      "name": "<init>",
+      "erased_descriptor": "(Ljava/lang/Object;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 1748,
+        "end_utf16": 1813,
+        "start_line": 44,
+        "start_column_utf16": 5,
+        "sha256_utf8": "f55e689c857250f52d2d92030dedc856923b652eda1b04224f28428737ae59a9"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 1783,
+        "end_utf16": 1813,
+        "start_line": 44,
+        "start_column_utf16": 40,
+        "sha256_utf8": "784cdb54cdef4c44d982db69030d7181220a59fcc487f01bcfdef3fe1b461b43"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00007_KeepCommand.rs",
+          "file_sha256": "143c951c6398e02438e048a643fa696d9d4a4ab3318c36be72f73111a33028c5",
+          "owner": "KeepCommand<T>",
+          "name": "new",
+          "kind": "function_item",
+          "start_line": 220,
+          "end_line": 224,
+          "start_utf8_byte": 34996,
+          "end_utf8_byte": 35242,
+          "sha256": "86cb4f6d1cfb9263eaecfccd832b32387b253606ec8128ce89b74cfca5579349",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "f6796127e8c77456fdf591253c9f68a86db9f344e842695deaf19ee06d8c5596",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/KeepCommand.java",
+      "owner_binary": "org.apache.commons.text.diff.KeepCommand",
+      "kind": "method",
+      "name": "accept",
+      "erased_descriptor": "(Lorg/apache/commons/text/diff/CommandVisitor;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 2049,
+        "end_utf16": 2169,
+        "start_line": 54,
+        "start_column_utf16": 5,
+        "sha256_utf8": "68d604c57dbf7337bf95ecebffed3ce23cea8cf902003648e25f2e4c7d477f1a"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 2115,
+        "end_utf16": 2169,
+        "start_line": 55,
+        "start_column_utf16": 57,
+        "sha256_utf8": "4c009314db1fdb38e51978e94963798420bf52ffda9b2c0fe3c30ab517e7019c"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00007_KeepCommand.rs",
+          "file_sha256": "143c951c6398e02438e048a643fa696d9d4a4ab3318c36be72f73111a33028c5",
+          "owner": "KeepCommand<T>",
+          "name": "accept",
+          "kind": "function_item",
+          "start_line": 226,
+          "end_line": 229,
+          "start_utf8_byte": 35248,
+          "end_utf8_byte": 35882,
+          "sha256": "7661a5f865080765cf7e4493932e30223fe84fe6de9f75af994d108f939e311b",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00007_KeepCommand.rs",
+          "file_sha256": "143c951c6398e02438e048a643fa696d9d4a4ab3318c36be72f73111a33028c5",
+          "owner": "KeepCommand<T>",
+          "name": "accept_with_outer",
+          "kind": "function_item",
+          "start_line": 231,
+          "end_line": 234,
+          "start_utf8_byte": 35888,
+          "end_utf8_byte": 36625,
+          "sha256": "b2e0eea6c1abf9c8b9f86df852c434ddaca5d429bcdd561ebf60e6fe188ac98a",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "b96a1bd420758249591e786945ab97ed802cf9981df871ba152f66ed1cff3689",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/ReplacementsFinder.java",
+      "owner_binary": "org.apache.commons.text.diff.ReplacementsFinder",
+      "kind": "type",
+      "name": "ReplacementsFinder",
+      "erased_descriptor": "Lorg/apache/commons/text/diff/ReplacementsFinder;",
+      "span": {
+        "valid": true,
+        "start_utf16": 2310,
+        "end_utf16": 4299,
+        "start_line": 53,
+        "start_column_utf16": 1,
+        "sha256_utf8": "d8842fb1b87ce7d564f5f294c2271c45eedc1ef2e674c736dab38605d89bfafe"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "type",
+      "anchors": [
+        {
+          "path": "src/generated/00008_ReplacementsFinder.rs",
+          "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+          "owner": "ReplacementsFinder",
+          "name": "ReplacementsFinder",
+          "kind": "struct_item",
+          "start_line": 210,
+          "end_line": 216,
+          "start_utf8_byte": 34513,
+          "end_utf8_byte": 34851,
+          "sha256": "a837477ef88f3028c498d64f11aec3740cddf0354093c5c6c2290d5155c86edd",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "68163d5f68152762651712e18213516d2b5fe57d48589c7fa110f2616f84229c",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/ReplacementsFinder.java",
+      "owner_binary": "org.apache.commons.text.diff.ReplacementsFinder",
+      "kind": "field",
+      "name": "pendingInsertions",
+      "erased_descriptor": "Ljava/util/List;",
+      "span": {
+        "valid": true,
+        "start_utf16": 2432,
+        "end_utf16": 2472,
+        "start_line": 58,
+        "start_column_utf16": 5,
+        "sha256_utf8": "8bded3e1312511fb0861f36a8d1aa19cdedc452923911bb0a21097ed93479e02"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00008_ReplacementsFinder.rs",
+          "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+          "owner": "ReplacementsFinder",
+          "name": "pending_insertions",
+          "kind": "field_declaration",
+          "start_line": 211,
+          "end_line": 211,
+          "start_utf8_byte": 34552,
+          "end_utf8_byte": 34636,
+          "sha256": "26362bef56d3339507b196113610e1556d6ac2e7cdc3ccdaac15a019415181ac",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "e8d99688dca3a7f8cdee990749c306efaf1e9ef2492be75ae8faaf8c46383a75",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/ReplacementsFinder.java",
+      "owner_binary": "org.apache.commons.text.diff.ReplacementsFinder",
+      "kind": "field",
+      "name": "pendingDeletions",
+      "erased_descriptor": "Ljava/util/List;",
+      "span": {
+        "valid": true,
+        "start_utf16": 2528,
+        "end_utf16": 2567,
+        "start_line": 63,
+        "start_column_utf16": 5,
+        "sha256_utf8": "e5797a000d5133fe8cfd11577e298e85505eaf902c39763e01304a03e98fd939"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00008_ReplacementsFinder.rs",
+          "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+          "owner": "ReplacementsFinder",
+          "name": "pending_deletions",
+          "kind": "field_declaration",
+          "start_line": 212,
+          "end_line": 212,
+          "start_utf8_byte": 34642,
+          "end_utf8_byte": 34725,
+          "sha256": "906b2b8b3840ae792487db1e2625945082906b8e481ba2645b1b451d1e620558",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "ee9f2483d73b296638135b250f76f2389230df743582f1bc29d7fb8a01106621",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/ReplacementsFinder.java",
+      "owner_binary": "org.apache.commons.text.diff.ReplacementsFinder",
+      "kind": "field",
+      "name": "skipped",
+      "erased_descriptor": "I",
+      "span": {
+        "valid": true,
+        "start_utf16": 2623,
+        "end_utf16": 2643,
+        "start_line": 68,
+        "start_column_utf16": 5,
+        "sha256_utf8": "97b9f4fbbe5232c215ad9b9045439cf95da7e6f2c5247e7b8dc7fbb29d6c377a"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00008_ReplacementsFinder.rs",
+          "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+          "owner": "ReplacementsFinder",
+          "name": "skipped",
+          "kind": "field_declaration",
+          "start_line": 213,
+          "end_line": 213,
+          "start_utf8_byte": 34731,
+          "end_utf8_byte": 34743,
+          "sha256": "6060692eeb0cf10a0ddae3448c5d994218a2aa7787699a7b1c8c0630be09827a",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "c1123519d1f51b56d5583a6bf328c9db02b5363779aa9503920fd6ca80c3f796",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/ReplacementsFinder.java",
+      "owner_binary": "org.apache.commons.text.diff.ReplacementsFinder",
+      "kind": "field",
+      "name": "handler",
+      "erased_descriptor": "Lorg/apache/commons/text/diff/ReplacementsHandler;",
+      "span": {
+        "valid": true,
+        "start_utf16": 2715,
+        "end_utf16": 2760,
+        "start_line": 71,
+        "start_column_utf16": 5,
+        "sha256_utf8": "d304ecbf265c7524cc52cfd92161e2c7139f75e49ba5c12049ff5f254a17edf4"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00008_ReplacementsFinder.rs",
+          "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+          "owner": "ReplacementsFinder",
+          "name": "handler",
+          "kind": "field_declaration",
+          "start_line": 214,
+          "end_line": 214,
+          "start_utf8_byte": 34749,
+          "end_utf8_byte": 34797,
+          "sha256": "d1c819f1c818c077cdbefb9974bcd555929084549132e5989a5c3938bd243b8f",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "ca5aea71f4fa980b65f7dbeea54b2d4c1cb005aea9d771449fb1886c7db5397c",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/ReplacementsFinder.java",
+      "owner_binary": "org.apache.commons.text.diff.ReplacementsFinder",
+      "kind": "constructor",
+      "name": "<init>",
+      "erased_descriptor": "(Lorg/apache/commons/text/diff/ReplacementsHandler;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 2930,
+        "end_utf16": 3163,
+        "start_line": 78,
+        "start_column_utf16": 5,
+        "sha256_utf8": "5a1b0349753cdee6ff814b158485f4e3572bf19b4b48565733b91f09c2017eea"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 2994,
+        "end_utf16": 3163,
+        "start_line": 78,
+        "start_column_utf16": 69,
+        "sha256_utf8": "6374613e79cb0462c5a07fa486f02130d3de4e7123cd94eb312a612afc364f40"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00008_ReplacementsFinder.rs",
+          "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+          "owner": "ReplacementsFinder<T>",
+          "name": "new",
+          "kind": "function_item",
+          "start_line": 223,
+          "end_line": 230,
+          "start_utf8_byte": 35513,
+          "end_utf8_byte": 36350,
+          "sha256": "242b2a9ff9b2245089bd2a01c1c4992c304cec6c33d324e6a3f055f0480418b0",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "baf1f8f97fee8a5c19536d6bfaf1b9b313a20d3cd391763eba1dff4a370c7650",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/ReplacementsFinder.java",
+      "owner_binary": "org.apache.commons.text.diff.ReplacementsFinder",
+      "kind": "method",
+      "name": "visitDeleteCommand",
+      "erased_descriptor": "(Ljava/lang/Object;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 3282,
+        "end_utf16": 3388,
+        "start_line": 90,
+        "start_column_utf16": 5,
+        "sha256_utf8": "d94ea1925a44b1e67fc42dd247a31285a9bf1ad034e361938300cc5dac8a6e7d"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3343,
+        "end_utf16": 3388,
+        "start_line": 91,
+        "start_column_utf16": 52,
+        "sha256_utf8": "bd7c927fb8a96743fda632f9a0b0f24ad0a324b55d1dcd6b832c9ba9d7e1cd0c"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00008_ReplacementsFinder.rs",
+          "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+          "owner": "ReplacementsFinder<T>",
+          "name": "visit_delete_command",
+          "kind": "function_item",
+          "start_line": 232,
+          "end_line": 235,
+          "start_utf8_byte": 36356,
+          "end_utf8_byte": 36758,
+          "sha256": "7b486cd8f674dd6ab3b417dc40331237360c0509cf21d452e7d9a0a8aadf98e3",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00008_ReplacementsFinder.rs",
+          "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+          "owner": "ReplacementsFinder<T>",
+          "name": "visit_delete_command_with_outer",
+          "kind": "function_item",
+          "start_line": 237,
+          "end_line": 240,
+          "start_utf8_byte": 36764,
+          "end_utf8_byte": 37331,
+          "sha256": "264ebcab6d207fff0a8d31c1da4febd9a51ed4a17967fd1f7bc6e3b600300b5e",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "ed6e48d6636b827ab5e30b5eb79ac6a8cc299031aefd79bd070407a40286a0a3",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/ReplacementsFinder.java",
+      "owner_binary": "org.apache.commons.text.diff.ReplacementsFinder",
+      "kind": "method",
+      "name": "visitInsertCommand",
+      "erased_descriptor": "(Ljava/lang/Object;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 3508,
+        "end_utf16": 3615,
+        "start_line": 100,
+        "start_column_utf16": 5,
+        "sha256_utf8": "168fa04a782b5fce1e0b3346a3111f2c13549db1c14196882f26cffc6b6e2836"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3569,
+        "end_utf16": 3615,
+        "start_line": 101,
+        "start_column_utf16": 52,
+        "sha256_utf8": "781f35b45e5c7d97e66ddc52bbdb0dea9bdcc6c2ae594c5e3b089fbc7edac4a8"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00008_ReplacementsFinder.rs",
+          "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+          "owner": "ReplacementsFinder<T>",
+          "name": "visit_insert_command",
+          "kind": "function_item",
+          "start_line": 242,
+          "end_line": 245,
+          "start_utf8_byte": 37337,
+          "end_utf8_byte": 37740,
+          "sha256": "2c66aa2e968470b99d16c831d817b191cc0a2121e31fe3920a9cd7952950878b",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00008_ReplacementsFinder.rs",
+          "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+          "owner": "ReplacementsFinder<T>",
+          "name": "visit_insert_command_with_outer",
+          "kind": "function_item",
+          "start_line": 247,
+          "end_line": 250,
+          "start_utf8_byte": 37746,
+          "end_utf8_byte": 38314,
+          "sha256": "0c4462d1fa5bc1ac635330bd7547f2ce5c7adc0771f27ec6936945a95ec4b81c",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "575c4fcc72f0c5a1fab9e3e811edaba56f3d0ece2c365d37072022bd8cbd96b4",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/ReplacementsFinder.java",
+      "owner_binary": "org.apache.commons.text.diff.ReplacementsFinder",
+      "kind": "method",
+      "name": "visitKeepCommand",
+      "erased_descriptor": "(Ljava/lang/Object;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 3920,
+        "end_utf16": 4296,
+        "start_line": 114,
+        "start_column_utf16": 5,
+        "sha256_utf8": "1c71602ddda0873ce9ffb6da68d6b6dc8614d6314c72971198c32e61736f8297"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3979,
+        "end_utf16": 4296,
+        "start_line": 115,
+        "start_column_utf16": 50,
+        "sha256_utf8": "f9f3dd631840f5b3d7a26f7265e3c7ee96930c72e3b1889c84775d5925bb5503"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00008_ReplacementsFinder.rs",
+          "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+          "owner": "ReplacementsFinder<T>",
+          "name": "visit_keep_command",
+          "kind": "function_item",
+          "start_line": 252,
+          "end_line": 262,
+          "start_utf8_byte": 38320,
+          "end_utf8_byte": 40568,
+          "sha256": "d00e830ba7be254e316ba1128d0f5a157f6a15eda3d8a238f7bc8f7a14858e70",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00008_ReplacementsFinder.rs",
+          "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+          "owner": "ReplacementsFinder<T>",
+          "name": "visit_keep_command_with_outer",
+          "kind": "function_item",
+          "start_line": 264,
+          "end_line": 274,
+          "start_utf8_byte": 40574,
+          "end_utf8_byte": 43601,
+          "sha256": "dbe1beaaa349e72e2ee0369946b6eb530b0b224d2cf1ba5a5d11e16bd3b3afb8",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "f98bd9590481cab5f07d30fdb17d9390c4e4be23a771ade866d6f0748c616763",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/ReplacementsHandler.java",
+      "owner_binary": "org.apache.commons.text.diff.ReplacementsHandler",
+      "kind": "type",
+      "name": "ReplacementsHandler",
+      "erased_descriptor": "Lorg/apache/commons/text/diff/ReplacementsHandler;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1019,
+        "end_utf16": 2230,
+        "start_line": 28,
+        "start_column_utf16": 1,
+        "sha256_utf8": "32592ac38a814636cbf0d0e0da39dcc7506bd045cc266ebc86cf38f81fe0b24c"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "type",
+      "anchors": [
+        {
+          "path": "src/generated/00009_ReplacementsHandler.rs",
+          "file_sha256": "f4854faadef6806a75bc97f27e4018b5efc5cbb659f2094e967703a6728afaf1",
+          "owner": "ReplacementsHandler",
+          "name": "ReplacementsHandler",
+          "kind": "trait_item",
+          "start_line": 210,
+          "end_line": 217,
+          "start_utf8_byte": 34472,
+          "end_utf8_byte": 35405,
+          "sha256": "b58cb9071a7fc7e0f935924d9fca44c4095d60852d10eed5fa4f05c1e9dee351",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "aa7ac2116bac15dd398699fb7d748b6fab3083c21a423971e278a01bae511ffc",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/ReplacementsHandler.java",
+      "owner_binary": "org.apache.commons.text.diff.ReplacementsHandler",
+      "kind": "method",
+      "name": "handleReplacement",
+      "erased_descriptor": "(ILjava/util/List;Ljava/util/List;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 2165,
+        "end_utf16": 2227,
+        "start_line": 52,
+        "start_column_utf16": 5,
+        "sha256_utf8": "4f70ea565dd87fe5371d5194e7e1710866a57e9e51c037f6957fdf4677968594"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "virtual_contract",
+      "anchors": [
+        {
+          "path": "src/generated/00009_ReplacementsHandler.rs",
+          "file_sha256": "f4854faadef6806a75bc97f27e4018b5efc5cbb659f2094e967703a6728afaf1",
+          "owner": "ReplacementsHandler",
+          "name": "handle_replacement",
+          "kind": "function_signature_item",
+          "start_line": 211,
+          "end_line": 211,
+          "start_utf8_byte": 34511,
+          "end_utf8_byte": 34729,
+          "sha256": "9ed7d2fb5dfbcde84817e8e31cbc14dbacbd5fa044fc5e414dc4f98b7f84efd8",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "9fbc7a9e4b10c04927e87bf78083c0c39fd6ae0859ffa0f7e105068048d4e3ae",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator",
+      "kind": "type",
+      "name": "StringsComparator",
+      "erased_descriptor": "Lorg/apache/commons/text/diff/StringsComparator;",
+      "span": {
+        "valid": true,
+        "start_utf16": 2279,
+        "end_utf16": 11521,
+        "start_line": 53,
+        "start_column_utf16": 1,
+        "sha256_utf8": "1fdb7057cab3dc7c2a9647b6ee703be5d264c2f8d88dc7a86a6a22dffff9fbc9"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "type",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator",
+          "name": "StringsComparator",
+          "kind": "struct_item",
+          "start_line": 240,
+          "end_line": 245,
+          "start_utf8_byte": 35516,
+          "end_utf8_byte": 35761,
+          "sha256": "e94675ed364abe73f21265b91f8ad53e42e29da27201589f05ae50308acd3f8f",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "3fc72b03dc4c92af959c5c3c0c0418448cbfb610b5a85b41a412b2ac1a9d9b3c",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator$Snake",
+      "kind": "type",
+      "name": "Snake",
+      "erased_descriptor": "Lorg/apache/commons/text/diff/StringsComparator$Snake;",
+      "span": {
+        "valid": true,
+        "start_utf16": 2482,
+        "end_utf16": 3696,
+        "start_line": 59,
+        "start_column_utf16": 5,
+        "sha256_utf8": "1576072079ef0b8eac4a587a19913841ae08f159df39efd34a21c1496cefc276"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "type",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator_Snake",
+          "name": "StringsComparator_Snake",
+          "kind": "struct_item",
+          "start_line": 211,
+          "end_line": 215,
+          "start_utf8_byte": 34559,
+          "end_utf8_byte": 34642,
+          "sha256": "b20c581808dff8e1285a6e7f7ea56aa320cead11d2e9d8ad7106343c2ed1b821",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "Snake",
+          "name": "Snake",
+          "kind": "type_item",
+          "start_line": 238,
+          "end_line": 238,
+          "start_utf8_byte": 35457,
+          "end_utf8_byte": 35498,
+          "sha256": "65b74971bd067d65fd1170d073f168da61acf51e37d21aa6b7f7f093231d011e",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "f6c8a1ad29d81bf7e16267f1b230981f9339f772e63620f86e806acb72a3bb11",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator$Snake",
+      "kind": "field",
+      "name": "start",
+      "erased_descriptor": "I",
+      "span": {
+        "valid": true,
+        "start_utf16": 2554,
+        "end_utf16": 2578,
+        "start_line": 62,
+        "start_column_utf16": 9,
+        "sha256_utf8": "c4adb330fde6bbe71295ffe763e9179c7643347666900f9a1b7eb440f0f24f75"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator_Snake",
+          "name": "start",
+          "kind": "field_declaration",
+          "start_line": 212,
+          "end_line": 212,
+          "start_utf8_byte": 34600,
+          "end_utf8_byte": 34610,
+          "sha256": "86da685f5bbb38773901eccb12ab410c49f11bf0c5da4d2b56e39ab7e2747670",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "5ff4dfd84714792f67777915e7131df2efa19e35509a482bd5ab12f104637490",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator$Snake",
+      "kind": "field",
+      "name": "end",
+      "erased_descriptor": "I",
+      "span": {
+        "valid": true,
+        "start_utf16": 2614,
+        "end_utf16": 2636,
+        "start_line": 65,
+        "start_column_utf16": 9,
+        "sha256_utf8": "3eeceac988f9b6978d9cc69e5045d913151de615432a0a685269e994afb3de91"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator_Snake",
+          "name": "end",
+          "kind": "field_declaration",
+          "start_line": 213,
+          "end_line": 213,
+          "start_utf8_byte": 34616,
+          "end_utf8_byte": 34624,
+          "sha256": "e8ded9036a575f49f423a74bd7bccdccd287b423a532416616f3b5a06eb36ea1",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "114852ab60f3bf87d75f7d405dbb6c45b5486e8ff56e839cff2e78950a910487",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator$Snake",
+      "kind": "field",
+      "name": "diag",
+      "erased_descriptor": "I",
+      "span": {
+        "valid": true,
+        "start_utf16": 2678,
+        "end_utf16": 2701,
+        "start_line": 68,
+        "start_column_utf16": 9,
+        "sha256_utf8": "7ccf0a69211554146ec43b5b9b95125189b2da0ae1c962340c591b157e214be6"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator_Snake",
+          "name": "diag",
+          "kind": "field_declaration",
+          "start_line": 214,
+          "end_line": 214,
+          "start_utf8_byte": 34630,
+          "end_utf8_byte": 34639,
+          "sha256": "381dc8b67eb7ce077629f243fe95710f6a917d647eb6500ebcacf1354cfb70c3",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "8c7e18e5b2620016aa870e01790c0eb4be29346110e4431406cc1d9598fe7e15",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator$Snake",
+      "kind": "constructor",
+      "name": "<init>",
+      "erased_descriptor": "(III)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 2952,
+        "end_utf16": 3110,
+        "start_line": 77,
+        "start_column_utf16": 9,
+        "sha256_utf8": "bb95e1bcbb2980e5d0d661009d3c1de34c08cafa2f9c8f652d03e264f23927f3"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3006,
+        "end_utf16": 3110,
+        "start_line": 77,
+        "start_column_utf16": 63,
+        "sha256_utf8": "69b09b11d5213e3a603ed42a737ec4475c3c03fcf0dd8a8f0e142dff9f1e59e6"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator_Snake",
+          "name": "new",
+          "kind": "function_item",
+          "start_line": 217,
+          "end_line": 219,
+          "start_utf8_byte": 34678,
+          "end_utf8_byte": 34835,
+          "sha256": "07544365105360f24fdfa1589581210be470193451cbadc45cb78a416b8ff853",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "280cd3428689a08248767986cac7bf242c9312864c555d1008212a2afb04ee5e",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator$Snake",
+      "kind": "method",
+      "name": "getDiag",
+      "erased_descriptor": "()I",
+      "span": {
+        "valid": true,
+        "start_utf16": 3253,
+        "end_utf16": 3310,
+        "start_line": 88,
+        "start_column_utf16": 9,
+        "sha256_utf8": "3640966085cc95e41a5255e8bfe9579549e089df0f347f6fb7325064105fd624"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3274,
+        "end_utf16": 3310,
+        "start_line": 88,
+        "start_column_utf16": 30,
+        "sha256_utf8": "690f9bc1f2ee876a8c57263053b7a96990caf0d2d826c734780d8c0fc2149e1a"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator_Snake",
+          "name": "get_diag",
+          "kind": "function_item",
+          "start_line": 221,
+          "end_line": 223,
+          "start_utf8_byte": 34841,
+          "end_utf8_byte": 34904,
+          "sha256": "1ae834561d59b9dbbd4ba684d7fc876f0af71cf66affd7bfc094677c45c7e9aa",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "fd778bcac941926073669bf29857cf9fbfcf2d48b9726eedc6c95c1093041644",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator$Snake",
+      "kind": "method",
+      "name": "getEnd",
+      "erased_descriptor": "()I",
+      "span": {
+        "valid": true,
+        "start_utf16": 3441,
+        "end_utf16": 3496,
+        "start_line": 97,
+        "start_column_utf16": 9,
+        "sha256_utf8": "dba0e64cfc5ec14c9b69427152618f879d27c7b5bc7d5da278ca5a50d5f1e45f"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3461,
+        "end_utf16": 3496,
+        "start_line": 97,
+        "start_column_utf16": 29,
+        "sha256_utf8": "2a7c645a9f896b5f2aba7914a346268ff77e599f451f3df636fe82b3bbd1edb8"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator_Snake",
+          "name": "get_end",
+          "kind": "function_item",
+          "start_line": 225,
+          "end_line": 227,
+          "start_utf8_byte": 34910,
+          "end_utf8_byte": 34971,
+          "sha256": "e2d536f8ce32867a725d51f8b429941ff00388da58aecabdaea45e48fe9e3c41",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "dc4d7bf9fc73b8b6592bef262af28816a22e7a157c3ab216b4a030da40b43e1e",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator$Snake",
+      "kind": "method",
+      "name": "getStart",
+      "erased_descriptor": "()I",
+      "span": {
+        "valid": true,
+        "start_utf16": 3631,
+        "end_utf16": 3690,
+        "start_line": 106,
+        "start_column_utf16": 9,
+        "sha256_utf8": "45a50cbf48951f27d711eb7508ce1262e78187554a4eaf7841c87f39a40e6a45"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3653,
+        "end_utf16": 3690,
+        "start_line": 106,
+        "start_column_utf16": 31,
+        "sha256_utf8": "d5d28d0faf1fa5be3f7cc925f279f6c7c9ce4d08549483b088e5796b26ff2c16"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator_Snake",
+          "name": "get_start",
+          "kind": "function_item",
+          "start_line": 229,
+          "end_line": 231,
+          "start_utf8_byte": 34977,
+          "end_utf8_byte": 35042,
+          "sha256": "4bea817b4eb50d8e233042c2e8c7829d7550de96cde56f3eb4f7e40fcb11c426",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "4653320b5002302b32dc164d3de72ef05e244ddc7f902d60a6ac87e879ad0937",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator",
+      "kind": "field",
+      "name": "left",
+      "erased_descriptor": "Ljava/lang/String;",
+      "span": {
+        "valid": true,
+        "start_utf16": 3750,
+        "end_utf16": 3776,
+        "start_line": 113,
+        "start_column_utf16": 5,
+        "sha256_utf8": "86a18d4e84b6a6ea1a217d478b6a3968930c48d5401a88ca70dc11e87a2995ad"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator",
+          "name": "left",
+          "kind": "field_declaration",
+          "start_line": 241,
+          "end_line": 241,
+          "start_utf8_byte": 35551,
+          "end_utf8_byte": 35586,
+          "sha256": "f99af3354473094605708793784f390302f68f6597b146ceee9f0ea91a4e5dc9",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "e6b33dc8684ebce7537f5bc2ec03beb4567a4c543288426e39df691dc1e445aa",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator",
+      "kind": "field",
+      "name": "right",
+      "erased_descriptor": "Ljava/lang/String;",
+      "span": {
+        "valid": true,
+        "start_utf16": 3831,
+        "end_utf16": 3858,
+        "start_line": 117,
+        "start_column_utf16": 5,
+        "sha256_utf8": "0b3918f2c132262c5c6ae270279baea38f2c859f842baad4fd882d3d5daca883"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator",
+          "name": "right",
+          "kind": "field_declaration",
+          "start_line": 242,
+          "end_line": 242,
+          "start_utf8_byte": 35592,
+          "end_utf8_byte": 35628,
+          "sha256": "d5378fe6b28f05c71795529f97003db804904aabf8b8e28447212f8504e822e1",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "afbb65c4f222b45599aa3cde324ca2d25af92c2232f307b73c4642dabeefc3f8",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator",
+      "kind": "field",
+      "name": "vDown",
+      "erased_descriptor": "[I",
+      "span": {
+        "valid": true,
+        "start_utf16": 3903,
+        "end_utf16": 3929,
+        "start_line": 121,
+        "start_column_utf16": 5,
+        "sha256_utf8": "bb05f5fe684a85c9dde1ebcfda2c08e1c5f1f4f94e8d774affb5a6a1b4893f91"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator",
+          "name": "v_down",
+          "kind": "field_declaration",
+          "start_line": 243,
+          "end_line": 243,
+          "start_utf8_byte": 35634,
+          "end_utf8_byte": 35694,
+          "sha256": "3060ab383aa90ee7ca0dc4e8a65169deeec20f7f54c1b2882c76454468285e01",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "6c4ee2438d4ce78c4ac8d88671901257107c3b607e9b0475134502f71e5b999d",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator",
+      "kind": "field",
+      "name": "vUp",
+      "erased_descriptor": "[I",
+      "span": {
+        "valid": true,
+        "start_utf16": 3975,
+        "end_utf16": 3999,
+        "start_line": 126,
+        "start_column_utf16": 5,
+        "sha256_utf8": "28227a9555f4d2d393e6e9df4afe8ca46ab2cf120faabcb50ba9e9aa5bd512ff"
+      },
+      "body_or_initializer_span": null,
+      "disposition": "field",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator",
+          "name": "v_up",
+          "kind": "field_declaration",
+          "start_line": 244,
+          "end_line": 244,
+          "start_utf8_byte": 35700,
+          "end_utf8_byte": 35758,
+          "sha256": "bea8dab652c24d4a9d88edfddf8aa1ad863fce57119acce3cd5bf8fea24a2fa3",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "6aeb3880a0124a2dd93a579677a97c4ca7f4515b29acac6bfe075b34b007cf68",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator",
+      "kind": "constructor",
+      "name": "<init>",
+      "erased_descriptor": "(Ljava/lang/String;Ljava/lang/String;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 4578,
+        "end_utf16": 4827,
+        "start_line": 141,
+        "start_column_utf16": 5,
+        "sha256_utf8": "7b0db17eedee74887553791b278d8889fd63af78d4219b51ec189409b7af243c"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 4642,
+        "end_utf16": 4827,
+        "start_line": 141,
+        "start_column_utf16": 69,
+        "sha256_utf8": "7948e3b18401e73aec0e218d37380ecfd8b3aceebabb86b2f8a104a340dca0a8"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator",
+          "name": "new",
+          "kind": "function_item",
+          "start_line": 248,
+          "end_line": 256,
+          "start_utf8_byte": 35792,
+          "end_utf8_byte": 37481,
+          "sha256": "2bd870fea0eba4a82a342fec8ec18476c631d0d976df719bc1b33289bcd127d7",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "7687c50e676b19b2e8f009c063ca324ec6e01216d87b147f09f52d03b3867c55",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator",
+      "kind": "method",
+      "name": "buildScript",
+      "erased_descriptor": "(IIIILorg/apache/commons/text/diff/EditScript;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 5195,
+        "end_utf16": 6705,
+        "start_line": 159,
+        "start_column_utf16": 5,
+        "sha256_utf8": "5de1c572db22befeefb0b52749fc4102548cb6ce358e55e2bcf07486d6ec6e25"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 5336,
+        "end_utf16": 6705,
+        "start_line": 160,
+        "start_column_utf16": 49,
+        "sha256_utf8": "bde84e8b30f172fd76af468289576cc302d7752d64db454fb4b432b67c55733b"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator",
+          "name": "build_script",
+          "kind": "function_item",
+          "start_line": 258,
+          "end_line": 288,
+          "start_utf8_byte": 37487,
+          "end_utf8_byte": 44099,
+          "sha256": "74cedc38b169fd11fc03351df48192ae12be2e574db0e8281a9b329487e955e8",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator",
+          "name": "build_script_with_outer",
+          "kind": "function_item",
+          "start_line": 290,
+          "end_line": 320,
+          "start_utf8_byte": 44105,
+          "end_utf8_byte": 51073,
+          "sha256": "e668e75112060bec0c6ad8c8cd6d733f3a90cfffc912f2c621d6bb5cc573f8ba",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "223cf979ea997e895fc6eb39b80016bcdebe4b19703ec02a7c9d769191419125",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator",
+      "kind": "method",
+      "name": "buildSnake",
+      "erased_descriptor": "(IIII)Lorg/apache/commons/text/diff/StringsComparator$Snake;",
+      "span": {
+        "valid": true,
+        "start_utf16": 7061,
+        "end_utf16": 7386,
+        "start_line": 206,
+        "start_column_utf16": 5,
+        "sha256_utf8": "d409df7f88ee8e5eac58e1b48ae5ccb94d3faf5c47e7c9d1eb583c71756e15d5"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 7151,
+        "end_utf16": 7386,
+        "start_line": 206,
+        "start_column_utf16": 95,
+        "sha256_utf8": "cc68f84c29c6188d96cee19d5662baaec9c0f4d9981d0e8175642bd6c35cbe63"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator",
+          "name": "build_snake",
+          "kind": "function_item",
+          "start_line": 322,
+          "end_line": 328,
+          "start_utf8_byte": 51079,
+          "end_utf8_byte": 51788,
+          "sha256": "1f5e27efb7e360a7864bc42400894ed72d649171e6c792a451742cef811ec131",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator",
+          "name": "build_snake_with_outer",
+          "kind": "function_item",
+          "start_line": 330,
+          "end_line": 336,
+          "start_utf8_byte": 51794,
+          "end_utf8_byte": 52604,
+          "sha256": "2995397a7646a8ab1e6eeda21c5fe2056de9baa0e30bbb82910d478403b5b52c",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "83496b3370f4afb1e07a606dcc7256bbad3a97b06473256ac19b4213ec3d5216",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator",
+      "kind": "method",
+      "name": "getMiddleSnake",
+      "erased_descriptor": "(IIII)Lorg/apache/commons/text/diff/StringsComparator$Snake;",
+      "span": {
+        "valid": true,
+        "start_utf16": 8153,
+        "end_utf16": 10684,
+        "start_line": 233,
+        "start_column_utf16": 5,
+        "sha256_utf8": "a8f87f156eccaf181cdc3d0638f56d29fc2e732ced78e9cebd546fc228cc76f1"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 8250,
+        "end_utf16": 10684,
+        "start_line": 233,
+        "start_column_utf16": 102,
+        "sha256_utf8": "f20d3556812f9bfd3d88a8d8bedc027cd02c910f4a392a729b167a90586e231f"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator",
+          "name": "get_middle_snake",
+          "kind": "function_item",
+          "start_line": 338,
+          "end_line": 396,
+          "start_utf8_byte": 52610,
+          "end_utf8_byte": 72306,
+          "sha256": "b3446fde28b1ac51fe686102a9218b1521e9ad25b2de1baa34a7488bf678ba8b",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator",
+          "name": "get_middle_snake_with_outer",
+          "kind": "function_item",
+          "start_line": 398,
+          "end_line": 456,
+          "start_utf8_byte": 72312,
+          "end_utf8_byte": 92651,
+          "sha256": "566a933dc82205f1f85e549320695f9053c4063ccdeea06c81cc716ce8a65b40",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    },
+    {
+      "id_sha256": "a3af2dc87790b28931589cc7c4fcdc523c74eda99effe7b2cb1f103103b01e42",
+      "relative_path": "src/main/java/org/apache/commons/text/diff/StringsComparator.java",
+      "owner_binary": "org.apache.commons.text.diff.StringsComparator",
+      "kind": "method",
+      "name": "getScript",
+      "erased_descriptor": "()Lorg/apache/commons/text/diff/EditScript;",
+      "span": {
+        "valid": true,
+        "start_utf16": 11316,
+        "end_utf16": 11518,
+        "start_line": 320,
+        "start_column_utf16": 5,
+        "sha256_utf8": "5724425022f46f86c615b86b3bb9a2c2c87407178b605526e567ce674ae45b5d"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 11357,
+        "end_utf16": 11518,
+        "start_line": 320,
+        "start_column_utf16": 46,
+        "sha256_utf8": "4e45e45d57dc8940103279c1613437ccbe698a91894b986515f5cbbd56a9fd71"
+      },
+      "disposition": "executable",
+      "anchors": [
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator",
+          "name": "get_script",
+          "kind": "function_item",
+          "start_line": 458,
+          "end_line": 462,
+          "start_utf8_byte": 92657,
+          "end_utf8_byte": 93697,
+          "sha256": "5a441a26601a6808723910c0a0117455b71a17dfc2a600b2fb2aa30ba6a4c6eb",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        },
+        {
+          "path": "src/generated/00010_StringsComparator.rs",
+          "file_sha256": "c08546e2dee7feb1ec7541405414278d4149f0a03deb5c0946bea04f65790e2c",
+          "owner": "StringsComparator",
+          "name": "get_script_with_outer",
+          "kind": "function_item",
+          "start_line": 464,
+          "end_line": 468,
+          "start_utf8_byte": 93703,
+          "end_utf8_byte": 94905,
+          "sha256": "f470d6bb8d62b4682a5455e253977899cfd55127e4467d955e3bd10ed203da62",
+          "placeholder_macros": [],
+          "uncaught_exception_panics": 0
+        }
+      ]
+    }
+  ],
+  "compiled_callback_adapters": [
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "__JavaSharedCommonsTextDiffOracle_UnitsAsCommandVisitor",
+      "name": "visit_delete_command",
+      "kind": "function_item",
+      "start_line": 255,
+      "end_line": 255,
+      "start_utf8_byte": 43759,
+      "end_utf8_byte": 43972,
+      "sha256": "7b1b720b96432a5ab95f90649bcc499b96309b0945a962e774a2b776de655ea4",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "__JavaSharedCommonsTextDiffOracle_UnitsAsCommandVisitor",
+      "name": "visit_insert_command",
+      "kind": "function_item",
+      "start_line": 256,
+      "end_line": 256,
+      "start_utf8_byte": 43977,
+      "end_utf8_byte": 44190,
+      "sha256": "3b9646405489f077203c82d00beb2974b31ba08c7cb81ab10a9a97388011fb9d",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "__JavaSharedCommonsTextDiffOracle_UnitsAsCommandVisitor",
+      "name": "visit_keep_command",
+      "kind": "function_item",
+      "start_line": 257,
+      "end_line": 257,
+      "start_utf8_byte": 44195,
+      "end_utf8_byte": 44404,
+      "sha256": "877fbb883bd683f92d15aa6ba39ef8ae43b580ec00271ec3ec644e57fab7168e",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "std::rc::Rc<std::cell::RefCell<CommonsTextDiffOracle_Units>>",
+      "name": "visit_delete_command",
+      "kind": "function_item",
+      "start_line": 264,
+      "end_line": 264,
+      "start_utf8_byte": 44948,
+      "end_utf8_byte": 45158,
+      "sha256": "48eefb5a4d1e10c6e298cbf98cabb785814ee2bf12299c0954594aa0510950d7",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "std::rc::Rc<std::cell::RefCell<CommonsTextDiffOracle_Units>>",
+      "name": "visit_insert_command",
+      "kind": "function_item",
+      "start_line": 265,
+      "end_line": 265,
+      "start_utf8_byte": 45163,
+      "end_utf8_byte": 45373,
+      "sha256": "c0a24a491ffc9bab61f39808b91a83f6caabd8bf3722ef305cfaaea21f7b2888",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "std::rc::Rc<std::cell::RefCell<CommonsTextDiffOracle_Units>>",
+      "name": "visit_keep_command",
+      "kind": "function_item",
+      "start_line": 266,
+      "end_line": 266,
+      "start_utf8_byte": 45378,
+      "end_utf8_byte": 45584,
+      "sha256": "aca47445e9f8b3867e5954e51f72dcdc100d5e327518e9832ebcc5075cbdbc63",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "__JavaSharedCommonsTextDiffOracle_TokensAsCommandVisitor",
+      "name": "visit_delete_command",
+      "kind": "function_item",
+      "start_line": 379,
+      "end_line": 379,
+      "start_utf8_byte": 65208,
+      "end_utf8_byte": 65434,
+      "sha256": "3108f0c6685dc068f1a081c4abb97bf030dfcdf50fa19664bb9f6a528479f6b0",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "__JavaSharedCommonsTextDiffOracle_TokensAsCommandVisitor",
+      "name": "visit_insert_command",
+      "kind": "function_item",
+      "start_line": 380,
+      "end_line": 380,
+      "start_utf8_byte": 65439,
+      "end_utf8_byte": 65665,
+      "sha256": "9c32849b9cca994e5511b8fef2244a517ed980c0816e120fb2b776dcc3486b2c",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "__JavaSharedCommonsTextDiffOracle_TokensAsCommandVisitor",
+      "name": "visit_keep_command",
+      "kind": "function_item",
+      "start_line": 381,
+      "end_line": 381,
+      "start_utf8_byte": 65670,
+      "end_utf8_byte": 65892,
+      "sha256": "e567ddccb17255108b987e40b9d75862c82075dedb62846a21e4d1c00785bcf0",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "std::rc::Rc<std::cell::RefCell<CommonsTextDiffOracle_Tokens>>",
+      "name": "visit_delete_command",
+      "kind": "function_item",
+      "start_line": 388,
+      "end_line": 388,
+      "start_utf8_byte": 66481,
+      "end_utf8_byte": 66704,
+      "sha256": "07ac0ab1d9e21a46a4808b72ce4e5b53da4867aa1b51892f641e1f15cda555aa",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "std::rc::Rc<std::cell::RefCell<CommonsTextDiffOracle_Tokens>>",
+      "name": "visit_insert_command",
+      "kind": "function_item",
+      "start_line": 389,
+      "end_line": 389,
+      "start_utf8_byte": 66709,
+      "end_utf8_byte": 66932,
+      "sha256": "c49d52d4db05b8b6dbe9bfc58a7ea6c7d8977fe8ffae36126a985961ed0692fe",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "std::rc::Rc<std::cell::RefCell<CommonsTextDiffOracle_Tokens>>",
+      "name": "visit_keep_command",
+      "kind": "function_item",
+      "start_line": 390,
+      "end_line": 390,
+      "start_utf8_byte": 66937,
+      "end_utf8_byte": 67156,
+      "sha256": "3bdb24c1cee9430a7541f231ce07fa81375d5a654b1782a3546021564836fddc",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "__JavaSharedCommonsTextDiffOracle_AppendingAsCommandVisitor",
+      "name": "visit_delete_command",
+      "kind": "function_item",
+      "start_line": 467,
+      "end_line": 467,
+      "start_utf8_byte": 75552,
+      "end_utf8_byte": 75781,
+      "sha256": "eb94f30a06de172c221975994fc2ffd75cf697c35244436cc4eb12cf6dcfc165",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "__JavaSharedCommonsTextDiffOracle_AppendingAsCommandVisitor",
+      "name": "visit_insert_command",
+      "kind": "function_item",
+      "start_line": 468,
+      "end_line": 468,
+      "start_utf8_byte": 75786,
+      "end_utf8_byte": 76015,
+      "sha256": "0283be5803993af1d32ee9026d7ca76d6dc8ff43f5778bb22e1fd1ed8092b1d1",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "__JavaSharedCommonsTextDiffOracle_AppendingAsCommandVisitor",
+      "name": "visit_keep_command",
+      "kind": "function_item",
+      "start_line": 469,
+      "end_line": 469,
+      "start_utf8_byte": 76020,
+      "end_utf8_byte": 76245,
+      "sha256": "444ff31c14b0e5ad6832d765e0a57c0cd704d7fdb562d09dd65104c4fe0fc5ec",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "std::rc::Rc<std::cell::RefCell<CommonsTextDiffOracle_Appending>>",
+      "name": "visit_delete_command",
+      "kind": "function_item",
+      "start_line": 476,
+      "end_line": 476,
+      "start_utf8_byte": 76837,
+      "end_utf8_byte": 77063,
+      "sha256": "6755672fb956bec2a717c434768bfa748165515bd71e58e820c74b453151537c",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "std::rc::Rc<std::cell::RefCell<CommonsTextDiffOracle_Appending>>",
+      "name": "visit_insert_command",
+      "kind": "function_item",
+      "start_line": 477,
+      "end_line": 477,
+      "start_utf8_byte": 77068,
+      "end_utf8_byte": 77294,
+      "sha256": "697e97dd3281fe5f5269bfea55e1d9e4192c10a9b1294dcb940fe6929f42a2a2",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "std::rc::Rc<std::cell::RefCell<CommonsTextDiffOracle_Appending>>",
+      "name": "visit_keep_command",
+      "kind": "function_item",
+      "start_line": 478,
+      "end_line": 478,
+      "start_utf8_byte": 77299,
+      "end_utf8_byte": 77521,
+      "sha256": "2294bfd3ad5d3ac4cd3b7e8e151107d078c68cf54ac43c5f414a3d962a5d1698",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "__JavaSharedCommonsTextDiffOracle_ReplacementsAsReplacementsHandler",
+      "name": "handle_replacement",
+      "kind": "function_item",
+      "start_line": 560,
+      "end_line": 560,
+      "start_utf8_byte": 100443,
+      "end_utf8_byte": 100862,
+      "sha256": "64413b582b79f6cd69c26b2fca4e94f04e55a13b3045986412602308996b3a7a",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00001_CommonsTextDiffOracle.rs",
+      "file_sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+      "owner": "std::rc::Rc<std::cell::RefCell<CommonsTextDiffOracle_Replacements>>",
+      "name": "handle_replacement",
+      "kind": "function_item",
+      "start_line": 567,
+      "end_line": 567,
+      "start_utf8_byte": 101467,
+      "end_utf8_byte": 101883,
+      "sha256": "6e1f7681235ac4b76462bbb45e081ce0e59d64daaf21081f0b3fc3be87f44f39",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00008_ReplacementsFinder.rs",
+      "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+      "owner": "__JavaSharedReplacementsFinderAsCommandVisitor<T>",
+      "name": "visit_delete_command",
+      "kind": "function_item",
+      "start_line": 293,
+      "end_line": 293,
+      "start_utf8_byte": 44297,
+      "end_utf8_byte": 44474,
+      "sha256": "f1ac798933aa724a4d1a8e040e434dd20ebc0c3be74f2e1986c7a441c168ff5b",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00008_ReplacementsFinder.rs",
+      "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+      "owner": "__JavaSharedReplacementsFinderAsCommandVisitor<T>",
+      "name": "visit_insert_command",
+      "kind": "function_item",
+      "start_line": 294,
+      "end_line": 294,
+      "start_utf8_byte": 44479,
+      "end_utf8_byte": 44656,
+      "sha256": "8f26b364b08da3bdcbaa12261e29af7fcf6fe17bce1776ad10e7981100f3a21a",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00008_ReplacementsFinder.rs",
+      "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+      "owner": "__JavaSharedReplacementsFinderAsCommandVisitor<T>",
+      "name": "visit_keep_command",
+      "kind": "function_item",
+      "start_line": 295,
+      "end_line": 295,
+      "start_utf8_byte": 44661,
+      "end_utf8_byte": 44834,
+      "sha256": "ba79639e2f9fec1e6adf9cd1c59a74d1b6ebcecf7d97b43a84b2b161bf3e5b34",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00008_ReplacementsFinder.rs",
+      "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+      "owner": "std::rc::Rc<std::cell::RefCell<ReplacementsFinder<T>>>",
+      "name": "visit_delete_command",
+      "kind": "function_item",
+      "start_line": 303,
+      "end_line": 303,
+      "start_utf8_byte": 45357,
+      "end_utf8_byte": 45531,
+      "sha256": "9ea95c46202d2b2cf17b555c17e05d8f558198ce1ca5c45922f2473d619eeef6",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00008_ReplacementsFinder.rs",
+      "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+      "owner": "std::rc::Rc<std::cell::RefCell<ReplacementsFinder<T>>>",
+      "name": "visit_insert_command",
+      "kind": "function_item",
+      "start_line": 304,
+      "end_line": 304,
+      "start_utf8_byte": 45536,
+      "end_utf8_byte": 45710,
+      "sha256": "c4be27a3aa3fed133103f73ece6bda842fa8cb5e65fdd174d7258a6d718bb5fe",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    },
+    {
+      "path": "src/generated/00008_ReplacementsFinder.rs",
+      "file_sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+      "owner": "std::rc::Rc<std::cell::RefCell<ReplacementsFinder<T>>>",
+      "name": "visit_keep_command",
+      "kind": "function_item",
+      "start_line": 305,
+      "end_line": 305,
+      "start_utf8_byte": 45715,
+      "end_utf8_byte": 45885,
+      "sha256": "7ab948f3f6d512dff70a2ad1bea49d470046325c98285df09c5e7a6ff63b38cb",
+      "placeholder_macros": [],
+      "uncaught_exception_panics": 0
+    }
+  ],
+  "raw_counter_review": {
+    "occurrence_counts": {
+      "unmodelled_types": 169,
+      "unmodelled_call_sites": 19,
+      "noop_facade_methods": 10,
+      "unmodelled_upcast_conversions": 59
+    },
+    "diagnostic_literals_in_native_executable": 0,
+    "unselected_generic_retarget_in_native_executable": false,
+    "source_erasure_occurrences": [
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00001_CommonsTextDiffOracle.rs",
+        "sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+        "line": 260,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00001_CommonsTextDiffOracle.rs",
+        "sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+        "line": 269,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00001_CommonsTextDiffOracle.rs",
+        "sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+        "line": 384,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00001_CommonsTextDiffOracle.rs",
+        "sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+        "line": 393,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00001_CommonsTextDiffOracle.rs",
+        "sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+        "line": 472,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00001_CommonsTextDiffOracle.rs",
+        "sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+        "line": 481,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00001_CommonsTextDiffOracle.rs",
+        "sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+        "line": 563,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00001_CommonsTextDiffOracle.rs",
+        "sha256": "3f0918fce2fc32e0229d5f833e0840e39ab8a8bb37618bbf53282f90c9b9f8dd",
+        "line": 570,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00002_CommandVisitor.rs",
+        "sha256": "d9914315fd52be7a580ba2441cb5b1cf5d731e5538049bf0b6236ba54ee95565",
+        "line": 216,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00002_CommandVisitor.rs",
+        "sha256": "d9914315fd52be7a580ba2441cb5b1cf5d731e5538049bf0b6236ba54ee95565",
+        "line": 259,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00002_CommandVisitor.rs",
+        "sha256": "d9914315fd52be7a580ba2441cb5b1cf5d731e5538049bf0b6236ba54ee95565",
+        "line": 269,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00002_CommandVisitor.rs",
+        "sha256": "d9914315fd52be7a580ba2441cb5b1cf5d731e5538049bf0b6236ba54ee95565",
+        "line": 279,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00002_CommandVisitor.rs",
+        "sha256": "d9914315fd52be7a580ba2441cb5b1cf5d731e5538049bf0b6236ba54ee95565",
+        "line": 297,
+        "role": "unselected_generic_retarget_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00002_CommandVisitor.rs",
+        "sha256": "d9914315fd52be7a580ba2441cb5b1cf5d731e5538049bf0b6236ba54ee95565",
+        "line": 298,
+        "role": "unselected_generic_retarget_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00002_CommandVisitor.rs",
+        "sha256": "d9914315fd52be7a580ba2441cb5b1cf5d731e5538049bf0b6236ba54ee95565",
+        "line": 299,
+        "role": "unselected_generic_retarget_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00002_CommandVisitor.rs",
+        "sha256": "d9914315fd52be7a580ba2441cb5b1cf5d731e5538049bf0b6236ba54ee95565",
+        "line": 302,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00004_EditCommand.rs",
+        "sha256": "a6a1e9ef6f258bfe382e5d77d5c53e6c581e55b8cbfe809db9d195d9c656346a",
+        "line": 265,
+        "role": "typed_command_variant_reference_header"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00004_EditCommand.rs",
+        "sha256": "a6a1e9ef6f258bfe382e5d77d5c53e6c581e55b8cbfe809db9d195d9c656346a",
+        "line": 267,
+        "role": "typed_command_variant_reference_header"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00004_EditCommand.rs",
+        "sha256": "a6a1e9ef6f258bfe382e5d77d5c53e6c581e55b8cbfe809db9d195d9c656346a",
+        "line": 268,
+        "role": "typed_command_variant_reference_header"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00004_EditCommand.rs",
+        "sha256": "a6a1e9ef6f258bfe382e5d77d5c53e6c581e55b8cbfe809db9d195d9c656346a",
+        "line": 269,
+        "role": "typed_command_variant_reference_header"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00008_ReplacementsFinder.rs",
+        "sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+        "line": 298,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00008_ReplacementsFinder.rs",
+        "sha256": "1b22a183e1d13ef201e75afc690d3af35d253975705e297784e99624e82af703",
+        "line": 308,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00009_ReplacementsHandler.rs",
+        "sha256": "f4854faadef6806a75bc97f27e4018b5efc5cbb659f2094e967703a6728afaf1",
+        "line": 214,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      },
+      {
+        "path": "/tmp/commons-text-diff-baseline-r4/translation/generated-crate/src/generated/00009_ReplacementsHandler.rs",
+        "sha256": "f4854faadef6806a75bc97f27e4018b5efc5cbb659f2094e967703a6728afaf1",
+        "line": 255,
+        "role": "typed_reference_header_or_declared_clone_adapter"
+      }
+    ],
+    "diagnostic_exclusion_scope": "finite linked packet, reviewed source declarations and selected callbacks"
+  },
+  "preservation": [
+    {
+      "probe": "codec-hex",
+      "rows": 15935,
+      "stdout_sha256": "ac812e59676e221e01817641e617839f2cd403d6e8c35ab8aec5d0a8544c3a2a",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "receipt": {
+        "path": "/tmp/commons-text-diff-preservation-r4/codec-hex-parity/RESULT.json",
+        "sha256": "234f57a4ad2ea78a83a715debfff99981d70db3274642995e649fa4a0bfcb7fd"
+      }
+    },
+    {
+      "probe": "codec-hex-successful-charset",
+      "rows": 3,
+      "stdout_sha256": "1c0acf8c9e76576a079f4d2045ad7fb5cc9ffd95b575e11b4e2ce2e00acba4aa",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "receipt": {
+        "path": "/tmp/commons-text-diff-preservation-r4/codec-hex-successful-charset-parity/RESULT.json",
+        "sha256": "4af0a98aace438c02189e09d26a4e46d3a0c1213df49bad71270b578d6d74813"
+      }
+    },
+    {
+      "probe": "codec-hex-throwing-charset",
+      "rows": 7,
+      "stdout_sha256": "acb6d7e515aacfa39a752892b9b7ac6c24fe564cb8c3fdcceae86939ca3a5c1e",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "receipt": {
+        "path": "/tmp/commons-text-diff-preservation-r4/codec-hex-throwing-charset-parity/RESULT.json",
+        "sha256": "9e2fe6c85276792a6e1e2133f924011785d7751569d6fade86a67001a77746c9"
+      }
+    },
+    {
+      "probe": "codec-binary",
+      "rows": 6633,
+      "stdout_sha256": "28a2e57f62da369828ed1ee1cc1fd9cbfb5069f575cdec69c91f8d6eeb8e81e0",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "receipt": {
+        "path": "/tmp/commons-text-diff-preservation-r4/codec-binary-parity/RESULT.json",
+        "sha256": "ba160782abb246d713607b3501e7a310e691bbaa0aba0f93699c280413b3176b"
+      }
+    },
+    {
+      "probe": "text-levenshtein",
+      "rows": 2293,
+      "stdout_sha256": "d69b7d587b9bfc1495aeaa4b92730f82bce8995ad06e7b1152b2aeb56b9d47c0",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "receipt": {
+        "path": "/tmp/commons-text-diff-preservation-r4/text-levenshtein-parity/RESULT.json",
+        "sha256": "56c8db99ae758f00b2c658972b2faa052c3f387652bcb73bdfbce0b190ccbd76"
+      }
+    }
+  ],
+  "linked_native_provider": {
+    "rows": 9,
+    "stdout": {
+      "path": "/tmp/commons-text-diff-final-audit-r4/provider.stdout",
+      "sha256": "a5cc908ccca0d42bbc4212cfa3030f5c8ffe88cf310174bef1bbbdc06d56216e"
+    },
+    "stderr": {
+      "path": "/tmp/commons-text-diff-final-audit-r4/provider.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "independent_java_stdout": {
+      "path": "/tmp/commons-text-diff-original-focused.0qXmEx/1.stdout",
+      "sha256": "a5cc908ccca0d42bbc4212cfa3030f5c8ffe88cf310174bef1bbbdc06d56216e"
+    },
+    "main": {
+      "path": "/tmp/commons-text-diff-final-audit-r4/src/main.rs",
+      "sha256": "6272d45df5606803e9eabf3c6bb6c86c26d714165002fbc793fdc9eb03ebf455"
+    },
+    "guards": {
+      "path": "/tmp/commons-text-diff-final-audit-r4/final-guards.txt",
+      "sha256": "49145a4bff8cf2e24f78dfd4d51fabf779d1c5aa4fb9b83e515bdb8275f46ff8"
+    },
+    "replay": {
+      "path": "/tmp/commons-text-diff-final-audit-r4/provider-replay.json",
+      "sha256": "2cf55acf9ff4c8577006d405e6ac86962673387790a5364b5238ee7e608da59e"
+    },
+    "manifest": {
+      "path": "/tmp/commons-text-diff-final-audit-r4/Cargo.toml",
+      "sha256": "32b5c48097554fbd2688f9a99b6a7546006ca73865f044c79cfa6a21a37793a8"
+    },
+    "lockfile": {
+      "path": "/tmp/commons-text-diff-final-audit-r4/Cargo.lock",
+      "sha256": "34ef1d21ef158b5df4dfc7b47d7033830fab2bb73350846e5dba723dc65053a4"
+    },
+    "linkage": {
+      "path": "/tmp/commons-text-diff-final-audit-r4/linkage.txt",
+      "sha256": "336a46c715c6c00d3e9e21af489bb416bcbc8254bc34fc33ed128b0125909b16"
+    }
+  }
+}

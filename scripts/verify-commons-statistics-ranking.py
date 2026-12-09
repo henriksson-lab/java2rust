@@ -49,6 +49,7 @@ PROBES = {
     'rng-stream': ('org.apache.commons.rng.ClientApiStreamOracle', 'client_api_stream.rs', 'RNG_CLIENT_API_STREAM'),
     'rng-provider': ('ClientApiProviderOracle', 'client_api_provider.rs', 'RNG_CLIENT_API_PROVIDER'),
     'text-levenshtein': ('CommonsTextLevenshteinOracle', 'commons_text_levenshtein.rs', 'TEXT_LEVENSHTEIN2293'),
+    'text-diff': ('CommonsTextDiffOracle', 'commons_text_diff.rs', 'TEXT_DIFF337'),
     'codec-binary': ('org.apache.commons.codec.binary.CodecBinaryOracle', 'codec_binary.rs', 'CODEC_BINARY6633'),
     'codec-hex': ('org.apache.commons.codec.binary.CodecHexOracle', 'codec_hex.rs', 'CODEC_HEX15935'),
     'codec-hex-successful-charset': (
@@ -70,6 +71,17 @@ TEXT_LEVENSHTEIN_CALLERS = {
 }
 TEXT_LEVENSHTEIN_OUTPUT_SHA256 = 'd69b7d587b9bfc1495aeaa4b92730f82bce8995ad06e7b1152b2aeb56b9d47c0'
 
+TEXT_DIFF_SOURCES = {
+    'src/main/java/org/apache/commons/text/diff/' + name + '.java'
+    for name in ('CommandVisitor', 'DeleteCommand', 'EditCommand', 'EditScript', 'InsertCommand',
+                 'KeepCommand', 'ReplacementsFinder', 'ReplacementsHandler', 'StringsComparator', 'package-info')
+}
+TEXT_DIFF_CALLERS = {
+    'CommonsTextDiffOracle.java': '2e8211fa29c208b2025c65f59bf69c009c363b421f7110286f1597cb4a38e20e',
+    'commons_text_diff.rs': 'be3c032459b52cfdfb1dccba43840f3c0cf8e623d771fc6aaec3f0be77aa0f6c',
+}
+TEXT_DIFF_OUTPUT_SHA256 = '3dfbcb817390e4258f08cfb33c5b3ab9d1bfb0cd36e504cef42fb46a8095d458'
+COMMONS_TEXT_PROBES = {'text-levenshtein', 'text-diff'}
 
 CODEC_BINARY_SOURCES = {
     'src/main/java/org/apache/commons/codec/' + name
@@ -117,13 +129,14 @@ def probe_inputs(repo, base, baseline, probe):
     hex_probe = probe in CODEC_HEX_PROBES
     codec = hex_probe or probe == 'codec-binary'
     levenshtein = probe == 'text-levenshtein'
-    if codec or levenshtein:
+    diff = probe == 'text-diff'
+    if codec or probe in COMMONS_TEXT_PROBES:
         directory = repo / 'scripts/corpus-observers'
     else:
         directory = repo / ('tests/corpus/rng/client-api-acceptance' if rng else
                             'tests/corpus/statistics/ranking-acceptance')
     java_source, rust_source = directory / (name.rsplit('.', 1)[-1] + '.java'), directory / rust_name
-    production_count = 6 if levenshtein else (10 if hex_probe else (9 if codec else (8 if rng else 5)))
+    production_count = 6 if levenshtein else (10 if hex_probe or diff else (9 if codec else (8 if rng else 5)))
     require(len(baseline['sources']) == production_count and not baseline['resources'], 'Exact production closure required')
     if probe == 'codec-binary':
         require(set(baseline['sources']) == CODEC_BINARY_SOURCES, 'Exact nine-file BinaryCodec source selection required')
@@ -133,6 +146,10 @@ def probe_inputs(repo, base, baseline, probe):
         require(set(baseline['sources']) == TEXT_LEVENSHTEIN_SOURCES, 'Exact six-file Levenshtein source selection required')
         for caller in (java_source, rust_source):
             require(sha(caller) == TEXT_LEVENSHTEIN_CALLERS[caller.name], 'Fixed Levenshtein caller bytes differ')
+    elif diff:
+        require(set(baseline['sources']) == TEXT_DIFF_SOURCES, 'Exact ten-file diff source selection required')
+        for caller in (java_source, rust_source):
+            require(sha(caller) == TEXT_DIFF_CALLERS[caller.name], 'Fixed diff caller bytes differ')
     extensions = baseline['extensions']
     if probe == 'matrix':
         require(not extensions, 'Matrix requires production-only output')
@@ -161,6 +178,8 @@ def probe_inputs(repo, base, baseline, probe):
                        {'type': 6, 'field': 26, 'constructor': 9, 'method': 19})
     if levenshtein:
         expected_counts = {'type': 5, 'field': 8, 'constructor': 5, 'method': 20}
+    elif diff:
+        expected_counts = {'type': 10, 'field': 15, 'constructor': 8, 'method': 25}
     require(baseline['original_declarations']['counts']['production'] == expected_counts,
             'Production declaration census differs')
     if hex_probe:
@@ -174,6 +193,10 @@ def probe_inputs(repo, base, baseline, probe):
         require(baseline['original_declarations']['counts'].get('observer')
                 == {'type': 2, 'field': 5, 'constructor': 1, 'method': 10},
                 'Levenshtein observer declaration census differs')
+    elif diff:
+        require(baseline['original_declarations']['counts'].get('observer')
+                == {'type': 6, 'field': 14, 'constructor': 3, 'method': 17},
+                'Diff observer declaration census differs')
     elif probe != 'matrix':
         require(bool(baseline['original_declarations']['counts'].get('observer')), 'Observer declaration census missing')
     return name, java_source, rust_source, label
@@ -183,6 +206,8 @@ def probe_corpus(probe):
     require(probe in PROBES, 'Unknown Ranking probe')
     if probe == 'text-levenshtein':
         return 'commons-text-levenshtein-1.12.0', '2c2d0818b0540c59f055f5174db51d0574af46da'
+    if probe == 'text-diff':
+        return 'commons-text-diff-1.12.0', '2c2d0818b0540c59f055f5174db51d0574af46da'
     if probe == 'codec-binary':
         return 'commons-codec-binary-1.17.1', '965109705c5236b05011e1c45f47d991abfa521e'
     if probe in CODEC_HEX_PROBES:
@@ -210,7 +235,7 @@ def verify_case_outputs(outputs, probe):
         require(row['original'] == row['native'], 'Ranking case output differs: ' + case)
         require(row['original_stderr'] == row['native_stderr'], 'Ranking case stderr differs: ' + case)
         require(row['original_stderr'] == b'', 'Ranking case stderr must be empty: ' + case)
-        if probe in ('codec-binary', 'text-levenshtein') or probe in CODEC_HEX_PROBES:
+        if probe == 'codec-binary' or probe in COMMONS_TEXT_PROBES or probe in CODEC_HEX_PROBES:
             verify_probe_output(row['original'], row['native'], probe)
         elif probe != 'matrix':
             require(row['original'] == b'0\n', 'Ranking case must report exactly zero: ' + case)
@@ -228,6 +253,10 @@ def verify_probe_output(original, native, probe):
         require(original.endswith(b'\n') and len(original.splitlines()) == 2293
                 and hashlib.sha256(original).hexdigest() == TEXT_LEVENSHTEIN_OUTPUT_SHA256,
                 'Exact independent 2293-row Levenshtein oracle differs')
+    elif probe == 'text-diff':
+        require(original.endswith(b'\n') and len(original.splitlines()) == 337
+                and hashlib.sha256(original).hexdigest() == TEXT_DIFF_OUTPUT_SHA256,
+                'Exact independent 337-row diff oracle differs')
     elif probe == 'codec-binary':
         require(original.endswith(b'\n') and len(original.splitlines()) == 6633,
                 'Exactly6633 complete Codec observation rows required')
@@ -398,7 +427,7 @@ edition="2024"
         require(shutil.disk_usage(repo).free >= 2 * 1024**3 and shutil.disk_usage(out).free >= 3100 * 1024**2, 'Build reserves insufficient')
         sources = [str(base / 'staged' / name) for name in baseline['sources']]
         require(all(sha(path) == baseline['sources'][name]['sha256'] for name, path in zip(baseline['sources'], sources)), 'Staged source drift')
-        javac_source = (['--release', '8', '-encoding', 'ISO-8859-1'] if args.probe == 'text-levenshtein'
+        javac_source = (['--release', '8', '-encoding', 'ISO-8859-1'] if args.probe in COMMONS_TEXT_PROBES
                         else ['-encoding', 'UTF-8'])
         run('javac', [str(jdk / 'bin/javac'), '-proc:none', *javac_source,
                       '-d', str(out / 'classes'), *sources, str(out / 'callers' / java_source.name)])

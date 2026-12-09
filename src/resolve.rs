@@ -383,6 +383,7 @@ std::thread_local! {
 #[derive(Debug, Clone)]
 pub struct SourceSymbols {
     native_optional_units_canonical: bool,
+    replay_source_diamond_targets: bool,
     prepared_original_types: Option<std::sync::Arc<crate::original_string_type_binding::PreparedOriginalTypeUnits>>,
     symbols: std::sync::Arc<ProgramSymbols>,
     type_parameter_catalog: crate::scoped_type_parameters::BinderCatalog,
@@ -1103,6 +1104,7 @@ impl SourceValueFieldStaticness {
 #[derive(Clone)]
 struct ResolverExternalFacts<'a> {
     facts: &'a FactSet,
+    replay_source_diamond_targets: bool,
     lookup: Arc<ExternalFactLookupIndex<'a>>,
     initializer_permit:Option<Arc<crate::original_java_authority::ResolverInitializerPermit>>,
     initializer_scope:Option<crate::original_java_authority::ResolverInitializerScope>,
@@ -1129,6 +1131,7 @@ impl<'a> ResolverExternalFacts<'a> {
     fn new(facts: &'a FactSet) -> Self {
         Self {
             facts,
+            replay_source_diamond_targets: false,
             lookup: Arc::new(facts.external_lookup_index()),
             initializer_permit:None,initializer_scope:None,
             static_member_imports: HashMap::new(),
@@ -1408,6 +1411,7 @@ fn source_symbols_from_program_mode(
     native_parents.install(&symbol_program,&mut symbols);
     SourceSymbols {
         native_optional_units_canonical: canonical,
+        replay_source_diamond_targets: false,
         prepared_original_types,
         symbols: std::sync::Arc::new(symbols),
         type_parameter_catalog,
@@ -1538,8 +1542,12 @@ pub(crate) fn resolve_prepared_program_with_source_symbols_and_facts(
         diagnostics.error("original_method_selection_environment_stale", reason);
         return ResolvedProgram { program: program.clone(), diagnostics, facts: FactSet::default() };
     }
+    // The shared catalogue may target-type an expression only during this
+    // exact prepared source resolve.
+    let mut checked_symbols = source_symbols.clone();
+    checked_symbols.replay_source_diamond_targets = true;
     let mut resolved = resolve_program_after_original_type_interpretation(
-        program.clone(), diagnostics, source_symbols, external_facts,
+        program.clone(), diagnostics, &checked_symbols, external_facts,
     );
     if let Some(prepared) = source_symbols.prepared_original_types.as_ref()
         && let Err(reason) = prepared.publish_resolved_class_literal_schemas(
@@ -1628,7 +1636,8 @@ pub(crate) fn resolve_program_after_original_type_interpretation_implementation(
     initializer_permit:Arc<crate::original_java_authority::ResolverInitializerPermit>,
 ) -> ResolvedProgram {
     let symbols=&source_symbols.symbols;
-    let external_facts = ResolverExternalFacts::new(external_facts).with_imports(&program).with_initializer_permit(initializer_permit);
+    let mut external_facts = ResolverExternalFacts::new(external_facts).with_imports(&program).with_initializer_permit(initializer_permit);
+    external_facts.replay_source_diamond_targets = source_symbols.replay_source_diamond_targets;
     let mut resolver_facts = FactSet::default();
     for ty in &mut program.types {
         resolve_type_calls(
@@ -3784,6 +3793,7 @@ fn insert_scoped_type_param_bounds(
 #[derive(Debug, Clone)]
 struct MethodSymbol {
     inherited_contract: bool,
+    original_declaration: Option<crate::original_java_authority::OriginalDeclarationId>,
     declaring_type: String,
     owner_type_params: Vec<String>,
     owner_type_param_bounds: Vec<Option<JavaType>>,
@@ -3834,6 +3844,9 @@ fn collect_method_symbols(ty: &TypeDecl) -> Vec<MethodSymbol> {
         .filter_map(|member| match member {
             Member::Method(method) => Some(MethodSymbol {
                 inherited_contract: method.modifiers.contains(&Modifier::InheritedContract),
+                original_declaration: method.original_type_context.as_ref().and_then(|index| {
+                    index.named_declaration_at(method.span, "method_declaration").cloned()
+                }),
                 declaring_type: ty.name.clone(),
                 owner_type_params: ty.type_params.clone(),
                 owner_type_param_bounds: ty.type_param_bounds.clone(),
@@ -3858,6 +3871,7 @@ fn collect_method_symbols(ty: &TypeDecl) -> Vec<MethodSymbol> {
     if ty.kind == TypeKind::Enum {
         methods.push(MethodSymbol {
             inherited_contract: false,
+            original_declaration: None,
             declaring_type: ty.name.clone(),
             owner_type_params: vec![],
             owner_type_param_bounds: vec![],
@@ -3925,6 +3939,7 @@ fn collect_method_symbols(ty: &TypeDecl) -> Vec<MethodSymbol> {
         ] {
             methods.push(MethodSymbol {
                 inherited_contract: false,
+                original_declaration: None,
                 declaring_type: ty.name.clone(),
                 owner_type_params: vec![],
                 owner_type_param_bounds: vec![],
@@ -5626,6 +5641,7 @@ fn substitute_method_symbol(
     );
     MethodSymbol {
         inherited_contract: method.inherited_contract,
+        original_declaration: method.original_declaration.clone(),
         declaring_type: method.declaring_type.clone(),
         owner_type_params: method.owner_type_params.clone(),
         owner_type_param_bounds: method.owner_type_param_bounds.clone(),
@@ -7363,11 +7379,16 @@ fn resolve_expr_calls_with_target(
                 )
                 .map(|contract| contract.instantiate(&type_args[0]).0)
             });
+            let diamond_targets = receiver.as_deref().filter(|_| external_facts.replay_source_diamond_targets).and_then(|receiver| {
+                original_source_diamond_call_targets(
+                    origin, receiver, name, args, type_args, current_type, symbols, env,
+                )
+            });
             for (arg_index, arg) in args.iter_mut().enumerate() {
                 if defer_stream_lambda_arg && arg_index == 0 {
                     continue;
                 }
-                resolve_expr_calls(
+                resolve_expr_calls_with_target(
                     arg,
                     current_type,
                     symbols,
@@ -7377,6 +7398,7 @@ fn resolve_expr_calls_with_target(
                     facts,
                     external_facts,
                     enclosing_member,
+                    diamond_targets.as_ref().and_then(|(_, targets)| targets[arg_index].as_ref()),
                 );
                 if arg_index == 0
                     && let Some(expected) = &explicit_composition_argument
@@ -7623,6 +7645,16 @@ fn resolve_expr_calls_with_target(
                     expected_type,
                 ) {
                     Ok(Some(mut selection)) => {
+                        if let Some((original, _)) = &diamond_targets
+                            && (selection.call.declaring_type != original.declaring_type
+                                || selection.call.rust_name != original.rust_name)
+                        {
+                            diagnostics.error(
+                                "original_source_diamond_overload_mismatch",
+                                format!("target-typed argument changed the selected source overload of {name}"),
+                            );
+                            return;
+                        }
                         resolve_target_typed_lambda_args(
                             args,
                             &selection.params,
@@ -9190,6 +9222,77 @@ fn external_enum_synthetic_call_for_type(
     })
 }
 
+/// A direct source diamond argument needs the selected declaration's formal
+/// before its own constructor can be resolved. The original observation
+/// supplies declaration identity. The receiver supplies the type arguments.
+fn original_source_diamond_call_targets<'a>(
+    origin: &crate::original_java_authority::CallExprOrigin,
+    receiver: &Expr,
+    name: &str,
+    args: &[Expr],
+    explicit_type_args: &[JavaType],
+    lexical_owner: &str,
+    symbols: &'a ProgramSymbols,
+    env: &TypeEnv,
+) -> Option<(&'a MethodSymbol, Vec<Option<JavaType>>)> {
+    use crate::original_java_authority::{InvocationMode, OriginalExecutableContext, ReceiverRole};
+
+    if matches!(receiver, Expr::This | Expr::Super)
+        || !explicit_type_args.is_empty()
+        || !args.iter().any(|arg| matches!(arg, Expr::New {
+            infer_type_arguments: true, qualifier: None, body: None, ..
+        }))
+    {
+        return None;
+    }
+    let site = origin.original_site()?;
+    let catalogue = symbols.original_method_selection_replay.as_ref()?.method_selections()?;
+    let original = catalogue.selection_for_call_snapshot(site).ok()??;
+    let lexical = symbols.current_unique_original_owner(lexical_owner)?;
+    if original.java_name() != name
+        || original.invocation_mode() != InvocationMode::Virtual
+        || original.receiver_role() != ReceiverRole::Expression
+        || original.declared_varargs()
+        || !matches!(original.context(), OriginalExecutableContext::NamedCallable(declaration)
+            if declaration.is_direct_method_of(lexical) || declaration.is_direct_constructor_of(lexical))
+    {
+        return None;
+    }
+
+    let (receiver_owner, receiver_actual) =
+        source_receiver_type_for_method(receiver, name, args.len(), lexical_owner, symbols, env)?;
+    let receiver_id = symbols.current_unique_original_owner(&receiver_owner)?;
+    let declaration = original.target_source_declaration()?;
+    if original.target_source_owner()? != receiver_id || !declaration.is_direct_method_of(receiver_id) {
+        return None;
+    }
+    let JavaType::Named { args: receiver_args, .. } = &receiver_actual else { return None; };
+    let mut exact = symbols.methods_by_type.get(&receiver_owner)?.iter().filter(|method| {
+        method.original_declaration.as_ref() == Some(declaration)
+            && !method.inherited_contract && !method.is_static && method.java_name == name
+            && method.method_type_params.is_empty()
+            && method.params.len() == args.len()
+            && method.owner_type_params.len() == receiver_args.len()
+    });
+    let method = exact.next()?;
+    if exact.next().is_some() || receiver_args.iter().any(|arg| matches!(arg, JavaType::Wildcard(_))) {
+        return None;
+    }
+    let substitutions = receiver_type_substitutions(method, Some(&receiver_actual), symbols);
+    let targets = args.iter().zip(&method.params).map(|(arg, formal)| {
+        let Expr::New { ty: JavaType::Named { name, .. }, infer_type_arguments: true, qualifier: None, body: None, .. } = arg
+        else { return None; };
+        let expected = substitute_method_type_variables(&formal.ty, &substitutions);
+        let JavaType::Named { name: expected_name, args: expected_args } =
+            crate::types::without_nullable(&expected)
+        else { return None; };
+        let constructed_owner = symbols.source_type_name_in_body(name, lexical_owner, env)?;
+        let expected_owner = symbols.current_original_type_owner(expected_name)?;
+        (constructed_owner == expected_owner && !expected_args.is_empty()).then_some(expected)
+    }).collect::<Vec<_>>();
+    targets.iter().any(Option::is_some).then_some((method, targets))
+}
+
 fn source_receiver_type(
     receiver: &Expr,
     current_type: &str,
@@ -10562,6 +10665,7 @@ pub(crate) fn select_scoped_instance_method<'a>(
         .enumerate()
         .map(|(index, method)| MethodSymbol {
             inherited_contract: method.modifiers.contains(&Modifier::InheritedContract),
+            original_declaration: None,
             declaring_type: lexical_owner.to_string(),
             owner_type_params: Vec::new(),
             owner_type_param_bounds: Vec::new(),
@@ -10986,7 +11090,7 @@ fn source_interface_object_members(
             JavaType::Named{name:receiver_owner.into(),args:vec![]}))))]},
         _=>return Vec::new(),
     };
-    let native=MethodSymbol{inherited_contract:false,declaring_type:object.into(),owner_type_params:Vec::new(),owner_type_param_bounds:Vec::new(),
+    let native=MethodSymbol{inherited_contract:false,original_declaration:None,declaring_type:object.into(),owner_type_params:Vec::new(),owner_type_param_bounds:Vec::new(),
         method_type_params:Vec::new(),method_type_param_bounds:Vec::new(),java_name:name.into(),rust_name:crate::parser::to_snake_case(name),params,return_type,is_static:false,declared_throws:Vec::new()};
     // An actual source redeclaration owns its erased slot. Other overloads stay
     // alongside Object's declaration and use the ordinary JLS selector below.

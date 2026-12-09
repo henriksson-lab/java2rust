@@ -22603,6 +22603,32 @@ fn collect_type_signature_constraints(
                                 facts,
                                 declared_source_types,
                             );
+                        // A public constructor that only retains an interface
+                        // reference accepts Java null at this boundary. The
+                        // later field invocation, if reached, performs its
+                        // own checked dereference.
+                        if signature_member_api_boundary_policy(&ctor.modifiers).public_api()
+                            && representations.is_some_and(|plan| {
+                                matches!(plan.representation_for(&param.ty),
+                                    crate::representation::ObjectRepresentation::DynTrait { .. })
+                            })
+                            && usage.source_constructor_usage(ty, ctor)
+                                .and_then(|usage| usage.binding_facts_for_param(param))
+                                .is_some_and(|binding| {
+                                    binding.uses().iter().any(|use_site| {
+                                        matches!(use_site, BindingUse::StoredInField { field_name }
+                                            if target_constructor_param_initializes_field(
+                                                ctor, &param.source_name, field_name))
+                                    }) && binding.uses().iter().all(|use_site| {
+                                        matches!(use_site, BindingUse::StoredInField { .. } | BindingUse::ContentRead)
+                                    })
+                                })
+                        {
+                            push_unique_signature_constraints(
+                                &mut constraints,
+                                &[SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull)],
+                            );
+                        }
                         if representations
                             .is_some_and(|plan| plan.uses_erased_producer_result(&param.ty))
                         {

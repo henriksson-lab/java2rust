@@ -206,6 +206,7 @@ pub(super) fn resolve(
     }
     let native = MethodSymbol {
         inherited_contract: false,
+        original_declaration: None,
         declaring_type: "java.lang.Object".into(),
         owner_type_params: vec![],
         owner_type_param_bounds: vec![],

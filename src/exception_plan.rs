@@ -2688,6 +2688,34 @@ fn block_has_unhandled_retained_iteration(
     let learn = |stmt: &Stmt, env: &mut crate::expr_shape::ShapeEnv| {
         crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, signatures, Some(ctx));
     };
+    let executes_retained_consumer = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
+        let Expr::Call {
+            receiver: Some(receiver),
+            name,
+            args,
+            ..
+        } = expr
+        else {
+            return false;
+        };
+        if name != "forEach" || args.len() != 1 {
+            return false;
+        }
+        let shape = crate::expr_shape::infer_expr_shape_with_context(receiver, env, ctx);
+        crate::call_plan::retained_native_iteration_element_type(&shape, facts).is_some()
+    };
+    if block_has_unhandled_expression_effect(
+        body,
+        env,
+        &ExpressionEffect {
+            expression: &executes_retained_consumer,
+            // A compiled Consumer can propagate an arbitrary Java failure.
+            handles: &|catches| catches_intrinsic_exception(catches, "Throwable"),
+            learn: Some(&learn),
+        },
+    ) {
+        return true;
+    }
     for thrown in [
         "ConcurrentModificationException",
         "NoSuchElementException",
