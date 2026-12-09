@@ -8,17 +8,17 @@ external production dependencies or runtime resources.
 
 The six explicit original declarations have these Native dispositions.
 
-  CharsetDecoders: emitted class and class initialization.
-  CharsetDecoders.<init>()V: source-private constructor emitted as new.
-  CharsetDecoders.toCharsetDecoder(CharsetDecoder): preserves a supplied
+  CharsetDecoders has an emitted class and class initialization.
+  The source-private CharsetDecoders.<init>()V is emitted as new.
+  CharsetDecoders.toCharsetDecoder(CharsetDecoder) preserves a supplied
   handle or allocates a fresh default decoder on demand.
-  CharsetEncoders: emitted class and class initialization.
-  CharsetEncoders.<init>()V: source-private constructor emitted as new.
-  CharsetEncoders.toCharsetEncoder(CharsetEncoder): preserves a supplied
+  CharsetEncoders has an emitted class and class initialization.
+  The source-private CharsetEncoders.<init>()V is emitted as new.
+  CharsetEncoders.toCharsetEncoder(CharsetEncoder) preserves a supplied
   handle or allocates a fresh default encoder on demand.
-  CharsetEncoders.toCharsetEncoder(CharsetEncoder,Supplier): invokes
-  the supplier lazily with correct Java null and exception behavior.
-  package-info.java: metadata recorded in the source/status census.
+  CharsetEncoders.toCharsetEncoder(CharsetEncoder,Supplier) invokes
+  the supplier lazily with Java null and exception behavior.
+  The source/status census records package-info.java as metadata.
 
 The production-only and extended observer closures both generated and
 compiled in Native mode. The nine-row independent JDK 19 comparison

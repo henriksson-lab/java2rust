@@ -20,28 +20,28 @@ The verifier checked the compiled Native dependencies and ELF linkage
 independently of the Java oracle.
 
 PureJavaCrc32 (9 declarations)
-  Class: owning Native PureJavaCrc32 reference and source state.
-  T [I: source table initialized once and reached through __static_T.
-  crc I: per-instance state.
-  <init>()V: new, including the lexical resetCrc call.
-  resetCrc()V: lexical reset_crc and the owning companion used by new.
-  getValue()J: get_value returns an unsigned 32-bit value in a Java long.
-  reset()V: reset and the owning companion.
-  update(I)V: update_int and the owning companion, taking the low byte.
-  update([BII)V: update_byte_array_int_int and the owning companion.
+  The class has an owning Native reference and source state.
+  T [I is initialized once and reached through __static_T.
+  crc I is per-instance state.
+  <init>()V uses new and calls the lexical resetCrc.
+  resetCrc()V uses reset_crc and the owning companion used by new.
+  getValue()J uses get_value to return an unsigned 32-bit Java long value.
+  reset()V uses reset and the owning companion.
+  update(I)V uses update_int and the owning companion with the low byte.
+  update([BII)V uses update_byte_array_int_int and the owning companion.
 
 PureJavaCrc32C (16 declarations)
-  Class: owning Native PureJavaCrc32C reference and source state.
+  The class has an owning Native reference and source state.
   T8_0_START, T8_1_START, T8_2_START, T8_3_START, T8_4_START,
-  T8_5_START, T8_6_START, T8_7_START, all I: eight exact associated
-  constants at the original 256-entry intervals.
-  T [I: source table initialized once and reached through __static_T.
-  crc I: per-instance state.
-  <init>()V: new, preserving reset dispatch for compiled subclasses.
-  getValue()J: get_value returns an unsigned 32-bit value in a Java long.
-  reset()V: reset and the owning companion.
-  update(I)V: update_int and the owning companion, taking the low byte.
-  update([BII)V: update_byte_array_int_int and the owning companion.
+  T8_5_START, T8_6_START and T8_7_START are the eight I constants at
+  the original 256-entry intervals.
+  T [I is initialized once and reached through __static_T.
+  crc I is per-instance state.
+  <init>()V uses new and preserves reset dispatch for compiled subclasses.
+  getValue()J uses get_value to return an unsigned 32-bit Java long value.
+  reset()V uses reset and the owning companion.
+  update(I)V uses update_int and the owning companion with the low byte.
+  update([BII)V uses update_byte_array_int_int and the owning companion.
 
 package-info.java is retained as package metadata. Inherited Checksum
 JDK defaults are additional reachable entry points. For a compiled
