@@ -24,6 +24,7 @@ pub(crate) enum TypeTransportStep {
 pub(crate) struct OwnedClassTypeMask {
     schema: JavaType,
     class_name: Option<String>,
+    class_module: Option<String>,
     source_target: Option<crate::java_ir::SourceTypeNames>,
     children: Vec<(TypeTransportStep, OwnedClassTypeMask)>,
 }
@@ -31,6 +32,11 @@ impl OwnedClassTypeMask {
     pub(crate) fn canonical_class_name(&self, current: &JavaType) -> Option<&str> {
         (current == &self.schema && matches!(current, JavaType::Named { .. }))
             .then_some(self.class_name.as_deref())
+            .flatten()
+    }
+    pub(crate) fn bootstrap_class_name(&self, current: &JavaType) -> Option<&str> {
+        (self.class_module.as_deref() == Some("java.base"))
+            .then(|| self.canonical_class_name(current))
             .flatten()
     }
     pub(crate) fn source_target(
@@ -203,6 +209,7 @@ fn mask(
     let mut result = OwnedClassTypeMask {
         schema: current.clone(),
         class_name: None,
+        class_module: None,
         source_target: None,
         children: Vec::new(),
     };
@@ -215,10 +222,10 @@ fn mask(
             JavaType::Named { name, args },
             G::Declared {
                 binary_name,
+                module,
                 origin,
                 enclosing: None,
                 arguments,
-                ..
             },
         ) if raw_args.len() == args.len() && args.len() == arguments.len() => {
             match origin {
@@ -234,6 +241,7 @@ fn mask(
                         return None;
                     }
                     result.class_name = Some(binary_name.clone());
+                    result.class_module = Some(module.clone());
                 }
                 OriginalSelectedTypeOrigin::Source => {
                     if name != raw_name {

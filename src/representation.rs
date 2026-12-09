@@ -392,6 +392,44 @@ pub(crate) fn plan_representations_with_prepared_source_aliases(
         let proof = crate::source_callback_erasure::SourceProducerDeclaration::capture(program, ty)?;
         Some((ty.name.clone(), proof))
     }).collect();
+    if let Some(source) = source {
+        use crate::original_java_authority::OriginalHierarchySelectedOwner::Source;
+        let forwarded = all_types(program).into_iter().filter_map(|child| {
+            if child.kind != TypeKind::Interface || child.type_params.len() != 1 {
+                return None;
+            }
+            let mut parents = child.extends.iter().chain(&child.implements);
+            let JavaType::Named { name, args } = crate::parser::parse_hierarchy_type(parents.next()?) else {
+                return None;
+            };
+            if parents.next().is_some()
+                || !matches!(args.as_slice(), [JavaType::Named { name, args }]
+                    if name == &child.type_params[0] && args.is_empty())
+            {
+                return None;
+            }
+            let Source { canonical, binary, declaration } =
+                source.original_forwarded_interface_parent(program, child.source_names.as_ref()?)?
+            else {
+                return None;
+            };
+            plan.current_source_owner_in_program(&child.name, facts, program)?;
+            let parent = plan.current_source_declaration_in_program(&name, facts, program)?;
+            let names = parent.source_names.as_ref()?;
+            if &names.canonical != canonical || &names.binary != binary
+                || names.original_declaration.as_ref() != Some(declaration)
+            {
+                return None;
+            }
+            let parent = plan.source_producer_declaration(parent, program, facts)?;
+            if !parent.has_default_method_backend(facts) { return None; }
+            let proof = crate::source_callback_erasure::SourceProducerDeclaration::capture_forwarded(
+                program, child, parent,
+            )?;
+            proof.has_default_method_backend(facts).then(|| (child.name.clone(), proof))
+        }).collect::<Vec<_>>();
+        plan.source_producer_declarations.extend(forwarded);
+    }
     // Uniform SOURCE producer transport includes raw/wildcard and callback
     // implementations. The earlier closed-world existential inventory sees
     // only named implementors and cannot represent lambda/method-reference
@@ -2597,6 +2635,15 @@ impl RepresentationPlan {
         let proof = self.source_producer_declarations.get(owner)?;
         if self.prepared_source_aliases.iter().any(|(alias, selected)| selected.as_deref() == Some(owner)
             && source_owner_spelling_has_selected_override(alias, owner, facts)) { return None; }
+        if let Some(parent) = proof.parent() {
+            let parent_proof = self.source_producer_declaration_for_name(&parent.name, facts)?;
+            if !parent_proof.matches_current(parent)
+                || !parent_proof.has_default_method_backend(facts)
+                || !proof.has_default_method_backend(facts)
+            {
+                return None;
+            }
+        }
         self.matches_current_source_identity(proof.declaration(), facts).then_some(proof)
     }
 
@@ -2608,6 +2655,11 @@ impl RepresentationPlan {
         let declaration = current.next()?;
         if current.next().is_some() || declaration != interface { return None; }
         let proof = self.source_producer_declaration_for_name(&interface.name, facts)?;
+        if let Some(parent) = proof.parent()
+            && self.current_source_declaration_in_program(&parent.name, facts, program) != Some(parent)
+        {
+            return None;
+        }
         proof.matches_current(declaration).then_some(proof)
     }
 

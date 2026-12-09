@@ -611,7 +611,7 @@ pub(super) fn materialize_string_object_cast_source(
     if produced.optional_element_type().is_some() {
         erased.java_ty = crate::types::nullable_java_type(erased.java_ty);
     }
-    let factory = source_producer_bridge_canonical_factory(&produced, &erased, ctx)?;
+    let factory = source_producer_bridge_canonical_factory(&produced, &erased, None, ctx)?;
     let convert =
         |value| function_call_projection(RustExpr::raw_leaf(factory.clone()), vec![value]);
     let value = if produced.optional_element_type().is_some() {

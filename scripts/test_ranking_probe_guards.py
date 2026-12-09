@@ -24,15 +24,18 @@ class RankingProbeGuards(unittest.TestCase):
             callers = self.directory(probe)
             callers.mkdir(parents=True, exist_ok=True)
             simple = name.rsplit('.', 1)[-1]
-            if probe == 'codec-hex':
-                (callers / (simple + '.java')).write_bytes(
-                    (SCRIPT.parent / 'corpus-observers/CodecHexOracle.java').read_bytes())
+            java = simple + '.java'
+            if probe in VERIFIER.CODEC_HEX_PROBES or probe == 'text-levenshtein':
+                (callers / java).write_bytes((SCRIPT.parent / 'corpus-observers' / java).read_bytes())
             else:
-                (callers / (simple + '.java')).write_text('class ' + simple + ' {}\n')
-            (callers / rust).write_text('fn main() {}\n')
+                (callers / java).write_text('class ' + simple + ' {}\n')
+            if probe == 'text-levenshtein':
+                (callers / rust).write_bytes((SCRIPT.parent / 'corpus-observers' / rust).read_bytes())
+            else:
+                (callers / rust).write_text('fn main() {}\n')
 
     def directory(self, probe):
-        if probe in ('codec-binary', 'codec-hex'):
+        if probe in VERIFIER.CODEC_HEX_PROBES or probe in ('codec-binary', 'text-levenshtein'):
             return self.repo / 'scripts/corpus-observers'
         return (self.repo / 'tests/corpus/rng/client-api-acceptance'
                 if probe in ('rng-scalar', 'rng-stream', 'rng-provider') else self.callers)
@@ -59,11 +62,18 @@ class RankingProbeGuards(unittest.TestCase):
             result['original_declarations']['input_count'] = 10
             result['original_declarations']['counts']['production'] = dict(type=7, field=13, constructor=8, method=15)
             result['pipeline_summary']['files'] = '10'
-        if probe == 'codec-hex':
+        if probe in VERIFIER.CODEC_HEX_PROBES:
             result['sources'] = {name: {} for name in VERIFIER.CODEC_HEX_SOURCES}
             result['original_declarations']['input_count'] = 11
             result['original_declarations']['counts']['production'] = dict(type=8, field=13, constructor=12, method=32)
+            result['original_declarations']['counts']['observer'] = dict(VERIFIER.CODEC_HEX_OBSERVER_COUNTS[java.name])
             result['pipeline_summary']['files'] = '11'
+        if probe == 'text-levenshtein':
+            result['sources'] = {name: {} for name in VERIFIER.TEXT_LEVENSHTEIN_SOURCES}
+            result['original_declarations']['input_count'] = 7
+            result['original_declarations']['counts']['production'] = dict(type=5, field=8, constructor=5, method=20)
+            result['original_declarations']['counts']['observer'] = dict(type=2, field=5, constructor=1, method=10)
+            result['pipeline_summary']['files'] = '7'
         return result
 
     def select(self, packet, probe):
@@ -140,6 +150,28 @@ class RankingProbeGuards(unittest.TestCase):
                 packet['extensions']['acceptance/org.apache.commons.rng.ClientApiProviderOracle.java'] = row
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 self.select(packet, 'rng-provider')
+
+    def test_levenshtein_requires_fixed_java_observer_and_rust_bootstrap(self):
+        probe = 'text-levenshtein'
+        directory = self.directory(probe)
+        packet = self.packet(probe)
+        java = directory / 'CommonsTextLevenshteinOracle.java'
+        rust = directory / 'commons_text_levenshtein.rs'
+        self.assertEqual(self.select(packet, probe),
+                         ('CommonsTextLevenshteinOracle', java, rust, 'TEXT_LEVENSHTEIN2293'))
+        for source in (java, rust):
+            with self.subTest(source=source):
+                original = source.read_bytes()
+                changed = original + b'\n'
+                source.write_bytes(changed)
+                if source == java:
+                    relative = 'acceptance/' + java.name
+                    (self.base / 'staged' / relative).write_bytes(changed)
+                    packet['extensions'][relative]['sha256'] = VERIFIER.sha(java)
+                with self.assertRaisesRegex(RuntimeError, 'Fixed Levenshtein caller bytes differ'):
+                    self.select(packet, probe)
+                source.write_bytes(original)
+                packet = self.packet(probe)
 
     def test_matrix_remains_production_only(self):
         with self.assertRaises(RuntimeError):

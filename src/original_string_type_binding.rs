@@ -1956,7 +1956,7 @@ pub(crate) struct OriginalTypeCensusReceipt {
     // These are not instantiated parent/item/body/backend certificates.
     parent_owners: Vec<OriginalParentDeclarationOwner>,
     // General javac-selected superclass roots; distinct from Spliterator binding.
-    superclass_owners: Vec<OriginalSelectedSuperclassOwner>,
+    extends_owners: Vec<OriginalSelectedExtendsOwner>,
     class_literals: Option<Vec<PreparedClassLiteralIdentity>>,
     constructor_selections: Option<crate::original_java_authority::PreparedOriginalConstructorSelections>,
     method_selections: Option<crate::original_java_authority::PreparedOriginalMethodSelections>,
@@ -2013,30 +2013,46 @@ impl PreparedClassLiteralIdentity {
     }
 }
 #[derive(Debug)]
-struct OriginalSelectedSuperclassOwner {
+struct OriginalSelectedExtendsOwner {
     names: SourceTypeNames,
     parent_count: usize,
+    forwards_interface_binder: bool,
     // None is a captured decline, never permission to re-infer a leaf name.
     selected: Option<crate::original_java_authority::OriginalHierarchySelectedOwner>,
 }
 
-fn capture_raw_selected_superclass_owners(
+fn capture_raw_selected_extends_owners(
     units: &[(&mut Program, &str)],
     owners: Option<&std::sync::Arc<crate::original_java_authority::VerifiedOriginalHierarchyOwners>>,
-) -> Vec<OriginalSelectedSuperclassOwner> {
+) -> Vec<OriginalSelectedExtendsOwner> {
     use crate::original_java_authority::OriginalHierarchyRelation;
     let inputs = units.iter().map(|(unit, _)| (**unit).clone()).collect::<Vec<_>>();
     let scope = owners.and_then(|owners| owners.prepare_captured_units(&inputs));
     fn visit(unit: &Program, ty: &TypeDecl,
         scope: Option<&crate::original_java_authority::PreparedOriginalHierarchyOwners>,
-        out: &mut Vec<OriginalSelectedSuperclassOwner>) {
-        if ty.kind == TypeKind::Class && let Some(written) = &ty.extends
+        out: &mut Vec<OriginalSelectedExtendsOwner>) {
+        let parent = ty.extends.as_ref().or_else(|| {
+            (ty.kind == TypeKind::Interface && ty.implements.len() == 1)
+                .then(|| &ty.implements[0])
+        });
+        if matches!(ty.kind, TypeKind::Class | TypeKind::Interface)
+            && let Some(written) = parent
             && let Some(names) = &ty.source_names
         {
-            let selected = scope.and_then(|scope| scope.selected_owner(unit, ty,
-                OriginalHierarchyRelation::Extends, 0, &crate::parser::parse_hierarchy_type(written))).cloned();
-            out.push(OriginalSelectedSuperclassOwner { names: names.clone(),
-                parent_count: 1 + ty.implements.len(), selected });
+            let parent_count = ty.extends.iter().chain(&ty.implements).count();
+            let written = crate::parser::parse_hierarchy_type(written);
+            let forwards_interface_binder = ty.kind == TypeKind::Interface
+                && parent_count == 1
+                && ty.type_params.len() == 1
+                && matches!(&written, JavaType::Named { args, .. }
+                    if matches!(args.as_slice(), [JavaType::Named { name, args }]
+                        if name == &ty.type_params[0] && args.is_empty()));
+            if ty.kind == TypeKind::Class || forwards_interface_binder {
+                let selected = scope.and_then(|scope| scope.selected_owner(unit, ty,
+                    OriginalHierarchyRelation::Extends, 0, &written)).cloned();
+                out.push(OriginalSelectedExtendsOwner { names: names.clone(),
+                    parent_count, forwards_interface_binder, selected });
+            }
         }
         for member in &ty.members { if let Member::Type(child) = member { visit(unit, child, scope, out); } }
     }
@@ -2249,8 +2265,20 @@ impl PreparedOriginalTypeUnits {
                 }).sum::<usize>()).sum()
         }
         if self.inputs.iter().map(|unit| count(&unit.types, names, parent_count)).sum::<usize>() != 1 { return None; }
-        let mut records = self._census.superclass_owners.iter().filter(|record|
-            &record.names == names && record.parent_count == parent_count);
+        let mut records = self._census.extends_owners.iter().filter(|record|
+            &record.names == names && record.parent_count == parent_count && !record.forwards_interface_binder);
+        let record = records.next()?;
+        if records.next().is_some() { return None; }
+        record.selected.as_ref()
+    }
+
+    /// Direct javac-selected parent of an interface whose original parent
+    /// argument forwards its sole declaration binder.
+    pub(crate) fn original_forwarded_interface_parent(
+        &self, names: &SourceTypeNames,
+    ) -> Option<&crate::original_java_authority::OriginalHierarchySelectedOwner> {
+        let mut records = self._census.extends_owners.iter().filter(|record|
+            &record.names == names && record.forwards_interface_binder);
         let record = records.next()?;
         if records.next().is_some() { return None; }
         record.selected.as_ref()
@@ -2453,7 +2481,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     // Raw owner selection precedes mutation. The existing atomic raw-census
     // validator below must succeed before any captured record can escape.
     let parent_owners=capture_raw_parent_declaration_owners(units,hierarchy_owners.as_ref());
-    let superclass_owners=capture_raw_selected_superclass_owners(units,hierarchy_owners.as_ref());
+    let extends_owners=capture_raw_selected_extends_owners(units,hierarchy_owners.as_ref());
     let pending = crate::original_java_authority::bind_original_raw_units(
         units, binding, class_literals.as_ref().ok().and_then(|rows| rows.as_deref()),
     );
@@ -2503,7 +2531,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     }).collect();
     let bound_units = units.iter().map(|(program, source)|
         ((**program).clone(), (*source).to_owned())).collect();
-    Ok(OriginalTypeCensusReceipt { frames, source_constants, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, superclass_owners, class_literals, constructor_selections, method_selections, field_selections, member_type_transports })
+    Ok(OriginalTypeCensusReceipt { frames, source_constants, raw_value_origin_policies, bound_units: Some(bound_units), hierarchy_owners, parent_owners, extends_owners, class_literals, constructor_selections, method_selections, field_selections, member_type_transports })
 }
 /// Exact namespace assembly used by the owning translation entry point.
 #[derive(Debug, Clone, Copy)]

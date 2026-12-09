@@ -1,4 +1,82 @@
 use super::*;
+
+#[test]
+fn original_generic_producer_parent_retains_the_forwarded_result_binder() {
+    let batch = native_path_original_contracts::prepared_original_batch(vec![
+        ("p/Parent.java", "package p; public interface Parent<T> { T apply(CharSequence text); }"),
+        ("q/Child.java", "package q; import p.Parent; public interface Child<R> extends Parent<R> { R apply(CharSequence text); }"),
+        ("q/Other.java", "package q; import p.Parent; public interface Other<R> extends Parent<String> { String apply(CharSequence text); }"),
+        ("q/Caller.java", "package q; class Caller { static Integer run(Child<Integer> child) { return child.apply(\"x\"); } }"),
+    ]);
+    let (ctx, _, _) = native_path_original_contracts::prepared_batch_method(batch, "q.Caller", "run");
+    let program = ctx.support_local_type_program;
+    let find = |name| program.types.iter().find(|ty| {
+        ty.source_names.as_ref().is_some_and(|names| names.canonical == name)
+    }).unwrap();
+    let child = find("q.Child");
+    let parent = find("p.Parent");
+    let proof = ctx.representations.source_producer_declaration(child, program, ctx.facts)
+        .expect("exact original parent and forwarded result binder");
+    assert_eq!(proof.parent(), Some(parent));
+    assert!(ctx.representations.source_producer_declaration(find("q.Other"), program, ctx.facts).is_none());
+    let mut stale = program.clone();
+    let parent = stale.types.iter_mut().find(|ty| ty.name == parent.name).unwrap();
+    let Member::Method(method) = &mut parent.members[0] else { panic!("original SAM"); };
+    method.return_type = JavaType::String;
+    assert!(ctx.representations.source_producer_declaration(child, &stale, ctx.facts).is_none());
+}
+
+#[test]
+fn source_producer_result_reuses_the_boxed_integer_header_factory() {
+    let ctx = tests::lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
+    let mut target = RustSlotShape::for_storage(crate::types::nullable_java_type(
+        crate::parser::parse_type("java.lang.Object"),
+    ));
+    target.erased_reference_storage.require_canonical_at(&[]);
+    target.nominal_java_ty = Some(crate::parser::parse_type("R"));
+    let boxed = crate::parser::parse_type("java.lang.Integer");
+    for payload in [boxed.clone(), crate::types::nullable_java_type(boxed)] {
+        let actual = RustSlotShape::for_storage(payload);
+        assert_eq!(
+            source_producer_bridge_canonical_factory(&actual, &target, None, ctx).as_deref(),
+            Some("JavaErasedValue::from_java_boxed_integer_with_object_equals"),
+        );
+    }
+}
+
+#[test]
+fn source_producer_uses_its_original_boxed_return_without_a_direct_caller() {
+    let batch = native_path_original_contracts::prepared_original_batch(vec![(
+        "BoxedProducer.java",
+        r#"
+interface Producer<R> { R apply(CharSequence input); }
+class BoxedProducer implements Producer<Integer> {
+    public Integer apply(CharSequence input) { return input.length(); }
+}
+"#,
+    )]);
+    let (ctx, _, method) =
+        native_path_original_contracts::prepared_batch_method(batch, "BoxedProducer", "apply");
+    let owner = ctx.program.types.iter().find(|ty| ty.name == "BoxedProducer").unwrap();
+    let actual = ctx.signatures.required_method_signature(owner, method).return_shape().unwrap();
+    assert_eq!(
+        emit::emit_type(&rust_type_for_slot_with_facts_and_representations(actual, ctx.facts, ctx.representations)),
+        "JavaBoxedInteger",
+    );
+    let mut target = RustSlotShape::for_storage(crate::parser::parse_type("java.lang.Object"));
+    target.erased_reference_storage.require_canonical_at(&[]);
+    assert_eq!(
+        source_producer_bridge_canonical_factory(actual, &target, Some((owner, method)), ctx).as_deref(),
+        Some("JavaErasedValue::from_java_boxed_integer_with_object_equals"),
+    );
+    let mut detached = method.clone();
+    detached.return_type = JavaType::String;
+    assert!(
+        original_source_producer_bootstrap_return(owner, &detached, ctx).is_none(),
+        "a changed method must not reuse original result type authority",
+    );
+}
+
 fn method<'a>(rust:&'a str,name:&str)->&'a str {
     let owner=rust.split("impl P {").nth(1).expect("actual source owner");
     let start=owner.find(&format!("pub fn {name}")).expect("source consumer");

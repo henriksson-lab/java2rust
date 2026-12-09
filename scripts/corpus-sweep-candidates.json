@@ -177,6 +177,28 @@
       "baseline_evidence": ".tmp/commons-sweep/s1/entry-commons-io-2.16.1/translation-driver.log"
     },
     {
+      "id": "commons-text-levenshtein-1.12.0",
+      "checkout": ".tmp/corpus-sweep-candidates/commons-text-1.12.0",
+      "repository": "https://github.com/apache/commons-text.git",
+      "tag": "rel/commons-text-1.12.0",
+      "commit": "2c2d0818b0540c59f055f5174db51d0574af46da",
+      "source_files": [
+        "src/main/java/org/apache/commons/text/similarity/LevenshteinDistance.java",
+        "src/main/java/org/apache/commons/text/similarity/LevenshteinDetailedDistance.java",
+        "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+        "src/main/java/org/apache/commons/text/similarity/EditDistance.java",
+        "src/main/java/org/apache/commons/text/similarity/SimilarityScore.java",
+        "src/main/java/org/apache/commons/text/similarity/package-info.java"
+      ],
+      "own_files": 6,
+      "closure_files": 6,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "ISO-8859-1",
+      "scope": "Complete LevenshteinDistance and LevenshteinDetailedDistance classes, their shared result and interface declarations, and package metadata",
+      "translator_baseline": "reviewed-native-six-file-delivery; see docs/commons-text-levenshtein-native-delivery.md"
+    },
+    {
       "id": "commons-codec-binary-1.17.1",
       "checkout": ".tmp/corpus-sweep-candidates/commons-codec-1.17.1",
       "repository": "https://github.com/apache/commons-codec.git",

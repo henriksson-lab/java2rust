@@ -2632,6 +2632,12 @@ pub fn borrowed_element_recovery_policy_with_effective_facts(
         } else {
             BorrowedElementRecoveryPolicy::StringViewToOwned
         }
+    } else if facts.native_boxed_number_primitive(&element_shape.java_ty).is_some() {
+        BorrowedElementRecoveryPolicy::CloneElements {
+            policy: CloneRecoveryPolicy::ProvenCloneCapability {
+                java_ty: element_shape.java_ty.clone(),
+            },
+        }
     } else if matches!(
         &element_shape.java_ty,
         JavaType::Named { name, .. } if crate::stdlib::boxed_primitive_type(name).is_some()
@@ -3687,6 +3693,24 @@ fn source_boxed_interface_upcast_policy(
     target: &RustSlotShape,
     facts: &FactSet,
 ) -> Option<DispatchCoercionPolicy> {
+    source_boxed_interface_upcast(actual, target, facts, None)
+}
+
+fn source_boxed_interface_upcast_policy_with_representations(
+    actual: &RustSlotShape,
+    target: &RustSlotShape,
+    facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+) -> Option<DispatchCoercionPolicy> {
+    source_boxed_interface_upcast(actual, target, facts, Some(representations))
+}
+
+fn source_boxed_interface_upcast(
+    actual: &RustSlotShape,
+    target: &RustSlotShape,
+    facts: &FactSet,
+    representations: Option<&crate::representation::RepresentationPlan>,
+) -> Option<DispatchCoercionPolicy> {
     let source_trait = match &actual.dispatch {
         DispatchShape::DynTrait { trait_name } | DispatchShape::BoxedDynTrait { trait_name } => {
             trait_name.as_str()
@@ -3739,25 +3763,117 @@ fn source_boxed_interface_upcast_policy(
         else {
             return false;
         };
-        dyn_trait_rust_abi_matches(
-            source_trait,
-            &actual.java_ty,
-            source_name,
-            &source_type,
-            facts,
-        ) && dyn_trait_rust_abi_matches(
-            target_trait,
-            &target.java_ty,
-            target_name,
-            &target_type,
-            facts,
-        )
+        // Verify the Java instantiation before applying producer erasure.
+        // Two different result arguments can share the Rust Object carrier.
+        let logical_arguments_match = representations.is_none_or(|representations| {
+            let producer_endpoint = representations
+                .has_source_producer_result_transport(&actual.java_ty)
+                || representations.has_source_producer_result_transport(&target.java_ty);
+            !producer_endpoint
+                || (source_interface_logical_types_match(
+                    &actual.java_ty, &source_type, facts, representations,
+                ) && source_interface_logical_types_match(
+                    &target.java_ty, &target_type, facts, representations,
+                ))
+        });
+        logical_arguments_match
+            && dyn_trait_rust_abi_matches(
+                source_trait, &actual.java_ty, source_name, &source_type, facts,
+            )
+            && dyn_trait_rust_abi_matches(
+                target_trait, &target.java_ty, target_name, &target_type, facts,
+            )
     });
     supported.then(|| DispatchCoercionPolicy::UpcastBoxedDynTrait {
-        source_trait: dyn_trait_rust_abi_path(source_trait, &actual.java_ty, facts),
-        target_trait: dyn_trait_rust_abi_path(target_trait, &target.java_ty, facts),
+        source_trait: source_interface_upcast_abi_path(
+            source_trait, &actual.java_ty, facts, representations,
+        ),
+        target_trait: source_interface_upcast_abi_path(
+            target_trait, &target.java_ty, facts, representations,
+        ),
         clone_source: actual.ownership != OwnershipShape::Owned,
     })
+}
+
+fn source_interface_logical_types_match(
+    left: &JavaType,
+    right: &JavaType,
+    facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+) -> bool {
+    use crate::java_ir::WildcardBound;
+    let (left, right) = (
+        crate::types::without_nullable(left),
+        crate::types::without_nullable(right),
+    );
+    if left == right {
+        return true;
+    }
+    match (left, right) {
+        (
+            JavaType::Named { name: left, args: left_args },
+            JavaType::Named { name: right, args: right_args },
+        ) => {
+            let source_owner =
+                |name: &str| representations.current_parsed_source_owner_with_facts(name, facts);
+            let same_owner = match (source_owner(left), source_owner(right)) {
+                (Some(left), Some(right)) => left == right,
+                (None, None) if left == right => true,
+                (None, None) => {
+                    // Broad external aliases match foreign owners by their
+                    // leaf spelling. Only an explicit platform alias is valid here.
+                    let (qualified, simple) = if left.starts_with("java.") {
+                        (left, right)
+                    } else {
+                        (right, left)
+                    };
+                    qualified.starts_with("java.")
+                        && !simple.contains('.')
+                        && qualified.rsplit('.').next() == Some(simple.as_str())
+                        && crate::stdlib::canonical_external_receiver_type_key(qualified)
+                            == simple.as_str()
+                        && EffectiveFacts::new(facts).allows_platform_hierarchy_fallback(qualified)
+                }
+                _ => false,
+            };
+            same_owner
+                && left_args.len() == right_args.len()
+                && left_args.iter().zip(right_args).all(|(left, right)| {
+                    source_interface_logical_types_match(left, right, facts, representations)
+                })
+        }
+        (JavaType::String, JavaType::Named { name, args })
+        | (JavaType::Named { name, args }, JavaType::String) => {
+            args.is_empty()
+                && matches!(name.as_str(), "String" | "java.lang.String")
+                && EffectiveFacts::new(facts).allows_platform_hierarchy_fallback(name)
+                && representations.current_parsed_source_owner_with_facts(name, facts).is_none()
+        }
+        (JavaType::Array(left), JavaType::Array(right))
+        | (
+            JavaType::Wildcard(Some(WildcardBound::Extends(left))),
+            JavaType::Wildcard(Some(WildcardBound::Extends(right))),
+        )
+        | (
+            JavaType::Wildcard(Some(WildcardBound::Super(left))),
+            JavaType::Wildcard(Some(WildcardBound::Super(right))),
+        ) => source_interface_logical_types_match(left, right, facts, representations),
+        _ => false,
+    }
+}
+
+fn source_interface_upcast_abi_path(
+    trait_name: &str,
+    java_ty: &JavaType,
+    facts: &FactSet,
+    representations: Option<&crate::representation::RepresentationPlan>,
+) -> String {
+    match representations {
+        Some(representations) => crate::slot_render::parameterized_dyn_trait_path(
+            trait_name, java_ty, &EffectiveFacts::new(facts), representations,
+        ),
+        None => dyn_trait_rust_abi_path(trait_name, java_ty, facts),
+    }
 }
 
 fn dyn_trait_rust_abi_matches(
@@ -5183,6 +5299,35 @@ pub fn shape_coercion_plan_with_facts(
 }
 
 impl ShapeCoercionPlan {
+    /// Keep a selected Java parent conversion on the same Rust ABI as the
+    /// actual source trait declaration and its boxed adapter.
+    fn complete_source_interface_upcast(
+        &mut self,
+        facts: &FactSet,
+        representations: &crate::representation::RepresentationPlan,
+    ) {
+        match &mut self.optional {
+            OptionalShapeCoercionPolicy::Wrap { element_plan, .. }
+            | OptionalShapeCoercionPolicy::Unwrap { element_plan, .. }
+            | OptionalShapeCoercionPolicy::MapElement { element_plan, .. } => {
+                element_plan.complete_source_interface_upcast(facts, representations);
+                return;
+            }
+            OptionalShapeCoercionPolicy::NoChange => {}
+        }
+        if !matches!(self.dispatch, DispatchCoercionPolicy::UpcastBoxedDynTrait { .. }) {
+            return;
+        }
+        let Some(dispatch) = source_boxed_interface_upcast_policy_with_representations(
+            &self.actual, &self.target, facts, representations,
+        ) else {
+            self.dispatch = unsupported_dispatch_coercion_policy(&self.actual, &self.target);
+            return;
+        };
+        self.dispatch = dispatch;
+        self.capture_target_boxed_dyn_trait_abi_with_representations(facts, Some(representations));
+    }
+
     pub(crate) fn may_throw_class_cast(&self) -> bool {
         self.dispatch.checked_cast_failure_policy().is_some()
             || match &self.optional {
@@ -5287,9 +5432,17 @@ impl ShapeCoercionPlan {
     }
 
     fn capture_target_boxed_dyn_trait_abi(&mut self, facts: &FactSet) {
+        self.capture_target_boxed_dyn_trait_abi_with_representations(facts, None);
+    }
+
+    fn capture_target_boxed_dyn_trait_abi_with_representations(
+        &mut self,
+        facts: &FactSet,
+        representations: Option<&crate::representation::RepresentationPlan>,
+    ) {
         self.target_boxed_dyn_trait_abi = match &self.target.dispatch {
-            DispatchShape::BoxedDynTrait { trait_name } => Some(dyn_trait_rust_abi_path(
-                trait_name, &self.target.java_ty, facts,
+            DispatchShape::BoxedDynTrait { trait_name } => Some(source_interface_upcast_abi_path(
+                trait_name, &self.target.java_ty, facts, representations,
             )),
             _ => None,
         };
@@ -6741,7 +6894,10 @@ pub fn plan_cast_conversion_from_actual(
     if same_java_type_cast_should_preserve_actual_shape(&actual, &target) {
         target = actual.clone();
     }
-    let coercion = shape_coercion_plan_with_facts(&actual, &target, facts);
+    let mut coercion = shape_coercion_plan_with_facts(&actual, &target, facts);
+    if let Some(representations) = ctx.representations() {
+        coercion.complete_source_interface_upcast(facts, representations);
+    }
     let semantics = java_cast_semantics_policy_with_facts(&actual, &target, &coercion, facts);
 
     CastConversionPlan::new(actual, target, semantics, coercion)
@@ -6848,6 +7004,29 @@ pub fn plan_slot_conversion(
 ) -> SlotExprConversionPlan {
     let conversion = slot_conversion_plan_with_facts(&actual, &slot, facts);
     SlotExprConversionPlan::new(actual, slot, conversion)
+}
+
+pub(crate) fn plan_slot_conversion_with_source_interface_upcasts(
+    actual: RustSlotShape,
+    slot: Slot,
+    facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+) -> SlotExprConversionPlan {
+    let mut plan = plan_slot_conversion(actual, slot, facts);
+    plan.conversion.complete_source_interface_upcast(facts, representations);
+    plan
+}
+
+impl SlotConversionPlan {
+    fn complete_source_interface_upcast(
+        &mut self,
+        facts: &FactSet,
+        representations: &crate::representation::RepresentationPlan,
+    ) {
+        if let Self::Shape(shape) = self {
+            shape.complete_source_interface_upcast(facts, representations);
+        }
+    }
 }
 
 pub fn slot_conversion_plan_with_facts(
@@ -7190,6 +7369,17 @@ pub fn plan_lowered_slot_conversion(
 ) -> LoweredSlotExprConversionPlan {
     let conversion = lowered_slot_conversion_plan_with_facts(actual, &slot, facts);
     LoweredSlotExprConversionPlan::new(actual.clone(), slot, conversion)
+}
+
+pub(crate) fn plan_lowered_slot_conversion_with_source_interface_upcasts(
+    actual: &LoweredType,
+    slot: Slot,
+    facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+) -> LoweredSlotExprConversionPlan {
+    let mut plan = plan_lowered_slot_conversion(actual, slot, facts);
+    plan.conversion.complete_source_interface_upcast(facts, representations);
+    plan
 }
 
 pub fn lowered_slot_conversion_plan_with_facts(
@@ -8283,6 +8473,20 @@ mod tests {
             &BorrowedElementRecoveryPolicy::CloneElements {
                 policy: CloneRecoveryPolicy::AuditRequired,
             }
+        );
+    }
+
+    #[test]
+    fn borrowed_numeric_wrapper_recovery_retains_the_original_header() {
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let element = RustSlotShape::for_storage(crate::parser::parse_type("java.lang.Integer"));
+        assert_eq!(
+            borrowed_element_recovery_policy(&element, &facts),
+            BorrowedElementRecoveryPolicy::CloneElements {
+                policy: CloneRecoveryPolicy::ProvenCloneCapability {
+                    java_ty: element.java_ty,
+                },
+            },
         );
     }
 

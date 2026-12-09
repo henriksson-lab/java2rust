@@ -396,6 +396,7 @@ pub struct SourceSymbols {
 pub(crate) struct CurrentPreparedSourceAliases<'a> {
     program: &'a Program,
     aliases: std::collections::BTreeMap<String, Option<String>>,
+    original: std::sync::Arc<crate::original_string_type_binding::PreparedOriginalTypeUnits>,
 }
 /// Structured reasons for the existing exact-current alias admission gates.
 /// This describes proof failure; it is never an alternative source of proof.
@@ -418,6 +419,13 @@ impl CurrentPreparedSourceAliases<'_> {
         -> Option<&std::collections::BTreeMap<String, Option<String>>>
     {
         std::ptr::eq(self.program, program).then_some(&self.aliases)
+    }
+
+    pub(crate) fn original_forwarded_interface_parent(
+        &self, program: &Program, names: &crate::java_ir::SourceTypeNames,
+    ) -> Option<&crate::original_java_authority::OriginalHierarchySelectedOwner> {
+        self.aliases_for(program)?;
+        self.original.original_forwarded_interface_parent(names)
     }
 }
 
@@ -576,7 +584,7 @@ impl SourceSymbols {
                 && ty.source_names.as_ref().is_some_and(|names| names.original_declaration.is_some())
                 && !used[*index])
         { return Err(Rejection::MissingOriginal { owner: missing.name.clone() }); }
-        Ok(CurrentPreparedSourceAliases { program: current, aliases })
+        Ok(CurrentPreparedSourceAliases { program: current, aliases, original: prepared.clone() })
     }
 
     /// Exact direct member TYPE bindings in the caller's lexical source frame.

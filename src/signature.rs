@@ -18862,6 +18862,18 @@ fn method_param_shape_constraints_with_declared_source_types_and_body_facts(
                         OwnershipShape::MutableBorrow,
                     )],
                 );
+            } else if binding.is_some_and(|binding| binding.uses().contains(&BindingUse::Mutated))
+                && !source_declared_type_name_shadows_external_receiver(
+                    &param.ty,
+                    declared_source_types,
+                )
+                && simple_type_param_name(&param.ty)
+                    .is_none_or(|name| !type_env.is_type_parameter_name(name))
+                && EffectiveFacts::new(facts).native_sequence_reference_carrier(&param.ty)
+            {
+                // A reassigned sequence parameter must keep the original
+                // reference when its new value came from a block-local binding.
+                push_unique_signature_constraints(&mut constraints, &owned_native_signature_constraints());
             } else if let Some(type_name) = java_type_name_for_signature_dispatch(&param.ty)
                 && signature_declared_type_has_parsed_source_capability(
                     &param.ty,
@@ -46200,6 +46212,49 @@ mod immutable_string_allocation_projection_contracts {
 #[cfg(test)]
 mod compound_write_signature_contracts {
     use super::*;
+
+    #[test]
+    fn rebound_native_sequence_parameters_own_their_references() {
+        let parsed = crate::parser::parse_java_source(
+            r#"class SequenceSwap {
+                private static int swapped(CharSequence left, CharSequence right) {
+                    if (left.length() > right.length()) {
+                        CharSequence saved = left;
+                        left = right;
+                        right = saved;
+                    }
+                    return right.length();
+                }
+                private static int read(CharSequence text) { return text.length(); }
+                static int run(CharSequence left, CharSequence right) {
+                    return swapped(left, right) + read(left);
+                }
+            }"#,
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program,
+            &facts,
+            &FactSet::default(),
+        );
+        let representations =
+            crate::representation::plan_representations(&resolved.program, &semantic.facts);
+        let plan = solve_signatures_with_facts(
+            &resolved.program,
+            &representations,
+            &semantic.usage,
+            &semantic.facts,
+        );
+        let method = |name| plan.methods.iter().find(|(key, _)| key.rust_name == name).unwrap().1;
+        for param in &method("swapped").params {
+            assert_eq!(param.shape.ownership, OwnershipShape::Owned, "{param:?}");
+            assert!(param.binding_mutable);
+        }
+        assert_eq!(method("read").params[0].shape.ownership, OwnershipShape::SharedBorrow);
+    }
 
     #[test]
     fn compound_writes_reach_actual_parameter_and_payload_signatures() {

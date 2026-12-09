@@ -1,0 +1,1937 @@
+{
+  "schema": "commons-text-levenshtein-native-declaration-review-v1",
+  "scope": "Pinned six-file corpus, linked source providers, and fixed observer cases",
+  "original_commit": "2c2d0818b0540c59f055f5174db51d0574af46da",
+  "source_encoding": "ISO-8859-1",
+  "build_time_oracle": "JDK 19.0.2 --release 8",
+  "resource_files": 0,
+  "java_production_dependencies": [],
+  "normal_producer_roles": {
+    "cli": {
+      "path": "/tmp/commons-text-levenshtein-build-20261208-r3/target/debug/new-java2rust",
+      "sha256": "feb5a9f2d76b2c8dd8d05b8429a18cb463298abc71919654151ab54df696065e"
+    },
+    "regular-rlib": {
+      "path": "/tmp/commons-text-levenshtein-build-20261208-r3/target/debug/libnew_java2rust.rlib",
+      "sha256": "ab63a3381a7a72b4db9870db3319762f57f1e1d4a470c2a726128040553a1b9d"
+    }
+  },
+  "evidence": {
+    "pre_repair_baseline": {
+      "path": "/tmp/commons-text-levenshtein-baseline-20261208-r1/RESULT.json",
+      "sha256": "bda6d1a5b1ba1694a6b75da5fa02231d5fbc7daf8254f5fde0961754ad6bff86"
+    },
+    "final_component": {
+      "path": "/data/henriksson/github/claude/new_java2rust/.tmp/commons-text-levenshtein-component-20261208-r3/RESULT.json",
+      "sha256": "7ba61f40089173e6615e7c45720027ca3557f23c40b16747ee27dbdfe20182bb"
+    },
+    "final_compile_and_strict_counter_receipt": {
+      "path": "/tmp/commons-text-levenshtein-baseline-20261208-r3/RESULT.json",
+      "sha256": "7498611a289321f13a4200c64b21a1a983c74207fc98fa2d9a57cbdfeec38937"
+    },
+    "native_oracle_comparison": {
+      "path": "/tmp/commons-text-levenshtein-parity-20261208-r3/RESULT.json",
+      "sha256": "7cb4276d398918c700805e9c0dfdc685729477901539b880cf5863c843cb3401"
+    },
+    "native_repeat": {
+      "path": "/tmp/commons-text-levenshtein-repeat-20261208-r3/RESULT.json",
+      "sha256": "f8823f1f847a8b8351833d0ae13f6fcf59d09c1ae56830b2689bafbd034e2920"
+    },
+    "original_declaration_census": {
+      "path": "/tmp/commons-text-levenshtein-baseline-20261208-r3/original-declarations.json",
+      "sha256": "d4417e9a214cf88206dc760d87905dd8f5dcba8e9dc281ed25d8565312027ed3"
+    },
+    "declaration_span_mapping": {
+      "path": "/data/henriksson/github/claude/new_java2rust/.tmp/commons-text-levenshtein-goal-20261208/r3-mapped-declarations.json",
+      "sha256": "a5d158d24513fa033a99f16b25107ebd983ef68c174cf9c0cd00e25bf2cfb85b"
+    },
+    "dispatch_span_mapping": {
+      "path": "/data/henriksson/github/claude/new_java2rust/.tmp/commons-text-levenshtein-goal-20261208/r3-dispatch-declarations.json",
+      "sha256": "039af1abce10dbbd67caabbd135b090104708a9e2788a603012cc880da22fc44"
+    },
+    "raw_marker_and_linked_style_review": {
+      "path": "/data/henriksson/github/claude/new_java2rust/.tmp/commons-text-levenshtein-goal-20261208/r3-linked-facade-inventory.json",
+      "sha256": "0fcf5f95a5021c26ecf98b2179be8c0a27cf0834b0ca6f0131cf4a8665c9dd57"
+    },
+    "observer_executable": {
+      "path": "/tmp/commons-text-levenshtein-parity-20261208-r3/target/debug/statistics-ranking-core-probe",
+      "sha256": "e023fff205d367888c0bf4054876846f156810b35d39cb9fbf6f805fe3521bda"
+    }
+  },
+  "exact_rows": 2293,
+  "stdout_sha256": "d69b7d587b9bfc1495aeaa4b92730f82bce8995ad06e7b1152b2aeb56b9d47c0",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "elf_needed": [
+    "libgcc_s.so.1",
+    "libm.so.6",
+    "libc.so.6",
+    "ld-linux-x86-64.so.2"
+  ],
+  "declaration_counts": {
+    "type": 5,
+    "method": 20,
+    "field": 8,
+    "constructor": 5
+  },
+  "production_ids_sha256": "eec703b856cd4396c1698b6d13dc8f109aefee96b9145fdfb03444ff052ea2c7",
+  "production_units": [
+    {
+      "file": "src/main/java/org/apache/commons/text/similarity/EditDistance.java",
+      "sha256": "5c077bb4e0c723d45d70fff59e82cf957e9756d87c16c0034d190756f82f9b8e",
+      "declaration_ids": [
+        "c088a7dc15b7b702621b4ba9e645788843daab0d9302015dfbe6192c7fdd044e",
+        "5a254b464a5965439e139ce05cfbd58ce6465655f4987241146fbcc4ffa2dda3"
+      ]
+    },
+    {
+      "file": "src/main/java/org/apache/commons/text/similarity/LevenshteinDetailedDistance.java",
+      "sha256": "2ec33b33874f02ebf1c731e8ee88790d2de2352601012355f2035d26ba66c678",
+      "declaration_ids": [
+        "ef694483c32f5c65bba233a8b7660b1a9c707e954240f0d6fcefd6e84534a00a",
+        "3f7f16e41a83cddfb598ef8e7ea969cafb25966c68ef0369885a398c5cbfdc0b",
+        "c8d8f46d128e5b01408833c6d012465ab5acf71b3b07fc693ea2ac45cac81392",
+        "eb64deb4133bf8a65d60e57b48910556fb80d55773d72a3eed2a178357b388f2",
+        "60cf2b014165ceed79ba959b812daf1cd7c0d41a725aad8984d2d6be0f0ccc6d",
+        "f8f607bb3a08d70f18928e3cbf7c6d871747d171e40ad9323985f3f24954713c",
+        "19ec0be35d8725683459ea4a32f8298a185921b280efff1afc62fa5e7ef0c497",
+        "cfbc8b05115dfb2d56986eb88965b20c3aa8d84d0db497e8af8873bb9043e56b",
+        "e48bd50601a7e423d26b7d1bda7a32598d65a998818e51af179c68d79852fa09",
+        "b96dd3e429168b2190ab3135d32ab0f9dc7f477bb216cf688bb3d6ec1efa6a0f",
+        "4f7b9c26bc59b6bd44de14193ef3beae6145307da54d7f5322e689d238c81392"
+      ]
+    },
+    {
+      "file": "src/main/java/org/apache/commons/text/similarity/LevenshteinDistance.java",
+      "sha256": "72c45925fa9770e0c433b0ba368c60f85d7804b862a87fcea13b329e2556dcc8",
+      "declaration_ids": [
+        "4e8a90e517b35f5c2acf8badae52e55b56605e3241ce0719729cad6cc015b223",
+        "c970d87256602ffb04c7195e57e3750c0130a470dfbd0405c8a51ee59f75ef09",
+        "7668548cf0ea82a6526b8a3ddda6243aaa52bdb3d6e08ebe0453dbdc9596b082",
+        "5db120da6183eb422f7e55c686d0b26d896024b2ac11b39d6795fe79287c93d5",
+        "733924e2fceb69163f59b9161974d7a393a8e037b29ddcd82110e043c56b7fa8",
+        "2f2fa0c3952c66741d22b40117b68c252f5f1a80d35e071775f4318e65843feb",
+        "e52e491ee4d310a2794abf6de40892280d3a7eee76e604a6aa4405126c436beb",
+        "28efcedf4e3b13545ab08647d2c9fedebc2608079475d78a13202a5088d10a15",
+        "672fc230f3d136d0f68adf282129943ddf6efb98b88e334493dba1c30214f98d",
+        "14c9554991d3be052d75e191d41e28e74172e14f1ee325dad79b0d729f58037b"
+      ]
+    },
+    {
+      "file": "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+      "sha256": "99ad54f493cbc906aafcee6908d9a97009c0d71e9471c453c484b35b572cf727",
+      "declaration_ids": [
+        "92a33876177bd556916d2d08a36e2228f7e010fa01bca4e93b15a5834152492f",
+        "ba6582b7ac33f9e08b6fe6196badf9de545d8733e94c2f9521d5b59991a6ee8c",
+        "6ab28ca097a0d7a95b93660c3c359f7c5c06a54eb0fd79af48f7996026c7e61b",
+        "3981a4381b24951746c3f9edcbf8fb2a098f5bae22a5994f0674d202de83f2aa",
+        "1e3e85a736624c4f0a7930b2f4699fc44b5e6a62da2187679ab89546fa8e705f",
+        "1c5914f38f38cf293ced5e992f9142e2cc3e3af8dae89c0e11724ae3fe174722",
+        "0c0e935daec0535bc5fe325e2393c6efc994948d404776bab6866bcaa7f762f7",
+        "c78192339a892d479c4ce8e4638c7b024e33a9daa601e89006dbea4cea027d18",
+        "f4c189c9f1f3450215819616ebecb8b7d8ca58f7f19b86aa3608390af58cf72e",
+        "84cd92e7ad490f1a853e25a0fcebeba51bce357ee2bb81d5661ff7a5f228371e",
+        "f4f0f1f7589f0bbb8ff0979a595e60d1db998a661a0740230dc5f78bf85a7036",
+        "4aff9dd4a3d953148a18930a15ddf933281d61ff3952948b889b7e22b8b99657",
+        "1fadf5e13e9f14c754f715be68b5da5274a3a4e3c9eb82e6fec5c24aaebd0f96"
+      ]
+    },
+    {
+      "file": "src/main/java/org/apache/commons/text/similarity/SimilarityScore.java",
+      "sha256": "9fc67b1e9e96ca174dd21c4c609be5277df062e9b21f34c92e02183a9af1a190",
+      "declaration_ids": [
+        "394cea13d8d4bf31f11854edf97b0d2156a0d7f932d1f34199bb8a1b722a50fa",
+        "17538e9355a81b59e16641ed33befcb23cdfe2560bd25baf999be767cb69cde0"
+      ]
+    },
+    {
+      "file": "src/main/java/org/apache/commons/text/similarity/package-info.java",
+      "sha256": "a0d4998fa3106a0fbd8b1eb0fb6588d01c7968e81dce8cdb21adc339458f3558",
+      "declaration_ids": []
+    }
+  ],
+  "production_declarations": [
+    {
+      "id_sha256": "c088a7dc15b7b702621b4ba9e645788843daab0d9302015dfbe6192c7fdd044e",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/EditDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.EditDistance",
+      "kind": "type",
+      "name": "EditDistance",
+      "erased_descriptor": "Lorg/apache/commons/text/similarity/EditDistance;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1920,
+        "end_utf16": 2257,
+        "start_line": 47,
+        "start_column_utf16": 1,
+        "sha256_utf8": "9b675acb9c8a84a4845253e331fdacc6e8e944f7b1905a97853adf953bdd7497"
+      },
+      "body_or_initializer_span": null,
+      "generated_mapping": [
+        {
+          "path": "src/generated/00002_EditDistance.rs",
+          "start_line": 210,
+          "end_line": 210,
+          "role": "exact owner declaration",
+          "sha256_utf8": "1fcfd87d85e73947837767b287fad475985a919693e116a4e7e8f2504bcce9d1",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "bc8264d3ff681230108985bda21bda8f981837423de722f257c25de137fe38e1"
+        }
+      ]
+    },
+    {
+      "id_sha256": "5a254b464a5965439e139ce05cfbd58ce6465655f4987241146fbcc4ffa2dda3",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/EditDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.EditDistance",
+      "kind": "method",
+      "name": "apply",
+      "erased_descriptor": "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/Object;",
+      "span": {
+        "valid": true,
+        "start_utf16": 2193,
+        "end_utf16": 2254,
+        "start_line": 56,
+        "start_column_utf16": 5,
+        "sha256_utf8": "bab35c29777988a321a209d1ea07af4649fb7657a2252e303b8f6f50a4a2965d"
+      },
+      "body_or_initializer_span": null,
+      "generated_mapping": [
+        {
+          "path": "src/generated/00002_EditDistance.rs",
+          "start_line": 211,
+          "end_line": 211,
+          "role": "abstract declaration",
+          "sha256_utf8": "0d42ec3d306c7e3289e5d1bb4b41faa685d92b21466d25f9622a7b8fefc8776d",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "bc8264d3ff681230108985bda21bda8f981837423de722f257c25de137fe38e1"
+        }
+      ]
+    },
+    {
+      "id_sha256": "ef694483c32f5c65bba233a8b7660b1a9c707e954240f0d6fcefd6e84534a00a",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDetailedDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDetailedDistance",
+      "kind": "type",
+      "name": "LevenshteinDetailedDistance",
+      "erased_descriptor": "Lorg/apache/commons/text/similarity/LevenshteinDetailedDistance;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1170,
+        "end_utf16": 20856,
+        "start_line": 32,
+        "start_column_utf16": 1,
+        "sha256_utf8": "aa9bdf451f7824dab9461ea59f9e941a8624229f4ab6a0e92328ca0f3bb537ff"
+      },
+      "body_or_initializer_span": null,
+      "generated_mapping": [
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 211,
+          "end_line": 211,
+          "role": "exact owner declaration",
+          "sha256_utf8": "b71dd15abf9e4ecc8c4d6391e23ca947d4f86780eb5cf616169106752635cdc6",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        }
+      ]
+    },
+    {
+      "id_sha256": "3f7f16e41a83cddfb598ef8e7ea969cafb25966c68ef0369885a398c5cbfdc0b",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDetailedDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDetailedDistance",
+      "kind": "field",
+      "name": "INSTANCE",
+      "erased_descriptor": "Lorg/apache/commons/text/similarity/LevenshteinDetailedDistance;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1305,
+        "end_utf16": 1399,
+        "start_line": 37,
+        "start_column_utf16": 5,
+        "sha256_utf8": "dfaed003f2aa47d02e88e99c02bd96bca6cea8455f6e263921042e46c984963d"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 1365,
+        "end_utf16": 1398,
+        "start_line": 37,
+        "start_column_utf16": 65,
+        "sha256_utf8": "34cf99d5c5fe1db8fd56e25ed1b911497ec706b43a9ca172af88920dd722f73c"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 483,
+          "end_line": 486,
+          "role": "inherent body",
+          "sha256_utf8": "4fe3454d12e102f56e711164bccb042b0fd23cee10009f023f3e48f2576d5ca4",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        },
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 488,
+          "end_line": 492,
+          "role": "inherent body",
+          "sha256_utf8": "ba4950ea57bb0655697b64a2e41e882a36d95a262ffe7a124cfd3ccefa8309d2",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        },
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 478,
+          "end_line": 481,
+          "role": "inherent body",
+          "sha256_utf8": "77bbc03198c4f946765e1e8072dce8bb57ba130e689a68e3f6bdf76f63a413a1",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        }
+      ]
+    },
+    {
+      "id_sha256": "c8d8f46d128e5b01408833c6d012465ab5acf71b3b07fc693ea2ac45cac81392",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDetailedDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDetailedDistance",
+      "kind": "method",
+      "name": "findDetailedResults",
+      "erased_descriptor": "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;[[IZ)Lorg/apache/commons/text/similarity/LevenshteinResults;",
+      "span": {
+        "valid": true,
+        "start_utf16": 2051,
+        "end_utf16": 5028,
+        "start_line": 51,
+        "start_column_utf16": 5,
+        "sha256_utf8": "5613fa391a83b5eb689f7b5d5eaa9b36f34a5a87ef66be2c3c299217b1fd511b"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 2375,
+        "end_utf16": 5028,
+        "start_line": 54,
+        "start_column_utf16": 82,
+        "sha256_utf8": "46291e23151fb837b32bf20bfee62bbaa6617d14841b569b8a7619c85e570bdb"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 255,
+          "end_line": 323,
+          "role": "inherent body",
+          "sha256_utf8": "d1e9aa9085a1a6b01bb02b608b1a955cb5979904de95b14519ea7bd9cb134857",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        }
+      ]
+    },
+    {
+      "id_sha256": "eb64deb4133bf8a65d60e57b48910556fb80d55773d72a3eed2a178357b388f2",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDetailedDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDetailedDistance",
+      "kind": "method",
+      "name": "getDefaultInstance",
+      "erased_descriptor": "()Lorg/apache/commons/text/similarity/LevenshteinDetailedDistance;",
+      "span": {
+        "valid": true,
+        "start_utf16": 5126,
+        "end_utf16": 5221,
+        "start_line": 140,
+        "start_column_utf16": 5,
+        "sha256_utf8": "9c91e5ea5589f1ab73aa58adf54079c50d31ac649d85136a9858973a299d0d34"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 5189,
+        "end_utf16": 5221,
+        "start_line": 140,
+        "start_column_utf16": 68,
+        "sha256_utf8": "233ab947337f6b181c1849eee9aaf6a55bc4631ec7b9b3d84a22bae1f0d63bf2"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 325,
+          "end_line": 328,
+          "role": "inherent body",
+          "sha256_utf8": "8228f9612786dae44b4ae95498c9b32b9696189e10628557e2918f95c4901431",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        }
+      ]
+    },
+    {
+      "id_sha256": "60cf2b014165ceed79ba959b812daf1cd7c0d41a725aad8984d2d6be0f0ccc6d",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDetailedDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDetailedDistance",
+      "kind": "method",
+      "name": "limitedCompare",
+      "erased_descriptor": "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;I)Lorg/apache/commons/text/similarity/LevenshteinResults;",
+      "span": {
+        "valid": true,
+        "start_utf16": 6570,
+        "end_utf16": 12887,
+        "start_line": 175,
+        "start_column_utf16": 5,
+        "sha256_utf8": "181d42640556b624419c5cddd52baa3068300431c24c2f80e30ae53d831f1722"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 6785,
+        "end_utf16": 12887,
+        "start_line": 177,
+        "start_column_utf16": 75,
+        "sha256_utf8": "cd6eea440f491c5792c43853146abde92783d4173b623c319be5e208db51bbe7"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 330,
+          "end_line": 410,
+          "role": "inherent body",
+          "sha256_utf8": "f0d4cac66f5f0a2d7f5ddda782025a9033c1735fbd5438827043b973bbe382b3",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        }
+      ]
+    },
+    {
+      "id_sha256": "f8f607bb3a08d70f18928e3cbf7c6d871747d171e40ad9323985f3f24954713c",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDetailedDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDetailedDistance",
+      "kind": "method",
+      "name": "unlimitedCompare",
+      "erased_descriptor": "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Lorg/apache/commons/text/similarity/LevenshteinResults;",
+      "span": {
+        "valid": true,
+        "start_utf16": 14454,
+        "end_utf16": 17952,
+        "start_line": 357,
+        "start_column_utf16": 5,
+        "sha256_utf8": "24b02235a53389b6aee5820bef3a4cf6b47d48c7015ae17a88d456b715c706aa"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 14544,
+        "end_utf16": 17952,
+        "start_line": 357,
+        "start_column_utf16": 95,
+        "sha256_utf8": "20c28deea03b0c4aef147157afbb3c734e1e4a03318f287bce522a5e8d041161"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 412,
+          "end_line": 476,
+          "role": "inherent body",
+          "sha256_utf8": "ccca2327531fa0910f4ec1c2aed5e85bf06451dd11dac3b231d04f7640276c35",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        }
+      ]
+    },
+    {
+      "id_sha256": "19ec0be35d8725683459ea4a32f8298a185921b280efff1afc62fa5e7ef0c497",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDetailedDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDetailedDistance",
+      "kind": "field",
+      "name": "threshold",
+      "erased_descriptor": "Ljava/lang/Integer;",
+      "span": {
+        "valid": true,
+        "start_utf16": 17992,
+        "end_utf16": 18024,
+        "start_line": 446,
+        "start_column_utf16": 5,
+        "sha256_utf8": "9fd4ddf5811ed744af1897e027b980445643372548a0c303b630ea489e3ac22e"
+      },
+      "body_or_initializer_span": null,
+      "generated_mapping": [
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 212,
+          "end_line": 212,
+          "role": "owner field",
+          "sha256_utf8": "9a1ce1dbde731da428e006b1e51aa7b0bf6c8edc9a396bda8957948be09c434e",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        }
+      ]
+    },
+    {
+      "id_sha256": "cfbc8b05115dfb2d56986eb88965b20c3aa8d84d0db497e8af8873bb9043e56b",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDetailedDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDetailedDistance",
+      "kind": "constructor",
+      "name": "<init>",
+      "erased_descriptor": "()V",
+      "span": {
+        "valid": true,
+        "start_utf16": 18263,
+        "end_utf16": 18327,
+        "start_line": 456,
+        "start_column_utf16": 5,
+        "sha256_utf8": "108afe45a1017be45915caa6da51db40ef5088492c2ef86e547b4672341b60d9"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 18300,
+        "end_utf16": 18327,
+        "start_line": 456,
+        "start_column_utf16": 42,
+        "sha256_utf8": "2395f4b0f951e24744f105f1df92186ef71504dfd11e3c702af70f59a9249c8e"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 218,
+          "end_line": 221,
+          "role": "inherent body",
+          "sha256_utf8": "ca49f3f6fce412bce51ec718f6098729ca0324ecfdf6ec54b9d42b6bd88d1b41",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        }
+      ]
+    },
+    {
+      "id_sha256": "e48bd50601a7e423d26b7d1bda7a32598d65a998818e51af179c68d79852fa09",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDetailedDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDetailedDistance",
+      "kind": "constructor",
+      "name": "<init>",
+      "erased_descriptor": "(Ljava/lang/Integer;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 18667,
+        "end_utf16": 18912,
+        "start_line": 467,
+        "start_column_utf16": 5,
+        "sha256_utf8": "ed02f270f663b20ffd7a7341db9278ae2635e761890b67fa0fbe946ef8fadaf8"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 18727,
+        "end_utf16": 18912,
+        "start_line": 467,
+        "start_column_utf16": 65,
+        "sha256_utf8": "eefce4a3d63b2e86410bd415dcce5fdad8077c5cd7cee32b7fff4166c1544c3a"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 223,
+          "end_line": 231,
+          "role": "inherent body",
+          "sha256_utf8": "029d1f6d7dd911f0239b1c672bb77e8741a11e515f17db1f1be7e379b489c4b2",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        }
+      ]
+    },
+    {
+      "id_sha256": "b96dd3e429168b2190ab3135d32ab0f9dc7f477bb216cf688bb3d6ec1efa6a0f",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDetailedDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDetailedDistance",
+      "kind": "method",
+      "name": "apply",
+      "erased_descriptor": "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Lorg/apache/commons/text/similarity/LevenshteinResults;",
+      "span": {
+        "valid": true,
+        "start_utf16": 20436,
+        "end_utf16": 20688,
+        "start_line": 506,
+        "start_column_utf16": 5,
+        "sha256_utf8": "e0361145fbfd9b43f590f518d0a7c25b9a961e572aa97e716a227af085803b69"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 20533,
+        "end_utf16": 20688,
+        "start_line": 507,
+        "start_column_utf16": 88,
+        "sha256_utf8": "9b3f6b807624e4c922570e5d6057cc3d47a7f27d5ede0589163eb6d54de2f31a"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 233,
+          "end_line": 238,
+          "role": "inherent body",
+          "sha256_utf8": "7539d94f5624371f77d166905acd41dd58477a6c00a7ceb0b10735f63d4ef86c",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        },
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 240,
+          "end_line": 245,
+          "role": "inherent body",
+          "sha256_utf8": "c91f9ac9f365b556536af3e4913d05001e6cbc9e949fbd81132df4323e6ce23e",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        }
+      ]
+    },
+    {
+      "id_sha256": "4f7b9c26bc59b6bd44de14193ef3beae6145307da54d7f5322e689d238c81392",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDetailedDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDetailedDistance",
+      "kind": "method",
+      "name": "getThreshold",
+      "erased_descriptor": "()Ljava/lang/Integer;",
+      "span": {
+        "valid": true,
+        "start_utf16": 20791,
+        "end_utf16": 20854,
+        "start_line": 519,
+        "start_column_utf16": 5,
+        "sha256_utf8": "829a5d5c5d0019eb1e105655aca75bee9730adbbab534784b415040977a5793b"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 20821,
+        "end_utf16": 20854,
+        "start_line": 519,
+        "start_column_utf16": 35,
+        "sha256_utf8": "20d568f63644a5c30432499623e935e644eaa59fbbc3763a31660ffdcebe4260"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 247,
+          "end_line": 249,
+          "role": "inherent body",
+          "sha256_utf8": "9890b5fdfeb42faa691943cf2ba7f52d4fd3234fd6436351524505c132275ec1",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        },
+        {
+          "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+          "start_line": 251,
+          "end_line": 253,
+          "role": "inherent body",
+          "sha256_utf8": "ead2eb8cb8803ef0b735d719d6aad1448e1c10baac692e7fccf509b4a1e21da0",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963"
+        }
+      ]
+    },
+    {
+      "id_sha256": "4e8a90e517b35f5c2acf8badae52e55b56605e3241ce0719729cad6cc015b223",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDistance",
+      "kind": "type",
+      "name": "LevenshteinDistance",
+      "erased_descriptor": "Lorg/apache/commons/text/similarity/LevenshteinDistance;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1248,
+        "end_utf16": 14806,
+        "start_line": 36,
+        "start_column_utf16": 1,
+        "sha256_utf8": "be60de0faff1642eed380dbce801ce01adac69e95373e745a8d070e89cec8406"
+      },
+      "body_or_initializer_span": null,
+      "generated_mapping": [
+        {
+          "path": "src/generated/00004_LevenshteinDistance.rs",
+          "start_line": 211,
+          "end_line": 211,
+          "role": "exact owner declaration",
+          "sha256_utf8": "4d8e153c55da9b63b53334f3703fca13148e834f69a51965fb6e26e234abd47c",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f"
+        }
+      ]
+    },
+    {
+      "id_sha256": "c970d87256602ffb04c7195e57e3750c0130a470dfbd0405c8a51ee59f75ef09",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDistance",
+      "kind": "field",
+      "name": "INSTANCE",
+      "erased_descriptor": "Lorg/apache/commons/text/similarity/LevenshteinDistance;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1364,
+        "end_utf16": 1442,
+        "start_line": 41,
+        "start_column_utf16": 5,
+        "sha256_utf8": "7fc566ffda6b7bd90ed786777a861b14495f612f98477867c4ede37b9b209572"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 1416,
+        "end_utf16": 1441,
+        "start_line": 41,
+        "start_column_utf16": 57,
+        "sha256_utf8": "cd8327aab74b55a8e85ddd28be6ae627dd0e7295ae025f7f9d0e55a12f61c02e"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00004_LevenshteinDistance.rs",
+          "start_line": 390,
+          "end_line": 393,
+          "role": "inherent body",
+          "sha256_utf8": "5259ca62b833e34efffbbccf9954af52b68235cc6c2886e688c7d7a73e3d32a0",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f"
+        },
+        {
+          "path": "src/generated/00004_LevenshteinDistance.rs",
+          "start_line": 395,
+          "end_line": 399,
+          "role": "inherent body",
+          "sha256_utf8": "a6366118b32936dde79ee27a48d95ef4dfbb718b34d3658d1623e96d75729909",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f"
+        },
+        {
+          "path": "src/generated/00004_LevenshteinDistance.rs",
+          "start_line": 385,
+          "end_line": 388,
+          "role": "inherent body",
+          "sha256_utf8": "557396216ca9b566614011b820283a31a936c58570283b1365521610aa336e4c",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f"
+        }
+      ]
+    },
+    {
+      "id_sha256": "7668548cf0ea82a6526b8a3ddda6243aaa52bdb3d6e08ebe0453dbdc9596b082",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDistance",
+      "kind": "method",
+      "name": "getDefaultInstance",
+      "erased_descriptor": "()Lorg/apache/commons/text/similarity/LevenshteinDistance;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1541,
+        "end_utf16": 1628,
+        "start_line": 48,
+        "start_column_utf16": 5,
+        "sha256_utf8": "82bbd73141797a9537546e3d7b2c4635f0a3a392d0d15802bd609b6f5ac62c38"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 1596,
+        "end_utf16": 1628,
+        "start_line": 48,
+        "start_column_utf16": 60,
+        "sha256_utf8": "233ab947337f6b181c1849eee9aaf6a55bc4631ec7b9b3d84a22bae1f0d63bf2"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00004_LevenshteinDistance.rs",
+          "start_line": 255,
+          "end_line": 258,
+          "role": "inherent body",
+          "sha256_utf8": "07c9ab8b281f4226fd84642dcf4a46f0094441e60047f7636a77f1aafe0e4325",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f"
+        }
+      ]
+    },
+    {
+      "id_sha256": "5db120da6183eb422f7e55c686d0b26d896024b2ac11b39d6795fe79287c93d5",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDistance",
+      "kind": "method",
+      "name": "limitedCompare",
+      "erased_descriptor": "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;I)I",
+      "span": {
+        "valid": true,
+        "start_utf16": 2976,
+        "end_utf16": 8815,
+        "start_line": 83,
+        "start_column_utf16": 5,
+        "sha256_utf8": "d4bde65f95c22e57eee332270118c884822cbec5f55edb09a0e6ef87a5909637"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3070,
+        "end_utf16": 8815,
+        "start_line": 83,
+        "start_column_utf16": 99,
+        "sha256_utf8": "f35a2af874e117c07d06570db9689324bdc17d02229eeabe1594b78fecb2664e"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00004_LevenshteinDistance.rs",
+          "start_line": 260,
+          "end_line": 331,
+          "role": "inherent body",
+          "sha256_utf8": "9ef6a6e3b349a6b713b5cebf9eda0b0d35fef46a90ac6aa0d5b719498eef5007",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f"
+        }
+      ]
+    },
+    {
+      "id_sha256": "733924e2fceb69163f59b9161974d7a393a8e037b29ddcd82110e043c56b7fa8",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDistance",
+      "kind": "method",
+      "name": "unlimitedCompare",
+      "erased_descriptor": "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)I",
+      "span": {
+        "valid": true,
+        "start_utf16": 10226,
+        "end_utf16": 11945,
+        "start_line": 259,
+        "start_column_utf16": 5,
+        "sha256_utf8": "606c6e49009533eaa047156bd7f68ce44af1f4a89559ae568276f5836cd2b37b"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 10301,
+        "end_utf16": 11945,
+        "start_line": 259,
+        "start_column_utf16": 80,
+        "sha256_utf8": "60fdb46f702bab66ad5587d5d3f0af28f3dadbafbf3dd9a6f2ce11a11729fd9a"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00004_LevenshteinDistance.rs",
+          "start_line": 333,
+          "end_line": 383,
+          "role": "inherent body",
+          "sha256_utf8": "bee418b052d352f59908899f70fb46414ad643a6a4a3ef3f36dccb6ec495aaaf",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f"
+        }
+      ]
+    },
+    {
+      "id_sha256": "2f2fa0c3952c66741d22b40117b68c252f5f1a80d35e071775f4318e65843feb",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDistance",
+      "kind": "field",
+      "name": "threshold",
+      "erased_descriptor": "Ljava/lang/Integer;",
+      "span": {
+        "valid": true,
+        "start_utf16": 11985,
+        "end_utf16": 12017,
+        "start_line": 323,
+        "start_column_utf16": 5,
+        "sha256_utf8": "9fd4ddf5811ed744af1897e027b980445643372548a0c303b630ea489e3ac22e"
+      },
+      "body_or_initializer_span": null,
+      "generated_mapping": [
+        {
+          "path": "src/generated/00004_LevenshteinDistance.rs",
+          "start_line": 212,
+          "end_line": 212,
+          "role": "owner field",
+          "sha256_utf8": "9a1ce1dbde731da428e006b1e51aa7b0bf6c8edc9a396bda8957948be09c434e",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f"
+        }
+      ]
+    },
+    {
+      "id_sha256": "e52e491ee4d310a2794abf6de40892280d3a7eee76e604a6aa4405126c436beb",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDistance",
+      "kind": "constructor",
+      "name": "<init>",
+      "erased_descriptor": "()V",
+      "span": {
+        "valid": true,
+        "start_utf16": 12225,
+        "end_utf16": 12281,
+        "start_line": 331,
+        "start_column_utf16": 5,
+        "sha256_utf8": "b8742f481718ecd34226b2454b015737c59680a81a02be8b10bc2b3f7fc66aad"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 12254,
+        "end_utf16": 12281,
+        "start_line": 331,
+        "start_column_utf16": 34,
+        "sha256_utf8": "2395f4b0f951e24744f105f1df92186ef71504dfd11e3c702af70f59a9249c8e"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00004_LevenshteinDistance.rs",
+          "start_line": 218,
+          "end_line": 221,
+          "role": "inherent body",
+          "sha256_utf8": "73c0479db12280d4ef175d8d9c7921b00fe00adfe3da3ef00daf0cc552e801c3",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f"
+        }
+      ]
+    },
+    {
+      "id_sha256": "28efcedf4e3b13545ab08647d2c9fedebc2608079475d78a13202a5088d10a15",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDistance",
+      "kind": "constructor",
+      "name": "<init>",
+      "erased_descriptor": "(Ljava/lang/Integer;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 12635,
+        "end_utf16": 12872,
+        "start_line": 343,
+        "start_column_utf16": 5,
+        "sha256_utf8": "2b6a5213687d5b5addb4c8b89604596ff1e0a9875d8b04108fa3190c0e108230"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 12687,
+        "end_utf16": 12872,
+        "start_line": 343,
+        "start_column_utf16": 57,
+        "sha256_utf8": "eefce4a3d63b2e86410bd415dcce5fdad8077c5cd7cee32b7fff4166c1544c3a"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00004_LevenshteinDistance.rs",
+          "start_line": 223,
+          "end_line": 231,
+          "role": "inherent body",
+          "sha256_utf8": "c66a82e8896be985d55c151475a03a9a6d530de0a399e951c8992476c2784732",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f"
+        }
+      ]
+    },
+    {
+      "id_sha256": "672fc230f3d136d0f68adf282129943ddf6efb98b88e334493dba1c30214f98d",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDistance",
+      "kind": "method",
+      "name": "apply",
+      "erased_descriptor": "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/Integer;",
+      "span": {
+        "valid": true,
+        "start_utf16": 14396,
+        "end_utf16": 14637,
+        "start_line": 382,
+        "start_column_utf16": 5,
+        "sha256_utf8": "c9071d72b2fa42d8c643d96e7a0683f6f6d6cc30cdb71f7b6fe5eb9e4ee87db4"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 14482,
+        "end_utf16": 14637,
+        "start_line": 383,
+        "start_column_utf16": 77,
+        "sha256_utf8": "9b3f6b807624e4c922570e5d6057cc3d47a7f27d5ede0589163eb6d54de2f31a"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00004_LevenshteinDistance.rs",
+          "start_line": 233,
+          "end_line": 238,
+          "role": "inherent body",
+          "sha256_utf8": "24d1b604dd80e464730a4149b1f92276a537246d9998e1075b7092a75caf0b1b",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f"
+        },
+        {
+          "path": "src/generated/00004_LevenshteinDistance.rs",
+          "start_line": 240,
+          "end_line": 245,
+          "role": "inherent body",
+          "sha256_utf8": "ac19e8fbb7c1a6966b58e7f78715f55434c5a3bce1c2f6aab731957b5fc5f852",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f"
+        }
+      ]
+    },
+    {
+      "id_sha256": "14c9554991d3be052d75e191d41e28e74172e14f1ee325dad79b0d729f58037b",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinDistance.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinDistance",
+      "kind": "method",
+      "name": "getThreshold",
+      "erased_descriptor": "()Ljava/lang/Integer;",
+      "span": {
+        "valid": true,
+        "start_utf16": 14740,
+        "end_utf16": 14803,
+        "start_line": 395,
+        "start_column_utf16": 5,
+        "sha256_utf8": "829a5d5c5d0019eb1e105655aca75bee9730adbbab534784b415040977a5793b"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 14770,
+        "end_utf16": 14803,
+        "start_line": 395,
+        "start_column_utf16": 35,
+        "sha256_utf8": "20d568f63644a5c30432499623e935e644eaa59fbbc3763a31660ffdcebe4260"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00004_LevenshteinDistance.rs",
+          "start_line": 247,
+          "end_line": 249,
+          "role": "inherent body",
+          "sha256_utf8": "9890b5fdfeb42faa691943cf2ba7f52d4fd3234fd6436351524505c132275ec1",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f"
+        },
+        {
+          "path": "src/generated/00004_LevenshteinDistance.rs",
+          "start_line": 251,
+          "end_line": 253,
+          "role": "inherent body",
+          "sha256_utf8": "3a8f41dcff4c4e6337450357cfc69f57946d5b7f73a2dfb3484c643bc2019d8b",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f"
+        }
+      ]
+    },
+    {
+      "id_sha256": "92a33876177bd556916d2d08a36e2228f7e010fa01bca4e93b15a5834152492f",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinResults",
+      "kind": "type",
+      "name": "LevenshteinResults",
+      "erased_descriptor": "Lorg/apache/commons/text/similarity/LevenshteinResults;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1153,
+        "end_utf16": 3936,
+        "start_line": 31,
+        "start_column_utf16": 1,
+        "sha256_utf8": "22361d5da348479a349dd86b17b2fa518eacda49176a7ee69a98dab84e4afa88"
+      },
+      "body_or_initializer_span": null,
+      "generated_mapping": [
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 211,
+          "end_line": 211,
+          "role": "exact owner declaration",
+          "sha256_utf8": "4920173f69500e74eaa61126ce21f82711fc49c1456bb3557f3c71e4efd1309d",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        }
+      ]
+    },
+    {
+      "id_sha256": "ba6582b7ac33f9e08b6fe6196badf9de545d8733e94c2f9521d5b59991a6ee8c",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinResults",
+      "kind": "field",
+      "name": "distance",
+      "erased_descriptor": "Ljava/lang/Integer;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1230,
+        "end_utf16": 1261,
+        "start_line": 36,
+        "start_column_utf16": 5,
+        "sha256_utf8": "40766648380819c438befb376742d27809b42aeef3af6502fa05bd6e3104475f"
+      },
+      "body_or_initializer_span": null,
+      "generated_mapping": [
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 212,
+          "end_line": 212,
+          "role": "owner field",
+          "sha256_utf8": "286e98d0107876382a6c3a49aa17c1832726c889b929a831f0d67bc3bb63d184",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        }
+      ]
+    },
+    {
+      "id_sha256": "6ab28ca097a0d7a95b93660c3c359f7c5c06a54eb0fd79af48f7996026c7e61b",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinResults",
+      "kind": "field",
+      "name": "insertCount",
+      "erased_descriptor": "Ljava/lang/Integer;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1314,
+        "end_utf16": 1348,
+        "start_line": 41,
+        "start_column_utf16": 5,
+        "sha256_utf8": "8e7cf587c4b7beeb96906ef593cc2f92f7a643c6139e00b31b256c20847a139f"
+      },
+      "body_or_initializer_span": null,
+      "generated_mapping": [
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 213,
+          "end_line": 213,
+          "role": "owner field",
+          "sha256_utf8": "b1ade2be7ccdc78abdff68a03f346932aef89c68845a424e99a7e1e6a3a372fb",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        }
+      ]
+    },
+    {
+      "id_sha256": "3981a4381b24951746c3f9edcbf8fb2a098f5bae22a5994f0674d202de83f2aa",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinResults",
+      "kind": "field",
+      "name": "deleteCount",
+      "erased_descriptor": "Ljava/lang/Integer;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1401,
+        "end_utf16": 1435,
+        "start_line": 46,
+        "start_column_utf16": 5,
+        "sha256_utf8": "a0195759759c5c51298eafaa2e8e309fa751350f6573f9cccf4b4cc2be716ffc"
+      },
+      "body_or_initializer_span": null,
+      "generated_mapping": [
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 214,
+          "end_line": 214,
+          "role": "owner field",
+          "sha256_utf8": "0a61652e32041b47b0fec55fc5628a2688f40c981357b00b757f49ba65ea12bb",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        }
+      ]
+    },
+    {
+      "id_sha256": "1e3e85a736624c4f0a7930b2f4699fc44b5e6a62da2187679ab89546fa8e705f",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinResults",
+      "kind": "field",
+      "name": "substituteCount",
+      "erased_descriptor": "Ljava/lang/Integer;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1492,
+        "end_utf16": 1530,
+        "start_line": 51,
+        "start_column_utf16": 5,
+        "sha256_utf8": "7bd19ac0daab4dbc588264f09fbbfee5a661df58d9fe3f6d2b8f99e846a20ad0"
+      },
+      "body_or_initializer_span": null,
+      "generated_mapping": [
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 215,
+          "end_line": 215,
+          "role": "owner field",
+          "sha256_utf8": "f7c65a179023d5e94aebe61240e62df7ffa916d046f23cbc09ab7799c5605b82",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        }
+      ]
+    },
+    {
+      "id_sha256": "1c5914f38f38cf293ced5e992f9142e2cc3e3af8dae89c0e11724ae3fe174722",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinResults",
+      "kind": "constructor",
+      "name": "<init>",
+      "erased_descriptor": "(Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;)V",
+      "span": {
+        "valid": true,
+        "start_utf16": 1846,
+        "end_utf16": 2162,
+        "start_line": 61,
+        "start_column_utf16": 5,
+        "sha256_utf8": "3a751a0615a07c12c01a2d9a0d88977e80bafaac715fe12eda653975654f1cc2"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 1993,
+        "end_utf16": 2162,
+        "start_line": 62,
+        "start_column_utf16": 44,
+        "sha256_utf8": "814f42a77689a7de095e943f9c0b1b069956f337bd8b775edc563ace0b8389a2"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 219,
+          "end_line": 221,
+          "role": "inherent body",
+          "sha256_utf8": "e3f67a97554ed4282707fddac0c09c34919d2a5106e046febb4b4d8e2cc1b9fb",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        }
+      ]
+    },
+    {
+      "id_sha256": "0c0e935daec0535bc5fe325e2393c6efc994948d404776bab6866bcaa7f762f7",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinResults",
+      "kind": "method",
+      "name": "equals",
+      "erased_descriptor": "(Ljava/lang/Object;)Z",
+      "span": {
+        "valid": true,
+        "start_utf16": 2168,
+        "end_utf16": 2695,
+        "start_line": 69,
+        "start_column_utf16": 5,
+        "sha256_utf8": "f5377bff9aa48afa0cab49d58560538ab7a84f2ba53d0bac9c458a828055614c"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 2220,
+        "end_utf16": 2695,
+        "start_line": 70,
+        "start_column_utf16": 43,
+        "sha256_utf8": "0e56e997f00bc2c88a6c8745b3ada128d0ed68c42b0a6e18a7f5cef4208f4438"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 223,
+          "end_line": 232,
+          "role": "inherent body",
+          "sha256_utf8": "11dd98aaf145198eb99649f3b6a738d665d547a9b0c2b0263ee21e63354c18c6",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        }
+      ]
+    },
+    {
+      "id_sha256": "c78192339a892d479c4ce8e4638c7b024e33a9daa601e89006dbea4cea027d18",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinResults",
+      "kind": "method",
+      "name": "getDeleteCount",
+      "erased_descriptor": "()Ljava/lang/Integer;",
+      "span": {
+        "valid": true,
+        "start_utf16": 2857,
+        "end_utf16": 2924,
+        "start_line": 88,
+        "start_column_utf16": 5,
+        "sha256_utf8": "bd878f87690dacc4aa3c696b628ae657eab84646f1db7f78301b7ad813324adb"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 2889,
+        "end_utf16": 2924,
+        "start_line": 88,
+        "start_column_utf16": 37,
+        "sha256_utf8": "1bdab608a376f3dd32e767281f1ec10b52bb15171fe0af7e48dfaa12c47d3382"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 234,
+          "end_line": 236,
+          "role": "inherent body",
+          "sha256_utf8": "497b6d0d883e03f15c191fa37d0ee6fb4a00f26a7103f414a28511eaa63a9f14",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        },
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 238,
+          "end_line": 240,
+          "role": "inherent body",
+          "sha256_utf8": "21e1fbd8251e3032360e95ee134e80571bac768c1e533957e0f6fc262960242c",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        }
+      ]
+    },
+    {
+      "id_sha256": "f4c189c9f1f3450215819616ebecb8b7d8ca58f7f19b86aa3608390af58cf72e",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinResults",
+      "kind": "method",
+      "name": "getDistance",
+      "erased_descriptor": "()Ljava/lang/Integer;",
+      "span": {
+        "valid": true,
+        "start_utf16": 3066,
+        "end_utf16": 3127,
+        "start_line": 97,
+        "start_column_utf16": 5,
+        "sha256_utf8": "a73076e3e3126b2640ee10c63a131d35652994a1fbe3d7f2783a007e379411d9"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3095,
+        "end_utf16": 3127,
+        "start_line": 97,
+        "start_column_utf16": 34,
+        "sha256_utf8": "e99367f5722e464fc038f2d72845e4392355d4a9f5d0041efe158542da05b3e8"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 242,
+          "end_line": 244,
+          "role": "inherent body",
+          "sha256_utf8": "7c7d5bd6de793286a88d2307fa3401a0460db3d88ac2d3b2899646f84d316d7b",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        },
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 246,
+          "end_line": 248,
+          "role": "inherent body",
+          "sha256_utf8": "47e051eae33b38da9db79a8b48c9b12630c5c0654282a93843c89266cad76e32",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        }
+      ]
+    },
+    {
+      "id_sha256": "84cd92e7ad490f1a853e25a0fcebeba51bce357ee2bb81d5661ff7a5f228371e",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinResults",
+      "kind": "method",
+      "name": "getInsertCount",
+      "erased_descriptor": "()Ljava/lang/Integer;",
+      "span": {
+        "valid": true,
+        "start_utf16": 3284,
+        "end_utf16": 3351,
+        "start_line": 106,
+        "start_column_utf16": 5,
+        "sha256_utf8": "23226d85a7ea97dc4516d163f5defb4144844836b612ef9090dda4da4a993501"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3316,
+        "end_utf16": 3351,
+        "start_line": 106,
+        "start_column_utf16": 37,
+        "sha256_utf8": "f624af485ab70792ebf5d515a14c54ed0d8095188fa3656da87ef734445f679c"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 250,
+          "end_line": 252,
+          "role": "inherent body",
+          "sha256_utf8": "849f47ef6859b38f033a7631813d65e186ca6efc6b471d173d5c59be5e8ac42b",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        },
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 254,
+          "end_line": 256,
+          "role": "inherent body",
+          "sha256_utf8": "bb2f5495ef04599c9ba605699a532eb1caae64125cbe1988daaa9c14a9131fce",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        }
+      ]
+    },
+    {
+      "id_sha256": "f4f0f1f7589f0bbb8ff0979a595e60d1db998a661a0740230dc5f78bf85a7036",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinResults",
+      "kind": "method",
+      "name": "getSubstituteCount",
+      "erased_descriptor": "()Ljava/lang/Integer;",
+      "span": {
+        "valid": true,
+        "start_utf16": 3525,
+        "end_utf16": 3600,
+        "start_line": 115,
+        "start_column_utf16": 5,
+        "sha256_utf8": "2f2ab2c6669a85b9ae436bdbb058de49a4ba576e18ac722713561470f51be932"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3561,
+        "end_utf16": 3600,
+        "start_line": 115,
+        "start_column_utf16": 41,
+        "sha256_utf8": "166ced5a29ec14d32d10c5211af5fbbcb1b91a465299e31f2a7efaf3b123c641"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 258,
+          "end_line": 260,
+          "role": "inherent body",
+          "sha256_utf8": "57ad87cf68eabee337fad105737137a0f50cc1b9442e407911043be6de560d1e",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        },
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 262,
+          "end_line": 264,
+          "role": "inherent body",
+          "sha256_utf8": "98a0ac726dc1c482d33dc8a10b3356aa6b9553b73879244d37824d968a4f1ada",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        }
+      ]
+    },
+    {
+      "id_sha256": "4aff9dd4a3d953148a18930a15ddf933281d61ff3952948b889b7e22b8b99657",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinResults",
+      "kind": "method",
+      "name": "hashCode",
+      "erased_descriptor": "()I",
+      "span": {
+        "valid": true,
+        "start_utf16": 3606,
+        "end_utf16": 3731,
+        "start_line": 119,
+        "start_column_utf16": 5,
+        "sha256_utf8": "b81e465a167fc850ef107023967f43685b3e728e1054c2b2618ae33dc4b36a67"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3642,
+        "end_utf16": 3731,
+        "start_line": 120,
+        "start_column_utf16": 27,
+        "sha256_utf8": "c48acd452216b97ffee5e848881a86b645a76b96219eac1fd6afe0b0f7f1f257"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 266,
+          "end_line": 268,
+          "role": "inherent body",
+          "sha256_utf8": "327c480d6b5d54a6bea18df85760ddeebc4fed7c9525990482f3682b373ea44f",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        },
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 270,
+          "end_line": 272,
+          "role": "inherent body",
+          "sha256_utf8": "34870bf04cae66750d1e07c03b6bec8b5467fbbaf435a65db480fb45d7bee0d5",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        }
+      ]
+    },
+    {
+      "id_sha256": "1fadf5e13e9f14c754f715be68b5da5274a3a4e3c9eb82e6fec5c24aaebd0f96",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/LevenshteinResults.java",
+      "owner_binary": "org.apache.commons.text.similarity.LevenshteinResults",
+      "kind": "method",
+      "name": "toString",
+      "erased_descriptor": "()Ljava/lang/String;",
+      "span": {
+        "valid": true,
+        "start_utf16": 3737,
+        "end_utf16": 3934,
+        "start_line": 124,
+        "start_column_utf16": 5,
+        "sha256_utf8": "136f35eccb98a160776bba7a27eca9cce3f623970fa3d1d02c537eb73ba75bc0"
+      },
+      "body_or_initializer_span": {
+        "valid": true,
+        "start_utf16": 3776,
+        "end_utf16": 3934,
+        "start_line": 125,
+        "start_column_utf16": 30,
+        "sha256_utf8": "003ccfc19f5391b095b3c43020f513fe3eb125819fae6cedd24b0c57e97224b2"
+      },
+      "generated_mapping": [
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 274,
+          "end_line": 276,
+          "role": "inherent body",
+          "sha256_utf8": "5b4e0ceffe8bd39759a99f9738df1c142c45fcff9c4e0039f3e967545a1cc194",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        },
+        {
+          "path": "src/generated/00005_LevenshteinResults.rs",
+          "start_line": 278,
+          "end_line": 280,
+          "role": "inherent body",
+          "sha256_utf8": "f4d1c7a85a8f5b08bb2ef69a9eea6f8d1234dfff436b42ab9e1986ebd350eec7",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4"
+        }
+      ]
+    },
+    {
+      "id_sha256": "394cea13d8d4bf31f11854edf97b0d2156a0d7f932d1f34199bb8a1b722a50fa",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/SimilarityScore.java",
+      "owner_binary": "org.apache.commons.text.similarity.SimilarityScore",
+      "kind": "type",
+      "name": "SimilarityScore",
+      "erased_descriptor": "Lorg/apache/commons/text/similarity/SimilarityScore;",
+      "span": {
+        "valid": true,
+        "start_utf16": 1966,
+        "end_utf16": 2265,
+        "start_line": 52,
+        "start_column_utf16": 1,
+        "sha256_utf8": "59190d91dec3a85a046267c3d1dac7f9ed1b50b15e837fabceb7cf11726ff68d"
+      },
+      "body_or_initializer_span": null,
+      "generated_mapping": [
+        {
+          "path": "src/generated/00006_SimilarityScore.rs",
+          "start_line": 210,
+          "end_line": 210,
+          "role": "exact owner declaration",
+          "sha256_utf8": "6b98731e7bd9758b2c1c8f9d430e81df49a5650d5080be59853fd5a1ad0efd76",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "bb6c3af62fe3c80d56382787f88dd306f3c4f31f3d721280ff4a224cb24f6b5a"
+        }
+      ]
+    },
+    {
+      "id_sha256": "17538e9355a81b59e16641ed33befcb23cdfe2560bd25baf999be767cb69cde0",
+      "relative_path": "src/main/java/org/apache/commons/text/similarity/SimilarityScore.java",
+      "owner_binary": "org.apache.commons.text.similarity.SimilarityScore",
+      "kind": "method",
+      "name": "apply",
+      "erased_descriptor": "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/Object;",
+      "span": {
+        "valid": true,
+        "start_utf16": 2215,
+        "end_utf16": 2262,
+        "start_line": 61,
+        "start_column_utf16": 5,
+        "sha256_utf8": "032375251f465a8132799e8d60fb942d908218ed76b1a20d0b0edddf4213fed6"
+      },
+      "body_or_initializer_span": null,
+      "generated_mapping": [
+        {
+          "path": "src/generated/00006_SimilarityScore.rs",
+          "start_line": 211,
+          "end_line": 211,
+          "role": "abstract declaration",
+          "sha256_utf8": "0d42ec3d306c7e3289e5d1bb4b41faa685d92b21466d25f9622a7b8fefc8776d",
+          "obvious_placeholder_macros": [],
+          "file_sha256": "bb6c3af62fe3c80d56382787f88dd306f3c4f31f3d721280ff4a224cb24f6b5a"
+        }
+      ]
+    }
+  ],
+  "selected_dispatch_and_provider_paths": [
+    {
+      "role": "LevenshteinDistance via EditDistance",
+      "path": "src/generated/00004_LevenshteinDistance.rs",
+      "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f",
+      "start_line": 409,
+      "end_line": 415,
+      "start_utf8_byte": 61089,
+      "end_utf8_byte": 61937,
+      "sha256": "c031e6708ce46eeb4b50992346e8018adfc0eefded220634cd966da24c191712",
+      "placeholder_macros": [],
+      "original_declarations": [
+        "672fc230f3d136d0f68adf282129943ddf6efb98b88e334493dba1c30214f98d",
+        "5a254b464a5965439e139ce05cfbd58ce6465655f4987241146fbcc4ffa2dda3"
+      ]
+    },
+    {
+      "role": "owning LevenshteinDistance conversion to EditDistance",
+      "path": "src/generated/00004_LevenshteinDistance.rs",
+      "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f",
+      "start_line": 417,
+      "end_line": 417,
+      "start_utf8_byte": 61939,
+      "end_utf8_byte": 62124,
+      "sha256": "84403a87b4249c0c930cb483ea6c9b776edce7ba044bfee94c517d115c859263",
+      "placeholder_macros": [],
+      "original_declarations": [
+        "672fc230f3d136d0f68adf282129943ddf6efb98b88e334493dba1c30214f98d",
+        "5a254b464a5965439e139ce05cfbd58ce6465655f4987241146fbcc4ffa2dda3"
+      ]
+    },
+    {
+      "role": "LevenshteinDistance via SimilarityScore",
+      "path": "src/generated/00004_LevenshteinDistance.rs",
+      "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f",
+      "start_line": 421,
+      "end_line": 427,
+      "start_utf8_byte": 62128,
+      "end_utf8_byte": 62982,
+      "sha256": "d8c17bd6d966252e629d7698fdfb6b146603952d203a377a2fbb4ed885bf5d16",
+      "placeholder_macros": [],
+      "original_declarations": [
+        "672fc230f3d136d0f68adf282129943ddf6efb98b88e334493dba1c30214f98d",
+        "17538e9355a81b59e16641ed33befcb23cdfe2560bd25baf999be767cb69cde0"
+      ]
+    },
+    {
+      "role": "owning LevenshteinDistance conversion to SimilarityScore",
+      "path": "src/generated/00004_LevenshteinDistance.rs",
+      "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f",
+      "start_line": 429,
+      "end_line": 429,
+      "start_utf8_byte": 62984,
+      "end_utf8_byte": 63172,
+      "sha256": "9d39b774870f1d0a86b6423fe526798ae3c97462dfc1f4ae87b63f4de3591f38",
+      "placeholder_macros": [],
+      "original_declarations": [
+        "672fc230f3d136d0f68adf282129943ddf6efb98b88e334493dba1c30214f98d",
+        "17538e9355a81b59e16641ed33befcb23cdfe2560bd25baf999be767cb69cde0"
+      ]
+    },
+    {
+      "role": "LevenshteinDetailedDistance via EditDistance",
+      "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+      "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963",
+      "start_line": 502,
+      "end_line": 508,
+      "start_utf8_byte": 86988,
+      "end_utf8_byte": 87863,
+      "sha256": "f3639178a51cef5c0c0594bd8fc6462fa935ca02bf06ab68385c4d2a03834b90",
+      "placeholder_macros": [],
+      "original_declarations": [
+        "b96dd3e429168b2190ab3135d32ab0f9dc7f477bb216cf688bb3d6ec1efa6a0f",
+        "5a254b464a5965439e139ce05cfbd58ce6465655f4987241146fbcc4ffa2dda3"
+      ]
+    },
+    {
+      "role": "owning LevenshteinDetailedDistance conversion to EditDistance",
+      "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+      "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963",
+      "start_line": 510,
+      "end_line": 510,
+      "start_utf8_byte": 87865,
+      "end_utf8_byte": 88066,
+      "sha256": "00559cedf0c9dfc0bce7c79621756b3d4927f817afbaf663dbf24648d8002927",
+      "placeholder_macros": [],
+      "original_declarations": [
+        "b96dd3e429168b2190ab3135d32ab0f9dc7f477bb216cf688bb3d6ec1efa6a0f",
+        "5a254b464a5965439e139ce05cfbd58ce6465655f4987241146fbcc4ffa2dda3"
+      ]
+    },
+    {
+      "role": "LevenshteinDetailedDistance via SimilarityScore",
+      "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+      "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963",
+      "start_line": 514,
+      "end_line": 520,
+      "start_utf8_byte": 88070,
+      "end_utf8_byte": 88951,
+      "sha256": "e2246206772888b060148902757754e114a00a375686e00cdfb9fdabbe471158",
+      "placeholder_macros": [],
+      "original_declarations": [
+        "b96dd3e429168b2190ab3135d32ab0f9dc7f477bb216cf688bb3d6ec1efa6a0f",
+        "17538e9355a81b59e16641ed33befcb23cdfe2560bd25baf999be767cb69cde0"
+      ]
+    },
+    {
+      "role": "owning LevenshteinDetailedDistance conversion to SimilarityScore",
+      "path": "src/generated/00003_LevenshteinDetailedDistance.rs",
+      "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963",
+      "start_line": 522,
+      "end_line": 522,
+      "start_utf8_byte": 88953,
+      "end_utf8_byte": 89157,
+      "sha256": "4f8848926382f92d9b2ef3f15c03e6b42389462b1eabdb1dacb3cefeeb4af0e3",
+      "placeholder_macros": [],
+      "original_declarations": [
+        "b96dd3e429168b2190ab3135d32ab0f9dc7f477bb216cf688bb3d6ec1efa6a0f",
+        "17538e9355a81b59e16641ed33befcb23cdfe2560bd25baf999be767cb69cde0"
+      ]
+    },
+    {
+      "role": "EditDistance as SimilarityScore",
+      "path": "src/lib.rs",
+      "file_sha256": "bb102a6a6d196ff0ecb4978b9718065df4085d3deaa47e238ee0d3aa48fb5fc9",
+      "start_line": 23065,
+      "end_line": 23072,
+      "start_utf8_byte": 946615,
+      "end_utf8_byte": 947373,
+      "sha256": "3a0dcb554644656efa1c4a80d47c005bfe486e884e536cf25a69fc59d4fc6412",
+      "placeholder_macros": [],
+      "original_declarations": [
+        "5a254b464a5965439e139ce05cfbd58ce6465655f4987241146fbcc4ffa2dda3",
+        "17538e9355a81b59e16641ed33befcb23cdfe2560bd25baf999be767cb69cde0"
+      ]
+    },
+    {
+      "role": "owning EditDistance conversion to SimilarityScore",
+      "path": "src/lib.rs",
+      "file_sha256": "bb102a6a6d196ff0ecb4978b9718065df4085d3deaa47e238ee0d3aa48fb5fc9",
+      "start_line": 21467,
+      "end_line": 21469,
+      "start_utf8_byte": 886699,
+      "end_utf8_byte": 886955,
+      "sha256": "cf59e34472ace932a4e160cfca0036c6ff0164b9e7fde68f663ec84348b0afba",
+      "placeholder_macros": [],
+      "original_declarations": [
+        "5a254b464a5965439e139ce05cfbd58ce6465655f4987241146fbcc4ffa2dda3",
+        "17538e9355a81b59e16641ed33befcb23cdfe2560bd25baf999be767cb69cde0"
+      ]
+    },
+    {
+      "role": "LevenshteinResults JavaCanonicalObjectEquals operation",
+      "path": "src/generated/00005_LevenshteinResults.rs",
+      "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4",
+      "start_line": 298,
+      "end_line": 298,
+      "start_utf8_byte": 45564,
+      "end_utf8_byte": 45833,
+      "sha256": "a9c5ba46eaab9aeed47b1a4cd8089c9b408a5dff85d5e83d35dde07f31022e3e",
+      "placeholder_macros": [],
+      "original_declarations": [
+        "0c0e935daec0535bc5fe325e2393c6efc994948d404776bab6866bcaa7f762f7"
+      ]
+    },
+    {
+      "role": "LevenshteinResults JavaCanonicalObjectHash operation",
+      "path": "src/generated/00005_LevenshteinResults.rs",
+      "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4",
+      "start_line": 295,
+      "end_line": 295,
+      "start_utf8_byte": 44934,
+      "end_utf8_byte": 45153,
+      "sha256": "daeb4c85f4687425e5cb9f0519dba621be27cf4cb61d5cfc226ada8134bc32da",
+      "placeholder_macros": [],
+      "original_declarations": [
+        "4aff9dd4a3d953148a18930a15ddf933281d61ff3952948b889b7e22b8b99657"
+      ]
+    },
+    {
+      "role": "LevenshteinResults JavaHashCode operation",
+      "path": "src/generated/00005_LevenshteinResults.rs",
+      "file_sha256": "aedd4a06052132f2441011f4befa53ea5a6b76755542a0bf6c31d05b4a960be4",
+      "start_line": 303,
+      "end_line": 305,
+      "start_utf8_byte": 46439,
+      "end_utf8_byte": 46640,
+      "sha256": "18dd5be556ba9cc8f3db4a1ffabfed22efa59b6dcad440135a08cfcd6c02bdda",
+      "placeholder_macros": [],
+      "original_declarations": [
+        "4aff9dd4a3d953148a18930a15ddf933281d61ff3952948b889b7e22b8b99657"
+      ]
+    },
+    {
+      "role": "expanded Objects.hash runtime fold",
+      "path": "src/lib.rs",
+      "file_sha256": "bb102a6a6d196ff0ecb4978b9718065df4085d3deaa47e238ee0d3aa48fb5fc9",
+      "start_line": 26176,
+      "end_line": 26183,
+      "start_utf8_byte": 1155613,
+      "end_utf8_byte": 1155955,
+      "sha256": "8d5fbf703dba896db3736e82d0a883cc5c75c269d7f1481e28bfacd2c308471f",
+      "placeholder_macros": [],
+      "original_declarations": [
+        "4aff9dd4a3d953148a18930a15ddf933281d61ff3952948b889b7e22b8b99657"
+      ]
+    },
+    {
+      "role": "owning compiled CharSequence provider",
+      "path": "src/generated/00001_CommonsTextLevenshteinOracle.rs",
+      "file_sha256": "887be1f06458b6aebf0d61af16e1d8b765ec06e9238f404cfa722b3c537279e1",
+      "start_line": 228,
+      "end_line": 235,
+      "start_utf8_byte": 34541,
+      "end_utf8_byte": 36008,
+      "sha256": "4028bc1fa409b6282c20ef838fd49d8a9cdaa8e13e9f045ac4143efeaf87817a",
+      "placeholder_macros": [],
+      "original_declarations": []
+    },
+    {
+      "role": "checked compiled CharSequence dispatch",
+      "path": "src/generated/00001_CommonsTextLevenshteinOracle.rs",
+      "file_sha256": "887be1f06458b6aebf0d61af16e1d8b765ec06e9238f404cfa722b3c537279e1",
+      "start_line": 236,
+      "end_line": 244,
+      "start_utf8_byte": 36009,
+      "end_utf8_byte": 37382,
+      "sha256": "2c49d7f61ba3885f381cbef081521df3541a30297cb880e11331ea3d49556260",
+      "placeholder_macros": [],
+      "original_declarations": []
+    }
+  ],
+  "raw_counter_review": {
+    "strict_receipt_status": "FAIL_PRESERVED",
+    "strict_receipt_reason": "RuntimeError('Unresolved generated implementation scope: unmodelled_types')",
+    "occurrence_counts": {
+      "unmodelled_types": 158,
+      "unmodelled_call_sites": 26,
+      "noop_facade_methods": 30,
+      "unmodelled_upcast_conversions": 59
+    },
+    "unsupported_facade_literal_occurrences": 85,
+    "unsupported_facade_literals_in_observer": 0,
+    "default_facade_method_occurrences": 20,
+    "default_facade_symbols_in_observer": 0,
+    "actual_clone_expressions": 10,
+    "source_and_selected_interface_erasure_occurrences": [
+      {
+        "path": "translation/generated-crate/src/generated/00001_CommonsTextLevenshteinOracle.rs",
+        "line": 229,
+        "file_sha256": "887be1f06458b6aebf0d61af16e1d8b765ec06e9238f404cfa722b3c537279e1",
+        "role": "compiled CharSequence provider retains and projects original receiver"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00001_CommonsTextLevenshteinOracle.rs",
+        "line": 230,
+        "file_sha256": "887be1f06458b6aebf0d61af16e1d8b765ec06e9238f404cfa722b3c537279e1",
+        "role": "compiled CharSequence provider retains and projects original receiver"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00001_CommonsTextLevenshteinOracle.rs",
+        "line": 242,
+        "file_sha256": "887be1f06458b6aebf0d61af16e1d8b765ec06e9238f404cfa722b3c537279e1",
+        "role": "compiled CharSequence provider retains and projects original receiver"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00001_CommonsTextLevenshteinOracle.rs",
+        "line": 243,
+        "file_sha256": "887be1f06458b6aebf0d61af16e1d8b765ec06e9238f404cfa722b3c537279e1",
+        "role": "compiled CharSequence provider retains and projects original receiver"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00002_EditDistance.rs",
+        "line": 214,
+        "file_sha256": "bc8264d3ff681230108985bda21bda8f981837423de722f257c25de137fe38e1",
+        "role": "generic interface declaration or original owning receiver transport"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00002_EditDistance.rs",
+        "line": 255,
+        "file_sha256": "bc8264d3ff681230108985bda21bda8f981837423de722f257c25de137fe38e1",
+        "role": "generic interface declaration or original owning receiver transport"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00002_EditDistance.rs",
+        "line": 264,
+        "file_sha256": "bc8264d3ff681230108985bda21bda8f981837423de722f257c25de137fe38e1",
+        "role": "generic interface declaration or original owning receiver transport"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00002_EditDistance.rs",
+        "line": 273,
+        "file_sha256": "bc8264d3ff681230108985bda21bda8f981837423de722f257c25de137fe38e1",
+        "role": "generic interface declaration or original owning receiver transport"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00002_EditDistance.rs",
+        "line": 282,
+        "file_sha256": "bc8264d3ff681230108985bda21bda8f981837423de722f257c25de137fe38e1",
+        "role": "generic interface declaration or original owning receiver transport"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00002_EditDistance.rs",
+        "line": 291,
+        "file_sha256": "bc8264d3ff681230108985bda21bda8f981837423de722f257c25de137fe38e1",
+        "role": "generic interface declaration or original owning receiver transport"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00003_LevenshteinDetailedDistance.rs",
+        "line": 505,
+        "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963",
+        "role": "concrete interface bridge clones the original Arc receiver header"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00003_LevenshteinDetailedDistance.rs",
+        "line": 517,
+        "file_sha256": "ce239452ec77621878581056103789b5bae0b5073317b8b752d504f8f1bcb963",
+        "role": "concrete interface bridge clones the original Arc receiver header"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00004_LevenshteinDistance.rs",
+        "line": 412,
+        "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f",
+        "role": "concrete interface bridge clones the original Arc receiver header"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00004_LevenshteinDistance.rs",
+        "line": 424,
+        "file_sha256": "31ed50f6e063efc5acb024dfadd7fd721c7ac4e8d459c77ac9ac0ea164ab328f",
+        "role": "concrete interface bridge clones the original Arc receiver header"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00006_SimilarityScore.rs",
+        "line": 214,
+        "file_sha256": "bb6c3af62fe3c80d56382787f88dd306f3c4f31f3d721280ff4a224cb24f6b5a",
+        "role": "generic interface declaration or original owning receiver transport"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00006_SimilarityScore.rs",
+        "line": 256,
+        "file_sha256": "bb6c3af62fe3c80d56382787f88dd306f3c4f31f3d721280ff4a224cb24f6b5a",
+        "role": "generic interface declaration or original owning receiver transport"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00006_SimilarityScore.rs",
+        "line": 265,
+        "file_sha256": "bb6c3af62fe3c80d56382787f88dd306f3c4f31f3d721280ff4a224cb24f6b5a",
+        "role": "generic interface declaration or original owning receiver transport"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00006_SimilarityScore.rs",
+        "line": 274,
+        "file_sha256": "bb6c3af62fe3c80d56382787f88dd306f3c4f31f3d721280ff4a224cb24f6b5a",
+        "role": "generic interface declaration or original owning receiver transport"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00006_SimilarityScore.rs",
+        "line": 283,
+        "file_sha256": "bb6c3af62fe3c80d56382787f88dd306f3c4f31f3d721280ff4a224cb24f6b5a",
+        "role": "generic interface declaration or original owning receiver transport"
+      },
+      {
+        "path": "translation/generated-crate/src/generated/00006_SimilarityScore.rs",
+        "line": 292,
+        "file_sha256": "bb6c3af62fe3c80d56382787f88dd306f3c4f31f3d721280ff4a224cb24f6b5a",
+        "role": "generic interface declaration or original owning receiver transport"
+      },
+      {
+        "path": "translation/generated-shared-support.rs",
+        "line": 23068,
+        "file_sha256": "0ad812f2a046d85b3b553876c01b90506548708aa38c182e7d9d64dce2a7b476",
+        "role": "child-to-parent adapter delegates original receiver transport"
+      }
+    ],
+    "shared_erasure_occurrences_outside_the_source_module_and_child_parent_adapter_census": 137
+  },
+  "preservation": [
+    {
+      "probe": "codec-hex",
+      "rows": 15935,
+      "stdout_sha256": "ac812e59676e221e01817641e617839f2cd403d6e8c35ab8aec5d0a8544c3a2a",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "receipt": "/tmp/commons-text-levenshtein-hex-preservation-r3-codec-hex/RESULT.json",
+      "sha256": "2f4e85cd9f33239d1baa47967c4d01e59f9e876ff8a1cda74da05d92e0b63a55",
+      "baseline": "/tmp/commons-text-levenshtein-hex-preservation-r3/RESULT.json",
+      "baseline_sha256": "9933b9c23ec026f413d2ebd4027bf13fc13cd00e675dbb6616b60402681b9986"
+    },
+    {
+      "probe": "codec-hex-successful-charset",
+      "rows": 3,
+      "stdout_sha256": "1c0acf8c9e76576a079f4d2045ad7fb5cc9ffd95b575e11b4e2ce2e00acba4aa",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "receipt": "/tmp/commons-text-levenshtein-hex-preservation-r3-codec-hex-successful-charset/RESULT.json",
+      "sha256": "b2134a228f7cdd2cf1e6827aeeb07a0d04dff8293553bd943aa87a7e2fcc4c49",
+      "baseline": "/tmp/commons-text-levenshtein-hex-preservation-r3/RESULT.json",
+      "baseline_sha256": "9933b9c23ec026f413d2ebd4027bf13fc13cd00e675dbb6616b60402681b9986"
+    },
+    {
+      "probe": "codec-hex-throwing-charset",
+      "rows": 7,
+      "stdout_sha256": "acb6d7e515aacfa39a752892b9b7ac6c24fe564cb8c3fdcceae86939ca3a5c1e",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "receipt": "/tmp/commons-text-levenshtein-hex-preservation-r3-codec-hex-throwing-charset/RESULT.json",
+      "sha256": "73c46599e9f464eda5a29d9e6803a0efb06765001730d75a5cb5131ac32fa3e6",
+      "baseline": "/tmp/commons-text-levenshtein-hex-preservation-r3/RESULT.json",
+      "baseline_sha256": "9933b9c23ec026f413d2ebd4027bf13fc13cd00e675dbb6616b60402681b9986"
+    },
+    {
+      "probe": "codec-binary",
+      "rows": 6633,
+      "stdout_sha256": "28a2e57f62da369828ed1ee1cc1fd9cbfb5069f575cdec69c91f8d6eeb8e81e0",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "receipt": "/tmp/commons-text-levenshtein-binary-preservation-r3-codec-binary/RESULT.json",
+      "sha256": "b01d860ede08eaa0b46a01a3aa8e7f56a9fe030e1eb7bfff597fd09e82015739",
+      "baseline": "/tmp/commons-text-levenshtein-binary-preservation-r3/RESULT.json",
+      "baseline_sha256": "1e24d03ff6036a83468532fa52e889fd6c80f71faecc43007dddf46b9109e5f3"
+    }
+  ]
+}

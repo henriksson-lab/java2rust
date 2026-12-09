@@ -1131,7 +1131,7 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
             entry.reasons.push(FallibilityReason::IteratorProtocolThrow);
         }
     }
-    for key in shaped_immediate_effect_callables(
+    for key in shaped_immediate_effect_callables_with_return(
         program,
         facts,
         signatures,
@@ -1147,9 +1147,13 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
             )
         },
         None,
-        block_has_unhandled_virtual_object_dispatch,
+        |body, env, ctx, locals, signatures, _| {
+            block_has_unhandled_virtual_object_dispatch(
+                body, env, ctx, locals, signatures, prepared,
+            )
+        },
     ).into_iter().chain(virtual_object_field_initializer_throw_callables(
-        program, facts, signatures, representations,
+        program, facts, signatures, representations, prepared,
     )) {
         let entry = callables.entry(key).or_default();
         entry.returns_result = true;
@@ -1198,6 +1202,7 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
                     ),
                     &[],
                     signatures.unwrap_or(&fallback_signatures),
+                    prepared,
                 ),
                 FallibilityReason::VirtualObjectDispatchThrow,
             ),
@@ -2482,6 +2487,7 @@ fn virtual_object_field_initializer_throw_callables(
     facts: &FactSet,
     signatures: Option<&crate::signature::SignaturePlan>,
     representations: Option<&crate::representation::RepresentationPlan>,
+    prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
 ) -> Vec<CallableKey> {
     let fallback_signatures = crate::signature::SignaturePlan::default();
     let signatures = signatures.unwrap_or(&fallback_signatures);
@@ -2521,7 +2527,7 @@ fn virtual_object_field_initializer_throw_callables(
             // MethodDecl, original executable scope or emitted body authority.
             let body = Block { statements: vec![Stmt::Expr(initializer.clone())] };
             if block_has_unhandled_virtual_object_dispatch(
-                &body, &env, ctx, signatures.field_initializer_locals(ty, field), signatures,
+                &body, &env, ctx, signatures.field_initializer_locals(ty, field), signatures, prepared,
             ) {
                 keys.push(CallableKey::FieldInitializer {
                     type_name: crate::java_signature::JavaOwnerKey::source_type(ty),
@@ -2539,6 +2545,7 @@ fn block_has_unhandled_virtual_object_dispatch(
     ctx: crate::expr_shape::ExprShapeContext<'_>,
     locals: &[crate::signature::LocalPlan],
     signatures: &crate::signature::SignaturePlan,
+    prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
 ) -> bool {
     let Some(facts) = ctx.facts() else {
         return false;
@@ -2553,6 +2560,7 @@ fn block_has_unhandled_virtual_object_dispatch(
             // Its callback exception channel is independent of Java's empty
             // checked-throws list on Object.toString itself.
             found |= crate::resolve::resolved_native_object_super_text_call(expr, facts);
+            found |= crate::lower::native_objects_hash::has_checked_effect(expr, facts, prepared);
             if crate::java_append_plan::plan_object_append(expr, env.type_env(), facts).is_some() {
                 found = true;
             }

@@ -5064,6 +5064,12 @@ pub(crate) fn trait_impl_emissions_with_emitted_methods(
     )
 }
 
+type SourceCanonicalFactory<'a> = dyn Fn(
+    &RustSlotShape,
+    &RustSlotShape,
+    Option<(&TypeDecl, &MethodDecl)>,
+) -> Option<String> + 'a;
+
 pub(crate) fn trait_impl_emissions_with_emitted_methods_and_canonical_results(
     representations: &RepresentationPlan,
     program: &Program,
@@ -5072,7 +5078,7 @@ pub(crate) fn trait_impl_emissions_with_emitted_methods_and_canonical_results(
     facts: &FactSet,
     exceptions: &ProgramExceptionPlan,
     emitted_methods: Option<&HashSet<String>>,
-    canonical_factory: Option<&dyn Fn(&RustSlotShape, &RustSlotShape) -> Option<String>>,
+    canonical_factory: Option<&SourceCanonicalFactory<'_>>,
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Vec<String> {
     trait_impl_emissions_with_source_program_and_canonical_results(
         representations, program, program, ty, signatures, facts, exceptions,
@@ -5092,7 +5098,7 @@ pub(crate) fn trait_impl_emissions_with_source_program_and_canonical_results(
     facts: &FactSet,
     exceptions: &ProgramExceptionPlan,
     emitted_methods: Option<&HashSet<String>>,
-    canonical_factory: Option<&dyn Fn(&RustSlotShape, &RustSlotShape) -> Option<String>>,
+    canonical_factory: Option<&SourceCanonicalFactory<'_>>,
     runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>,
 ) -> Vec<String> {
     runtime_fragments.transaction_value(|runtime_fragments| {
@@ -6733,6 +6739,8 @@ fn boxed_interface_upcast_impls(
     let derived_contracts = specialized_interface_instance_contracts(program, ty, &HashMap::new());
     let derived_trait_path =
         parameterized_interface_trait_path(derived_trait_name, &ty.type_params);
+    let forwarded_producer_parent = representations.source_producer_declaration(ty, program, facts)
+        .and_then(|declaration| declaration.parent());
     let generic_impl_params = if ty.type_params.is_empty() {
         String::new()
     } else {
@@ -6751,15 +6759,21 @@ fn boxed_interface_upcast_impls(
             .map(|parent_instantiation| {
                 let parent = parent_instantiation.interface;
                 let parent_trait_name = rust_name_for_java_named_type(&parent.name);
-                let parent_trait_path = crate::slot_render::parameterized_dyn_trait_path(
-                    &parent_trait_name,
-                    &JavaType::Named {
-                        name: parent.name.clone(),
-                        args: parent_instantiation.args.clone(),
-                    },
-                    &crate::effective_facts::EffectiveFacts::new(facts),
-                    representations,
-                );
+                let parent_trait_path = if forwarded_producer_parent == Some(parent) {
+                    // This impl forwards the child's declaration binder. A
+                    // concrete use site still renders both owning ABIs.
+                    parameterized_interface_trait_path(&parent_trait_name, &ty.type_params)
+                } else {
+                    crate::slot_render::parameterized_dyn_trait_path(
+                        &parent_trait_name,
+                        &JavaType::Named {
+                            name: parent.name.clone(),
+                            args: parent_instantiation.args.clone(),
+                        },
+                        &crate::effective_facts::EffectiveFacts::new(facts),
+                        representations,
+                    )
+                };
                 let substitutions = parent
                     .type_params
                     .iter()
@@ -8361,7 +8375,7 @@ fn trait_impl_for_type(
     exceptions: &ProgramExceptionPlan,
     representations: &RepresentationPlan,
     emitted_methods: Option<&HashSet<String>>,
-    canonical_factory: Option<&dyn Fn(&RustSlotShape, &RustSlotShape) -> Option<String>>,
+    canonical_factory: Option<&SourceCanonicalFactory<'_>>,
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
     runtime_fragments.transaction(|runtime_fragments| {
 
@@ -8539,7 +8553,7 @@ fn trait_impl_for_type(
         target.ownership = crate::slot_shape::OwnershipShape::Owned;
         target.native_allocation = Default::default();
         target.erased_reference_storage.require_canonical_at(&[]);
-        let body = canonical_factory.and_then(|factory| factory(&actual, &target))
+        let body = canonical_factory.and_then(|factory| factory(&actual, &target, None))
             .map(|factory| format!("({factory})(std::clone::Clone::clone({header_loan}))"))
             .unwrap_or_else(|| "compile_error!(\"original SOURCE producer reference requires its emitted complete owner factory\")".into());
         Some(format!("    fn {}(&self) -> JavaErasedValue {{ {body} }}", recipe.method_name))
@@ -9295,7 +9309,7 @@ fn trait_impl_method(
     shared_adapter: Option<SharedTraitAdapter>,
     owner_substitutions: &HashMap<String, JavaType>,
     immutable_shared_receiver: bool,
-    canonical_factory: Option<&dyn Fn(&RustSlotShape, &RustSlotShape) -> Option<String>>,
+    canonical_factory: Option<&SourceCanonicalFactory<'_>>,
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
     runtime_fragments.transaction(|runtime_fragments| {
 
@@ -9567,10 +9581,13 @@ fn trait_impl_method(
         format!("{implementing_owner_name}::{rust_name}({receiver_arg})")
     };
     let producer_return = authenticated_producer.as_ref().map(|recipe| {
+        let return_factory = |actual: &RustSlotShape, target: &RustSlotShape| {
+            canonical_factory?(actual, target, Some((implementing_owner, implementing_method)))
+        };
         implementation_signature.return_shape().and_then(|actual|
             adapt_source_producer_canonical_result(&call, actual, &recipe.header.result,
                 exceptions.method_plan(implementing_owner, implementing_method), interface_exceptions,
-                facts, canonical_factory))
+                facts, Some(&return_factory)))
             .unwrap_or_else(|| "compile_error!(\"selected SOURCE producer bridge requires its original owning result header factory\")".into())
     });
     let source_parent_return = implementation_signature.return_shape().and_then(|actual|

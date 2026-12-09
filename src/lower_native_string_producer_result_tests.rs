@@ -27,7 +27,7 @@ fn result_factory_accepts_actual_canonical_root_and_exact_nullable_header_loans(
             let mut actual = RustSlotShape::for_storage(crate::types::nullable_java_type(JavaType::String));
             actual.ownership = ownership;
             actual.borrow_target = role;
-            let recipe = source_producer_bridge_canonical_factory(&actual, &target, ctx).unwrap();
+            let recipe = source_producer_bridge_canonical_factory(&actual, &target, None, ctx).unwrap();
             assert!(recipe.contains("JavaErasedValue::from_java_string_with_object_equals"), "{recipe}");
             assert_eq!(recipe.contains("<JavaString as std::clone::Clone>::clone"), ownership != OwnershipShape::Owned);
             assert!(!recipe.contains("to_string") && !recipe.contains("Some(") && !recipe.contains("Ok("));
@@ -59,29 +59,29 @@ fn result_factory_declines_foreign_backend_binders_text_views_and_sync_targets()
             reference_identity_method: None, provenance: crate::facts::FactProvenance::UserOverride,
         });
         let replaced = LowerCtx { facts: Box::leak(Box::new(facts)), ..ctx };
-        assert!(source_producer_bridge_canonical_factory(&actual, &target, replaced).is_none());
+        assert!(source_producer_bridge_canonical_factory(&actual, &target, None, replaced).is_none());
     }
     let mut foreign = actual.clone();
     foreign.nominal_java_ty = Some(crate::parser::parse_type("foreign.String"));
-    assert!(source_producer_bridge_canonical_factory(&foreign, &target, ctx).is_none());
+    assert!(source_producer_bridge_canonical_factory(&foreign, &target, None, ctx).is_none());
     let mut text = actual.clone();
     text.ownership = OwnershipShape::SharedBorrow;
     text.view = ViewShape::Str;
-    assert!(source_producer_bridge_canonical_factory(&text, &target, ctx).is_none());
+    assert!(source_producer_bridge_canonical_factory(&text, &target, None, ctx).is_none());
     let mut sync = target.clone();
     sync.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, true);
-    assert!(source_producer_bridge_canonical_factory(&actual, &sync, ctx).is_none());
+    assert!(source_producer_bridge_canonical_factory(&actual, &sync, None, ctx).is_none());
     let mut native_facts = FactSet::default();
     native_facts.java_string_identity_representation = true;
     let scoped = generic_return_carrier_contracts::prepared_with_facts(
         "class P<String> { String value; static void run() {} }", &native_facts,
     );
     let binder = RustSlotShape::for_storage(JavaType::Named { name: "String".into(), args: vec![] });
-    assert!(source_producer_bridge_canonical_factory(&binder, &target, scoped).is_none());
+    assert!(source_producer_bridge_canonical_factory(&binder, &target, None, scoped).is_none());
     let source = generic_return_carrier_contracts::prepared_with_facts(
         "class String {} class P { static void run() {} }", &native_facts,
     );
-    assert!(source_producer_bridge_canonical_factory(&binder, &target, source).is_none());
+    assert!(source_producer_bridge_canonical_factory(&binder, &target, None, source).is_none());
 }
 
 #[test]

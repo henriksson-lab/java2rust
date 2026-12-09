@@ -43,19 +43,48 @@ pub(crate) struct SourceProducerDeclaration {
     sam: crate::original_java_authority::OriginalDeclarationId,
     declaration: TypeDecl,
     roles: ProducerErasureContract,
+    parent: Option<TypeDecl>,
 }
 impl SourceProducerDeclaration {
     pub(crate) fn capture(program: &Program, interface: &TypeDecl) -> Option<Self> {
         let roles = producer_contract(program, interface)?;
+        Self::from_roles(interface, roles, None)
+    }
+
+    pub(crate) fn capture_forwarded(
+        program: &Program, interface: &TypeDecl, parent: &Self,
+    ) -> Option<Self> {
+        let roles = declared_producer_contract(program, interface)?;
+        let original_parent = parent.declaration();
+        // The entire instance surface is this one abstract method. Both
+        // declarations preserve the same argument and checked result ABI.
+        if parent.parent.is_some()
+            || interface.type_params.len() != 1 || original_parent.type_params.len() != 1
+            || !independent_default_methods(interface)?.is_empty()
+            || !independent_default_methods(original_parent)?.is_empty()
+            || roles != parent.roles
+        {
+            return None;
+        }
+        Self::from_roles(interface, roles, Some(original_parent.clone()))
+    }
+
+    fn from_roles(
+        interface: &TypeDecl, roles: ProducerErasureContract, parent: Option<TypeDecl>,
+    ) -> Option<Self> {
         let owner = interface.source_names.as_ref()?.original_declaration.as_ref()?.clone();
         if !owner.matches_type_declaration(interface) { return None; }
         let method = crate::source_callbacks::declared_single_abstract_method(interface)?;
         let sam = method.original_type_context.as_ref()?
             .named_declaration_at(method.span, "method_declaration")?.clone();
-        Some(Self { owner, sam, declaration: interface.clone(), roles })
+        Some(Self { owner, sam, declaration: interface.clone(), roles, parent })
     }
     pub(crate) fn roles(&self) -> &ProducerErasureContract { &self.roles }
     pub(crate) fn declaration(&self) -> &TypeDecl { &self.declaration }
+    pub(crate) fn parent(&self) -> Option<&TypeDecl> { self.parent.as_ref() }
+    pub(crate) fn has_default_method_backend(&self, facts: &crate::facts::FactSet) -> bool {
+        !source_method_backend_replaced(&self.declaration.name, self.method(), facts)
+    }
     pub(crate) fn original_owner(&self) -> &crate::original_java_authority::OriginalDeclarationId { &self.owner }
     pub(crate) fn original_sam(&self) -> &crate::original_java_authority::OriginalDeclarationId { &self.sam }
     pub(crate) fn method(&self) -> &MethodDecl {
@@ -165,10 +194,16 @@ pub(crate) fn producer_contract(
     program: &Program,
     interface: &TypeDecl,
 ) -> Option<ProducerErasureContract> {
-    if interface.kind != TypeKind::Interface
-        || interface.extends.is_some()
-        || !interface.implements.is_empty()
-    {
+    if interface.extends.is_some() || !interface.implements.is_empty() {
+        return None;
+    }
+    declared_producer_contract(program, interface)
+}
+
+fn declared_producer_contract(
+    program: &Program, interface: &TypeDecl,
+) -> Option<ProducerErasureContract> {
+    if interface.kind != TypeKind::Interface {
         return None;
     }
     independent_default_methods(interface)?;

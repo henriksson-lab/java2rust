@@ -19694,6 +19694,30 @@ impl JavaHashCode for JavaSyncErasedReference {{
 impl<T: JavaHashCode + ?Sized> JavaHashCode for Box<T> {{
     fn java_hash_code_result(&self) -> Result<i32, JavaException> {{ JavaHashCode::java_hash_code_result(self.as_ref()) }}
 }}
+
+pub fn java_objects_hash_expanded_result(values: &[Option<JavaErasedValue>]) -> Result<i32, JavaException> {{
+    let mut hash = 1i32;
+    for value in values {{
+        let element = value.as_ref().map_or(Ok(0), |value| java_erased_any_hash_code_result(value))?;
+        hash = hash.wrapping_mul(31).wrapping_add(element);
+    }}
+    Ok(hash)
+}}
+
+pub fn java_objects_hash_array_result(
+    values: Option<&impl JavaReferenceArrayAccess>,
+) -> Result<i32, JavaException> {{
+    let Some(values) = values else {{ return Ok(0); }};
+    let mut hash = 1i32;
+    for index in 0..values.length() {{
+        // Release the backing array's loan before a Java hashCode can modify
+        // that array. Each subsequent element is read from the live owner.
+        let value = values.get_result(index)?;
+        let element = value.as_deref().map_or(Ok(0), java_erased_any_hash_code_result)?;
+        hash = hash.wrapping_mul(31).wrapping_add(element);
+    }}
+    Ok(hash)
+}}
 "#
     ))
 }

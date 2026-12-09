@@ -123,6 +123,8 @@ pub(crate) use native_charset_source_callbacks::{
 mod native_charset_builtin;
 #[path = "lower_native_byte_buffer_static.rs"]
 mod native_byte_buffer_static;
+#[path = "lower_native_objects_hash.rs"]
+pub(crate) mod native_objects_hash;
 #[path = "lower_source_constructor_storage.rs"]
 mod source_constructor_storage;
 #[path = "lower_source_throwable_upcast.rs"]
@@ -214,7 +216,7 @@ use crate::coercion::{
     if_err_panic_uncaught_java_exception_stmt, instanceof_check_projection,
     instanceof_fallback_message_policy, instanceof_pattern_downcast_ref_projection,
     into_projection, iterator_next_expect_projection, iterator_next_result_projection,
-    java_char_from_u32_mask_projection, java_class_for_name_path_projection,
+    java_char_from_u32_mask_projection,
     java_class_literal_path_projection, java_integral_literal_char,
     java_integral_parse_null_argument_as_number_format,
     java_list_iterator_from_collection_at_result_projection,
@@ -4583,8 +4585,9 @@ fn lower_type(
     if let Some(item) = source_map_entry_adapter_item_for_type(ty, ctx) {
         file.items.push(RustItem::Raw(item));
     }
-    let canonical_result_factory = |actual: &RustSlotShape, target: &RustSlotShape| {
-        source_producer_bridge_canonical_factory(actual, target, ctx)
+    let canonical_result_factory = |actual: &RustSlotShape, target: &RustSlotShape,
+                                    implementation: Option<(&TypeDecl, &MethodDecl)>| {
+        source_producer_bridge_canonical_factory(actual, target, implementation, ctx)
     };
     for item in crate::representation_lowering::trait_impl_emissions_with_source_program_and_canonical_results(
         ctx.representations,
@@ -5962,13 +5965,95 @@ fn source_java_canonical_equals_factory_eligible(ty:&TypeDecl,ctx:LowerCtx<'_>)-
     }else{true}
 }
 
+
+/// The nominal return class comes from the same original declaration as the
+/// concrete signature. Authenticate the current owner before replaying its
+/// selected declaration TYPE. This is independent of observed invocation sites.
+fn original_source_producer_bootstrap_return(
+    owner: &TypeDecl,
+    method: &MethodDecl,
+    ctx: LowerCtx<'_>,
+) -> Option<JavaType> {
+    let prepared = ctx.prepared_original_types?;
+    let id = method.original_type_context.as_ref()?
+        .named_declaration_at(method.span, "method_declaration")?;
+    let original = prepared.selected_original_method(id)?;
+    if original.owner.source_names != owner.source_names
+        || !owner.members.iter().any(|member| matches!(member, Member::Method(found) if found == method))
+        || ![ctx.program, ctx.support_local_type_program].into_iter().any(|program| {
+            prepared.constructor_body_scope(program).ok().flatten()
+                .is_some_and(|scope| scope.contains_current_type(owner))
+        })
+    {
+        return None;
+    }
+    let member = original.owner.members.iter().find(|member| {
+        matches!(member, Member::Method(saved) if std::ptr::eq(saved, original.method))
+    })?;
+    let java = &original.method.return_type;
+    let mask = prepared.member_type_transport_scope(prepared.namespace())?
+        .member_type_transport(
+            original.owner, member, crate::original_string_type_binding::MemberTypePosition::MethodReturn, java,
+        )?;
+    Some(JavaType::Named {
+        name: mask.bootstrap_class_name(java)?.to_owned(),
+        args: vec![],
+    })
+}
+
+fn source_producer_boxed_factory(
+    actual: &RustSlotShape,
+    target: &RustSlotShape,
+    implementation: Option<(&TypeDecl, &MethodDecl)>,
+    ctx: LowerCtx<'_>,
+) -> Option<String> {
+    let java = crate::types::without_nullable(&actual.java_ty);
+    let native_owner = |ty| crate::conversion_plan::native_boxed_numeric_default_owner(ty, ctx.facts);
+    let wrapper = if native_owner(java).is_some() {
+        java.clone()
+    } else {
+        crate::effective_facts::EffectiveFacts::new(ctx.facts).native_boxed_number_primitive(java)?;
+        let (owner, method) = implementation?;
+        original_source_producer_bootstrap_return(owner, method, ctx)?
+    };
+    let primitive = native_owner(&wrapper)?;
+    let JavaType::Named { name, args } = &wrapper else { return None; };
+    let short = name.rsplit('.').next()?;
+    let original_name = |ty| matches!(
+        crate::types::without_nullable(ty), JavaType::Named { name: actual, args }
+            if args.is_empty() && (actual == name || actual == short),
+    );
+    if !args.is_empty() || !original_name(java) || !original_name(actual.nominal_java_type())
+        || actual.ownership != OwnershipShape::Owned
+    {
+        return None;
+    }
+    let mut payload = actual.clone();
+    payload.java_ty = java.clone();
+    if rust_type_for_slot_with_facts_and_representations(&payload, ctx.facts, ctx.representations)
+        != RustType::Named(crate::java_number_plan::numeric_wrapper_rust_name(primitive)?.into())
+    {
+        return None;
+    }
+    let source = RustSlotShape::for_storage(wrapper);
+    let mut erased = target.clone();
+    erased.java_ty = crate::types::without_nullable(&erased.java_ty).clone();
+    let factory = crate::conversion_plan::native_boxed_canonical_erasure_plan(
+        &source, &erased, ctx.facts,
+    )?;
+    Some(format!("{}::{}", factory.factory_owner(), factory.factory_method()))
+}
+
 /// A SOURCE SAM bridge may erase only the actual original reference header.
 /// The factory itself is emitted by the same source operation producer; an
 /// unavailable operation remains a missing/unsupported producer, never Any
 /// boxing of a payload. The returned callable consumes a non-null payload;
 /// its caller owns optional/result staging and preserves Java null.
 fn source_producer_bridge_canonical_factory(
-    actual: &RustSlotShape, target: &RustSlotShape, ctx: LowerCtx,
+    actual: &RustSlotShape,
+    target: &RustSlotShape,
+    implementation: Option<(&TypeDecl, &MethodDecl)>,
+    ctx: LowerCtx,
 ) -> Option<String> {
     use crate::slot_shape::BorrowTarget;
     if let Some(factory) = native_character::primitive_factory(actual, target, ctx) { return Some(factory); }
@@ -5976,6 +6061,9 @@ fn source_producer_bridge_canonical_factory(
         return Some(factory);
     }
     if let Some(factory) = external_original_reference::producer_factory(actual, target, ctx) {
+        return Some(factory);
+    }
+    if let Some(factory) = source_producer_boxed_factory(actual, target, implementation, ctx) {
         return Some(factory);
     }
     if !crate::erased_reference_storage::canonical_header_slot(target, ctx.facts)
@@ -21727,7 +21815,7 @@ fn lower_statements_with_refinements(
                 &detail,
             );
         }
-        update_expr_refinements_after_stmt(stmt, stmt_ctx, &mut block_refinements);
+        update_expr_refinements_after_stmt(stmt, env, stmt_ctx, &mut block_refinements);
     }
     body
 }
@@ -25153,7 +25241,8 @@ fn lower_erased_class_literal_comparison(
 }
 
 fn expr_compares_as_erased_class_token(expr: &Expr, shape: &RustSlotShape) -> bool {
-    expr_is_get_class_call(expr) || java_class_slot_erases_literal_type(&shape.java_ty)
+    matches!(expr, Expr::Call { name, args, .. } if name == "getClass" && args.is_empty())
+        || java_class_slot_erases_literal_type(&shape.java_ty)
 }
 
 fn lower_equality_operand_with_erased_class_context(
@@ -25636,18 +25725,21 @@ fn lower_nullable_assignment_condition_value(
 
 fn update_expr_refinements_after_stmt(
     stmt: &Stmt,
+    env: &ShapeEnv,
     ctx: LowerCtx,
     refinements: &mut ExprRefinements,
 ) {
     let mut assigned = std::collections::HashSet::new();
     collect_stmt_assigned_names(std::slice::from_ref(stmt), &mut assigned);
-    for name in assigned {
-        refinements.non_null_locals.remove(&name);
-        refinements.exact_erased_object_locals.remove(&name);
-        refinements.map_entry_locals.remove(&name);
-        refinements.mutable_map_entry_locals.remove(&name);
+    for name in &assigned {
+        refinements.non_null_locals.remove(name);
+        refinements.exact_erased_object_locals.remove(name);
+        refinements.map_entry_locals.remove(name);
+        refinements.mutable_map_entry_locals.remove(name);
     }
-    if let Some((local_name, exact_ty)) = exact_type_refinement_from_early_return_guard(stmt, ctx) {
+    if let Some((local_name, exact_ty)) = exact_type_refinement_from_early_return_guard(stmt, env, ctx)
+        && !assigned.contains(&local_name)
+    {
         refinements
             .exact_erased_object_locals
             .insert(local_name, exact_ty);
@@ -25667,6 +25759,7 @@ fn update_expr_refinements_after_stmt(
 
 fn exact_type_refinement_from_early_return_guard(
     stmt: &Stmt,
+    env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<(String, JavaType)> {
     let Stmt::If {
@@ -25680,7 +25773,7 @@ fn exact_type_refinement_from_early_return_guard(
     if else_block.is_some() || !block_returns_or_throws(then_block) {
         return None;
     }
-    exact_type_refinement_from_rejected_class_condition(condition, ctx)
+    exact_type_refinement_from_rejected_class_condition(condition, env, ctx)
 }
 
 #[derive(Clone)]
@@ -25746,6 +25839,7 @@ fn pattern_binding_rust_type_name(ty: &JavaType) -> String {
 
 fn exact_type_refinement_from_rejected_class_condition(
     condition: &Expr,
+    env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<(String, JavaType)> {
     if let Some(refinement) = exact_type_refinement_from_rejected_instanceof_condition(condition) {
@@ -25755,39 +25849,33 @@ fn exact_type_refinement_from_rejected_class_condition(
         return None;
     };
     if *op == BinaryOp::Or {
-        return exact_type_refinement_from_rejected_class_condition(left, ctx)
-            .or_else(|| exact_type_refinement_from_rejected_class_condition(right, ctx));
+        return exact_type_refinement_from_rejected_class_condition(left, env, ctx)
+            .or_else(|| exact_type_refinement_from_rejected_class_condition(right, env, ctx));
     }
     if *op != BinaryOp::Ne {
         return None;
     }
-    exact_type_refinement_from_get_class_pair(left, right, ctx)
-        .or_else(|| exact_type_refinement_from_get_class_pair(right, left, ctx))
+    exact_type_refinement_from_get_class_pair(left, right, env, ctx)
+        .or_else(|| exact_type_refinement_from_get_class_pair(right, left, env, ctx))
 }
 
 fn exact_type_refinement_from_get_class_pair(
     current_side: &Expr,
     object_side: &Expr,
+    env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<(String, JavaType)> {
-    let current_type = ctx.current_type?;
-    if !expr_is_current_get_class_call(current_side, ctx) {
-        return None;
-    }
-    let receiver = get_class_call_receiver(object_side)?;
+    let (owner, receiver) = current_object_get_class_pair(current_side, object_side, env, ctx)?;
     let Expr::Var(local_name, _) = receiver else {
         return None;
     };
-    let Expr::Call { .. } = object_side else {
-        return None;
-    };
-    if !expr_is_get_class_call(object_side) {
+    if env.local_shape(local_name).is_none() {
         return None;
     }
     Some((
         local_name.clone(),
         JavaType::Named {
-            name: current_type.to_string(),
+            name: owner.name.clone(),
             args: Vec::new(),
         },
     ))
@@ -41341,7 +41429,9 @@ fn lower_array_get_class(
     else {
         return None;
     };
-    if !matches!(name.as_str(), "getClass" | "get_class") || !args.is_empty() {
+    if !args.is_empty() || !(name == "getClass"
+        || name == "get_class" && default_object_get_class_call(expr, ctx))
+    {
         return None;
     }
     let shape = physical_call_value_shape(receiver, env, ctx);
@@ -41376,7 +41466,9 @@ fn lower_array_get_class(
         erased_shape.ownership = OwnershipShape::Owned;
         // getClass only reads metadata. Borrow the existing erased header;
         // consuming a local Box would invalidate subsequent Java aliases.
-        force_shared_borrow_projection(lower_expr_with_refinements(receiver, env, ctx, refinements))
+        force_shared_borrow_projection(apply_result_propagation_policy_from_ctx(
+            lower_expr_with_refinements(receiver, env, ctx, refinements), receiver, env, ctx,
+        ))
     } else {
         lower_retained_array_erasure_for_slot(
             receiver, env, &Slot::Assignment(erased_shape.clone()), ctx, refinements,
@@ -42486,13 +42578,9 @@ fn lower_call_expr_variant_with_refinements(
             ) {
                 return expr;
             }
-            if receiver.is_none() && is_java_get_class_name(name) && args.is_empty() {
-                let current_type = ctx.current_type.unwrap_or("java.lang.Object");
-                let rust_type = crate::java_naming::rust_name_for_java_named_type(current_type);
-                return function_call_projection(
-                    java_class_for_name_path_projection(&rust_type),
-                    vec![rust_string_literal_projection(current_type)],
-                );
+            if receiver.is_none() && let Some(owner) = current_source_get_class_owner(expr, ctx) {
+                let marker = RustType::Named(rust_use_name_for_source_type(owner));
+                return source_current_runtime_class(owner, marker, ctx);
             }
             if let Some(expr) = lower_interface_super_default_call(
                 receiver.as_deref(),
@@ -57213,121 +57301,150 @@ fn lower_current_type_get_class_comparison(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    ctx.current_type?;
-    let object_expr = if expr_is_current_get_class_call(left, ctx) && expr_is_get_class_call(right)
+    let (owner, receiver, object_first) = current_object_get_class_pair(left, right, env, ctx)
+        .map(|(owner, receiver)| (owner, receiver, false))
+        .or_else(|| current_object_get_class_pair(right, left, env, ctx)
+            .map(|(owner, receiver)| (owner, receiver, true)))?;
+    let mut receiver_refinements = refinements.clone();
+    if let Expr::Var(name, _) = receiver {
+        // The runtime class read accepts the original nullable carrier. It
+        // checks null at this operand, after a surrounding lazy guard.
+        receiver_refinements.non_null_locals.remove(name);
+    }
+    let object = lower_array_get_class(
+        if object_first { left } else { right }, env, ctx, &receiver_refinements,
+    )?;
+    let current = source_current_runtime_class(owner, RustType::Unit, ctx);
+    let (left, right) = if object_first { (object, current) } else { (current, object) };
+    let comparison = crate::coercion::staged_instance_call_projection(left, vec![right], |left, right| {
+        let token = |value| option_some_projection(force_shared_borrow_projection(value));
+        let equal = function_call_projection(
+            RustExpr::path(["java_reference_equals"]), vec![token(left), token(right[0].clone())],
+        );
+        if op == BinaryOp::Ne { logical_not_projection(equal) } else { equal }
+    });
+    Some(RustExpr::shaped(RustExprShape::PlainValue,
+        crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::ErasedObjectCore)
+            .preserve(comparison)))
+}
+
+fn current_source_get_class_owner<'a>(expr: &Expr, ctx: LowerCtx<'a>) -> Option<&'a TypeDecl> {
+    let Expr::Call { receiver, .. } = expr else { return None; };
+    if !default_object_get_class_call(expr, ctx)
+        || !receiver.as_deref().is_none_or(is_this_receiver_expr)
+        || ctx.self_is_anonymous_adapter
+        || ctx.current_method_decl.is_some_and(|method| method.modifiers.contains(&Modifier::Static))
     {
-        get_class_call_receiver(right)?
-    } else if expr_is_current_get_class_call(right, ctx) && expr_is_get_class_call(left) {
-        get_class_call_receiver(left)?
+        return None;
+    }
+    // Inherited bodies are emitted on the concrete receiver. During parent
+    // constructor replay current_type can instead identify the lexical owner.
+    let owner = ctx.constructor_frame_owner.or_else(|| {
+        find_context_type_decl_by_erased_name(ctx, ctx.current_type?)
+    })?;
+    matches!(owner.kind, TypeKind::Class | TypeKind::Record).then_some(owner)
+}
+
+fn source_current_runtime_class(owner: &TypeDecl, marker: RustType, ctx: LowerCtx) -> RustExpr {
+    let constructor = if owner.compiler_anonymous_origin.is_some() {
+        RustExpr::generic_path(["JavaClass"], vec![marker], Some("anonymous_literal"))
     } else {
-        return None;
+        java_class_literal_path_projection(marker)
     };
-    let shape_ctx = ctx.expr_shape_context();
-    let object_shape =
-        crate::expr_shape::infer_expr_shape_with_context(object_expr, env, shape_ctx);
-    if !shape_is_erased_object_boundary(&object_shape) {
-        return None;
-    }
-    let object_type_predicate =
-        erased_object_is_current_type_predicate(object_expr, &object_shape, env, ctx, refinements)?;
-    Some(match op {
-        BinaryOp::Eq => object_type_predicate,
-        BinaryOp::Ne => logical_not_projection(object_type_predicate),
-        _ => return None,
-    })
+    function_call_projection(constructor, vec![rust_string_literal_projection(&source_object_java_class_name(owner, ctx))])
 }
 
-fn expr_is_current_get_class_call(expr: &Expr, ctx: LowerCtx) -> bool {
-    let Expr::Call {
-        receiver,
-        name,
-        args,
-        ..
-    } = expr
-    else {
-        return false;
-    };
-    if !is_java_get_class_name(name) || !args.is_empty() {
-        return false;
-    }
-    receiver
-        .as_deref()
-        .is_none_or(|receiver| is_this_receiver_expr(receiver) && ctx.current_type.is_some())
-}
-
-fn expr_is_get_class_call(expr: &Expr) -> bool {
-    matches!(
-        expr,
-        Expr::Call {
-            name,
-            args,
-            ..
-        } if is_java_get_class_name(name) && args.is_empty()
-    )
-}
-
-fn is_java_get_class_name(name: &str) -> bool {
-    matches!(name, "getClass" | "get_class")
-}
-
-fn get_class_call_receiver(expr: &Expr) -> Option<&Expr> {
-    let Expr::Call { receiver, .. } = expr else {
-        return None;
-    };
-    receiver.as_deref()
-}
-
-fn erased_object_is_current_type_predicate(
-    object_expr: &Expr,
-    object_shape: &RustSlotShape,
+fn current_object_get_class_pair<'a, 'b>(
+    current: &Expr,
+    object: &'b Expr,
     env: &ShapeEnv,
-    ctx: LowerCtx,
-    refinements: &ExprRefinements,
-) -> Option<RustExpr> {
-    let current_type = ctx.current_type?;
-    let bare_rust_type = crate::java_naming::rust_name_for_java_named_type(current_type);
-    let placement = crate::storage_strategy::effective_storage_placement(
-        ctx.facts.storage_placement_for(current_type),
-        ctx.representations.storage_placement_for(current_type),
-    );
-    let rust_type =
-        if placement.shared() && placement.interior_mutable() && placement.is_implemented() {
-            placement.wrap(bare_rust_type)
-        } else {
-            bare_rust_type
-        };
-    let lowered_object = if object_shape.optional_element_type().is_some() {
-        lower_expr_with_refinements(object_expr, env, ctx, &ExprRefinements::default())
-    } else {
-        lower_expr_with_refinements(object_expr, env, ctx, refinements)
-    };
-    Some(if object_shape.optional_element_type().is_some() {
-        erased_object_optional_is_current_type_projection(lowered_object, &rust_type)
-    } else {
-        erased_object_is_current_type_projection(lowered_object, &rust_type)
+    ctx: LowerCtx<'a>,
+) -> Option<(&'a TypeDecl, &'b Expr)> {
+    let owner = current_source_get_class_owner(current, ctx)?;
+    if !default_object_get_class_call(object, ctx) {
+        return None;
+    }
+    let Expr::Call { receiver: Some(receiver), .. } = object else { return None; };
+    let shape = physical_call_value_shape(receiver, env, ctx);
+    if !shape_is_erased_object_boundary(&shape)
+        || !native_object_erasure_uses_default_backend(&shape.java_ty, ctx)
+        || !native_object_erasure_uses_default_backend(shape.nominal_java_type(), ctx)
+    {
+        return None;
+    }
+    Some((owner, receiver))
+}
+
+fn default_object_get_class_call(expr: &Expr, ctx: LowerCtx) -> bool {
+    use crate::original_java_authority::{InvocationMode, ReceiverRole};
+    let Expr::Call { receiver, name, args, type_args, resolved, origin } = expr else { return false; };
+    if !matches!(name.as_str(), "getClass" | "get_class") || !args.is_empty() || !type_args.is_empty()
+        || ctx.representations.world_plan().is_jvm()
+        || !["java.lang.Object", "java.lang.Class"].iter().all(|owner|
+            crate::native_operation_backend::default_owner(owner, ctx.facts)
+                && source_producer_object_calls::native_provider(owner, "getClass", &[], ctx))
+    {
+        return false;
+    }
+    if let Some((prepared, site)) = ctx.prepared_original_types.zip(origin.original_site()) {
+        if site.original_name() != "getClass" {
+            return false;
+        }
+        if let Some(catalogue) = prepared.method_selections() {
+            match catalogue.selection_for_call_snapshot(site) {
+                Ok(Some(selected)) => {
+                    let receiver_matches = match (selected.invocation_mode(), selected.receiver_role()) {
+                        (InvocationMode::Virtual, ReceiverRole::None) => receiver.is_none(),
+                        (InvocationMode::Virtual, ReceiverRole::Expression) => receiver.as_deref().is_some_and(|receiver| !matches!(receiver, Expr::Super)),
+                        (InvocationMode::Special, ReceiverRole::Super) => matches!(receiver.as_deref(), Some(Expr::Super)),
+                        _ => false,
+                    };
+                    if !receiver_matches || selected.target_binary_owner() != "java.lang.Object"
+                        || selected.target_module() != "java.base" || selected.target_origin() != "CLASS"
+                        || selected.java_name() != "getClass"
+                        || selected.target_source_owner().is_some() || selected.target_source_declaration().is_some()
+                        || selected.declared_erasure_descriptor() != "()Ljava/lang/Class;"
+                        || selected.instantiated_descriptor() != "()Ljava/lang/Class;"
+                        || selected.invocation_result_descriptor() != "Ljava/lang/Class;"
+                        || selected.declared_varargs() || !selected.argument_descriptors().is_empty()
+                        || !["PUBLIC", "FINAL"].iter().all(|required| selected.modifiers().iter().any(|flag| flag == required))
+                    {
+                        return false;
+                    }
+                    let lexical = ctx.inherited_method_declaring_type.or_else(|| {
+                        find_context_type_decl_by_erased_name(ctx, ctx.current_type?)
+                    });
+                    let named_frame = ctx.current_method_decl.and_then(|method| {
+                        method.original_type_context.as_ref()?.named_declaration_at(method.span, "method_declaration")
+                    }).or_else(|| ctx.current_constructor_decl.and_then(|constructor| {
+                        constructor.original_type_context.as_ref()?.named_declaration_at(constructor.span, "constructor_declaration")
+                    }));
+                    if let Some(frame) = named_frame
+                        && !matches!(selected.context(), crate::original_java_authority::OriginalExecutableContext::NamedCallable(actual) if actual == frame)
+                    {
+                        return false;
+                    }
+                    return lexical.is_some_and(|owner| [ctx.support_local_type_program, ctx.program]
+                        .iter().any(|program| prepared.constructor_body_scope(program).ok().flatten()
+                            .is_some_and(|scope| scope.method_selection(owner, expr).ok().flatten().is_some())));
+                }
+                Err(_) => return false,
+                Ok(None) => {}
+            }
+        }
+    }
+    // Standalone native translation also has no javac observation. The exact
+    // Java spelling is safe on the proved Object/self receivers because this
+    // method is final. In particular SOURCE get_class is a different method.
+    name == "getClass" && resolved.as_ref().is_none_or(|call| {
+        call.kind == CallKind::Instance && call.invocation_is_consistent()
+            && matches!(call.declaring_type.as_str(), "Object" | "java.lang.Object")
+            && native_class_token_marker_type(&call.return_type, ctx).is_some()
+            && call.invocation.as_ref().is_some_and(|invocation| {
+                invocation.structurally_valid() && invocation.declaration.java_name == "getClass"
+                    && invocation.declaration.declared_params.is_empty()
+            })
     })
-}
-
-fn erased_object_is_current_type_projection(object: RustExpr, rust_type: &str) -> RustExpr {
-    erased_object_is_type_projection(object, rust_type)
-}
-
-fn erased_object_optional_is_current_type_projection(
-    object: RustExpr,
-    rust_type: &str,
-) -> RustExpr {
-    receiver_method_call_projection_exact(
-        receiver_method_call_projection_exact(object, "as_ref", Vec::new()),
-        "is_some_and",
-        vec![erased_object_is_type_closure(rust_type)],
-    )
-}
-
-fn erased_object_is_type_closure(rust_type: &str) -> RustExpr {
-    single_untyped_closure_expr(
-        "value",
-        erased_object_is_type_projection(RustExpr::Var("value".to_string()), rust_type),
-    )
 }
 
 fn lower_current_self_erased_object_identity_comparison(
@@ -61680,7 +61797,10 @@ fn introduce_mutating_self_argument_temporaries(
                         let copied = crate::coercion::clone_reference_carrier_for_evaluation(
                             raw, &actual, RustExpr::path(["std", "clone", "Clone", "clone"]),
                         );
-                        apply_expr_to_slot_via_plan(copied, actual.clone(), &Slot::Assignment(staged_shape.clone()), ctx.facts)
+                        let plan = crate::conversion_plan::plan_slot_conversion_with_source_interface_upcasts(
+                            actual.clone(), Slot::Assignment(staged_shape.clone()), ctx.facts, ctx.representations,
+                        );
+                        apply_slot_expr_conversion(copied, &plan)
                     } else {
                         // Existing borrowed-source policy reborrows an outer
                         // Option before clone_box and Into; never Clone &mut.
@@ -84750,6 +84870,9 @@ fn lower_checked_java_hash_call(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if let Some(value) = native_objects_hash::lower(expr, env, ctx, refinements) {
+        return Some(value);
+    }
     let call = crate::java_hash_plan::plan_java_hash_call(expr, env.type_env(), ctx.facts).or_else(|| {
         let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return None; };
         if !crate::java_hash_plan::is_java_hash_code_member(name, resolved.as_ref()) || !args.is_empty() { return None; }
@@ -99824,7 +99947,9 @@ fn lower_expr_for_slot_with_refinements_impl(
                 ctx,
             );
         }
-        let plan = plan_lowered_slot_conversion(source_call_expr.actual(), slot, ctx.facts);
+        let plan = crate::conversion_plan::plan_lowered_slot_conversion_with_source_interface_upcasts(
+            source_call_expr.actual(), slot, ctx.facts, ctx.representations,
+        );
         return make_java_null_expect_catchable_in_propagating_ctx(
             apply_lowered_slot_expr_conversion(source_call_expr, &plan),
             ctx,
@@ -100236,7 +100361,9 @@ fn lower_expr_for_slot_with_refinements_impl(
                 source.ownership = OwnershipShape::SharedBorrow;
             }
         }
-        let plan = plan_slot_conversion(source, slot, ctx.facts);
+        let plan = crate::conversion_plan::plan_slot_conversion_with_source_interface_upcasts(
+            source, slot, ctx.facts, ctx.representations,
+        );
         return apply_slot_expr_conversion(lowered_expr, &plan);
     }
     // Both the source-subtype mapper below and the portable slot conversion
@@ -100285,7 +100412,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     let copy_erased_source = copy_source_before_conversion
         && slot_target_shape(&slot).is_some_and(|target| target.ownership == OwnershipShape::Owned);
     trace_static_source_field_expr(expr,ctx,"generic-slot-conversion-input",||format!("actual={actual:?} slot={slot:?}"));
-    let plan = plan_slot_conversion(actual, slot, ctx.facts);
+    let plan = crate::conversion_plan::plan_slot_conversion_with_source_interface_upcasts(
+        actual, slot, ctx.facts, ctx.representations,
+    );
     trace_static_source_field_expr(expr,ctx,"generic-slot-conversion-selected",||format!("conversion={:?}",plan.conversion()));
     if let Some(copied) = lower_live_source_parent_wrap(
         lowered_expr.clone(), &plan, copy_source_before_conversion, ctx,
@@ -154114,6 +154243,93 @@ class ResourceInitializerLiveness {
             "{translation}"
         );
         assert!(!translation.contains("as_mut().queue(2)"), "{translation}");
+    }
+
+    #[test]
+    fn original_get_class_guard_uses_runtime_identity_and_refines_only_its_live_local() {
+        use super::native_path_original_contracts::{prepared_batch_method, prepared_original_batch};
+
+        let batch = prepared_original_batch(vec![("ClassGuardProbe.java", r#"
+            class ClassGuardProbe {
+                Class<?> get_class() { return String.class; }
+                boolean exact(Object other) {
+                    if (other == null || getClass() != other.getClass()) return false;
+                    return true;
+                }
+                boolean inverse(Object other) {
+                    if (other.getClass() != this.getClass()) return false;
+                    return true;
+                }
+                boolean lookalike(Object other) {
+                    if (get_class() != other.getClass()) return false;
+                    return true;
+                }
+                boolean reassigned(Object other) {
+                    if (getClass() != other.getClass() || (other = "replacement") == null) return false;
+                    return true;
+                }
+            }
+        "#)]);
+        for (name, refines) in [("exact", true), ("inverse", true), ("lookalike", false), ("reassigned", false)] {
+            let (ctx, env, method) = prepared_batch_method(batch, "ClassGuardProbe", name);
+            let stmt = &method.body.as_ref().unwrap().statements[0];
+            let Stmt::If { condition, .. } = stmt else { panic!("original class guard"); };
+            let mut refinements = ExprRefinements::default();
+            update_expr_refinements_after_stmt(stmt, &env, ctx, &mut refinements);
+            assert_eq!(refinements.exact_erased_object_locals.contains_key("other"), refines, "{name}");
+            if matches!(name, "exact" | "inverse") {
+                let emitted = emit_expr(&lower_expr(condition, &env, ctx));
+                assert!(emitted.contains("java_reference_equals"), "{name}: {emitted}");
+                assert!(emitted.contains("java_erased_any_class"), "{name}: {emitted}");
+                assert!(emitted.contains("\"ClassGuardProbe\""), "{name}: {emitted}");
+                assert!(!emitted.contains("downcast_ref"), "{name}: {emitted}");
+                if name == "exact" {
+                    assert!(emitted.find("is_none()").unwrap() < emitted.find("java_erased_any_class").unwrap(), "{emitted}");
+                } else {
+                    assert!(emitted.find("java_erased_any_class").unwrap() < emitted.find("\"ClassGuardProbe\"").unwrap(), "{emitted}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn prepared_source_parent_upcast_uses_the_rendered_producer_abi() {
+        use super::native_path_original_contracts::{prepared_batch_method, prepared_original_batch};
+
+        let batch = prepared_original_batch(vec![
+            ("Parent.java", "interface Parent<R> { R apply(CharSequence input); }"),
+            ("Child.java", "interface Child<Q> extends Parent<Q> { Q apply(CharSequence input); }"),
+            ("Probe.java", "class Probe { static Parent<Integer> upcast(Child<Integer> child) { boolean absent = child == null; return child; } }"),
+        ]);
+        let (ctx, env, method) = prepared_batch_method(batch, "Probe", "upcast");
+        assert!(env.local_shape("child").unwrap().optional_element_type().is_some());
+        let Some(Stmt::Return(Some(expression))) = method.body.as_ref().unwrap().statements.last() else {
+            panic!("expected a parent assignment");
+        };
+        let shape = |owner: &str, argument: &str| {
+            let java_type = crate::parser::parse_hierarchy_type(&format!("{owner}<{argument}>"));
+            let mut shape = crate::shape_projection::storage_shape_for_java_type(
+                ctx.representations, crate::types::nullable_java_type(java_type),
+            );
+            shape.ownership = OwnershipShape::Owned;
+            shape
+        };
+        let source = shape("Child", "java.lang.Integer");
+        let target = shape("Parent", "java.lang.Integer");
+        let other_target = shape("Parent", "java.lang.String");
+        let render = |shape| rust_type_for_slot_with_facts_and_representations(shape, ctx.facts, ctx.representations);
+        assert_eq!(render(&target), render(&other_target));
+        assert_eq!(emit::emit_type(&render(&target)), "Option<Box<dyn Parent<JavaErasedValue>>>");
+        let invalid = crate::conversion_plan::plan_slot_conversion_with_source_interface_upcasts(
+            source, Slot::Assignment(other_target), ctx.facts, ctx.representations,
+        );
+        assert!(!invalid.unsupported_diagnostics().is_empty());
+
+        let lowered = lower_expr_for_slot(expression, &env, Slot::Return(target), ctx);
+        let rust = emit::emit_expr(&lowered);
+        assert!(rust.contains("Into::<std::boxed::Box<dyn Parent<JavaErasedValue>>>::into"), "{rust}");
+        assert!(rust.contains(".map("), "preserve Java null: {rust}");
+        assert!(!rust.contains("compile_error!"), "{rust}");
     }
 
     #[test]
