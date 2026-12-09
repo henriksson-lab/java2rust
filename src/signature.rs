@@ -2950,6 +2950,7 @@ fn solve_signature_round_with_protocol_items(
             emission,
         );
         seed_native_checksum_array_parameters(declarations, &mut constraints);
+        seed_native_bit_set_parameter_presence(facts, &mut constraints);
         seed_native_coder_supplier_result_presence(support_program, facts, prepared, &mut constraints);
     }
     // Imported context call boundaries intentionally drop other allocation
@@ -3536,6 +3537,37 @@ fn seed_class_view_field_writer_ingress(
                 }
                 _ => unreachable!("selected SOURCE writer is a method or constructor"),
             }
+        }
+    }
+}
+
+/// A BitSet facade is a Java reference at source callable boundaries.
+/// Preserve null ingress even when a standalone compilation packet
+/// contains no caller exercising a checked dereference.
+fn seed_native_bit_set_parameter_presence(facts: &FactSet, constraints: &mut SignatureConstraintState) {
+    const OWNER: &str = "java.util.BitSet";
+    if !crate::native_operation_backend::default_owner(OWNER, facts) {
+        return;
+    }
+    let seed = |ty: &JavaType, slot: &mut Vec<SignatureConstraint>| {
+        if let JavaType::Named { name, args } = crate::types::without_nullable(ty)
+            && matches!(name.as_str(), "BitSet" | OWNER)
+            && args.is_empty()
+            && EffectiveFacts::new(facts).allows_platform_hierarchy_fallback(name)
+        {
+            push_unique_signature_constraints(slot, &[
+                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+            ]);
+        }
+    };
+    for method in constraints.methods.values_mut() {
+        for (ty, slot) in method.param_java_types.iter().zip(&mut method.params) {
+            seed(ty, slot);
+        }
+    }
+    for constructor in constraints.constructors.values_mut() {
+        for (ty, slot) in constructor.param_java_types.iter().zip(&mut constructor.params) {
+            seed(ty, slot);
         }
     }
 }
@@ -19335,6 +19367,45 @@ fn method_param_shape_constraints_with_declared_source_types_and_body_facts(
     constraints
 }
 
+// A closed source class can expose an ordinary Java null boundary even
+// without translated calls. Start with the two reference inputs whose
+// dereferences are handled by the existing field and array loop lowering.
+fn final_source_method_requires_nullable_ingress(
+    owner: &TypeDecl,
+    method: &MethodDecl,
+    param: &Param,
+    body_facts: &MethodParamBodyConstraintFacts,
+) -> bool {
+    if owner.kind != TypeKind::Class
+        || owner.source_names.is_none()
+        || !owner.modifiers.contains(&Modifier::Final)
+        || !owner.type_params.is_empty()
+        || !method.modifiers.contains(&Modifier::Public)
+        || method.modifiers.contains(&Modifier::Static)
+        || !method.type_params.is_empty()
+    {
+        return false;
+    }
+
+    let lexical_self = |ty: &JavaType| {
+        matches!(ty, JavaType::Named { name, args }
+            if args.is_empty() && (name == &owner.name
+                || name == simple_java_type_identity(&owner.name)))
+    };
+    if lexical_self(&param.ty) {
+        return body_facts.field_receiver_read_names.contains(&param.source_name);
+    }
+    let JavaType::Array(element) = &param.ty else { return false; };
+    if !param.is_varargs() || !(matches!(element.as_ref(), JavaType::Primitive(_)) || lexical_self(element)) {
+        return false;
+    }
+    method.body.as_ref().is_some_and(|body| {
+        body.statements.iter().any(|statement| matches!(statement,
+            Stmt::EnhancedFor { iterable: Expr::Var(name, _), .. }
+                if name == &param.name || name == &param.source_name))
+    })
+}
+
 fn source_covariant_generic_interface_param_requires_owned_adapter(
     java_ty: &JavaType,
     facts: &FactSet,
@@ -22736,6 +22807,13 @@ fn collect_type_signature_constraints(
                             );
                         }
                         if let Some(representations) = representations {
+                            if !representations.world_plan().is_jvm()
+                                && final_source_method_requires_nullable_ingress(ty, method, param, &param_body_facts)
+                            {
+                                push_unique_signature_constraints(&mut constraints, &[
+                                    SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                                ]);
+                            }
                             if representations.uses_erased_producer_result(&param.ty) {
                                 // A wildcard producer view owns its forwarding
                                 // adapter; a borrowed formal cannot retain a

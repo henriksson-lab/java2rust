@@ -213,6 +213,16 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
                     || matches!(physical, Some(RustType::Option(inner))
                         if matches!(*inner, RustType::Named(ref name) if name == "JavaNioCharsetCharset"))
             });
+    // BitSet's owned clone copies the certified Rc header. Its Rust
+    // PartialEq compares words and cannot implement the Java operator.
+    let native_bit_set = !ctx.representations.world_plan().is_jvm()
+        && crate::native_operation_backend::default_owner("java.util.BitSet", ctx.facts)
+        && native_bit_set_calls::nominal(&actual.java_ty, env, ctx)
+        && native_bit_set_calls::nominal(actual.nominal_java_type(), env, ctx)
+        && actual.view == ViewShape::Native
+        && actual.dispatch == DispatchShape::Concrete
+        && !actual.native_allocation.shared();
+
     // Other external mappings own their reference protocol, even when their
     // selected Rust type happens to look like a built-in header or Arc.
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
@@ -227,7 +237,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
             .is_some()
             || effective.external_crate_rust_type_name_for(name).is_some()
             || crate::native_jdk_string::replacement_backend_selected(name, &effective)
-    }) && !native_provider && !charset_reference {
+    }) && !native_provider && !charset_reference && !native_bit_set {
         return None;
     }
     let mut owned = actual.clone();
@@ -368,6 +378,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
         });
     if !(canonical
         || native_file
+        || (native_bit_set && matches!(&header, RustType::Named(name) if matches!(name.as_str(), "BitSet" | "JavaUtilBitSet")))
         || charset_reference
         || native_spliterator
         || source_throwable_union

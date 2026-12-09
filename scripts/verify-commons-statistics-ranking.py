@@ -52,6 +52,7 @@ PROBES = {
     'text-diff': ('CommonsTextDiffOracle', 'commons_text_diff.rs', 'TEXT_DIFF337'),
     'codec-binary': ('org.apache.commons.codec.binary.CodecBinaryOracle', 'codec_binary.rs', 'CODEC_BINARY6633'),
     'io-charset': ('acceptance.IoCharsetOracle', 'io_charset.rs', 'IO_CHARSET9'),
+    'lang-fluent-bit-set': ('acceptance.LangFluentBitSetOracle', 'lang_fluent_bit_set.rs', 'LANG_FLUENT_BIT_SET19'),
     'codec-crc': ('CodecCrcOracle', 'codec_crc.rs', 'CODEC_CRC326'),
     'lang-mutable-object': ('acceptance.LangMutableObjectOracle', 'lang_mutable_object.rs', 'LANG_MUTABLE_OBJECT10'),
     'codec-hex': ('org.apache.commons.codec.binary.CodecHexOracle', 'codec_hex.rs', 'CODEC_HEX15935'),
@@ -82,6 +83,16 @@ IO_CHARSET_CALLERS = {
     'io_charset.rs': '7e7fb4d9af349310db1a8f21dc7223a70f28d90339921507b1712e521a3b51a0',
 }
 IO_CHARSET_OUTPUT_SHA256 = 'bceb2ed102bcd8079eb1508acbe4be16861b424a63a04a9425db21ccd355d4ac'
+
+LANG_FLUENT_BIT_SET_SOURCES = {
+    'src/main/java/org/apache/commons/lang3/util/' + name + '.java'
+    for name in ('FluentBitSet', 'package-info')
+}
+LANG_FLUENT_BIT_SET_CALLERS = {
+    'LangFluentBitSetOracle.java': 'aa4ef7ef57943f3404363e71e5e48f371b085c3ae06315a44905ac764475e8fa',
+    'lang_fluent_bit_set.rs': 'eaa7731b546851fba9cc1113e62d3dd9e46fd151e4c5127358305ecafeda83f1',
+}
+LANG_FLUENT_BIT_SET_OUTPUT_SHA256 = '640a3a39aa9b25440b7ce6d3246ca044712b7f524be38af00eacd351cb92c555'
 
 TEXT_LEVENSHTEIN_SOURCES = {
     'src/main/java/org/apache/commons/text/similarity/' + name + '.java'
@@ -162,17 +173,18 @@ def probe_inputs(repo, base, baseline, probe):
     hex_probe = probe in CODEC_HEX_PROBES
     crc = probe == 'codec-crc'
     charset = probe == 'io-charset'
+    bit_set = probe == 'lang-fluent-bit-set'
     codec = hex_probe or crc or probe == 'codec-binary'
     levenshtein = probe == 'text-levenshtein'
     diff = probe == 'text-diff'
     small_closure = probe in {'lang-mutable-object'}
-    if codec or charset or small_closure or probe in COMMONS_TEXT_PROBES:
+    if codec or charset or small_closure or bit_set or probe in COMMONS_TEXT_PROBES:
         directory = repo / 'scripts/corpus-observers'
     else:
         directory = repo / ('tests/corpus/rng/client-api-acceptance' if rng else
                             'tests/corpus/statistics/ranking-acceptance')
     java_source, rust_source = directory / (name.rsplit('.', 1)[-1] + '.java'), directory / rust_name
-    production_count = 3 if crc or charset or small_closure else (6 if levenshtein else (10 if hex_probe or diff else (9 if codec else (8 if rng else 5))))
+    production_count = 2 if bit_set else 3 if crc or charset or small_closure else (6 if levenshtein else (10 if hex_probe or diff else (9 if codec else (8 if rng else 5))))
     require(len(baseline['sources']) == production_count and not baseline['resources'], 'Exact production closure required')
     if probe == 'codec-binary':
         require(set(baseline['sources']) == CODEC_BINARY_SOURCES, 'Exact nine-file BinaryCodec source selection required')
@@ -180,6 +192,10 @@ def probe_inputs(repo, base, baseline, probe):
         require(set(baseline['sources']) == CODEC_CRC_SOURCES, 'Exact three-file CRC source selection required')
         for caller in (java_source, rust_source):
             require(sha(caller) == CODEC_CRC_CALLERS[caller.name], 'Fixed CRC caller bytes differ')
+    elif bit_set:
+        require(set(baseline['sources']) == LANG_FLUENT_BIT_SET_SOURCES, 'Exact two-file FluentBitSet source selection required')
+        for caller in (java_source, rust_source):
+            require(sha(caller) == LANG_FLUENT_BIT_SET_CALLERS[caller.name], 'Fixed FluentBitSet caller bytes differ')
     elif charset:
         require(set(baseline['sources']) == IO_CHARSET_SOURCES, 'Exact three-file IO Charset source selection required')
         for caller in (java_source, rust_source):
@@ -215,10 +231,11 @@ def probe_inputs(repo, base, baseline, probe):
             if hex_probe:
                 require(digest == CODEC_HEX_OBSERVERS[original.name], 'Fixed Hex observer bytes differ')
             original_input = Path(row['path'])
-            if crc or charset:
+            if crc or charset or bit_set:
                 # A guarded baseline may use a byte-exact observer copy
                 # while the component source snapshot is frozen.
-                caller_hashes = CODEC_CRC_CALLERS if crc else IO_CHARSET_CALLERS
+                caller_hashes = (CODEC_CRC_CALLERS if crc else IO_CHARSET_CALLERS if charset
+                                 else LANG_FLUENT_BIT_SET_CALLERS)
                 require(original_input.is_file() and not original_input.is_symlink()
                         and sha(original_input) == caller_hashes[original.name],
                         'Fixed baseline observer bytes differ')
@@ -238,7 +255,9 @@ def probe_inputs(repo, base, baseline, probe):
                        {'type': 7, 'field': 13, 'constructor': 8, 'method': 15} if codec else
                        {'type': 12, 'field': 15, 'constructor': 6, 'method': 85} if rng else
                        {'type': 6, 'field': 26, 'constructor': 9, 'method': 19})
-    if charset:
+    if bit_set:
+        expected_counts = {'type': 1, 'field': 2, 'constructor': 3, 'method': 41}
+    elif charset:
         expected_counts = {'type': 2, 'constructor': 2, 'method': 3}
     elif crc:
         expected_counts = {'type': 2, 'field': 12, 'constructor': 2, 'method': 9}
@@ -257,6 +276,9 @@ def probe_inputs(repo, base, baseline, probe):
                 expected_observers[kind] = expected_observers.get(kind, 0) + count
         require(baseline['original_declarations']['counts'].get('observer') == expected_observers,
                 'Hex observer declaration census differs')
+    elif bit_set:
+        require(baseline['original_declarations']['counts'].get('observer')
+                == {'type': 1, 'method': 5}, 'FluentBitSet observer declaration census differs')
     elif charset:
         require(baseline['original_declarations']['counts'].get('observer')
                 == {'type': 1, 'method': 4}, 'IO Charset observer declaration census differs')
@@ -282,6 +304,8 @@ def probe_corpus(probe):
         return 'commons-text-levenshtein-1.12.0', '2c2d0818b0540c59f055f5174db51d0574af46da'
     if probe == 'text-diff':
         return 'commons-text-diff-1.12.0', '2c2d0818b0540c59f055f5174db51d0574af46da'
+    if probe == 'lang-fluent-bit-set':
+        return 'commons-lang-fluent-bit-set-3.17.0', '29ccc7665f3bc5d84155a3092ab2209a053324e6'
     if probe == 'io-charset':
         return 'commons-io-charset-2.16.1', '290d72eda9152d1e11b79d48453908ff3f6b9897'
     if probe == 'codec-crc':
@@ -315,7 +339,7 @@ def verify_case_outputs(outputs, probe):
         require(row['original'] == row['native'], 'Ranking case output differs: ' + case)
         require(row['original_stderr'] == row['native_stderr'], 'Ranking case stderr differs: ' + case)
         require(row['original_stderr'] == b'', 'Ranking case stderr must be empty: ' + case)
-        if probe in {'codec-binary', 'codec-crc', 'io-charset', 'lang-mutable-object'} or probe in COMMONS_TEXT_PROBES or probe in CODEC_HEX_PROBES:
+        if probe in {'codec-binary', 'codec-crc', 'io-charset', 'lang-fluent-bit-set', 'lang-mutable-object'} or probe in COMMONS_TEXT_PROBES or probe in CODEC_HEX_PROBES:
             verify_probe_output(row['original'], row['native'], probe)
         elif probe != 'matrix':
             require(row['original'] == b'0\n', 'Ranking case must report exactly zero: ' + case)
@@ -337,6 +361,10 @@ def verify_probe_output(original, native, probe):
         require(original.endswith(b'\n') and len(original.splitlines()) == 337
                 and hashlib.sha256(original).hexdigest() == TEXT_DIFF_OUTPUT_SHA256,
                 'Exact independent 337-row diff oracle differs')
+    elif probe == 'lang-fluent-bit-set':
+        require(original.endswith(b'\n') and len(original.splitlines()) == 19
+                and hashlib.sha256(original).hexdigest() == LANG_FLUENT_BIT_SET_OUTPUT_SHA256,
+                'Exact independent nineteen-row FluentBitSet oracle differs')
     elif probe == 'io-charset':
         require(original.endswith(b'\n') and len(original.splitlines()) == 9
                 and hashlib.sha256(original).hexdigest() == IO_CHARSET_OUTPUT_SHA256,

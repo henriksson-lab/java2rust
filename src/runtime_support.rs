@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::rust_ir::{RustExpr, RustFile, RustItem, RustStmt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum RuntimeNeed { ErasedSequenceFactories, ErasedObjectCore, NativeTextFacades, NativeStreams, NativeProperties, NativeProcess, NativeStringListEquals }
+pub(crate) enum RuntimeNeed { ErasedSequenceFactories, ErasedObjectCore, NativeTextFacades, NativeStreams, NativeBitSetStreams, NativeProperties, NativeProcess, NativeStringListEquals }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RuntimeNeeds(BTreeSet<RuntimeNeed>, Option<FrameIdentity>);
@@ -17,6 +17,10 @@ impl RuntimeNeeds {
         // Finite static recipes; support construction never lowers source Java.
         loop {
             let before = self.0.len();
+            if self.contains(RuntimeNeed::NativeBitSetStreams) {
+                self.0.insert(RuntimeNeed::NativeTextFacades);
+                self.0.insert(RuntimeNeed::NativeStreams);
+            }
             if self.contains(RuntimeNeed::NativeProperties) {
                 // Fixed Properties entries retain canonical Object operations.
                 // Text/iterator assembly uses the separate producer recipes;

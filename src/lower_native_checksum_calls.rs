@@ -268,7 +268,7 @@ fn checked_error(expr: &Expr, env: &ShapeEnv, reason: &str) -> (RustExpr, RustSl
 
 /// Clone an already certified owning header or the header behind a loan. Slot
 /// conversion owns reference widening and wraps the copied result for nulls.
-fn copy_header(
+pub(super) fn copy_header(
     expr: &Expr,
     actual: &RustSlotShape,
     expected: &RustType,

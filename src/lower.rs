@@ -1,3 +1,5 @@
+#[path = "lower_native_bit_set.rs"]
+mod native_bit_set_calls;
 #[path = "lower_native_reflection_emission.rs"]
 mod native_reflection_emission;
 #[path = "lower_native_coder_values.rs"]
@@ -1986,6 +1988,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             file.items.push(crate::stdlib::java_spliterator_access_support_item());
         }
         file.items.push(java_stream_support_item());
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeBitSetStreams) {
+        file.items.push(RustItem::Raw(include_str!("java_bit_set_stream.rs").into()));
     }
     if uses_java_platform_facades || uses_map_entry_value_carrier {
         file.items.push(java_map_entry_trait_support_item());
@@ -42049,6 +42054,7 @@ fn lower_expr_with_refinements_impl(
     refinements: &ExprRefinements,
 ) -> RustExpr {
     if let Some((value, _)) = native_checksum_calls::lower(expr, env, ctx, refinements) { return value; }
+    if let Some((value, _)) = native_bit_set_calls::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_charset_coders::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_coder_values::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_charset_text::lower(expr, env, ctx, refinements) { return value; }
@@ -72135,6 +72141,7 @@ fn preferred_planned_or_external_call_result_shape(
 ) -> Option<RustSlotShape> {
     if let Some(actual) = native_charset_builtin::shape(expr, ctx) { return Some(actual); }
     if let Some(actual) = native_checksum_calls::shape(expr, env, ctx) { return Some(actual); }
+    if let Some(actual) = native_bit_set_calls::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_charset_coders::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_coder_values::shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = native_charset_text::shape(expr, env, ctx) { return Some(actual); }
@@ -72253,6 +72260,7 @@ fn native_enum_set_factory_value_shape(
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
     if let Some(actual) = native_checksum_calls::shape(expr, env, ctx) { return actual; }
+    if let Some(actual) = native_bit_set_calls::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_charset_coders::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_coder_values::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_charset_builtin::shape(expr, ctx) { return actual; }
@@ -98593,6 +98601,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
     if let Some(value) = source_throwable_upcast::lower(expr, env, &slot, ctx, refinements) { return value; }
     if let Some((value, actual)) = native_checksum_calls::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = native_bit_set_calls::lower(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     if let Some(target) = slot_target_shape(&slot)
