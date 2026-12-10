@@ -289,6 +289,67 @@ struct JavaCheckedMapEntry<K, V> {
     value: V,
 }
 
+#[derive(Clone, Copy, Default)]
+struct JavaCheckedMapOrderLinks {
+    before: JavaCheckedMapLink,
+    after: JavaCheckedMapLink,
+}
+
+struct JavaCheckedMapLinkedOrder {
+    ends: JavaCheckedMapOrderLinks,
+    entries: Vec<JavaCheckedMapOrderLinks>,
+    access_order: bool,
+}
+
+impl JavaCheckedMapLinkedOrder {
+    fn new(access_order: bool) -> Self {
+        Self { ends: JavaCheckedMapOrderLinks::default(), entries: Vec::new(), access_order }
+    }
+
+    fn head(&self) -> JavaCheckedMapLink { self.ends.after }
+    fn tail(&self) -> JavaCheckedMapLink { self.ends.before }
+
+    fn append(&mut self, id: usize) {
+        let before = self.tail();
+        if id == self.entries.len() {
+            self.entries.push(JavaCheckedMapOrderLinks::default());
+        }
+        self.entries[id] = JavaCheckedMapOrderLinks { before, after: None };
+        match before {
+            Some(before) => self.entries[before].after = Some(id),
+            None => self.ends.after = Some(id),
+        }
+        self.ends.before = Some(id);
+    }
+
+    fn unlink(&mut self, id: usize) {
+        let links = std::mem::take(&mut self.entries[id]);
+        match links.before {
+            Some(before) => self.entries[before].after = links.after,
+            None => self.ends.after = links.after,
+        }
+        match links.after {
+            Some(after) => self.entries[after].before = links.before,
+            None => self.ends.before = links.before,
+        }
+    }
+
+    fn after_access(&mut self, id: usize) -> bool {
+        if !self.access_order || self.tail() == Some(id) { return false; }
+        self.unlink(id);
+        self.append(id);
+        true
+    }
+
+    fn after(&self, id: usize) -> JavaCheckedMapLink { self.entries[id].after }
+}
+
+#[derive(Clone, Copy)]
+enum JavaCheckedMapCursorPosition {
+    Linked(usize),
+    Bin(usize, usize, usize),
+}
+
 struct JavaCheckedMapState<K, V> {
     entries: Vec<Option<JavaCheckedMapEntry<K, V>>>,
     vacant_entries: Vec<usize>,
@@ -296,6 +357,7 @@ struct JavaCheckedMapState<K, V> {
     initial_capacity: usize,
     load_factor: f32,
     threshold: i32,
+    linked: Option<JavaCheckedMapLinkedOrder>,
     size: usize,
     revision: usize,
     // Java HashIterator observes structural commits only. The internal
@@ -329,13 +391,22 @@ impl<K, V> JavaCheckedMapState<K, V> {
     }
 
     fn insert_entry(&mut self, entry: JavaCheckedMapEntry<K, V>) -> usize {
-        if let Some(id) = self.vacant_entries.pop() {
+        let id = if let Some(id) = self.vacant_entries.pop() {
             self.entries[id] = Some(entry);
             id
         } else {
             let id = self.entries.len();
             self.entries.push(Some(entry));
             id
+        };
+        if let Some(linked) = &mut self.linked { linked.append(id); }
+        id
+    }
+
+    fn after_access(&mut self, id: usize) {
+        if self.linked.as_mut().is_some_and(|linked| linked.after_access(id)) {
+            self.revision = self.revision.wrapping_add(1);
+            self.structural_mod_count = self.structural_mod_count.wrapping_add(1);
         }
     }
 
@@ -384,6 +455,14 @@ impl<K, V> JavaCheckedHashMap<K, V> {
         Ok(Self::with_table_policy(capacity, load_factor))
     }
 
+    pub fn with_linked_order_result(
+        capacity: i32, load_factor: f32, access_order: bool,
+    ) -> Result<Self, JavaException> {
+        let map = Self::with_capacity_and_load_result(capacity, load_factor)?;
+        map.0.borrow_mut().linked = Some(JavaCheckedMapLinkedOrder::new(access_order));
+        Ok(map)
+    }
+
     fn with_table_policy(initial_capacity: usize, load_factor: f32) -> Self {
         Self(std::rc::Rc::new(std::cell::RefCell::new(
             JavaCheckedMapState {
@@ -393,6 +472,7 @@ impl<K, V> JavaCheckedHashMap<K, V> {
                 initial_capacity,
                 load_factor,
                 threshold: 0,
+                linked: None,
                 size: 0,
                 revision: 0,
                 structural_mod_count: 0,
@@ -412,12 +492,22 @@ impl<K, V> JavaCheckedHashMap<K, V> {
         let state = self.0.borrow();
         let mut keys = vec![None; state.size];
         if state.size != 0 {
-            for (index, &id) in state.bins.iter().flat_map(|bin| &bin.order).enumerate() {
+            let mut store = |index, id| {
                 let destination = keys.get_mut(index).ok_or_else(|| JavaException::new(
                     "ArrayIndexOutOfBoundsException",
                     format!("Index {index} out of bounds for length {}", state.size),
                 ))?;
                 *destination = state.entry(id).header.clone();
+                Ok::<_, JavaException>(())
+            };
+            if let Some(linked) = &state.linked {
+                for (index, id) in std::iter::successors(linked.head(), |id| linked.after(*id)).enumerate() {
+                    store(index, id)?;
+                }
+            } else {
+                for (index, &id) in state.bins.iter().flat_map(|bin| &bin.order).enumerate() {
+                    store(index, id)?;
+                }
             }
         }
         Ok(keys)
@@ -431,29 +521,41 @@ impl<K, V> JavaCheckedHashMap<K, V> {
         let mut next_bin = 0;
         let (expected, mut queued) = {
             let state = map.0.borrow();
-            let next = if state.size == 0 {
-                None
-            } else {
-                state.queue_next_key_bin(&mut next_bin)
+            let next = match &state.linked {
+                Some(linked) => linked.head().map(JavaCheckedMapCursorPosition::Linked),
+                None if state.size != 0 => state.queue_next_key_bin(&mut next_bin)
+                    .map(|(bin, position, id)| JavaCheckedMapCursorPosition::Bin(bin, position, id)),
+                None => None,
             };
             (state.structural_mod_count, next)
         };
         std::iter::from_fn(move || {
             // Java checks hasNext first. An exhausted cursor does not check
             // modCount again, even if the most recent consumer changed the map.
-            let (bucket, position, id) = queued.take()?;
+            let position = queued.take()?;
             let state = map.0.borrow();
             if state.structural_mod_count != expected {
                 return Some(Err(JavaException::from_open_cause_constructor("ConcurrentModificationException", None)));
             }
-            let order = &state.bins[bucket].order;
-            assert_eq!(order.get(position), Some(&id),
-                "unsupported checked HashMap cursor: chain reordered without a structural commit");
-            // A failed initial treeification has already appended to this
-            // chain without committing modCount. Read the successor now.
-            queued = order.get(position + 1).copied()
-                .map(|next| (bucket, position + 1, next))
-                .or_else(|| state.queue_next_key_bin(&mut next_bin));
+            let id = match position {
+                JavaCheckedMapCursorPosition::Linked(id) => {
+                    let linked = state.linked.as_ref().expect("checked linked map order");
+                    queued = linked.after(id).map(JavaCheckedMapCursorPosition::Linked);
+                    id
+                }
+                JavaCheckedMapCursorPosition::Bin(bucket, position, id) => {
+                    let order = &state.bins[bucket].order;
+                    assert_eq!(order.get(position), Some(&id),
+                        "unsupported checked HashMap cursor: chain reordered without a structural commit");
+                    // A failed initial treeification has already appended to
+                    // this chain without committing modCount.
+                    queued = order.get(position + 1).copied()
+                        .map(|next| (bucket, position + 1, next))
+                        .or_else(|| state.queue_next_key_bin(&mut next_bin))
+                        .map(|(bin, position, id)| JavaCheckedMapCursorPosition::Bin(bin, position, id));
+                    id
+                }
+            };
             Some(Ok(copy(state.entry(id))))
         })
     }
@@ -819,9 +921,13 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
     }
 
     pub fn get_result(&self, key: &K) -> Result<Option<V>, JavaException> {
-        Ok(self
-            .lookup(key)?
-            .map(|id| self.0.borrow().entry(id).value.clone()))
+        Ok(self.lookup(key)?.map(|id| self.read_value_after_access(id)))
+    }
+
+    fn read_value_after_access(&self, id: usize) -> V {
+        let mut state = self.0.borrow_mut();
+        state.after_access(id);
+        state.entry(id).value.clone()
     }
 
     pub fn get_or_default_result(&self, key: &K, default: V) -> Result<V, JavaException> {
@@ -998,8 +1104,11 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
                 if replace_present {
                     state.revision = state.revision.wrapping_add(1);
                     let entry = state.entries[id].as_mut().expect("live checked HashMap entry");
-                    return Ok(Some(std::mem::replace(&mut entry.value, value)));
+                    let old = std::mem::replace(&mut entry.value, value);
+                    state.after_access(id);
+                    return Ok(Some(old));
                 }
+                state.after_access(id);
                 return Ok(Some(state.entry(id).value.clone()));
             }
             let id = state.insert_entry(JavaCheckedMapEntry {
@@ -1069,6 +1178,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
             let bucket = Self::bin_index(state.entry(id).spread, state.bins.len());
             state.bins[bucket].remove(id);
             let removed = state.entries[id].take().expect("live checked HashMap entry");
+            if let Some(linked) = &mut state.linked { linked.unlink(id); }
             state.vacant_entries.push(id);
             state.size -= 1;
             state.revision = state.revision.wrapping_add(1);
@@ -1147,9 +1257,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
         &self,
         key: Option<&JavaErasedValue>,
     ) -> Result<Option<V>, JavaException> {
-        Ok(self
-            .lookup_object(key)?
-            .map(|id| self.0.borrow().entry(id).value.clone()))
+        Ok(self.lookup_object(key)?.map(|id| self.read_value_after_access(id)))
     }
 
     pub fn remove_object_result(

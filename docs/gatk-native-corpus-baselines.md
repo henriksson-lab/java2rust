@@ -266,6 +266,15 @@ The rows include invalid constructor messages and iteration order across
 growth with two load factors. The checked removal and cursor regression
 also passed on that producer.
 
+The checked LinkedHashMap runtime now keeps insertion and access order
+alongside the HashMap bins. The Java 17 and Native observer outputs match
+at `02b457feeb08ed63cb1cd7f937f77ae766ae1fd3fe9bb07dd6c746ad70f2710a`
+with empty stderr. The rows cover null-valued hits, replacement, cursor
+behavior on reorder, and order after growth. The same producer preserves
+checked HashMap removals and the exact Graph and CompressedDataList rows.
+The original LRUCache constructor, live eldest entry and virtual eviction
+hook still need to use this backing state.
+
 ## HTSJDK Murmur3
 
 The authenticated production baseline generated and compiled. Both original
