@@ -1405,49 +1405,6 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         };
     }
     record_lowering_profile_phase(profile_lowering, &mut profile_phase_start, "source_context_and_ancestry");
-    let uses_platform_iterable_for_each = usage
-        .method_usages()
-        .chain(usage.constructor_usages())
-        .any(|method| {
-            method.call_sites().iter().any(|call| {
-                call.name() == "forEach"
-                    && call.arg_count() == 1
-                    && call.receiver_type().is_some_and(|ty| {
-                        crate::stdlib::java_collection_kind_for_type(ty)
-                            .is_some_and(|kind| !kind.is_map_like())
-                            || crate::effective_facts::EffectiveFacts::new(facts)
-                                .native_iterable_element_type(ty)
-                                .is_some()
-                            || native_reference_stream_for_each_receiver_type(
-                                ty, &crate::types::TypeEnv::default(), facts,
-                            )
-                    })
-            })
-        });
-    let required_native_carriers: &[&str] = if uses_platform_iterable_for_each {
-        &["Consumer"]
-    } else {
-        &[]
-    };
-    let mut facade_support = external_api_facade_support_items_with_semantic_plans(
-        program,
-        facts,
-        support_local_type_program,
-        source_summary_type_program,
-        context_sources_are_emitted,
-        representations,
-        Some(SourceBoundaryTraitPlans {
-            program: &callable_context.program,
-            source_symbols: Some(&callable_context.source_symbols),
-            signatures,
-            exceptions: &callable_context.exceptions,
-        }),
-        &callable_context.source_emission,
-        &callable_context.facade_invariant_inputs,
-        required_native_carriers,
-    );
-    record_lowering_profile_phase(profile_lowering, &mut profile_phase_start, "facade_support");
-    let mut runtime_profile_start = std::time::Instant::now();
     let uses_source_map_entry_values = program_uses_source_map_entry_values(program);
     let uses_map_entry_value_carrier =
         uses_source_map_entry_values || representations.source_map_entry_uses_value_carrier();
@@ -1475,11 +1432,6 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             );
         }
     });
-    // A backing array can belong to a separately emitted source declaration,
-    // so this file's signature inventory cannot rule out a retained view.
-    let uses_retained_collections =
-        signatures.uses_retained_native_collection_storage(facts) || uses_array_list_view
-            || facade_support.requires_native_retained_runtime;
     fn has_shared_equals_source(
         ty: &TypeDecl,
         facts: &FactSet,
@@ -1583,8 +1535,60 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             }
         }
     }
-    let mut support_file = RustFile { items: std::mem::take(&mut facade_support.items) };
+    // Lowered terminals can need a SAM even when the usage census has no
+    // receiver type, such as a nested collection stream inside a callback.
     let mut runtime_needs = runtime_frame.collect(&user_file);
+    let uses_platform_iterable_for_each = runtime_needs.contains(
+        crate::runtime_support::RuntimeNeed::NativeConsumer,
+    ) || usage
+        .method_usages()
+        .chain(usage.constructor_usages())
+        .any(|method| {
+            method.call_sites().iter().any(|call| {
+                call.name() == "forEach"
+                    && call.arg_count() == 1
+                    && call.receiver_type().is_some_and(|ty| {
+                        crate::stdlib::java_collection_kind_for_type(ty)
+                            .is_some_and(|kind| !kind.is_map_like())
+                            || crate::effective_facts::EffectiveFacts::new(facts)
+                                .native_iterable_element_type(ty)
+                                .is_some()
+                            || native_reference_stream_for_each_receiver_type(
+                                ty, &crate::types::TypeEnv::default(), facts,
+                            )
+                    })
+            })
+        });
+    let required_native_carriers: &[&str] = if uses_platform_iterable_for_each {
+        &["Consumer"]
+    } else {
+        &[]
+    };
+    let mut facade_support = external_api_facade_support_items_with_semantic_plans(
+        program,
+        facts,
+        support_local_type_program,
+        source_summary_type_program,
+        context_sources_are_emitted,
+        representations,
+        Some(SourceBoundaryTraitPlans {
+            program: &callable_context.program,
+            source_symbols: Some(&callable_context.source_symbols),
+            signatures,
+            exceptions: &callable_context.exceptions,
+        }),
+        &callable_context.source_emission,
+        &callable_context.facade_invariant_inputs,
+        required_native_carriers,
+    );
+    record_lowering_profile_phase(profile_lowering, &mut profile_phase_start, "facade_support");
+    let mut runtime_profile_start = std::time::Instant::now();
+    // A backing array can belong to a separately emitted source declaration,
+    // so this file's signature inventory cannot rule out a retained view.
+    let uses_retained_collections =
+        signatures.uses_retained_native_collection_storage(facts) || uses_array_list_view
+            || facade_support.requires_native_retained_runtime;
+    let mut support_file = RustFile { items: std::mem::take(&mut facade_support.items) };
     runtime_needs.extend(&runtime_frame.collect(&support_file));
     if properties::signature_requires_runtime(ctx) {
         runtime_needs.extend(&crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeProperties));
@@ -38146,6 +38150,14 @@ fn lower_platform_iterable_for_each_expr(
     } else {
         crate::shape_projection::value_shape_for_java_type(ctx.representations, consumer_ty.clone())
     };
+    let require_consumer = |lowered| {
+        use crate::runtime_support::{RuntimeNeed, RuntimeNeeds};
+        if stored_consumer {
+            lowered
+        } else {
+            RuntimeNeeds::one(RuntimeNeed::NativeConsumer).preserve(lowered)
+        }
+    };
     consumer.java_ty = consumer_ty.clone();
     consumer.ownership = OwnershipShape::Owned;
     if !stored_consumer {
@@ -38245,7 +38257,7 @@ fn lower_platform_iterable_for_each_expr(
             )
         };
         statements.push(expr_stmt(apply_result_value_policy_from_ctx(terminal, ctx)));
-        return Some(RustExpr::Block { stmts: statements, tail: None });
+        return Some(require_consumer(RustExpr::Block { stmts: statements, tail: None }));
     }
     let body = Block {
         statements: vec![Stmt::Expr(Expr::Call {
@@ -38270,10 +38282,10 @@ fn lower_platform_iterable_for_each_expr(
         &ExprRefinements::default(),
         None,
     ));
-    Some(RustExpr::Block {
+    Some(require_consumer(RustExpr::Block {
         stmts: statements,
         tail: None,
-    })
+    }))
 }
 
 fn lower_iterable_for_each_stmt(

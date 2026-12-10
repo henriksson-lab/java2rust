@@ -388,6 +388,13 @@ traversal also loses the checked Consumer definition. The existing typed
 Collectors.toMap path refuses fallible streams. The emitted fallback erases
 the mapper arguments and produces an iterator with the wrong result item.
 
+The selected nested `forEach` now records its `Consumer` dependency
+from the emitted operation. A focused reproduction retains the checked
+callback and emits its carrier. The frozen GraphUtils replay cleared
+the missing `Consumer` diagnostic with matching source and producer
+hashes. The remaining seven errors concern `Node` key operations and
+the `Collectors.toMap` call and result.
+
 The collect operation needs to run both typed mappers on the same retained
 node and preserve their order and failure. Use the existing shared int-array
 carrier across the callback and its two union-find helpers. Keep both
@@ -396,6 +403,15 @@ node identity in the result map and its live unmodifiable list view.
 Checked map insertion needs Java hash and equality, including nullable keys
 and duplicate-key failure. The Java Comparable bound supplies an interface
 method, while the actual graph calls Object operations on these values.
+
+A separate seven-row collector probe verifies traversal, key mapping, value
+mapping, the null-value check, hashing, query-first equality, and duplicate
+display in that order. Each earlier failure stops the remaining operations.
+The standalone Rust diagnostic matched both Java runs with empty stderr at
+`fa89fff8e9e3ec2091ca94a68a35a88eda05e1b73576e0fd2908db158f49fc20`.
+The probe establishes the operation order for its selected inputs. Native
+stream lowering and the produced map still need to retain these operations
+and their original Object callbacks.
 
 The focused range fixture now passes Java and Native execution after the
 translator keeps fused IntStream ranges as Rust traversals and groups a
@@ -613,6 +629,13 @@ A separate arithmetic probe used the existing Native conversion for
 nine cases including the cutover, leap-date normalization and signed
 offsets. Its fields and instants matched both Java Calendar runs at
 `d24e225b1dee80f75d7dd4fefe41650c06300470943dcb6a91b2ba5716451ff4`.
+A stateful Native diagnostic also matched five Java rows at
+`9d1ae476c612695dca0e4af93c061d090c20540c8a1e748a9aeedc8426e59d22`.
+Adding zero retains the pending field assignments. A nonzero addition
+normalizes them first. The diagnostic also covers clearing, assigning an
+instant before a field change, and retaining the normalized era when
+setting a new year. These checks cover the Calendar model used for the
+repair. The translated DateParser still needs that model.
 
 StringTokenizer needs checked nullable UTF-16 ingress so null fails at
 the original constructor with its original message. Resolve typed
