@@ -192,6 +192,20 @@ pub fn plan_member_access_with_facts(
     env: &TypeEnv,
     facts: &FactSet,
 ) -> Option<MemberAccessPlan> {
+    if let Some(value) = crate::call_plan::selected_calendar_field_constant(receiver, member, env, facts)
+        && facts.external_field_for("java.util.Calendar", member).is_none()
+        && facts.external_field_value_for("java.util.Calendar", member).is_none()
+        && crate::native_operation_backend::default_owner("java.util.Calendar", facts)
+    {
+        let java_ty = JavaType::Primitive(crate::java_ir::PrimitiveType::Int);
+        let shape = member_access_shape(JavaMemberAccessKind::StaticConstant, java_ty.clone());
+        return Some(MemberAccessPlan::new(
+            member,
+            java_ty,
+            shape,
+            MemberAccessOp::MappedStaticValue { rust_value: value.to_string() },
+        ));
+    }
     let policy = java_member_access_policy_with_facts(receiver, member, env, facts)?;
     let op = match policy.kind() {
         JavaMemberAccessKind::ArrayLength => array_length_member_access_op(receiver, env),

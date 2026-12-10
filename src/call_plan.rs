@@ -4270,6 +4270,27 @@ fn native_utility_static_owner(
         && (types.scoped_type_prefix_bindings().is_some() || !static_type_alias_shadows_native_owner(&written_owner,native_owner,types))).then_some(())
 }
 
+pub(crate) fn selected_calendar_field_constant(
+    receiver: &Expr,
+    field: &str,
+    types: &TypeEnv,
+    facts: &FactSet,
+) -> Option<&'static str> {
+    let value = crate::stdlib::calendar_field_constant(field)?;
+    let qualified;
+    let written = match receiver {
+        Expr::Var(name, _) => name.as_str(),
+        receiver => {
+            qualified = crate::stdlib::qualified_static_owner_java_name(receiver)?;
+            qualified.as_str()
+        }
+    };
+    let owner = "java.util.Calendar";
+    (native_static_namespace_owner(written, types, owner) == Some(owner)
+        && !java_type_owner_is_parsed_source(owner, types, facts))
+        .then_some(value)
+}
+
 /// Method-provider selection is independent of the wrapper TYPE/backend.
 /// Language boxing and written factories share the same typed member winner.
 pub(crate) fn native_boxed_numeric_operation_backend(

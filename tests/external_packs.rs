@@ -1,6 +1,41 @@
 mod common;
 
 #[test]
+fn calendar_int_fields_select_the_int_overload_and_preserve_source_shadowing() {
+    let imported = new_java2rust::translate_source(r#"
+        import java.util.Calendar;
+        public class CalendarOverloads {
+            static int choose(int value) { return value; }
+            static int choose(String value) { return -1; }
+            public static int literal(Calendar cal) { return choose(cal.get(5)); }
+            public static int constant(Calendar cal) { return choose(cal.get(Calendar.DAY_OF_MONTH)); }
+            public static int qualified(Calendar cal) { return choose(cal.get(java.util.Calendar.DAY_OF_MONTH)); }
+        }
+    "#);
+    let owner = imported.rust.split_once("impl CalendarOverloads {").unwrap().1;
+    assert!(owner.contains("CalendarOverloads::choose_int(cal.get(5))"), "{owner:.1500}");
+    assert_eq!(owner.matches("CalendarOverloads::choose_int(cal.get((5i32)))").count(), 2, "{owner:.1500}");
+
+    let shadowed = new_java2rust::translate_source(r#"
+        public class CalendarShadow {
+            static class Calendar {
+                static final String DAY_OF_MONTH = "source";
+                String get(String value) { return value; }
+            }
+            static int choose(int value) { return -1; }
+            static int choose(String value) { return 7; }
+            public static int constant() {
+                Calendar cal = new Calendar();
+                return choose(cal.get(Calendar.DAY_OF_MONTH));
+            }
+        }
+    "#);
+    let owner = shadowed.rust.split_once("impl CalendarShadow {").unwrap().1;
+    assert!(owner.contains("CalendarShadow_Calendar::DAY_OF_MONTH"), "{owner:.1500}");
+    assert!(owner.contains("CalendarShadow::choose_string("), "{owner:.1500}");
+}
+
+#[test]
 fn mapped_reference_identity_is_explicit_and_respects_type_mapping_precedence() {
     use new_java2rust::facts::{ExternalCrateTypeMappingFact, FactProvenance};
     let parsed = new_java2rust::external_packs::parse_external_pack_manifest(

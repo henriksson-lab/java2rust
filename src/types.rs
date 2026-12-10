@@ -1632,6 +1632,11 @@ pub(crate) fn infer_member_access_type_with_facts(receiver: &Expr, member: &str,
     if let Some(ty)=crate::call_plan::native_system_stream_field_type(receiver,member,env,facts){
         return Some(ty);
     }
+    if crate::call_plan::selected_calendar_field_constant(receiver, member, env, facts).is_some() {
+        return Some(facts.external_field_for("java.util.Calendar", member)
+            .and_then(|fact| fact.field_type.clone())
+            .unwrap_or(JavaType::Primitive(PrimitiveType::Int)));
+    }
     if matches!(receiver, Expr::This)
         && let Some(ty) = env.anonymous_this_field_type(member)
     {

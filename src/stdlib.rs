@@ -2501,6 +2501,7 @@ pub fn rust_stdlib_signature_facts() -> FactSet {
     add_jdk_optional_abi_facts(&mut facts);
     add_jdk_objects_abi_facts(&mut facts);
     add_jdk_string_tokenizer_abi_facts(&mut facts);
+    add_jdk_calendar_signature_facts(&mut facts);
     add_jdk_platform_stream_facts(&mut facts);
     add_jdk_platform_io_abi_facts(&mut facts);
     add_common_external_record_facts(&mut facts);
@@ -2749,6 +2750,30 @@ fn add_jdk_iterator_abi_facts(facts: &mut FactSet) {
             facts.facade_abi_facts.push(abi);
         }
     }
+}
+
+fn add_jdk_calendar_signature_facts(facts: &mut FactSet) {
+    let int = JavaType::Primitive(PrimitiveType::Int);
+    let owner = "java.util.Calendar";
+    let mut get = jdk_instance_api_fact(owner, "get", 1, int.clone());
+    get.role = ExternalApiRole::IndexedGetter;
+    get.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
+    facts.external_api_effect_facts.push(get);
+    facts.external_api_argument_effect_facts.push(jdk_owned_argument_effect(owner, "get", 1, 0, int));
+}
+
+pub(crate) fn calendar_field_constant(field: &str) -> Option<&'static str> {
+    Some(match field {
+        "YEAR" => "1i32",
+        "MONTH" => "2i32",
+        "DAY_OF_MONTH" => "5i32",
+        "HOUR" => "10i32",
+        "HOUR_OF_DAY" => "11i32",
+        "MINUTE" => "12i32",
+        "SECOND" => "13i32",
+        "MILLISECOND" => "14i32",
+        _ => return None,
+    })
 }
 
 fn add_jdk_string_tokenizer_abi_facts(facts: &mut FactSet) {

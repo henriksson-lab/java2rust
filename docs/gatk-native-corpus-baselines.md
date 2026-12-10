@@ -684,6 +684,27 @@ types must reach overload resolution. The generated `get` facade in
 this trial was a stub, so executable Calendar state and field access
 remain required.
 
+A separate Java fixture verifies Calendar and Date ownership at the
+API boundary. A Calendar alias sees later writes, `setTime` snapshots
+the input Date, and each `getTime` creates a distinct Date. A null
+`setTime` input throws `NullPointerException` with the message
+`date must not be null` and leaves the calendar unchanged. Both Java
+runs produced the same three rows with empty stderr at
+`67b5a8c7d702dd6d89792e7fdadd80082b464aef76060e26eaae2ff042c36c63`.
+A standalone Rust prototype using the retained Date core matched
+those rows. The translated corpus still needs Calendar construction,
+upcast and method lowering. A separate ten-row DateParser arithmetic
+probe exposed one extreme pair of year and month values that differs
+without Java's signed `int` wrapping on the normalized calendar year.
+Applying that wrapping before hybrid arithmetic matched all ten Java rows.
+
+A focused compiler probe selected the `int` overload for a literal
+field number, `Calendar.DAY_OF_MONTH` and
+`java.util.Calendar.DAY_OF_MONTH`. In a separate lexical scope, an
+original nested `Calendar` with a String field still selected the
+String overload. This verifies overload resolution. Native execution
+still requires the Calendar `get` implementation.
+
 ### HTSJDK AbstractIterator
 
 The frozen build reports an unresolved `java.util.Iterator`
