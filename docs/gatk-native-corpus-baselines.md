@@ -946,6 +946,20 @@ The CLI and regular library SHA-256 digests were
 `46156c386baab9a85af85f618aebeb6651e8ee62144bcf2e78a2418be5f7bfb0`
 and `97182fec1869ff6fba1699571e8e8a089c931184cbd300649492dd0069c43e3d`.
 
+The checked reference Stream ABI retains an optional owning Runnable and
+propagates close-handler exceptions through the selected BaseStream methods.
+Two Native probes captured the original object through `this::onClose`
+and through a separate receiver parameter. Both matched all five Java 17
+rows at `8a0d559fda5d480e97a66eabf87abeb61ef4685466cbc13c2ecd205982ba5b8d`
+with empty stderr. Separate assertions covered a null handler's absent
+message and a repeated throw of the same exception object followed by a
+distinct suppressed exception. The prefetched field's solved storage now
+supplies `ObjectType: Clone` on `peek` and `next` only. The exact packet
+reports 18 compile errors in inherited traversal and reflective close.
+The CLI and regular library SHA-256 digests were
+`18b80edf9098d8f68bdd4d9044c8b1e9d8bb0b8f645785f54682878d9b67a84d`
+and `f17a4fe07104209d929c2c9645abb08e2989d9671b5922ad6811e187ac56526d`.
+
 The CloseableIterator defaults need inherited traversal through that same
 header and a zero-argument checked callback for Stream.close. CloserUtil
 must preserve the IOException-only catch on direct Closeable calls and

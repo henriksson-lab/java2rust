@@ -1564,11 +1564,13 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
                     })
             })
         });
-    let required_native_carriers: &[&str] = if uses_platform_iterable_for_each {
-        &["Consumer"]
-    } else {
-        &[]
-    };
+    let mut required_native_carriers = Vec::new();
+    if uses_platform_iterable_for_each {
+        required_native_carriers.push("Consumer");
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeRunnable) {
+        required_native_carriers.push("Runnable");
+    }
     let mut facade_support = external_api_facade_support_items_with_semantic_plans(
         program,
         facts,
@@ -1584,7 +1586,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         }),
         &callable_context.source_emission,
         &callable_context.facade_invariant_inputs,
-        required_native_carriers,
+        &required_native_carriers,
     );
     record_lowering_profile_phase(profile_lowering, &mut profile_phase_start, "facade_support");
     let mut runtime_profile_start = std::time::Instant::now();
@@ -59990,7 +59992,10 @@ enum CallbackArgumentAbi {
 fn callback_argument_abi_for_call_target(
     target: &CallTargetPlan<'_>, arity: usize, env: &ShapeEnv, ctx: LowerCtx,
 ) -> CallbackArgumentAbi {
-    if matches!(target, CallTargetPlan::NativeCollectionMethod { .. })
+    if matches!(target, CallTargetPlan::NativeCollectionMethod { .. }
+        | CallTargetPlan::NativeJavaInstance {
+            method: NativeJavaInstanceMethod::ReferenceStreamOnClose, ..
+        })
         || matches!(target, CallTargetPlan::ExternalFacadeReceiver { receiver, method_name, .. }
             if crate::call_plan::native_list_cursor_written_child(
                 &physical_call_value_shape(receiver, env, ctx).java_ty,
@@ -72783,7 +72788,7 @@ fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Rust
     // Item merely because that flag is false (e.g. String followed by SOURCE
     // Item in separate generate/limit calls in the same Java world).
     if matches!(expr, Expr::Call { name, .. }
-        if matches!(name.as_str(), "generate" | "limit" | "sequential" | "iterator"))
+        if matches!(name.as_str(), "generate" | "limit" | "sequential" | "iterator" | "onClose" | "on_close"))
         && let Some(actual) = crate::expr_shape::native_iterator_stream_factory_shape(
             expr, env, ctx.expr_shape_context(),
         ).or_else(|| crate::expr_shape::native_stream_transparent_stage_shape(
@@ -88888,6 +88893,22 @@ fn lower_stream_expr(
     ctx: LowerCtx,
 ) -> Option<crate::coercion::LoweredExpr> {
     if let Some(birth) = lower_selected_collection_stream_birth(expr, env, ctx) { return Some(birth); }
+    if let Expr::Call { args, .. } = expr
+        && let [item] = args.as_slice()
+        && let Some(shape) = crate::expr_shape::native_reference_stream_of_shape(expr, env, ctx.expr_shape_context())
+        && !matches!(crate::types::without_nullable(
+            &infer_expr_shape_with_context(item, env, ctx.expr_shape_context()).java_ty,
+        ), JavaType::Array(_))
+    {
+        // A fluent operation can consume a newly created stream before a
+        // declared storage slot exists. Its selected factory already solved T.
+        let slot = Slot::Assignment(shape.clone());
+        if let Some(value) = lower_escaping_stream_expr_for_slot(expr, env, &slot, ctx) {
+            return Some(crate::coercion::LoweredExpr::new(
+                value, crate::conversion_plan::LoweredType::Slot(Box::new(shape)),
+            ));
+        }
+    }
     if let Some(value)=array_factory_references::lower_stream_generator(expr,env,ctx,None) {return Some(value);}
     if let Some(rejected) = lower_unrepresented_reference_stream_array(expr, env, ctx) { return Some(rejected); }
     // Array-stream birth has eager evaluation/null semantics even when its

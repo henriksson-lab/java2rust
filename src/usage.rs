@@ -9401,7 +9401,7 @@ fn record_iterator_stream_factory_domains(
     else {
         return false;
     };
-    if !matches!(name.as_str(), "iterator" | "limit" | "sequential" | "generate"
+    if !matches!(name.as_str(), "iterator" | "limit" | "sequential" | "onClose" | "on_close" | "generate"
         | "spliteratorUnknownSize" | "spliterator_unknown_size" | "stream")
     {
         return false;
@@ -9414,7 +9414,8 @@ fn record_iterator_stream_factory_domains(
     ), CallTargetPlan::NativeJavaInstance {
         method: crate::call_plan::NativeJavaInstanceMethod::StreamLimit
             | crate::call_plan::NativeJavaInstanceMethod::StreamSequential
-            | crate::call_plan::NativeJavaInstanceMethod::StreamIterator, ..
+            | crate::call_plan::NativeJavaInstanceMethod::StreamIterator
+            | crate::call_plan::NativeJavaInstanceMethod::ReferenceStreamOnClose, ..
     }) && let Some(receiver) = receiver.as_deref()
     {
         if !record_iterator_stream_factory_domains(

@@ -135,6 +135,23 @@ pub fn run() {
     drop(iterator);assert_eq!(closes.get(),0);
     stream.close_result().unwrap();assert_eq!(closes.get(),1);
 
+    let stream = JavaStream::from_iter([1]);
+    let absent = stream.on_close_result(None::<fn() -> Result<(), JavaException>>)
+        .err().unwrap();
+    assert_eq!(absent.class_name(), "NullPointerException");
+    assert!(absent.get_message().is_none());
+    let first = JavaException::new("IllegalStateException", "first");
+    let last = JavaException::new("IllegalArgumentException", "last");
+    for failure in [first.clone(), first.clone(), last.clone()] {
+        stream.on_close_result(Some(move || Err(failure.clone()))).unwrap();
+    }
+    let failure = stream.close_result().unwrap_err();
+    assert_eq!(failure.reference_identity(), first.reference_identity());
+    let suppressed = failure.get_suppressed();
+    assert_eq!(suppressed.len(), 1);
+    assert_eq!(suppressed[0].as_ref().unwrap().reference_identity(), last.reference_identity());
+    stream.close_result().unwrap();
+
     // The Rust convenience cursor keeps its existing explicit error fuse.
     let draws=Rc::new(Cell::new(0));let observed=draws.clone();
     let source=JavaStream::<i32>::generate_result(Some(move || {

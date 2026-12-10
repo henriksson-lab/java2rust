@@ -371,6 +371,34 @@ fn apply_native_java_instance_method(
         NativeJavaInstanceMethod::StreamClose => {
             receiver_method_call_projection(receiver, "close", args)
         }
+        NativeJavaInstanceMethod::ReferenceStreamClose => {
+            receiver_method_call_projection(receiver, "close_result", args)
+        }
+        NativeJavaInstanceMethod::ReferenceStreamOnClose => {
+            let Ok([handler]): Result<[RustExpr; 1], _> = args.try_into() else {
+                return compile_error_call("Stream.onClose requires one Runnable");
+            };
+            let invoke = receiver_method_call_projection(
+                RustExpr::Var("__java_close_handler".into()), "run_result", Vec::new(),
+            );
+            let retain = RustExpr::Closure {
+                is_move: true,
+                params: vec![RustClosureParam {
+                    pattern: "__java_close_handler".into(),
+                    ty: Some("Runnable".into()),
+                }],
+                return_type: None,
+                body: RustClosureBody::Expr(Box::new(RustExpr::Closure {
+                    is_move: true,
+                    params: Vec::new(),
+                    return_type: None,
+                    body: RustClosureBody::Expr(Box::new(invoke)),
+                })),
+            };
+            let handler = receiver_method_call_projection(handler, "map", vec![retain]);
+            crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeRunnable)
+                .preserve(receiver_method_call_projection(receiver, "on_close_result", vec![handler]))
+        }
         NativeJavaInstanceMethod::PrintStreamFormat => {
             let stream_name = "__java_format_stream";
             let text_name = "__java_format_text";

@@ -3663,6 +3663,82 @@ fn method_return_expr(stmt: &Stmt) -> Option<&Expr> {
     }
 }
 
+/// An owned read of a stored value copies its physical carrier. The Java
+/// declaration's type spelling can be stale after generic binder preparation.
+fn source_method_copies_solved_field(
+    owner: &TypeDecl,
+    method: &MethodDecl,
+    type_param: &str,
+    context: CloneStorageContext<'_>,
+) -> bool {
+    let Some(body) = &method.body else { return false; };
+    if method.modifiers.contains(&Modifier::Static) {
+        return false;
+    }
+    let Some(signature) = context.signatures.method_signature(owner, method) else {
+        return false;
+    };
+    let mut owned_reads = HashSet::new();
+    let owned = |shape: &RustSlotShape| shape.ownership == OwnershipShape::Owned;
+    crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+        match stmt {
+            Stmt::Return(Some(value)) if signature.return_shape().is_some_and(owned) => {
+                owned_reads.insert(value as *const Expr);
+            }
+            Stmt::VarDecl { binding: Some(binding), initializer: Some(value), .. }
+                if signature.locals().iter().any(|local| local.binding() == binding && owned(local.shape())) =>
+            {
+                owned_reads.insert(value as *const Expr);
+            }
+            _ => {}
+        }
+    });
+    if owned_reads.is_empty() {
+        return false;
+    }
+    let env = crate::expr_shape::shape_env_for_method(owner, method, signature, context.signatures);
+    let expression = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
+        if !owned_reads.contains(&(expr as *const Expr)) {
+            return false;
+        }
+        let name = match expr {
+            Expr::Var(name, _) => match name.strip_prefix("this.") {
+                Some(field) => field,
+                None if env.local_shape(name).is_none() => name,
+                None => return false,
+            },
+            Expr::FieldAccess(receiver, name, _) if matches!(receiver.as_ref(), Expr::This)
+                || matches!(receiver.as_ref(), Expr::Var(name, _) if name == "this") => name,
+            _ => return false,
+        };
+        let Some(field) = crate::java_naming::source_instance_field_decl(owner, name) else {
+            return false;
+        };
+        let Some(_) = context.signatures.field_shape_for_declared_field(owner, field) else {
+            return false;
+        };
+        let shape = context.signatures.required_declared_field_shape(owner, field);
+        let physical = rust_type_for_slot_with_facts_and_representations(
+            &shape, context.facts, context.representations,
+        );
+        rust_clone_requires_parameter(&physical, type_param)
+    };
+    let learn = |stmt: &Stmt, env: &mut crate::expr_shape::ShapeEnv| {
+        crate::expr_shape::learn_stmt_shapes_with_context(
+            stmt, env, signature.locals(), context.signatures, None,
+        )
+    };
+    crate::exception_plan::block_has_unhandled_expression_effect(
+        body,
+        &env,
+        &crate::exception_plan::ExpressionEffect {
+            expression: &expression,
+            handles: &|_| false,
+            learn: Some(&learn),
+        },
+    )
+}
+
 /// Cloning an owned reference carrier can be independent of its type
 /// arguments: Rc<T>, for example, copies the handle rather than cloning T.
 /// Reading a checked cursor copies the stored Java reference. Inspect the
@@ -4845,6 +4921,7 @@ fn unconditional_clone_carrier(base: &str, arity: usize) -> bool {
             | "Arc"
             | "std::marker::PhantomData"
             | "PhantomData"
+            | "JavaIterator"
             | "JavaListView"
             | "JavaClass",
             1,
@@ -10382,7 +10459,9 @@ fn source_method_class_type_param_needs_clone_bound(
                 .any(|field| rust_clone_requires_parameter(field, type_param))
         },
     );
-    let needs_clone = callable_type_param_needs_clone_bound_with_support_contexts_inner(
+    let needs_clone = visiting.storage_context.is_some_and(|context| {
+        source_method_copies_solved_field(ty, method, type_param, context)
+    }) || callable_type_param_needs_clone_bound_with_support_contexts_inner(
         type_param,
         &method.params,
         method.body.as_ref(),

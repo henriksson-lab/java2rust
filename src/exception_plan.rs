@@ -110,7 +110,7 @@ pub enum FallibilityReason {
     /// Public/protected invocation-only callback parameters admit callers
     /// outside this translation unit, whose bodies are not proven infallible.
     OpenCallbackParameterThrow,
-    /// Java iteration invokes an open, checked iterator protocol.
+    /// Native iterator and stream operations invoke open checked protocols.
     IteratorProtocolThrow,
     /// Open Java Object dispatch (toString/hashCode) can execute an overriding body.
     VirtualObjectDispatchThrow,
@@ -859,7 +859,9 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
     for key in shaped_immediate_effect_callables(
         program, facts, signatures, representations,
         |expr| matches!(expr, Expr::Call { name, args, .. }
-            if args.is_empty() && matches!(name.as_str(), "iterator" | "hasNext" | "has_next")),
+            if matches!((name.as_str(), args.len()),
+                ("iterator" | "hasNext" | "has_next" | "next" | "close", 0)
+                    | ("onClose" | "on_close", 1))),
         None, block_has_unhandled_checked_native_iterator,
     ) {
         let entry = callables.entry(key).or_default();
@@ -2720,6 +2722,8 @@ fn block_has_unhandled_checked_native_iterator(
                 Some(receiver), name, args.len(), resolved.as_ref(), facts, env.type_env());
             found |= matches!(&target, crate::call_plan::CallTargetPlan::NativeJavaInstance {
                 method: crate::call_plan::NativeJavaInstanceMethod::StreamIterator
+                    | crate::call_plan::NativeJavaInstanceMethod::ReferenceStreamClose
+                    | crate::call_plan::NativeJavaInstanceMethod::ReferenceStreamOnClose
                     | crate::call_plan::NativeJavaInstanceMethod::IteratorHasNext
                     | crate::call_plan::NativeJavaInstanceMethod::IteratorNext, ..
             }) && crate::call_plan::intrinsic_call_result_abi(&target)
@@ -2729,8 +2733,8 @@ fn block_has_unhandled_checked_native_iterator(
     };
     block_has_unhandled_expression_effect(body, env, &ExpressionEffect {
         expression: &expression,
-        // A live cursor can enter an arbitrary retained SOURCE supplier body;
-        // its concrete exception identity must reach Java catch dispatch.
+        // Cursor and stream callbacks may enter arbitrary retained SOURCE
+        // bodies. Their concrete exception identity reaches Java catch dispatch.
         handles: &|catches| catches_intrinsic_exception(catches, "Throwable"),
         learn: Some(&learn),
     })

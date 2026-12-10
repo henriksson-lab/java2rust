@@ -2141,7 +2141,7 @@ fn selected_native_stream_factory_owner(receiver:&Expr,env:&ShapeEnv,ctx:ExprSha
     Some(selected)
 }
 
-fn native_reference_stream_of_shape(expr:&Expr,env:&ShapeEnv,ctx:ExprShapeContext<'_>)->Option<RustSlotShape>{
+pub(crate) fn native_reference_stream_of_shape(expr:&Expr,env:&ShapeEnv,ctx:ExprShapeContext<'_>)->Option<RustSlotShape>{
     let Expr::Call{receiver:Some(receiver),name,args,resolved,..}=expr else{return None;};
     if name!="of" || args.is_empty(){return None;}
     let facts=ctx.facts?;
@@ -2968,13 +2968,14 @@ pub(crate) fn native_stream_transparent_stage_shape(
     ctx: ExprShapeContext<'_>,
 ) -> Option<RustSlotShape> {
     let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return None; };
-    if !matches!((name.as_str(), args.len()), ("limit", 1) | ("sequential", 0)) { return None; }
+    if !matches!((name.as_str(), args.len()), ("limit" | "onClose" | "on_close", 1) | ("sequential", 0)) { return None; }
     let crate::call_plan::CallTargetPlan::NativeJavaInstance { method, .. } =
         crate::call_plan::plan_call_target_with_facts_and_arity(
             Some(receiver), name, args.len(), resolved.as_ref(), ctx.facts?, env.type_env(),
         ) else { return None; };
     if !matches!(method, crate::call_plan::NativeJavaInstanceMethod::StreamLimit
-        | crate::call_plan::NativeJavaInstanceMethod::StreamSequential) { return None; }
+        | crate::call_plan::NativeJavaInstanceMethod::StreamSequential
+        | crate::call_plan::NativeJavaInstanceMethod::ReferenceStreamOnClose) { return None; }
     let mut shape = infer_expr_shape_with_context(receiver, env, ctx);
     if let Some(payload) = shape.optional_element_type() { shape.java_ty = payload; }
     shape.ownership = OwnershipShape::Owned;

@@ -1030,6 +1030,8 @@ pub enum NativeJavaInstanceMethod {
     StreamLimit,
     StreamSequential,
     StreamClose,
+    ReferenceStreamClose,
+    ReferenceStreamOnClose,
     EnumName,
     StringLen,
     StringIsEmpty,
@@ -1537,6 +1539,8 @@ pub(crate) fn intrinsic_call_result_abi(target: &CallTargetPlan<'_>) -> Option<R
                 | NativeJavaInstanceMethod::VirtualObjectEquals
                 | NativeJavaInstanceMethod::StreamLimit
                 | NativeJavaInstanceMethod::StreamIterator
+                | NativeJavaInstanceMethod::ReferenceStreamClose
+                | NativeJavaInstanceMethod::ReferenceStreamOnClose
                 | NativeJavaInstanceMethod::IteratorHasNext
                 | NativeJavaInstanceMethod::IteratorNext,
             ..
@@ -4445,6 +4449,7 @@ pub(crate) fn native_reference_stream_argument_types(method:&str,args:&[Expr],ty
         // remains the separate array/callback proof and physical slot plan.
         if matches!(arg,Expr::Lambda{..}|Expr::MethodReference{..}|Expr::Literal(crate::java_ir::Literal::Null)){
             let formal=match method{"toArray"|"to_array"=>Some("java.util.function.IntFunction"),
+                "onClose"|"on_close"=>Some("java.lang.Runnable"),
                 "map"=>Some("java.util.function.Function"),"filter"=>Some("java.util.function.Predicate"),
                 "max"|"min"=>Some("java.util.Comparator"),_=>None};
             if let Some(name)=formal{return JavaType::Named{name:name.into(),args:vec![]};}
@@ -6712,6 +6717,9 @@ fn plan_native_java_receiver_call<'a>(
     }
     let effective_receiver_ty =
         crate::types::optional_element_type(&receiver_ty).unwrap_or(receiver_ty);
+    if let Some(method) = reference_stream_close_operation(receiver, name, arg_count, resolved, types, facts) {
+        return Some(CallTargetPlan::NativeJavaInstance { receiver, method });
+    }
     // These checked adapters are owned only by the selected standard JDK
     // carrier, including its inherited BaseStream member. A familiar leaf or
     // a logical type parameter cannot authorize the native runtime recipe.
@@ -9556,6 +9564,38 @@ pub fn plan_call_arguments(
         .unwrap_or(ArgumentLoweringPlan::Unshaped { arg_count })
 }
 
+fn reference_stream_close_operation(
+    receiver: &Expr,
+    name: &str,
+    arg_count: usize,
+    resolved: Option<&ResolvedCall>,
+    types: &TypeEnv,
+    facts: &FactSet,
+) -> Option<NativeJavaInstanceMethod> {
+    let (method, formal) = match (name, arg_count) {
+        ("close", 0) => (NativeJavaInstanceMethod::ReferenceStreamClose, Vec::new()),
+        ("onClose" | "on_close", 1) => (
+            NativeJavaInstanceMethod::ReferenceStreamOnClose,
+            vec![JavaType::Named { name: "java.lang.Runnable".into(), args: Vec::new() }],
+        ),
+        _ => return None,
+    };
+    if resolved.is_some_and(|call| {
+        call.kind != CallKind::Instance
+            || !matches!(call.declaring_type.as_str(),
+                "java.util.stream.BaseStream" | "BaseStream" | "java.util.stream.Stream" | "Stream")
+    }) || !native_reference_stream_expression(receiver, types, facts)
+        || !native_reference_stream_operation_backend(name, &formal, facts)
+        || !crate::native_operation_backend::default_owner("java.util.stream.BaseStream", facts)
+        || !crate::native_operation_backend::default_member(
+            "java.util.stream.BaseStream", name, arg_count, &formal, facts,
+        )
+    {
+        return None;
+    }
+    Some(method)
+}
+
 fn native_stream_argument_plan(
     receiver: Option<&Expr>,
     name: &str,
@@ -9564,15 +9604,20 @@ fn native_stream_argument_plan(
     facts: &FactSet,
     types: &TypeEnv,
 ) -> Option<ArgumentLoweringPlan> {
-    if arg_count != 1 || !matches!(
-        plan_call_target_with_facts_and_arity(receiver, name, arg_count, resolved, facts, types),
-        CallTargetPlan::NativeJavaInstance { method: NativeJavaInstanceMethod::StreamLimit, .. }
-    ) {
+    if arg_count != 1 || !matches!(name, "limit" | "onClose" | "on_close") {
         return None;
     }
-    Some(ArgumentLoweringPlan::Shaped(vec![RustSlotShape::for_storage(
-        JavaType::Primitive(PrimitiveType::Long),
-    )]))
+    let CallTargetPlan::NativeJavaInstance { method, .. } =
+        plan_call_target_with_facts_and_arity(receiver, name, arg_count, resolved, facts, types)
+    else { return None; };
+    let ty = match method {
+        NativeJavaInstanceMethod::StreamLimit => JavaType::Primitive(PrimitiveType::Long),
+        NativeJavaInstanceMethod::ReferenceStreamOnClose => crate::types::optional_java_type(
+            JavaType::Named { name: "java.lang.Runnable".into(), args: Vec::new() },
+        ),
+        _ => return None,
+    };
+    Some(ArgumentLoweringPlan::Shaped(vec![RustSlotShape::for_storage(ty)]))
 }
 
 pub fn plan_call_arguments_with_facts(

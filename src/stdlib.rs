@@ -539,6 +539,7 @@ impl NativeGenericCompositionContract {
 
 pub(crate) fn native_functional_owner(name: &str) -> &str {
     if name == "java.util.Comparator" { return "Comparator"; }
+    if name == "java.lang.Runnable" { return "Runnable"; }
     name.strip_prefix("java.util.function.").unwrap_or(name)
 }
 
@@ -4577,6 +4578,18 @@ fn jdk_result_static_abi(
 }
 
 fn add_jdk_platform_stream_facts(facts: &mut FactSet) {
+    for owner in ["java.util.stream.BaseStream", "java.util.stream.Stream"] {
+        let mut handler = jdk_owned_argument_effect(
+            owner,
+            "onClose",
+            1,
+            0,
+            JavaType::Named { name: "java.lang.Runnable".into(), args: Vec::new() },
+        );
+        handler.parameter_nullability = NullabilityState::MaybeNull;
+        handler.alias_policy = ExternalArgumentAliasPolicy::Escapes;
+        facts.external_api_argument_effect_facts.push(handler);
+    }
     for owner in ["java.io.StreamTokenizer", "StreamTokenizer"] {
         for method in ["nextToken", "next_token"] {
             let mut effect =
@@ -17322,7 +17335,13 @@ impl<T> JavaStream<T> {
         let mut failure:Option<JavaException>=None;
         for handler in handlers {
             if let Err(error)=handler() {
-                if let Some(first)=failure.as_mut(){first.add_suppressed(error);}else{failure=Some(error);}
+                if let Some(first)=failure.as_ref() {
+                    // BaseStream composes close actions even when both throw
+                    // the very same exception. Self-suppression is ignored.
+                    let _=first.add_suppressed_result(error);
+                } else {
+                    failure=Some(error);
+                }
             }
         }
         match failure{Some(error)=>Err(error),None=>Ok(())}
@@ -17335,7 +17354,7 @@ impl<T> JavaStream<T> {
     pub fn on_close_result<F>(&self,handler:Option<F>)->Result<Self,JavaException>
     where F:std::ops::Fn()->Result<(),JavaException>+'static {
         if self.closed.get()||self.source.borrow().is_none(){return Err(JavaException::new("IllegalStateException","stream has already been operated upon or closed".to_string()));}
-        let handler=handler.ok_or_else(||JavaException::new("NullPointerException","null close handler".to_string()))?;
+        let handler=handler.ok_or_else(||JavaException::from_open_cause_constructor("NullPointerException",None))?;
         self.root.close_handlers.borrow_mut().push(Box::new(handler));Ok(self.clone())
     }
 
