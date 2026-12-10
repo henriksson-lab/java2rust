@@ -2513,6 +2513,19 @@ impl RepresentationPlan {
             })
     }
 
+    pub(crate) fn admit_authenticated_abstract_templates(
+        &mut self,
+        program: &Program,
+        facts: &FactSet,
+        prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
+    ) {
+        if !self.world_plan.is_jvm() {
+            self.construction_only_abstract_owners.extend(
+                crate::abstract_declaration::authenticated_construction_templates(program, &facts.captures, prepared),
+            );
+        }
+    }
+
     pub(crate) fn abstract_owner_has_no_runtime_instances(&self, owner: &str) -> bool {
         self.abstract_owner_is_declaration_only(owner)
             || self.abstract_owner_is_construction_only(owner)

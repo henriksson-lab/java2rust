@@ -1902,6 +1902,9 @@ fn build_batch_translation_context_with_world(
         &support_program, source_symbols.prepared_original_type_replay(),
         &semantic.facts, &mut representations,
     );
+    representations.admit_authenticated_abstract_templates(
+        &support_program, &semantic.facts, source_symbols.prepared_original_type_replay(),
+    );
     representations.project_source_hierarchy_carriers_into_facts(&mut semantic.facts);
     timings.global_representation_ms = representation_start.elapsed().as_millis();
     emit_batch_phase_progress(
@@ -2521,6 +2524,9 @@ fn translate_parsed_source_with_context(
     native_output_stream_call::require_canonical_byte_arrays(
         &semantic_program, source_symbols.prepared_original_type_replay(),
         &semantic.facts, &mut representations,
+    );
+    representations.admit_authenticated_abstract_templates(
+        &semantic_program, &semantic.facts, source_symbols.prepared_original_type_replay(),
     );
     representations.project_source_hierarchy_carriers_into_facts(&mut semantic.facts);
     let empty_summary_program = Program::default();

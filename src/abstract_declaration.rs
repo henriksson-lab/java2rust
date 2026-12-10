@@ -135,6 +135,63 @@ pub(crate) fn construction_only_abstract_owners(
     program: &Program,
     captures: &crate::facts::CaptureFacts,
 ) -> HashSet<String> {
+    construction_only_owners(program, captures, &HashSet::new())
+}
+
+/// A generic root can publish its construction template before any concrete
+/// child is compiled. Every enrolled direct child must have the complete
+/// original parent instantiation, even when the child body is used only as a
+/// summary. Raw ancestors require their own erased construction contract.
+pub(crate) fn authenticated_construction_templates(
+    program: &Program,
+    captures: &crate::facts::CaptureFacts,
+    prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
+) -> HashSet<String> {
+    use crate::instantiated_native_ancestry::{BoundHierarchy, BoundOwner, BoundType};
+    use crate::original_java_authority::{OriginalHierarchySelectedOwner, source_declaration_sites};
+
+    let Some(prepared) = prepared.filter(|prepared| prepared.matches_current_declaration_census(program))
+    else { return HashSet::new(); };
+    let Some(authority) = prepared.hierarchy_owner_scope() else { return HashSet::new(); };
+    let units: Vec<_> = prepared.units().iter().collect();
+    let (hierarchy, _) = BoundHierarchy::bind_original_units_partial_with_owner_scope(&units, Some(&authority));
+    let mut typed_children = HashSet::new();
+    let mut incomplete_parents = HashSet::new();
+    for unit in &units {
+        for site in source_declaration_sites(unit) {
+            let child = site.owner();
+            let Some(names) = child.source_names.as_ref() else { continue; };
+            let Some(OriginalHierarchySelectedOwner::Source { canonical, .. }) = child.extends.as_ref()
+                .and_then(|_| prepared.original_selected_superclass_owner(names, 1 + child.implements.len()))
+                else { continue; };
+            match hierarchy.original_parent_binding(unit, &names.canonical, 0) {
+                Ok(BoundType::Named { owner: BoundOwner::Source(parent), args }) if &parent == canonical
+                    && !args.is_empty() => {
+                        typed_children.insert((parent, args.len()));
+                    }
+                _ => { incomplete_parents.insert(canonical.clone()); }
+            }
+        }
+    }
+    let eligible = source_declaration_sites(program).into_iter().filter_map(|site| {
+        let owner = site.owner();
+        let names = owner.source_names.as_ref()?;
+        (owner.kind == TypeKind::Class && owner.modifiers.contains(&Modifier::Abstract)
+            && !owner.type_params.is_empty() && owner.extends.is_none()
+            && !incomplete_parents.contains(&names.canonical)
+            && typed_children.iter().all(|(parent, arity)| parent != &names.canonical || *arity == owner.type_params.len())
+            && owner.members.iter().any(|member| matches!(member, Member::Method(method)
+                if method.body.is_none() && method.modifiers.contains(&Modifier::Abstract))))
+            .then(|| owner.name.clone())
+    }).collect();
+    construction_only_owners(program, captures, &eligible)
+}
+
+fn construction_only_owners(
+    program: &Program,
+    captures: &crate::facts::CaptureFacts,
+    generic_templates: &HashSet<String>,
+) -> HashSet<String> {
     fn collect<'a>(ty: &'a TypeDecl, out: &mut Vec<&'a TypeDecl>, captured: &mut HashSet<String>) {
         out.push(ty);
         for member in &ty.members {
@@ -187,13 +244,13 @@ pub(crate) fn construction_only_abstract_owners(
     declarations
         .into_iter()
         .filter(|ty| {
+            let generic_template = generic_templates.contains(&ty.name);
             if ty.kind != TypeKind::Class
                 || !ty.modifiers.contains(&Modifier::Abstract)
-                || !ty.type_params.is_empty()
                 || captured.contains(&ty.name)
                 || uses.names.contains(&ty.name)
                 || uses.names.contains(leaf(&ty.name))
-                || !materialized.contains(&ty.name)
+                || !(generic_template || ty.type_params.is_empty() && materialized.contains(&ty.name))
             {
                 return false;
             }

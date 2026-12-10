@@ -1473,6 +1473,34 @@ base-typed receiver needs a dispatch carrier. The production-only
 packet lacks a concrete subclass and needs a template disposition
 that describes the executable code required from future subclasses.
 
+The authenticated template build admits the original generic root after
+checking the enrolled declarations and each direct child's original parent
+binding. The exact production-only packet passed Cargo check and retains
+`Option<E>` and the iteration flag. The standalone struct exposes no
+invocable abstract methods. With the original oracle's concrete child, the
+same build compiled the inherited bodies and matched both eight-row Java
+17 runs with empty stderr. The CLI digest is
+`959ca356f11094e5c1694cb8a5790862e924ecb9db9c5fcb24e5fd8379f6d63f`
+and the regular library digest is
+`972f2f5509b8485880ea9c0140101f251a80ae96935e38dca4948083dbfe8be3`.
+The child still emits `unsupported_inheritance`. The runtime replay checks
+its actual inherited state and virtual calls. The compiler still needs an
+emission receipt for the concrete hierarchy edge.
+
+The focused `tests/fixtures/native_abstract_iterator_has_next` child also
+matched both Java 17 runs with empty stderr at
+`1af1038bfc065ab2ddb6865990b5358e470b757df01897f29eedd1110c92bcbc`.
+Its first `next()` through an Iterator alias invokes the original `hasNext`
+override and throws before calling `advance`. After the child allows
+iteration, the retry returns the original element by identity.
+
+| Original declarations | Native disposition |
+| --- | --- |
+| `AbstractIterator<E>`, `next`, `iterating` | Generic construction template and retained state slots |
+| Derived no-argument constructor | Null cursor and false iteration flag at concrete construction |
+| `hasNext`, `next`, `remove`, `peek`, `isIterating` | Executable original bodies materialized on the compiled child |
+| Abstract `advance` | Override metadata. Requires a compiled child with a bound element type and a Native implementation |
+
 ### HTSJDK ListMap
 
 The frozen crate omits the HashMap state, rejects the superclass
