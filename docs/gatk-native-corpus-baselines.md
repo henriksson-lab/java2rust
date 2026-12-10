@@ -345,3 +345,23 @@ arithmetic boundaries and strand-specific cycle calculations.
 | `getOverlap(IIII)I` | Original max/min endpoints and inclusive width |
 | `getCycle(ZII)I` | Original strand branch and wrapping arithmetic |
 | Derived `CoordMath()` | Native payload constructor. Erased reference ingress and compiled subclass construction still need coverage |
+
+### GATK SetSizeUtils
+
+The authenticated production packet generated, compiled, and ran a standalone
+Native caller. All 75 rows matched both Java runs with empty stderr at the
+SetSizeUtils digest above. The caller exercises each table boundary, nine
+inputs at three load factors, exception types and messages, and mutation of
+the public array through its shared allocation. The Native executable ran
+with an empty PATH, an unusable JAVA_HOME and no JVM libraries in its dynamic
+dependencies.
+
+| Declaration | Native disposition |
+| --- | --- |
+| `SetSizeUtils` | Native source owner and Java binary name |
+| `legalSizes` | Shared primitive array initialized once, with mutations visible to both searches |
+| `getLegalSizeAbove(JD)I` | Forward scan with load-factor division, long conversion and checked exception |
+| `getLegalSizeAbove(J)I` | Delegates with a load factor of 1 |
+| `getLegalSizeBelow(JD)I` | Indexed scan with the lower-bound exception and last-element fallback |
+| `getLegalSizeBelow(J)I` | Delegates with a load factor of 1 |
+| Derived `SetSizeUtils()` | Native payload constructor. Erased reference ingress still needs coverage |
