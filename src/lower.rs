@@ -16429,6 +16429,9 @@ fn source_super_constructor_fields_and_trailing<'a>(
             // selected constructor's body/field context takes over.
             ctx,
         );
+    // The superclass formals can have the same names as the child's locals.
+    // Scope those access aliases to the superclass replay.
+    let child_argument_env = materialized_env.clone();
     // A recursively flattened constructor body retains the parameter names of
     // its lexical class. Point those names at the already composed outer
     // arguments so the ordinary expression and statement lowerers can reuse
@@ -16533,7 +16536,7 @@ fn source_super_constructor_fields_and_trailing<'a>(
                 && field.initializer.as_ref().is_some_and(|value| constructor_expr_needs_self_temporary(value, &initializer_env, ctx)))
         }))
         || source_constructor_body_needs_self_for_field_values(super_body, &super_bindings, &materialized_env, super_ctx)
-        || source_constructor_body_needs_self_for_field_values(body, &[], &materialized_env, ctx);
+        || source_constructor_body_needs_self_for_field_values(body, &[], &child_argument_env, ctx);
     let has_nested_explicit_super = nested_explicit_super.is_some();
     let (nested_explicit_values, mut nested_explicit_trailing, nested_returns_result);
     let (super_prefix, super_env) =
@@ -16560,9 +16563,9 @@ fn source_super_constructor_fields_and_trailing<'a>(
             }
         };
     let (child_prefix, child_env, child_prefix_len) = if ordered_super_replay {
-        (Vec::new(), super_env.clone(), 0)
+        (Vec::new(), child_argument_env.clone(), 0)
     } else {
-        let Some(prefix) = source_super_constructor_child_local_prefix(body, &super_env, ctx)
+        let Some(prefix) = source_super_constructor_child_local_prefix(body, &child_argument_env, ctx)
         else {
             trace_source_super_constructor_failure(
                 ty,
@@ -17002,9 +17005,9 @@ fn trace_source_super_constructor_failure(ty: &TypeDecl, reason: &str) {
 /// Java evaluates every `super(...)`/delegating-constructor argument exactly
 /// once before entering the selected constructor. Flattening the selected
 /// body by substitution can duplicate or delay a call (and its side effects),
-/// discard an unused argument, or move the same Rust value twice. Stage
-/// nontrivial expressions eagerly, and stable bindings when repeated reads
-/// require them. The synthetic liveness statement gives the ordinary
+/// discard an unused argument, or move a Rust value still used by the child.
+/// Stage nontrivial expressions eagerly, and stable bindings when repeated
+/// or later reads require them. The synthetic liveness statement gives the ordinary
 /// argument lowerer the same within-call repeated-read evidence it would have
 /// had before constructor delegation was composed.
 fn materialize_reused_source_super_constructor_bindings(
@@ -17022,29 +17025,6 @@ fn materialize_reused_source_super_constructor_bindings(
     for (_, expr) in &bindings {
         collect_expr_read_counts_for_liveness(expr, &mut source_reads);
     }
-    let materialize = bindings
-        .iter()
-        .map(|(name, expr)| {
-            !matches!(expr, Expr::Literal(_) | Expr::Var(_, _))
-                || matches!(expr, Expr::Var(source_name, _)
-                    if env.local_type(source_name).is_none()
-                        && env.local_shape(source_name).is_none()
-                        && lexical_source_field_decl(source_name, ctx)
-                            .is_some_and(|(_, field, _)| field.modifiers.contains(&Modifier::Static)))
-                || parameter_reads.get(name).copied().unwrap_or(0) > 1
-                || {
-                    let mut reads = std::collections::HashMap::new();
-                    collect_expr_read_counts_for_liveness(expr, &mut reads);
-                    reads
-                        .keys()
-                        .any(|name| source_reads.get(name).copied().unwrap_or(0) > 1)
-                }
-        })
-        .collect::<Vec<_>>();
-    if !materialize.iter().any(|materialize| *materialize) {
-        return (bindings, Vec::new(), env.clone());
-    }
-
     let synthetic_args = bindings
         .iter()
         .map(|(_, expr)| expr.clone())
@@ -17071,6 +17051,24 @@ fn materialize_reused_source_super_constructor_bindings(
         current_stmt: Some(synthetic_stmt),
         ..ctx
     };
+    let keeps_local = |name: &str| env.local_shape(name).is_some()
+        && binding_has_later_read(name, materialize_ctx);
+    let materialize = bindings.iter().map(|(name, expr)| {
+        !matches!(expr, Expr::Literal(_) | Expr::Var(_, _))
+            || matches!(expr, Expr::Var(source_name, _) if keeps_local(source_name)
+                || (env.local_type(source_name).is_none() && env.local_shape(source_name).is_none()
+                    && lexical_source_field_decl(source_name, ctx)
+                        .is_some_and(|(_, field, _)| field.modifiers.contains(&Modifier::Static))))
+            || parameter_reads.get(name).copied().unwrap_or(0) > 1
+            || {
+                let mut reads = std::collections::HashMap::new();
+                collect_expr_read_counts_for_liveness(expr, &mut reads);
+                reads.keys().any(|name| source_reads.get(name).copied().unwrap_or(0) > 1)
+            }
+    }).collect::<Vec<_>>();
+    if !materialize.iter().any(|materialize| *materialize) {
+        return (bindings, Vec::new(), env.clone());
+    }
 
     let mut prefix = Vec::new();
     let mut materialized_env = env.clone();
@@ -17098,14 +17096,17 @@ fn materialize_reused_source_super_constructor_bindings(
         } else {
             value
         };
-        let value = if let Expr::Var(source_name, _) = &expr
-            && source_reads.get(source_name).copied().unwrap_or(0) > 1
-            && (known_named_clone_recovery(&shape)
-                || known_owned_argument_clone_recovery_with_facts(&shape, ctx.facts))
-        {
-            apply_audited_clone_recovery(value)
-        } else {
-            value
+        let value = match &expr {
+            Expr::Var(source_name, _) if keeps_local(source_name) => {
+                let decision = clone_recovery_decision_for_argument(
+                    &expr, &shape, Some(&shape), env, materialize_ctx);
+                apply_clone_recovery_decision(value, decision)
+            }
+            Expr::Var(source_name, _) if source_reads.get(source_name).copied().unwrap_or(0) > 1
+                && (known_named_clone_recovery(&shape)
+                    || known_owned_argument_clone_recovery_with_facts(&shape, ctx.facts)) =>
+                apply_audited_clone_recovery(value),
+            _ => value,
         };
         prefix.push(RustStmt::Let {
             mutable: false,

@@ -372,6 +372,12 @@ oracle returns 17 and -19. Reuse checked Comparable dispatch with the
 original integer result and keep its bound off inherited Object operations.
 The erased bridge also needs the checked cast selected by javac.
 
+A separate two-file generic constructor fixture verifies that the parent
+storage and the child body receive the same Java reference while using
+their own lexical parameters. Its Java 17 and Native outputs agree for
+the null rejection and reference-identity rows at
+`6d6361b68daae78e7c7d8f71adf742683c1f1455bb433f48888f9e9347a48d8b`.
+
 ### GATK CloseAtEndIterator
 
 The authenticated baseline fails to compile. It uses optional fields with
