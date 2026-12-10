@@ -1510,6 +1510,14 @@ Its first `next()` through an Iterator alias invokes the original `hasNext`
 override and throws before calling `advance`. After the child allows
 iteration, the retry returns the original element by identity.
 
+A subsequent frozen build retains the construction template when the
+concrete child is compiled in the same package. It uses the parent
+argument count captured before the resolver qualifies the written type
+name. The original owner check remains strict. In both co-translations,
+the base retains `Option<E>` and the iteration flag and omits the
+invocable abstract slot. Both Native transcripts were unchanged with
+empty stderr. The concrete-child edge still requires an emission receipt.
+
 | Original declarations | Native disposition |
 | --- | --- |
 | `AbstractIterator<E>`, `next`, `iterating` | Generic construction template and retained state slots |

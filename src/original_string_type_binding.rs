@@ -2067,6 +2067,7 @@ struct OriginalParentDeclarationOwner {
     position: usize,
     parent_count: usize,
     owner: crate::instantiated_native_ancestry::BoundOwner,
+    authenticated_argument_count: Option<usize>,
 }
 fn capture_raw_parent_declaration_owners(
     units: &[(&mut Program,&str)],
@@ -2077,19 +2078,21 @@ fn capture_raw_parent_declaration_owners(
     let captured=hierarchy_owners.map(|_|refs.iter().map(|unit|(**unit).clone()).collect::<Vec<_>>());
     let scope=hierarchy_owners.zip(captured.as_ref()).and_then(|(owners,inputs)|owners.prepare_captured_units(inputs));
     let (hierarchy,_)=BoundHierarchy::bind_original_units_partial_with_owner_scope(&refs,scope.as_ref());
-    fn collect(unit:&Program,ty:&TypeDecl,hierarchy:&BoundHierarchy,records:&mut Vec<OriginalParentDeclarationOwner>) {
+    fn collect(unit:&Program,ty:&TypeDecl,hierarchy:&BoundHierarchy,authenticated:bool,
+        records:&mut Vec<OriginalParentDeclarationOwner>) {
         if let Some(names)=ty.source_names.as_ref().filter(|names|names.original_declaration.is_some()) {
             let count=ty.extends.iter().chain(&ty.implements).count();
             for position in 0..count {
-                if let Ok(BoundType::Named{owner,..})=hierarchy.original_parent_binding(unit,&names.canonical,position) {
-                    records.push(OriginalParentDeclarationOwner{names:names.clone(),position,parent_count:count,owner});
+                if let Ok(BoundType::Named{owner,args})=hierarchy.original_parent_binding(unit,&names.canonical,position) {
+                    records.push(OriginalParentDeclarationOwner{names:names.clone(),position,parent_count:count,owner,
+                        authenticated_argument_count:authenticated.then_some(args.len())});
                 }
             }
         }
-        for member in &ty.members {if let Member::Type(child)=member {collect(unit,child,hierarchy,records);}}
+        for member in &ty.members {if let Member::Type(child)=member {collect(unit,child,hierarchy,authenticated,records);}}
     }
     let mut records=Vec::new();
-    for unit in refs {for ty in &unit.types {collect(unit,ty,&hierarchy,&mut records);}}
+    for unit in refs {for ty in &unit.types {collect(unit,ty,&hierarchy,scope.is_some(),&mut records);}}
     records
 }
 
@@ -2230,11 +2233,28 @@ impl PreparedOriginalTypeUnits {
         Ok(())
     }
     /// The original declaration owning this parent slot, selected before
-    /// String/header binding. Publication retains only that owner identity;
-    /// neither generic children nor an executable native ABI follow from it.
+    /// String/header binding. Neither instantiated argument types nor an
+    /// executable native ABI follow from this owner identity.
     pub(crate) fn original_parent_declaration_owner(
         &self,names:&SourceTypeNames,position:usize,parent_count:usize,
     )->Option<&crate::instantiated_native_ancestry::BoundOwner> {
+        Some(&self.original_parent_declaration(names,position,parent_count)?.owner)
+    }
+
+    /// Count of written arguments on the selected raw parent slot, captured
+    /// before controlled spelling changes. This proves an explicit generic
+    /// header and grants no concrete argument representation.
+    pub(crate) fn original_parent_argument_count(
+        &self,names:&SourceTypeNames,position:usize,parent_count:usize,
+        expected:&crate::instantiated_native_ancestry::BoundOwner,
+    )->Option<usize> {
+        let record=self.original_parent_declaration(names,position,parent_count)?;
+        (expected==&record.owner).then_some(record.authenticated_argument_count).flatten()
+    }
+
+    fn original_parent_declaration(
+        &self,names:&SourceTypeNames,position:usize,parent_count:usize,
+    )->Option<&OriginalParentDeclarationOwner> {
         fn count(types:&[TypeDecl],names:&SourceTypeNames,parent_count:usize)->usize {
             types.iter().map(|ty|{
                 usize::from(ty.source_names.as_ref()==Some(names)
@@ -2249,7 +2269,7 @@ impl PreparedOriginalTypeUnits {
             &record.names==names&&record.position==position&&record.parent_count==parent_count);
         let record=records.next()?;
         if records.next().is_some(){return None;}
-        Some(&record.owner)
+        Some(record)
     }
     /// Exact raw javac selection for class Extends ordinal zero. The returned
     /// owner is TYPE-only; caller must replay the current hierarchy and emitter.

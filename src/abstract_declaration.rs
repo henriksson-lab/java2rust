@@ -147,28 +147,24 @@ pub(crate) fn authenticated_construction_templates(
     captures: &crate::facts::CaptureFacts,
     prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
 ) -> HashSet<String> {
-    use crate::instantiated_native_ancestry::{BoundHierarchy, BoundOwner, BoundType};
+    use crate::instantiated_native_ancestry::BoundOwner;
     use crate::original_java_authority::{OriginalHierarchySelectedOwner, source_declaration_sites};
 
     let Some(prepared) = prepared.filter(|prepared| prepared.matches_current_declaration_census(program))
     else { return HashSet::new(); };
-    let Some(authority) = prepared.hierarchy_owner_scope() else { return HashSet::new(); };
-    let units: Vec<_> = prepared.units().iter().collect();
-    let (hierarchy, _) = BoundHierarchy::bind_original_units_partial_with_owner_scope(&units, Some(&authority));
+    if prepared.validate_owned_hierarchy_environment().is_err() { return HashSet::new(); }
     let mut typed_children = HashSet::new();
     let mut incomplete_parents = HashSet::new();
-    for unit in &units {
+    for unit in prepared.units() {
         for site in source_declaration_sites(unit) {
             let child = site.owner();
             let Some(names) = child.source_names.as_ref() else { continue; };
             let Some(OriginalHierarchySelectedOwner::Source { canonical, .. }) = child.extends.as_ref()
                 .and_then(|_| prepared.original_selected_superclass_owner(names, 1 + child.implements.len()))
                 else { continue; };
-            match hierarchy.original_parent_binding(unit, &names.canonical, 0) {
-                Ok(BoundType::Named { owner: BoundOwner::Source(parent), args }) if &parent == canonical
-                    && !args.is_empty() => {
-                        typed_children.insert((parent, args.len()));
-                    }
+            let parent = BoundOwner::Source(canonical.clone());
+            match prepared.original_parent_argument_count(names, 0, 1 + child.implements.len(), &parent) {
+                Some(arity) if arity != 0 => { typed_children.insert((canonical.clone(), arity)); }
                 _ => { incomplete_parents.insert(canonical.clone()); }
             }
         }
