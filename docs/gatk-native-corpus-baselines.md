@@ -614,8 +614,45 @@ The focused range fixture now passes Java and Native execution after the
 translator keeps fused IntStream ranges as Rust traversals and groups a
 block-valued upper bound. The fixture covers an empty array materialization,
 a populated array materialization and ordered checked callback execution.
-The standalone host recorded `RUST_MIN_STACK=8388608`. The remaining
-GraphUtils stream and map paths need a production replay.
+The standalone host recorded `RUST_MIN_STACK=8388608`.
+
+The exact pinned GraphUtils source now generates executable Native Rust.
+The checked collector retains the original node header, lowers the second
+mapper under its own lexical binding, and stores the original insertion hash.
+The standalone Native observer matched both Java references for all seven
+rows at `a91500d7886cd826e4c12766741985685ad0c9d61564c118e24bf5220c6e2d48`.
+The generated Cargo package compiled and its Native observer matched
+the same seven rows.
+Separate Native observers called the same generated graph with compatible
+checked Native key implementations. The five null, reentrant equality, and
+duplicate rows matched at
+`55d7fdda5b772c9899c5abc1c7ca8e7a7ed166010ed07ff94f7297e232bad94a`.
+The four collision and mutable hash rows matched at
+`4ed7749fc6e58ed75ec769382094441a76fea771275b8edb19d5f7e2b7dbe732`.
+All three Native observers used `RUST_MIN_STACK=8388608`, an empty
+`PATH`, no JVM linkage, and empty stderr.
+
+The original javac census has 12 explicit declarations and one derived
+constructor.
+
+| Declaration | Native disposition |
+| --- | --- |
+| `GraphUtils` and `Graph` | Owner and generic type metadata |
+| `nodes` and `neighbors` | Retained list allocations |
+| `Graph()` and derived `GraphUtils()` | Executable initialization |
+| `getNodes` | Live unmodifiable view over the original node allocation |
+| `addNode` | Checked list searches around the original insertion |
+| `addEdge` and `addNeighbor` | Original reference-identity test and neighbor writes |
+| `cluster` | Checked traversal and typed hash table construction |
+| `joinNodes` and `findRepNode` | Executable shared-array union and path compression |
+
+The generated generic graph can consume Native keys that supply the
+original checked reference and comparison operations. Executing a later,
+untranslated Java key would require its original executable `equals`,
+`hashCode`, text and applicable comparison bodies. The deployment
+alternative supplies these through a compatible Native key implementation.
+Multi-source Java callers of the returned map, live map views and mutations
+of a map during its own key callbacks still need compiler or runtime work.
 
 ### GATK CompressedDataList
 
@@ -624,6 +661,11 @@ fields at declaration reconciliation. The diagnostic candidate now
 reconciles the anonymous owner and emits the source class methods. It
 reports seven Rust errors covering anonymous iterator admission, shared
 key and entry access and the Iterable initialization dependency.
+The later authenticated normal-package replay with the generic list
+repair reports six errors. Two concern admission of the original
+anonymous iterator, two concern taking a key snapshot from a retained
+map, and two concern traversing that map's entries. Both producer hashes
+and the exact one-file pin matched before and after the replay.
 
 The iterator retains the enclosing receiver, snapshots the sorted key
 iterator once and reads counts from the live map at the original transitions.

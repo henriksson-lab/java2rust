@@ -474,6 +474,9 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     }
     let source_view = representations.current_source_slot_view(shape, facts);
     let shape = source_view.as_ref().unwrap_or(shape);
+    if let Some(rendered) = checked_hash_map_slot_rust_type(shape, facts, representations) {
+        return rendered;
+    }
     if let Some(rendered) = crate::native_properties_storage::slot_rust_type(shape, facts, representations) { return rendered; }
     if let Some(projected) = crate::native_jdk_string::projected_slot(shape, &effective_facts) {
         return rust_type_for_slot_with_effective_facts_and_representations(&projected, facts, effective_facts, representations);
@@ -887,6 +890,9 @@ pub fn rust_type_for_slot_with_effective_facts(
     if let Some(root) = crate::native_charset_coder_provider::charset_reference_slot_rust_type(shape, facts.base_facts())
         .or_else(|| crate::native_charset_coder_provider::slot_rust_type(shape, facts.base_facts())) { return root; }
 
+    if let Some(rendered) = checked_hash_map_slot_rust_type(shape, facts.base_facts(), &RepresentationPlan::default()) {
+        return rendered;
+    }
     if let Some(rendered) = crate::native_properties_storage::slot_rust_type(shape, facts.base_facts(), &RepresentationPlan::default()) { return rendered; }
     if let Some(projected) = crate::native_jdk_string::projected_slot(shape, facts) {
         return rust_type_for_slot_with_effective_facts(&projected, facts);
@@ -1515,6 +1521,33 @@ pub(crate) fn native_allocation_has_outer_carrier(
     !facts.parsed_source_controls_native_carrier(&base)
         && (matches!(base, JavaType::Array(_))
             || crate::stdlib::java_collection_kind_for_type(&base).is_some())
+}
+
+fn checked_hash_map_slot_rust_type(
+    shape: &RustSlotShape, facts: &FactSet, representations: &RepresentationPlan,
+) -> Option<RustType> {
+    if shape.view != ViewShape::CheckedHashMap { return None; }
+    if shape.native_allocation.sync() {
+        return Some(RustType::Raw("compile_error!(\"checked HashMap requires a synchronized key and table carrier\")".into()));
+    }
+    let child = |index| {
+        crate::shape_projection::native_collection_stored_child_shape(shape, index, facts, representations)
+            .map(|child| rust_type_for_slot_with_facts_and_representations(&child, facts, representations))
+    };
+    let payload = rust_generic_type("JavaCheckedHashMap", vec![child(0)?, child(1)?]);
+    let nullable = shape.optional_element_type().is_some();
+    let borrowed = matches!(shape.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow);
+    let reference = |inner| RustType::Ref {
+        mutable: shape.ownership == OwnershipShape::MutableBorrow, lifetime: None, inner: Box::new(inner),
+    };
+    let optional = |inner| if nullable { RustType::Option(Box::new(inner)) } else { inner };
+    Some(if !borrowed {
+        optional(payload)
+    } else if shape.borrow_target == crate::slot_shape::BorrowTarget::Carrier {
+        reference(optional(payload))
+    } else {
+        optional(reference(payload))
+    })
 }
 
 fn native_allocation_slot_rust_type(

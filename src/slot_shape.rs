@@ -67,6 +67,8 @@ pub enum ViewShape {
     ArrayRootQuery(Box<crate::source_array_query::ParameterReceipt>),
     /// Native hash collection using Java key equality instead of Rust Eq/Hash.
     JavaSemanticHash,
+    /// Owning hash table with checked original Object key operations.
+    CheckedHashMap,
     Str,
     Slice,
     DynTraitView,

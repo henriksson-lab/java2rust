@@ -2824,6 +2824,7 @@ fn block_has_unhandled_retained_stream(
         "NoSuchElementException",
         "NullPointerException",
         "IllegalStateException",
+        "Throwable",
     ]
     .into_iter()
     .any(|thrown| {
@@ -2834,7 +2835,7 @@ fn block_has_unhandled_retained_stream(
                         .is_some_and(|plan| plan.find_first_may_throw_null_element()
                             || plan.comparator_extremum_callback().is_some())
                 });
-            if thrown == "IllegalStateException" && prepared.is_some() {
+            if matches!(thrown, "IllegalStateException" | "Throwable") && prepared.is_some() {
                 crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
                     if let Expr::Call { name, .. } = node
                         && name == "collect"
@@ -2850,8 +2851,13 @@ fn block_has_unhandled_retained_stream(
                             for root in &program.types {
                                 collect_type_decls(root, &mut owners);
                             }
-                            found |= owners.into_iter().any(|owner|
-                                plan.checked_string_integer_collector(node, facts, ctx.representations(), scope, owner).is_some());
+                            found |= owners.into_iter().any(|owner| {
+                                match plan.checked_integer_collector(node, facts, ctx.representations(), scope, owner) {
+                                    Some(crate::stream::CheckedIntegerCollector::Object(_)) => true,
+                                    Some(crate::stream::CheckedIntegerCollector::String(_)) => thrown == "IllegalStateException",
+                                    None => false,
+                                }
+                            });
                         }
                     }
                 });
@@ -2863,8 +2869,10 @@ fn block_has_unhandled_retained_stream(
                 |_, parent, consumed| {
                     found |= if thrown == "NullPointerException" {
                         parent.optional_element_type().is_some()
-                    } else {
+                    } else if thrown != "Throwable" {
                         consumed
+                    } else {
+                        false
                     };
                 },
             );

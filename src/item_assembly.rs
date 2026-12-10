@@ -9884,6 +9884,16 @@ pub(crate) fn source_method_class_type_param_capabilities_with_cache(
             }) {
                 bounds.push("JavaListQueryReference");
             }
+            if cache.storage_context.and_then(|context| {
+                let result = context.signatures.method_signature(ty, method)?.return_shape()?;
+                (result.view == crate::slot_shape::ViewShape::CheckedHashMap)
+                    .then(|| crate::slot_shape::RustSlotShape::native_child_type_at_path(&result.java_ty, &[0]))
+                    .flatten()
+            }).is_some_and(|key| matches!(crate::types::without_nullable(&key),
+                JavaType::Named { name, args } if name == type_param && args.is_empty()))
+            {
+                bounds.push("JavaCheckedHashMapKey");
+            }
             for (capability, bound) in [
                 (
                     SourceCallableCapability::ReferenceIdentity,
@@ -11273,7 +11283,7 @@ fn source_constructor_for_capability_requirement<'a>(
 /// belongs to the same `TypeEnv`/`infer_expr_type` path as ordinary semantic
 /// analysis; keeping a second field-only lookup here made parameter receivers
 /// and renamed parameters disagree with the resolver.
-fn source_callable_type_env(ty: &TypeDecl, params: &[crate::java_ir::Param]) -> TypeEnv {
+pub(crate) fn source_callable_type_env(ty: &TypeDecl, params: &[crate::java_ir::Param]) -> TypeEnv {
     let mut env = TypeEnv::new();
     env.bind_this_type(ty);
     for (index, name) in ty.type_params.iter().enumerate() {

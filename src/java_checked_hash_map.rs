@@ -1,0 +1,706 @@
+/// A typed reference whose original header can supply checked Java HashMap
+/// operations. Comparability is a property of the two runtime classes, not
+/// the Rust representation or the static bound on a Java type parameter.
+pub trait JavaCheckedHashMapKey: JavaListQueryReference {
+    fn java_map_comparable_result(&self, other: &Self) -> Result<Option<i32>, JavaException>;
+}
+
+impl<T: JavaCheckedHashMapKey> JavaCheckedHashMapKey for Option<T> {
+    fn java_map_comparable_result(&self, other: &Self) -> Result<Option<i32>, JavaException> {
+        match (self, other) {
+            (Some(left), Some(right)) => left.java_map_comparable_result(right),
+            _ => Ok(None),
+        }
+    }
+}
+
+impl JavaCheckedHashMapKey for JavaString {
+    fn java_map_comparable_result(&self, other: &Self) -> Result<Option<i32>, JavaException> {
+        Ok(Some(self.java_compare(other)))
+    }
+}
+
+type JavaCheckedMapLink = Option<usize>;
+
+#[derive(Clone, Copy, Default)]
+struct JavaCheckedMapTreeLinks {
+    parent: JavaCheckedMapLink,
+    left: JavaCheckedMapLink,
+    right: JavaCheckedMapLink,
+    red: bool,
+}
+
+#[derive(Default)]
+struct JavaCheckedMapTree {
+    root: JavaCheckedMapLink,
+    nodes: std::collections::HashMap<usize, JavaCheckedMapTreeLinks>,
+}
+
+impl JavaCheckedMapTree {
+    fn links(&self, node: usize) -> JavaCheckedMapTreeLinks {
+        self.nodes[&node]
+    }
+
+    fn edit(&mut self, node: usize) -> &mut JavaCheckedMapTreeLinks {
+        self.nodes
+            .get_mut(&node)
+            .expect("live checked HashMap tree entry")
+    }
+
+    fn child(&self, node: usize, left: bool) -> JavaCheckedMapLink {
+        let links = self.links(node);
+        if left { links.left } else { links.right }
+    }
+
+    fn set_child(&mut self, node: usize, left: bool, child: JavaCheckedMapLink) {
+        let links = self.edit(node);
+        if left {
+            links.left = child;
+        } else {
+            links.right = child;
+        }
+    }
+
+    fn is_red(&self, node: JavaCheckedMapLink) -> bool {
+        node.is_some_and(|node| self.links(node).red)
+    }
+
+    fn rotate(&mut self, pivot: usize, left: bool) {
+        let child = self
+            .child(pivot, !left)
+            .expect("checked HashMap rotation child");
+        let moved = self.child(child, left);
+        let parent = self.links(pivot).parent;
+        self.set_child(pivot, !left, moved);
+        self.set_child(child, left, Some(pivot));
+        if let Some(moved) = moved {
+            self.edit(moved).parent = Some(pivot);
+        }
+        self.edit(pivot).parent = Some(child);
+        self.edit(child).parent = parent;
+        if let Some(parent) = parent {
+            let from_left = self.child(parent, true) == Some(pivot);
+            self.set_child(parent, from_left, Some(child));
+        } else {
+            self.root = Some(child);
+        }
+    }
+
+    fn insert(&mut self, added: usize, parent: JavaCheckedMapLink, left: bool) {
+        self.nodes.insert(
+            added,
+            JavaCheckedMapTreeLinks {
+                parent,
+                red: parent.is_some(),
+                ..Default::default()
+            },
+        );
+        let Some(parent) = parent else {
+            self.root = Some(added);
+            return;
+        };
+        self.set_child(parent, left, Some(added));
+
+        let mut node = added;
+        while let Some(parent) = self
+            .links(node)
+            .parent
+            .filter(|parent| self.links(*parent).red)
+        {
+            let grand = self
+                .links(parent)
+                .parent
+                .expect("red checked HashMap parent has a grandparent");
+            let parent_left = self.child(grand, true) == Some(parent);
+            let uncle = self.child(grand, !parent_left);
+            if let Some(uncle) = uncle.filter(|uncle| self.is_red(Some(*uncle))) {
+                self.edit(parent).red = false;
+                self.edit(uncle).red = false;
+                self.edit(grand).red = true;
+                node = grand;
+                continue;
+            }
+
+            let promoted = if (self.child(parent, true) == Some(node)) == parent_left {
+                parent
+            } else {
+                self.rotate(parent, parent_left);
+                node
+            };
+            self.edit(promoted).red = false;
+            self.edit(grand).red = true;
+            self.rotate(grand, !parent_left);
+            break;
+        }
+        self.edit(self.root.expect("checked HashMap tree root")).red = false;
+    }
+}
+
+#[derive(Default)]
+struct JavaCheckedMapBin {
+    order: Vec<usize>,
+    tree: Option<JavaCheckedMapTree>,
+}
+
+impl JavaCheckedMapBin {
+    fn move_root_to_front(&mut self) {
+        let Some(root) = self.tree.as_ref().and_then(|tree| tree.root) else {
+            return;
+        };
+        let position = self
+            .order
+            .iter()
+            .position(|id| *id == root)
+            .expect("checked HashMap root belongs to its bin");
+        self.order.remove(position);
+        self.order.insert(0, root);
+    }
+}
+
+struct JavaCheckedMapEntry<K, V> {
+    key: K,
+    header: Option<JavaErasedValue>,
+    spread: i32,
+    value: V,
+}
+
+struct JavaCheckedMapState<K, V> {
+    entries: Vec<JavaCheckedMapEntry<K, V>>,
+    bins: Vec<JavaCheckedMapBin>,
+    size: usize,
+    revision: usize,
+}
+
+/// The native local allocation for a checked typed HashMap. Cloning the
+/// handle preserves Java map identity and shares all later writes.
+pub struct JavaCheckedHashMap<K, V>(std::rc::Rc<std::cell::RefCell<JavaCheckedMapState<K, V>>>);
+
+impl<K, V> Clone for JavaCheckedHashMap<K, V> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<K, V> JavaReferenceIdentity for JavaCheckedHashMap<K, V> {
+    fn java_reference_identity(&self) -> *const () {
+        std::rc::Rc::as_ptr(&self.0).cast()
+    }
+}
+
+impl<K, V> JavaCheckedHashMap<K, V> {
+    pub fn new() -> Self {
+        Self(std::rc::Rc::new(std::cell::RefCell::new(
+            JavaCheckedMapState {
+                entries: Vec::new(),
+                bins: Vec::new(),
+                size: 0,
+                revision: 0,
+            },
+        )))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.borrow().size
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Copy the original typed key headers in the current table traversal order.
+    pub fn keys_snapshot(&self) -> Vec<K>
+    where
+        K: JavaCheckedHashMapKey,
+    {
+        let state = self.0.borrow();
+        state
+            .bins
+            .iter()
+            .flat_map(|bin| &bin.order)
+            .map(|&id| state.entries[id].key.clone())
+            .collect()
+    }
+}
+
+struct JavaCheckedMapQuery<K> {
+    key: K,
+    header: Option<JavaErasedValue>,
+    spread: i32,
+}
+
+impl<K: JavaCheckedHashMapKey> JavaCheckedMapQuery<K> {
+    fn new(key: K) -> Result<Self, JavaException> {
+        let header = key.clone().into_list_query_header();
+        let query = JavaObjectHashQuery::try_from_erased(
+            header.as_ref().map(|value| value as &dyn std::any::Any),
+        )
+        .expect("unsupported checked Java HashMap key: missing original hashCode projection");
+        let hash = query.hash_result()?;
+        let spread = hash ^ ((hash as u32 >> 16) as i32);
+        Ok(Self {
+            key,
+            header,
+            spread,
+        })
+    }
+
+    fn matches(&self, other: Option<&JavaErasedValue>) -> Result<bool, JavaException> {
+        let Some(header) = self.header.as_ref() else {
+            return Ok(other.is_none());
+        };
+        if other.is_some_and(|stored| {
+            header.java_reference_identity() == stored.java_reference_identity()
+        }) {
+            return Ok(true);
+        }
+        let query = JavaObjectEqualsQuery::try_from_erased(Some(header))
+            .expect("unsupported checked Java HashMap key: missing original equals projection");
+        query.matches_result(other)
+    }
+
+    fn tree_direction(&self, other: &Self) -> Result<bool, JavaException> {
+        let direction = match self.spread.cmp(&other.spread) {
+            std::cmp::Ordering::Less => true,
+            std::cmp::Ordering::Greater => false,
+            std::cmp::Ordering::Equal => match self.key.java_map_comparable_result(&other.key)? {
+                Some(comparison) if comparison != 0 => comparison < 0,
+                _ => self.tie_break_left(other),
+            },
+        };
+        Ok(direction)
+    }
+
+    fn tie_break_left(&self, other: &Self) -> bool {
+        if let (Some(left), Some(right)) = (&self.header, &other.header) {
+            let left = java_erased_any_class_known(left)
+                .expect("unsupported checked Java HashMap tie: missing incoming runtime class");
+            let right = java_erased_any_class_known(right)
+                .expect("unsupported checked Java HashMap tie: missing stored runtime class");
+            let left = left.get_name();
+            let right = right.get_name();
+            match left.encode_utf16().cmp(right.encode_utf16()) {
+                std::cmp::Ordering::Less => return true,
+                std::cmp::Ordering::Greater => return false,
+                std::cmp::Ordering::Equal => {}
+            }
+        }
+        java_system_identity_hash_code(self.header.as_ref())
+            <= java_system_identity_hash_code(other.header.as_ref())
+    }
+}
+
+enum JavaCheckedMapPut {
+    Present(usize),
+    Append,
+    TreeChild { parent: usize, left: bool },
+}
+
+impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
+    const DEFAULT_CAPACITY: usize = 16;
+    const MIN_TREE_CAPACITY: usize = 64;
+    const TREEIFY_AFTER_NODES: usize = 8;
+    const UNTREEIFY_AT_NODES: usize = 6;
+    const MAX_CAPACITY: usize = 1 << 30;
+
+    fn verify_revision(&self, expected: usize) {
+        assert_eq!(
+            self.0.borrow().revision,
+            expected,
+            "unsupported checked Java HashMap callback: mutation of the active map",
+        );
+    }
+
+    fn query(&self, key: K, revision: usize) -> Result<JavaCheckedMapQuery<K>, JavaException> {
+        let query = JavaCheckedMapQuery::new(key)?;
+        self.verify_revision(revision);
+        Ok(query)
+    }
+
+    fn candidate(&self, id: usize) -> JavaCheckedMapQuery<K> {
+        let state = self.0.borrow();
+        let entry = &state.entries[id];
+        JavaCheckedMapQuery {
+            key: entry.key.clone(),
+            header: entry.header.clone(),
+            spread: entry.spread,
+        }
+    }
+
+    fn matches(
+        &self,
+        query: &JavaCheckedMapQuery<K>,
+        id: usize,
+        revision: usize,
+    ) -> Result<bool, JavaException> {
+        let header = {
+            let state = self.0.borrow();
+            let entry = &state.entries[id];
+            if entry.spread != query.spread {
+                return Ok(false);
+            }
+            entry.header.clone()
+        };
+        let matched = query.matches(header.as_ref())?;
+        self.verify_revision(revision);
+        Ok(matched)
+    }
+
+    fn comparable(
+        &self,
+        query: &JavaCheckedMapQuery<K>,
+        stored: &JavaCheckedMapQuery<K>,
+        revision: usize,
+    ) -> Result<i32, JavaException> {
+        let direction = query
+            .key
+            .java_map_comparable_result(&stored.key)?
+            .unwrap_or(0);
+        self.verify_revision(revision);
+        Ok(direction)
+    }
+
+    fn bin_index(spread: i32, capacity: usize) -> usize {
+        (spread as u32 as usize) & (capacity - 1)
+    }
+
+    fn links(&self, bucket: usize, id: usize) -> JavaCheckedMapTreeLinks {
+        self.0.borrow().bins[bucket]
+            .tree
+            .as_ref()
+            .expect("checked HashMap tree bin")
+            .links(id)
+    }
+
+    fn find_tree(
+        &self,
+        bucket: usize,
+        mut current: JavaCheckedMapLink,
+        query: &JavaCheckedMapQuery<K>,
+        revision: usize,
+    ) -> Result<JavaCheckedMapLink, JavaException> {
+        while let Some(id) = current {
+            let stored = self.candidate(id);
+            let links = self.links(bucket, id);
+            current = match query.spread.cmp(&stored.spread) {
+                std::cmp::Ordering::Less => links.left,
+                std::cmp::Ordering::Greater => links.right,
+                std::cmp::Ordering::Equal => {
+                    if self.matches(query, id, revision)? {
+                        return Ok(Some(id));
+                    }
+                    match (links.left, links.right) {
+                        (None, right) => right,
+                        (left, None) => left,
+                        (left, right) => match self.comparable(query, &stored, revision)? {
+                            direction if direction < 0 => left,
+                            direction if direction > 0 => right,
+                            _ => {
+                                if let Some(found) =
+                                    self.find_tree(bucket, right, query, revision)?
+                                {
+                                    return Ok(Some(found));
+                                }
+                                left
+                            }
+                        },
+                    }
+                }
+            };
+        }
+        Ok(None)
+    }
+
+    fn lookup(&self, key: &K) -> Result<JavaCheckedMapLink, JavaException> {
+        let (capacity, revision) = {
+            let state = self.0.borrow();
+            (state.bins.len(), state.revision)
+        };
+        // OpenJDK getNode does not hash a key until the table exists.
+        if capacity == 0 {
+            return Ok(None);
+        }
+        let query = self.query(key.clone(), revision)?;
+        let bucket = Self::bin_index(query.spread, capacity);
+        let (order, root) = {
+            let state = self.0.borrow();
+            let bin = &state.bins[bucket];
+            (
+                bin.order.clone(),
+                bin.tree.as_ref().and_then(|tree| tree.root),
+            )
+        };
+        let Some((&head, tail)) = order.split_first() else {
+            return Ok(None);
+        };
+        if self.matches(&query, head, revision)? {
+            return Ok(Some(head));
+        }
+        if root.is_some() {
+            return self.find_tree(bucket, root, &query, revision);
+        }
+        for &id in tail {
+            if self.matches(&query, id, revision)? {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn get_result(&self, key: &K) -> Result<Option<V>, JavaException> {
+        Ok(self
+            .lookup(key)?
+            .map(|id| self.0.borrow().entries[id].value.clone()))
+    }
+
+    pub fn contains_key_result(&self, key: &K) -> Result<bool, JavaException> {
+        self.lookup(key).map(|entry| entry.is_some())
+    }
+
+    fn find_put(
+        &self,
+        bucket: usize,
+        query: &JavaCheckedMapQuery<K>,
+        revision: usize,
+    ) -> Result<JavaCheckedMapPut, JavaException> {
+        let (order, root) = {
+            let state = self.0.borrow();
+            let bin = &state.bins[bucket];
+            (
+                bin.order.clone(),
+                bin.tree.as_ref().and_then(|tree| tree.root),
+            )
+        };
+        let Some((&head, tail)) = order.split_first() else {
+            return Ok(JavaCheckedMapPut::Append);
+        };
+        if self.matches(query, head, revision)? {
+            return Ok(JavaCheckedMapPut::Present(head));
+        }
+
+        let Some(mut id) = root else {
+            for &id in tail {
+                if self.matches(query, id, revision)? {
+                    return Ok(JavaCheckedMapPut::Present(id));
+                }
+            }
+            return Ok(JavaCheckedMapPut::Append);
+        };
+        let mut searched = false;
+        loop {
+            let stored = self.candidate(id);
+            let links = self.links(bucket, id);
+            let left = match query.spread.cmp(&stored.spread) {
+                std::cmp::Ordering::Less => true,
+                std::cmp::Ordering::Greater => false,
+                std::cmp::Ordering::Equal => {
+                    if self.matches(query, id, revision)? {
+                        return Ok(JavaCheckedMapPut::Present(id));
+                    }
+                    let direction = self.comparable(query, &stored, revision)?;
+                    if direction != 0 {
+                        direction < 0
+                    } else {
+                        if !searched {
+                            searched = true;
+                            if let Some(found) =
+                                self.find_tree(bucket, links.left, query, revision)?
+                            {
+                                return Ok(JavaCheckedMapPut::Present(found));
+                            }
+                            if let Some(found) =
+                                self.find_tree(bucket, links.right, query, revision)?
+                            {
+                                return Ok(JavaCheckedMapPut::Present(found));
+                            }
+                        }
+                        query.tie_break_left(&stored)
+                    }
+                }
+            };
+            match if left { links.left } else { links.right } {
+                Some(child) => id = child,
+                None => return Ok(JavaCheckedMapPut::TreeChild { parent: id, left }),
+            }
+        }
+    }
+
+    fn treeify(&self, bucket: usize, revision: usize) -> Result<(), JavaException> {
+        let order = self.0.borrow().bins[bucket].order.clone();
+        let mut tree = JavaCheckedMapTree::default();
+        for added in order {
+            let query = self.candidate(added);
+            let mut cursor = tree.root;
+            let mut parent = None;
+            let mut left = false;
+            while let Some(id) = cursor {
+                let other = self.candidate(id);
+                // Treeification orders existing linked entries. It does not
+                // repeat their key equality checks or rehash stored headers.
+                left = query.tree_direction(&other)?;
+                self.verify_revision(revision);
+                parent = Some(id);
+                cursor = tree.child(id, left);
+            }
+            tree.insert(added, parent, left);
+        }
+        let mut state = self.0.borrow_mut();
+        let bin = &mut state.bins[bucket];
+        bin.tree = Some(tree);
+        bin.move_root_to_front();
+        Ok(())
+    }
+
+    fn resize(&self, revision: usize) -> Result<(), JavaException> {
+        let pending = {
+            let mut state = self.0.borrow_mut();
+            let capacity = state.bins.len();
+            if capacity == Self::MAX_CAPACITY {
+                return Ok(());
+            }
+            let mut grown: Vec<_> = (0..capacity * 2)
+                .map(|_| JavaCheckedMapBin::default())
+                .collect();
+            let mut pending = Vec::new();
+            for (bucket, old) in std::mem::take(&mut state.bins).into_iter().enumerate() {
+                let higher = bucket + capacity;
+                for id in old.order {
+                    let target = Self::bin_index(state.entries[id].spread, grown.len());
+                    grown[target].order.push(id);
+                }
+                if let Some(tree) = old.tree {
+                    let lower_size = grown[bucket].order.len();
+                    let higher_size = grown[higher].order.len();
+                    if lower_size > Self::UNTREEIFY_AT_NODES {
+                        if higher_size == 0 {
+                            grown[bucket].tree = Some(tree);
+                            continue;
+                        }
+                        pending.push(bucket);
+                    }
+                    if higher_size > Self::UNTREEIFY_AT_NODES {
+                        if lower_size == 0 {
+                            grown[higher].tree = Some(tree);
+                        } else {
+                            pending.push(higher);
+                        }
+                    }
+                }
+            }
+            state.bins = grown;
+            pending
+        };
+        for bucket in pending {
+            self.treeify(bucket, revision)?;
+        }
+        Ok(())
+    }
+
+    fn put(&self, key: K, value: V, replace_present: bool) -> Result<Option<V>, JavaException> {
+        let revision = self.0.borrow().revision;
+        let query = self.query(key, revision)?;
+        let bucket = {
+            let mut state = self.0.borrow_mut();
+            if state.bins.is_empty() {
+                state
+                    .bins
+                    .resize_with(Self::DEFAULT_CAPACITY, JavaCheckedMapBin::default);
+            }
+            Self::bin_index(query.spread, state.bins.len())
+        };
+        let action = self.find_put(bucket, &query, revision)?;
+        let (treeify, revision) = {
+            let mut state = self.0.borrow_mut();
+            if let JavaCheckedMapPut::Present(id) = action {
+                if replace_present {
+                    state.revision = state.revision.wrapping_add(1);
+                    return Ok(Some(std::mem::replace(&mut state.entries[id].value, value)));
+                }
+                return Ok(Some(state.entries[id].value.clone()));
+            }
+            let id = state.entries.len();
+            state.entries.push(JavaCheckedMapEntry {
+                key: query.key,
+                header: query.header,
+                spread: query.spread,
+                value,
+            });
+            let bin = &mut state.bins[bucket];
+            let treeify = match action {
+                JavaCheckedMapPut::Append => {
+                    let treeify = bin.order.len() >= Self::TREEIFY_AFTER_NODES;
+                    bin.order.push(id);
+                    treeify
+                }
+                JavaCheckedMapPut::TreeChild { parent, left } => {
+                    let position = bin
+                        .order
+                        .iter()
+                        .position(|&id| id == parent)
+                        .expect("checked HashMap parent belongs to its bin");
+                    bin.order.insert(position + 1, id);
+                    bin.tree.as_mut().expect("checked HashMap tree bin").insert(
+                        id,
+                        Some(parent),
+                        left,
+                    );
+                    bin.move_root_to_front();
+                    false
+                }
+                JavaCheckedMapPut::Present(_) => unreachable!(),
+            };
+            state.revision = state.revision.wrapping_add(1);
+            (treeify, state.revision)
+        };
+        if treeify {
+            let capacity = self.0.borrow().bins.len();
+            if capacity < Self::MIN_TREE_CAPACITY {
+                self.resize(revision)?;
+            } else {
+                self.treeify(bucket, revision)?;
+            }
+        }
+        let grow = {
+            let mut state = self.0.borrow_mut();
+            state.size += 1;
+            state.size > state.bins.len() * 3 / 4
+        };
+        if grow {
+            self.resize(revision)?;
+        }
+        Ok(None)
+    }
+
+    pub fn put_result(&self, key: K, value: V) -> Result<Option<V>, JavaException> {
+        self.put(key, value, true)
+    }
+}
+
+/// The selected sequential two-argument collector with a nonnull boxed
+/// Integer value mapper. The producer owns mapper order and boxing. It only
+/// admits key display through the ordinary Java Object text contract.
+pub fn java_collect_checked_integer_map_result<K: JavaCheckedHashMapKey>(
+    pairs: impl Iterator<Item = Result<(K, JavaBoxedInteger), JavaException>>,
+) -> Result<JavaCheckedHashMap<K, JavaBoxedInteger>, JavaException> {
+    let map = JavaCheckedHashMap::new();
+    for pair in pairs {
+        let (key, value) = pair?;
+        if let Some(previous) = map.put(key.clone(), value.clone(), false)? {
+            let mut message = JavaUtf16::from_scalar("Duplicate key ");
+            let text = match key.into_list_query_header() {
+                Some(header) => java_erased_any_to_string_result(&header)?,
+                None => JavaString::from("null"),
+            };
+            message.push_text(text.payload());
+            message.push_text(&JavaUtf16::from_scalar(&format!(
+                " (attempted merging values {} and {})",
+                previous.java_numeric_text(),
+                value.java_numeric_text(),
+            )));
+            return Err(JavaException::new(
+                "java.lang.IllegalStateException",
+                JavaString::from_payload(message),
+            ));
+        }
+    }
+    Ok(map)
+}

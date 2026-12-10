@@ -2965,6 +2965,7 @@ fn solve_signature_round_with_protocol_items(
         seed_native_bit_set_parameter_presence(facts, &mut constraints);
         seed_native_coder_supplier_result_presence(support_program, facts, prepared, &mut constraints);
         retained_supplier_presence::seed(support_program, facts, prepared, representations, &mut constraints);
+        seed_checked_hash_map_returns(support_program, facts, prepared, representations, &mut constraints);
     }
     // Imported context call boundaries intentionally drop other allocation
     // observations. Re-seed the same SOURCE type-level ABI before graph/SCC
@@ -3477,6 +3478,45 @@ fn seed_native_coder_supplier_result_presence(
 /// A SOURCE class view may capture a reference written through a public
 /// constructor or mutator before any caller has been translated. Preserve
 /// Java null at an exact, unguarded write of the class binder.
+fn seed_checked_hash_map_returns(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    representations: &RepresentationPlan,
+    constraints: &mut SignatureConstraintState,
+) {
+    let Some(scope) = prepared.and_then(|prepared| prepared.constructor_body_scope(program).ok().flatten()) else {
+        return;
+    };
+    for owner in program.types.iter().flat_map(signature_constant_owner_tree) {
+        if owner.type_params.is_empty() { continue; }
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            if crate::effective_facts::EffectiveFacts::new(facts).retained_native_map_kind(&method.return_type).is_none() {
+                continue;
+            }
+            let Some(body) = &method.body else { continue; };
+            let Some(Stmt::Return(Some(value))) = body.statements.last() else { continue; };
+            let mut return_count = 0;
+            crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+                if matches!(stmt, Stmt::Return(_)) { return_count += 1; }
+            });
+            if return_count != 1 { continue; }
+            let types = crate::item_assembly::source_callable_type_env(owner, &method.params);
+            let Some(stream) = crate::stream::build_stream_plan(value, &types, facts) else { continue; };
+            if !matches!(stream.checked_integer_collector(value, facts, Some(representations), &scope, owner),
+                Some(crate::stream::CheckedIntegerCollector::Object(_))) {
+                continue;
+            }
+            let Some(set) = constraints.methods.get_mut(&MethodKey::source_method(owner, method)) else { continue; };
+            push_unique_signature_constraints(&mut set.return_constraints, &[
+                SignatureConstraint::RequiredView(ViewShape::CheckedHashMap),
+                SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+            ]);
+        }
+    }
+}
+
 fn seed_class_view_field_writer_ingress(
     program: &Program,
     representations: &RepresentationPlan,
@@ -21589,6 +21629,7 @@ pub fn signature_constraint_provenance(
             | ViewShape::NativeCharsetBuiltin(_)
             | ViewShape::NativeCharsetReference(_)
             | ViewShape::JavaSemanticHash
+            | ViewShape::CheckedHashMap
             | ViewShape::ListInterface
             | ViewShape::ReferenceArray | ViewShape::ArrayRootQuery(_),
         ) => SignatureConstraintProvenance::NativeViewRequirement,
@@ -44689,7 +44730,7 @@ fn constrained_return_shape_before_stored_view(
 }
 
 fn preserve_native_reference_protocol_view(shape:&mut RustSlotShape){
-    if !matches!(shape.view,ViewShape::NativeConsumerWrite(_)|ViewShape::SourceSpliteratorWrite(_)|ViewShape::NativeCharsetReference(_)) {
+    if !matches!(shape.view,ViewShape::NativeConsumerWrite(_)|ViewShape::SourceSpliteratorWrite(_)|ViewShape::NativeCharsetReference(_)|ViewShape::CheckedHashMap) {
         apply_required_view(shape,ViewShape::Native);
     }
 }

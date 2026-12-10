@@ -1710,6 +1710,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         || crate::stdlib::program_mentions_java_type(program, "Character");
     let uses_number_reference_runtime =
         runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeStringIntegerMapCollector)
+            || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedHashMap)
             || emits_erased_object_runtime
             || crate::stdlib::program_mentions_java_type(program, "Number")
             || ["Byte", "Short", "Integer", "Long", "Float", "Double"].iter().any(|name| crate::stdlib::program_mentions_java_type(program, name))
@@ -1830,6 +1831,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     }
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeStringIntegerMapCollector) {
         file.items.push(RustItem::Raw(include_str!("java_string_integer_map_collector.rs").into()));
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedHashMap) {
+        file.items.push(RustItem::Raw(include_str!("java_checked_hash_map.rs").into()));
     }
     if emits_erased_object_runtime {
         let mut erased_profile_start = std::time::Instant::now();
@@ -89186,6 +89190,26 @@ impl StreamComparatorLoweringContext<'_> {
         list_object_query::lower(call, &env, ctx).map(|(value, _)| value)
     }
 
+    pub(crate) fn lower_owned_integer_mapper(
+        self, body: &Expr, param: &str, access: &str, input: &RustSlotShape, env: &ShapeEnv,
+    ) -> RustExpr {
+        let mut env = env.clone();
+        let mut input = input.clone();
+        input.ownership = OwnershipShape::Owned;
+        env.insert_local_shape_with_access_name_and_java_type(param, access, input.clone(), input.java_ty);
+        let result = RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int));
+        let ctx = LowerCtx {
+            current_return_shape: Some(&result),
+            callback_return_boundary: true,
+            result_propagation_mode: ResultPropagationMode::Propagate,
+            parameter_null_diagnostics_enabled: false,
+            null_diagnostic: None,
+            receiver_null_failure: None,
+            ..self.0
+        };
+        lower_expr_for_slot(body, &env, Slot::Return(result.clone()), ctx)
+    }
+
     /// A selected native functional value owns a shared callback header.
     /// Copy that actual header, never reconstruct its generic input schema.
     pub(crate) fn lower_stored_value(self, comparator: &Expr, env: &ShapeEnv) -> Option<RustExpr> {
@@ -89326,7 +89350,7 @@ fn lower_stream_plan(
         )
         .with_representations(ctx.representations)
         .with_comparator_lowering(StreamComparatorLoweringContext(ctx))
-        .with_checked_string_integer_collector(checked_string_integer_collector_in_frame(expr, plan, ctx))
+        .with_checked_integer_collector(checked_integer_collector_in_frame(expr, plan, ctx))
         .with_local_shapes(ctx.current_local_shapes);
     if let Some(rendered) = render_stream_plan_with_optional_sequence_context(
         plan, source, render_context, source_optional_sequence, materialization_target,
@@ -89347,11 +89371,11 @@ fn lower_stream_plan(
     render_stream_plan_with_optional_sequence_context(&opaque, source, render_context, optional, materialization_target)
 }
 
-fn checked_string_integer_collector_in_frame<'a>(
+fn checked_integer_collector_in_frame<'a>(
     expr: &Expr,
     plan: &StreamPlan<'_>,
     ctx: LowerCtx<'a>,
-) -> Option<crate::stream::CheckedCollectorIntegerValue<'a>> {
+) -> Option<crate::stream::CheckedIntegerCollector<'a>> {
     if !matches!(plan.terminal(), crate::stream::StreamTerminal::CollectToMap { .. }) { return None; }
     let prepared = ctx.prepared_original_types?;
     let Expr::Call { origin, .. } = expr else { return None; };
@@ -89361,7 +89385,12 @@ fn checked_string_integer_collector_in_frame<'a>(
     if origin.original_site()?.executable_context() != &emitting { return None; }
     [ctx.support_local_type_program, ctx.program].into_iter().find_map(|program| {
         let scope = prepared.constructor_body_scope(program).ok().flatten()?;
-        plan.checked_string_integer_collector(expr, ctx.facts, Some(ctx.representations), &scope, owner)
+        let selected = plan.checked_integer_collector(expr, ctx.facts, Some(ctx.representations), &scope, owner)?;
+        match selected {
+            crate::stream::CheckedIntegerCollector::Object(_)
+                if ctx.current_return_shape.is_none_or(|shape| shape.view != ViewShape::CheckedHashMap) => None,
+            _ => Some(selected),
+        }
     })
 }
 

@@ -34,6 +34,12 @@ pub(crate) enum CheckedCollectorIntegerValue<'a> {
     },
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CheckedIntegerCollector<'a> {
+    String(CheckedCollectorIntegerValue<'a>),
+    Object(CheckedCollectorIntegerValue<'a>),
+}
+
 fn selected_source_collector_integer_mapper<'a>(
     expr: &Expr,
     emitting: &crate::original_java_authority::OriginalExecutableContext,
@@ -126,19 +132,26 @@ impl<'a> StreamPlan<'a> {
         })
     }
 
-    pub(crate) fn checked_string_integer_collector<'owner>(
+    pub(crate) fn checked_object_integer_map_result_slot(key: JavaType) -> RustSlotShape {
+        let mut shape = RustSlotShape::for_storage(JavaType::Named {
+            name: "java.util.Map".into(),
+            args: vec![key, JavaType::Named { name: "java.lang.Integer".into(), args: vec![] }],
+        });
+        shape.view = crate::slot_shape::ViewShape::CheckedHashMap;
+        shape
+    }
+
+    pub(crate) fn checked_integer_collector<'owner>(
         &self,
         expr: &Expr,
         facts: &FactSet,
         representations: Option<&crate::representation::RepresentationPlan>,
         scope: &crate::original_string_type_binding::PreparedConstructorBodyScope<'_>,
         source_owner: &'owner crate::java_ir::TypeDecl,
-    ) -> Option<CheckedCollectorIntegerValue<'owner>> {
+    ) -> Option<CheckedIntegerCollector<'owner>> {
         use crate::original_java_authority::{InvocationMode, ReceiverRole};
 
-        if !facts.java_string_identity_representation
-            || !crate::call_plan::native_reference_stream_default_backend(facts)
-            || self.terminal_element.shape().java_ty != JavaType::String
+        if !crate::call_plan::native_reference_stream_default_backend(facts)
             || !self.ops.is_empty()
         {
             return None;
@@ -169,13 +182,20 @@ impl<'a> StreamPlan<'a> {
                 && method.argument_descriptors().len() == args.len()
                 && method.modifiers().iter().any(|modifier| modifier == "PUBLIC")
         };
-        let representations = representations?;
-        let result = crate::slot_render::rust_type_for_slot_with_facts_and_representations(
-            &Self::checked_string_integer_map_result_slot(),
-            facts,
-            representations,
-        );
-        if crate::emit::emit_type(&result) != "std::collections::HashMap<JavaString, JavaBoxedInteger>" {
+        let element = crate::types::without_nullable(&self.terminal_element.shape().java_ty);
+        let string_key = self.terminal_element.shape().java_ty == JavaType::String;
+        if string_key {
+            let result = crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+                &Self::checked_string_integer_map_result_slot(), facts, representations?,
+            );
+            if !facts.java_string_identity_representation
+                || crate::emit::emit_type(&result) != "std::collections::HashMap<JavaString, JavaBoxedInteger>"
+            {
+                return None;
+            }
+        } else if !matches!(element, JavaType::Named { name, args }
+            if args.is_empty() && source_owner.type_params.contains(name))
+        {
             return None;
         }
         const BOX: &str = "(I)Ljava/lang/Integer;";
@@ -187,7 +207,8 @@ impl<'a> StreamPlan<'a> {
             default_owner(owner) && crate::native_operation_backend::default_member(owner, name, args.len(), args, facts)
         };
         let function = reference("java.util.function.Function");
-        let selected_collector = default_owner("java.lang.String") && default_owner("java.util.Map")
+        let selected_collector = (!string_key || default_owner("java.lang.String"))
+            && default_owner("java.util.Map")
             && default_member("java.util.Collection", "stream", &[])
             && default_member("java.util.stream.Stream", "collect", &[reference("java.util.stream.Collector")])
             && default_member("java.util.stream.Collectors", "toMap", &[function.clone(), function])
@@ -200,12 +221,12 @@ impl<'a> StreamPlan<'a> {
             && selected(collector, "java.util.stream.Collectors", "toMap", COLLECTOR, COLLECTOR,
                 InvocationMode::Static, ReceiverRole::Type);
         if !selected_collector { return None; }
-        if selected(value, "java.lang.Integer", "valueOf", BOX, BOX,
+        if string_key && selected(value, "java.lang.Integer", "valueOf", BOX, BOX,
             InvocationMode::Static, ReceiverRole::Type)
         {
-            return Some(CheckedCollectorIntegerValue::Boxed);
+            return Some(CheckedIntegerCollector::String(CheckedCollectorIntegerValue::Boxed));
         }
-        let value_kind = if selected(value, "java.lang.String", "length", "()I", "()I",
+        let value_kind = if string_key && selected(value, "java.lang.String", "length", "()I", "()I",
             InvocationMode::Virtual, ReceiverRole::Expression)
             && default_member("java.lang.String", "length", &[])
         {
@@ -222,11 +243,19 @@ impl<'a> StreamPlan<'a> {
         }
         let (target, mask) = scope.original_direct_method_return(source_owner, expr)?;
         let JavaType::Named { args, .. } = &target else { return None; };
-        let [_, mapped] = args.as_slice() else { return None; };
+        let [target_key, mapped] = args.as_slice() else { return None; };
         let mapped = mask.child(crate::original_string_type_binding::TypeTransportStep::Argument(1))?
             .bootstrap_class_name(mapped)?;
-        (mask.bootstrap_class_name(&target) == Some("java.util.Map") && mapped == "java.lang.Integer")
-            .then_some(value_kind)
+        if mask.bootstrap_class_name(&target) != Some("java.util.Map") || mapped != "java.lang.Integer" {
+            return None;
+        }
+        if string_key {
+            Some(CheckedIntegerCollector::String(value_kind))
+        } else if target_key == element {
+            Some(CheckedIntegerCollector::Object(value_kind))
+        } else {
+            None
+        }
     }
 
     pub(crate) fn collection_empty_add_changes(&self) -> bool {
