@@ -299,6 +299,13 @@ impl LivenessAnalysis {
         (declaration != OUTER_DECL).then_some(declaration)
     }
 
+    /// Matching bindings across two statements in the same analyzed tree.
+    pub(crate) fn shares_binding_at(&self, first: &Stmt, second: &Stmt, name: &str) -> bool {
+        self.scope_at.contains_key(&stmt_id(first))
+            && self.scope_at.contains_key(&stmt_id(second))
+            && self.binding_at(first, name) == self.binding_at(second, name)
+    }
+
     /// The binding a name refers to at `stmt`.
     ///
     /// `scope_at` deliberately records the scope *before* a statement's own

@@ -37,14 +37,31 @@ public class CalendarBoundary {
     public static boolean same(Calendar first, Calendar second) {
         return first == second;
     }
+
+    public static Calendar inTry(String year, boolean early) {
+        Calendar calendar = create();
+        try {
+            if (early) return calendar;
+            calendar.set(Calendar.YEAR, Integer.parseInt(year));
+        } catch (NumberFormatException error) {
+            throw error;
+        }
+        return calendar;
+    }
 }
 "#;
     let probe = r#"
-use translated::{CalendarBoundary, JavaUtilDate};
+use translated::{CalendarBoundary, JavaString, JavaUtilDate};
 
 fn main() {
     let mut calendar = CalendarBoundary::create();
     assert_eq!(CalendarBoundary::year(&mut calendar), 1970);
+    for (input, early, expected_year) in [("ignored", true, 1970), ("2024", false, 2024)] {
+        let mut result = CalendarBoundary::in_try(&JavaString::from(input), early).unwrap();
+        assert_eq!(CalendarBoundary::year(&mut result), expected_year);
+    }
+    let error = CalendarBoundary::in_try(&JavaString::from("bad"), false).err().unwrap();
+    assert!(error.is_instance(&["java.lang.NumberFormatException"]));
     CalendarBoundary::set_year(&mut calendar, 1984);
     assert_eq!(CalendarBoundary::year(&mut calendar), 1984);
 

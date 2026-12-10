@@ -717,11 +717,15 @@ Throwable display path. This emission still used opaque Calendar
 facades and reported an inheritance warning. The full crate and its
 20-row parity oracle remain to be checked with the executable runtime.
 
-A separate authenticated fixture verified a remaining move at the
-generated try closure boundary. Returning a Calendar allocated outside
-the Java try body makes the Rust closure consume that reference even
-on paths that reach the outer return. The try lowering needs to retain
-the original header when transferring the returned reference.
+A separate authenticated fixture reproduced a move at the generated
+try closure boundary. The repaired lowering checks the original lexical
+binding and retains the native header when a return crosses that
+boundary. The fixture matched early return, fallthrough and the original
+number-format exception with empty stderr at
+`944cca2a1ee2ea4e3033ff3731456412c19da5a1e37bf842a8f771fe650eec35`.
+The same frozen producer preserved all 15 virtual file pointer rows
+at `d7e4d6f0976a577ed53ce03b4ed8b41a370bbd8a790744c0b85df2a0575a11a6`
+with empty stderr.
 
 ### HTSJDK AbstractIterator
 

@@ -222,7 +222,7 @@ pub(super) fn lower_getter(
     ))
 }
 
-/// Native File's Rust Clone is certified to retain the complete original Arc.
+/// Copy the header of a selected owning Native reference.
 /// An owning requested slot alone does not copy a live local or nullable slot.
 pub(super) fn materialize_receiver(
     receiver: &Expr,
@@ -233,7 +233,8 @@ pub(super) fn materialize_receiver(
 ) -> Option<(RustExpr, RustSlotShape)> {
     let actual = refine_equality_operand_shape(receiver, actual.clone(), env, ctx, refinements);
     if !external_original_reference::native_builtin_header(&actual, env.type_env(), ctx)
-        && !native_stream::physical_base_header(&actual, env, ctx) {
+        && !native_stream::physical_base_header(&actual, env, ctx)
+        && !native_utc_calendar::retained_slot(&actual, env, ctx) {
         return None;
     }
     materialize_retained_receiver(receiver, &actual, env, ctx, refinements)
@@ -241,7 +242,7 @@ pub(super) fn materialize_receiver(
 
 /// Copy a selected physical header before evaluating any invocation arguments.
 /// The caller proves that Clone retains this exact Java allocation.
-pub(super) fn materialize_retained_receiver(
+fn materialize_retained_receiver(
     receiver: &Expr,
     actual: &RustSlotShape,
     env: &ShapeEnv,

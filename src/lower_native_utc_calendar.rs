@@ -33,6 +33,12 @@ fn selected_type(ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx<'_>) -> Option<&'s
     }
 }
 
+pub(super) fn retained_slot(shape: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx<'_>) -> bool {
+    shape.view == ViewShape::Native
+        && shape.dispatch == DispatchShape::Concrete
+        && selected_type(&shape.java_ty, env, ctx).is_some()
+}
+
 fn current_owner(ctx: LowerCtx<'_>) -> Option<&TypeDecl> {
     let lexical = ctx
         .inherited_method_declaring_type
@@ -313,20 +319,9 @@ pub(super) fn lower_call(
         );
     }
 
-    let receiver_shape =
-        refine_equality_operand_shape(receiver, receiver_shape, env, ctx, refinements);
-    if receiver_shape.view != ViewShape::Native
-        || receiver_shape.dispatch != DispatchShape::Concrete
-    {
-        return refuse("unsupported Native Calendar receiver: requires its retained allocation");
-    }
-    let Some((receiver_value, owned_receiver)) = native_file::materialize_retained_receiver(
-        receiver,
-        &receiver_shape,
-        env,
-        ctx,
-        refinements,
-    ) else {
+    let Some((receiver_value, owned_receiver)) =
+        native_file::materialize_receiver(receiver, &receiver_shape, env, ctx, refinements)
+    else {
         return refuse("unsupported Native Calendar receiver: requires its retained allocation");
     };
     let mut names = env.clone();

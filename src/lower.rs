@@ -582,6 +582,8 @@ struct LowerCtx<'a> {
     /// An initialization-time question, not part of the move relation — kept
     /// separate so it does not read as another approximation of liveness.
     try_capture_preinitialized_names: Option<&'a std::collections::HashSet<String>>,
+    /// Java locals visible before this try can be captured by its Rust closure.
+    try_return_capture_boundary: Option<&'a Stmt>,
     /// Backward liveness for the callable body being lowered. Authoritative for
     /// "which names can be read after this point". Always present: outside a
     /// callable body it is an empty analysis, whose missing entries take the
@@ -1379,6 +1381,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         parameter_null_diagnostics_enabled: true,
         liveness: &empty_liveness,
         try_capture_preinitialized_names: None,
+        try_return_capture_boundary: None,
         result_propagation_mode: ResultPropagationMode::UncaughtPanic,
         lowering_inherited_method_body: false,
         inherited_method_declaring_type: None,
@@ -31424,7 +31427,9 @@ fn lower_return_stmt_with_refinements(
         }
         let lowered = match return_value_plan(return_shape) {
             ReturnValuePlan::Slot(slot) => {
-                let lowered = if let Expr::Call {
+                let lowered = if let Some(retained) = lower_retained_try_return(expr, env, &slot, ctx, refinements) {
+                    retained
+                } else if let Expr::Call {
                     receiver,
                     name,
                     args,
@@ -31506,6 +31511,33 @@ fn lower_return_stmt_with_refinements(
         own_nullable_string_return_value(lowered, return_shape, ctx)
     });
     return_stmt(value, wrap_returns_in_ok)
+}
+
+fn lower_retained_try_return(
+    expr: &Expr,
+    env: &ShapeEnv,
+    slot: &Slot,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let Expr::Var(name, _) = expr else { return None; };
+    let (boundary, statement) = ctx.try_return_capture_boundary.zip(ctx.current_stmt)?;
+    env.local_shape(name)?;
+    if !ctx.liveness.shares_binding_at(boundary, statement, name) {
+        return None;
+    }
+    let target = slot_target_shape(slot)?;
+    let actual = physical_call_value_shape(expr, env, ctx);
+    if target.ownership != OwnershipShape::Owned
+        || target.view != ViewShape::Native
+        || target.dispatch != DispatchShape::Concrete
+        || !crate::effective_facts::EffectiveFacts::new(ctx.facts)
+            .native_shared_reference_carrier(&target.java_ty)
+    {
+        return None;
+    }
+    let (retained, source) = native_file::materialize_receiver(expr, &actual, env, ctx, refinements)?;
+    Some(apply_expr_to_slot_via_plan(retained, source, slot, ctx.facts))
 }
 
 /// A closed-hierarchy enum constructor is an infallible representation wrapper
@@ -33232,7 +33264,8 @@ fn lower_control_completion_try(
         return unsupported_try_catch_finally_stmt();
     }
     let mut resource_env = env.clone();
-    let body_ctx = LowerCtx { completion_boundary: Some(body), result_propagation_mode: ResultPropagationMode::Propagate, ..ctx };
+    let protected_ctx = LowerCtx { try_return_capture_boundary: Some(stmt), ..ctx };
+    let body_ctx = LowerCtx { completion_boundary: Some(body), result_propagation_mode: ResultPropagationMode::Propagate, ..protected_ctx };
     let acquisitions = lower_try_resource_acquisitions(resources, &mut resource_env, body_ctx);
     let protected = lower_block(body, &mut resource_env, true, body_ctx);
     let catch_arms = catches.iter().enumerate().map(|(index, catch)| {
@@ -33241,11 +33274,11 @@ fn lower_control_completion_try(
         CatchRenderArm::new(catch_entry.runtime_name.clone(),
             catch_match_class_names(ctx.current_type, ctx.current_method, index, catch, ctx.facts),
             catch_entry.prefix_body(lower_block(&catch.body, &mut catch_env, true, LowerCtx {
-                completion_boundary: Some(&catch.body), result_propagation_mode: ResultPropagationMode::Propagate, ..ctx
+                completion_boundary: Some(&catch.body), result_propagation_mode: ResultPropagationMode::Propagate, ..protected_ctx
             })))
     }).collect();
     let finally = finally_block.map(|block| lower_block(block, &mut env.clone(), true, LowerCtx {
-        completion_boundary: Some(block), result_propagation_mode: ResultPropagationMode::Propagate, ..ctx
+        completion_boundary: Some(block), result_propagation_mode: ResultPropagationMode::Propagate, ..protected_ctx
     }));
     let return_type = if ctx.current_constructor.is_some() { RustType::Unit }
         else { exception_try_ok_type_for_callable(ctx) };
@@ -33304,6 +33337,12 @@ fn lower_try_stmt(
         return lower_control_completion_try(stmt, resources, body, catches, finally_block, env, wrap_returns_in_ok, ctx);
     }
     let plan = plan_try_stmt(resources, body, catches, finally_block);
+    let protected_ctx = LowerCtx {
+        try_return_capture_boundary: ctx.current_stmt
+            .filter(|stmt| matches!(stmt, Stmt::Try { .. }))
+            .or(ctx.try_return_capture_boundary),
+        ..ctx
+    };
     // Catch-only scopes can encode an early constructor completion without
     // transferring ownership of the object into their closure.  The closure
     // returns `Some(())`; its enclosing constructor returns `__java_self`.
@@ -33324,7 +33363,7 @@ fn lower_try_stmt(
             let try_ctx = LowerCtx {
                 result_propagation_mode: ResultPropagationMode::Propagate,
                 constructor_return_signal_only: constructor_return_signal_scope,
-                ..ctx
+                ..protected_ctx
             };
             (
                 lower_block(planned_body, &mut env.clone(), true, try_ctx),
@@ -33340,7 +33379,7 @@ fn lower_try_stmt(
         } => {
             let try_ctx = LowerCtx {
                 result_propagation_mode: ResultPropagationMode::Propagate,
-                ..ctx
+                ..protected_ctx
             };
             let mut resource_env = env.clone();
             let acquisitions = lower_try_resource_acquisitions(resources, &mut resource_env, try_ctx);
@@ -33372,7 +33411,7 @@ fn lower_try_stmt(
         } => {
             let try_ctx = LowerCtx {
                 result_propagation_mode: ResultPropagationMode::Propagate,
-                ..ctx
+                ..protected_ctx
             };
             let mut resource_env = env.clone();
             let acquisitions = lower_try_resource_acquisitions(resources, &mut resource_env, try_ctx);
@@ -33404,7 +33443,7 @@ fn lower_try_stmt(
         } => {
             let try_ctx = LowerCtx {
                 result_propagation_mode: ResultPropagationMode::Propagate,
-                ..ctx
+                ..protected_ctx
             };
             let mut resource_env = env.clone();
             let acquisitions = lower_try_resource_acquisitions(resources, &mut resource_env, try_ctx);
@@ -33477,7 +33516,7 @@ fn lower_try_stmt(
             // The finally block's reads used to be unioned in here. The
             // analysis already folds finally into the guarded body's live-out,
             // so this was the same relation computed a second time.
-            let try_ctx = ctx;
+            let try_ctx = protected_ctx;
             let try_body = lower_block(planned_body, &mut env.clone(), true, try_ctx);
             let try_ok_type = if matches!(completion, TryBlockCompletion::FallsThroughUnit) {
                 RustType::Unit
@@ -33516,7 +33555,7 @@ fn lower_try_stmt(
             // so this was the same relation computed a second time.
             let try_ctx = LowerCtx {
                 result_propagation_mode: ResultPropagationMode::Propagate,
-                ..ctx
+                ..protected_ctx
             };
             let try_body = lower_block(planned_body, &mut env.clone(), true, try_ctx);
             let catches_have_value_return = planned_catches
@@ -145238,6 +145277,7 @@ class CallbackHolder {
             null_operation_override: None,
             parameter_null_diagnostics_enabled: true,
             try_capture_preinitialized_names: None,
+            try_return_capture_boundary: None,
             liveness,
             result_propagation_mode: ResultPropagationMode::UncaughtPanic,
             lowering_inherited_method_body: false,
@@ -157926,6 +157966,7 @@ class NumericBox {
             null_operation_override: None,
             parameter_null_diagnostics_enabled: true,
             try_capture_preinitialized_names: None,
+            try_return_capture_boundary: None,
             liveness,
             result_propagation_mode: ResultPropagationMode::UncaughtPanic,
             lowering_inherited_method_body: false,
