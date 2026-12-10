@@ -91,3 +91,79 @@ Explicit locale and FORMAT defaults need routing across the call and provider
 boundary. These are cross-function changes with separate observable effects.
 Two Java oracle outputs match at
 `d7e4d6f0976a577ed53ce03b4ed8b41a370bbd8a790744c0b85df2a0575a11a6`.
+
+The JDK formatter snapshots the FORMAT default before parsing the template.
+The explicit overload bypasses that lookup. A decimal renderer can reuse the
+existing Native process property and FORMAT category state. The pinned date
+bundle contains `DecimalFormatSymbols.getZeroDigit()` observations keyed by
+exact Java locale names, including US and Egyptian Arabic. That lookup can
+supply digits without initializing Date or timezone state. Locale keys outside
+the observed provider profile still need explicit treatment. Typed decimal
+and radix conversions preserve an ASCII sign and keep hexadecimal digits and
+literal template text independent of locale.
+
+The expanded primitive radix repair preserves byte, short, int and long
+width through the formatter callback. The focused regression passed. The
+exact HTSJDK production source translated with an opt0 diagnostic candidate
+and its standalone width probe matched three Java rows with empty stderr.
+Those rows include `-1L`, `Long.MIN_VALUE` and an ordinary positive pointer.
+The SHA-256 of their common text is
+`60251984db2c82ce45aea5d6fcfeb4c9746f43546877ed77901b007cd273cafd`.
+The four formatter array preservation fixtures had identical outcomes
+against the frozen producer and the candidate. One passed and three had
+existing compile errors involving array display, erasure or retention.
+Full packet parity still requires the locale path and a replay on the final
+authenticated producer.
+
+## GATK LRUCache
+
+The checked Native baseline emitted the subclass but failed on the
+`LinkedHashMap` initialization prerequisite, the selected `super` constructor,
+and inherited `size()`. The generated struct stores the capacity without its
+map state. The current superclass-to-`Map` conversion would create a second
+map with its own entries.
+
+The source subclass and its superclass and interface views need to retain
+one map allocation with a live access-order chain. The existing ordered
+entries provide a starting point for the backing state. Construction needs
+the selected parent initializer with wrapping capacity arithmetic and the
+parent's validation before the source field write. Inserting a new mapping
+invokes the source eviction method with the live eldest entry after insertion.
+The callback must run without holding an exclusive map loan. On success, the
+parent removes the eldest through its key operation. Successful access and
+replacement can reorder entries, including a present null value. Entry views
+and fail-fast iterators need to observe the same changes.
+
+Two independent Java runs match at
+`16851f4eabac6e02b3a5a495b9ba098aecca7caff3a3f7f387d2b7d79dedd8cf`.
+The 16 rows cover order, eviction, replacement, null access and constructor
+validation including integer overflow.
+
+## HTSJDK Murmur3
+
+The authenticated production baseline generated and compiled. Both original
+mix methods call `Integer.rotateLeft`, whose emitted facade panics. The
+primitive rotation can share Native static owner selection, Java formal
+argument coercion, and Rust's width-masked rotation. The emitted arithmetic
+and individual UTF-16 reads otherwise preserve the source on inspection.
+
+The original public hash entry can also receive null and throws on the
+first `CharSequence.length()` call. Its emitted signature requires a reference.
+The Native signature and call sites must retain the null state until the
+existing checked sequence operation. The Java probe checks signed seeds,
+raw surrogate units, exact interface read order, callback exception identity,
+null ingress, and private numeric methods. Two runs agree across 92 rows at
+`fe15247e0d3f9052986531dd9a75fada23ae00e29860daf4c81d1b97725e856d`.
+
+## Picard UnsignedTypeUtil
+
+The production packet generated and compiled with the authenticated frozen
+producer. The four widening methods retain the same casts and masks as the
+GATK utility. Its fifth static method delegates to the Native
+`Float.intBitsToFloat` provider, which uses `f32::from_bits`. Two independent
+Java runs and the standalone Native caller matched 65,810 rows with empty
+stderr at SHA-256
+`bcf9cc4c72ca036737d1a379262fb36eeda3d779795c160e6581420bccd0c8df`.
+The raw floating-point checks include signed zero, finite values, infinities
+and quiet NaN bit patterns. The original constructor and inherited Object
+behavior still need reference-ingress verification.
