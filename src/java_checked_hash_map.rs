@@ -152,6 +152,94 @@ impl JavaCheckedMapTree {
         }
         self.edit(self.root.expect("checked HashMap tree root")).red = false;
     }
+
+    fn transplant(&mut self, from: usize, to: JavaCheckedMapLink) {
+        let parent = self.links(from).parent;
+        if let Some(parent) = parent {
+            let left = self.child(parent, true) == Some(from);
+            self.set_child(parent, left, to);
+        } else {
+            self.root = to;
+        }
+        if let Some(to) = to {
+            self.edit(to).parent = parent;
+        }
+    }
+
+    fn remove_node(&mut self, removed: usize) {
+        let old = self.links(removed);
+        let sibling_direction = old.parent.map(|parent| self.child(parent, true) == Some(removed));
+        let (replacement, parent, left, changed_red) = match (old.left, old.right) {
+            (Some(left), Some(right)) => {
+                let mut successor = right;
+                while let Some(next) = self.child(successor, true) {
+                    successor = next;
+                }
+                let successor_links = self.links(successor);
+                let replacement = successor_links.right;
+                let (parent, left_hole) = if successor == right {
+                    (Some(successor), false)
+                } else {
+                    self.transplant(successor, replacement);
+                    self.edit(successor).right = Some(right);
+                    self.edit(right).parent = Some(successor);
+                    (successor_links.parent, true)
+                };
+                self.transplant(removed, Some(successor));
+                self.edit(successor).left = Some(left);
+                self.edit(left).parent = Some(successor);
+                self.edit(successor).red = old.red;
+                (replacement, parent, left_hole, successor_links.red)
+            }
+            (left, right) => {
+                let replacement = left.or(right);
+                self.transplant(removed, replacement);
+                (replacement, old.parent, sibling_direction.unwrap_or(false), old.red)
+            }
+        };
+        self.nodes.remove(&removed);
+        if !changed_red {
+            self.repair_removed_black(replacement, parent, left);
+        }
+    }
+
+    fn repair_removed_black(&mut self, mut node: JavaCheckedMapLink, mut parent: JavaCheckedMapLink, mut left: bool) {
+        while node != self.root && !self.is_red(node) {
+            let pivot = parent.expect("non-root black deficit has a parent");
+            let mut sibling = self.child(pivot, !left).expect("black deficit has a sibling");
+            if self.is_red(Some(sibling)) {
+                self.edit(sibling).red = false;
+                self.edit(pivot).red = true;
+                self.rotate(pivot, left);
+                sibling = self.child(pivot, !left).expect("rotated deficit has a sibling");
+            }
+            let near = self.child(sibling, left);
+            let far = self.child(sibling, !left);
+            if !self.is_red(near) && !self.is_red(far) {
+                self.edit(sibling).red = true;
+                node = Some(pivot);
+                parent = self.links(pivot).parent;
+                left = parent.is_some_and(|parent| self.child(parent, true) == node);
+                continue;
+            }
+            if !self.is_red(far) {
+                self.edit(near.expect("red child next to the deficit")).red = false;
+                self.edit(sibling).red = true;
+                self.rotate(sibling, !left);
+                sibling = self.child(pivot, !left).expect("promotion produced a sibling");
+            }
+            self.edit(sibling).red = self.links(pivot).red;
+            self.edit(pivot).red = false;
+            if let Some(far) = self.child(sibling, !left) {
+                self.edit(far).red = false;
+            }
+            self.rotate(pivot, left);
+            return;
+        }
+        if let Some(node) = node {
+            self.edit(node).red = false;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -173,6 +261,23 @@ impl JavaCheckedMapBin {
         self.order.remove(position);
         self.order.insert(0, root);
     }
+
+    fn remove(&mut self, id: usize) {
+        let position = self.order.iter().position(|&entry| entry == id)
+            .expect("checked HashMap entry belongs to its bin");
+        self.order.remove(position);
+        let Some(tree) = &mut self.tree else { return; };
+        let small = tree.root.is_none_or(|root| {
+            let links = tree.links(root);
+            links.right.is_none() || links.left.is_none_or(|left| tree.links(left).left.is_none())
+        });
+        if self.order.is_empty() || small {
+            self.tree = None;
+        } else {
+            tree.remove_node(id);
+            self.move_root_to_front();
+        }
+    }
 }
 
 struct JavaCheckedMapEntry<K, V> {
@@ -183,7 +288,8 @@ struct JavaCheckedMapEntry<K, V> {
 }
 
 struct JavaCheckedMapState<K, V> {
-    entries: Vec<JavaCheckedMapEntry<K, V>>,
+    entries: Vec<Option<JavaCheckedMapEntry<K, V>>>,
+    vacant_entries: Vec<usize>,
     bins: Vec<JavaCheckedMapBin>,
     size: usize,
     revision: usize,
@@ -193,6 +299,21 @@ struct JavaCheckedMapState<K, V> {
 }
 
 impl<K, V> JavaCheckedMapState<K, V> {
+    fn entry(&self, id: usize) -> &JavaCheckedMapEntry<K, V> {
+        self.entries[id].as_ref().expect("live checked HashMap entry")
+    }
+
+    fn insert_entry(&mut self, entry: JavaCheckedMapEntry<K, V>) -> usize {
+        if let Some(id) = self.vacant_entries.pop() {
+            self.entries[id] = Some(entry);
+            id
+        } else {
+            let id = self.entries.len();
+            self.entries.push(Some(entry));
+            id
+        }
+    }
+
     fn queue_next_key_bin(&self, next_bin: &mut usize) -> Option<(usize, usize, usize)> {
         let remaining = self.bins.get(*next_bin..)?;
         let (offset, id) = remaining.iter().enumerate().find_map(|(offset, bin)| {
@@ -225,6 +346,7 @@ impl<K, V> JavaCheckedHashMap<K, V> {
         Self(std::rc::Rc::new(std::cell::RefCell::new(
             JavaCheckedMapState {
                 entries: Vec::new(),
+                vacant_entries: Vec::new(),
                 bins: Vec::new(),
                 size: 0,
                 revision: 0,
@@ -250,7 +372,7 @@ impl<K, V> JavaCheckedHashMap<K, V> {
                     "ArrayIndexOutOfBoundsException",
                     format!("Index {index} out of bounds for length {}", state.size),
                 ))?;
-                *destination = state.entries[id].header.clone();
+                *destination = state.entry(id).header.clone();
             }
         }
         Ok(keys)
@@ -287,7 +409,7 @@ impl<K, V> JavaCheckedHashMap<K, V> {
             queued = order.get(position + 1).copied()
                 .map(|next| (bucket, position + 1, next))
                 .or_else(|| state.queue_next_key_bin(&mut next_bin));
-            Some(Ok(copy(&state.entries[id])))
+            Some(Ok(copy(state.entry(id))))
         })
     }
 
@@ -322,7 +444,7 @@ impl<K, V> JavaCheckedHashMap<K, V> {
             .bins
             .iter()
             .flat_map(|bin| &bin.order)
-            .map(|&id| state.entries[id].key.clone())
+            .map(|&id| state.entry(id).key.clone())
             .collect()
     }
 }
@@ -495,7 +617,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
 
     fn candidate(&self, id: usize) -> JavaCheckedMapQuery<K> {
         let state = self.0.borrow();
-        let entry = &state.entries[id];
+        let entry = state.entry(id);
         JavaCheckedMapQuery {
             key: entry.key.clone(),
             header: entry.header.clone(),
@@ -511,7 +633,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
     ) -> Result<bool, JavaException> {
         let header = {
             let state = self.0.borrow();
-            let entry = &state.entries[id];
+            let entry = state.entry(id);
             if entry.spread != query.spread {
                 return Ok(false);
             }
@@ -656,7 +778,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
     pub fn get_result(&self, key: &K) -> Result<Option<V>, JavaException> {
         Ok(self
             .lookup(key)?
-            .map(|id| self.0.borrow().entries[id].value.clone()))
+            .map(|id| self.0.borrow().entry(id).value.clone()))
     }
 
     pub fn get_or_default_result(&self, key: &K, default: V) -> Result<V, JavaException> {
@@ -775,7 +897,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
             for (bucket, old) in std::mem::take(&mut state.bins).into_iter().enumerate() {
                 let higher = bucket + capacity;
                 for id in old.order {
-                    let target = Self::bin_index(state.entries[id].spread, grown.len());
+                    let target = Self::bin_index(state.entry(id).spread, grown.len());
                     grown[target].order.push(id);
                 }
                 if let Some(tree) = old.tree {
@@ -824,12 +946,12 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
             if let JavaCheckedMapPut::Present(id) = action {
                 if replace_present {
                     state.revision = state.revision.wrapping_add(1);
-                    return Ok(Some(std::mem::replace(&mut state.entries[id].value, value)));
+                    let entry = state.entries[id].as_mut().expect("live checked HashMap entry");
+                    return Ok(Some(std::mem::replace(&mut entry.value, value)));
                 }
-                return Ok(Some(state.entries[id].value.clone()));
+                return Ok(Some(state.entry(id).value.clone()));
             }
-            let id = state.entries.len();
-            state.entries.push(JavaCheckedMapEntry {
+            let id = state.insert_entry(JavaCheckedMapEntry {
                 key: query.key,
                 header: query.header,
                 spread: query.spread,
@@ -887,6 +1009,34 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
     pub fn put_result(&self, key: K, value: V) -> Result<Option<V>, JavaException> {
         self.put(key, value, true)
     }
+
+    fn remove_entry(&self, id: usize) -> V {
+        // All Java key callbacks have finished. Unlink by the selected index
+        // so deletion and rebalancing invoke no additional user comparisons.
+        let removed = {
+            let mut state = self.0.borrow_mut();
+            let bucket = Self::bin_index(state.entry(id).spread, state.bins.len());
+            state.bins[bucket].remove(id);
+            let removed = state.entries[id].take().expect("live checked HashMap entry");
+            state.vacant_entries.push(id);
+            state.size -= 1;
+            state.revision = state.revision.wrapping_add(1);
+            state.structural_mod_count = state.structural_mod_count.wrapping_add(1);
+            removed
+        };
+        removed.value
+    }
+
+    pub fn remove_result(&self, key: &K) -> Result<Option<V>, JavaException> {
+        // HashMap.remove hashes its argument even before table allocation.
+        // Capture the table revision afterward, once the callback has returned.
+        let query = JavaCheckedMapQuery::new(key.clone())?;
+        let Some((capacity, revision)) = self.initialized_table() else { return Ok(None); };
+        let entry = self.lookup_probe(query.object(), capacity, revision, |stored| {
+            key.java_map_comparable_result(stored)
+        })?;
+        Ok(entry.map(|id| self.remove_entry(id)))
+    }
 }
 
 /// The selected sequential two-argument collector with a nonnull boxed
@@ -929,8 +1079,14 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
         };
         let query = JavaCheckedMapObjectQuery::new(key)?;
         self.verify_revision(revision);
+        self.lookup_object_probe(query, capacity, revision)
+    }
+
+    fn lookup_object_probe(&self, query: JavaCheckedMapObjectQuery<'_>, capacity: usize, revision: usize)
+        -> Result<JavaCheckedMapLink, JavaException>
+    {
         self.lookup_probe(query, capacity, revision, |stored| {
-            let Some(incoming) = key else { return Ok(None); };
+            let Some(incoming) = query.header else { return Ok(None); };
             let Some(stored) = stored.clone().into_list_query_header() else { return Ok(None); };
             java_hash_map_compare_headers(incoming, &stored)
         })
@@ -942,7 +1098,17 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
     ) -> Result<Option<V>, JavaException> {
         Ok(self
             .lookup_object(key)?
-            .map(|id| self.0.borrow().entries[id].value.clone()))
+            .map(|id| self.0.borrow().entry(id).value.clone()))
+    }
+
+    pub fn remove_object_result(
+        &self,
+        key: Option<&JavaErasedValue>,
+    ) -> Result<Option<V>, JavaException> {
+        let query = JavaCheckedMapObjectQuery::new(key)?;
+        let Some((capacity, revision)) = self.initialized_table() else { return Ok(None); };
+        let entry = self.lookup_object_probe(query, capacity, revision)?;
+        Ok(entry.map(|id| self.remove_entry(id)))
     }
 
     pub fn contains_key_object_result(

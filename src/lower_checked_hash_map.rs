@@ -195,6 +195,7 @@ pub(super) fn lower(
         NativeCollectionMethod::MapGetOrDefault => ("get_or_default_result", true),
         NativeCollectionMethod::MapContainsKey => ("contains_key_result", true),
         NativeCollectionMethod::MapInsert => ("put_result", true),
+        NativeCollectionMethod::MapRemove if default_object_query_selected(expr, method, ctx) => ("remove_result", true),
         NativeCollectionMethod::Len => ("len", false),
         NativeCollectionMethod::IsEmpty => ("is_empty", false),
         _ => return refuse("selected native Map operation lacks a checked HashMap adapter"),
@@ -247,13 +248,14 @@ pub(super) fn lower(
                 if matches!(
                     method,
                     NativeCollectionMethod::MapGet | NativeCollectionMethod::MapContainsKey
+                        | NativeCollectionMethod::MapRemove
                 ) && default_object_query_selected(expr, method, ctx)
                     && let Some(value) = object_query_header(argument, &actual, env, ctx)
                 {
-                    endpoint = if method == NativeCollectionMethod::MapGet {
-                        "get_object_result"
-                    } else {
-                        "contains_key_object_result"
+                    endpoint = match method {
+                        NativeCollectionMethod::MapGet => "get_object_result",
+                        NativeCollectionMethod::MapRemove => "remove_object_result",
+                        _ => "contains_key_object_result",
                     };
                     statements.push(ordered_assignment_let_stmt(&argument_name, value));
                     lowered.push(receiver_method_call_projection_exact(
@@ -309,7 +311,7 @@ pub(super) fn lower(
             value.ownership = OwnershipShape::Owned;
             (call, value)
         }
-        NativeCollectionMethod::MapGet | NativeCollectionMethod::MapInsert => {
+        NativeCollectionMethod::MapGet | NativeCollectionMethod::MapInsert | NativeCollectionMethod::MapRemove => {
             let mut value = native_collection_child_result_shape(&parent, 1, ctx)?;
             value.ownership = OwnershipShape::Owned;
             let call = if value.optional_element_type().is_some() {

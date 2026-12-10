@@ -15734,7 +15734,7 @@ fn checked_map_query_binders(
         {
             uses_keys |= matches!(operation, NativeCollectionMethod::MapGet
             | NativeCollectionMethod::MapGetOrDefault | NativeCollectionMethod::MapContainsKey
-            | NativeCollectionMethod::MapInsert);
+            | NativeCollectionMethod::MapInsert | NativeCollectionMethod::MapRemove);
         }
         if uses_keys
             && let Some(key) = RustSlotShape::native_child_type_at_path(&shape.java_ty, &[0])
@@ -23522,8 +23522,8 @@ fn exports_nullable_generic_factory(
     Some(())
 }
 
-/// A direct Java Map query may receive a null Object formal and get may
-/// return null. Neither contract depends on a translated caller supplying
+/// A direct Java Map query may receive a null Object formal. Both get and
+/// remove may return null. Neither contract depends on a caller supplying
 /// null or on the successful value's concrete storage type.
 fn authenticated_returned_map_queries<'method>(
     program: &Program,
@@ -23636,7 +23636,8 @@ fn collect_type_signature_constraints(
                 };
                 let nullable_map_result = !matches!(method.return_type, JavaType::Primitive(_) | JavaType::Void)
                     && returned_map_queries.iter().any(|(operation, _)| {
-                        *operation == crate::call_plan::NativeCollectionMethod::MapGet
+                        matches!(operation, crate::call_plan::NativeCollectionMethod::MapGet
+                            | crate::call_plan::NativeCollectionMethod::MapRemove)
                     });
                 let sorted_arrays = if representations.is_some_and(|plan| !plan.world_plan().is_jvm()) {
                     authenticated_sorted_array_parameters(program, ty, method, facts, prepared)

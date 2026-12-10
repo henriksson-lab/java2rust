@@ -37,6 +37,7 @@ pub(crate) fn selected(
     }
     match (original.java_name(), original.declared_erasure_descriptor()) {
         ("get", "(Ljava/lang/Object;)Ljava/lang/Object;") => Some(NativeCollectionMethod::MapGet),
+        ("remove", "(Ljava/lang/Object;)Ljava/lang/Object;") => Some(NativeCollectionMethod::MapRemove),
         ("containsKey", "(Ljava/lang/Object;)Z") => Some(NativeCollectionMethod::MapContainsKey),
         _ => None,
     }

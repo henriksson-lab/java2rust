@@ -1534,3 +1534,12 @@ views need to preserve the containing source object's identity as well
 as share its map storage.
 The Java probe also verifies that removing and replacing an entry
 leaves the previously retained list available with its original contents.
+
+The checked HashMap removal prerequisite now passes a seven-row Java 17
+oracle and a Native run at
+`53cd3aecc99096a751cc9b74dd8c5c566ae505899da5efc8ef3bf454388b5ea7`.
+The fixture covers a throwing hash callback on an empty map, callback
+order on a collision, the removed value's reference identity, null
+values, absent keys, and an existing cursor's fail-fast behavior.
+Native stderr was empty. On the same frozen producer, the exact
+CompressedDataList and Graph packets also matched their Java oracles.
