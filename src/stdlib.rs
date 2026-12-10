@@ -18044,6 +18044,8 @@ impl JavaSyncErasedReference {{
         "\n",
         include_str!("java_source_interface_projection.rs"),
         "\n",
+        include_str!("java_comparable_projection.rs"),
+        "\n",
         include_str!("java_source_object_capabilities.rs"),
         "\n",
         include_str!("java_number_projection.rs"),
@@ -18397,13 +18399,18 @@ pub fn java_erased_known_reference_header(value: &dyn std::any::Any) -> Option<J
 /// Copy only an admitted owning reference at a lexical generic field read.
 pub fn java_retain_source_capture_field(value: &dyn std::any::Any) -> JavaErasedValue {{
 {captured_string_reference}
-    // java2rust: additive-registry-begin source_capture_reference
-{source_capture_factories}
-    // java2rust: additive-registry-end source_capture_reference
-    java_erased_reference_header_from_transport(value)
+    java_source_capture_reference(value)
+        .or_else(|| java_erased_reference_header_from_transport(value))
         .or_else(|| java_erased_known_reference_header(value))
         .filter(|header| header.reference_identity.is_some())
         .expect("unsupported SOURCE capture: generic field does not carry an original reference")
+}}
+
+pub fn java_source_capture_reference(value: &dyn std::any::Any) -> Option<JavaErasedValue> {{
+    // java2rust: additive-registry-begin source_capture_reference
+{source_capture_factories}
+    // java2rust: additive-registry-end source_capture_reference
+    None
 }}
 
 pub fn java_sync_erased_known_reference_header(value: &dyn std::any::Any) -> Option<JavaSyncErasedReference> {{

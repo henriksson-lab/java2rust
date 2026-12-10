@@ -6450,9 +6450,11 @@ fn source_java_object_equals_erasure_factory(
     // Registered anonymous factories must not recurse through their registry.
     let create=if ty.compiler_anonymous_origin.is_some(){create.replace("::from_native_reference(","::from_unprojected_source_reference(")}else{create};
     let hash_capture = if has_hash { "let hash_original = std::clone::Clone::clone(&original);" } else { "" };
+    let (create, comparable_capture) = source_comparable::augment_factory(ty, ctx, inventory, &header, &create)
+        .unwrap_or_else(|| (create, String::new()));
     let original_factory = source_producer_object_factory::augment(ty, ctx, inventory, &header, create)?;
     let (create, parent_captures) = source_parent_projection::augment_factory(ty, ctx, &header, original_factory.create);
-    let original_captures = format!("{}{parent_captures}", original_factory.captures);
+    let original_captures = format!("{comparable_capture}{}{parent_captures}", original_factory.captures);
     let mut item=format!("impl JavaCanonicalObjectEquals for {} {{ fn java_canonical_object_equals_result(&self, other: Option<&JavaErasedValue>) -> Result<bool,JavaException> {{ {body} }} }}\nimpl {owner} {{\n    pub fn {factory}(original: {}) -> JavaErasedValue {{ let operation_original = std::clone::Clone::clone(&original); {hash_capture} {original_captures} {create} }}\n}}",header.physical_header,header.physical_header);
     item.push_str(&format!(
         "\nimpl JavaListQueryReference for {} {{ fn into_list_query_header(self) -> Option<JavaErasedValue> {{ Some({owner}::{factory}(self)) }} }}",
@@ -6481,7 +6483,7 @@ fn source_java_object_equals_erasure_factory(
     // the separate general header registry, so this path cannot recurse.
     let capture_factory = ty.compiler_anonymous_origin.is_none().then(|| {
         format!(
-            "    if let Some(original) = value.downcast_ref::<{}>() {{ return {owner}::{factory}(std::clone::Clone::clone(original)); }}",
+            "    if let Some(original) = value.downcast_ref::<{}>() {{ return Some({owner}::{factory}(std::clone::Clone::clone(original))); }}",
             header.physical_header
         )
     });
@@ -42286,6 +42288,8 @@ mod checked_hash_map;
 mod retained_map_key_array;
 #[path = "lower_reference_array_sort.rs"]
 mod reference_array_sort;
+#[path = "lower_source_comparable.rs"]
+mod source_comparable;
 
 #[path = "lower_properties.rs"]
 mod properties;

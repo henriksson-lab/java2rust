@@ -743,9 +743,25 @@ and `be134a471642a2aff70e4a99b1b80df836081d53063af0f52ba909e8ee489d58`.
 The algorithm replays stable Java ComparableTimSort through short checked
 array accesses. A standalone diagnostic matched 20 additional Java rows
 covering merge and gallop transitions, callback order, and partial array
-writes on a thrown comparison. Compiled source classes still need to
-publish their actual `Comparable.compareTo` implementation on their
-erased reference headers.
+writes on a thrown comparison.
+
+An authenticated normal-package replay now dispatches a compiled final
+class's direct `Comparable<C>.compareTo(C)` through its original owning
+header. The bridge preserves null for the source body and checks an
+incompatible original Java class before calling the implementation.
+Array operations retain the codec's reference transport when moving
+slots. A single-unit probe matched two Java 17 rows at
+`2352b2f50d842215392347d459449c484cc33a1d01f31bb3c9ed1213672d4ddc`.
+A two-unit probe matched four rows at
+`86e11ce326d10fdfe89f26f892776afc2a3a6b91eb174ceee261ca89d1844354`.
+It verifies two occurrences of the same receiver, stable ordering on a
+covariant array, rejection before the comparison callback, and
+partial reordering before the original exception propagates by identity.
+The same build reproduced the five bootstrap array-sort rows.
+All Native observers had empty stderr. The CLI and regular library
+SHA-256 values were
+`d4f06c43d196ca69f8ac3079f9a616eeeb11918b6cc4605304f781499c9f75bb`
+and `e8c6a6e5fadfe058dfdc6238db28acc61d2724c918ed4c1869da740d555c113c`.
 
 The reduced stateful anonymous iterator isolating the enclosing
 reference also produces two compile errors at the same allocation in
@@ -788,7 +804,7 @@ headers.
 | `iterator()`, anonymous class, and derived anonymous constructor | Original owners and declarations accounted for. The allocation needs a checked stateful lift and its actual enclosing reference |
 | Anonymous `keySetIterator`, `currentKey`, `currentValueIndex`, and `currentValueSize` | Field initializers need ordered replay against the original outer map and its checked sorted key snapshot |
 | Anonymous `hasNext()`, `next()`, and `remove()` | Need checked source bodies over one cursor allocation, including nullable and repeated exhausted results and the remove exception |
-| `toString()` | Fresh key array and checked sort for bootstrap Comparable values emitted. Compiled source Comparable dispatch and checked Object lookup on the pinned map remain pending |
+| `toString()` | Fresh key array and checked sort emitted for bootstrap values and verified direct compiled Comparable implementations. Other Comparable shapes and checked Object lookup on the pinned map remain pending |
 | `add(T)` and `add(T,int)` | Forwarding and count operations emitted on the legacy map. Preserve checked contains, lookup, unboxing, and replacement in source order |
 | `add(CompressedDataList<T>)` | Scoped retained entry traversal emitted. Exact packaged replay depends on the remaining packet fixes |
 

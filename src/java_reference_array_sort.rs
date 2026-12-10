@@ -1,42 +1,3 @@
-/// Original erased entry of the selected Java Comparable implementation.
-/// The caller performs the interface cast before evaluating its right operand.
-pub trait JavaCanonicalComparable {
-    fn java_compare_to_object(&self, right: Option<&JavaErasedValue>)
-    -> Result<i32, JavaException>;
-}
-
-pub struct JavaCanonicalComparableOperation<F>(F);
-
-impl<F> JavaCanonicalComparableOperation<F>
-where
-    F: Fn(Option<&JavaErasedValue>) -> Result<i32, JavaException>,
-{
-    pub fn from_fn(operation: F) -> Self {
-        Self(operation)
-    }
-}
-
-impl<F> JavaCanonicalComparable for JavaCanonicalComparableOperation<F>
-where
-    F: Fn(Option<&JavaErasedValue>) -> Result<i32, JavaException>,
-{
-    fn java_compare_to_object(
-        &self,
-        right: Option<&JavaErasedValue>,
-    ) -> Result<i32, JavaException> {
-        (self.0)(right)
-    }
-}
-
-impl JavaErasedValue {
-    pub fn with_java_canonical_comparable_projection<F>(self, factory: F) -> Self
-    where
-        F: Fn() -> Box<dyn JavaCanonicalComparable> + 'static,
-    {
-        self.with_source_interface_projection::<Box<dyn JavaCanonicalComparable>, _>(factory)
-    }
-}
-
 /// A null survives the erased interface cast. The invocation then fails
 /// after the right operand is evaluated, as it would for any null receiver.
 enum JavaNaturalOrderReceiver {
@@ -45,14 +6,17 @@ enum JavaNaturalOrderReceiver {
 }
 
 fn java_prepare_natural_order_receiver(
-    value: &Option<JavaErasedValue>,
+    value: Option<&JavaErasedValue>,
 ) -> Result<JavaNaturalOrderReceiver, JavaException> {
-    let Some(value) = value.as_ref() else {
+    let Some(value) = value else {
         return Ok(JavaNaturalOrderReceiver::Null);
     };
-    if let Some(selected) =
-        java_source_interface_projection::<Box<dyn JavaCanonicalComparable>, _>(value)
-    {
+    let selected = java_source_interface_projection::<Box<dyn JavaCanonicalComparable>, _>(value)
+        .or_else(|| {
+            let recovered = java_source_capture_reference(value.as_any())?;
+            java_source_interface_projection::<Box<dyn JavaCanonicalComparable>, _>(&recovered)
+        });
+    if let Some(selected) = selected {
         return Ok(JavaNaturalOrderReceiver::Comparable(selected));
     }
     let class = java_erased_any_class_known(value)
@@ -143,7 +107,7 @@ fn java_native_natural_order_receiver<T: Clone + std::any::Any>(
 
 fn java_natural_order_compare(
     left: &JavaNaturalOrderReceiver,
-    right: &Option<JavaErasedValue>,
+    right: Option<&JavaErasedValue>,
 ) -> Result<std::cmp::Ordering, JavaException> {
     match left {
         JavaNaturalOrderReceiver::Null => Err(JavaException::new(
@@ -151,13 +115,16 @@ fn java_natural_order_compare(
             "Comparable receiver is null",
         )),
         JavaNaturalOrderReceiver::Comparable(operation) => operation
-            .java_compare_to_object(right.as_ref())
+            .java_compare_to_object(right)
             .map(|result| result.cmp(&0)),
     }
 }
 
 fn java_natural_sort_reference_slot(value: &dyn std::any::Any) -> Option<JavaErasedValue> {
     if let Some(header) = java_erased_reference_header_from_transport(value) {
+        return Some(header);
+    }
+    if let Some(header) = java_source_capture_reference(value) {
         return Some(header);
     }
     // Some typed codecs transport the original immutable native header
@@ -761,26 +728,35 @@ pub fn java_sort_reference_array_result(
     }
 
     use java_reference_array_timsort::CheckedSortError;
+    #[derive(Clone)]
+    struct SortSlot {
+        transport: std::rc::Rc<Box<dyn std::any::Any>>,
+        original: JavaErasedValue,
+    }
     let read = |index: usize| {
         let value = array.get_result(index as i32)?;
         Ok(value.map(|value| {
-            java_natural_sort_reference_slot(value.as_ref()).expect(
+            let original = java_natural_sort_reference_slot(value.as_ref()).expect(
                 "unsupported natural array order: element lacks its original reference header",
-            )
+            );
+            SortSlot { transport: std::rc::Rc::new(value), original }
         }))
     };
-    let write = |index: usize, value: Option<JavaErasedValue>| {
-        array.set_result(
-            index as i32,
-            value.map(|item| Box::new(item) as Box<dyn std::any::Any>),
-        )
+    let write = |index: usize, value: Option<SortSlot>| {
+        // The comparison header is a side view. Preserve the array codec's
+        // original reference transport when moving a slot.
+        let transport = value.map(|item| {
+            std::rc::Rc::try_unwrap(item.transport)
+                .unwrap_or_else(|retained| java_clone_erased_object_ref(retained.as_ref()))
+        });
+        array.set_result(index as i32, transport)
     };
     java_reference_array_timsort::sort_reference_array(
         array.length() as usize,
         read,
         write,
-        java_prepare_natural_order_receiver,
-        java_natural_order_compare,
+        |value| java_prepare_natural_order_receiver(value.as_ref().map(|slot| &slot.original)),
+        |left, right| java_natural_order_compare(left, right.as_ref().map(|slot| &slot.original)),
     )
     .map_err(|error| match error {
         CheckedSortError::Operation(error) => error,
