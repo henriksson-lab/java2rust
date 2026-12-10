@@ -66840,6 +66840,14 @@ fn native_numeric_parse_argument_plan(
         return Some(plan);
     }
     match method {
+        crate::call_plan::NativeJavaStaticMethod::IntegralRotate { primitive, .. }
+            if arg_count == 2 =>
+        {
+            Some(ArgumentLoweringPlan::Shaped(vec![
+                value_shape(JavaType::Primitive(*primitive)),
+                value_shape(JavaType::Primitive(PrimitiveType::Int)),
+            ]))
+        }
         crate::call_plan::NativeJavaStaticMethod::MathMin { primitive }
         | crate::call_plan::NativeJavaStaticMethod::MathMax { primitive }
         | crate::call_plan::NativeJavaStaticMethod::FloatingCompare { primitive }

@@ -1086,6 +1086,24 @@ fn apply_native_java_static_method(
                 ty: "i32".to_string(),
             }
         }
+        NativeJavaStaticMethod::IntegralRotate { primitive, left } => {
+            let Ok([value, distance]) = <[RustExpr; 2]>::try_from(args) else {
+                return compile_error_call("integral rotation requires two arguments");
+            };
+            receiver_method_call_projection_exact(
+                RustExpr::Grouped(Box::new(RustExpr::Cast {
+                    expr: Box::new(value),
+                    ty: crate::emit::emit_type(
+                        &crate::operator_lowering::rust_type_for_java_primitive(primitive),
+                    ),
+                })),
+                if left { "rotate_left" } else { "rotate_right" },
+                vec![RustExpr::Cast {
+                    expr: Box::new(distance),
+                    ty: "u32".into(),
+                }],
+            )
+        }
         NativeJavaStaticMethod::ByteParseByte => {
             let mut args = args.into_iter();
             let Some(arg) = args.next() else {

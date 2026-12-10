@@ -1187,6 +1187,10 @@ pub enum NativeJavaStaticMethod {
         primitive: PrimitiveType,
         leading: bool,
     },
+    IntegralRotate {
+        primitive: PrimitiveType,
+        left: bool,
+    },
     LongParseLong,
     FloatParseFloat,
     DoubleParseDouble,
@@ -1679,6 +1683,7 @@ pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<Lowe
                 | NativeJavaStaticMethod::MathScalb { primitive }
                 | NativeJavaStaticMethod::MathNextDown { primitive }
                 | NativeJavaStaticMethod::IntegralUnsignedDivision { primitive, .. }
+                | NativeJavaStaticMethod::IntegralRotate { primitive, .. }
                 | NativeJavaStaticMethod::MathCopySign { primitive, .. },
         } => Some(LoweredType::from_java(JavaType::Primitive(*primitive))),
         CallTargetPlan::NativeJavaStatic {
@@ -7907,6 +7912,11 @@ fn native_static_method_for_selected_owner<'a>(
             primitive: if receiver_simple == "Long" { PrimitiveType::Long } else { PrimitiveType::Int },
             leading: matches!(name, "numberOfLeadingZeros" | "number_of_leading_zeros"),
         },
+        ("Integer" | "Long", "rotateLeft" | "rotate_left" | "rotateRight" | "rotate_right")
+            if args.is_none_or(|args| args.len() == 2) => NativeJavaStaticMethod::IntegralRotate {
+                primitive: if receiver_simple == "Long" { PrimitiveType::Long } else { PrimitiveType::Int },
+                left: matches!(name, "rotateLeft" | "rotate_left"),
+            },
         ("Integer", "valueOf" | "value_of")
             if args
                 .and_then(|args| args.first())

@@ -155,6 +155,13 @@ raw surrogate units, exact interface read order, callback exception identity,
 null ingress, and private numeric methods. Two runs agree across 92 rows at
 `fe15247e0d3f9052986531dd9a75fada23ae00e29860daf4c81d1b97725e856d`.
 
+The integer rotation regression passed for both widths, both directions,
+out-of-range distances and a source method with the same name. The exact
+Murmur3 packet generated and compiled using a separate opt0 diagnostic build.
+Its Native observer matched all 91 non-null Java rows with empty stderr at
+`8e268d95f1b5f99a048e5b8d71d2c5835d6092a58b6838c2eef18026d580029d`.
+The nullable ABI and final authenticated replay remain open.
+
 ## Picard UnsignedTypeUtil
 
 The production packet generated and compiled with the authenticated frozen

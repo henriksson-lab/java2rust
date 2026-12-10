@@ -862,3 +862,25 @@ class Probe {
 "#,
     );
 }
+
+#[test]
+fn integral_rotation_uses_the_declared_width_and_masks_the_distance() {
+    verify(
+        "numbers_integral_rotation",
+        r#"
+class Integer {
+    static int rotateLeft(int value, int distance) { return value + distance; }
+}
+class Probe {
+    static int run() {
+        if (java.lang.Integer.rotateLeft(-2147483648, 33) != 1) return 1;
+        if (java.lang.Integer.rotateRight(1, -1) != 2) return 2;
+        if (Long.rotateLeft(1L, -1) != -9223372036854775808L) return 3;
+        if (Long.rotateRight(-9223372036854775808L, 65) != 4611686018427387904L) return 4;
+        if (Integer.rotateLeft(2, 9) != 11) return 5;
+        return 0;
+    }
+}
+"#,
+    );
+}
