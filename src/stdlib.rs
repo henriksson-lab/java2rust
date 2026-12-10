@@ -540,6 +540,8 @@ impl NativeGenericCompositionContract {
 pub(crate) fn native_functional_owner(name: &str) -> &str {
     if name == "java.util.Comparator" { return "Comparator"; }
     if name == "java.lang.Runnable" { return "Runnable"; }
+    if name == "java.lang.AutoCloseable" { return "AutoCloseable"; }
+    if name == "java.util.function.AutoCloseable" { return name; }
     name.strip_prefix("java.util.function.").unwrap_or(name)
 }
 
@@ -1000,6 +1002,9 @@ pub(crate) fn possible_native_functional_invocation(name: &str, arity: usize) ->
 /// a different change.
 pub fn functional_interface_shape(name: &str) -> Option<FunctionalInterfaceShape> {
     let simple = name.rsplit('.').next().unwrap_or(name);
+    if simple == "AutoCloseable" && !matches!(name, "AutoCloseable" | "java.lang.AutoCloseable") {
+        return None;
+    }
     if !is_known_functional_interface(simple) {
         return None;
     }
@@ -1081,6 +1086,7 @@ pub fn functional_interface_shape(name: &str) -> Option<FunctionalInterfaceShape
             }),
         ),
         "Runnable" => shape("run", Vec::new(), None),
+        "AutoCloseable" => shape("close", Vec::new(), None),
         "Supplier" => shape("get", Vec::new(), Some(TypeArgument(0))),
         // Comparable is a one-argument native interface view. Its source
         // implementor, retained receiver and identity use the same adapter
@@ -1209,6 +1215,7 @@ pub fn is_known_functional_interface(name: &str) -> bool {
             | "ToLongBiFunction"
             | "ToDoubleBiFunction"
             | "Runnable"
+            | "AutoCloseable"
             | "Callable"
             | "Comparator"
             | "Iterable"
@@ -1341,6 +1348,7 @@ pub(crate) fn native_functional_runtime_parent_names(binary: &str) -> Option<Vec
     if matches!(
         binary,
         "java.lang.Comparable"
+            | "java.lang.AutoCloseable"
             | "java.lang.Runnable"
             | "java.lang.Iterable"
             | "java.util.Comparator"
@@ -1349,7 +1357,7 @@ pub(crate) fn native_functional_runtime_parent_names(binary: &str) -> Option<Vec
     }
     let owner = binary.strip_prefix("java.util.function.")?;
     // These SAMs belong to java.lang/java.util, not java.util.function.
-    if matches!(owner, "Comparable" | "Runnable" | "Iterable" | "Comparator") {
+    if matches!(owner, "Comparable" | "Runnable" | "Iterable" | "Comparator" | "AutoCloseable") {
         return None;
     }
     functional_interface_shape(owner)?;
@@ -8851,6 +8859,7 @@ pub fn canonical_external_receiver_type_key(name: &str) -> String {
         return alias.to_string();
     }
     match name {
+        "java.lang.AutoCloseable" | "JavaLangAutoCloseable" => "AutoCloseable",
         "java.util.SplittableRandom"
         | "JavaUtilSplittableRandom"
         | "java_util_splittable_random" => "SplittableRandom",
@@ -38181,7 +38190,9 @@ fn external_facade_functional_closure_carrier_struct_for_domain(
         .map(|(index, ty)| format!("_arg{index}: {ty}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let default_body = if shape
+    let default_body = if ty.strip_prefix("__JavaSync").unwrap_or(ty) == "AutoCloseable" {
+        "panic!(\"Native AutoCloseable requires a compiled close implementation\")".into()
+    } else if shape
         .returns()
         .as_ref()
         .is_some_and(|source| source.type_argument_index().is_some())

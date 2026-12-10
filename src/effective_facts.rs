@@ -685,6 +685,12 @@ impl<'a> EffectiveFacts<'a> {
         let shape = crate::stdlib::functional_interface_shape(
             &crate::stdlib::canonical_external_receiver_type_key(name),
         )?;
+        if matches!(name, "AutoCloseable" | "java.lang.AutoCloseable")
+            && (!crate::native_operation_backend::default_owner("java.lang.AutoCloseable", self.facts)
+                || !crate::native_operation_backend::default_member("java.lang.AutoCloseable", "close", 0, &[], self.facts))
+        {
+            return None;
+        }
         if self.has_parsed_source_type_capability_for_name(name)
             || self.hierarchy_overrides_for_name(name).any(|fact| {
                 fact.provenance == FactProvenance::UserOverride

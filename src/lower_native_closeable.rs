@@ -1,5 +1,60 @@
 //! Native erased driving operations for the selected Closeable interface.
 use super::*;
+
+pub(super) fn lower_auto_closeable(
+    expression: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+) -> Option<RustExpr> {
+    const AUTO_CLOSEABLE: &str = "java.lang.AutoCloseable";
+    let Expr::Call { receiver: Some(receiver), name, args, type_args, .. } = expression else {
+        return None;
+    };
+    if name != "close" || !args.is_empty() || !type_args.is_empty()
+        || ctx.representations.world_plan().is_jvm()
+    {
+        return None;
+    }
+    let physical = physical_call_value_shape(receiver, env, ctx);
+    let JavaType::Named { name, args } = crate::types::without_nullable(&physical.java_ty) else { return None; };
+    if !args.is_empty() || !matches!(name.as_str(), "AutoCloseable" | AUTO_CLOSEABLE)
+        || crate::effective_facts::EffectiveFacts::new(ctx.facts)
+            .native_functional_carrier(crate::types::without_nullable(&physical.java_ty)).is_none()
+    {
+        return None;
+    }
+    let prepared = ctx.prepared_original_types?;
+    let owner = ctx.current_type.and_then(|name| find_context_type_decl_by_erased_name(ctx, name))?;
+    if ![ctx.support_local_type_program, ctx.program].into_iter().any(|program| {
+        prepared.constructor_body_scope(program).ok().flatten()
+            .and_then(|scope| scope.method_selection(owner, expression).ok().flatten())
+            .is_some_and(|selected| {
+                let original = selected.original_selection();
+                original.target_binary_owner() == AUTO_CLOSEABLE
+                    && original.target_module() == "java.base" && original.target_origin() == "CLASS"
+                    && selects_virtual_close(original)
+            })
+    }) {
+        return None;
+    }
+    let value = lower_expr(receiver, env, ctx);
+    let value = ctx.render_runtime_expr(&value);
+    let lexical = source_parameter_null_diagnostic(expression, env, ctx);
+    let failure = source_invocation_null_failure(expression, env, ctx, lexical.as_ref())
+        .unwrap_or_else(|| RustExpr::raw_leaf("JavaException::from_constructor(\"NullPointerException\", None, None)"));
+    let failure = ctx.render_runtime_expr(&failure);
+    let retained = if physical.optional_element_type().is_some() {
+        format!("({}).as_ref().cloned()", value.text())
+    } else {
+        format!("Some(({}).clone())", value.text())
+    };
+    let checked = crate::runtime_support::RenderedFragment::combine(format!(
+        "{{ let __java_closeable = {retained}; \
+          __java_closeable.ok_or_else(|| {}).and_then(|closeable| closeable.close_result()) }}",
+        failure.text(),
+    ), &[&value, &failure]).into_expr();
+    Some(apply_result_value_policy_from_ctx(checked, ctx))
+}
 use crate::original_java_authority::{
     InvocationMode, OriginalJavaTypeSelection, OriginalSelectedTypeOrigin, ReceiverRole,
 };

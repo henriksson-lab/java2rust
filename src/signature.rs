@@ -3685,8 +3685,8 @@ fn seed_class_view_field_writer_ingress(
 }
 
 /// A publicly supplied retained Iterator owns two independent null shells.
-/// Constructor forwarding preserves null for the receiver and preserves an
-/// actual null item independently of the cursor's exhaustion state.
+/// Retained constructor references keep their original null values. A
+/// nullable Iterator element is also independent of the cursor's exhaustion.
 fn seed_retained_iterator_parameter_presence(
     program: &Program,
     facts: &FactSet,
@@ -3694,63 +3694,51 @@ fn seed_retained_iterator_parameter_presence(
     constraints: &mut SignatureConstraintState,
 ) {
     use crate::original_java_authority::{OriginalJavaTypeSelection, OriginalSelectedTypeOrigin};
-    const OWNER: &str = "java.util.Iterator";
-    if !crate::native_operation_backend::default_owner(OWNER, facts)
-        || !["hasNext", "next"].iter().all(|member| {
-            crate::native_operation_backend::default_member(OWNER, member, 0, &[], facts)
-        })
-    {
-        return;
-    }
-    let candidates: Vec<_> = program.types.iter().flat_map(signature_constant_owner_tree)
-        .flat_map(|owner| owner.members.iter().filter_map(move |member| {
-            let Member::Constructor(ctor) = member else { return None; };
-            let [param] = ctor.params.as_slice() else { return None; };
-            let JavaType::Named { name, args } = crate::types::without_nullable(&param.ty)
-            else { return None; };
-            if !ctor.modifiers.contains(&Modifier::Public) || !ctor.type_params.is_empty()
-                || param.is_varargs() || args.len() != 1 || !matches!(name.as_str(), "Iterator" | OWNER)
-            {
-                return None;
-            }
-            let (left, right) = retained_supplier_presence::assignment(ctor.body.as_ref()?.statements.first()?)?;
-            let Expr::Var(_, origin) = right else { return None; };
-            let context = crate::original_string_type_binding::named_executable_context(member)?;
-            let formal = ctor.original_type_context.as_ref()?.parameter_at(ctor.span, 0)?;
-            let site = origin.field_selection_site()?;
-            // This is the first source statement, so a preceding local cannot
-            // shadow the original sole constructor parameter.
-            (site.executable_context() == &context
-                && site.original_name() == formal.declaration().original_name())
-                .then_some((owner, ctor, param, left, context))
-        })).collect();
-    if candidates.is_empty() {
-        return;
-    }
+    const ITERATOR: &str = "java.util.Iterator";
+    const AUTO_CLOSEABLE: &str = "java.lang.AutoCloseable";
+    let stock = |owner, members: &[&str]| crate::native_operation_backend::default_owner(owner, facts)
+        && members.iter().all(|member| crate::native_operation_backend::default_member(owner, member, 0, &[], facts));
+    let iterator = stock(ITERATOR, &["hasNext", "next"]);
+    let closeable = stock(AUTO_CLOSEABLE, &["close"]);
+    if !(iterator || closeable) { return; }
     let Some(scope) = prepared.and_then(|prepared| prepared.constructor_body_scope(program).ok().flatten())
     else { return; };
-    for (owner, ctor, param, target, context) in candidates {
-        let Some((field, declared)) = retained_supplier_presence::original_instance_field(
-            owner, &scope, &context, target,
-        ) else { continue; };
-        if crate::types::without_nullable(&field.ty) != crate::types::without_nullable(&param.ty)
-            || !matches!(declared, OriginalJavaTypeSelection::Declared {
-                binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
-                enclosing: None, arguments,
-            } if binary_name == OWNER && module == "java.base" && arguments.len() == 1)
-        {
-            continue;
-        }
-        let requirements = [
-            SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
-            SignatureConstraint::NullableValueAtPath(vec![0]),
-        ];
-        if let Some(slot) = constraints.fields.get_mut(&FieldKey::source_field(owner, field)) {
-            push_unique_signature_constraints(slot, &requirements);
-        }
-        let constructor = ConstructorKey::source_constructor(owner, ctor);
-        for requirement in requirements {
-            add_constructor_param_constraint(constraints, &constructor, &param.name, requirement);
+    for owner in program.types.iter().flat_map(signature_constant_owner_tree) {
+        for member in &owner.members {
+            let Member::Constructor(ctor) = member else { continue; };
+            if !ctor.modifiers.contains(&Modifier::Public) || !ctor.type_params.is_empty() {
+                continue;
+            }
+            let (Some(body), Some(index), Some(context)) = (ctor.body.as_ref(), ctor.original_type_context.as_ref(),
+                crate::original_string_type_binding::named_executable_context(member)) else { continue; };
+            let ctor_key = ConstructorKey::source_constructor(owner, ctor);
+            for statement in &body.statements {
+                // No local declaration can shadow a formal in this prefix.
+                let Some((target, argument)) = retained_supplier_presence::assignment(statement) else { break; };
+                let Some((field, declared)) = retained_supplier_presence::original_instance_field(
+                    owner, &scope, &context, target,
+                ) else { break; };
+                let OriginalJavaTypeSelection::Declared { binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
+                    enclosing: None, arguments } = declared else { continue; };
+                let retains_cursor = iterator && binary_name == ITERATOR && arguments.len() == 1;
+                let retains_closer = closeable && binary_name == AUTO_CLOSEABLE && arguments.is_empty();
+                if module != "java.base" || !(retains_cursor || retains_closer) { continue; }
+                let Expr::Var(_, argument) = argument else { continue; };
+                let Some(site) = argument.field_selection_site().filter(|site| site.executable_context() == &context) else { continue; };
+                let Some(param) = ctor.params.iter().enumerate().find_map(|(ordinal, param)| {
+                    let formal = index.parameter_at(ctor.span, ordinal)?;
+                    (!param.is_varargs() && site.original_name() == formal.declaration().original_name()
+                        && crate::types::without_nullable(&field.ty) == crate::types::without_nullable(&param.ty)).then_some(param)
+                }) else { continue; };
+                let mut requirements = vec![SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull)];
+                if retains_cursor { requirements.push(SignatureConstraint::NullableValueAtPath(vec![0])); }
+                if let Some(slot) = constraints.fields.get_mut(&FieldKey::source_field(owner, field)) {
+                    push_unique_signature_constraints(slot, &requirements);
+                }
+                for requirement in requirements {
+                    add_constructor_param_constraint(constraints, &ctor_key, &param.name, requirement);
+                }
+            }
         }
     }
 }

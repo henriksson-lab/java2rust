@@ -390,6 +390,15 @@ RuntimeException cause constructor can preserve the original exception
 when the closer participates in checked dispatch. The outer handler must
 continue to catch Exception, while Error propagates through it.
 
+The retained AutoCloseable fixture matched both Java 17 runs with empty
+Native stderr and stdout digest
+`9eca150f4a24f87530ad4ee8b305b78bd4bb7b1ba7f0c2b1ad8de965d7b0a988`.
+It verifies that the checked close call observes a stored alias and
+propagates the original throwable. The same producer matched all ten
+PeekableIterator rows. The pinned CloseAtEndIterator emits independent
+nullable constructor slots and checked hasNext, next, remove and close
+calls. This replay still fails Cargo check at the bulk Consumer calls.
+
 ### HTSJDK Lazy
 
 The authenticated production baseline compiles. Its constructor
