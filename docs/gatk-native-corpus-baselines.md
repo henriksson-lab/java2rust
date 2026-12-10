@@ -637,12 +637,32 @@ instant before a field change, and retaining the normalized era when
 setting a new year. These checks cover the Calendar model used for the
 repair. The translated DateParser still needs that model.
 
+The shared locale-default refactor preserves the focused native
+`SimpleDateFormat` path. Its three-row Rust probe matched both Java
+runs with empty stderr at
+`f43ff5704e39dc5db36468e74bb4d7678b57ec1435f18843bc421f5b4e6c936f`.
+The broader `NativeFixedDateConverterProbe` still reports the same
+four errors on the frozen producers before and after the refactor.
+Three reject unproved source Throwable ancestry and one rejects an
+allocation conversion that needs an identity-preserving adapter.
+
 StringTokenizer needs checked nullable UTF-16 ingress so null fails at
 the original constructor with its original message. Resolve typed
 `Calendar.get` calls before rechecking Throwable ancestry, because
 unresolved call types can withhold the compiler proof for both exception
 constructors. Then verify the nested binary name, original cause identity
 and inherited Throwable display.
+
+The original javac protocol supplies seven `Calendar.get(I)I` sites,
+two `GregorianCalendar(TimeZone)` constructor sites and 28 static
+Calendar field observations, all with descriptor `I`. A separate
+tokenizer probe confirmed that a whole-input token retains its String
+header and that delimiters may be supplementary code points. It also
+covers unpaired UTF-16 surrogates, exhaustion, and the distinct null
+input and null delimiter failure sites. A standalone Rust diagnostic
+matched both Java runs at
+`f7c664808958c5b7e2203595493051c39c993d29e0631c0b566d576d6f9d434d`
+with empty stderr. The tokenizer still needs an executable lowering path.
 
 ### HTSJDK AbstractIterator
 
