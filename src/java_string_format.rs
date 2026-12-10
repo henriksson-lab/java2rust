@@ -108,7 +108,7 @@ pub enum JavaFormatArgument {
 }
 
 impl JavaFormatArgument {
-    fn render(self, directive: &str, conversion: char) -> JavaUtf16 {
+    fn render(self, directive: &str, conversion: char, decimal_zero: u16) -> JavaUtf16 {
         let (signed, unsigned) = match self {
             Self::Text(text) => return java_format_text_argument(&text, directive, conversion),
             Self::Byte(value) => (i64::from(value), u64::from(value as u8)),
@@ -117,6 +117,17 @@ impl JavaFormatArgument {
             Self::Long(value) => (value, value as u64),
         };
         let converted = match conversion {
+            'd' => {
+                let digits = signed.to_string();
+                let units = digits.bytes().map(|byte| {
+                    if byte.is_ascii_digit() {
+                        decimal_zero + u16::from(byte - b'0')
+                    } else {
+                        u16::from(byte)
+                    }
+                }).collect();
+                return JavaUtf16::from_units(units);
+            }
             'x' => format!("{unsigned:x}"),
             'X' => format!("{unsigned:X}"),
             'o' => format!("{unsigned:o}"),
@@ -164,6 +175,15 @@ pub fn java_string_format_with_counted_arguments<S: JavaTextView, A: JavaTextVie
 pub fn java_string_format_with_counted_arguments_typed<S: JavaTextView>(
     template: S,
     count: usize,
+    argument: impl FnMut(i32) -> Result<JavaFormatArgument, JavaException>,
+) -> Result<JavaFormatString, JavaException> {
+    java_string_format_with_counted_arguments_typed_in_locale(template, count, 0x30, argument)
+}
+
+pub(crate) fn java_string_format_with_counted_arguments_typed_in_locale<S: JavaTextView>(
+    template: S,
+    count: usize,
+    decimal_zero: u16,
     mut argument: impl FnMut(i32) -> Result<JavaFormatArgument, JavaException>,
 ) -> Result<JavaFormatString, JavaException> {
     java_string_format_kernel(template, |index, directive| {
@@ -171,7 +191,7 @@ pub fn java_string_format_with_counted_arguments_typed<S: JavaTextView>(
             return Err(java_format_missing_argument(directive));
         }
         argument(index)
-    }, JavaFormatArgument::render)
+    }, |value, directive, conversion| value.render(directive, conversion, decimal_zero))
 }
 
 fn java_format_missing_argument(directive: &[u16]) -> JavaException {

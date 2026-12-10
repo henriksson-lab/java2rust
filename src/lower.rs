@@ -14,6 +14,8 @@ mod checksum_source_view;
 mod checksum_source_emission;
 #[path = "lower_native_decimal_symbols.rs"]
 mod native_decimal_symbols;
+#[path = "lower_native_formatter_locale.rs"]
+mod native_formatter_locale;
 #[path = "lower_jvm_component.rs"]
 mod jvm_component_emission;
 #[path = "lower_jvm_world_ops.rs"]
@@ -2073,6 +2075,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
                 crate::stdlib::java_checked_native_hash_runtime_support().into(),
             ));
         }
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeFormatterLocale) {
+        file.items.push(RustItem::Raw(include_str!("java_formatter_locale.rs").into()));
     }
     if program_uses_java_string_format(program)
         || (!std::ptr::eq(program, support_local_type_program)
@@ -43611,6 +43616,9 @@ fn lower_call_expr_variant_with_refinements(
                 matches!(target, CallTargetPlan::FallbackReceiver { .. })
                     .then(|| crate::output_markers::untranslated_java_collection_call_marker(name))
                     .flatten();
+            if let Some(lowered) = lower_native_integral_formatter(expr, &target, env, ctx, refinements) {
+                return lowered;
+            }
             if let Some(lowered) =
                 lower_string_format_array_call(&target, args, env, ctx, refinements)
             {
@@ -81209,6 +81217,7 @@ fn lower_string_format_array_call(
                 env,
                 ctx,
                 refinements,
+                None,
             ));
         }
     }
@@ -81433,11 +81442,33 @@ fn lower_string_format_owned_indexed_argument(
     Some((RustExpr::shaped_as(RustExprShape::OwnedRecovery,Some(actual.clone()),value),actual))
 }
 
+fn lower_native_integral_formatter(
+    expr: &Expr,
+    target: &CallTargetPlan<'_>,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    if !matches!(
+        target, CallTargetPlan::NativeJavaStatic {
+            method: crate::call_plan::NativeJavaStaticMethod::StringFormat,
+        }
+    ) {
+        return None;
+    }
+    let (args, zero_digit) = native_formatter_locale::integral_args(expr, ctx)?;
+    use crate::runtime_support::{RuntimeNeed, RuntimeNeeds};
+    Some(RuntimeNeeds::one(RuntimeNeed::NativeFormatterLocale).preserve(
+        lower_string_format_varargs_call(args, env, ctx, refinements, Some(zero_digit)),
+    ))
+}
+
 fn lower_string_format_varargs_call(
     args: &[Expr],
     env: &ShapeEnv,
     ctx: LowerCtx,
     refinements: &ExprRefinements,
+    zero_digit: Option<RustExpr>,
 ) -> RustExpr {
     let mut local_env = env.clone();
     let template_name = local_env.fresh_local_name("__java_format_template");
@@ -81532,33 +81563,40 @@ fn lower_string_format_varargs_call(
             )],
         ),
     });
-    statements.push(ordered_assignment_let_stmt(&checked_template_name,
-        required_owned_string_format_template(&template_name,&local_env,ctx)));
+    let mut formatter_args = vec![
+        force_shared_borrow_projection(RustExpr::Var(checked_template_name.clone())),
+        RustExpr::Literal(format!("{}usize", args.len() - 1)),
+    ];
+    let formatter = if let Some(zero_digit) = zero_digit {
+        let digit_name = local_env.fresh_local_name("__java_format_decimal_zero");
+        statements.push(ordered_assignment_let_stmt(&digit_name, zero_digit));
+        formatter_args.push(RustExpr::Var(digit_name));
+        "java_string_format_with_counted_arguments_typed_in_locale"
+    } else {
+        "java_string_format_with_counted_arguments_typed"
+    };
+    statements.push(ordered_assignment_let_stmt(
+        &checked_template_name,
+        required_owned_string_format_template(&template_name, &local_env, ctx),
+    ));
+    formatter_args.push(RustExpr::Closure {
+        is_move: false,
+        params: vec![RustClosureParam {
+            pattern: index_name.clone(),
+            ty: Some("i32".into()),
+        }],
+        return_type: Some(exception_result_type(RustType::Named(
+            "JavaFormatArgument".into(),
+        ))),
+        body: RustClosureBody::Expr(Box::new(RustExpr::Match {
+            expr: Box::new(RustExpr::Var(index_name)),
+            arms,
+        })),
+    });
     RustExpr::Block {
         stmts: statements,
         tail: Some(Box::new(apply_result_value_policy_from_ctx(
-            function_call_projection(
-                RustExpr::path(["java_string_format_with_counted_arguments_typed"]),
-                vec![
-                    force_shared_borrow_projection(RustExpr::Var(checked_template_name)),
-                    RustExpr::Literal(format!("{}usize", args.len() - 1)),
-                    RustExpr::Closure {
-                        is_move: false,
-                        params: vec![RustClosureParam {
-                            pattern: index_name.clone(),
-                            ty: Some("i32".into()),
-                        }],
-                        return_type: Some(exception_result_type(RustType::Named(
-                            "JavaFormatArgument".into(),
-                        ))),
-                        body: RustClosureBody::Expr(Box::new(RustExpr::Match {
-                            expr: Box::new(RustExpr::Var(index_name)),
-                            arms,
-                        })),
-                    },
-                ],
-            ),
-            ctx,
+            function_call_projection(RustExpr::path([formatter]), formatter_args), ctx,
         ))),
     }
 }
@@ -133102,6 +133140,11 @@ fn lower_external_call_expr_for_slot(
     if let Some(lowered)=lower_native_system_identity_hash_code(&target,args,env,ctx,refinements){
         return Some(crate::coercion::LoweredExpr::new(lowered,LoweredType::from_java(JavaType::Primitive(PrimitiveType::Int))));
     }
+    if let Some(lowered) = lower_native_integral_formatter(expr, &target, env, ctx, refinements) {
+        return Some(crate::coercion::LoweredExpr::new(
+            lowered, LoweredType::from_java(JavaType::String),
+        ));
+    }
     if let Some(lowered) = lower_string_format_array_call(&target, args, env, ctx, refinements) {
         return Some(crate::coercion::LoweredExpr::new(
             lowered,
@@ -143031,7 +143074,7 @@ class Child extends Base {}
         env.insert_local_shape("values",array);
         let get=|index|Expr::ArrayAccess(Box::new(Expr::Var("values".into(), Default::default())),Box::new(Expr::Literal(Literal::Int(index))));
         let args=[Expr::Literal(Literal::String("%1$s:%2$s:%1$s".into())),get(0),get(1)];
-        let value=lower_string_format_varargs_call(&args,&env,ctx,&ExprRefinements::default());let text=emit_expr(&value);
+        let value=lower_string_format_varargs_call(&args,&env,ctx,&ExprRefinements::default(),None);let text=emit_expr(&value);
         let call=text.find("java_string_format_with_counted_arguments").unwrap();
         assert_eq!(text[..call].matches("get_result").count(),2,"all argument values captured once before lazy callbacks: {text}");
         assert!(!text[call..].contains("get_result"),"callbacks use retained values, not original Java getters: {text}");

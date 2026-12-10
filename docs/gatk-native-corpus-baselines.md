@@ -126,6 +126,19 @@ the observed provider profile still need explicit treatment. Typed decimal
 and radix conversions preserve an ASCII sign and keep hexadecimal digits and
 literal template text independent of locale.
 
+The original census contains the class, five constants, nine methods and
+one javac-derived public constructor.
+
+| Declaration | Native disposition |
+| --- | --- |
+| `BlockCompressedFilePointerUtil` | Owner with a Native payload and original class metadata |
+| `SHIFT_AMOUNT`, `OFFSET_MASK`, `ADDRESS_MASK`, `MAX_BLOCK_ADDRESS`, `MAX_OFFSET` | Associated constants with their original Java widths |
+| `compare`, `areInSameOrAdjacentBlocks` | Executable ordering and adjacency checks |
+| Both `makeFilePointer` overloads | Executable packing and bounds checks with typed exceptions |
+| `getBlockAddress`, `getBlockOffset`, `shift` | Executable shifts, masks, and checked repacking |
+| `asString`, `asAddressOffsetString` | Executable formatting with the FORMAT default and explicit US locale respectively |
+| Derived `BlockCompressedFilePointerUtil()` | Native no-argument payload constructor |
+
 The expanded primitive radix repair preserves byte, short, int and long
 width through the formatter callback. The focused regression passed. The
 exact HTSJDK production source translated with an opt0 diagnostic candidate
@@ -142,14 +155,14 @@ full-width hexadecimal output, shifts, and validation exceptions. The
 common output SHA-256 is
 `ab159d244a37f0ae5ac6bbec9584dd8ce241f5c1676178d6a198e464608f2359`.
 
-The full co-translation reaches the Locale calls but fails to compile
-at `Locale.setDefault` and `Locale.forLanguageTag`. Formatter lowering
-also drops the explicit Locale at the call boundary. Capture the selected
-FORMAT default or explicit locale after evaluating the arguments and
-before checking the template or displaying an argument. Pinned locale
-data distinguishes Egyptian Arabic digits from the ASCII digits in the
-Algerian and Emirati Arabic profiles. Use that exact locale data for
-decimal output and preserve literal text and hexadecimal digits.
+A diagnostic co-translation exposed the existing `Locale.setDefault`
+and `Locale.forLanguageTag` gaps in the Java caller. For the production
+comparison, the Rust caller installs the equivalent FORMAT defaults
+through the Native process bootstrap. The generated owner selects the
+two exact original formatter descriptors and captures decimal digits
+after evaluating its arguments. The Native integral formatter uses
+the bundled decimal digits and preserves literal text and hexadecimal
+digits.
 
 An independent JDK probe confirmed the sign, digits, and unchanged
 literal and hexadecimal output for those profiles. It also confirmed
@@ -166,6 +179,27 @@ language-tag factory descriptors in the caller. A separate Java ordering
 probe confirms that argument evaluation can change the FORMAT snapshot
 for the current call, while a display callback changes only later
 calls. This is preparation for lowering and runtime verification.
+
+A frozen Native candidate generated the exact one-file packet and
+passed Cargo check. The emitted `asString` captures the FORMAT default
+and `asAddressOffsetString` passes the retained `Locale.US` constant to
+the locale-aware typed formatter. The Native caller matched all 15
+rows of both Java runs at the full digest above with empty stderr,
+empty `PATH`, and no JVM linkage. Source, producer, and generated
+crate hashes matched. The frozen CLI SHA-256 is
+`07fa1f6f4ba70c8c6db1c88d131b348e2f4c7a7e45e2c2d8a4a9d1d52a117c10`
+and the regular library SHA-256 is
+`12ae81660f09f2414261225656bb266ca8dc8d5164ad1e8776047cc97bd21baf`.
+The checked caller is `scripts/corpus-observers/htsjdk_virtual_file_pointers.rs`.
+Its Cargo manifest uses the generated crate as `translated` and the
+same `java-text-case-runtime` path that the generated manifest uses.
+
+The translated formatter entry points use the built-in locale provider
+data. An exact profile from that bundle is required for decimal digits.
+An externally supplied Java locale provider would need its Native
+implementation and profile data included at translation or linked
+through an explicit Native provider interface. The full queue and
+prior-corpus replay on the final producer remain pending.
 
 ## GATK LRUCache
 
@@ -646,5 +680,9 @@ creates and stores a new list before appending. The shared map engine
 needs the same checked hashing and equality used by CompressedDataList.
 Its lookup must distinguish an absent entry from a stored null for
 Map consumers. The list reference, element and key are each nullable.
+Retaining a list handle requires no `V: Clone` bound. The checked
+lookup must release the map loan before invoking key callbacks. Map
+views need to preserve the containing source object's identity as well
+as share its map storage.
 The Java probe also verifies that removing and replacing an entry
 leaves the previously retained list available with its original contents.
