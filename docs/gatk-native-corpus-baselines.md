@@ -184,4 +184,56 @@ with identical stdout and empty stderr.
 | --- | ---: | --- |
 | HTSJDK ComparableTuple | 12 | `0aa759ffe89ea63d688c876034e9ca322fd86fe28f4deead69ca28864982f71e` |
 | GATK CloseAtEndIterator | 11 | `9dcc57f278cf4b8d293d0ec24751babc2bd0b1181ec7193ee243e464f5b1e044` |
-| HTSJDK Lazy | 10 | `f03cbdd566224dabd9e7afe7e518e2a395084128d9c555caefed481b2f39fe98` |
+| HTSJDK Lazy | 12 | `2f9327aba4de3ff8944c5f3d717a5f461667bc4844318ee53e3a0d6d657f78e2` |
+| Picard GraphUtils | 7 | `a91500d7886cd826e4c12766741985685ad0c9d61564c118e24bf5220c6e2d48` |
+| GATK CompressedDataList | 8 | `3b330be74153d47dbfd0c47b7619243e802455b254b05ee6104d5dca74274ec8` |
+| HTSJDK PeekableIterator | 10 | `35c635fa5d96fa0440617fd8ce046d345591b8159387ccbdcd72080f3ddf0aeb` |
+
+### HTSJDK ComparableTuple
+
+The authenticated baseline fails at the generic wildcard cast, at child
+construction, and in the comparison bounds. The wildcard view loses its
+carrier both in the parent and in the inherited child method body. The KV
+repair must extend to public field reads and views retaining either actual
+allocation. Tuple's direct payload equality calls the receiver virtually
+even when the second payload is null. The child constructor moves the two
+references into its parent storage and needs to retain their headers for
+the subsequent Java null check.
+
+The emitted `Ord` path reduces comparison outputs to their sign. The Java
+oracle returns 17 and -19. Reuse checked Comparable dispatch with the
+original integer result and keep its bound off inherited Object operations.
+The erased bridge also needs the checked cast selected by javac.
+
+### GATK CloseAtEndIterator
+
+The authenticated baseline fails to compile. It uses optional fields with
+required constructor arguments, a legacy boolean iterator call, and plain
+Rust next and remove entries with Java exception propagation applied to
+them. The bulk call targets a Rust closure operation and loses the
+contravariant Java Consumer slot. The iterator carrier currently publishes
+has, next and remove, so an upcast would also lose a source bulk override.
+
+Keep the real iterator and closer headers. Use checked iterator dispatch
+and add a bulk virtual slot that falls back to the original Iterator
+default implementation. The default checks the Consumer for null before
+iteration. A compiled override receives the actual nullable callback.
+AutoCloseable needs a checked native SAM carrier. The existing
+RuntimeException cause constructor can preserve the original exception
+when the closer participates in checked dispatch. The outer handler must
+continue to catch Exception, while Error propagates through it.
+
+### HTSJDK Lazy
+
+The authenticated production crate compiles. The emitted constructor
+requires a supplier, the getter wraps every successful result in Some,
+and clone copies the cached state. Concurrent callers need one retained
+allocation and the synchronized Supplier carrier. Lazy's initialized flag
+has to distinguish a successful null result from an uninitialized value.
+
+Reuse the reentrant monitor and source-handle entry. Keep the Java monitor
+through the callback, release the payload loan before dispatch, and write
+the nullable result and initialized flag only after success. A nested call
+can already have committed a value when the outer callback throws, so the
+outer error path must leave that state intact. The default LazyInitializer
+bridge needs to carry the same checked nullable result into Supplier.

@@ -1,6 +1,7 @@
 import htsjdk.samtools.util.Lazy;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 public final class HtsjdkLazyValueOracle {
     public static void main(String[] args) throws InterruptedException {
@@ -48,6 +49,40 @@ public final class HtsjdkLazyValueOracle {
         } catch (NullPointerException ex) {
             System.out.println("missingSupplier=" + missing.isInitialized());
         }
+
+        AtomicReference<Lazy<Object>> outer = new AtomicReference<>();
+        calls[0] = 0;
+        outer.set(new Lazy<>(() -> {
+            if (calls[0]++ == 0) {
+                if (outer.get().get() != result) {
+                    throw new AssertionError("nested get lost supplier result");
+                }
+                throw failure;
+            }
+            return result;
+        }));
+        try {
+            outer.get().get();
+            throw new AssertionError("outer failure was swallowed");
+        } catch (IllegalStateException ex) {
+            System.out.println("reentrantFailure=" + (ex == failure)
+                    + "|" + outer.get().isInitialized() + "|" + (outer.get().get() == result)
+                    + "|" + calls[0]);
+        }
+
+        calls[0] = 0;
+        Object replacement = new Object();
+        outer.set(new Lazy<>(() -> {
+            if (calls[0]++ == 0) {
+                if (outer.get().get() != result) {
+                    throw new AssertionError("nested get lost supplier result");
+                }
+                return replacement;
+            }
+            return result;
+        }));
+        System.out.println("reentrantSuccess=" + (outer.get().get() == replacement
+                && outer.get().get() == replacement) + "|" + calls[0]);
 
         AtomicInteger concurrentCalls = new AtomicInteger();
         Lazy<Object> concurrent = new Lazy<>(() -> {
