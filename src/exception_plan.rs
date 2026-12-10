@@ -2720,7 +2720,8 @@ fn block_has_unhandled_checked_native_iterator(
                 Some(receiver), name, args.len(), resolved.as_ref(), facts, env.type_env());
             found |= matches!(&target, crate::call_plan::CallTargetPlan::NativeJavaInstance {
                 method: crate::call_plan::NativeJavaInstanceMethod::StreamIterator
-                    | crate::call_plan::NativeJavaInstanceMethod::IteratorHasNext, ..
+                    | crate::call_plan::NativeJavaInstanceMethod::IteratorHasNext
+                    | crate::call_plan::NativeJavaInstanceMethod::IteratorNext, ..
             }) && crate::call_plan::intrinsic_call_result_abi(&target)
                 == Some(crate::facts::ResultAbi::ResultWrapped);
         });

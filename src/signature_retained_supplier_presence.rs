@@ -130,7 +130,7 @@ fn for_each_store<'a>(
     }
 }
 
-fn assignment(stmt: &Stmt) -> Option<(&Expr, &Expr)> {
+pub(super) fn assignment(stmt: &Stmt) -> Option<(&Expr, &Expr)> {
     match stmt {
         Stmt::Assign { target, value } => Some((target, value)),
         Stmt::Expr(Expr::Binary {
@@ -142,13 +142,14 @@ fn assignment(stmt: &Stmt) -> Option<(&Expr, &Expr)> {
     }
 }
 
-fn original_instance_field<'a>(
+pub(super) fn original_instance_field<'a>(
     owner: &'a TypeDecl,
     scope: &PreparedConstructorBodyScope<'_>,
     context: &OriginalExecutableContext,
     expr: &Expr,
 ) -> Option<(&'a FieldDecl, OriginalJavaTypeSelection)> {
     let receiver_role = match expr {
+        Expr::Var(name, _) if name.starts_with("this.") => FieldReceiverRole::Value,
         Expr::Var(..) => FieldReceiverRole::Implicit,
         Expr::FieldAccess(receiver, ..) if is_this_receiver_expr(receiver) => {
             FieldReceiverRole::Value

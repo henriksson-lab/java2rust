@@ -256,6 +256,7 @@ impl<'a> CallTargetPlan<'a> {
 
     pub fn mutates_receiver(&self) -> bool {
         match self {
+            CallTargetPlan::NativeJavaInstance { method: NativeJavaInstanceMethod::IteratorNext, .. } => true,
             CallTargetPlan::ExternalCrateReceiver {
                 mutates_receiver, ..
             }
@@ -1025,6 +1026,7 @@ impl NativeCollectionStaticMethod {
 pub enum NativeJavaInstanceMethod {
     StreamIterator,
     IteratorHasNext,
+    IteratorNext,
     StreamLimit,
     StreamSequential,
     StreamClose,
@@ -1535,7 +1537,8 @@ pub(crate) fn intrinsic_call_result_abi(target: &CallTargetPlan<'_>) -> Option<R
                 | NativeJavaInstanceMethod::VirtualObjectEquals
                 | NativeJavaInstanceMethod::StreamLimit
                 | NativeJavaInstanceMethod::StreamIterator
-                | NativeJavaInstanceMethod::IteratorHasNext,
+                | NativeJavaInstanceMethod::IteratorHasNext
+                | NativeJavaInstanceMethod::IteratorNext,
             ..
         } => Some(ResultAbi::ResultWrapped),
         CallTargetPlan::NativeJavaInstance {
@@ -6734,6 +6737,10 @@ fn plan_native_java_receiver_call<'a>(
                 if declared_by(&["Iterator", "java.util.Iterator"])
                     && backend(&["Iterator", "java.util.Iterator"], name) =>
                 Some(NativeJavaInstanceMethod::IteratorHasNext),
+            ("Iterator" | "java.util.Iterator", "next", 0)
+                if declared_by(&["Iterator", "java.util.Iterator"])
+                    && backend(&["Iterator", "java.util.Iterator"], name) =>
+                Some(NativeJavaInstanceMethod::IteratorNext),
             _ => None,
         };
         if let Some(method) = method {

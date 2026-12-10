@@ -82385,6 +82385,14 @@ fn adapt_call_target_receiver(
         return lowered;
     }
     match target {
+        CallTargetPlan::NativeJavaInstance { method: NativeJavaInstanceMethod::IteratorNext, .. } => {
+            let lowered = if refined_non_null_receiver(receiver, refinements) {
+                lower_expr_with_refinements(receiver, env, ctx, &ExprRefinements::default())
+            } else {
+                lowered
+            };
+            adapt_optional_instance_receiver_with_slot_plan(receiver, lowered, env, ctx, true, true)
+        }
         CallTargetPlan::NativeCollectionMethod { method, .. } => {
             if refined_non_null_receiver(receiver, refinements) {
                 if method.mutates_receiver() {

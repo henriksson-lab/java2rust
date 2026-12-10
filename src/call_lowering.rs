@@ -359,6 +359,9 @@ fn apply_native_java_instance_method(
         NativeJavaInstanceMethod::IteratorHasNext => {
             receiver_method_call_projection(receiver, "has_next_result", args)
         }
+        NativeJavaInstanceMethod::IteratorNext => {
+            receiver_method_call_projection(receiver, "next_result", args)
+        }
         NativeJavaInstanceMethod::StreamLimit => {
             receiver_method_call_projection(receiver, "limit_result", args)
         }

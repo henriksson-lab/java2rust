@@ -924,6 +924,18 @@ The immutable CLI and regular library SHA-256 digests were
 `47b2dce91e74448eddea8acc311ddcd2ea5f5dcc67797d33bd28b6a82f55638b`
 and `88ee015bc816c481861e8b85601706ab20631ee647bc5e3a8cb0a55a0792c624`.
 
+A second replay of the reduced packet preserves separate null states for
+the retained Iterator reference, an item returned by the Iterator and
+exhaustion. The generated Native observer matched seven Java 17 rows at
+`f3786a59e20fc23c28c568a008e4b148a818e1aced6d6bb86ff57fbda76c6b5b`.
+It covers a null item followed by a live one, repeated reference reads,
+exhaustion, unsupported removal, a null constructor argument and the
+original identity of a callback exception. On the same producer the
+original CompressedDataList packet still matched all eight rows. The CLI
+and regular library SHA-256 digests were
+`60ffae8dcdfcdaa05a9dae4143414db36fb65c6c40bac13a024a6019ef65d09f`
+and `bf364da873b70819fa5c414c18089da48ae6c8a9020f86eb42f61e4e1c814975`.
+
 The CloseableIterator defaults need inherited traversal through that same
 header and a zero-argument checked callback for Stream.close. CloserUtil
 must preserve the IOException-only catch on direct Closeable calls and

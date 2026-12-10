@@ -4900,13 +4900,10 @@ fn expr_recovers_owned_class_type_param_from_field(
     needs_clone: &impl Fn(&JavaType) -> bool,
     lexical_types: &TypeEnv,
 ) -> bool {
+    if let Some(field) = expr_java_type(expr, fields, lexical_types) {
+        return needs_clone(&field);
+    }
     match expr {
-        Expr::Var(name, _) if lexical_types.local_type(name).is_none() => {
-            fields.get(name).is_some_and(needs_clone)
-        }
-        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
-            fields.get(field).is_some_and(needs_clone)
-        }
         Expr::Call {
             receiver: Some(receiver),
             name,
@@ -4945,7 +4942,9 @@ fn expr_java_type(
     lexical_types: &TypeEnv,
 ) -> Option<JavaType> {
     match expr {
-        Expr::Var(name, _) if lexical_types.local_type(name).is_none() => fields.get(name).cloned(),
+        Expr::Var(name, _) if lexical_types.local_type(name).is_none() => {
+            fields.get(name.strip_prefix("this.").unwrap_or(name)).cloned()
+        }
         Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
             fields.get(field).cloned()
         }
