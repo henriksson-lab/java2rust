@@ -1928,6 +1928,7 @@ pub struct SignatureConstraintState {
     immutable_string_allocation_projection: Arc<ImmutableStringAllocationProjection>,
     intrinsic_reference_storage_endpoints: Arc<HashSet<NativeCollectionStorageEndpoint>>,
     concrete_source_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
+    native_iterator_view_roots: Arc<HashSet<SignatureDependencyNode>>,
     // Current source storage discharges only derived domain transfer. This is
     // not native payload permission and is replaced at every context install.
     source_reference_domains: Arc<HashMap<SignatureDependencyNode, crate::storage_strategy::StoragePlacement>>,
@@ -2986,6 +2987,7 @@ fn solve_signature_round_with_protocol_items(
         seed_native_coder_supplier_result_presence(support_program, facts, prepared, &mut constraints);
         retained_supplier_presence::seed(support_program, facts, prepared, representations, &mut constraints);
         seed_retained_iterator_parameter_presence(support_program, facts, prepared, &mut constraints);
+        seed_iterator_bulk_action_presence(support_program, facts, prepared, &mut constraints);
         seed_retained_primitive_array_presence(support_program, facts, prepared, &mut constraints);
         seed_source_interface_cursor_defaults(support_program, facts, prepared, &mut constraints);
         seed_reflective_void_return_presence(support_program, facts, prepared, &mut constraints);
@@ -3743,6 +3745,68 @@ fn seed_retained_iterator_parameter_presence(
     }
 }
 
+fn seed_iterator_bulk_action_presence(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    let Some(prepared) = prepared else { return; };
+    let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return; };
+    let parent = crate::instantiated_native_ancestry::BoundOwner::External(
+        crate::java_iterator_plan::ITERATOR_OWNER.into());
+    for owner in program.types.iter().flat_map(signature_constant_owner_tree) {
+        let direct_iterator = owner.source_names.as_ref().is_some_and(|names| {
+            let count = owner.extends.iter().chain(&owner.implements).count();
+            (0..count).any(|position| prepared.original_parent_argument_count(
+                names, position, count, &parent) == Some(1))
+        });
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            let key = MethodKey::source_method(owner, method);
+            let mut forwarded_consumers = HashSet::new();
+            let mut retained_cursors = HashSet::new();
+            let original_formal = |expression: &Expr| {
+                let Expr::Var(name, origin) = expression else { return None; };
+                let site = origin.field_selection_site()?;
+                let index = method.original_type_context.as_ref()?;
+                method.params.iter().enumerate().find_map(|(ordinal, param)| {
+                    let formal = index.parameter_at(method.span, ordinal)?;
+                    (param.name == *name && formal.declaration().original_name() == site.original_name())
+                        .then_some(param.name.clone())
+                })
+            };
+            if let Some(body) = &method.body {
+                crate::semantic_analysis::walk_block_exprs(body, &mut |expression| {
+                    let Expr::Call { receiver: Some(receiver), args, .. } = expression else { return; };
+                    let [action] = args.as_slice() else { return; };
+                    if !crate::java_iterator_plan::authenticated_bulk_call(owner, expression, &scope, facts) {
+                        return;
+                    }
+                    forwarded_consumers.extend(original_formal(action));
+                    retained_cursors.extend(original_formal(receiver));
+                });
+            }
+            for name in forwarded_consumers.iter().chain(&retained_cursors) {
+                add_method_param_constraint(constraints, &key, name,
+                    SignatureConstraint::NullableValueAtPath(vec![0]));
+            }
+            let [param] = method.params.as_slice() else { continue; };
+            if !crate::java_iterator_plan::is_bulk_override(method, facts)
+                || !(direct_iterator || forwarded_consumers.contains(&param.name))
+            { continue; }
+            let Some(witness) = crate::java_iterator_plan::IteratorBulkConsumerWitness::for_method(method)
+            else { continue; };
+            add_method_param_constraint(constraints, &key, &param.name,
+                SignatureConstraint::RequiredView(ViewShape::IteratorBulkConsumer(Box::new(witness))));
+            add_method_param_constraint(constraints, &key, &param.name,
+                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull));
+            add_method_param_constraint(constraints, &key, &param.name,
+                SignatureConstraint::NullableValueAtPath(vec![0]));
+        }
+    }
+}
+
 fn seed_source_interface_cursor_defaults(
     program: &Program,
     facts: &FactSet,
@@ -4429,6 +4493,14 @@ fn install_source_generic_allocation_edges_with_representations(
     constraints.concrete_source_reference_slots = Arc::new(slots.iter().filter(|slot| {
         !java_type_name(&slot.ty).is_some_and(|name| slot.scope.iter().any(|binder| binder == name))
             && EffectiveFacts::new(facts).has_parsed_source_definition(&slot.ty)
+    }).map(|slot| slot.node.clone()).collect());
+    constraints.native_iterator_view_roots = Arc::new(slots.iter().filter(|slot| {
+        let JavaType::Named { name, .. } = crate::types::without_nullable(&slot.ty) else { return false; };
+        matches!(name.as_str(), "Iterator" | "java.util.Iterator")
+            && !slot.scope.iter().any(|binder| binder == name)
+            && !source_declared_type_name_shadows_external_receiver(&slot.ty, &declared)
+            && EffectiveFacts::new(facts).native_cursor_element_type(
+                crate::types::without_nullable(&slot.ty)).is_some()
     }).map(|slot| slot.node.clone()).collect());
     constraints.native_properties_slots = Arc::new(slots.iter().filter(|slot|
         !java_type_name(&slot.ty).is_some_and(|name|slot.scope.iter().any(|binder|binder==name||binder==name.split('.').next().unwrap_or(name)))
@@ -10229,11 +10301,29 @@ fn source_value_allocation_transfer_from_optional(
     if source.is_some_and(|source| constraints.sam_view_coordinates.redirects(source, target, requirement)) {
         return false;
     }
+    if matches!(requirement, SignatureConstraint::NullableValueAtPath(path) if !path.is_empty())
+        && source.is_some_and(|source| crosses_source_iterator_view(constraints, source, target))
+    {
+        return false;
+    }
     // Preserve the preexisting target policy even when no origin can be
     // selected. Missing binding/field authority never widens a transfer.
     if !native_reference_allocation_transfer_allowed(constraints,target,requirement) {return false;}
     let SignatureConstraint::RequiredNestedNativeAllocation{path,..}=requirement else{return true;};
     !source.is_some_and(|source|constraints.source_producer_allocation_coordinates.is_result_to_concrete(source,target,path))
+}
+
+/// An Iterator's nullable item belongs to the selected cursor invocation.
+/// A conversion from a source owner cannot requalify the owner's own binder.
+fn crosses_source_iterator_view(
+    constraints: &SignatureConstraintState,
+    source: &SignatureDependencyNode,
+    target: &SignatureDependencyNode,
+) -> bool {
+    let concrete = &constraints.concrete_source_reference_slots;
+    let native = &constraints.native_iterator_view_roots;
+    (concrete.contains(source) && native.contains(target))
+        || (native.contains(source) && concrete.contains(target))
 }
 
 /// A generic binder stores the instantiated Rust carrier as T, so placement
@@ -11383,7 +11473,10 @@ fn propagate_collection_element_transfer_nullability(
         usage,
         CollectionStorageEdgeKind::NullableTransfer,
     ) {
+        let cursor_view = source.1.is_empty() && target.1.is_empty()
+            && crosses_source_iterator_view(constraints, &source.0, &target.0);
         if matches!(root_only, CollectionStorageProjection::Alias) {
+            if cursor_view { continue; }
             for (source, target) in [(&source, &target), (&target, &source)] {
                 for constraint in
                     collection_storage_node_constraints(constraints, &source.0).unwrap_or_default()
@@ -11533,7 +11626,7 @@ fn propagate_collection_element_transfer_nullability(
         // Sequence depth constraints address map values differently from
         // structural child indexes. Leave map-key/value qualification to its
         // existing dedicated solver until that mapping is explicit here.
-        if contains_map(&source.2) || contains_map(&target.2) {
+        if cursor_view || contains_map(&source.2) || contains_map(&target.2) {
             continue;
         }
         // Projected storage can carry an intrinsic Option before a node has
@@ -14285,11 +14378,13 @@ fn native_write_requirement_allows_node(state:&SignatureConstraintState,requirem
         let mut nodes = state.method_allocation_slots.keys().filter(|node| selected(node));
         return nodes.next().is_some_and(|node| state.native_charset_access_slots.contains(node)) && nodes.next().is_none();
     }
-    if !matches!(requirement,SignatureConstraint::RequiredView(ViewShape::NativeConsumerWrite(_)|ViewShape::SourceSpliteratorWrite(_))){return true;}
+    if !matches!(requirement,SignatureConstraint::RequiredView(ViewShape::NativeConsumerWrite(_)
+        |ViewShape::IteratorBulkConsumer(_)|ViewShape::SourceSpliteratorWrite(_))){return true;}
     let mut origins=state.original_storage_origins.iter().filter(|(node,_)|selected(node));
     let Some((_,origin))=origins.next()else{return false;};if origins.next().is_some(){return false;}
     match requirement {
         SignatureConstraint::RequiredView(ViewShape::NativeConsumerWrite(witness))=>witness.permits_original_origin(Some(origin)),
+        SignatureConstraint::RequiredView(ViewShape::IteratorBulkConsumer(witness))=>witness.permits_origin(origin),
         SignatureConstraint::RequiredView(ViewShape::SourceSpliteratorWrite(witness))=>witness.permits_original_origin(Some(origin)),_=>unreachable!(),
     }
 }
@@ -22014,6 +22109,7 @@ pub fn signature_constraint_provenance(
         SignatureConstraint::RequiredView(
             ViewShape::Native
             | ViewShape::NativeConsumerWrite(_)
+            | ViewShape::IteratorBulkConsumer(_)
             | ViewShape::SourceSpliteratorWrite(_)
             | ViewShape::NativeCharsetBase(_)
             | ViewShape::NativeCharsetBuiltin(_)
@@ -45204,7 +45300,8 @@ fn constrained_return_shape_before_stored_view(
 }
 
 fn preserve_native_reference_protocol_view(shape:&mut RustSlotShape){
-    if !matches!(shape.view,ViewShape::NativeConsumerWrite(_)|ViewShape::SourceSpliteratorWrite(_)|ViewShape::NativeCharsetReference(_)|ViewShape::CheckedHashMap) {
+    if !matches!(shape.view,ViewShape::NativeConsumerWrite(_)|ViewShape::IteratorBulkConsumer(_)
+        |ViewShape::SourceSpliteratorWrite(_)|ViewShape::NativeCharsetReference(_)|ViewShape::CheckedHashMap) {
         apply_required_view(shape,ViewShape::Native);
     }
 }

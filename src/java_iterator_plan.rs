@@ -22,6 +22,82 @@ use crate::slot_render::rust_type_for_slot_with_facts_and_representations;
 use crate::slot_shape::{OwnershipShape, RustSlotShape};
 use crate::storage_strategy::StoragePlacement;
 
+pub(crate) const ITERATOR_OWNER: &str = "java.util.Iterator";
+pub(crate) const CONSUMER_OWNER: &str = "java.util.function.Consumer";
+
+/// Original formal backing an input-only Consumer projection.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IteratorBulkConsumerWitness(crate::original_java_authority::OriginalTypeUseId);
+
+impl IteratorBulkConsumerWitness {
+    pub(crate) fn for_method(method: &MethodDecl) -> Option<Self> {
+        Some(Self(method.original_type_context.as_ref()?.parameter_at(method.span, 0)?.clone()))
+    }
+
+    pub(crate) fn permits_origin(&self, current: &crate::original_java_authority::OriginalTypeUseId) -> bool {
+        &self.0 == current
+    }
+}
+
+pub(crate) fn bulk_consumer_input(
+    parent: &RustSlotShape, facts: &FactSet, representations: &RepresentationPlan,
+) -> Option<RustSlotShape> {
+    let ty = crate::types::without_nullable(&parent.java_ty);
+    EffectiveFacts::new(facts).native_functional_carrier(ty)?;
+    let JavaType::Named { name, args } = ty else { return None; };
+    let [input] = args.as_slice() else { return None; };
+    if !matches!(name.as_str(), CONSUMER_OWNER | "Consumer") { return None; }
+    let input = crate::types::generic_input_type(input);
+    let mut slot = crate::shape_projection::storage_shape_for_java_type(representations, input);
+    crate::shape_projection::inherit_native_functional_value_domain(
+        &mut slot, parent, crate::stdlib::FunctionalTypeSource::TypeArgument(0));
+    Some(crate::shape_projection::native_collection_storage_value_shape(slot, facts, representations))
+}
+
+pub(crate) fn authenticated_bulk_call(
+    owner: &TypeDecl,
+    expression: &Expr,
+    scope: &PreparedConstructorBodyScope<'_>,
+    facts: &FactSet,
+) -> bool {
+    let Expr::Call { receiver: Some(_), name, args, type_args, .. } = expression else { return false; };
+    if name != "forEachRemaining" || args.len() != 1 || !type_args.is_empty()
+        || !crate::native_operation_backend::default_owner(ITERATOR_OWNER, facts)
+        || !crate::native_operation_backend::default_member(ITERATOR_OWNER, name, 1, &[], facts)
+        || !crate::native_operation_backend::default_owner(CONSUMER_OWNER, facts)
+        || !crate::native_operation_backend::default_member(CONSUMER_OWNER, "accept", 1, &[], facts)
+    { return false; }
+    scope.method_selection(owner, expression).ok().flatten().is_some_and(|selected| {
+        let original = selected.original_selection();
+        original.target_binary_owner() == ITERATOR_OWNER
+            && original.target_module() == "java.base" && original.target_origin() == "CLASS"
+            && original.invocation_mode() == InvocationMode::Interface
+            && original.receiver_role() == ReceiverRole::Expression
+            && original.java_name() == name && !original.declared_varargs()
+            && original.declared_erasure_descriptor() == "(Ljava/util/function/Consumer;)V"
+    })
+}
+
+pub(crate) fn nullable_action_type(item: JavaType) -> JavaType {
+    crate::types::nullable_java_type(JavaType::Named {
+        name: CONSUMER_OWNER.into(),
+        args: vec![crate::types::nullable_java_type(item)],
+    })
+}
+
+pub(crate) fn is_bulk_override(method: &MethodDecl, facts: &FactSet) -> bool {
+    let [param] = method.params.as_slice() else { return false; };
+    method.name == "forEachRemaining"
+        && method.return_type == JavaType::Void && method.type_params.is_empty()
+        && method.modifiers.contains(&Modifier::Public) && !method.modifiers.contains(&Modifier::Static)
+        && !param.is_varargs() && method.body.is_some()
+        && matches!(crate::types::without_nullable(&param.ty), JavaType::Named { name, args }
+            if matches!(name.as_str(), CONSUMER_OWNER | "Consumer")
+                && matches!(args.as_slice(), [JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(_)))]))
+        && EffectiveFacts::new(facts).native_functional_carrier(&param.ty).is_some()
+}
+
 /// One direct, attributed Iterator edge whose item is a binder of the
 /// SOURCE interface. The original owner and ordinal, rather than a leaf
 /// name or the Rust generic spelling, authorize the nullable item contract.
@@ -289,6 +365,7 @@ pub(crate) struct SourceIteratorPlan<'a> {
     pub(crate) has_next: InheritedInstanceMethodRef<'a>,
     pub(crate) next: InheritedInstanceMethodRef<'a>,
     pub(crate) remove: Option<InheritedInstanceMethodRef<'a>>,
+    bulk: Option<(InheritedInstanceMethodRef<'a>, String, bool)>,
     next_wraps_some: bool,
 }
 
@@ -335,7 +412,9 @@ pub(crate) fn owning_view_class_capabilities(
     let cache = crate::item_assembly::CloneRequirementCache::with_storage_context(
         facts, representations, signatures, program,
     );
-    for operation in [&plan.has_next, &plan.next].into_iter().chain(plan.remove.as_ref()) {
+    for operation in [&plan.has_next, &plan.next].into_iter()
+        .chain(plan.remove.as_ref()).chain(plan.bulk.as_ref().map(|(operation, _, _)| operation))
+    {
         let declaration_owner = operation.declaring_ty();
         let local = declaration_owner.name == receiver.name;
         let bindings = (!local).then(|| source_ancestor_type_arguments(
@@ -393,7 +472,7 @@ pub(crate) fn source_view<'a>(
         return None;
     }
     let physical =
-        |shape| rust_type_for_slot_with_facts_and_representations(shape, facts, representations);
+        |shape: &RustSlotShape| rust_type_for_slot_with_facts_and_representations(shape, facts, representations);
     if !matches!(physical(target), RustType::Generic { base, .. }
         if base.rsplit("::").next() == Some("JavaIterator"))
     {
@@ -422,14 +501,17 @@ pub(crate) fn source_view<'a>(
     }
     let receiver_arguments = receiver.type_params.iter().cloned()
         .zip(args.iter().cloned()).collect::<std::collections::HashMap<_, _>>();
-    let bindings = if std::ptr::eq(next.declaring_ty(), receiver) {
-        receiver_arguments
-    } else {
-        source_ancestor_type_arguments(program, receiver, next.declaring_ty())?
-            .into_iter().map(|(binder, argument)| {
-                (binder, crate::resolve::substitute_method_type_variables(&argument, &receiver_arguments))
-            }).collect()
+    let substitutions = |declaring: &TypeDecl| {
+        if std::ptr::eq(declaring, receiver) {
+            Some(receiver_arguments.clone())
+        } else {
+            Some(source_ancestor_type_arguments(program, receiver, declaring)?
+                .into_iter().map(|(binder, argument)| {
+                    (binder, crate::resolve::substitute_method_type_variables(&argument, &receiver_arguments))
+                }).collect())
+        }
     };
+    let bindings = substitutions(next.declaring_ty())?;
     let signature = signatures.method_signature(next.declaring_ty(), next.method())?;
     let signature = crate::shape_projection::specialize_source_method_signature(
         signature, next.method(), &bindings, representations,
@@ -446,16 +528,36 @@ pub(crate) fn source_view<'a>(
         let JavaType::Nullable(element) = &item.java_ty else { return None; };
         let mut present = item.clone();
         present.java_ty = element.as_ref().clone();
-        if result.java_ty != present.java_ty || physical(result) != physical(&present) {
+        let effective = EffectiveFacts::new(facts);
+        let same_original_box = effective.native_boxed_number_primitive(&result.java_ty)
+            .is_some_and(|primitive| effective.native_boxed_number_primitive(&present.java_ty) == Some(primitive));
+        if (result.java_ty != present.java_ty && !same_original_box)
+            || physical(result) != physical(&present)
+        {
             return None;
         }
         true
+    };
+    let bulk = match select_instance_operation(receiver, &inherited, |method| is_bulk_override(method, facts)) {
+        Some(operation) => {
+            let signature = signatures.method_signature(operation.declaring_ty(), operation.method())?;
+            let signature = crate::shape_projection::specialize_source_method_signature(
+                signature, operation.method(), &substitutions(operation.declaring_ty())?, representations,
+            );
+            let [action] = signature.params() else { return None; };
+            let expected = physical(&RustSlotShape::for_storage(nullable_action_type(item.java_ty.clone())));
+            if physical(action.shape()) != expected { return None; }
+            let RustType::Option(action_type) = expected else { return None; };
+            Some((operation, crate::emit::emit_type(&action_type), item.optional_element_type().is_some()))
+        }
+        None => None,
     };
     Some(SourceIteratorPlan {
         placement,
         has_next,
         next,
         remove,
+        bulk,
         next_wraps_some,
     })
 }
@@ -490,13 +592,45 @@ pub(crate) fn render_owning_view(
     let constructor = format!(
         "JavaIterator::new_live(move || {has_next}, move || {next}, move || {remove})",
     );
+    let constructor = if let Some((operation, action_type, optional_item)) = &plan.bulk {
+        let name = operation.rust_name();
+        let invocation = if plan.placement.interior_mutable() {
+            format!("{owner}::{name}_with_outer(std::clone::Clone::clone(&__java_bulk_source), action)")
+        } else {
+            format!("__java_bulk_source.{name}(action)")
+        };
+        let body = if returns_result(operation) { invocation } else { format!("Ok({invocation})") };
+        let accept = if *optional_item {
+            "action.accept_result(item)"
+        } else {
+            "match item { Some(item) => action.accept_result(item), None => action.accept_null_result() }"
+        };
+        format!("{{ let __java_bulk_source = std::clone::Clone::clone(&__java_remove_source); \
+            {constructor}.with_bulk(move |action| {{ \
+                let action = action.map(|action| {{ \
+                    let identity = action.identity(); \
+                    let original = action.original_reference(); \
+                    if let Ok(original) = original.downcast::<{action_type}>() {{ return *original; }} \
+                    let original = action.clone(); \
+                    <{action_type}>::from_shared_fallible_fn(move |item| {accept}) \
+                        .with_java_reference_identity(identity)
+                        .with_java_original_reference(move || original.original_reference()) \
+                }}); \
+                {body} \
+            }}) }}")
+    } else {
+        constructor
+    };
+    let pointer = if plan.placement.sync() { "std::sync::Arc" } else { "std::rc::Rc" };
+    let identity = format!("let __java_source_identity = {pointer}::as_ptr(&__java_source).cast(); ");
     let (birth, constructed) = original_binary.map_or_else(
-        || (String::new(), constructor.clone()),
+        || (identity.clone(), format!(
+            "JavaIterator::with_retained_source_identity({constructor}, __java_source_identity)"
+        )),
         |binary| {
-            let pointer = if plan.placement.sync() { "std::sync::Arc" } else { "std::rc::Rc" };
             (format!(
-                "let __java_iterator_original = JavaIteratorOriginalReference::from_source(\
-                 std::clone::Clone::clone(&__java_source), {pointer}::as_ptr(&__java_source).cast(), {binary:?}); "
+                "{identity}let __java_iterator_original = JavaIteratorOriginalReference::from_source(\
+                 std::clone::Clone::clone(&__java_source), __java_source_identity, {binary:?}); "
             ), format!("JavaIterator::with_original_reference({constructor}, __java_iterator_original)"))
         },
     );
@@ -515,11 +649,18 @@ fn select_operation<'a>(
     inherited: &[InheritedInstanceMethodRef<'a>],
     name: &str,
 ) -> Option<InheritedInstanceMethodRef<'a>> {
-    let same_slot = |method: &MethodDecl| {
+    select_instance_operation(receiver, inherited, |method| {
         method.name == name
             && method.params.is_empty()
             && !method.modifiers.contains(&Modifier::Static)
-    };
+    })
+}
+
+fn select_instance_operation<'a>(
+    receiver: &'a TypeDecl,
+    inherited: &[InheritedInstanceMethodRef<'a>],
+    same_slot: impl Fn(&MethodDecl) -> bool,
+) -> Option<InheritedInstanceMethodRef<'a>> {
     let mut declared = receiver.members.iter().filter_map(|member| match member {
         Member::Method(method) if same_slot(method) => Some(method),
         _ => None,

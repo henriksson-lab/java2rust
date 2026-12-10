@@ -1020,8 +1020,12 @@ pub fn rust_type_for_slot_with_effective_facts(
 fn native_consumer_write_slot_rust_type(
     shape:&RustSlotShape,facts:&FactSet,representations:&RepresentationPlan,mut render:impl FnMut(&RustSlotShape)->RustType,
 )->Option<RustType>{
-    if !matches!(shape.view,ViewShape::NativeConsumerWrite(_)){return None;}
-    let Some(item)=crate::java_consumer_write::input_shape_structural(shape,facts,representations) else {
+    let item = match shape.view {
+        ViewShape::NativeConsumerWrite(_) => crate::java_consumer_write::input_shape_structural(shape,facts,representations),
+        ViewShape::IteratorBulkConsumer(_) => crate::java_iterator_plan::bulk_consumer_input(shape,facts,representations),
+        _ => return None,
+    };
+    let Some(item)=item else {
         return Some(RustType::Named("compile_error!(\"unproved native Consumer WRITE view\")".into()));
     };
     let carrier=rust_generic_type("Consumer",vec![render(&item)]);

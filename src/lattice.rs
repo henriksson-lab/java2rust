@@ -56,7 +56,8 @@ pub(crate) fn view_lattice_rank(requirement: &ViewShape) -> u8 {
         ViewShape::Native => 50,
         // Unequal opaque receipts remain rejected by RankedLatticeJoin;
         // this ordering does not combine or manufacture their authority.
-        ViewShape::NativeConsumerWrite(_) | ViewShape::SourceSpliteratorWrite(_) => 65,
+        ViewShape::NativeConsumerWrite(_) | ViewShape::IteratorBulkConsumer(_)
+        | ViewShape::SourceSpliteratorWrite(_) => 65,
         ViewShape::JavaSemanticHash => 55,
         ViewShape::CheckedHashMap => 58,
         ViewShape::ListInterface | ViewShape::ReferenceArray => 60,

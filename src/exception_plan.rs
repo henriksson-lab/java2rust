@@ -81,6 +81,7 @@ pub enum FallibilityReason {
     /// Checked native Spliterator operations can reject null receivers,
     /// actions or provider callbacks; they need no fabricated SOURCE callee.
     NativeSpliteratorCallThrow,
+    NativeIteratorBulkCallThrow,
     NativeChecksumCallThrow,
     NativePublicMethodReflectionThrow,
     NativeMonitorWaitThrow,
@@ -849,6 +850,35 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
                     let entry = callables.entry(CallableKey::source_method_for_type(owner, method)).or_default();
                     entry.returns_result = true;
                     entry.reasons.push(FallibilityReason::NativeMonitorWaitThrow);
+                }
+            }
+        }
+    }
+    if !representations.is_some_and(|plan| plan.world_plan().is_jvm())
+        && let Some(scope) = prepared.and_then(|prepared| prepared.constructor_body_scope(program).ok().flatten())
+    {
+        for declaration in crate::original_java_authority::source_declaration_sites(program) {
+            let owner = declaration.owner();
+            let expression = |expr: &Expr, _: &crate::expr_shape::ShapeEnv| {
+                let mut selected = false;
+                crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |expr| {
+                    selected |= crate::java_iterator_plan::authenticated_bulk_call(owner, expr, &scope, facts);
+                });
+                selected
+            };
+            let effect = ExpressionEffect {
+                expression: &expression,
+                handles: &|types| catches_intrinsic_exception(types, "Throwable"),
+                learn: None,
+            };
+            for member in &owner.members {
+                let Member::Method(method) = member else { continue; };
+                if method.body.as_ref().is_some_and(|body| block_has_unhandled_expression_effect(
+                    body, &crate::expr_shape::ShapeEnv::new(), &effect,
+                )) {
+                    let entry = callables.entry(CallableKey::source_method_for_type(owner, method)).or_default();
+                    entry.returns_result = true;
+                    entry.reasons.push(FallibilityReason::NativeIteratorBulkCallThrow);
                 }
             }
         }

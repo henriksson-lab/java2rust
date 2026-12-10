@@ -51,6 +51,8 @@ pub enum ViewShape {
     Native,
     /// Opaque selected source-protocol input-only native Consumer carrier.
     NativeConsumerWrite(Box<crate::java_consumer_write::NativeConsumerWriteWitness>),
+    /// Checked input-only Consumer parameter on an original Iterator override.
+    IteratorBulkConsumer(Box<crate::java_iterator_plan::IteratorBulkConsumerWitness>),
     /// Opaque internal recursive source split ABI; not a public destination receipt.
     SourceSpliteratorWrite(Box<crate::java_consumer_write::SourceSpliteratorWriteWitness>),
     /// Certified physical platform-base value, separate from Charset references.

@@ -264,6 +264,9 @@ pub(crate) fn retained_native_functional_input_shapes(
     if matches!(parent.view,crate::slot_shape::ViewShape::NativeConsumerWrite(_)) {
         return Some(vec![crate::java_consumer_write::input_shape_structural(parent,facts,representations)?]);
     }
+    if matches!(parent.view,crate::slot_shape::ViewShape::IteratorBulkConsumer(_)) {
+        return Some(vec![crate::java_iterator_plan::bulk_consumer_input(parent,facts,representations)?]);
+    }
     let effective=EffectiveFacts::new(facts);
     let ty=crate::types::without_nullable(&parent.java_ty);
     let sam=effective.native_functional_carrier(ty)?;

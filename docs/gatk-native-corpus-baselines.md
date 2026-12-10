@@ -413,6 +413,40 @@ PeekableIterator rows. The pinned CloseAtEndIterator emits independent
 nullable constructor slots and checked hasNext, next, remove and close
 calls. This replay still fails Cargo check at the bulk Consumer calls.
 
+A subsequent frozen build compiles the exact packet with checked bulk
+dispatch. A Native host supplies the delegate and closer references and
+matches all eleven Java 17 rows with empty stderr. The exact packet
+retains the original nullable callback through an override and lets
+the default Iterator implementation perform its own null check. The
+stock ArrayList cursor runtime separately matches Java 17 during removal
+from inside the callback, including the cleared null slot, at
+`36a96cfe71880a80113b45a0b0c336da19b14643dd084837521e6122fce1d873`.
+The same Native probe checks that a callback failure leaves the first item
+available to the next call.
+
+A later frozen build also translates the Java delegate and its caller.
+The named and inline source conversions both match the five Java rows at
+`8915654c2e043cecd8e1c7afc1e08d4d771e36740e8ecbd3aa290ef738ced079`
+with empty stderr. These cover identity across repeated iterator upcasts,
+null Consumer forwarding, checked `Consumer<Number>` dispatch, checked
+exception identity and one close after the delegate reports exhaustion.
+The same producer preserves all eleven exact CloseAtEndIterator rows,
+all ten PeekableIterator rows and all eight CompressedDataList rows.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `CloseAtEndIterator<T>` and `Iterator<T>` binding | Executable class with a checked erased iterator view and source generic metadata |
+| `iterator` and `closeable` | Retained, independently nullable reference fields |
+| `CloseAtEndIterator(Iterator<T>, AutoCloseable)` | Executable constructor retaining the two references |
+| `hasNext()` | Checked delegate call, followed by checked close on exhaustion |
+| `next()` and `remove()` | Checked delegate calls with original throwable propagation |
+| `forEachRemaining(Consumer<? super T>)` | Checked delegate bulk dispatch with a nullable Consumer view |
+
+Native callers supply compiled iterator, Consumer and AutoCloseable
+implementations or compatible Native host carriers. Constructor arguments
+and bulk callbacks cannot execute an implementation supplied after
+translation as untranslated Java bytecode.
+
 ### HTSJDK Lazy
 
 The authenticated production baseline compiles. Its constructor

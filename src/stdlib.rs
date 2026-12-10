@@ -10872,8 +10872,45 @@ impl JavaIteratorOriginalReference {
     pub fn binary(&self) -> &'static str { self.binary }
 }
 
+/// An owning view of the original Consumer, independent of any emitted
+/// facade's generic parameters.
+pub struct JavaIteratorAction<T> {
+    accept: std::rc::Rc<dyn Fn(T) -> Result<(), JavaException>>,
+    original: std::rc::Rc<dyn Fn() -> Box<dyn std::any::Any>>,
+    identity: *const (),
+    accept_null: std::rc::Rc<dyn Fn() -> Result<(), JavaException>>,
+}
+
+impl<T> Clone for JavaIteratorAction<T> {
+    fn clone(&self) -> Self {
+        Self { accept: self.accept.clone(), original: self.original.clone(),
+            identity: self.identity, accept_null: self.accept_null.clone() }
+    }
+}
+
+impl<T> JavaIteratorAction<T> {
+    pub fn from_reference(
+        accept: impl Fn(T) -> Result<(), JavaException> + 'static,
+        accept_null: impl Fn() -> Result<(), JavaException> + 'static,
+        original: impl Fn() -> Box<dyn std::any::Any> + 'static,
+        identity: *const (),
+    ) -> Self {
+        Self { accept: std::rc::Rc::new(accept), original: std::rc::Rc::new(original),
+            identity, accept_null: std::rc::Rc::new(accept_null) }
+    }
+
+    pub fn accept_result(&self, value: T) -> Result<(), JavaException> { (self.accept)(value) }
+    pub fn accept_null_result(&self) -> Result<(), JavaException> { (self.accept_null)() }
+    pub fn original_reference(&self) -> Box<dyn std::any::Any> { (self.original)() }
+    pub fn identity(&self) -> *const () { self.identity }
+}
+
+type JavaIteratorBulkOperation<T> =
+    std::rc::Rc<dyn Fn(Option<JavaIteratorAction<T>>) -> Result<(), JavaException>>;
+
 pub struct JavaIterator<T> {
     original: Option<JavaIteratorOriginalReference>,
+    source_identity: Option<*const ()>,
     state: std::rc::Rc<std::cell::RefCell<JavaIteratorState<T>>>,
 }
 
@@ -10888,6 +10925,7 @@ struct JavaIteratorState<T> {
     live_has_next: Option<std::rc::Rc<dyn std::ops::Fn() -> Result<bool, JavaException>>>,
     live_next: Option<std::rc::Rc<dyn std::ops::Fn() -> Result<T, JavaException>>>,
     live_remove: Option<std::rc::Rc<dyn std::ops::Fn() -> Result<(), JavaException>>>,
+    live_bulk: Option<JavaIteratorBulkOperation<T>>,
 }
 
 impl<T: std::fmt::Debug> std::fmt::Debug for JavaIterator<T> {
@@ -10901,7 +10939,9 @@ impl<T: std::fmt::Debug> std::fmt::Debug for JavaIterator<T> {
     }
 }
 impl<T> Clone for JavaIterator<T> {
-    fn clone(&self) -> Self { Self { original: self.original.clone(), state: self.state.clone() } }
+    fn clone(&self) -> Self {
+        Self { original: self.original.clone(), source_identity: self.source_identity, state: self.state.clone() }
+    }
 }
 impl<T> PartialEq for JavaIterator<T> {
     fn eq(&self, other: &Self) -> bool { self.identity() == other.identity() }
@@ -10934,14 +10974,17 @@ impl<T> Iterator for JavaIterator<T> {
 }
 impl<T> JavaIterator<T> {
     pub fn with_original_reference(mut self, original: JavaIteratorOriginalReference) -> Self {
+        self.source_identity = Some(original.identity());
         self.original = Some(original);
+        self
+    }
+    pub fn with_retained_source_identity(mut self, identity: *const ()) -> Self {
+        self.source_identity = Some(identity);
         self
     }
     pub fn original_reference(&self) -> Option<&JavaIteratorOriginalReference> { self.original.as_ref() }
     pub fn identity(&self) -> *const () {
-        self.original_reference().map_or_else(
-            || std::rc::Rc::as_ptr(&self.state).cast(), JavaIteratorOriginalReference::identity,
-        )
+        self.source_identity.unwrap_or_else(|| std::rc::Rc::as_ptr(&self.state).cast())
     }
 
     /// Keep checked failures as items and fuse after exhaustion or failure.
@@ -10964,10 +11007,10 @@ impl<T> JavaIterator<T> {
 fn java_iterator_methods_runtime_support() -> &'static str {
     r#"impl<T> JavaIterator<T> {
     pub fn new<I: IntoIterator<Item = T>>(items: I) -> JavaIterator<T> {
-        Self { original: None, state: std::rc::Rc::new(std::cell::RefCell::new(JavaIteratorState {
+        Self { original: None, source_identity: None, state: std::rc::Rc::new(std::cell::RefCell::new(JavaIteratorState {
             items: items.into_iter().map(Some).collect(), index: 0, last_returned: None,
             removed_count: 0, can_remove: false, pending_remove: None, remove_callback: None,
-            live_has_next: None, live_next: None, live_remove: None,
+            live_has_next: None, live_next: None, live_remove: None, live_bulk: None,
         })) }
     }
     pub fn new_with_remove<I, F>(items: I, remove_callback: F) -> JavaIterator<T>
@@ -10989,6 +11032,12 @@ fn java_iterator_methods_runtime_support() -> &'static str {
             state.live_remove = Some(std::rc::Rc::new(remove));
         }
         iterator
+    }
+    pub fn with_bulk(
+        self, bulk: impl Fn(Option<JavaIteratorAction<T>>) -> Result<(), JavaException> + 'static,
+    ) -> Self {
+        self.state.borrow_mut().live_bulk = Some(std::rc::Rc::new(bulk));
+        self
     }
     pub fn has_next(&self) -> bool {
         self.has_next_result().unwrap_or_else(|ex| panic!("uncaught Java exception: {:?}", ex))
@@ -11062,6 +11111,48 @@ fn java_iterator_methods_runtime_support() -> &'static str {
     }
     pub fn for_each_remaining<F>(&mut self, mut f: F) where F: std::ops::FnMut(T) {
         while self.has_next() { f(self.next()); }
+    }
+    pub fn for_each_remaining_result(
+        &mut self, action: Option<JavaIteratorAction<T>>,
+    ) -> Result<(), JavaException> {
+        let bulk = self.state.borrow().live_bulk.clone();
+        if let Some(bulk) = bulk { return bulk(action); }
+        let action = action.ok_or_else(|| JavaException::from_constructor("NullPointerException", None, None))?;
+        while self.has_next_result()? {
+            action.accept_result(self.next_result()?)?;
+        }
+        Ok(())
+    }
+}
+
+impl<T: 'static> JavaIterator<T> {
+    /// Add a nullable result shell while retaining the original Java cursor.
+    /// A compiled bulk override and stateful removal still reach that cursor.
+    pub fn nullable_item_view(&self) -> JavaIterator<Option<T>> {
+        let has_next = self.clone();
+        let next = self.clone();
+        let remove = self.clone();
+        let bulk = self.clone();
+        let mut view = JavaIterator::new_live(
+            move || has_next.has_next_result(),
+            move || next.clone().next_result().map(Some),
+            move || remove.clone().remove_result(),
+        ).with_bulk(move |action| {
+            let action = action.map(|action| {
+                let present = action.clone();
+                let null = action.clone();
+                let identity = action.identity();
+                JavaIteratorAction::from_reference(
+                    move |item| present.accept_result(Some(item)),
+                    move || null.accept_null_result(),
+                    move || action.original_reference(),
+                    identity,
+                )
+            });
+            bulk.clone().for_each_remaining_result(action)
+        }).with_retained_source_identity(self.identity());
+        view.original = self.original.clone();
+        view
     }
 }"#
 }
@@ -11605,7 +11696,10 @@ where T0: 'static, B: JavaNativeCollectionBacking<T0> + 'static,
       H: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T0, B>> + 'static,
 {
             let index = std::rc::Rc::new(std::cell::Cell::new(0usize));
-            let (length, changes) = source.java_read(|source| (source.len(), source.modification_count()));
+            let (length, changes, array_list) = source.java_read(|source| (
+                source.len(), source.modification_count(),
+                source.sort_policy == JavaNativeListSortPolicy::ArrayList,
+            ));
             let limit = std::rc::Rc::new(std::cell::Cell::new(length));
             let last = std::rc::Rc::new(std::cell::Cell::new(None::<usize>));
             let expected = std::rc::Rc::new(std::cell::Cell::new(changes));
@@ -11617,7 +11711,11 @@ where T0: 'static, B: JavaNativeCollectionBacking<T0> + 'static,
             let next_last = last.clone();
             let next_expected = expected.clone();
             let remove_source = source.clone();
-            Ok(JavaIterator::new_live(
+            let bulk_source = source.clone();
+            let bulk_index = index.clone();
+            let bulk_last = last.clone();
+            let bulk_expected = expected.clone();
+            let iterator = JavaIterator::new_live(
                 move || has_source.java_read(|source| {
                     // ArrayList compares cursor with current size; set
                     // iterators retain their discovered next-node state.
@@ -11647,7 +11745,38 @@ where T0: 'static, B: JavaNativeCollectionBacking<T0> + 'static,
                     expected.set(source.modification_count());
                     Ok(())
                 }),
-            ))
+            );
+            if !array_list { return Ok(iterator); }
+            Ok(iterator.with_bulk(move |action| {
+                let action = action.ok_or_else(|| JavaException::from_constructor("NullPointerException", None, None))?;
+                let length = bulk_source.java_read(|source| source.len());
+                let mut position = bulk_index.get();
+                if position >= length { return Ok(()); }
+                // ArrayList.Itr commits its local cursor only after traversal.
+                // A throwing action leaves the fields as set by the last
+                // successful ordinary cursor operation (including reentry).
+                while position < length {
+                    let value = bulk_source.java_read(|source| {
+                        if source.modification_count() != bulk_expected.get() { return None; }
+                        // The Java loop keeps its original size. A removal
+                        // through this cursor refreshes expectedModCount and
+                        // may expose a cleared, null backing slot past size.
+                        Some(source.get_with_copy(position, copy))
+                    });
+                    let Some(value) = value else { break; };
+                    match value {
+                        Some(value) => action.accept_result(value)?,
+                        None => action.accept_null_result()?,
+                    }
+                    position += 1;
+                }
+                bulk_index.set(position);
+                bulk_last.set(position.checked_sub(1));
+                if bulk_source.java_read(|source| source.modification_count()) != bulk_expected.get() {
+                    return Err(JavaException::from_constructor("ConcurrentModificationException", None, None));
+                }
+                Ok(())
+            }))
 }"#
 }
 
@@ -22268,6 +22397,7 @@ impl<T: Clone + JavaHashCode + 'static> JavaHashCode
         Ok(hash)
     }
 }
+
 "#
 }
 

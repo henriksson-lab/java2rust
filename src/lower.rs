@@ -42448,6 +42448,9 @@ fn lower_expr_with_refinements(
     if let Some((value, _)) = retained_iterator_field::lower(expr, env, ctx) {
         return value;
     }
+    if let Some((value, _)) = retained_iterator_field::lower_bulk(expr, env, ctx, refinements) {
+        return value;
+    }
 
     if let Some(value) = native_boolean_value::lower(expr, env, ctx, refinements) {
         return value;
@@ -63911,6 +63914,39 @@ fn lower_source_iterator_argument_for_slot(
     let actual_ty = actual
         .optional_element_type()
         .unwrap_or_else(|| actual.java_ty.clone());
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    if let (Some(actual_item), Some(target_item)) = (
+        effective.native_cursor_element_type(&actual_ty),
+        effective.native_cursor_element_type(&target_ty),
+    ) && let Some(target_item) = crate::types::optional_element_type(&target_item)
+        && crate::types::optional_element_type(&actual_item).is_none()
+        && (actual_item == target_item
+            || effective.native_boxed_number_primitive(&actual_item).is_some_and(|primitive|
+                effective.native_boxed_number_primitive(&target_item) == Some(primitive)))
+        && rust_type_for_slot_with_facts_and_representations(
+            &RustSlotShape::for_storage(actual_item), ctx.facts, ctx.representations)
+            == rust_type_for_slot_with_facts_and_representations(
+                &RustSlotShape::for_storage(target_item), ctx.facts, ctx.representations)
+    {
+        let value = lower_expr(arg, env, ctx);
+        let value = apply_result_propagation_policy_from_ctx(value, arg, env, ctx);
+        let optional = actual.optional_element_type().is_some();
+        let value = if optional {
+            receiver_method_call_projection_exact(
+                receiver_method_call_projection_exact(value, "as_ref", vec![]), "map",
+                vec![RustExpr::raw_leaf("|cursor| cursor.nullable_item_view()")],
+            )
+        } else {
+            receiver_method_call_projection_exact(value, "nullable_item_view", vec![])
+        };
+        let mut produced = target.clone();
+        produced.java_ty = if optional {
+            crate::types::nullable_java_type(target_ty)
+        } else {
+            target_ty
+        };
+        return Some(apply_expr_to_slot_via_plan(value, produced, slot, ctx.facts));
+    }
     let actual_name = concrete_java_type_name(&actual_ty)?;
     find_context_type_decl_by_erased_name(ctx, actual_name)?;
     if !source_or_jdk_subtype_reaches_in_lower_ctx(actual_name, target_name, ctx) {
@@ -97806,6 +97842,10 @@ fn lower_expr_for_slot_with_refinements(
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     if let Some((value, actual)) = retained_iterator_field::lower(expr, env, ctx) {
+        let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = retained_iterator_field::lower_bulk(expr, env, ctx, refinements) {
         let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
