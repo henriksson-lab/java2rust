@@ -557,8 +557,7 @@ and inherited Throwable display.
 The frozen build reports an unresolved `java.util.Iterator`
 initialization dependency. The generated owner already has methods for
 the base algorithm. The new platform initialization contract has a
-focused passing test. A replay with a compiled source child still needs
-to verify dispatch and state.
+focused passing test.
 
 The current Native Iterator adapter selects methods declared directly on
 the concrete class. The Java probe's child declares only `advance()`,
@@ -572,6 +571,16 @@ advance calls.
 The original calls and exception paths are covered by the matching Java
 oracle runs at
 `797a7a8ca15c10aa8566eb2b6cedbdf389da0553e481046cf157e3b3d57e49d7`.
+
+The diagnostic candidate generated a live Iterator adapter over the
+compiled child and authorized the inherited no-argument exception
+constructor at its original source site. The generated crate passed
+Cargo check. Its standalone Native execution reproduced all eight
+Java rows at the digest above with empty stderr. The pipeline still
+reports `observable_alias` on the Iterator view and
+`unsupported_inheritance` on the child. Those diagnostics need to
+account for the retained adapter and the verified inheritance routes
+before the packet can pass the full translation gate.
 
 ### HTSJDK ListMap
 

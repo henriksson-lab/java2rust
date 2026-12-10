@@ -41,11 +41,33 @@ fn matches_emitting_frame(context:&OriginalExecutableContext,expr:&Expr,owner:&T
         (Some(left),Some(right))=>crate::original_java_authority::exact_block_image(left,right),
         (None,None)=>true,_=>false,
     };
-    let actual_member=ctx.current_method_decl.is_some_and(|emitting|owner.members.iter().any(|member|
+    let direct_member=ctx.current_method_decl.is_some_and(|emitting|owner.members.iter().any(|member|
         matches!(member,Member::Method(actual) if actual==emitting && body_matches(&actual.body,&emitting.body))))
         ||ctx.current_constructor_decl.is_some_and(|emitting|owner.members.iter().any(|member|
             matches!(member,Member::Constructor(actual) if actual==emitting && body_matches(&actual.body,&emitting.body))));
-    actual_member && matches!(context,OriginalExecutableContext::NamedCallable(actual)
+    let inherited_member = ctx.lowering_inherited_method_body
+        && ctx.current_inherited_method_decl.is_some_and(|declaration| {
+            // Inherited emission specializes the callable's types. Join its
+            // unchanged constructor site to the original declaring method
+            // used to produce that frame.
+            if !owner.members.iter().any(|member| matches!(member,
+                Member::Method(actual) if actual == declaration
+                    && body_matches(&actual.body, &declaration.body)))
+            {
+                return false;
+            }
+            let Some(body) = ctx.current_method_decl.and_then(|method| method.body.as_ref()) else {
+                return false;
+            };
+            let mut occurrences = 0;
+            crate::semantic_analysis::walk_block_exprs(body, &mut |candidate| {
+                if crate::original_java_authority::exact_expr_image(candidate, expr) {
+                    occurrences += 1;
+                }
+            });
+            occurrences == 1
+        });
+    (direct_member || inherited_member) && matches!(context,OriginalExecutableContext::NamedCallable(actual)
         if method.or(constructor)==Some(actual))
 }
 

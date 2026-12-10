@@ -526,6 +526,8 @@ struct LowerCtx<'a> {
     anonymous_receiver: Option<(&'a JavaType, &'a [&'a MethodDecl])>,
     current_method: Option<&'a str>,
     current_method_decl: Option<&'a MethodDecl>,
+    /// Original declaration whose body is specialized in this inherited frame.
+    current_inherited_method_decl: Option<&'a MethodDecl>,
     /// Selected lexical implementation identity for callback/body contracts;
     /// the concrete receiver still owns virtual calls made inside the body.
     current_method_contract: Option<crate::item_assembly::MethodEmissionContract<'a>>,
@@ -1341,6 +1343,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         current_method: None,
         current_method_decl: None,
         current_method_contract: None,
+        current_inherited_method_decl: None,
         current_constructor: None,
         current_constructor_decl: None,
         constructor_return_signal_only: false,
@@ -7702,6 +7705,7 @@ fn interface_default_trait_method_item(
         current_method: Some(&method.name),
         current_method_decl: Some(method),
         current_method_contract: None,
+        current_inherited_method_decl: None,
         current_constructor: None,
         current_constructor_decl: None,
         current_receiver: Some(if method.modifiers.contains(&Modifier::Static) {
@@ -12298,6 +12302,7 @@ fn lower_implicit_default_constructor(
         current_method: None,
         current_method_decl: None,
         current_method_contract: None,
+        current_inherited_method_decl: None,
         current_constructor: Some("new"),
         current_constructor_decl: None,
         constructor_frame_owner: Some(ty),
@@ -12522,6 +12527,7 @@ fn lower_constructor(
         current_method: None,
         current_method_decl: None,
         current_method_contract: None,
+        current_inherited_method_decl: None,
         current_constructor: Some(ctor.rust_name.as_deref().unwrap_or("new")),
         current_constructor_decl: Some(ctor),
         constructor_frame_owner: Some(ty),
@@ -18710,6 +18716,7 @@ fn lower_delegated_constructor_trailing_stmts(
             let inherited = ctx.constructor_frame_owner.is_some_and(|actual| !std::ptr::eq(actual, *owner));
             let initializer_ctx = LowerCtx {
                 current_method_decl: Some(frame), current_method_contract: None,
+                current_inherited_method_decl: None,
                 current_constructor_decl: None, current_local_shapes: signature.locals(),
                 current_initializer_type_scope:Some(InitializerLowerTypeScope{owner,frame,proof:scope}),
                 lowering_inherited_method_body: inherited,
@@ -20192,6 +20199,7 @@ fn lower_method_with_exception_owner(
                 && method.params.is_empty() && method.type_params.is_empty())
             .map(|_|exception_ty),
         current_method_contract: contract,
+        current_inherited_method_decl: (ty.name != exception_ty.name).then_some(exception_method),
         current_constructor: None,
         current_constructor_decl: None,
         current_receiver: Some(method_signature.receiver()),
@@ -90155,6 +90163,7 @@ fn lower_anonymous_source_class_override_method(
         current_method: Some(&method.name),
         current_method_decl: Some(method),
         current_method_contract: None,
+        current_inherited_method_decl: None,
         current_local_shapes: &[],
         current_stmt: None,
         current_constructor: None,
@@ -90285,6 +90294,7 @@ fn lower_anonymous_source_class_helper_method(
         current_method: Some(&method.name),
         current_method_decl: Some(method),
         current_method_contract: None,
+        current_inherited_method_decl: None,
         current_local_shapes: &[],
         current_stmt: None,
         current_constructor: None,
@@ -104501,36 +104511,60 @@ fn lower_source_iterator_implementor_adapter(
         return None;
     }
     let actual_decl = find_context_type_decl_by_erased_name(ctx, actual_name)?;
-    let (has_next, next, remove) = crate::stdlib::source_iterator_live_methods(actual_decl)?;
+    let find_operation = |java_name| {
+        source_current_instance_method_for_companion_call(
+            actual_decl, java_name, None, None, 0, ctx,
+        )
+        .filter(|operation| operation.method.modifiers.contains(&Modifier::Public))
+    };
+    let has_next = find_operation("hasNext")?;
+    let next = find_operation("next")?;
+    let remove = find_operation("remove");
+    if !std::ptr::eq(next.declaring_owner, next.emitted_owner) {
+        // The adapter and its consumer must agree about the stored item,
+        // including a Java null returned by the inherited implementation.
+        let signature = source_implementation_signature_in_frame(
+            next.emitted_owner, next.declaring_owner, next.method, ctx,
+        )?;
+        let result = representation_aware_return_shape_for_body_lowering(signature.return_shape()?, ctx);
+        let item = crate::shape_projection::native_collection_stored_child_shape(
+            target, 0, ctx.facts, ctx.representations,
+        )?;
+        let physical = |shape| rust_type_for_slot_with_facts_and_representations(
+            shape, ctx.facts, ctx.representations,
+        );
+        if physical(&result) != physical(&item) {
+            return None;
+        }
+    }
     let placement = ctx.representations.storage_placement_for(actual_name);
     if !placement.shared() || !placement.is_implemented() {
         return None;
     }
     let owner = crate::java_naming::rust_name_for_java_named_type(actual_name);
-    let call = |binding: &str, method: &MethodDecl| {
-        let rust_name = crate::java_signature::source_method_rust_name(method);
-        if placement.interior_mutable() {
+    let result_call = |binding: &str, operation: &SourceCompanionMethod<'_>| {
+        let rust_name = &operation.rust_name;
+        let rendered = if placement.interior_mutable() {
             format!("{owner}::{rust_name}_with_outer(std::clone::Clone::clone(&{binding}))")
         } else {
             format!("{binding}.{rust_name}()")
-        }
-    };
-    let result_call = |binding: &str, method: &MethodDecl| {
-        let rust_name = crate::java_signature::source_method_rust_name(method);
-        let rendered = call(binding, method);
-        if source_method_identity_returns_result_with_exception_plan(actual_name, &rust_name, ctx) {
+        };
+        let exceptions = ctx.callable_analysis.method_exception_plan(
+            operation.declaring_owner, operation.method,
+        );
+        if exceptions.wrap_returns_in_result() {
             rendered
         } else {
             format!("Ok({rendered})")
         }
     };
-    let has_next_call = result_call("__java_iterator_has_source", has_next);
-    let next_call = result_call("__java_iterator_next_source", next);
+    let has_next_call = result_call("__java_iterator_has_source", &has_next);
+    let next_call = result_call("__java_iterator_next_source", &next);
     let remove_call = remove.map_or_else(
         || {
             "Err(JavaException::new(\"UnsupportedOperationException\", \"Java Iterator.remove is not supported\".to_string()))".to_string()
         },
-        |method| result_call("__java_iterator_remove_source", method),
+        |operation| result_call("__java_iterator_remove_source", &operation),
     );
     let source = runtime_fragments.render_expr(&apply_clone_projection(lowered_expr.clone()));
     // Constructor effects belong to the captured source expression. The live
@@ -145151,6 +145185,7 @@ class CallbackHolder {
             current_method: None,
             current_method_decl: None,
             current_method_contract: None,
+            current_inherited_method_decl: None,
             current_constructor: None,
             current_constructor_decl: None,
             current_receiver: None,
@@ -157838,6 +157873,7 @@ class NumericBox {
             current_method: None,
             current_method_decl: None,
             current_method_contract: None,
+            current_inherited_method_decl: None,
             current_constructor: None,
             current_constructor_decl: None,
             current_receiver: None,
