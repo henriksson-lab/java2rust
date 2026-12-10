@@ -15449,7 +15449,9 @@ fn checked_map_query_binders(
     };
     let collect = |expr: &Expr, env: &ShapeEnv| -> Option<()> {
         let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else { return None; };
-        let shape = crate::expr_shape::infer_expr_shape_with_context(receiver, env, context);
+        let tree = crate::native_checked_map_key_tree::operands(expr);
+        let map = tree.as_ref().map_or(receiver.as_ref(), |parts| parts.map);
+        let shape = crate::expr_shape::infer_expr_shape_with_context(map, env, context);
         if shape.view != ViewShape::CheckedHashMap { return None; }
         let facts = context.facts()?;
         if crate::call_plan::facade_abi_for_receiver_call(
@@ -15459,13 +15461,17 @@ fn checked_map_query_binders(
         {
             return None;
         }
-        let Some(CallTargetPlan::NativeCollectionMethod { method: operation, .. }) =
+        let mut uses_keys = tree.is_some();
+        if let Some(CallTargetPlan::NativeCollectionMethod { method: operation, .. }) =
             crate::call_plan::plan_native_collection_receiver_call_for_type(
-                receiver, name, Some(args), &shape.java_ty, env.type_env(),
-            ) else { return None; };
-        if matches!(operation, NativeCollectionMethod::MapGet
+                map, name, Some(args), &shape.java_ty, env.type_env(),
+            )
+        {
+            uses_keys |= matches!(operation, NativeCollectionMethod::MapGet
             | NativeCollectionMethod::MapGetOrDefault | NativeCollectionMethod::MapContainsKey
-            | NativeCollectionMethod::MapInsert)
+            | NativeCollectionMethod::MapInsert);
+        }
+        if uses_keys
             && let Some(key) = RustSlotShape::native_child_type_at_path(&shape.java_ty, &[0])
             && let JavaType::Named { name, args } = crate::types::without_nullable(&key)
             && args.is_empty() && (owner.type_params.contains(name) || method.type_params.contains(name))

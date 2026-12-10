@@ -1835,6 +1835,14 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedHashMap) {
         file.items.push(RustItem::Raw(include_str!("java_checked_hash_map.rs").into()));
     }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedReferenceSort)
+        || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedMapKeyTree)
+    {
+        file.items.push(RustItem::Raw(include_str!("java_natural_reference_order.rs").into()));
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedMapKeyTree) {
+        file.items.push(RustItem::Raw(include_str!("java_checked_map_key_tree.rs").into()));
+    }
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedReferenceSort) {
         file.items.push(RustItem::Raw(include_str!("java_reference_array_sort.rs").into()));
     }

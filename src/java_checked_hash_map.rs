@@ -20,6 +20,12 @@ impl JavaCheckedHashMapKey for JavaString {
     }
 }
 
+impl JavaCheckedHashMapKey for JavaBoxedInteger {
+    fn java_map_comparable_result(&self, other: &Self) -> Result<Option<i32>, JavaException> {
+        Ok(Some(self.primitive_value().cmp(&other.primitive_value()) as i32))
+    }
+}
+
 type JavaCheckedMapLink = Option<usize>;
 
 #[derive(Clone, Copy, Default)]
@@ -169,6 +175,21 @@ struct JavaCheckedMapState<K, V> {
     bins: Vec<JavaCheckedMapBin>,
     size: usize,
     revision: usize,
+    // Java HashIterator observes structural commits only. The internal
+    // revision also rejects unsupported writes during active map callbacks.
+    structural_mod_count: i32,
+}
+
+impl<K, V> JavaCheckedMapState<K, V> {
+    fn queue_next_key_bin(&self, next_bin: &mut usize) -> Option<(usize, usize, usize)> {
+        let remaining = self.bins.get(*next_bin..)?;
+        let (offset, id) = remaining.iter().enumerate().find_map(|(offset, bin)| {
+            bin.order.first().copied().map(|id| (offset, id))
+        })?;
+        let bucket = *next_bin + offset;
+        *next_bin = bucket + 1;
+        Some((bucket, 0, id))
+    }
 }
 
 /// The native local allocation for a checked typed HashMap. Cloning the
@@ -195,6 +216,7 @@ impl<K, V> JavaCheckedHashMap<K, V> {
                 bins: Vec::new(),
                 size: 0,
                 revision: 0,
+                structural_mod_count: 0,
             },
         )))
     }
@@ -205,6 +227,62 @@ impl<K, V> JavaCheckedHashMap<K, V> {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    pub fn key_array_headers_result(&self) -> Result<Vec<Option<JavaErasedValue>>, JavaException> {
+        let state = self.0.borrow();
+        let mut keys = vec![None; state.size];
+        if state.size != 0 {
+            for (index, &id) in state.bins.iter().flat_map(|bin| &bin.order).enumerate() {
+                let destination = keys.get_mut(index).ok_or_else(|| JavaException::new(
+                    "ArrayIndexOutOfBoundsException",
+                    format!("Index {index} out of bounds for length {}", state.size),
+                ))?;
+                *destination = state.entries[id].header.clone();
+            }
+        }
+        Ok(keys)
+    }
+
+    /// KeySet iteration for immediate checked TreeSet(Collection) consumption.
+    /// A queued node advances through its chain before control reaches compareTo.
+    /// Keep the logical key header and release the table loan before the callback.
+    fn tree_set_key_results(
+        &self,
+    ) -> impl Iterator<Item = Result<(K, Option<JavaErasedValue>), JavaException>> + use<K, V>
+    where
+        K: Clone,
+    {
+        let map = self.clone();
+        let mut next_bin = 0;
+        let (expected, mut queued) = {
+            let state = map.0.borrow();
+            let next = if state.size == 0 {
+                None
+            } else {
+                state.queue_next_key_bin(&mut next_bin)
+            };
+            (state.structural_mod_count, next)
+        };
+        std::iter::from_fn(move || {
+            // addAll asks hasNext first. An exhausted cursor does not check
+            // modCount again, even if the last comparison changed the map.
+            let (bucket, position, id) = queued.take()?;
+            let state = map.0.borrow();
+            if state.structural_mod_count != expected {
+                return Some(Err(JavaException::from_open_cause_constructor("ConcurrentModificationException", None)));
+            }
+            let order = &state.bins[bucket].order;
+            assert_eq!(order.get(position), Some(&id),
+                "unsupported checked HashMap cursor: chain reordered without a structural commit");
+            // A failed initial treeification has already appended to this
+            // chain without committing modCount. Read the successor now.
+            queued = order.get(position + 1).copied()
+                .map(|next| (bucket, position + 1, next))
+                .or_else(|| state.queue_next_key_bin(&mut next_bin));
+            let entry = &state.entries[id];
+            Some(Ok((entry.key.clone(), entry.header.clone())))
+        })
     }
 
     /// Copy the original typed key headers in the current table traversal order.
@@ -758,6 +836,9 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
         }
         let grow = {
             let mut state = self.0.borrow_mut();
+            // Stock putVal commits modCount and size after the initial
+            // treeify attempt, before any size-triggered resize.
+            state.structural_mod_count = state.structural_mod_count.wrapping_add(1);
             state.size += 1;
             state.size > state.bins.len() * 3 / 4
         };

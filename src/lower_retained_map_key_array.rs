@@ -80,33 +80,38 @@ pub(super) fn lower(
         return None;
     }
     let parent = retained_semantic_map_shape(receiver, env, ctx)?;
-    if parent.view == ViewShape::CheckedHashMap || parent.native_allocation.sync() {
-        return None;
-    }
-    let key = native_collection_child_result_shape(&parent, 0, ctx)?;
-    let java = crate::types::without_nullable(&key.java_ty);
-    let generic = matches!(java, JavaType::Named { name, args } if args.is_empty()
-        && env.type_env().is_type_parameter_name(name)
-        && ctx.current_method_decl.zip(ctx.current_type)
-            .and_then(|(method, owner)| Some((find_preferred_emitted_context_type_by_key(ctx, owner)?, method)))
-            .is_some_and(|(owner, method)| ctx.signatures.requires_generic_list_query(owner, method, name)));
-    if !generic && !native_string_materialization_has_header(&key, ctx) {
+    if parent.native_allocation.sync() {
         return None;
     }
     let source = capture_retained_map_reference(receiver, &parent, env, ctx);
-    let keys = function_call_projection(
-        RustExpr::path(["java_native_map_keys_snapshot"]),
-        vec![
-            force_shared_borrow_projection(source),
-            retained_map_copy_callback(&key),
-        ],
-    );
+    use crate::runtime_support::RuntimeNeed;
+    let (keys, boxing, runtime) = if parent.view == ViewShape::CheckedHashMap {
+        let keys = receiver_method_call_projection_exact(source, "key_array_headers_result", vec![]);
+        (apply_result_value_policy_from_ctx(keys, ctx),
+            "|header| header.map(|header| Box::new(header) as Box<dyn std::any::Any>)",
+            RuntimeNeed::NativeCheckedHashMap)
+    } else {
+        let key = native_collection_child_result_shape(&parent, 0, ctx)?;
+        let java = crate::types::without_nullable(&key.java_ty);
+        let generic = matches!(java, JavaType::Named { name, args } if args.is_empty()
+            && env.type_env().is_type_parameter_name(name)
+            && ctx.current_method_decl.zip(ctx.current_type)
+                .and_then(|(method, owner)| Some((find_preferred_emitted_context_type_by_key(ctx, owner)?, method)))
+                .is_some_and(|(owner, method)| ctx.signatures.requires_generic_list_query(owner, method, name)));
+        if !generic && !native_string_materialization_has_header(&key, ctx) {
+            return None;
+        }
+        let keys = function_call_projection(
+            RustExpr::path(["java_native_map_keys_snapshot"]),
+            vec![force_shared_borrow_projection(source), retained_map_copy_callback(&key)],
+        );
+        (keys, "|key| JavaListQueryReference::into_list_query_header(key).map(|header| Box::new(header) as Box<dyn std::any::Any>)",
+            RuntimeNeed::ErasedObjectCore)
+    };
     let boxed = receiver_method_call_projection_exact(
         receiver_method_call_projection_exact(keys, "into_iter", vec![]),
         "map",
-        vec![RustExpr::raw_leaf(
-            "|key| JavaListQueryReference::into_list_query_header(key).map(|header| Box::new(header) as Box<dyn std::any::Any>)",
-        )],
+        vec![RustExpr::raw_leaf(boxing)],
     );
     let values = typed_collect_projection(boxed, "Vec<Option<Box<dyn std::any::Any>>>");
     let backing = RustSlotShape::for_storage(JavaType::Array(Box::new(
@@ -121,8 +126,6 @@ pub(super) fn lower(
         &Slot::Assignment(result.clone()),
         ctx,
     );
-    let need = crate::runtime_support::RuntimeNeeds::one(
-        crate::runtime_support::RuntimeNeed::ErasedObjectCore,
-    );
+    let need = crate::runtime_support::RuntimeNeeds::one(runtime);
     Some((need.preserve(value), result))
 }

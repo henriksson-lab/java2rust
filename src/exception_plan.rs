@@ -1157,11 +1157,12 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
                         op: BinaryOp::Add,
                         ..
                     }
-                ) || matches!(expr, Expr::New { ty, args, body: None, .. }
+                ) || crate::native_checked_map_key_tree::operands(expr).is_some()
+                    || matches!(expr, Expr::New { ty, args, body: None, .. }
                     if args.len() == 1 && crate::effective_facts::EffectiveFacts::new(facts)
                         .native_collection_requires_runtime_policy(ty))
                     || matches!(expr, Expr::Call { receiver: Some(_), name, .. }
-                    if matches!(name.as_str(), "get" | "getFirst" | "get_first" | "getLast" | "get_last" | "element" | "toArray" | "to_array" | "toString" | "to_string" | "valueOf" | "value_of" | "format" | "print" | "println" | "contains" | "indexOf" | "index_of")
+                    if matches!(name.as_str(), "get" | "getOrDefault" | "containsKey" | "getFirst" | "get_first" | "getLast" | "get_last" | "element" | "toArray" | "to_array" | "toString" | "to_string" | "valueOf" | "value_of" | "format" | "print" | "println" | "contains" | "indexOf" | "index_of")
                         || crate::stdlib::native_collection_method_name_mutates_receiver(name))
             },
             None,
@@ -3187,6 +3188,7 @@ fn block_has_unhandled_retained_native_effect(
     for thrown in [
         "UnsupportedOperationException",
         "IndexOutOfBoundsException",
+        "ArrayIndexOutOfBoundsException",
         "RuntimeException",
         "Throwable",
         "NoSuchElementException",
@@ -3254,8 +3256,16 @@ fn block_has_unhandled_retained_native_effect(
                 else {
                     return;
                 };
+                if thrown == "Throwable"
+                    && let Some(tree) = crate::native_checked_map_key_tree::operands(expr)
+                    && crate::expr_shape::infer_expr_shape_with_context(tree.map, env, ctx).view
+                        == crate::slot_shape::ViewShape::CheckedHashMap
+                {
+                    found = true;
+                    return;
+                }
                 let shape = crate::expr_shape::infer_expr_shape_with_context(receiver, env, ctx);
-                if thrown == "NullPointerException"
+                if matches!(thrown, "NullPointerException" | "ArrayIndexOutOfBoundsException")
                     && facts.original_object_equals_context.is_some()
                     && args.is_empty() && matches!(name.as_str(), "toArray" | "to_array")
                     && let Expr::Call { receiver: Some(map), name: view_name, args: view_args, .. } = receiver.as_ref()
@@ -3263,7 +3273,11 @@ fn block_has_unhandled_retained_native_effect(
                 {
                     let map_shape = crate::expr_shape::infer_expr_shape_with_context(map, env, ctx);
                     if map_shape.native_allocation.shared()
-                        && map_shape.optional_element_type().is_some()
+                        && match thrown {
+                            "NullPointerException" => map_shape.optional_element_type().is_some(),
+                            "ArrayIndexOutOfBoundsException" => map_shape.view == crate::slot_shape::ViewShape::CheckedHashMap,
+                            _ => false,
+                        }
                         && crate::effective_facts::EffectiveFacts::new(facts)
                             .retained_native_map_kind(&map_shape.java_ty).is_some()
                     {

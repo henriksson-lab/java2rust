@@ -1,5 +1,92 @@
 //! Calls on a published checked HashMap keep its own reference header.
 use super::*;
+use crate::original_java_authority::{ConstructorEdgeKind, ConstructorTargetOrigin, InvocationMode, ReceiverRole};
+
+pub(super) fn lower_sorted_keys(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    let tree = crate::native_checked_map_key_tree::operands(expr)?;
+    let parent = physical_call_value_shape(tree.map, env, ctx);
+    if parent.view != ViewShape::CheckedHashMap || parent.native_allocation.sync() {
+        return None;
+    }
+    let key = native_collection_child_result_shape(&parent, 0, ctx)?.optional_element_type()?;
+    let prepared = ctx.prepared_original_types?;
+    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    let context = native_charset_coders::context(expr, owner, ctx)?;
+    let default = crate::native_operation_backend::default_owner;
+    let selected = [ctx.support_local_type_program, ctx.program].into_iter().any(|program| {
+        let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return false; };
+        let Ok(Some(ctor)) = scope.new_selection_for_type(owner, tree.allocation) else {
+            return false;
+        };
+        let ctor = ctor.original_selection();
+        let constructor_is_stock = ctor.kind() == ConstructorEdgeKind::New
+            && ctor.context() == &context
+            && ctor.target_origin() == ConstructorTargetOrigin::Class
+            && ctor.target_binary_owner() == "java.util.TreeSet"
+            && ctor.target_module() == "java.base"
+            && ctor.declared_erasure_descriptor() == "(Ljava/util/Collection;)V"
+            && default("java.util.TreeSet", ctx.facts)
+            && crate::native_operation_backend::default_member("java.util.TreeSet", "new", 1,
+                &[JavaType::Named { name: "java.util.Collection".into(), args: vec![] }], ctx.facts);
+        let method_is_stock = |call, name, descriptor, allowed: &[&str]| {
+            scope.method_selection(owner, call).ok().flatten().is_some_and(|selected| {
+                let original = selected.original_selection();
+                let binary = original.target_binary_owner();
+                original.context() == &context
+                    && allowed.contains(&binary)
+                    && original.target_module() == "java.base"
+                    && original.target_origin() == "CLASS"
+                    && original.receiver_role() == ReceiverRole::Expression
+                    && matches!(original.invocation_mode(), InvocationMode::Virtual | InvocationMode::Interface)
+                    && original.java_name() == name
+                    && original.declared_erasure_descriptor() == descriptor
+                    && original.argument_descriptors().is_empty()
+                    && !original.declared_varargs()
+                    && default(binary, ctx.facts)
+                    && crate::native_operation_backend::default_member(binary, name, 0, &[], ctx.facts)
+            })
+        };
+        constructor_is_stock
+            && method_is_stock(tree.key_view, "keySet", "()Ljava/util/Set;",
+                &["java.util.Map", "java.util.HashMap"])
+            && method_is_stock(expr, "iterator", "()Ljava/util/Iterator;", &["java.util.TreeSet"])
+    });
+    if !selected {
+        return None;
+    }
+
+    let map = lower_expr_with_refinements(tree.map, env, ctx, refinements);
+    let map = materialize_current_self_handle_shared_field_receiver(tree.map, map, env, ctx);
+    let map = apply_result_propagation_policy_from_ctx(map, tree.map, env, ctx);
+    let map = clone_native_allocation_reference_for_evaluation(map, &parent);
+    let retained = env.fresh_local_name("__java_tree_set_source");
+    let source = if parent.optional_element_type().is_some() {
+        unwrap_required_java_value(RustExpr::Var(retained.clone()), ctx)
+    } else {
+        RustExpr::Var(retained.clone())
+    };
+    let value = function_call_projection(
+        RustExpr::path(["java_checked_map_sorted_key_iterator"]),
+        vec![force_shared_borrow_projection(source)],
+    );
+    let value = apply_result_value_policy_from_ctx(value, ctx);
+    let result = RustSlotShape::for_storage(JavaType::Named {
+        name: "java.util.Iterator".into(),
+        args: vec![key],
+    });
+    let need = crate::runtime_support::RuntimeNeeds::one(
+        crate::runtime_support::RuntimeNeed::NativeCheckedMapKeyTree,
+    );
+    Some((need.preserve(RustExpr::Block {
+        stmts: vec![ordered_assignment_let_stmt(&retained, map)],
+        tail: Some(Box::new(value)),
+    }), result))
+}
 
 pub(super) fn lower_field_birth(expr: &Expr, slot: &Slot, ctx: LowerCtx<'_>) -> Option<RustExpr> {
     let target = slot_target_shape(slot)?;
@@ -39,6 +126,9 @@ pub(super) fn lower(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<(RustExpr, RustSlotShape)> {
+    if let Some(tree) = lower_sorted_keys(expr, env, ctx, refinements) {
+        return Some(tree);
+    }
     let Expr::Call {
         receiver: Some(receiver),
         name,

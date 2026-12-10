@@ -819,6 +819,19 @@ stored null distinct from a missing key. All three rows match at
 The pinned protected field and its sorted-key cursor still need their own
 translation.
 
+A reduced generated package now builds a private natural `TreeSet` from a
+checked map's key view and returns its iterator. Its six Native rows match
+both Java 17 runs with empty stderr at
+`74d250dbd8f03c8ec6da3713adc401f8d34d0f5602646520d595a7d4511a9873`.
+The iterator keeps its sorted keys after later map updates and enforces
+Java removal rules. A separate Native runtime diagnostic matched six Java
+rows at `6abb12afab6b0eaa5e624080698d78fdf450f5154503d3febddc0b36a0ed7ed6`.
+It verifies pending and exhausted cursors, value replacement, preservation
+of a comparator exception, and a collision-chain append that Java can
+observe after treeification throws. The checked map's fresh `Object[]`
+also preserves Java's bounds failure in that last case. The packaged
+String and Integer array-sort probe still matches all five Java rows.
+
 | Original declaration | Current disposition |
 | --- | --- |
 | `CompressedDataList<T>` and derived no-argument constructor | Emitted source owner and default map allocation |
