@@ -15425,6 +15425,10 @@ impl SignaturePlan {
         self.generic_checked_map_keys.get(&MethodKey::source_method(owner, method))
             .is_some_and(|binders| binders.contains(binder))
     }
+
+    pub(crate) fn uses_checked_map_key_contract(&self) -> bool {
+        !self.generic_checked_map_keys.is_empty()
+    }
 }
 
 /// A checked counted cursor reads its captured map at construction and during

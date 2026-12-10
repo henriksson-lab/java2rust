@@ -91,6 +91,10 @@ impl RenderedFragment {
     pub(crate) fn static_text(text: impl Into<String>) -> Self {
         Self { text: text.into(), needs: RuntimeNeeds::default(), frame: None }
     }
+    pub(crate) fn requiring(mut self, need: RuntimeNeed) -> Self {
+        self.needs.extend(&RuntimeNeeds::one(need));
+        self
+    }
     pub(crate) fn map_text(mut self, f: impl FnOnce(String) -> String) -> Self {
         self.text = f(self.text); self
     }

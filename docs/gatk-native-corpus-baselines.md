@@ -879,11 +879,24 @@ anonymous constructor, `next()` and the factory that wires the callbacks.
 | `add(T)` and `add(T,int)` | Checked map presence test, count lookup and unboxing before replacement, or insertion with the new count |
 | `add(CompressedDataList<T>)` | Immediate checked entry traversal with alias-safe count updates |
 
-The exact packet's observer exercises boxed Integer keys. The checked map
-currently admits Integer and String. Compiled source key ingress,
-additional boxed keys and checked propagation from a source key's
-`toString()` remain to be verified. Hash and equality callbacks that mutate
-the active map remain a separate runtime case.
+The exact packet's observer exercises boxed Integer keys. A separate
+three-file replay verified a compiled key that declares `Comparable` of
+its own class. Its three rows cover original equality in a collision tree,
+sorted iteration and propagation of a key's `IllegalStateException`
+through string concatenation. Its output SHA-256 is
+`828487c45e80451a91b0ce2394b2d8ffb5bd849ab3f7ffd296a05c22a87a42cb`.
+A two-file replay covers boxed Byte, Short, Long, Float and Double. Its
+five rows include a Long collision tree and the effects of signed zero
+and NaN payloads on Java equality and ordering. Its output SHA-256 is
+`4a53791bd584b5ec5418cea98fde009ad9092617e4c62ba77ad59234a7f27595`.
+Both replays and all eight original rows matched both Java 17 oracles
+with empty stderr. The CLI and regular library SHA-256 digests were
+`2727800db9fd2efc15a58b4a3702ba5882ab700401648a7a9fa4e9db1d89fa04`
+and `d688c2baabc42491fb8fe0c4f15119ef66c094b449cee1e5e5ccd6edcfbc6dbf`.
+
+Other compiled Comparable shapes still need an original class proof for
+the checked map's tie-breaking rule. Hash and equality callbacks that
+mutate the active map remain a separate runtime case.
 
 ### HTSJDK PeekableIterator
 

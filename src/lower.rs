@@ -4761,7 +4761,7 @@ fn lower_type_with_emission(
     if let Some(inventory)=protocol_callables.as_ref()
         && let Some(factory)=source_java_object_hash_erasure_factory(ty,ctx,inventory)
     { file.items.push(RustItem::Raw(factory)); }
-    if let Some((factory, _))=equals_factory { file.items.push(RustItem::Raw(factory)); }
+    if let Some((factory, _))=equals_factory { file.items.push(factory); }
     if let Some(item) = source_java_hash_impl_item_for_type(ty, ctx, runtime_fragments) {
         file.items.push(RustItem::Raw(item));
     }
@@ -6418,7 +6418,7 @@ fn source_java_object_hash_erasure_factory(
 
 fn source_java_object_equals_erasure_factory(
     ty:&TypeDecl,ctx:LowerCtx<'_>,inventory:&crate::source_emission::SourceCallableEmissionInventory,
-)->Option<(String, Option<String>)>{
+)->Option<(RustItem, Option<String>)>{
     let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
         ty,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations, ctx.signatures)?;
     if !source_java_canonical_equals_factory_eligible(ty,ctx){return None;}
@@ -6458,8 +6458,10 @@ fn source_java_object_equals_erasure_factory(
     // Registered anonymous factories must not recurse through their registry.
     let create=if ty.compiler_anonymous_origin.is_some(){create.replace("::from_native_reference(","::from_unprojected_source_reference(")}else{create};
     let hash_capture = if has_hash { "let hash_original = std::clone::Clone::clone(&original);" } else { "" };
-    let (create, comparable_capture) = source_comparable::augment_factory(ty, ctx, inventory, &header, &create)
-        .unwrap_or_else(|| (create, String::new()));
+    let comparable = source_comparable::augment_factory(ty, ctx, inventory, &header, &create);
+    let checked_map_key = has_hash && comparable.is_some()
+        && ctx.signatures.uses_checked_map_key_contract();
+    let (create, comparable_capture) = comparable.unwrap_or_else(|| (create, String::new()));
     let original_factory = source_producer_object_factory::augment(ty, ctx, inventory, &header, create)?;
     let (create, parent_captures) = source_parent_projection::augment_factory(ty, ctx, &header, original_factory.create);
     let original_captures = format!("{comparable_capture}{}{parent_captures}", original_factory.captures);
@@ -6468,6 +6470,16 @@ fn source_java_object_equals_erasure_factory(
         "\nimpl JavaListQueryReference for {} {{ fn into_list_query_header(self) -> Option<JavaErasedValue> {{ Some({owner}::{factory}(self)) }} }}",
         header.physical_header,
     ));
+    if checked_map_key {
+        item.push_str(&format!(r#"
+impl JavaCheckedHashMapKey for {} {{
+    fn java_map_comparable_result(&self, other: &Self) -> Result<Option<i32>, JavaException> {{
+        let left = {owner}::{factory}(std::clone::Clone::clone(self));
+        let right = {owner}::{factory}(std::clone::Clone::clone(other));
+        java_hash_map_compare_headers(&left, &right)
+    }}
+}}"#, header.physical_header));
+    }
     // Publish the same selected operation/header product in its genuine
     // synchronized domain. No local erased value is upgraded.
     if header.placement.sync() {
@@ -6495,6 +6507,13 @@ fn source_java_object_equals_erasure_factory(
             header.physical_header
         )
     });
+    let item = if checked_map_key {
+        crate::runtime_support::RenderedFragment::static_text(item)
+            .requiring(crate::runtime_support::RuntimeNeed::NativeCheckedHashMap)
+            .into_item()
+    } else {
+        RustItem::Raw(item)
+    };
     Some((item, capture_factory))
 }
 
@@ -68600,7 +68619,21 @@ fn lower_string_value_of_erased_object_display(
     };
     Some(
         if string_value_of_arg_has_optional_erased_object_shape(arg, env, ctx) {
-            apply_java_display_plan(lowered, JavaDisplayPlan::OptionalErasedObject)
+            let physical = physical_call_value_shape(arg, env, ctx);
+            if native_object_erasure_uses_default_backend(&physical.java_ty, ctx) {
+                // Both canonical Object headers and the legacy erased
+                // transport can dispatch the original virtual text body.
+                let argument = if physical.ownership == OwnershipShape::Owned {
+                    force_shared_borrow_projection(lowered)
+                } else {
+                    lowered
+                };
+                apply_result_value_policy_from_ctx(function_call_projection(
+                    RustExpr::path(["java_generic_optional_to_string_result"]), vec![argument],
+                ), ctx)
+            } else {
+                apply_java_display_plan(lowered, JavaDisplayPlan::OptionalErasedObject)
+            }
         } else {
             lower_erased_object_display_result(lowered, ctx)
         },

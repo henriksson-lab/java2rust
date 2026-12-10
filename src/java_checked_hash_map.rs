@@ -20,11 +20,23 @@ impl JavaCheckedHashMapKey for JavaString {
     }
 }
 
-impl JavaCheckedHashMapKey for JavaBoxedInteger {
-    fn java_map_comparable_result(&self, other: &Self) -> Result<Option<i32>, JavaException> {
-        Ok(Some(self.primitive_value().cmp(&other.primitive_value()) as i32))
-    }
+macro_rules! java_checked_map_boxed_number_key {
+    ($boxed:ty, $primitive:ty, $compare:expr) => {
+        impl JavaCheckedHashMapKey for $boxed {
+            fn java_map_comparable_result(&self, other: &Self) -> Result<Option<i32>, JavaException> {
+                let compare: fn($primitive, $primitive) -> i32 = $compare;
+                Ok(Some(compare(self.primitive_value(), other.primitive_value())))
+            }
+        }
+    };
 }
+
+java_checked_map_boxed_number_key!(JavaBoxedByte, i8, |left, right| i32::from(left) - i32::from(right));
+java_checked_map_boxed_number_key!(JavaBoxedShort, i16, |left, right| i32::from(left) - i32::from(right));
+java_checked_map_boxed_number_key!(JavaBoxedInteger, i32, |left, right| left.cmp(&right) as i32);
+java_checked_map_boxed_number_key!(JavaBoxedLong, i64, |left, right| left.cmp(&right) as i32);
+java_checked_map_boxed_number_key!(JavaBoxedFloat, f32, |left, right| left.java_tree_cmp(&right) as i32);
+java_checked_map_boxed_number_key!(JavaBoxedDouble, f64, |left, right| left.java_tree_cmp(&right) as i32);
 
 type JavaCheckedMapLink = Option<usize>;
 
@@ -407,7 +419,7 @@ impl<'header> JavaCheckedMapObjectQuery<'header> {
 
 /// HashMap compares only a key whose original runtime class directly declares
 /// Comparable of itself, and only against a key with that exact same class.
-fn java_hash_map_compare_headers(
+pub(crate) fn java_hash_map_compare_headers(
     incoming: &JavaErasedValue,
     stored: &JavaErasedValue,
 ) -> Result<Option<i32>, JavaException> {
@@ -434,7 +446,12 @@ fn java_hash_map_compare_headers(
     }
     match left.get_name().as_str() {
         "java.lang.String" => compare_native::<JavaString>(incoming, stored),
+        "java.lang.Byte" => compare_native::<JavaBoxedByte>(incoming, stored),
+        "java.lang.Short" => compare_native::<JavaBoxedShort>(incoming, stored),
         "java.lang.Integer" => compare_native::<JavaBoxedInteger>(incoming, stored),
+        "java.lang.Long" => compare_native::<JavaBoxedLong>(incoming, stored),
+        "java.lang.Float" => compare_native::<JavaBoxedFloat>(incoming, stored),
+        "java.lang.Double" => compare_native::<JavaBoxedDouble>(incoming, stored),
         name => {
             if java_source_interface_projection::<JavaHashMapComparableClass, _>(incoming).is_some() {
                 let operation = java_source_interface_projection::<Box<dyn JavaCanonicalComparable>, _>(incoming)
