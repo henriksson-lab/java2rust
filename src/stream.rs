@@ -51,6 +51,93 @@ impl<'a> StreamPlan<'a> {
         &self.terminal
     }
 
+    pub(crate) fn checked_string_integer_map_result_slot() -> RustSlotShape {
+        RustSlotShape::for_storage(JavaType::Named {
+            name: "java.util.Map".into(),
+            args: vec![
+                JavaType::String,
+                JavaType::Named { name: "java.lang.Integer".into(), args: vec![] },
+            ],
+        })
+    }
+
+    pub(crate) fn checked_string_integer_collector(
+        &self,
+        expr: &Expr,
+        facts: &FactSet,
+        representations: Option<&crate::representation::RepresentationPlan>,
+        scope: &crate::original_string_type_binding::PreparedConstructorBodyScope<'_>,
+        source_owner: &crate::java_ir::TypeDecl,
+    ) -> bool {
+        use crate::original_java_authority::{InvocationMode, ReceiverRole};
+
+        if !facts.java_string_identity_representation
+            || !crate::call_plan::native_reference_stream_default_backend(facts)
+            || self.terminal_element.shape().java_ty != JavaType::String
+            || !self.ops.is_empty()
+        {
+            return false;
+        }
+        let StreamTerminal::CollectToMap { key, value } = &self.terminal else { return false; };
+        let StreamLambdaBody::Expr(Expr::Var(key_name, _)) = key.body() else { return false; };
+        if key_name != key.param_name() { return false; }
+        let StreamLambdaBody::Expr(boxed_value) = value.body() else { return false; };
+        let Expr::Call { receiver: Some(source), args, origin, .. } = expr else { return false; };
+        let [collector] = args.as_slice() else { return false; };
+        let Some(emitting) = origin.original_site().map(|site| site.executable_context()) else { return false; };
+        let selected = |expr: &Expr, owner: &str, name: &str, erasure: &str, instantiated: &str,
+                        mode: InvocationMode, receiver: ReceiverRole| {
+            let Expr::Call { origin, args, .. } = expr else { return false; };
+            let Some(site) = origin.original_site() else { return false; };
+            if site.executable_context() != emitting { return false; }
+            let Ok(Some(method)) = scope.method_selection(source_owner, expr) else { return false; };
+            let method = method.original_selection();
+            method.target_binary_owner() == owner
+                && method.target_module() == "java.base"
+                && method.target_origin() == "CLASS"
+                && method.java_name() == name
+                && method.declared_erasure_descriptor() == erasure
+                && method.instantiated_descriptor() == instantiated
+                && method.invocation_mode() == mode
+                && method.receiver_role() == receiver
+                && !method.declared_varargs()
+                && method.argument_descriptors().len() == args.len()
+                && method.modifiers().iter().any(|modifier| modifier == "PUBLIC")
+        };
+        let Some(representations) = representations else { return false; };
+        let result = crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+            &Self::checked_string_integer_map_result_slot(),
+            facts,
+            representations,
+        );
+        if crate::emit::emit_type(&result) != "std::collections::HashMap<JavaString, JavaBoxedInteger>" {
+            return false;
+        }
+        const BOX: &str = "(I)Ljava/lang/Integer;";
+        const COLLECTOR: &str = "(Ljava/util/function/Function;Ljava/util/function/Function;)Ljava/util/stream/Collector;";
+        const STREAM: &str = "()Ljava/util/stream/Stream;";
+        let reference = |name: &str| JavaType::Named { name: name.into(), args: vec![] };
+        let default_owner = |owner| crate::native_operation_backend::default_owner(owner, facts);
+        let default_member = |owner, name, args: &[JavaType]| {
+            default_owner(owner) && crate::native_operation_backend::default_member(owner, name, args.len(), args, facts)
+        };
+        let function = reference("java.util.function.Function");
+        default_owner("java.lang.String") && default_owner("java.util.Map")
+            && default_member("java.util.Collection", "stream", &[])
+            && default_member("java.util.stream.Stream", "collect", &[reference("java.util.stream.Collector")])
+            && default_member("java.util.stream.Collectors", "toMap", &[function.clone(), function])
+            && default_member("java.lang.Integer", "valueOf", &[JavaType::Primitive(PrimitiveType::Int)])
+            && selected(source, "java.util.Collection", "stream", STREAM, STREAM,
+                InvocationMode::Interface, ReceiverRole::Expression)
+            && selected(expr, "java.util.stream.Stream", "collect",
+            "(Ljava/util/stream/Collector;)Ljava/lang/Object;",
+            "(Ljava/util/stream/Collector;)Ljava/util/Map;", InvocationMode::Interface, ReceiverRole::Expression)
+            && selected(collector, "java.util.stream.Collectors", "toMap", COLLECTOR, COLLECTOR,
+                InvocationMode::Static, ReceiverRole::Type)
+            && selected(boxed_value, "java.lang.Integer", "valueOf", BOX, BOX,
+                InvocationMode::Static, ReceiverRole::Type)
+    }
+
     pub(crate) fn collection_empty_add_changes(&self) -> bool {
         self.collection_empty_add_changes
     }

@@ -390,6 +390,12 @@ an outer success to replace the nested result. The translation still
 needs to emit the retained receiver, the two nullable Supplier slots,
 and the original interface upcast through that receiver.
 
+Original javac attribution selects `java.base` `Supplier.get` for the
+stored field call. `LazyInitializer.get` independently selects the
+source `make` declaration. Both selections erase to `()Object`.
+The declared generic binder and the physical nullable callback result
+therefore need separate evidence during signature solving.
+
 ### Picard GraphUtils
 
 The authenticated crate fails to compile. A Rust Range reaches the checked
@@ -442,6 +448,26 @@ its erased Object return as Map. In GraphUtils the value mapper selects
 selects `Integer.valueOf(int)` and already returns a boxed value. This
 protocol run used the existing Native profile and verified the pinned
 GraphUtils digest before and after attribution.
+
+The checked collector regression covers the authenticated sequential
+String identity key and explicit Integer boxing path. The frozen
+emission retains the original String header, gives the value mapper
+its own binding, and keeps traversal and mapping errors inside the
+checked iterator. The direct Native observer matched three Java rows
+at `a6eadb978973ac675b60ca9d48ad3973d59ef2740cc8a75aaf33314ee68a7fa5`.
+A second observer confirms that the first mapper or duplicate failure
+stops later items and that the original Java catch sees the duplicate.
+Its five rows matched at
+`fcf70a140b390f9aaffcbbcb829c38cb7bfc28347919ee2ea5d58805020db2ca`.
+Another observer distinguishes an unpaired UTF-16 unit from the
+replacement character in stored keys and preserves the original unit
+in the duplicate exception text. The UTF-16 observer matched both Java
+runs with empty stderr at
+`e8842ed7bdd93794710f21914525525abf02b91704e9460c4a7c1d7a9bb29d9a`.
+The generated-package regression passed with `RUST_MIN_STACK=8388608`.
+It also verifies that a fully caught duplicate leaves a plain Rust
+return type and that the emitted value mapper can reuse the spelling
+of the translator's key local.
 
 The five Node key diagnostics occur at List.contains and List.indexOf.
 Those operations need the query's checked Object.equals even for a

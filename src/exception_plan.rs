@@ -1150,14 +1150,16 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
             entry.returns_result = true;
             entry.reasons.push(FallibilityReason::IteratorProtocolThrow);
         }
-        for key in shaped_immediate_effect_callables(
+        for key in shaped_immediate_effect_callables_with_return(
             program,
             facts,
             signatures,
             representations,
             |expr| matches!(expr, Expr::Call { name, .. } if matches!(name.as_str(), "stream" | "parallelStream" | "parallel_stream" | "of" | "map" | "filter" | "mapToInt" | "map_to_int" | "mapToLong" | "map_to_long" | "mapToDouble" | "map_to_double" | "distinct" | "sum" | "toArray" | "to_array" | "count" | "collect" | "anyMatch" | "any_match" | "allMatch" | "all_match" | "forEach" | "forEachOrdered" | "iterator" | "findFirst")),
             None,
-            block_has_unhandled_retained_stream,
+            |body, env, ctx, locals, signatures, _| {
+                block_has_unhandled_retained_stream(body, env, ctx, locals, signatures, prepared, program)
+            },
         ) {
             let entry = callables.entry(key).or_default();
             entry.returns_result = true;
@@ -2810,10 +2812,13 @@ fn block_has_unhandled_retained_stream(
     ctx: crate::expr_shape::ExprShapeContext<'_>,
     locals: &[crate::signature::LocalPlan],
     signatures: &crate::signature::SignaturePlan,
+    prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
+    program: &Program,
 ) -> bool {
     let learn = |stmt: &Stmt, env: &mut crate::expr_shape::ShapeEnv| {
         crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, signatures, Some(ctx));
     };
+    let original_body_scope = std::cell::OnceCell::new();
     [
         "ConcurrentModificationException",
         "NoSuchElementException",
@@ -2829,6 +2834,28 @@ fn block_has_unhandled_retained_stream(
                         .is_some_and(|plan| plan.find_first_may_throw_null_element()
                             || plan.comparator_extremum_callback().is_some())
                 });
+            if thrown == "IllegalStateException" && prepared.is_some() {
+                crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
+                    if let Expr::Call { name, .. } = node
+                        && name == "collect"
+                        && let Some(facts) = ctx.facts()
+                        && let Some(plan) = crate::stream::build_stream_plan_with_shape_context(node, env, ctx, facts)
+                        && matches!(plan.terminal(), crate::stream::StreamTerminal::CollectToMap { .. })
+                    {
+                        let scope = original_body_scope.get_or_init(|| {
+                            prepared?.constructor_body_scope(program).ok().flatten()
+                        });
+                        if let Some(scope) = scope {
+                            let mut owners = Vec::new();
+                            for root in &program.types {
+                                collect_type_decls(root, &mut owners);
+                            }
+                            found |= owners.into_iter().any(|owner|
+                                plan.checked_string_integer_collector(node, facts, ctx.representations(), scope, owner));
+                        }
+                    }
+                });
+            }
             crate::stream_shape::visit_retained_stream_sources(
                 expr,
                 env,
@@ -8790,7 +8817,7 @@ mod owned_primitive_stream_effect_contracts {
             ("try { source.mapToLong(callback); } catch (RuntimeException handled) {}", false)] {
             let parsed = crate::parser::parse_java_source(&format!("class Effects {{ static void run() {{ {body} }} }}"));
             let Member::Method(method) = &parsed.program.types[0].members[0] else { panic!("actual method"); };
-            assert_eq!(block_has_unhandled_retained_stream(method.body.as_ref().unwrap(), &env, ctx, &[], &signatures), expected, "{body}");
+            assert_eq!(block_has_unhandled_retained_stream(method.body.as_ref().unwrap(), &env, ctx, &[], &signatures, None, &parsed.program), expected, "{body}");
         }
     }
 }

@@ -1709,7 +1709,8 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     let uses_character_reference_runtime = emits_erased_object_runtime
         || crate::stdlib::program_mentions_java_type(program, "Character");
     let uses_number_reference_runtime =
-        emits_erased_object_runtime
+        runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeStringIntegerMapCollector)
+            || emits_erased_object_runtime
             || crate::stdlib::program_mentions_java_type(program, "Number")
             || ["Byte", "Short", "Integer", "Long", "Float", "Double"].iter().any(|name| crate::stdlib::program_mentions_java_type(program, name))
             || program.types.iter().flat_map(type_decl_and_nested_types).any(|ty| {
@@ -1826,6 +1827,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         file.items.push(RustItem::Raw(
             include_str!("java_number_reference.rs").to_string(),
         ));
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeStringIntegerMapCollector) {
+        file.items.push(RustItem::Raw(include_str!("java_string_integer_map_collector.rs").into()));
     }
     if emits_erased_object_runtime {
         let mut erased_profile_start = std::time::Instant::now();
@@ -88643,7 +88647,7 @@ fn lower_stream_expr(
     if source_call_has_declared_implementation(expr, env, ctx) {
         return None;
     }
-    lower_stream_plan(&plan, env, ctx, None)
+    lower_stream_plan(expr, &plan, env, ctx, None)
 }
 
 fn lower_stream_expr_for_slot(
@@ -88674,7 +88678,7 @@ fn lower_stream_expr_for_slot(
     if source_call_has_declared_implementation(expr, env, ctx) {
         return None;
     }
-    lower_stream_plan(&plan, env, ctx, slot_target_shape(slot))
+    lower_stream_plan(expr, &plan, env, ctx, slot_target_shape(slot))
 }
 
 fn selected_native_arrays_stream_factory(expr:&Expr,env:&ShapeEnv,ctx:LowerCtx)->bool {
@@ -89281,6 +89285,7 @@ fn lower_extremum_source_snapshot(
 }
 
 fn lower_stream_plan(
+    expr: &Expr,
     plan: &StreamPlan<'_>,
     env: &ShapeEnv,
     ctx: LowerCtx,
@@ -89306,6 +89311,7 @@ fn lower_stream_plan(
         )
         .with_representations(ctx.representations)
         .with_comparator_lowering(StreamComparatorLoweringContext(ctx))
+        .with_checked_string_integer_collector(checked_string_integer_collector_in_frame(expr, plan, ctx).is_some())
         .with_local_shapes(ctx.current_local_shapes);
     if let Some(rendered) = render_stream_plan_with_optional_sequence_context(
         plan, source, render_context, source_optional_sequence, materialization_target,
@@ -89324,6 +89330,24 @@ fn lower_stream_plan(
     let source = RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(actual), produced.into_expr());
     let optional = opaque.source().optional_sequence();
     render_stream_plan_with_optional_sequence_context(&opaque, source, render_context, optional, materialization_target)
+}
+
+fn checked_string_integer_collector_in_frame(
+    expr: &Expr,
+    plan: &StreamPlan<'_>,
+    ctx: LowerCtx<'_>,
+) -> Option<()> {
+    if !matches!(plan.terminal(), crate::stream::StreamTerminal::CollectToMap { .. }) { return None; }
+    let prepared = ctx.prepared_original_types?;
+    let Expr::Call { origin, .. } = expr else { return None; };
+    let lexical = ctx.inherited_method_declaring_type.map(|owner| owner.name.as_str()).or(ctx.current_type)?;
+    let owner = find_context_type_decl_by_erased_name(ctx, lexical)?;
+    let emitting = native_charset_coders::context(expr, owner, ctx)?;
+    if origin.original_site()?.executable_context() != &emitting { return None; }
+    [ctx.support_local_type_program, ctx.program].into_iter().find_map(|program| {
+        let scope = prepared.constructor_body_scope(program).ok().flatten()?;
+        plan.checked_string_integer_collector(expr, ctx.facts, Some(ctx.representations), &scope, owner).then_some(())
+    })
 }
 
 fn lowered_stream_source_is_optional_sequence(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {

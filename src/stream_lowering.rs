@@ -112,6 +112,7 @@ pub struct StreamRenderContext<'a> {
     current_type: Option<&'a str>,
     self_receiver_available: bool,
     propagate_java_exceptions: bool,
+    checked_string_integer_collector: bool,
     single_use_owned_input: bool,
     representations: Option<&'a crate::representation::RepresentationPlan>,
     comparator_lowering: Option<crate::lower::StreamComparatorLoweringContext<'a>>,
@@ -129,6 +130,7 @@ impl<'a> StreamRenderContext<'a> {
             current_type: None,
             self_receiver_available: false,
             propagate_java_exceptions: false,
+            checked_string_integer_collector: false,
             single_use_owned_input: false,
             representations: None,
             comparator_lowering: None,
@@ -146,6 +148,7 @@ impl<'a> StreamRenderContext<'a> {
             current_type: None,
             self_receiver_available: false,
             propagate_java_exceptions: false,
+            checked_string_integer_collector: false,
             single_use_owned_input: false,
             representations: None,
             comparator_lowering: None,
@@ -171,6 +174,7 @@ impl<'a> StreamRenderContext<'a> {
             current_type,
             self_receiver_available,
             propagate_java_exceptions,
+            checked_string_integer_collector: false,
             single_use_owned_input: false,
             representations: None,
             comparator_lowering: None,
@@ -197,6 +201,7 @@ impl<'a> StreamRenderContext<'a> {
             current_type,
             self_receiver_available,
             propagate_java_exceptions,
+            checked_string_integer_collector: false,
             single_use_owned_input: false,
             representations: None,
             comparator_lowering: None,
@@ -214,6 +219,7 @@ impl<'a> StreamRenderContext<'a> {
             current_type: None,
             self_receiver_available: false,
             propagate_java_exceptions: false,
+            checked_string_integer_collector: false,
             single_use_owned_input: false,
             representations: None,
             comparator_lowering: None,
@@ -234,6 +240,7 @@ impl<'a> StreamRenderContext<'a> {
             current_type: self.current_type,
             self_receiver_available: self.self_receiver_available,
             propagate_java_exceptions: self.propagate_java_exceptions,
+            checked_string_integer_collector: self.checked_string_integer_collector,
             single_use_owned_input: self.single_use_owned_input,
             representations: self.representations,
             comparator_lowering: self.comparator_lowering,
@@ -242,6 +249,11 @@ impl<'a> StreamRenderContext<'a> {
 
     pub(crate) fn with_comparator_lowering(mut self, context: crate::lower::StreamComparatorLoweringContext<'a>) -> Self {
         self.comparator_lowering = Some(context);
+        self
+    }
+
+    pub(crate) fn with_checked_string_integer_collector(mut self, selected: bool) -> Self {
+        self.checked_string_integer_collector = selected;
         self
     }
 
@@ -2538,6 +2550,11 @@ fn render_stream_terminal_expr(
     ctx: StreamRenderContext<'_>,
     materialization_target: Option<&RustSlotShape>,
 ) -> Option<RustExpr> {
+    if ctx.checked_string_integer_collector
+        && let StreamTerminal::CollectToMap { value, .. } = plan.terminal()
+    {
+        return render_checked_string_integer_collector(receiver, value, item_is_borrowed, item_shape, item_is_result, ctx);
+    }
     if item_is_result
         && matches!(
             plan.terminal(),
@@ -3009,6 +3026,53 @@ fn render_stream_terminal_expr(
     }
 }
 
+fn render_checked_string_integer_collector(
+    receiver: RustExpr,
+    value: &LambdaPlan<'_>,
+    item_is_borrowed: bool,
+    item_shape: &RustSlotShape,
+    item_is_result: bool,
+    ctx: StreamRenderContext<'_>,
+) -> Option<RustExpr> {
+    if item_shape.java_ty != JavaType::String {
+        return None;
+    }
+    if !ctx.propagate_java_exceptions {
+        return Some(stream_compile_error_expr(
+            "Native Collectors.toMap requires a checked Java exception boundary",
+        ));
+    }
+    let env = ctx.env?;
+    let item_name = env.fresh_local_name("__java_collector_item");
+    let item = RustExpr::Var(item_name.clone());
+    let key_name = env.fresh_local_name("__java_collector_key");
+    let mut stmts = Vec::new();
+    if item_is_result {
+        stmts.push(RustStmt::Let { mutable: false, name: item_name.clone(), ty: None,
+            value: Some(propagate_result_projection(item.clone())) });
+    }
+    let borrowed = if item_is_borrowed { item } else { shared_borrow_expr(item) };
+    // The selected identity mapper retains the original String allocation.
+    // The independently named value mapper only borrows that same item.
+    stmts.push(RustStmt::Let { mutable: false, name: key_name.clone(), ty: None,
+        value: Some(function_call_projection(RustExpr::path(["JavaString", "clone"]), vec![borrowed.clone()])) });
+    let mapper_binding = RustStmt::Let { mutable: false, name: value.rust_param_name().into(), ty: None,
+        value: Some(borrowed) };
+    let callback_ctx = StreamRenderContext { propagate_java_exceptions: true, ..ctx };
+    let param_shape = effective_stream_item_shape(item_shape, true);
+    let value = emit_stream_lambda_closure_body_expr(value, StreamLambdaValue::BorrowedItem,
+        callback_ctx, Some(&param_shape))?;
+    let value = RustExpr::Block { stmts: vec![mapper_binding], tail: Some(Box::new(value)) };
+    let pairs = stream_map_op_projection_with_param(receiver, RustClosureParam {
+        pattern: item_name, ty: None,
+    }, RustExpr::Block {
+        stmts, tail: Some(Box::new(stream_callback_result_expr(RustExpr::Tuple(vec![RustExpr::Var(key_name), value])))),
+    });
+    let result = function_call_projection(RustExpr::path(["java_collect_string_integer_map_result"]), vec![pairs]);
+    let runtime = crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeStringIntegerMapCollector);
+    Some(runtime.preserve(propagate_result_projection(result)))
+}
+
 fn stream_result_boundary(result: RustExpr, ctx: StreamRenderContext<'_>) -> RustExpr {
     if ctx.propagate_java_exceptions {
         propagate_result_projection(result)
@@ -3166,6 +3230,9 @@ fn stream_terminal_actual_after_rendered_ops(
     materialization_target: Option<&RustSlotShape>,
     ctx: StreamRenderContext<'_>,
 ) -> LoweredType {
+    if ctx.checked_string_integer_collector && matches!(plan.terminal(), StreamTerminal::CollectToMap { .. }) {
+        return LoweredType::Slot(Box::new(StreamPlan::checked_string_integer_map_result_slot()));
+    }
     if let Some(shape) = plan.fresh_primitive_array_result() {
         return LoweredType::Slot(Box::new(shape.clone()));
     }
