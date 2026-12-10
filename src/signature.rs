@@ -2935,10 +2935,10 @@ fn solve_signature_round_with_protocol_items(
     );
     let collect_start = std::time::Instant::now();
     let mut constraints =
-        collect_signature_constraints_with_constant_context(program, Some(representations), usage, facts, emission, constants);
+        collect_signature_constraints_with_constant_context(program, Some(representations), usage, facts, emission, constants, prepared);
     if !std::ptr::eq(program, support_program) {
         let support_constraints = collect_signature_constraints_with_constant_context(
-            support_program, Some(representations), usage, facts, emission, constants,
+            support_program, Some(representations), usage, facts, emission, constants, prepared,
         );
         merge_support_context_nullability_constraints(&mut constraints, support_constraints);
     }
@@ -3296,7 +3296,7 @@ fn collect_signature_constraints_with_optional_representations(
     emission: Option<&crate::source_emission::SourceEmissionPlan>,
 ) -> SignatureConstraintState {
     collect_signature_constraints_with_constant_context(program, representations, usage, facts, emission,
-        &Arc::new(SignatureSourceConstants::UnownedCompatibility))
+        &Arc::new(SignatureSourceConstants::UnownedCompatibility), None)
 }
 
 fn collect_signature_constraints_with_constant_context(
@@ -3306,6 +3306,7 @@ fn collect_signature_constraints_with_constant_context(
     facts: &FactSet,
     emission: Option<&crate::source_emission::SourceEmissionPlan>,
     constants: &Arc<SignatureSourceConstants>,
+    prepared: Option<&PreparedOriginalTypeReplay>,
 ) -> SignatureConstraintState {
     let mut constraints = SignatureConstraintState::default();
     constraints.source_field_constants = constants.clone();
@@ -3328,7 +3329,12 @@ fn collect_signature_constraints_with_constant_context(
     seed_verified_raw_collection_declarations(program,facts,&mut constraints);
     array_factory_demands::seed(program,facts,&mut constraints);
     install_verified_erased_positions(program,facts,&mut constraints);
-    seed_native_string_object_local_headers(program, usage, facts, &mut constraints);
+    seed_native_object_local_headers(program, usage, facts, &mut constraints, |caller, expr| {
+        let Some((representations, emission, prepared)) =
+            representations.zip(emission).zip(prepared).map(|((r, e), p)| (r, e, p))
+        else { return false; };
+        native_source_object_local_birth(program, caller, expr, facts, representations, emission, prepared)
+    });
     install_raw_schema_stored_child_paths(program, facts, &mut constraints);
     propagate_raw_schema_stored_child_domains(&mut constraints, None);
     seed_native_spliterator_overrides(program, facts, usage, &mut constraints);
@@ -46045,9 +46051,48 @@ fn install_verified_erased_positions(program:&Program,facts:&FactSet,state:&mut 
 /// to verified_erased_positions or infer completeness from storage-flow edges.
 /// Reassignment is deliberately outside this first slice, even when another
 /// known edge/initializer would by itself be a canonical producer.
-fn seed_native_string_object_local_headers(
+fn native_source_object_local_birth(
+    program: &Program,
+    caller: &TypeDecl,
+    expr: &Expr,
+    facts: &FactSet,
+    representations: &RepresentationPlan,
+    emission: &crate::source_emission::SourceEmissionPlan,
+    prepared: &PreparedOriginalTypeReplay,
+) -> bool {
+    use crate::original_java_authority::ConstructorTargetOrigin;
+    if representations.world_plan().is_jvm()
+        || !matches!(expr, Expr::New { qualifier: None, body: None, infer_type_arguments: false, args, .. }
+            if args.is_empty() && crate::call_plan::new_expression_has_source_constructor_proof(expr))
+    {
+        return false;
+    }
+    let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return false; };
+    let Ok(Some(checked)) = scope.new_selection_for_type(caller, expr) else { return false; };
+    let selected = checked.original_selection();
+    if selected.target_origin() != ConstructorTargetOrigin::SourceImplicitDefault
+        || selected.declared_erasure_descriptor() != "()V"
+    {
+        return false;
+    }
+    let Some(owner) = crate::inherited_members::find_type_decl_for_owner_context(
+        program, &caller.name, selected.target_binary_owner(),
+    ) else { return false; };
+    owner.source_names.as_ref().is_some_and(|names| {
+        names.binary == selected.target_binary_owner()
+            && names.original_declaration.as_ref().is_some_and(|id| {
+                selected.target_source_owner() == Some(id) && id.matches_type_declaration(owner)
+            })
+    }) && emission.contains_exact_named_declaration(owner)
+        && crate::representation_lowering::source_interface_canonical_header_impl_policy(
+            owner, facts, representations,
+        ).is_some_and(|header| !header.placement.sync())
+}
+
+fn seed_native_object_local_headers(
     program: &Program, usage: &UsageFacts, facts: &FactSet,
     state: &mut SignatureConstraintState,
+    source_birth: impl Fn(&TypeDecl, &Expr) -> bool,
 ) {
     let effective = EffectiveFacts::new(facts);
     if !facts.java_string_identity_representation
@@ -46068,6 +46113,7 @@ fn seed_native_string_object_local_headers(
     fn locals(
         body: &Block, sets: &mut [LocalConstraintSet], used: &MethodUsageFacts,
         scope: &[String], facts: &FactSet, params: &[Param],
+        source_birth: impl Fn(&Expr) -> bool,
     ) {
         // UsageFacts is not a lease on the current body. Independently census
         // current writes before using its exact-ID alias edges. Names here only
@@ -46145,6 +46191,7 @@ fn seed_native_string_object_local_headers(
                 if !native_object && !native_string { continue; }
                 let proved = match initializer {
                     Some(Expr::Literal(Literal::String(_) | Literal::StringUtf16(_) | Literal::Null)) => true,
+                    Some(expr @ Expr::New { .. }) if native_object => source_birth(expr),
                     Some(Expr::Var(written, _)) => {
                         let mut sources = binding_facts.iter().filter(|source|
                             source.binding().is_some_and(|id| accepted.contains(id)
@@ -46180,6 +46227,7 @@ fn seed_native_string_object_local_headers(
     fn walk(
         owner: &TypeDecl, outer: &[String], usage: &UsageFacts, facts: &FactSet,
         state: &mut SignatureConstraintState,
+        source_birth: &impl Fn(&TypeDecl, &Expr) -> bool,
     ) {
         let mut owner_scope = outer.to_vec();
         owner_scope.extend(owner.type_params.iter().cloned());
@@ -46192,7 +46240,7 @@ fn seed_native_string_object_local_headers(
                     if matches.next().is_some() { continue; }
                     if let (Some(body), Some(set)) = (&method.body, state.methods.get_mut(&key)) {
                         let mut scope = owner_scope.clone(); scope.extend(method.type_params.iter().cloned());
-                        locals(body, &mut set.locals, used, &scope, facts, &method.params);
+                        locals(body, &mut set.locals, used, &scope, facts, &method.params, |expr| source_birth(owner, expr));
                     }
                 },
                 Member::Constructor(ctor) => {
@@ -46202,15 +46250,15 @@ fn seed_native_string_object_local_headers(
                     if matches.next().is_some() { continue; }
                     if let (Some(body), Some(set)) = (&ctor.body, state.constructors.get_mut(&key)) {
                         let mut scope = owner_scope.clone(); scope.extend(ctor.type_params.iter().cloned());
-                        locals(body, &mut set.locals, used, &scope, facts, &ctor.params);
+                        locals(body, &mut set.locals, used, &scope, facts, &ctor.params, |expr| source_birth(owner, expr));
                     }
                 },
-                Member::Type(child) => walk(child, &owner_scope, usage, facts, state),
+                Member::Type(child) => walk(child, &owner_scope, usage, facts, state, source_birth),
                 _ => {},
             }
         }
     }
-    for owner in &program.types { walk(owner, &[], usage, facts, state); }
+    for owner in &program.types { walk(owner, &[], usage, facts, state, &source_birth); }
 }
 
 fn canonical_header_paths(requirements:&[SignatureConstraint])->Vec<Vec<usize>>{

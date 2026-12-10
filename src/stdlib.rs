@@ -19505,6 +19505,9 @@ pub fn java_erased_any_hash_code_result(value: &dyn std::any::Any) -> Result<i32
 impl JavaHashCode for dyn std::any::Any {{
     fn java_hash_code_result(&self) -> Result<i32, JavaException> {{ java_erased_any_hash_code_result(self) }}
 }}
+impl JavaHashCode for JavaErasedValue {{
+    fn java_hash_code_result(&self) -> Result<i32, JavaException> {{ java_erased_any_hash_code_result(self) }}
+}}
 impl JavaHashCode for JavaSyncErasedReference {{
     fn java_hash_code_result(&self) -> Result<i32, JavaException> {{ java_erased_any_hash_code_result(self) }}
 }}

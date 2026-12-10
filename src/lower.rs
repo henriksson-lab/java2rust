@@ -87073,7 +87073,11 @@ fn canonical_reference_identity_operand(expr:&Expr,shape:&RustSlotShape,env:&Sha
 
 fn system_identity_operand_has_canonical_header(shape:&RustSlotShape,ctx:LowerCtx)->bool {
     let payload=shape.optional_element_type().unwrap_or_else(||shape.java_ty.clone());
-    if shape_is_erased_object_value_like(shape) || java_type_is_in_scope_type_parameter(&payload,ctx){return false;}
+    if java_type_is_in_scope_type_parameter(&payload,ctx){return false;}
+    if shape_is_erased_object_value_like(shape) {
+        return crate::erased_reference_storage::canonical_header_slot(shape, ctx.facts)
+            && native_object_erasure_uses_default_backend(&shape.java_ty, ctx);
+    }
     if let Some(name)=concrete_java_type_name(&payload) {
         let roots=ctx.representations.type_representations().filter(|entry|entry.java_name()==name || matches!(entry.representation(),crate::representation::ObjectRepresentation::SourceHierarchyCarrier{carrier_name,..}if carrier_name==name)).collect::<Vec<_>>();
         if let [entry]=roots.as_slice() {
