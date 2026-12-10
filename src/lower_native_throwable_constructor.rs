@@ -170,6 +170,20 @@ pub(super) fn lower_new(
     ctx: LowerCtx<'_>,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    const STOCK_REMOVE: &str = "java.lang.UnsupportedOperationException";
+    if args.is_empty()
+        && let Some(method) = ctx.current_method_decl
+        && let Some(owner) = ctx.current_type.and_then(|owner| find_preferred_emitted_context_type_by_key(ctx, owner))
+        && let Some(origin) = owner.compiler_anonymous_origin.as_ref()
+        && ctx.prepared_original_types.is_some_and(|prepared| prepared.contains_current_anonymous_type(owner))
+        && crate::native_operation_backend::default_owner(STOCK_REMOVE, ctx.facts)
+        && crate::native_operation_backend::default_member(STOCK_REMOVE, "new", 0, &[], ctx.facts)
+        && origin.stocks_retained_iterator_remove(method, expr)
+    {
+        return Some(lower_platform_exception_constructor_with_state(
+            STOCK_REMOVE, args, env, ctx, refinements, None,
+        ));
+    }
     let string_detail = assertion_string_operand(expr, args, env, ctx);
     match with_new_operation_and_string_detail(expr, ctx, string_detail, |plan| {
         if plan.role() == operation::ConstructorStateRole::AssertionStringDetailOpenCause {

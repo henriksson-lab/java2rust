@@ -554,6 +554,46 @@ pub(super) fn parse_observation(
     })
 }
 impl VerifiedOriginalEnvironment {
+    /// The caller is a verified anonymous frame with no named class
+    /// declaration key. Join its allocation attribution, direct Java method,
+    /// and exact nested constructor site to the original executable edge.
+    pub(super) fn anonymous_stock_remove_constructor(
+        &self,
+        anonymous: &VerifiedAnonymousClass,
+        method: &OriginalDeclarationId,
+        site: Span,
+    ) -> bool {
+        let owner = anonymous.original();
+        if !owner.has_direct_method(method)
+            || method.original_name() != "remove"
+            || site.start() <= method.start
+            || site.end() >= method.end
+            || self.validate_unchanged().is_err()
+        {
+            return false;
+        }
+        let mut candidates = self.executable_edges.iter().filter(|row| {
+            row.site == site && row.edge == "NEW" && row.caller_binary == anonymous.binary_owner()
+                && self.sources.get(&row.source).is_some_and(|source| source.as_str() == owner.unit.as_ref())
+        });
+        let Some(row) = candidates.next() else {
+            return false;
+        };
+        candidates.next().is_none()
+            && row.name == "<init>"
+            && row.mode == InvocationMode::Constructor
+            && row.receiver_role == ReceiverRole::None
+            && row.target_binary == "java.lang.UnsupportedOperationException"
+            && row.target_origin == "CLASS"
+            && row.target_module == "java.base"
+            && row.owner.is_none()
+            && row.declaration.is_none()
+            && row.descriptor == "()V"
+            && row.instantiated_descriptor == "()V"
+            && row.argument_descriptors.is_empty()
+            && !row.varargs
+    }
+
     pub(super) fn owns_executable_selection(
         &self,
         selected: VerifiedExecutableSelection<'_>,

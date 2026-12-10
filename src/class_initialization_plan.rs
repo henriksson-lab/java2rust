@@ -678,7 +678,24 @@ pub(crate) fn plan_for_with_prepared_original_types_and_external_interfaces<'a>(
             }
         }
     }
-    let raw = namespace.original(owner)?;
+    let retained = owner.compiler_anonymous_origin.as_ref()
+        .and_then(|origin| origin.retained_enclosing_declaration().map(|enclosing| (origin, enclosing)));
+    let raw = if let Some((origin, enclosing)) = retained {
+        let installed = prepared.is_some_and(|prepared| prepared.contains_current_anonymous_type(owner))
+            && namespace.current.iter().filter(|candidate| {
+                original_id(candidate) == Some(enclosing)
+                    && origin.matches_retained_enclosing_type(candidate)
+                    && candidate.members.iter().any(|member| {
+                        matches!(member, Member::Type(child) if std::ptr::eq(child, owner))
+                    })
+            }).count() == 1;
+        if !installed {
+            return Err(PlanError::MissingOriginalOwner(owner.name.clone()));
+        }
+        None
+    } else {
+        Some(namespace.original(owner)?)
+    };
     let mut result = ClassInitializationPlan {
         owner:emitted_owner,
         dependencies: vec![],
@@ -688,7 +705,7 @@ pub(crate) fn plan_for_with_prepared_original_types_and_external_interfaces<'a>(
         namespace.interfaces(owner)?;
         return Ok(result);
     }
-    match (&raw.extends, &owner.extends) {
+    match (raw.and_then(|raw| raw.extends.as_ref()), &owner.extends) {
         (Some(a), Some(b)) => match namespace.superclass(owner, a, b)? {
             Selected::Source(parent) => result
                 .dependencies
@@ -765,7 +782,12 @@ pub(crate) fn plan_for_with_prepared_original_types_and_external_interfaces<'a>(
         Ok(())
     }
     let (mut active, mut done) = (HashSet::new(), HashSet::new());
-    for interface in namespace.interfaces(owner)? {
+    let interfaces = if retained.is_some() {
+        vec![Selected::External("java.util.Iterator".into())]
+    } else {
+        namespace.interfaces(owner)?
+    };
+    for interface in interfaces {
         visit(
             interface,
             &namespace,

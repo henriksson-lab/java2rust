@@ -2659,8 +2659,11 @@ fn materialize_non_static_inner_type_params(
             &[]
         };
         if !inherited.is_empty() {
+            let capture_key = nested.compiler_anonymous_origin.as_ref()
+                .filter(|origin| origin.retained_iterator_binder().is_some())
+                .map_or(qualified.as_str(), |origin| origin.wire_owner());
             captured.insert(
-                qualified.clone(),
+                capture_key.to_owned(),
                 CapturedInnerTypeParams {
                     explicit_arity: nested.type_params.len(),
                     args: inherited.to_vec(),

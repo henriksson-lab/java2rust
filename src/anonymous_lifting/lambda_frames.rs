@@ -9,6 +9,10 @@ pub(super) struct BoundAnonymousLiftRoot<'receipt> {
     snapshots: Vec<Program>,
 }
 impl<'receipt> BoundAnonymousLiftRoot<'receipt> {
+    pub(super) fn admits_retained_anonymous(&self, context: &VerifiedAnonymousClassContext) -> bool {
+        self._receipt.admits_retained_anonymous(context)
+    }
+
     pub(super) fn checked(
         units: &[(&Program, &str, crate::original_java_authority::OriginalTypeUnitRole)],
         receipt: &'receipt OriginalTypeCensusReceipt,

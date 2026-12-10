@@ -784,8 +784,19 @@ observer matched the five Java rows above through the owning cursor
 entry point. Its CLI and regular library SHA-256 values were
 `998bd7206b98f8b963bcba39d59b5eb500659ad10d0164effe34dde1e7337687`
 and `5e38fff4152f5265cdc7b4f7b416d269c6de77b16c931749bab27f7620ef1ad4`.
-The original anonymous lift and a translated caller through Iterable
-remain pending.
+The reduced anonymous lift now also compiles and matches the five rows
+through its direct owning entry point. The generated child retains the
+original enclosing instance, allocates a separate cursor for each call,
+and keeps its original field and method declarations in the source
+census. The checked remove body selects the original stock exception
+constructor in the anonymous callable. Its CLI and regular library
+SHA-256 values were
+`9c0bffc22114098b020a236831ac5e5e57e47da05ab9706373441f0f34cc7d88`
+and `4008ff1bb71489a39d539305f0bc867fc526fc0d6b42c613fa3f89bbbaa8e03a`.
+The translated caller through Iterable still needs the owning callback
+and nullable item contracts. The exact packet also needs the lift to
+cover its immediately returned local and its checked sorted-key
+initializer.
 
 An authenticated replay of the exact one-file packet with both map-view
 repairs reduced the compile failures to four. Repeating it on the checked

@@ -210,6 +210,42 @@ impl OriginalAnonymousClassId {
     /// a class-body boundary. This is NOT JVM getEnclosingMethod/Constructor:
     /// field initialization has its own execution frame despite lexical scope.
     pub fn enclosing_callable(&self)->Option<(usize,usize)>{self.enclosing_callable}
+
+    pub(crate) fn is_directly_in_method(
+        &self,
+        owner: &OriginalDeclarationId,
+        method: &OriginalDeclarationId,
+    ) -> bool {
+        method.is_direct_method_of(owner)
+            && self.unit == method.unit
+            && self.enclosing_callable == Some((method.start, method.end))
+            && self.lexical_owners == method.lexical_owners
+            && method.start < self.construction_start
+            && self.construction_end < method.end
+    }
+
+    fn direct_member_frames<'a>(&self, member: &'a OriginalDeclarationId) -> Option<&'a [String]> {
+        if self.unit != member.unit || member.start <= self.body_start || member.end >= self.body_end {
+            return None;
+        }
+        let frames = member.lexical_owners.strip_prefix(self.lexical_owners.as_slice())?;
+        let (anonymous, rest) = frames.split_first()?;
+        (anonymous == &format!("anonymous_class@{}", self.construction_start)).then_some(rest)
+    }
+
+    pub(crate) fn has_direct_field(&self, field: &OriginalDeclarationId) -> bool {
+        field.kind == "variable_declarator"
+            && self.direct_member_frames(field).is_some_and(<[String]>::is_empty)
+    }
+
+    pub(crate) fn has_direct_method(&self, method: &OriginalDeclarationId) -> bool {
+        method.kind == "method_declaration"
+            && self.direct_member_frames(method).is_some_and(|frames| {
+                matches!(frames, [frame] if frame == &format!(
+                    "method_declaration:{}@{}", method.raw_name, method.start,
+                ))
+            })
+    }
 }
 #[derive(Clone,Default,PartialEq)]
 pub struct NewExprOrigin {
@@ -257,8 +293,14 @@ impl NewExprOrigin {
         let crate::java_ir::Expr::New{ty,infer_type_arguments:false,qualifier:None,args,body:None,..}=expr else{return None};
         let origin=self.lifted.as_deref()?;
         let span=self.source_span?;let original=self.anonymous.as_ref()?;
+        let crate::java_ir::JavaType::Named { name, args: parameters } = ty else { return None; };
+        let original_parameters = parameters.is_empty()
+            || origin.retained_iterator_binder().is_some_and(|binder| {
+                matches!(parameters.as_slice(), [crate::java_ir::JavaType::Named { name, args }]
+                    if name == binder && args.is_empty())
+            });
         (args.is_empty()&&original==origin.original()&&span.start()==original.construction_start
-            &&span.end()==original.construction_end&&matches!(ty,crate::java_ir::JavaType::Named{name,args}if name==origin.wire_owner()&&args.is_empty()))
+            &&span.end()==original.construction_end && name==origin.wire_owner() && original_parameters)
             .then_some(origin)
     }
 }
@@ -610,7 +652,8 @@ mod attach_syntax {
                     if let Some(v)=qualifier.as_mut(){expr(v,index);}for v in args.iter_mut(){expr(v,index);}
                     if let Some(body)=body {for value in body.iter_mut(){member(value,index);}
                         if origin.anonymous.is_some()&&qualifier.is_none()&&args.is_empty()
-                            &&crate::anonymous_lifting::scope_a_snapshot_shape(body){origin.original_structure=Some(Arc::new(ParsedAnonymousConstruction{
+                            &&(crate::anonymous_lifting::scope_a_snapshot_shape(body)
+                                || crate::anonymous_lifting::retained_iterator_snapshot_shape(body)){origin.original_structure=Some(Arc::new(ParsedAnonymousConstruction{
                             ty:ty.clone(),qualifier:qualifier.clone(),args:args.clone(),members:Arc::new(body.clone()),
                         }));}
                     }
@@ -775,6 +818,14 @@ impl VerifiedAnonymousClass {
     pub fn constructor(&self)->&str{&self.constructor}
     pub fn equals_dispatch(&self)->Option<&VerifiedObjectEqualsDispatch>{self.equals_dispatch.as_ref()}
     pub fn hash_dispatch(&self)->Option<&VerifiedObjectHashDispatch>{self.hash_dispatch.as_ref()}
+
+    /// The anonymous allocation's observed interface must carry the actual
+    /// named enclosing declaration's type parameter.
+    pub(crate) fn matches_retained_iterator_binder(&self, binary: &str, binder: &str) -> bool {
+        self.base_descriptor == format!(
+            "DECLARED[java.util.Iterator;module=java.base;origin=CLASS;args=[TYPEVAR[{binary}:{binder}]]]"
+        )
+    }
 }
 /// Attribution only. This does not prove a lifted carrier or emitted method.
 #[derive(Debug,Clone,PartialEq,Eq)]
@@ -789,6 +840,18 @@ impl VerifiedAnonymousClassContext {
     pub(crate) fn compatible_named(&self,other:&VerifiedObjectEqualsContext)->bool{self.environment.execution==other.environment.execution&&self.environment==other.environment}
     pub(crate) fn compatible_hash(&self,other:&VerifiedObjectHashContext)->bool{self.environment.execution==other.environment.execution&&self.environment==other.environment}
     pub(crate) fn compatible_raw(&self,other:&VerifiedRawCollectionContext)->bool{self.environment.execution==other.environment.execution&&self.environment==other.environment}
+    pub(crate) fn compatible_hierarchy(&self, other: &VerifiedOriginalHierarchyOwners) -> bool {
+        self.environment.execution == other.environment.execution && self.environment == other.environment
+    }
+    pub(crate) fn anonymous_stock_remove_constructor(
+        &self,
+        anonymous: &VerifiedAnonymousClass,
+        method: &OriginalDeclarationId,
+        site: crate::diagnostics::Span,
+    ) -> bool {
+        self.classes.contains(anonymous)
+            && self.environment.anonymous_stock_remove_constructor(anonymous, method, site)
+    }
     pub(crate) fn validate_companion_contexts(&self,facts:&crate::facts::FactSet)->Result<(),String>{
         if facts.original_object_equals_context.as_ref().is_some_and(|other|!self.compatible_named(other))
             ||facts.original_raw_collection_context.as_ref().is_some_and(|other|!self.compatible_raw(other))
@@ -3264,24 +3327,32 @@ impl VerifiedOriginalHierarchyOwners {
             if *source!=saved.source||*role!=saved.role||program.package!=saved.package||program.imports!=saved.imports{
                 return Err("hierarchy source/role/original scope mismatch".into());
             }
-            fn visit(ty:&crate::java_ir::TypeDecl,parents:&mut Vec<OriginalDeclarationId>,saved:&OriginalHierarchyUnit,seen:&mut Vec<OriginalDeclarationId>)->Result<(),String>{
+            fn visit(ty:&crate::java_ir::TypeDecl,parents:&mut Vec<OriginalDeclarationId>,saved:&OriginalHierarchyUnit,seen:&mut Vec<OriginalDeclarationId>, seen_retained:&mut Vec<OriginalAnonymousClassId>)->Result<(),String>{
                 use crate::java_ir::Member;
                 if let Some(id)=ty.source_names.as_ref().and_then(|n|n.original_declaration.as_ref()){
                     let mut matches=saved.headers.iter().filter(|h|h.names.original_declaration.as_ref()==Some(id));
                     let header=matches.next().ok_or("unowned named hierarchy declaration")?;
                     if matches.next().is_some()||seen.contains(id)||!header.matches(ty,parents){return Err("hierarchy original header/binder/ordinal changed".into());}
                     seen.push(id.clone());parents.push(id.clone());
-                    for member in &ty.members{if let Member::Type(child)=member{visit(child,parents,saved,seen)?;}}
+                    for member in &ty.members{if let Member::Type(child)=member{visit(child,parents,saved,seen,seen_retained)?;}}
                     parents.pop();
                 }else{
                     let origin=ty.compiler_anonymous_origin.as_ref().ok_or("unowned hierarchy declaration")?;
                     if !saved.anonymous.contains(origin.original())||!origin.current_type_matches(ty){return Err("stale hierarchy anonymous census".into());}
+                    if let Some(enclosing) = origin.retained_enclosing_declaration() {
+                        if parents.last() != Some(enclosing) || seen_retained.contains(origin.original()) {
+                            return Err("retained anonymous declaration changed lexical parent or was duplicated".into());
+                        }
+                        seen_retained.push(origin.original().clone());
+                    }
                     // The existing derived-anonymous contract admits no new named
                     // Java aliases. Its own native ancestry remains independent.
                     if ty.members.iter().any(|m|matches!(m,Member::Type(_))){return Err("nested derived hierarchy is not admitted".into());}
                 }Ok(())
             }
-            let mut seen=Vec::new();for ty in &program.types{visit(ty,&mut Vec::new(),saved,&mut seen)?;}
+            let mut seen=Vec::new();
+            let mut seen_retained=Vec::new();
+            for ty in &program.types{visit(ty,&mut Vec::new(),saved,&mut seen,&mut seen_retained)?;}
             if seen.len()!=saved.headers.len(){return Err("hierarchy omitted an original named declaration".into());}
         }
         Ok(PreparedOriginalHierarchyOwners{raw:self.clone(),inputs:inputs.iter().map(|(p,_,_)|(*p).clone()).collect()})

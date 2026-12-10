@@ -6,6 +6,7 @@ use crate::java_ir::*;
 use crate::original_java_authority::{OriginalAnonymousClassId,OriginalDeclarationId,VerifiedAnonymousClass,VerifiedAnonymousClassContext};
 
 mod lambda_frames;
+mod retained_iterator;
 #[cfg(test)]
 mod lambda_contracts;
 use lambda_frames::{BoundAnonymousLiftRoot,LambdaLiftFrame};
@@ -42,6 +43,7 @@ pub struct AnonymousTypeOrigin {
     original_members:Arc<Vec<Member>>,
     interface:Option<String>,
     lexical_static_fields:Vec<AnonymousLexicalStaticField>,
+    retained_iterator: Option<retained_iterator::RetainedIteratorReceipt>,
 }
 impl AnonymousTypeOrigin {
     pub fn original(&self)->&OriginalAnonymousClassId{&self.original}
@@ -55,6 +57,34 @@ impl AnonymousTypeOrigin {
     pub(crate) fn lexical_static_field(&self,name:&str)->Option<&AnonymousLexicalStaticField>{self.lexical_static_fields.iter().find(|field|field.name==name)}
     pub(crate) fn equals_dispatch(&self)->Option<&crate::original_java_authority::VerifiedObjectEqualsDispatch>{self.verified.equals_dispatch()}
     pub(crate) fn hash_dispatch(&self)->Option<&crate::original_java_authority::VerifiedObjectHashDispatch>{self.verified.hash_dispatch()}
+    pub(crate) fn retained_iterator_binder(&self) -> Option<&str> {
+        Some(self.retained_iterator.as_ref()?.binder())
+    }
+    pub(crate) fn retained_enclosing_declaration(&self) -> Option<&OriginalDeclarationId> {
+        Some(self.retained_iterator.as_ref()?.enclosing_declaration())
+    }
+    pub(crate) fn matches_retained_enclosing_type(&self, enclosing: &TypeDecl) -> bool {
+        self.retained_iterator.as_ref().is_some_and(|receipt| receipt.matches_enclosing(enclosing))
+    }
+
+    pub(crate) fn stocks_retained_iterator_remove(&self, method: &MethodDecl, constructor: &Expr) -> bool {
+        let Some(retained) = &self.retained_iterator else {
+            return false;
+        };
+        let Some(declaration) = method.original_type_context.as_ref().and_then(|syntax| {
+            syntax.named_declaration_at(method.span, "method_declaration")
+        }) else { return false; };
+        let Some(Block { statements }) = &method.body else { return false; };
+        let [Stmt::Throw(value)] = statements.as_slice() else { return false; };
+        let Expr::New { origin, args, qualifier: None, body: None, .. } = constructor else {
+            return false;
+        };
+        args.is_empty() && retained.methods().contains(declaration)
+            && crate::original_java_authority::exact_expr_image(value, constructor)
+            && origin.source_span().is_some_and(|site| {
+                self.universe.anonymous_stock_remove_constructor(&self.verified, declaration, site)
+            })
+    }
     /// Original declaration attribution only; actual current body/ABI and
     /// post-emission inventory are additional factory-publication gates.
     pub(crate) fn original_method(&self,method:&MethodDecl)->bool{
@@ -63,6 +93,9 @@ impl AnonymousTypeOrigin {
     /// A cloned origin/member ID is insufficient. Compare the complete body
     /// through only the resolver metadata erasures admitted by this slice.
     pub(crate) fn current_type_matches(&self,ty:&TypeDecl)->bool{
+        if let Some(retained) = &self.retained_iterator {
+            return retained.matches_current(ty, &self.wire_owner);
+        }
         if ty.name!=self.wire_owner||ty.kind!=TypeKind::Class||ty.source_names.is_some()||!ty.type_params.is_empty()
             ||!ty.type_param_bounds.is_empty()||!ty.permits.is_empty()||ty.extends.is_some()||!ty.static_init_blocks.is_empty()
             ||ty.modifiers!=vec![Modifier::Private,Modifier::Static,Modifier::Final]
@@ -128,6 +161,10 @@ pub(crate) fn scope_a_snapshot_shape(members:&[Member])->bool{
             nested|=matches!(expr,Expr::New{..}|Expr::Lambda{..});
         });!nested
     })
+}
+
+pub(crate) fn retained_iterator_snapshot_shape(members: &[Member]) -> bool {
+    retained_iterator::snapshot_shape(members)
 }
 
 /// Run on original parsed units before ordinary normalization/resolution. A
@@ -359,7 +396,7 @@ fn lift_expression(expr:&mut Expr,interfaces:&[&TypeDecl],frames:&[&TypeDecl],st
             let(wire_owner,rust_owner)=wire_names(verified.binary_owner(),universe.reserved_rust_names());
             let lexical_owner=frames.last()?.source_names.as_ref()?.canonical.clone();let interface=interface.map(|i|i.source_names.as_ref().unwrap().canonical.clone());
             let original_members=origin.original_members()?;
-            let origin=Arc::new(AnonymousTypeOrigin{original,verified,universe:universe.clone(),wire_owner:wire_owner.clone(),rust_owner,lexical_owner,methods,original_members,interface:interface.clone(),lexical_static_fields});
+            let origin=Arc::new(AnonymousTypeOrigin{original,verified,universe:universe.clone(),wire_owner:wire_owner.clone(),rust_owner,lexical_owner,methods,original_members,interface:interface.clone(),lexical_static_fields,retained_iterator:None});
             let mut lifted=TypeDecl{kind:TypeKind::Class,name:wire_owner.clone(),source_names:None,original_declaration:None,compiler_anonymous_origin:Some(origin.clone()),type_params:Vec::new(),type_param_bounds:Vec::new(),modifiers:vec![Modifier::Private,Modifier::Static,Modifier::Final],extends:None,implements:interface.into_iter().collect(),permits:Vec::new(),members:members.clone(),static_init_blocks:Vec::new(),span:crate::diagnostics::Span::default()};
             lifted.members.push(Member::Constructor(ConstructorDecl{original_type_context:None,name:wire_owner.clone(),rust_name:Some("new".into()),type_params:Vec::new(),type_param_bounds:Vec::new(),params:Vec::new(),throws:Vec::new(),modifiers:vec![Modifier::Private],body:Some(Block{statements:Vec::new()}),span:crate::diagnostics::Span::default()}));
             Some((origin,lifted,wire_owner))
@@ -375,6 +412,50 @@ fn lift_expression(expr:&mut Expr,interfaces:&[&TypeDecl],frames:&[&TypeDecl],st
     }
     walk_expr_children(expr,&mut |e|lift_expression(e,interfaces,frames,static_context,outer,universe,lambda_frame,out,report));
 }
+
+fn lift_retained_iterator_return(
+    owner: &TypeDecl,
+    method: &mut MethodDecl,
+    universe: &Arc<VerifiedAnonymousClassContext>,
+) -> Option<TypeDecl> {
+    let [Stmt::Return(Some(expression))] = method.body.as_ref()?.statements.as_slice() else {
+        return None;
+    };
+    let verified = universe.class_for_new(expression)?.clone();
+    let retained = retained_iterator::RetainedIteratorReceipt::prepare(
+        owner, method, expression, &verified,
+    )?;
+    let Expr::New { origin: source_site, .. } = expression else {
+        return None;
+    };
+    let (wire_owner, rust_owner) = wire_names(verified.binary_owner(), universe.reserved_rust_names());
+    let origin = Arc::new(AnonymousTypeOrigin {
+        original: verified.original().clone(),
+        verified,
+        universe: universe.clone(),
+        wire_owner: wire_owner.clone(),
+        rust_owner,
+        lexical_owner: owner.source_names.as_ref()?.canonical.clone(),
+        methods: retained.methods().to_vec(),
+        original_members: source_site.original_members()?,
+        interface: None,
+        lexical_static_fields: Vec::new(),
+        retained_iterator: Some(retained),
+    });
+    let child = origin.retained_iterator.as_ref()?
+        .build_lifted_type(&wire_owner, origin.clone());
+    let [Stmt::Return(Some(Expr::New { origin: site, ty, body, resolved, .. }))] =
+        method.body.as_mut()?.statements.as_mut_slice()
+    else {
+        return None;
+    };
+    site.mark_lifted(origin);
+    *ty = JavaType::Named { name: wire_owner, args: Vec::new() };
+    *body = None;
+    *resolved = None;
+    Some(child)
+}
+
 fn lift_type(ty:&mut TypeDecl,interfaces:&[&TypeDecl],outer_frames:&[&TypeDecl],universe:&Arc<VerifiedAnonymousClassContext>,bound_root:Option<&BoundAnonymousLiftRoot<'_>>,report:&mut AnonymousLiftReport){
     if ty.compiler_anonymous_origin.is_some(){return;}
     let original=ty.clone();let mut frames=outer_frames.to_vec();frames.push(&original);let mut generated=Vec::new();
@@ -382,9 +463,19 @@ fn lift_type(ty:&mut TypeDecl,interfaces:&[&TypeDecl],outer_frames:&[&TypeDecl],
         let member_frame=bound_root.and_then(|root|root.member_frame(&original,member));
         match member{
         Member::Type(child)=>lift_type(child,interfaces,&frames,universe,bound_root,report),
-        Member::Method(method)=>if let Some(body)=&mut method.body{
+        Member::Method(method)=> {
+            if member_frame.is_some()
+                && bound_root.is_some_and(|root| root.admits_retained_anonymous(universe))
+                && let Some(child) = lift_retained_iterator_return(&original, method, universe)
+            {
+                generated.push(child);
+                report.lifted += 1;
+                continue;
+            }
+            if let Some(body)=&mut method.body{
             let mut names=method.params.iter().flat_map(|p|[p.name.clone(),p.source_name.clone()]).collect::<BTreeSet<_>>();collect_bindings(body,&mut names);
             walk_block_exprs(body,&mut |expr|lift_expression(expr,interfaces,&frames,method.modifiers.contains(&Modifier::Static)&&method.type_params.is_empty(),&names,universe,member_frame.as_ref(),&mut generated,report));
+            }
         },
         Member::Field(field)=>if let Some(expr)=&mut field.initializer{lift_expression(expr,interfaces,&frames,field.modifiers.contains(&Modifier::Static),&BTreeSet::new(),universe,member_frame.as_ref(),&mut generated,report);},
         _=>{},
@@ -573,7 +664,10 @@ pub(crate) fn emitted_namespace_conflicts(file:&crate::rust_ir::RustFile,program
     let mut counts=std::collections::BTreeMap::<String,usize>::new();
     let mut parser=tree_sitter::Parser::new();parser.set_language(&tree_sitter_rust::LANGUAGE.into()).expect("Rust type-namespace grammar");
     for item in &file.items{match item{
-        RustItem::Struct(value)=>{*counts.entry(value.name.clone()).or_default()+=1;},
+        RustItem::Struct(value)=>{
+            let name = value.name.split('<').next().unwrap_or(&value.name);
+            *counts.entry(name.into()).or_default()+=1;
+        },
         RustItem::Raw(text)=>if let Some(tree)=parser.parse(text,None){let root=tree.root_node();let mut cursor=root.walk();for node in root.named_children(&mut cursor){
             if matches!(node.kind(),"struct_item"|"enum_item"|"union_item"|"trait_item"|"type_item"|"mod_item")
                 &&let Some(name)=node.child_by_field_name("name")

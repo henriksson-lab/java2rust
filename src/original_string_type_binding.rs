@@ -2546,6 +2546,12 @@ impl OriginalTypeCensusReceipt {
         ->Option<crate::original_java_authority::PreparedOriginalHierarchyOwners>{
         self.hierarchy_owners.as_ref()?.prepare(units).ok()
     }
+    pub(crate) fn admits_retained_anonymous(
+        &self,
+        anonymous: &crate::original_java_authority::VerifiedAnonymousClassContext,
+    ) -> bool {
+        self.hierarchy_owners.as_ref().is_some_and(|hierarchy| anonymous.compatible_hierarchy(hierarchy))
+    }
     pub(crate) fn matches_current_bound_units(&self, units: &[(&Program, &str)]) -> bool {
         self.bound_units.as_ref().is_some_and(|saved|
             saved.len() == units.len() && saved.iter().zip(units).all(

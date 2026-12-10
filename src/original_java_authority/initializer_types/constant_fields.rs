@@ -117,6 +117,28 @@ pub(crate) fn current_source_constants<'a>(
     let mut images:Vec<Option<&FieldDecl>>=vec![None;expected.len()];
     let mut rows = Vec::new();
     for (owner, field, _) in fields {
+        if let Some(origin) = owner.compiler_anonymous_origin.as_ref()
+            && origin.retained_iterator_binder().is_some()
+        {
+            if !origin.current_type_matches(owner) {
+                return Err("retained anonymous constant owner changed after lifting".into());
+            }
+            let anonymous = origin.original();
+            let declaration = anonymous_field_declaration(anonymous, field)
+                .ok_or("retained anonymous field lost its exact original declaration")?;
+            let mut candidates = expected.iter().enumerate().filter(|(_, row)| {
+                row.anonymous_owner() == Some(anonymous) && row.declaration() == declaration
+            });
+            let (index, row) = candidates.next()
+                .ok_or("retained anonymous field has no declaration in its owned constant frames")?;
+            if seen[index] || candidates.next().is_some() {
+                return Err("retained anonymous constant field declaration is duplicated or ambiguous".into());
+            }
+            seen[index] = true;
+            originals[index] = 1;
+            rows.push((owner, field, *row));
+            continue;
+        }
         let Some(owner_id) = owner_identity(owner) else {
             if field.original_type_use.is_some() || field.is_enum_constant(){
                 return Err("current original constant field lacks its owner identity".into());

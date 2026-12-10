@@ -76199,9 +76199,14 @@ fn expr_constructs_inner_with_outer_capture(expr: &Expr, outer_type: &str, ctx: 
             args,
             body,
             resolved,
+            origin,
             ..
         } => {
-            constructed_type_captures_outer(resolved, ty, outer_type, ctx)
+            origin.ready_lifted(expr).is_some_and(|lifted| {
+                lifted.retained_iterator_binder().is_some()
+                    && lifted.lexical_owner() == outer_type
+            })
+                || constructed_type_captures_outer(resolved, ty, outer_type, ctx)
                 || qualifier.as_ref().is_some_and(|expr| {
                     expr_constructs_inner_with_outer_capture(expr, outer_type, ctx)
                 })
@@ -103814,8 +103819,36 @@ fn lower_lifted_anonymous_construction_for_slot(
     let crate::call_plan::NewConstructionKind::Lifted{owner}=crate::call_plan::NewConstructionKind::for_expression(expr)else{return None};
     let attempted=(||{
     let source=find_preferred_emitted_context_type_by_key(ctx,&owner)?;
-    source.compiler_anonymous_origin.as_ref()?;
+    let origin = source.compiler_anonymous_origin.as_ref()?;
     if !anonymous_current_body_and_static_bindings_match(source,ctx)||!ctx.source_emission.contains_declaration(source){return None;}
+    if let Some(binder) = origin.retained_iterator_binder() {
+        let Expr::New { ty, .. } = expr else { return None; };
+        let JavaType::Named { args, .. } = ty else { return None; };
+        if !matches!(args.as_slice(), [JavaType::Named { name, args }]
+            if name == binder && args.is_empty())
+        {
+            return None;
+        }
+        let enclosing = find_preferred_emitted_context_type_by_key(ctx, ctx.current_type?)?;
+        if !origin.matches_retained_enclosing_type(enclosing) {
+            return None;
+        }
+        let target = slot_target_shape(slot)?;
+        let placement = crate::java_iterator_plan::source_view(
+            source, ty, target, ctx.support_local_type_program, ctx.facts,
+            ctx.representations, ctx.signatures,
+        )?.placement;
+        let handle = apply_clone_projection(RustExpr::Var(ctx.current_self_handle?.into()));
+        let mut actual = value_shape_for_java_type(ctx.representations, ty.clone());
+        actual.ownership = OwnershipShape::Owned;
+        actual.native_allocation = placement;
+        let argument = argument_slot(actual.clone());
+        let value = lower_selected_source_constructor_for_concrete_slot(
+            source, ty, &outer_this_companion_constructor_name("new"), vec![handle],
+            source_constructor_call_returns_result(source, "new", 0, ctx)?, &argument, env, ctx,
+        )?;
+        return lower_source_subtype_to_supertype_slot(&value, &actual, slot, env, ctx);
+    }
     let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context_and_signatures(
         source,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations, ctx.signatures)?;
     let mut actual=value_shape_for_java_type(ctx.representations,JavaType::Named{name:owner,args:Vec::new()});

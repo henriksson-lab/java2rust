@@ -19725,7 +19725,8 @@ fn source_anonymous_original_header_downcasts(programs:&[&Program],facts:&FactSe
     let mut local=BTreeSet::new();let mut sync=BTreeSet::new();
     fn visit(ty:&TypeDecl,facts:&FactSet,plan:Option<&RepresentationPlan>,local:&mut BTreeSet<String>,sync:&mut BTreeSet<String>){
         if let Some(origin)=&ty.compiler_anonymous_origin
-            &&origin.current_type_matches(ty) {
+            && ty.type_params.is_empty()
+            && origin.current_type_matches(ty) {
             let placement=crate::storage_strategy::effective_storage_placement(facts.storage_placement_for(&ty.name),plan.map(|p|p.storage_placement_for(&ty.name)).unwrap_or_else(||facts.storage_placement_for(&ty.name)));
             if placement.shared()&&placement.is_implemented(){
                 let java_ty=JavaType::Named{name:ty.name.clone(),args:Vec::new()};let header=source_object_protocol_storage_rust_type(&java_ty,facts,plan);
