@@ -62520,7 +62520,15 @@ fn introduce_mutating_self_argument_temporaries(
         } else {
             false
         };
+        // Reading a retained array field can produce an owned header after
+        // releasing the receiver guard. Stage that header before borrowing it
+        // for the original call, including through a nullable parameter.
+        let borrowed_array_field = matches!(source, Expr::FieldAccess(..))
+            && target.ownership == OwnershipShape::SharedBorrow
+            && ctx.representations.canonical_native_primitive_array_allocation(&target.java_ty)
+                .is_some_and(|placement| placement == target.native_allocation);
         borrowed_conversion_owner_shape(source, target, env, ctx).is_some()
+            || borrowed_array_field
             || (matches!(
                 target.ownership,
                 OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
