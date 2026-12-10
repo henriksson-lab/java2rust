@@ -167,3 +167,14 @@ stderr at SHA-256
 The raw floating-point checks include signed zero, finite values, infinities
 and quiet NaN bit patterns. The original constructor and inherited Object
 behavior still need reference-ingress verification.
+
+## Next original Java references
+
+Each observer was compiled with its exact production packet and run twice
+with identical stdout and empty stderr.
+
+| Packet | Rows | Stdout SHA-256 |
+| --- | ---: | --- |
+| HTSJDK ComparableTuple | 12 | `0aa759ffe89ea63d688c876034e9ca322fd86fe28f4deead69ca28864982f71e` |
+| GATK CloseAtEndIterator | 11 | `9dcc57f278cf4b8d293d0ec24751babc2bd0b1181ec7193ee243e464f5b1e044` |
+| HTSJDK Lazy | 10 | `f03cbdd566224dabd9e7afe7e518e2a395084128d9c555caefed481b2f39fe98` |
