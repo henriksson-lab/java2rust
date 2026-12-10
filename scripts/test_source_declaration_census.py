@@ -106,14 +106,28 @@ class SourceDeclarationCensusTests(unittest.TestCase):
         return result
 
     @classmethod
-    def scan(cls, source_root, output_name, encoding=None, expected_exit=0):
+    def scan(cls, source_root, output_name, encoding=None, expected_exit=0, release=None):
         output = cls.workspace / output_name
         command = [str(cls.jdk / "bin/java"), "-cp", str(cls.classes),
                    "SourceDeclarationCensus", str(source_root), str(output)]
         if encoding is not None:
             command.append(encoding)
+        if release is not None:
+            empty = cls.workspace / "empty-java-path"
+            empty.mkdir(exist_ok=True)
+            command.extend([str(release), str(empty)])
         cls.run_process(command, expected_exit)
         return json.loads(output.read_text(encoding="utf-8"))
+
+    def test_explicit_release_limits_the_javac_api_surface(self):
+        source_root = self.workspace / "jdk19-api"
+        source_root.mkdir()
+        (source_root / "Versioned.java").write_text(
+            "class Versioned { long id() { return Thread.currentThread().threadId(); } }",
+            encoding="utf-8")
+        self.assertTrue(self.scan(source_root, "jdk19-api.json")["analyze_success"])
+        self.assertFalse(self.scan(source_root, "jdk17-api.json", encoding="UTF-8",
+                                   expected_exit=2, release=17)["analyze_success"])
 
     @staticmethod
     def input_hashes(root):

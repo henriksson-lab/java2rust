@@ -87,7 +87,7 @@ def files_below(root):
     return result
 
 
-def explicit_source_paths(checkout, component):
+def explicit_source_names(component):
     """An exact, separately named production slice; never a full-root filter.
 
     Slice recipes currently support zero-resource closures only. Resource-bearing
@@ -102,19 +102,48 @@ def explicit_source_paths(checkout, component):
             'Explicit source_files requires an audited zero-resource closure')
     require(all(isinstance(name, str) for name in names), 'Source file paths must be strings')
     require(len(names) == len(set(names)), 'Duplicate explicit source file')
-    result = []
     for name in names:
         relative = Path(name)
         require(not relative.is_absolute() and '..' not in relative.parts
                 and str(relative) == name and relative.suffix == '.java',
                 'Explicit source must be a canonical relative Java path: ' + name)
+    return sorted(names)
+
+
+def explicit_source_paths(checkout, component):
+    result = []
+    for name in explicit_source_names(component):
+        relative = Path(name)
         raw = checkout / relative
         require(not any(path.is_symlink() for path in [raw, *raw.parents]
                         if path != checkout and checkout in path.parents),
                 'Explicit source symlink requires input policy: ' + name)
         require(raw.is_file(), 'Missing explicit source file: ' + name)
         result.append(raw)
-    return sorted(result)
+    return result
+
+
+def pinned_source_blobs(checkout, component):
+    """Read an explicit slice directly from immutable Git objects."""
+    names = explicit_source_names(component)
+    require(names and not component.get('dependencies'), 'Git blob pins require a standalone explicit slice')
+    expected = component.get('source_sha256', {})
+    require(set(expected) == set(names), 'Git blob pin digest census differs from source list')
+    commit = component['commit']
+    require(re.fullmatch(r'[0-9a-f]{40}', commit), 'Git blob pin requires a full commit ID')
+    git = ['git', '--no-replace-objects', '--literal-pathspecs', '-C', str(checkout)]
+    require(subprocess.check_output([*git, 'cat-file', '-t', commit]) == b'commit\n',
+            'Git blob pin is not a commit')
+    for name in names:
+        entry = subprocess.check_output([*git, 'ls-tree', '-z', commit, '--', name])
+        header, _, tree_name = entry.partition(b'\t')
+        require(tree_name == os.fsencode(name) + b'\0'
+                and header.startswith((b'100644 blob ', b'100755 blob ')),
+                'Expected a regular pinned Git source: ' + name)
+        contents = subprocess.check_output([*git, 'cat-file', 'blob', commit + ':' + name])
+        require(hashlib.sha256(contents).hexdigest() == expected[name],
+                'Explicit production source differs from pinned SHA-256: ' + name)
+        yield name, contents
 
 
 def deployment_source_audit(metadata, caller, generated):
@@ -220,6 +249,8 @@ def main():
     parser.add_argument('--main-arg', action='append', default=[])
     parser.add_argument('--expected-row', action='append', default=[],
                         help='Optional exact stdout row-name sequence (prefix before =), nonempty parity required')
+    parser.add_argument('--repeat-original', action='store_true',
+                        help='Require two identical Java oracle runs and empty stderr on all launches')
     parser.add_argument('--timeout-sec', type=int, default=2400)
     parser.add_argument('--profile-lowering', action='store_true',
                         help='Enable producer lowering timings and retain their diagnostic log')
@@ -236,12 +267,16 @@ def main():
         parser.error('--diagnostic-allow-failed-component is forbidden with paired mains')
     if args.jobs < 1 or args.timeout_sec < 1 or args.growth_reserve_mib < 0:
         parser.error('jobs/timeout must be positive; growth reserve must be nonnegative')
-    if (args.main_arg or args.expected_row) and not args.original_main:
-        parser.error('--main-arg/--expected-row require the paired main options')
+    if (args.main_arg or args.expected_row or args.repeat_original) and not args.original_main:
+        parser.error('--main-arg/--expected-row/--repeat-original require the paired main options')
     registry = REPO / 'scripts/corpus-sweep-candidates.json'
     entries = json.loads(registry.read_text())
     row = next((r for r in entries['first_sweep'] + entries['later_gathered'] if r['id'] == args.corpus), None)
     require(row is not None and 'closure_files' in row, 'Unknown/unaudited corpus closure')
+    java_release = row.get('java_release')
+    if java_release is not None:
+        require(type(java_release) is int and java_release > 0, 'Invalid Java release')
+        require(not row.get('dependencies'), 'Explicit Java release profile requires a standalone closure')
     out = args.out.resolve()
     require(not out.exists(), 'Evidence output must be fresh')
     checkpoint = args.producer_checkpoint.resolve()
@@ -329,6 +364,7 @@ def main():
                   unsupported_policy='Missing known-class native code is implementation work; incomplete catalogue does not prove class absence. Later arbitrary untranslated Java requires executable inputs outside this finite deployment.')
     snapshots = {}
     pin_commands = []
+    blob_pins = []
     def guard():
         require(source_paths(REPO) == live_paths and relative_rows(REPO, live_paths) == live_rows, 'Live Root source drift')
         guard_producer_source_view(producer_view)
@@ -343,6 +379,9 @@ def main():
         for checkout, commit in pin_commands:
             require(subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'HEAD'], text=True).strip() == commit, 'Pin commit drift')
             require(not subprocess.check_output(['git', '-C', str(checkout), 'status', '--porcelain']), 'Pin checkout dirty')
+        for checkout, component in blob_pins:
+            for _ in pinned_source_blobs(checkout, component):
+                pass
     env = {k: v for k, v in os.environ.items() if not k.startswith(('JAVA2RUST_', 'NEW_JAVA2RUST_', 'CARGO_', 'RUST'))
            and k not in ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'JDK_JAVAC_OPTIONS', '_JAVA_OPTIONS', 'CLASSPATH', 'LD_PRELOAD', 'LD_AUDIT')}
     # Immutable offline Cargo inputs are caller-selected and remain distinct
@@ -391,6 +430,19 @@ def main():
         java_sources, resource_classpath = [], []
         for component in [row, *row.get('dependencies', [])]:
             checkout = (REPO / component['checkout']).resolve()
+            if component.get('source_pin') == 'git-blobs':
+                require(component is row, 'Git blob pins require a standalone explicit slice')
+                for name, contents in pinned_source_blobs(checkout, component):
+                    target = out / 'staged' / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with target.open('xb') as stream:
+                        stream.write(contents)
+                    retain(target)
+                    result['sources'][name] = dict(path=str(target), sha256=guarded[str(target)],
+                                                   git_checkout=str(checkout), git_commit=component['commit'])
+                    java_sources.append(str(target))
+                blob_pins.append((checkout, component))
+                continue
             commit = subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'HEAD'], text=True).strip()
             require(commit == component['commit'], 'Pin commit mismatch')
             require(not subprocess.check_output(['git', '-C', str(checkout), 'status', '--porcelain']), 'Pin dirty')
@@ -493,7 +545,16 @@ def main():
                 use='Exact input provenance for authored native startup catalogue; no automatic Security parsing/emulation')
             retain(args.native_main)
         save(); guard(); result['initial_guards_equal'] = True
-        stage_run('javac', [str(javac), '-encoding', row.get('source_encoding', 'UTF-8'),
+        authority_flags = []
+        census_flags = []
+        if java_release is not None:
+            empty = out / 'empty-java-path'
+            empty.mkdir()
+            snapshots[str(empty)] = {}
+            authority_flags = ['--release', str(java_release), '-proc:none', '-implicit:none',
+                               '-classpath', str(empty), '-sourcepath', str(empty)]
+            census_flags = [str(java_release), str(empty)]
+        stage_run('javac', [str(javac), *authority_flags, '-encoding', row.get('source_encoding', 'UTF-8'),
                            '-d', str(out / 'java-classes'), *java_sources], out)
         snapshots[str(out / 'java-classes')] = files_below(out / 'java-classes')
         # This independent metadata helper never generates or executes scanned
@@ -506,7 +567,7 @@ def main():
         census_path = out / 'original-declarations.json'
         stage_run('declaration-census', [str(java), '-cp', str(helper_classes),
                   'SourceDeclarationCensus', str(out / 'staged'), str(census_path),
-                  row.get('source_encoding', 'UTF-8')], out)
+                  row.get('source_encoding', 'UTF-8'), *census_flags], out)
         retain(census_path)
         expected_inputs = {path: value['sha256'] for path, value
                            in {**result['sources'], **result['extensions']}.items()}
@@ -631,6 +692,12 @@ def main():
                 return run_observed_launch(fixture, label,
                     lambda: stage_run(label, command, out, launch_env), is_reaped, save, observation_errors)
             original_stdout, original_stderr = run_main('original-main', original_command)
+            if args.repeat_original:
+                replay_stdout, replay_stderr = run_main('original-replay', original_command)
+                require(original_stdout.read_bytes() == replay_stdout.read_bytes(),
+                        'Repeated Java oracle stdout bytes differ')
+                require(not original_stderr.read_bytes() and not replay_stderr.read_bytes(),
+                        'Java oracle wrote to stderr')
             native_env = dict(env, PATH='', JAVA_HOME='/__native_no_jvm__')
             for key in list(native_env):
                 if key.startswith(('JAVA2RUST_', 'NEW_JAVA2RUST_', 'CARGO_', 'JAVA_TOOL_', 'JDK_')) or key in ('CARGO', 'RUSTC'):
@@ -645,6 +712,8 @@ def main():
                 require(names == args.expected_row, 'Original/native row sequence differs from requested contract')
             result['parity'] = dict(stdout_sha256=sha(original_stdout), stderr_sha256=sha(original_stderr),
                                     rows=names, count=len(names), both_successful=True, byte_equal=True)
+            if args.repeat_original:
+                result['parity']['repeated_original_stdout_sha256'] = sha(replay_stdout)
             result['native_translation_accepted'] = True
             result['status'] = 'PASS_NATIVE_FULL_CLOSURE_SELECTED_MAIN_PARITY_NOT_WHOLE_API'
     except DiagnosticFailure as error:

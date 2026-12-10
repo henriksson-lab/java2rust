@@ -407,12 +407,18 @@ public final class SourceDeclarationCensus {
     }
 
     public static void main(String[] arguments) throws Exception {
-        if (arguments.length < 2 || arguments.length > 3) {
-            throw new IllegalArgumentException("usage: SourceDeclarationCensus SOURCE_ROOT OUTPUT.json [SOURCE_ENCODING]");
+        if (arguments.length < 2 || arguments.length == 4 || arguments.length > 5) {
+            throw new IllegalArgumentException(
+                    "usage: SourceDeclarationCensus SOURCE_ROOT OUTPUT.json [SOURCE_ENCODING [RELEASE EMPTY_PATH]]");
         }
         Path sourceRoot = Path.of(arguments[0]).toRealPath();
         Path output = Path.of(arguments[1]);
-        Charset encoding = arguments.length == 3 ? Charset.forName(arguments[2]) : StandardCharsets.UTF_8;
+        Charset encoding = arguments.length >= 3 ? Charset.forName(arguments[2]) : StandardCharsets.UTF_8;
+        List<String> options = new ArrayList<>(List.of("-proc:none", "-implicit:none", "-encoding", encoding.name()));
+        if (arguments.length == 5) {
+            options.addAll(List.of("--release", arguments[3],
+                    "-classpath", arguments[4], "-sourcepath", arguments[4]));
+        }
         List<Path> files;
         try (var paths = Files.walk(sourceRoot)) {
             files = paths.filter(path -> path.toString().endsWith(".java")).sorted().toList();
@@ -423,8 +429,7 @@ public final class SourceDeclarationCensus {
         try (StandardJavaFileManager manager = compiler.getStandardFileManager(
                 diagnostics, Locale.ROOT, encoding)) {
             JavacTask task = (JavacTask) compiler.getTask(null, manager, diagnostics,
-                List.of("-proc:none", "-implicit:none", "-encoding", encoding.name()), null,
-                manager.getJavaFileObjectsFromPaths(files));
+                options, null, manager.getJavaFileObjectsFromPaths(files));
             int status = new SourceDeclarationCensus(sourceRoot, encoding, task).scan(task, diagnostics, output);
             if (status != 0) System.exit(status);
         }

@@ -368,6 +368,438 @@
       "source_encoding": "ISO-8859-1",
       "scope": "Complete org.apache.commons.text.numbers package and metadata",
       "translator_baseline": "pending authenticated Native baseline and generated-code entry audit"
+    },
+    {
+      "id": "gatk-unsigned-types",
+      "checkout": "../java2rust/testdata/gatk",
+      "repository": "https://github.com/broadinstitute/gatk.git",
+      "commit": "f0941754d12d5ed3e91eba449753fb0ad3b54bba",
+      "source_files": [
+        "src/main/java/org/broadinstitute/hellbender/utils/UnsignedTypeUtil.java"
+      ],
+      "source_sha256": {
+        "src/main/java/org/broadinstitute/hellbender/utils/UnsignedTypeUtil.java": "7a99d8d4b4a114992c876b38197b05bee176d20e7633d0139f697294cf83b1f2"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Unsigned widening, boundary bit patterns and narrowing where exposed."
+    },
+    {
+      "id": "gatk-key-value",
+      "checkout": "../java2rust/testdata/gatk",
+      "repository": "https://github.com/broadinstitute/gatk.git",
+      "commit": "f0941754d12d5ed3e91eba449753fb0ad3b54bba",
+      "source_files": [
+        "src/main/java/org/broadinstitute/hellbender/utils/KV.java"
+      ],
+      "source_sha256": {
+        "src/main/java/org/broadinstitute/hellbender/utils/KV.java": "b1809285f6af0723bf0cf69ba881ca85e613c07d9f87157841e272f791dd10fe"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Nullable constructor values, generic aliases, equality, hash and Java display."
+    },
+    {
+      "id": "htsjdk-virtual-file-pointers",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/BlockCompressedFilePointerUtil.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/BlockCompressedFilePointerUtil.java": "7f4b6291b22c6e2188e899595e8f5aadc5bd390e0a5659a05f74bda520438c31"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Offset and address packing, unsigned comparison, overflowing bounds, shifting and formatting."
+    },
+    {
+      "id": "gatk-lru-cache",
+      "checkout": "../java2rust/testdata/gatk",
+      "repository": "https://github.com/broadinstitute/gatk.git",
+      "commit": "f0941754d12d5ed3e91eba449753fb0ad3b54bba",
+      "source_files": [
+        "src/main/java/org/broadinstitute/hellbender/utils/LRUCache.java"
+      ],
+      "source_sha256": {
+        "src/main/java/org/broadinstitute/hellbender/utils/LRUCache.java": "69b99497fbf68d19109e6a63004b075817308b8395de43a7a27f36233a696208"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Access-order refresh, eviction, replacement and supported superclass and map views, including order and nullable entries."
+    },
+    {
+      "id": "htsjdk-murmur3",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/Murmur3.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/Murmur3.java": "f8c03cc3cc8dc8bc781b687ed61c49f4a59250237303eed0ce55fd9327bd4822"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Unsigned and wrapping arithmetic, tail size, signed seeds and UTF-16 inputs."
+    },
+    {
+      "id": "picard-unsigned-types",
+      "checkout": "../java2rust/testdata/picard",
+      "repository": "https://github.com/broadinstitute/picard.git",
+      "commit": "dc7f254babaa6ebed1c1e57169465fa119c51b07",
+      "source_files": [
+        "src/main/java/picard/util/UnsignedTypeUtil.java"
+      ],
+      "source_sha256": {
+        "src/main/java/picard/util/UnsignedTypeUtil.java": "b95de01d1fc23257311702ca2efe4f16c3c9a66979338310f90035ba74aeaee6"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Unsigned widening and signed boundaries through the Picard public entry points."
+    },
+    {
+      "id": "htsjdk-comparable-tuple",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/Tuple.java",
+        "src/main/java/htsjdk/samtools/util/ComparableTuple.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/Tuple.java": "c0c66ca81c85d46d5a443edd473e45f552f3baf9603858a2e09e5313fdb4c2c2",
+        "src/main/java/htsjdk/samtools/util/ComparableTuple.java": "69216e0d7c350706efcd9d3fb17445c392a72310cb655aca5dc76f3455843ecb"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Generic payload identity, lexicographic comparison, equality/hash, null rejection and source inheritance."
+    },
+    {
+      "id": "gatk-close-at-end-iterator",
+      "checkout": "../java2rust/testdata/gatk",
+      "repository": "https://github.com/broadinstitute/gatk.git",
+      "commit": "f0941754d12d5ed3e91eba449753fb0ad3b54bba",
+      "source_files": [
+        "src/main/java/org/broadinstitute/hellbender/utils/iterators/CloseAtEndIterator.java"
+      ],
+      "source_sha256": {
+        "src/main/java/org/broadinstitute/hellbender/utils/iterators/CloseAtEndIterator.java": "1b5ac9d64400b6c1108eb8b7d5ceb00b011846ca76dcd0718be95f9a3559970a"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Iterator delegation and exhaustion, exact close timing and count, callback exceptions, cause, remove and forEachRemaining."
+    },
+    {
+      "id": "htsjdk-lazy-value",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/Lazy.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/Lazy.java": "ca00ae8ce0229754e96ba7b81bc417519e709e718e3572b954096fe2bdd4b84f"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Supplier laziness, allocation identity, repeated reads, null results and retry after supplier failure. Check synchronization if present."
+    },
+    {
+      "id": "picard-graph-components",
+      "checkout": "../java2rust/testdata/picard",
+      "repository": "https://github.com/broadinstitute/picard.git",
+      "commit": "dc7f254babaa6ebed1c1e57169465fa119c51b07",
+      "source_files": [
+        "src/main/java/picard/util/GraphUtils.java"
+      ],
+      "source_sha256": {
+        "src/main/java/picard/util/GraphUtils.java": "6986eda4339a9a489d0fcdce62c588cac9fe4ff9d442dbbdba2a18f2c94eab7a"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Generic node identity, insertion order, duplicate nodes, unmodifiable views, isolated nodes, connected components and repeat calls."
+    },
+    {
+      "id": "gatk-compressed-data-list",
+      "checkout": "../java2rust/testdata/gatk",
+      "repository": "https://github.com/broadinstitute/gatk.git",
+      "commit": "f0941754d12d5ed3e91eba449753fb0ad3b54bba",
+      "source_files": [
+        "src/main/java/org/broadinstitute/hellbender/utils/CompressedDataList.java"
+      ],
+      "source_sha256": {
+        "src/main/java/org/broadinstitute/hellbender/utils/CompressedDataList.java": "d5232b1a76139ca15af2bd5ebead2d522d327536cb7c62d577c56105e63a2bc3"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Count accumulation, sorted supported iterator values, re-use, exhaustion, unsupported remove and repeated values."
+    },
+    {
+      "id": "htsjdk-peekable-iterator",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/PeekableIterator.java",
+        "src/main/java/htsjdk/samtools/util/CloseableIterator.java",
+        "src/main/java/htsjdk/samtools/util/CloserUtil.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/PeekableIterator.java": "e7e17f01968c4038a7e8761303f06fd1aa27e151eb63436617d6d26a7b73d3e2",
+        "src/main/java/htsjdk/samtools/util/CloseableIterator.java": "0980a2a984e975995935c466972313dde4f499c9f3f39ec5f19338e621a506c5",
+        "src/main/java/htsjdk/samtools/util/CloserUtil.java": "48d6bc20a7a5f267b97d2059080d9815783dd7e5934187cfee5dc3a6293b4b77"
+      },
+      "own_files": 3,
+      "closure_files": 3,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Peek identity, consumption, exhaustion, close propagation, unsupported remove and existing consumers of the default streaming API."
+    },
+    {
+      "id": "htsjdk-coordinate-math",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/CoordMath.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/CoordMath.java": "2079c343d5dfe9c217ec4342b90b799c1b868eb63df8edcbe7ba3c7a09cfc2c3"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Inclusive lengths, overlap and containment, int boundaries and actual reversed/empty cases."
+    },
+    {
+      "id": "picard-series-statistics",
+      "checkout": "../java2rust/testdata/picard",
+      "repository": "https://github.com/broadinstitute/picard.git",
+      "commit": "dc7f254babaa6ebed1c1e57169465fa119c51b07",
+      "source_files": [
+        "src/main/java/picard/util/SeriesStats.java"
+      ],
+      "source_sha256": {
+        "src/main/java/picard/util/SeriesStats.java": "74e6bf56cd355b78d3c628df4ec98cbb954383bbc2891430288b85ae34c7adcc"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Weighted count and sum, extrema, moments, median and repeated or empty datasets; justify floating-point comparison on ordinary inputs."
+    },
+    {
+      "id": "gatk-collection-sizing",
+      "checkout": "../java2rust/testdata/gatk",
+      "repository": "https://github.com/broadinstitute/gatk.git",
+      "commit": "f0941754d12d5ed3e91eba449753fb0ad3b54bba",
+      "source_files": [
+        "src/main/java/org/broadinstitute/hellbender/utils/collections/SetSizeUtils.java"
+      ],
+      "source_sha256": {
+        "src/main/java/org/broadinstitute/hellbender/utils/collections/SetSizeUtils.java": "14b32d5f71adb391d5e78da73e5cbe290a9415839b13b25c278de1ca1ee5cc69"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Sizing and boundary behavior on practical and edge capacities."
+    },
+    {
+      "id": "htsjdk-histogram",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/Histogram.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/Histogram.java": "057d37a9a7308cbdc19392cb7e380acfcc89761e164378ed18d10d0c7c5f7e68"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Generic bins and comparator ordering, weighted statistics, percentile errors, trimming, copying and independent mutation."
+    },
+    {
+      "id": "htsjdk-positional-output",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/PositionalOutputStream.java",
+        "src/main/java/htsjdk/samtools/util/LocationAware.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/PositionalOutputStream.java": "998ccaba4111ce4c8e641fd49790d551624fecd7f9d32bfb593d8948a97fafdb",
+        "src/main/java/htsjdk/samtools/util/LocationAware.java": "c6856a9657d4020d76956c1bfe6a8af05b44ef01f4e9f412f92d46f144ead160"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Position for each write overload, exact delegated bytes, flush/close and position after a delegated failure."
+    },
+    {
+      "id": "picard-circular-byte-buffer",
+      "checkout": "../java2rust/testdata/picard",
+      "repository": "https://github.com/broadinstitute/picard.git",
+      "commit": "dc7f254babaa6ebed1c1e57169465fa119c51b07",
+      "source_files": [
+        "src/main/java/picard/util/CircularByteBuffer.java",
+        "src/main/java/picard/PicardException.java"
+      ],
+      "source_sha256": {
+        "src/main/java/picard/util/CircularByteBuffer.java": "89f13a1d56aeebef2598dacc6ada5ea74c605b4af99e28eba5de84e6f66e20a0",
+        "src/main/java/picard/PicardException.java": "ed6d312f65590672672aa82813370b078c3441d2d13b92582ac5f3a4832a4565"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Wrap-around, close and drain, bounded producer/consumer synchronization and a deterministically coordinated interruption case."
+    },
+    {
+      "id": "htsjdk-date-parser",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/DateParser.java",
+        "src/main/java/htsjdk/samtools/SAMException.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/DateParser.java": "2135c5c86b20e7cb4f7e13f624c87fc991b1dc342af00c1eeab56a8a2c1636c7",
+        "src/main/java/htsjdk/samtools/SAMException.java": "75749961c2fccf5d223b922d9a4419ec6085d6d4659332f48746e23ac0b4967f"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Explicit timezone, offset and leap-date boundaries, accept/reject grammar and exception cause/message."
+    },
+    {
+      "id": "htsjdk-abstract-iterator",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/AbstractIterator.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/AbstractIterator.java": "8bedd01055ddc3acc570d0366c4254f76ff09e1bee7e9914f49adfb76a25a416"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Source-child deferred computation, null sentinel and termination, repeated hasNext, exhaustion and supported mutation paths."
+    },
+    {
+      "id": "htsjdk-list-map",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/ListMap.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/ListMap.java": "f9d56c43ac2ec3b93c1be70260cb8e4cfbc28874e438569fd896f7f13c2d03ba"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Appending values, removal, key iteration order contract and aliasing of existing list instances."
     }
   ],
   "non_commons_reserve": [

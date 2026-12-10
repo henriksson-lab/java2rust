@@ -1,7 +1,9 @@
 """Exact production slices preserve named inputs rather than filtering a corpus."""
 import importlib.util
+import hashlib
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -76,6 +78,24 @@ class ExplicitSourceContracts(unittest.TestCase):
         self.assertEqual(sliced['source_roots'], [])
         self.assertEqual(sliced['resource_files'], 0)
         self.assertIn('not whole Commons Codec acceptance', sliced['scope'])
+
+    def test_explicit_git_blob_pin_is_independent_of_checkout_edits(self):
+        source = self.checkout / 'src/BinaryCodec.java'
+        original = source.read_bytes()
+        git = ['git', '-C', str(self.checkout)]
+        subprocess.run([*git, 'init', '-q'], check=True)
+        subprocess.run([*git, 'add', str(source)], check=True)
+        subprocess.run([*git, '-c', 'user.name=Corpus Test', '-c', 'user.email=corpus@example.invalid',
+                        'commit', '-qm', 'Pin source'], check=True)
+        commit = subprocess.check_output([*git, 'rev-parse', 'HEAD'], text=True).strip()
+        name = 'src/BinaryCodec.java'
+        recipe = dict(source_files=[name], resource_files=0, commit=commit,
+                      source_sha256={name: hashlib.sha256(original).hexdigest()})
+        source.write_bytes(b'changed checkout bytes')
+        self.assertEqual(list(runner.pinned_source_blobs(self.checkout, recipe)), [(name, original)])
+        recipe['source_sha256'][name] = hashlib.sha256(source.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(RuntimeError, 'differs from pinned SHA-256'):
+            list(runner.pinned_source_blobs(self.checkout, recipe))
 
 
 if __name__ == '__main__':
